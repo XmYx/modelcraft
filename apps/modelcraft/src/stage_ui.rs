@@ -546,6 +546,15 @@ pub fn camera_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, camera
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.far, 1.0, 0.001..=10_000_000.0, tl!("Far clip"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.focus_distance, 0.02, 0.001..=1_000_000.0, tl!("Focus distance"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.f_stop, 0.05, 0.0..=64.0, tl!("Aperture (f-stop, 0 for no blur)"))));
+    ui.horizontal(|ui| {
+        let mut blades = q.blades as f32;
+        let r = drag(ui, &mut blades, 0.1, 0.0..=16.0, tl!("Aperture blades (0 for round)"));
+        q.blades = blades.round() as u32;
+        drags.push(r);
+    });
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.blade_rotation, 1.0, 0.0..=360.0, tl!("Blade turn (degrees)"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.distortion, 0.005, -0.5..=0.5, tl!("Lens distortion"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.white_balance, 50.0, 1000.0..=40_000.0, tl!("White balance (kelvin)"))));
     let r = ui.checkbox(&mut q.orthographic, tl!("Orthographic"));
     discrete |= r.changed();
     if q.orthographic {

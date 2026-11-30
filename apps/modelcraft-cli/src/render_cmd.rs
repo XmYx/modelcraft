@@ -55,6 +55,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     (out_0001.png, or the # signs of the name: out_####.png)
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance or none
                                     (default all)
+      --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --seed N";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +105,8 @@ pub struct RenderArgs {
     pub frames: Option<(i32, i32, u32)>,
     /// The EXR layers besides the picture; `None` keeps all of them.
     pub passes: Option<Vec<Pass>>,
+    /// Write EXR colour layers as 16-bit floats.
+    pub half: bool,
 }
 
 impl Default for RenderArgs {
@@ -138,6 +141,7 @@ impl Default for RenderArgs {
             no_camera: false,
             frames: None,
             passes: None,
+            half: false,
         }
     }
 }
@@ -212,6 +216,7 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         denoise: parse_denoise(a)?,
         wide_bvh: parse_bvh(a)?,
         hardware_rays: a.iter().any(|x| x == "--hardware-rays"),
+        half: a.iter().any(|x| x == "--half"),
         variant: number(a, "--variant")?,
         camera: value(a, "--camera").map(str::to_string),
         no_camera: a.iter().any(|x| x == "--no-camera"),
@@ -365,6 +370,7 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         passes: args.passes.clone().unwrap_or_else(|| Pass::ALL.to_vec()),
         denoise: args.denoise != DenoiseMode::Off,
         exposure: args.exposure,
+        exr_half: args.half,
         output: out.to_string(),
         ..d.scene.render.clone()
     };
@@ -459,11 +465,11 @@ pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposu
     modelcraft_render::output::write_png(path, film, denoised, exposure, None)
 }
 
-/// Write the film as one OpenEXR part of 32-bit float channels: `R G B` (linear radiance, not
+/// Write the film as one OpenEXR part of float channels (16-bit with `half`, depth always 32): `R G B` (linear radiance, not
 /// exposed or tone-mapped), then the passes in the customary layer names (`albedo.R/G/B`,
 /// `N.X/Y/Z`, `Z`, `motion.X/Y`, `variance`).
-pub fn write_exr(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, passes: &[Pass]) -> Result<(), String> {
-    modelcraft_render::output::write_exr(path, film, denoised, passes, None)
+pub fn write_exr(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, passes: &[Pass], half: bool) -> Result<(), String> {
+    modelcraft_render::output::write_exr(path, film, denoised, passes, None, half)
 }
 
 /// The whole command: load or build the scene, render, write the image, describe the run.
@@ -493,7 +499,7 @@ pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -
     }
     let filtered = report.denoised.as_ref().map(|(image, _)| image.as_slice());
     if lower.ends_with(".exr") {
-        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL))?;
+        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), args.half)?;
     } else {
         write_png(Path::new(out), &report.film, filtered, args.exposure)?;
     }
@@ -535,6 +541,7 @@ mod tests {
         let kinds = parse(&args(&["--diffuse-bounces", "2", "--transmission-bounces", "0"])).unwrap();
         assert_eq!(kinds.lobe_bounces, [2, RenderArgs::default().lobe_bounces[1], 0]);
         assert!(parse(&args(&["--glossy-bounces", "-1"])).is_err());
+        assert!(parse(&args(&["--half"])).unwrap().half && !RenderArgs::default().half);
         assert_eq!(parse(&args(&["--clamp", "8"])).unwrap().clamp, 8.0);
         assert!(parse(&args(&["--clamp", "-1"])).is_err() && parse(&args(&["--clamp", "NaN"])).is_err());
         assert!(parse(&args(&["--width", "wide"])).is_err());

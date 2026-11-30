@@ -131,6 +131,33 @@ impl LightData {
     }
 }
 
+/// The colour of a black body at `kelvin`, as linear sRGB scaled so its luminance is 1.
+///
+/// Planck's law integrated against the CIE 1931 colour matching functions, which are taken from
+/// the multi-lobe analytic fit of Wyman, Sloan and Shirley ("Simple Analytic Approximations to
+/// the CIE XYZ Color Matching Functions", JCGT 2013), every 5 nm from 380 to 780 nm, then the
+/// XYZ to linear sRGB matrix of IEC 61966-2-1. Negative channels (very hot or cold colours are
+/// outside sRGB) are clipped to zero.
+pub fn blackbody_rgb(kelvin: f32) -> [f32; 3] {
+    let t = if kelvin.is_finite() { f64::from(kelvin).clamp(500.0, 100_000.0) } else { f64::from(NEUTRAL_KELVIN) };
+    let lobe = |x: f64, mu: f64, s1: f64, s2: f64| {
+        let s = if x < mu { s1 } else { s2 };
+        (-0.5 * ((x - mu) / s).powi(2)).exp()
+    };
+    let (mut x, mut y, mut z) = (0.0f64, 0.0f64, 0.0f64);
+    for i in 0..=80 {
+        let nm = 380.0 + 5.0 * f64::from(i);
+        let m = nm * 1e-9;
+        let planck = m.powi(-5) / ((1.438_776_877e-2 / (m * t)).exp() - 1.0);
+        x += planck * (1.056 * lobe(nm, 599.8, 37.9, 31.0) + 0.362 * lobe(nm, 442.0, 16.0, 26.7) - 0.065 * lobe(nm, 501.1, 20.4, 26.2));
+        y += planck * (0.821 * lobe(nm, 568.8, 46.9, 40.5) + 0.286 * lobe(nm, 530.9, 16.3, 31.1));
+        z += planck * (1.217 * lobe(nm, 437.0, 11.8, 36.0) + 0.681 * lobe(nm, 459.0, 26.0, 13.8));
+    }
+    let rgb = [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.2040 * y + 1.0570 * z].map(|c| c.max(0.0));
+    let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    if lum.is_finite() && lum > 0.0 { rgb.map(|c| (c / lum) as f32) } else { [1.0; 3] }
+}
+
 /// The settings of a camera object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -151,7 +178,21 @@ pub struct CameraData {
     /// A flat (parallel) view that sees `ortho_height` metres vertically.
     pub orthographic: bool,
     pub ortho_height: f32,
+    /// Straight blades of the aperture (3 to 16): out-of-focus highlights take that many sides;
+    /// 0 is a round opening.
+    pub blades: u32,
+    /// Turn of the blade polygon, degrees.
+    pub blade_rotation: f32,
+    /// Radial lens distortion, -0.5 to 0.5: positive bows straight lines outwards (barrel),
+    /// negative inwards (pincushion).
+    pub distortion: f32,
+    /// The colour temperature (kelvin) that pictures show as white: light of a lower
+    /// temperature looks neutral when this is set to it. 6500 changes nothing.
+    pub white_balance: f32,
 }
+
+/// The neutral white balance, kelvin.
+pub const NEUTRAL_KELVIN: f32 = 6500.0;
 
 impl Default for CameraData {
     fn default() -> Self {
@@ -165,6 +206,10 @@ impl Default for CameraData {
             f_stop: 0.0,
             orthographic: false,
             ortho_height: 5.0,
+            blades: 0,
+            blade_rotation: 0.0,
+            distortion: 0.0,
+            white_balance: NEUTRAL_KELVIN,
         }
     }
 }
@@ -185,7 +230,21 @@ impl CameraData {
             f_stop: if self.f_stop.is_finite() && self.f_stop > 0.0 { self.f_stop.clamp(0.5, 64.0) } else { 0.0 },
             orthographic: self.orthographic,
             ortho_height: num(self.ortho_height, 1e-3, 1e6, d.ortho_height),
+            blades: if self.blades >= 3 { self.blades.min(16) } else { 0 },
+            blade_rotation: if self.blade_rotation.is_finite() { self.blade_rotation.rem_euclid(360.0) } else { 0.0 },
+            distortion: num(self.distortion, -0.5, 0.5, 0.0),
+            white_balance: num(self.white_balance, 1000.0, 40_000.0, NEUTRAL_KELVIN),
         }
+    }
+
+    /// The gain on each colour channel that makes light of the white balance temperature
+    /// neutral, relative to [`NEUTRAL_KELVIN`], with its luminance kept at 1.
+    pub fn white_balance_gain(&self) -> [f32; 3] {
+        let s = self.sanitized();
+        let (t, n) = (blackbody_rgb(s.white_balance), blackbody_rgb(NEUTRAL_KELVIN));
+        let g = [0, 1, 2].map(|k| if t[k] > 1e-6 { (n[k] / t[k]).clamp(1.0 / 64.0, 64.0) } else { 64.0 });
+        let lum = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
+        if lum.is_finite() && lum > 0.0 { g.map(|v| v / lum) } else { [1.0; 3] }
     }
 
     /// Width over height of the film.
@@ -307,6 +366,8 @@ pub struct RenderConfig {
     pub format: OutputFormat,
     /// What an EXR holds besides the picture.
     pub passes: Vec<Pass>,
+    /// Write an EXR's colour layers as 16-bit (half) floats, half the size; depth stays 32-bit.
+    pub exr_half: bool,
     /// The part of the picture to keep, as fractions of its size: left, top, right, bottom.
     pub region: Option<[f32; 4]>,
     /// Filter the noise out of finished pictures.
@@ -332,6 +393,7 @@ impl Default for RenderConfig {
             frame_step: 1,
             format: OutputFormat::Png,
             passes: Vec::new(),
+            exr_half: false,
             region: None,
             denoise: false,
             exposure: 0.0,
@@ -372,6 +434,7 @@ impl RenderConfig {
             frame_step: self.frame_step.clamp(1, 10_000),
             format: self.format,
             passes,
+            exr_half: self.exr_half,
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
@@ -496,6 +559,33 @@ mod tests {
         assert_eq!(c.aperture_radius(), 0.0);
         let open = CameraData { f_stop: 2.0, ..c };
         assert!((open.aperture_radius() - 0.0125).abs() < 1e-7, "{}", open.aperture_radius());
+    }
+
+    #[test]
+    fn black_bodies_go_from_red_to_blue_and_white_balance_neutralizes_them() {
+        let warm = blackbody_rgb(2700.0);
+        let cool = blackbody_rgb(12_000.0);
+        assert!(warm[0] > warm[1] && warm[1] > warm[2], "a candle-warm light is red-orange: {warm:?}");
+        assert!(cool[2] > cool[0], "a hot one is blue: {cool:?}");
+        // The neutral setting changes nothing.
+        let n = CameraData::default().white_balance_gain();
+        assert!(n.iter().all(|g| (g - 1.0).abs() < 1e-5), "{n:?}");
+        // Balanced for 3000 K, light of 3000 K comes out the colour of the neutral white.
+        let g = CameraData { white_balance: 3000.0, ..Default::default() }.white_balance_gain();
+        let (t, w) = (blackbody_rgb(3000.0), blackbody_rgb(NEUTRAL_KELVIN));
+        let seen = [t[0] * g[0], t[1] * g[1], t[2] * g[2]];
+        for k in 0..3 {
+            assert!((seen[k] / seen[1] - w[k] / w[1]).abs() < 1e-3, "{seen:?} vs {w:?}");
+        }
+        assert!(g[2] > g[0], "a warm balance adds blue: {g:?}");
+        // Hostile settings are held in range.
+        let h = CameraData { blades: 2, blade_rotation: f32::NAN, distortion: 9.0, white_balance: f32::INFINITY, ..Default::default() }.sanitized();
+        assert_eq!((h.blades, h.blade_rotation, h.distortion, h.white_balance), (0, 0.0, 0.5, NEUTRAL_KELVIN));
+        assert_eq!(CameraData { blades: 99, blade_rotation: -30.0, ..Default::default() }.sanitized().blades, 16);
+        assert!(blackbody_rgb(f32::NAN).iter().chain(blackbody_rgb(1e9).iter()).all(|c| c.is_finite()));
+        // A camera saved before these settings reads with neutral ones.
+        let old: CameraData = serde_json::from_str(r#"{"focal_length":35}"#).unwrap();
+        assert_eq!((old.blades, old.distortion, old.white_balance), (0, 0.0, NEUTRAL_KELVIN));
     }
 
     #[test]
