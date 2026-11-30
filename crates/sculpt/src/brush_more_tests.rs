@@ -179,3 +179,37 @@ fn radial_symmetry_repeats_a_dab_around_the_axis() {
     assert_eq!(old, Symmetry { x: true, ..Symmetry::default() });
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"x":true,"y":false,"z":false}"#);
 }
+
+// ---------------------------------------------------------------- Restore and the morph target
+
+#[test]
+fn restore_brings_the_surface_back_to_the_morph_target_and_inverted_away() {
+    let mut s = ball(24);
+    let target = std::sync::Arc::new(s.positions.clone());
+    // Sculpt a bump, then restore over it.
+    stroke(&mut s, BrushSettings::new(BrushKind::Draw, 0.5), Vec3::Y, -Vec3::Y, Vec3::ZERO, 8, false);
+    let far = |s: &SculptMesh| s.positions.iter().zip(target.iter()).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let bumped = far(&s);
+    assert!(bumped > 1e-3);
+    // Without a target the brush changes nothing.
+    let before = s.positions.clone();
+    stroke(&mut s, BrushSettings::new(BrushKind::Restore, 0.6), Vec3::Y, -Vec3::Y, Vec3::ZERO, 4, false);
+    assert_eq!(s.positions, before);
+    // A target of the wrong length is not taken.
+    s.set_morph(Some(std::sync::Arc::new(vec![Vec3::ZERO; 3])));
+    assert!(!s.has_morph());
+    s.set_morph(Some(target.clone()));
+    assert!(s.has_morph());
+    let mut b = BrushSettings::new(BrushKind::Restore, 0.6);
+    b.strength = 1.0;
+    stroke(&mut s, b.clone(), Vec3::Y, -Vec3::Y, Vec3::ZERO, 12, false);
+    let restored = far(&s);
+    assert!(restored < bumped * 0.2, "{restored} vs {bumped}");
+    // Inverted, it pushes the difference further.
+    stroke(&mut s, BrushSettings::new(BrushKind::Draw, 0.5), Vec3::Y, -Vec3::Y, Vec3::ZERO, 8, false);
+    let again = far(&s);
+    b.invert = true;
+    stroke(&mut s, b, Vec3::Y, -Vec3::Y, Vec3::ZERO, 4, false);
+    assert!(far(&s) > again);
+    assert!(s.positions.iter().all(|p| p.is_finite()));
+}
