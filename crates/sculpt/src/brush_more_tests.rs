@@ -263,6 +263,7 @@ fn hostile_picture_lists_are_dropped_not_trusted() {
     let many: Vec<StampPicture> = (0..200u32).map(|k| StampPicture::new("p", 4, k.to_le_bytes().repeat(4)).unwrap()).collect();
     assert_eq!(crate::alpha::repaired(&many).len(), crate::alpha::MAX_PICTURES);
     assert_eq!(crate::alpha::sample(&[], usize::MAX, 0.0, 0.0), 0.0, "a side whose square overflows samples as empty");
+}
 
 // ---------------------------------------------------------------- Restore and the morph target
 
