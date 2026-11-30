@@ -38,9 +38,8 @@ pub struct HairData {
     /// A bake restarts from this seed; the same seed gives the same cache.
     #[serde(default = "one")]
     pub seed: u64,
-    /// The guides at every baked frame (frame after frame, all guide points). Not saved with the
-    /// project: it is derived data, and the bake command in the undo history rebuilds it when a
-    /// project is opened.
+    /// The guides at every baked frame (frame after frame, all guide points). Saved next to the
+    /// project as a point-cache blob, not in the project JSON.
     #[serde(skip)]
     pub baked: Option<Arc<FrameCache>>,
     /// Instanced fur: copies of the hair object's first mesh child (a plain feather card without
