@@ -1,0 +1,1 @@
+| 2026-11-30 | Imported sculpt stamp pictures: Import Stamp Picture reads an image as a grey 128 × 128 picture kept with the project (`add_stamp_picture`, `remove_stamp_picture`, at most 64), listed in the Stamp box with a turn angle; strokes name pictures by a hash of their values and replay exactly; kittest |
