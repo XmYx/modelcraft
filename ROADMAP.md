@@ -8,9 +8,9 @@
 
 | | Value | Kind |
 |---|---|---|
-| Weighted parity with the full products (goal: 90 %) | 53.0 % | counted (`cargo xtask parity`) |
-| Row parity, 379 in-scope rows of the full-product map | 60.3 % | counted |
-| UI parity, 46 rows of the reference layout | 53.3 % | counted |
+| Weighted parity with the full products (goal: 90 %) | 53.3 % | counted (`cargo xtask parity`) |
+| Row parity, 379 in-scope rows of the full-product map | 60.6 % | counted |
+| UI parity, 46 rows of the reference layout | 55.4 % | counted |
 | Effort to 90 % weighted parity | ≈ 2,760 agent hours | estimated from row sizes ([gaps.md](docs/gaps.md)) |
 | Viewport, 2.0 M triangles (RTX 4090) | 296 fps orbit, 283 fps sculpting | measured |
 | Sculpt dab, 1.0 M quads | 0.2–0.4 ms engine, 1.2 ms in app | measured |
@@ -48,6 +48,6 @@ planned. See [docs/cli.md](docs/cli.md).
 
 | Date | Change | Summary |
 |---|---|---|
-| 2026-11-30 | minor | Headline refreshed after pass 3, wave 1: 379 rows, weighted 53.0 %, row 60.3 %, UI 53.3 % |
+| 2026-11-30 | minor | Headline refreshed after pass 3, wave 1: 379 rows, weighted 53.3 %, row 60.6 %, UI 55.4 % |
 | 2026-11-17 | minor | Headline numbers from the full-product parity map (330 rows, area weights, row sizes) |
 | 2026-11-17 | major | First roadmap with the vertical slice |

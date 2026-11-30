@@ -23,12 +23,12 @@ never estimated by hand.
 | | Value | Kind |
 |---|---|---|
 | In-scope feature rows | 379 | counted |
-| Done / exceeds / partial / missing | 168 / 7 / 107 / 97 | counted |
+| Done / exceeds / partial / missing | 168 / 7 / 109 / 95 | counted |
 | Out of scope (not in any denominator) | 4 | counted |
-| **Row parity**, (D + X + ½·P) / rows | **60.3 %** | counted |
-| **Weighted parity**, area weights × size-weighted rows | **53.0 %** | counted |
-| Size-weighted parity over all rows, no area weights | 50.9 % | counted |
-| **UI parity**, rows of the reference-layout area | **53.3 %** | counted |
+| **Row parity**, (D + X + ½·P) / rows | **60.6 %** | counted |
+| **Weighted parity**, area weights × size-weighted rows | **53.3 %** | counted |
+| Size-weighted parity over all rows, no area weights | 51.6 % | counted |
+| **UI parity**, rows of the reference-layout area | **55.4 %** | counted |
 
 | Area | Weight | Rows | D | X | P | M | Out | Row parity | Effort parity |
 |---|---|---|---|---|---|---|---|---|---|
@@ -57,7 +57,7 @@ never estimated by hand.
 | Pipeline formats and referencing | 6 (4 %) | 15 | 9 | 1 | 1 | 4 | 1 | 70 % | 50 % |
 | UI and workspaces | 4 (3 %) | 14 | 12 | 1 | 1 | 0 | 0 | 96 % | 95 % |
 | Stability and performance | 3 (2 %) | 6 | 4 | 1 | 1 | 0 | 0 | 92 % | 88 % |
-| UI parity with the reference layout | 5 (4 %) | 46 | 7 | 0 | 35 | 4 | 0 | 53 % | 45 % |
+| UI parity with the reference layout | 5 (4 %) | 46 | 7 | 0 | 37 | 2 | 0 | 55 % | 50 % |
 <!-- parity:end -->
 
 Measured outside the map (see [performance.md](performance.md)): viewport 296 fps orbiting and
