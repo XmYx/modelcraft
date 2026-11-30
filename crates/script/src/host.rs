@@ -195,6 +195,7 @@ impl Shared {
             | Command::SetMaterial { .. }
             | Command::SetPrimitive { .. }
             | Command::SetCageLevels { .. }
+            | Command::SetCageRenderLevels { .. }
             | Command::SetDeformer { .. }
             | Command::AddStep { .. }
             | Command::SetStep { .. }

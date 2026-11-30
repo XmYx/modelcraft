@@ -63,6 +63,8 @@ pub use modelcraft_uvpack as uvpack;
 #[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
+mod cage_tests;
+#[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod deformer_tests;

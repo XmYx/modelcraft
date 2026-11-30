@@ -410,6 +410,10 @@ pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, option
 /// [`export_scene`] without the last step: the returned builder still has to build its
 /// acceleration structure, which a caller can do on another thread.
 pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<SceneBuilder, SceneError> {
+    // Smooth cages with their own render levels evaluate apart from the viewport's cache.
+    if scene.has_render_levels() && !eval.is_render() {
+        return export_builder(scene, &mut Evaluator::for_render(), camera, options);
+    }
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };

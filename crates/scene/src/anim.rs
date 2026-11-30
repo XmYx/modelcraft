@@ -688,7 +688,7 @@ mod tests {
         // Other kinds are walked as they are saved.
         let d = s.add("Bend", ObjectKind::Deformer { deformer: Deformer::Bend { angle: 90.0 }, limits: Default::default(), target: None }, Some(id)).unwrap();
         assert_eq!(s.attr(d, "deformer.angle"), Some(90.0));
-        let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 2 }, None).unwrap();
+        let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 2, render_levels: None }, None).unwrap();
         assert_eq!(s.set_attr(cage, "levels", 3.0), Ok(true));
     }
 

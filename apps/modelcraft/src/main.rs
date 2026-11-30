@@ -7,7 +7,8 @@
 #![forbid(unsafe_code)]
 
 #[macro_use]
-mod i18n;
+#[cfg(test)]
+mod cage_ui_tests;
 mod actions;
 mod agents;
 mod anim_ui;
@@ -64,6 +65,7 @@ mod gpu;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+mod i18n;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
