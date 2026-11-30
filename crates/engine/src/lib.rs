@@ -76,6 +76,8 @@ mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
+mod copy_weights_tests;
+#[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
 mod formats_tests;
