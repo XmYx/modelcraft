@@ -245,6 +245,8 @@ pub struct ModelApp {
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
     /// The icon columns (tools on the left, create on the right) are shown; off by default.
     pub icon_palettes: bool,
+    /// The transport strip under the viewport.
+    pub time_bar: crate::time_bar::TimeBar,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -422,6 +424,7 @@ impl ModelApp {
             variants: Default::default(),
             scene_nodes: Default::default(),
             icon_palettes: false,
+            time_bar: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
@@ -1050,6 +1053,10 @@ impl ModelApp {
                 self.layouts.raise(crate::dock::Pane::Variants);
                 let idx = PanelId::ALL.iter().position(|x| *x == PanelId::Variants).unwrap_or(0);
                 ctx.memory_mut(|m| m.request_focus(egui::Id::unique(("panel-focus", idx))));
+            }
+            TimeBar => {
+                self.time_bar.hidden = !self.time_bar.hidden;
+                self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
