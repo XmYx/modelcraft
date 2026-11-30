@@ -204,6 +204,8 @@ mod variants_ui_tests;
 mod view_extras;
 #[cfg(test)]
 mod view_extras_tests;
+#[cfg(test)]
+mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
