@@ -39,6 +39,8 @@ pub struct ViewOptions {
     pub safe_frames: Option<bool>,
     /// How surfaces are shaded: the studio light on object colours or a fixed look.
     pub look: modelcraft_render::gpu::Look,
+    /// What the Filter menu leaves out of this view (bits of [`Part`]).
+    pub hidden: u8,
 }
 
 pub fn look_label(l: modelcraft_render::gpu::Look) -> String {
@@ -50,6 +52,75 @@ pub fn look_label(l: modelcraft_render::gpu::Look) -> String {
         Look::Chrome => tl!("Chrome"),
         Look::Toon => tl!("Toon"),
         Look::Normals => tl!("Normal Colours"),
+    }
+}
+
+/// The kinds of thing a view's Filter menu shows or hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Geometry,
+    Splines,
+    LightsAndCameras,
+    Bones,
+    MotionPaths,
+    HairGuides,
+    Wireframes,
+}
+
+pub const PARTS: [Part; 7] = [Part::Geometry, Part::Splines, Part::LightsAndCameras, Part::Bones, Part::MotionPaths, Part::HairGuides, Part::Wireframes];
+
+impl Part {
+    pub fn label(self) -> String {
+        match self {
+            Part::Geometry => tl!("Meshes, generators and clones"),
+            Part::Splines => tl!("Splines"),
+            Part::LightsAndCameras => tl!("Lights and cameras"),
+            Part::Bones => tl!("Bones"),
+            Part::MotionPaths => tl!("Motion paths"),
+            Part::HairGuides => tl!("Hair guides"),
+            Part::Wireframes => tl!("Wireframes and cages"),
+        }
+    }
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// Whether view `i` shows this kind of thing.
+pub fn shows(app: &ModelApp, i: usize, p: Part) -> bool {
+    app.views.get(i).is_none_or(|v| v.options.hidden & p.bit() == 0)
+}
+
+fn filter_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
+    for p in PARTS {
+        let mut on = shows(app, i, p);
+        if ui.checkbox(&mut on, p.label()).changed() {
+            app.views[i].options.hidden ^= p.bit();
+        }
+    }
+    ui.separator();
+    if ui.button(tl!("Show Everything")).clicked() {
+        app.views[i].options.hidden = 0;
+        ui.close();
+    }
+}
+
+fn panel_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
+    if ui.radio(!app.quad, tl!("Single View")).clicked() {
+        app.quad = false;
+        app.active_view = i;
+        ui.close();
+    }
+    if ui.radio(app.quad, tl!("Four Views")).clicked() {
+        app.quad = true;
+        ui.close();
+    }
+    ui.separator();
+    let r = ui.add_enabled(app.quad, egui::Button::new(tl!("Show This View Alone")));
+    if r.clicked() {
+        app.quad = false;
+        app.active_view = i;
+        ui.close();
     }
 }
 
@@ -95,6 +166,8 @@ pub fn header(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
         menu(ui, app, tl!("Display"), &|ui, app| display_menu(ui, app, i));
         menu(ui, app, tl!("Options"), &|ui, app| options_menu(ui, app, i));
         menu(ui, app, tl!("Camera"), &|ui, app| camera_menu(ui, app, i));
+        menu(ui, app, tl!("Filter"), &|ui, app| filter_menu(ui, app, i));
+        menu(ui, app, tl!("Panel"), &|ui, app| panel_menu(ui, app, i));
         ui.add_space(6.0);
         ui.label(RichText::new(view.clone()).color(if active { theme::ACCENT } else { theme::TEXT_DIM }).size(12.0));
     });
