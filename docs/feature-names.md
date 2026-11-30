@@ -112,3 +112,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
 | Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |
+| Isolate Selection, Hide Selected, Hide Unselected, Unhide All; Safe Frames; Editor Camera | view isolation, hiding and the render-frame overlay | Generic viewing words | Use |
