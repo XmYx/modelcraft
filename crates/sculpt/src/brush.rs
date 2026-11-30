@@ -60,6 +60,9 @@ pub enum BrushKind {
     /// Bring the surface back towards the stored morph target (inverted: push it further away
     /// from it). Does nothing where there is no target.
     Restore,
+    /// The surface acts like cloth: pushed along the stroke (or gathered on a still dab), it
+    /// keeps its edge lengths and so folds and wrinkles ([`crate::cloth`]).
+    Cloth,
 }
 
 pub const KINDS: &[BrushKind] = &[
@@ -86,6 +89,7 @@ pub const KINDS: &[BrushKind] = &[
     BrushKind::ElasticMove,
     BrushKind::Scrape,
     BrushKind::Restore,
+    BrushKind::Cloth,
 ];
 
 impl BrushKind {
@@ -114,6 +118,7 @@ impl BrushKind {
             BrushKind::ElasticMove => "Elastic move",
             BrushKind::Scrape => "Scrape",
             BrushKind::Restore => "Restore",
+            BrushKind::Cloth => "Cloth",
         }
     }
 
@@ -431,6 +436,11 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
             && (!matches!(b.kind, BrushKind::Grab | BrushKind::SurfaceGrab | BrushKind::Rotate) || first)
         {
             m.refine_sphere(st, center, radius, edge);
+        }
+        if b.kind == BrushKind::Cloth {
+            let moved = crate::cloth::dab(m, &b, center, mirror * dab.grab_delta, radius, strength, sign);
+            commit(m, st, &moved);
+            continue;
         }
         if b.kind == BrushKind::ElasticMove {
             elastic_move(m, st, center, mirror * dab.grab_delta, radius, strength.max(if b.pressure_strength { 0.0 } else { 1.0 }));

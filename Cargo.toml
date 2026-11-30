@@ -46,6 +46,9 @@ craft-hdr = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa1
 craft-exr = { git = "https://github.com/storytold/craft-libs", rev = "83fa9a5dbab5b94d197d83857f07ad72425a72f9", version = "=0.1.0", features = ["decode"] }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
+# viewport preview capture to H.264 MP4: the encoder alone, and the MP4 muxer
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0", default-features = false, features = ["h264-encode"] }
+craft-media = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
 # the soundtrack: decoding (native decoders only) and playback
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0", default-features = false, features = ["decode-native"] }
 cpal = "0.16"

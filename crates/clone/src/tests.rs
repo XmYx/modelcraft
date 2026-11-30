@@ -30,7 +30,7 @@ fn every_kind_has_a_default_and_names_itself() {
         let c = Cloner::default_of(k).expect("default");
         assert_eq!(c.kind(), *k);
     }
-    assert!(Cloner::default_of("honeycomb").is_none());
+    assert!(Cloner::default_of("hexagons").is_none());
 }
 
 #[test]
@@ -258,4 +258,30 @@ proptest! {
             prop_assert!(s.is_finite() && s.min_element() > 0.0);
         }
     }
+}
+
+#[test]
+fn honeycomb_rows_are_shifted_packed_and_centred() {
+    let c = Cloner { layout: Layout::Honeycomb { count: [4, 3], spacing: 2.0, axis: Axis::Y }, seed: 0 };
+    let set = c.generate(None).expect("honeycomb");
+    assert_eq!(set.len(), 12);
+    // In the XZ plane (across Y), rows along Z.
+    assert!(set.instances.iter().all(|i| i.matrix.w_axis.y.abs() < 1e-6));
+    let row = 2.0 * 3f32.sqrt() / 2.0;
+    assert!(((translation(&set, 4) - translation(&set, 0)).x - (row)).abs() < 1e-5, "rows packed sqrt(3)/2 apart");
+    // The second row is shifted half a step along Z.
+    assert!(((translation(&set, 4) - translation(&set, 0)).z - 1.0).abs() < 1e-5);
+    // Every inner clone has six neighbours one spacing away.
+    let p = translation(&set, 5);
+    let near = (0..12).filter(|j| *j != 5 && ((translation(&set, *j) - p).length() - 2.0).abs() < 1e-4).count();
+    assert_eq!(near, 6);
+    // Centred on the origin.
+    let mean = set.instances.iter().map(|i| i.matrix.w_axis.truncate()).sum::<Vec3>() / 12.0;
+    assert!(mean.length() < 1e-4, "{mean}");
+    // Capped like a grid.
+    let big = Cloner { layout: Layout::Honeycomb { count: [u32::MAX, u32::MAX], spacing: f32::NAN, axis: Axis::Z }, seed: 0 };
+    let set = big.generate(None).expect("capped");
+    assert_eq!(set.len(), MAX_CLONES);
+    assert!(set.truncated);
+    assert!(set.instances.iter().all(|i| i.matrix.is_finite()));
 }

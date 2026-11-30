@@ -82,6 +82,29 @@ pub struct ClothSettings {
     pub pin_follow: Option<u64>,
     /// The scene object ids of the objects to collide with; every other visible mesh without any.
     pub collide_with: Vec<u64>,
+    /// Soft bodies: how strongly the enclosed volume is kept, 0 (not at all) to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume: f32,
+    /// Soft bodies: how strongly the rest shape is kept (shape matching), 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shape: f32,
+    /// Soft bodies: the volume kept, as a multiple of the rest volume (above 1 inflates).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub inflate: f32,
+    /// Tearing: an edge stretched past this many times its rest length tears, and the faces on
+    /// both sides of it are removed. 0 is off; otherwise 1.05 to 100. Soft bodies do not tear.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tear: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+fn one() -> f32 {
+    1.0
 }
 
 impl Default for ClothSettings {
@@ -103,7 +126,18 @@ impl Default for ClothSettings {
             pin_mask: false,
             pin_follow: None,
             collide_with: Vec::new(),
+            volume: 0.0,
+            shape: 0.0,
+            inflate: 1.0,
+            tear: 0.0,
         }
+    }
+}
+
+impl ClothSettings {
+    /// Settings for a soft body: a closed mesh that keeps its volume and springs back to shape.
+    pub fn soft() -> ClothSettings {
+        ClothSettings { stretch: 0.8, shear: 0.8, bend: 0.6, damping: 0.6, iterations: 4, volume: 1.0, shape: 0.15, ..ClothSettings::default() }
     }
 }
 
@@ -130,7 +164,36 @@ impl ClothSettings {
         self.collide_with.sort_unstable();
         self.collide_with.dedup();
         self.collide_with.truncate(1024);
+        self.volume = fin(self.volume, 0.0, 1.0, 0.0);
+        self.shape = fin(self.shape, 0.0, 1.0, 0.0);
+        self.inflate = fin(self.inflate, 0.1, 10.0, 1.0);
+        self.tear = if self.tear.is_finite() && self.tear > 0.0 && self.volume == 0.0 && self.shape == 0.0 { self.tear.clamp(MIN_TEAR, MAX_TEAR) } else { 0.0 };
     }
+}
+
+/// The smallest stretch an edge can tear at, as a multiple of its rest length.
+pub const MIN_TEAR: f32 = 1.05;
+/// The largest.
+pub const MAX_TEAR: f32 = 100.0;
+/// No face: an edge or hinge side without one.
+const NO_FACE: u32 = u32::MAX;
+
+/// Which faces a tearing cloth has lost, from the attributes it bakes beside its points: face
+/// `f` is component `f % 3` of attribute `f / 3`, 1 when torn away (0.5 or more after the cache
+/// blends two frames). Faces past the attributes are whole.
+pub fn torn_faces(attributes: &[Vec3], faces: usize) -> Vec<bool> {
+    (0..faces)
+        .map(|f| {
+            attributes.get(f / 3).is_some_and(|a| {
+                let v = match f % 3 {
+                    0 => a.x,
+                    1 => a.y,
+                    _ => a.z,
+                };
+                v >= 0.5
+            })
+        })
+        .collect()
 }
 
 /// `ω² dt²` for a stiffness: the quantity compliance depends on. `None` is rigid (zero compliance).
@@ -239,6 +302,22 @@ pub struct ClothSolver {
     stamp: Vec<u32>,
     stamp_now: u32,
     self_hash: SpatialHash,
+    /// Force objects of the scene that act on the cloth.
+    forces: crate::forces::ForceSet,
+    /// Soft bodies: the enclosed volume at rest, the shape to match and scratch space.
+    rest_volume: f32,
+    shape: Option<crate::softbody::ShapeMatch>,
+    grad: Vec<Vec3>,
+    free_w: Vec<f32>,
+    /// Tearing (empty when off): the faces still there, the (up to two) faces of every stretch
+    /// edge and bend hinge, the face of every shear diagonal, and which constraints still act.
+    face_alive: Vec<bool>,
+    stretch_faces: Vec<[u32; 2]>,
+    shear_faces: Vec<u32>,
+    bend_faces: Vec<[u32; 2]>,
+    stretch_alive: Vec<bool>,
+    shear_alive: Vec<bool>,
+    bend_alive: Vec<bool>,
 }
 
 fn tri_area_vec(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
@@ -246,6 +325,12 @@ fn tri_area_vec(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 }
 
 impl ClothSolver {
+    /// Let the scene's force objects act on the cloth (at most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: crate::forces::ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     /// Check the description and build the constraints.
     pub fn new(mut desc: ClothDesc, provider: Option<ColliderProvider>) -> Result<ClothSolver, SimError> {
         let n = desc.points.len();
@@ -256,12 +341,19 @@ impl ClothSolver {
             return Err(SimError::Invalid("a cloth vertex is not a finite position".into()));
         }
         desc.settings.sanitize();
+        let tearing = desc.settings.tear > 0.0;
+        // The torn faces travel in the attributes, three to a point.
+        if tearing && desc.polygons.len() > n.saturating_mul(3) {
+            return Err(SimError::Invalid("a cloth that tears may have at most three faces for every vertex".into()));
+        }
         let mut tris: Vec<[u32; 3]> = Vec::new();
-        let mut edges: Vec<(u32, u32)> = Vec::new();
-        // For every polygon edge: the vertex opposite it in the triangle that holds it.
-        let mut hinge: Vec<((u32, u32), u32)> = Vec::new();
-        let mut shear: Vec<(u32, u32)> = Vec::new();
-        for poly in &desc.polygons {
+        // Every polygon edge with the face that holds it.
+        let mut edges: Vec<((u32, u32), u32)> = Vec::new();
+        // For every polygon edge: the vertex opposite it in the triangle that holds it, and the face.
+        let mut hinge: Vec<((u32, u32), u32, u32)> = Vec::new();
+        let mut shear: Vec<((u32, u32), u32)> = Vec::new();
+        for (face, poly) in desc.polygons.iter().enumerate() {
+            let face = face as u32;
             if poly.len() < 3 || poly.iter().any(|i| *i as usize >= n) {
                 continue;
             }
@@ -274,7 +366,7 @@ impl ClothSolver {
                     continue;
                 }
                 let e = (a.min(b), a.max(b));
-                edges.push(e);
+                edges.push((e, face));
                 // The fan triangle that holds this edge, and its third vertex.
                 let third = if poly.len() == 3 {
                     poly[(k + 2) % 3]
@@ -286,21 +378,32 @@ impl ClothSolver {
                     poly[0]
                 };
                 if third != a && third != b {
-                    hinge.push((e, third));
+                    hinge.push((e, third, face));
                 }
             }
             if poly.len() == 4 {
-                shear.push((poly[0], poly[2]));
-                shear.push((poly[1], poly[3]));
+                shear.push(((poly[0], poly[2]), face));
+                shear.push(((poly[1], poly[3]), face));
             }
         }
         if tris.is_empty() {
             return Err(SimError::Invalid("a cloth needs at least one face".into()));
         }
+        // One entry per edge, with up to two of the faces that hold it.
         edges.sort_unstable();
-        edges.dedup();
+        let mut edge_faces: Vec<((u32, u32), [u32; 2])> = Vec::new();
+        for (e, f) in edges {
+            match edge_faces.last_mut() {
+                Some((last, faces)) if *last == e => {
+                    if faces[1] == NO_FACE && faces[0] != f {
+                        faces[1] = f;
+                    }
+                }
+                _ => edge_faces.push((e, [f, NO_FACE])),
+            }
+        }
         hinge.sort_unstable();
-        let mut bend_hinges: Vec<(u32, u32, u32, u32)> = Vec::new();
+        let mut bend_hinges: Vec<((u32, u32, u32, u32), [u32; 2])> = Vec::new();
         let mut i = 0;
         while i < hinge.len() {
             let mut j = i;
@@ -310,33 +413,29 @@ impl ClothSolver {
             // Exactly two faces share the edge: the vertices opposite it are the hinge.
             if j - i == 2 && hinge[i].1 != hinge[i + 1].1 {
                 let ((a, b), (c, d)) = (hinge[i].0, (hinge[i].1, hinge[i + 1].1));
-                bend_hinges.push((a, b, c, d));
+                bend_hinges.push(((a, b, c, d), [hinge[i].2, hinge[i + 1].2]));
             }
             i = j;
         }
-        shear.iter_mut().for_each(|(a, b)| (*a, *b) = ((*a).min(*b), (*a).max(*b)));
+        shear.iter_mut().for_each(|((a, b), _)| (*a, *b) = ((*a).min(*b), (*a).max(*b)));
         shear.sort_unstable();
-        shear.dedup();
-        if edges.len() + shear.len() + bend_hinges.len() > MAX_CONSTRAINTS {
+        shear.dedup_by_key(|(e, _)| *e);
+        if edge_faces.len() + shear.len() + bend_hinges.len() > MAX_CONSTRAINTS {
             return Err(SimError::Invalid("the cloth has too many constraints".into()));
         }
-        let links = |pairs: &[(u32, u32)]| -> Vec<Link> {
-            pairs
-                .iter()
-                .filter_map(|(a, b)| {
-                    let rest = desc.points[*a as usize].distance(desc.points[*b as usize]);
-                    (rest > 1e-6).then_some(Link { a: *a, b: *b, rest })
-                })
-                .collect()
+        let link = |a: u32, b: u32| -> Option<Link> {
+            let rest = desc.points[a as usize].distance(desc.points[b as usize]);
+            (rest > 1e-6).then_some(Link { a, b, rest })
         };
-        let (stretch, shear) = (links(&edges), links(&shear));
-        let bend: Vec<Hinge> = bend_hinges
+        let (stretch, stretch_faces): (Vec<Link>, Vec<[u32; 2]>) = edge_faces.iter().filter_map(|((a, b), f)| link(*a, *b).map(|l| (l, *f))).unzip();
+        let (shear, shear_faces): (Vec<Link>, Vec<u32>) = shear.iter().filter_map(|((a, b), f)| link(*a, *b).map(|l| (l, *f))).unzip();
+        let (bend, bend_faces): (Vec<Hinge>, Vec<[u32; 2]>) = bend_hinges
             .iter()
-            .filter_map(|(a, b, c, d)| {
+            .filter_map(|((a, b, c, d), f)| {
                 let q = |i: &u32| desc.points[*i as usize];
-                hinge_angle([q(a), q(b), q(c), q(d)]).map(|(rest, _)| Hinge { a: *a, b: *b, c: *c, d: *d, rest })
+                hinge_angle([q(a), q(b), q(c), q(d)]).map(|(rest, _)| (Hinge { a: *a, b: *b, c: *c, d: *d, rest }, *f))
             })
-            .collect();
+            .unzip();
         // Mass by area: a third of each triangle to each corner.
         let mut area = vec![0.0f32; n];
         for t in &tris {
@@ -361,7 +460,17 @@ impl ClothSolver {
         let bend_limit = 0.5 * stretch.iter().map(|l| l.rest).sum::<f32>() / stretch.len().max(1) as f32;
         let rest = desc.points.clone();
         let lambda = [vec![0.0; stretch.len()], vec![0.0; shear.len()], vec![0.0; bend.len()]];
+        // Soft bodies: what the volume and shape constraints hold (pinned vertices weigh nothing).
+        let rest_volume = crate::softbody::signed_volume(&rest, &tris) * desc.settings.inflate;
+        let free_w: Vec<f32> = w.iter().zip(&pinned).map(|(w, p)| if *p { 0.0 } else { *w }).collect();
+        let shape = (desc.settings.shape > 0.0).then(|| {
+            let masses: Vec<f32> = w.iter().map(|w| 1.0 / w.max(1e-9)).collect();
+            crate::softbody::ShapeMatch::new(&rest, &masses)
+        });
         let thickness = desc.settings.thickness;
+        let face_alive = if tearing { vec![true; desc.polygons.len()] } else { Vec::new() };
+        let (stretch_alive, shear_alive, bend_alive) = (vec![true; stretch.len()], vec![true; shear.len()], vec![true; bend.len()]);
+        let (stretch_faces, shear_faces, bend_faces) = if tearing { (stretch_faces, shear_faces, bend_faces) } else { (Vec::new(), Vec::new(), Vec::new()) };
         Ok(ClothSolver {
             x: rest.clone(),
             v: vec![Vec3::ZERO; n],
@@ -389,6 +498,18 @@ impl ClothSolver {
             stamp: Vec::new(),
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
+            forces: crate::forces::ForceSet::default(),
+            rest_volume,
+            shape,
+            grad: Vec::new(),
+            free_w,
+            face_alive,
+            stretch_faces,
+            shear_faces,
+            bend_faces,
+            stretch_alive,
+            shear_alive,
+            bend_alive,
             desc,
         })
     }
@@ -416,6 +537,57 @@ impl ClothSolver {
     /// Triangles of the cloth (fan-triangulated polygons).
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.tris
+    }
+
+    /// How many faces have torn away (0 for a cloth that does not tear).
+    pub fn torn_count(&self) -> usize {
+        self.face_alive.iter().filter(|a| !**a).count()
+    }
+
+    /// Tear every edge stretched past the tear length: the faces on both sides go, and with them
+    /// every constraint no face holds any more. Returns whether anything tore.
+    fn tear(&mut self) -> bool {
+        let ratio = self.desc.settings.tear;
+        if ratio <= 0.0 || self.face_alive.is_empty() {
+            return false;
+        }
+        let mut torn = false;
+        for (li, l) in self.stretch.iter().enumerate() {
+            if !self.stretch_alive.get(li).copied().unwrap_or(false) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (self.x.get(l.a as usize), self.x.get(l.b as usize)) else { continue };
+            if a.distance(*b) > l.rest * ratio {
+                for f in self.stretch_faces.get(li).copied().unwrap_or([NO_FACE; 2]) {
+                    if let Some(alive) = self.face_alive.get_mut(f as usize) {
+                        *alive = false;
+                    }
+                }
+                torn = true;
+            }
+        }
+        if torn {
+            self.refresh_alive();
+        }
+        torn
+    }
+
+    /// Which constraints act, from which faces are left: an edge while any of its faces is, a
+    /// diagonal while its quad is, a hinge while both of its faces are.
+    fn refresh_alive(&mut self) {
+        if self.face_alive.is_empty() {
+            return;
+        }
+        let alive = |f: u32| self.face_alive.get(f as usize).copied().unwrap_or(false);
+        for (a, f) in self.stretch_alive.iter_mut().zip(&self.stretch_faces) {
+            *a = alive(f[0]) || alive(f[1]);
+        }
+        for (a, f) in self.shear_alive.iter_mut().zip(&self.shear_faces) {
+            *a = alive(*f);
+        }
+        for (a, f) in self.bend_alive.iter_mut().zip(&self.bend_faces) {
+            *a = alive(f[0]) && alive(f[1]);
+        }
     }
 
     fn set_colliders(&mut self, frame: f64) {
@@ -532,10 +704,16 @@ impl ClothSolver {
 
     fn solve_constraints(&mut self, dt: f32) {
         let s = &self.desc.settings;
-        let kinds = [(&self.stretch, stiffness_omega(s.stretch, STRETCH_HZ, dt)), (&self.shear, stiffness_omega(s.shear, SHEAR_HZ, dt))];
-        for (k, (links, od)) in kinds.into_iter().enumerate() {
+        let kinds = [
+            (&self.stretch, &self.stretch_alive, stiffness_omega(s.stretch, STRETCH_HZ, dt)),
+            (&self.shear, &self.shear_alive, stiffness_omega(s.shear, SHEAR_HZ, dt)),
+        ];
+        for (k, (links, alive, od)) in kinds.into_iter().enumerate() {
             let lam = &mut self.lambda[k];
             for (li, l) in links.iter().enumerate() {
+                if !alive.get(li).copied().unwrap_or(true) {
+                    continue;
+                }
                 let (a, b) = (l.a as usize, l.b as usize);
                 let (wa, wb) = (self.w[a] * f32::from(!self.pinned[a]), self.w[b] * f32::from(!self.pinned[b]));
                 let ws = wa + wb;
@@ -559,6 +737,9 @@ impl ClothSolver {
         let od = stiffness_omega(s.bend, BEND_HZ, dt);
         let lam = &mut self.lambda[2];
         for (li, h) in self.bend.iter().enumerate() {
+            if !self.bend_alive.get(li).copied().unwrap_or(true) {
+                continue;
+            }
             let idx = [h.a as usize, h.b as usize, h.c as usize, h.d as usize];
             let w = idx.map(|i| self.w[i] * f32::from(!self.pinned[i]));
             let Some((angle, grad)) = hinge_angle(idx.map(|i| self.p[i])) else { continue };
@@ -742,7 +923,7 @@ fn inside_margin(p: Vec3, t: [Vec3; 3], n: Vec3, margin: f32) -> bool {
 
 /// The point of triangle `abc` nearest to `p`, and whether it is inside the face (not on an
 /// edge or corner). The region walk of the standard closest-point-on-triangle test.
-fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, bool) {
+pub(crate) fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, bool) {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -792,6 +973,13 @@ impl Solver for ClothSolver {
         self.prev.clear();
         self.cur.clear();
         self.coll_built_static = false;
+        if let Some(shape) = self.shape.as_mut() {
+            shape.reset();
+        }
+        self.face_alive.iter_mut().for_each(|a| *a = true);
+        for v in [&mut self.stretch_alive, &mut self.shear_alive, &mut self.bend_alive] {
+            v.iter_mut().for_each(|a| *a = true);
+        }
         let start = self.desc.start_frame;
         self.set_colliders(start);
     }
@@ -808,6 +996,7 @@ impl Solver for ClothSolver {
         let (alpha1, alpha0) = (ctx.alpha(), (ctx.substep as f32) / ctx.substeps.max(1) as f32);
         self.time += dt;
         self.apply_wind(dt);
+        let forces = self.forces.at(self.frame.saturating_sub(1), alpha1);
         let damp = (-s.damping * dt).exp();
         for i in 0..self.x.len() {
             if self.pinned[i] {
@@ -815,7 +1004,8 @@ impl Solver for ClothSolver {
                 self.p[i] = self.pin_target(i, alpha1);
                 continue;
             }
-            self.v[i] = (self.v[i] + g * dt) * damp;
+            let push = crate::forces::ForceSet::sum(&forces, self.x[i], self.v[i], self.time, self.noise_seed);
+            self.v[i] = (self.v[i] + (g + push) * dt) * damp;
             let speed = self.v[i].length();
             if speed > MAX_SPEED {
                 self.v[i] *= MAX_SPEED / speed;
@@ -827,6 +1017,19 @@ impl Solver for ClothSolver {
         }
         for _ in 0..s.iterations {
             self.solve_constraints(dt);
+            if s.volume > 0.0 {
+                // A partial strength scales the full correction.
+                let before = (s.volume < 1.0).then(|| self.p.clone());
+                crate::softbody::project_volume(&mut self.p, &self.free_w, &self.tris, self.rest_volume, 0.0, &mut self.grad);
+                if let Some(before) = before {
+                    for (p, b) in self.p.iter_mut().zip(&before) {
+                        *p = *b + (*p - *b) * s.volume;
+                    }
+                }
+            }
+        }
+        if let Some(shape) = self.shape.as_mut() {
+            shape.project(&mut self.p, &self.free_w, s.shape);
         }
         if s.self_collision {
             self.collide_self();
@@ -847,11 +1050,34 @@ impl Solver for ClothSolver {
             }
             self.x[i] = self.p[i];
         }
+        self.tear();
     }
 
     fn write_points(&self, out: &mut Vec<Vec3>) {
         out.clear();
         out.extend_from_slice(&self.x);
+    }
+
+    /// A tearing cloth writes which faces have torn away (see [`torn_faces`]).
+    fn write_attributes(&self, out: &mut Vec<Vec3>) -> bool {
+        if self.face_alive.is_empty() {
+            return false;
+        }
+        out.clear();
+        out.resize(self.x.len(), Vec3::ZERO);
+        for (f, alive) in self.face_alive.iter().enumerate() {
+            if *alive {
+                continue;
+            }
+            if let Some(a) = out.get_mut(f / 3) {
+                match f % 3 {
+                    0 => a.x = 1.0,
+                    1 => a.y = 1.0,
+                    _ => a.z = 1.0,
+                }
+            }
+        }
+        true
     }
 }
 
