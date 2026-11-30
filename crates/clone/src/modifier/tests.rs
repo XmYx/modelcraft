@@ -499,3 +499,43 @@ fn a_formula_over_its_work_cap_or_with_unknown_names_changes_nothing() {
         assert_eq!(pos(&set, 2), Vec3::new(2.0, 0.0, 0.0), "{bad:?}");
     }
 }
+
+#[test]
+fn clone_numbers_are_read_from_text() {
+    assert_eq!(parse_indices("0-4, 7 10-20:5", 100).unwrap(), vec![0, 1, 2, 3, 4, 7, 10, 15, 20]);
+    // Reversed ranges, repeats, and numbers past the count.
+    assert_eq!(parse_indices("4-2; 3, 3, 99", 10).unwrap(), vec![2, 3, 4]);
+    assert_eq!(parse_indices("", 10).unwrap(), Vec::<u32>::new());
+    assert_eq!(parse_indices("0-18446744073709551615:0", 5).unwrap(), vec![0, 1, 2, 3, 4]);
+    assert!(parse_indices("a-3", 10).is_err());
+    assert!(parse_indices("-3", 10).is_err());
+    assert!(parse_indices(&"1,".repeat(MAX_INDEX_TEXT), 10).is_err());
+}
+
+#[test]
+fn a_weight_map_limits_which_clones_change_and_how_much() {
+    let mut m = made("plain");
+    m.position = Vec3::new(0.0, 1.0, 0.0);
+    let w = set_weights(None, &parse_indices("1, 3", 5).unwrap(), 1.0, 5);
+    assert_eq!(w, vec![0.0, 1.0, 0.0, 1.0, 0.0]);
+    let w = set_weights(Some(&w), &[3], 0.5, 5);
+    m.weights = Some(Arc::new(w));
+    let mut set = row(6);
+    m.apply(&mut set, &ctx(0.0, None));
+    let heights: Vec<f32> = (0..6).map(|i| pos(&set, i).y).collect();
+    // Clone 5 is past the end of the map: weight 0.
+    assert_eq!(heights, vec![0.0, 1.0, 0.0, 0.5, 0.0, 0.0]);
+    // Without a map every clone moves.
+    m.weights = None;
+    let mut set = row(3);
+    m.apply(&mut set, &ctx(0.0, None));
+    assert!((0..3).all(|i| pos(&set, i).y == 1.0));
+    // A hostile map is cut to the cap and brought into 0..1; it round-trips through JSON.
+    m.weights = Some(Arc::new(vec![f32::NAN, 5.0, -1.0]));
+    let s = m.clone().sanitized();
+    assert_eq!(s.weights.as_deref().map(Vec::as_slice), Some(&[0.0, 1.0, 0.0][..]));
+    let back: Modifier = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(back, s);
+    m.weights = Some(Arc::new(vec![1.0; MAX_CLONES + 10]));
+    assert_eq!(m.sanitized().weights.map(|w| w.len()), Some(MAX_CLONES));
+}

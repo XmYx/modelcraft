@@ -1,6 +1,6 @@
 //! The clone generator: lays out many placed copies of one source object.
 //!
-//! A [`Cloner`] turns a [`Layout`] (linear, radial, grid, scatter, surface or vertices) into a
+//! A [`Cloner`] turns a [`Layout`] (linear, radial, grid, honeycomb, scatter, surface or vertices) into a
 //! [`CloneSet`]: one transform and one colour per clone. A clone is an *instance*, never a copy
 //! of the mesh, so the renderer and the viewport draw the one source mesh many times and a set of
 //! ten thousand clones costs a few hundred kilobytes.
@@ -98,6 +98,10 @@ pub enum Layout {
     Radial { count: u32, radius: f32, axis: Axis, start: f32, end: f32, align: bool },
     /// A box of `count` clones along X, Y and Z, `spacing` apart, centred on the origin.
     Grid { count: [u32; 3], spacing: Vec3 },
+    /// A honeycomb in the plane across `axis`: `count` clones along each of its two directions,
+    /// `spacing` apart, every other row shifted by half a step and the rows packed
+    /// `spacing * sqrt(3) / 2` apart, so each clone has six nearest neighbours; centred.
+    Honeycomb { count: [u32; 2], spacing: f32, axis: Axis },
     /// `count` random positions inside a box of size `extent`, centred on the origin (seeded).
     Scatter { count: u32, extent: Vec3 },
     /// `count` random points on the surface of the target object, spread by area (seeded);
@@ -108,7 +112,7 @@ pub enum Layout {
 }
 
 /// The layout names, in menu order.
-pub const KINDS: &[&str] = &["linear", "radial", "grid", "scatter", "surface", "vertices"];
+pub const KINDS: &[&str] = &["linear", "radial", "grid", "honeycomb", "scatter", "surface", "vertices"];
 
 impl Layout {
     pub fn default_of(kind: &str) -> Option<Layout> {
@@ -116,6 +120,7 @@ impl Layout {
             "linear" => Layout::Linear { count: 5, offset: Vec3::new(1.0, 0.0, 0.0), rotation: Vec3::ZERO, scale: Vec3::ZERO },
             "radial" => Layout::Radial { count: 8, radius: 2.0, axis: Axis::Y, start: 0.0, end: 360.0, align: true },
             "grid" => Layout::Grid { count: [4, 1, 4], spacing: Vec3::splat(1.0) },
+            "honeycomb" => Layout::Honeycomb { count: [6, 6], spacing: 1.0, axis: Axis::Y },
             "scatter" => Layout::Scatter { count: 30, extent: Vec3::splat(4.0) },
             "surface" => Layout::Surface { count: 60, align: true },
             "vertices" => Layout::Vertices { align: true },
@@ -128,6 +133,7 @@ impl Layout {
             Layout::Linear { .. } => "linear",
             Layout::Radial { .. } => "radial",
             Layout::Grid { .. } => "grid",
+            Layout::Honeycomb { .. } => "honeycomb",
             Layout::Scatter { .. } => "scatter",
             Layout::Surface { .. } => "surface",
             Layout::Vertices { .. } => "vertices",
@@ -160,6 +166,7 @@ impl Layout {
                 Layout::Radial { count: cap(count), radius: len(radius).max(0.0), axis, start: deg(start), end: deg(end), align }
             }
             Layout::Grid { count, spacing } => Layout::Grid { count: count.map(cap), spacing: v3(spacing) },
+            Layout::Honeycomb { count, spacing, axis } => Layout::Honeycomb { count: count.map(cap), spacing: len(spacing), axis },
             Layout::Scatter { count, extent } => Layout::Scatter { count: cap(count), extent: v3(extent).abs() },
             Layout::Surface { count, align } => Layout::Surface { count: cap(count), align },
             Layout::Vertices { align } => Layout::Vertices { align },
@@ -173,6 +180,7 @@ impl Layout {
                 u64::from(count.max(1))
             }
             Layout::Grid { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
+            Layout::Honeycomb { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
             Layout::Vertices { .. } => target_vertices as u64,
         }
     }
@@ -250,6 +258,24 @@ impl Cloner {
                     let (x, y, z) = (idx % nx, (idx / nx) % ny, idx / (nx * ny));
                     let p = Vec3::new(centre(x, nx), centre(y, ny), centre(z, nz)) * spacing;
                     set.push(Mat4::from_translation(p));
+                }
+            }
+            Layout::Honeycomb { count, spacing, axis } => {
+                let [nu, nv] = count.map(u64::from);
+                let total = nu.saturating_mul(nv);
+                let n = total.min(MAX_CLONES as u64);
+                set.truncated = total > n;
+                let (u, v) = axis.plane();
+                let row = spacing * 3f32.sqrt() * 0.5;
+                // Centred: the shifted rows (every second one, `nv / 2` of them) move the
+                // middle by half a step times their share.
+                let shift = 0.5 * spacing * (nv / 2) as f32 / nv.max(1) as f32;
+                for idx in 0..n {
+                    let (i, j) = (idx % nu, idx / nu);
+                    let half = if j % 2 == 1 { 0.5 * spacing } else { 0.0 };
+                    let a = (i as f32 - (nu as f32 - 1.0) * 0.5) * spacing + half - shift;
+                    let b = (j as f32 - (nv as f32 - 1.0) * 0.5) * row;
+                    set.push(Mat4::from_translation(u * a + v * b));
                 }
             }
             Layout::Scatter { count, extent } => {

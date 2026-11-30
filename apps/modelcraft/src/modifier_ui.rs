@@ -225,6 +225,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
         );
     }
 
+    crate::clone_weights_ui::section(app, ui, id, &modifier, target);
     let fields = app.doc.scene.field_stack(id).len();
     ui.label(RichText::new(crate::tlf!("{count} falloff fields limit where it acts", count = fields)).color(theme::TEXT_DIM).small());
     if modifier.is_time_dependent() {

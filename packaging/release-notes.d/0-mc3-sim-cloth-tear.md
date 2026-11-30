@@ -1,0 +1,1 @@
+- Cloth can tear: switch on Tearing in the Simulation panel and set how far an edge may stretch; overstretched edges rip and the faces beside them fall away.
