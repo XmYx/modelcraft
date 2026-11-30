@@ -861,6 +861,21 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         }
     }
     if active && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
+        // A curve stroke lays its dabs now, each put back on the surface along its view
+        // direction (the smoothed line can cut a little under or over it).
+        let curve = if app.brush.kind.drags() { Vec::new() } else { app.stroke.as_mut().map(|st| st.maker.finish().dabs).unwrap_or_default() };
+        let reach = app.brush.radius * 4.0;
+        for mut d in curve {
+            if let Some(s) = &app.doc.sculpt
+                && let Some((t, _, _)) = s.mesh.raycast(d.center - d.view_dir * reach, d.view_dir)
+                && t <= reach * 2.0
+            {
+                let c = d.center - d.view_dir * reach + d.view_dir * t;
+                d.grab_delta += c - d.center;
+                d.center = c;
+            }
+            app.doc.stroke_dab(d);
+        }
         app.doc.stroke_end();
         app.stroke = None;
     }
@@ -1147,6 +1162,14 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         gizmo(app, &painter, i, rect);
     }
     crate::sculpt_groups_ui::overlay(app, &painter, i);
+    // A curve stroke being drawn: the line so far.
+    if let Some(st) = app.stroke.as_ref().filter(|st| st.view == i) {
+        let w = app.doc.scene.world_matrix(st.object);
+        let pts: Vec<Pos2> = st.maker.curve_points().filter_map(|p| to_screen(&cam, rect, w.transform_point3(p))).collect();
+        if pts.len() > 1 {
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, theme::ACCENT)));
+        }
+    }
     if app.workspace == Workspace::Sculpt
         && app.sculpt_groups.tool == crate::sculpt_groups_ui::RegionTool::Brush
         && let Some(at) = resp.hover_pos()

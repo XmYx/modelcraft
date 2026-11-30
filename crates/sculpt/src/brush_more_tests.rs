@@ -179,3 +179,51 @@ fn radial_symmetry_repeats_a_dab_around_the_axis() {
     assert_eq!(old, Symmetry { x: true, ..Symmetry::default() });
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"x":true,"y":false,"z":false}"#);
 }
+
+// ---------------------------------------------------------------- curve strokes
+
+#[test]
+fn a_curve_stroke_draws_first_and_dabs_evenly_along_the_smoothed_line_on_finish() {
+    use crate::stroke::{DabMaker, MAX_CURVE_POINTS, StrokeMode};
+    let mut b = BrushSettings::new(BrushKind::Draw, 0.1);
+    b.stroke = StrokeMode::Curve;
+    b.spacing = 0.2;
+    let mut m = DabMaker::new(&b);
+    // A quarter circle of radius 1 drawn with 40 shaky samples: nothing dabs while drawing.
+    for i in 0..=40 {
+        let a = i as f32 / 40.0 * std::f32::consts::FRAC_PI_2;
+        let wobble = if i % 2 == 0 { 0.003 } else { -0.003 };
+        let out = m.push(Vec3::new(a.cos() * (1.0 + wobble), a.sin() * (1.0 + wobble), 0.0), -Vec3::Z, 0.5 + i as f32 / 80.0);
+        assert!(out.dabs.is_empty() && !out.rewind);
+    }
+    assert_eq!(m.curve_points().count(), 41);
+    let dabs = m.finish().dabs;
+    // Arc length π/2 at 0.02 steps: about 79 dabs, evenly spaced, on the arc.
+    let n = dabs.len();
+    assert!((75..=82).contains(&n), "{n}");
+    for w in dabs.windows(2) {
+        let d = w[0].center.distance(w[1].center);
+        assert!((d - 0.02).abs() < 0.004, "step {d}");
+    }
+    for d in &dabs {
+        assert!((d.center.length() - 1.0).abs() < 0.01, "off the arc: {}", d.center);
+        assert!(d.pressure >= 0.5 && d.pressure <= 1.0);
+    }
+    assert!(dabs.last().unwrap().pressure > dabs[0].pressure, "pressure follows the drawing");
+    assert!(m.finish().dabs.is_empty(), "finishing twice adds nothing");
+    // A click is one dab; hostile samples are ignored; the point count is capped.
+    let mut click = DabMaker::new(&b);
+    click.push(Vec3::X, -Vec3::Z, 1.0);
+    click.push(Vec3::splat(f32::NAN), -Vec3::Z, 1.0);
+    assert_eq!(click.finish().dabs.len(), 1);
+    let mut long = DabMaker::new(&b);
+    for i in 0..(MAX_CURVE_POINTS + 100) {
+        long.push(Vec3::new(i as f32, 0.0, 0.0), -Vec3::Z, 1.0);
+    }
+    assert_eq!(long.curve_points().count(), MAX_CURVE_POINTS);
+    assert!(long.finish().dabs.len() <= crate::stroke::MAX_CURVE_DABS);
+    // Other modes have nothing to add when they finish.
+    let mut spaced = DabMaker::new(&BrushSettings::new(BrushKind::Draw, 0.1));
+    spaced.push(Vec3::X, -Vec3::Z, 1.0);
+    assert!(spaced.finish().dabs.is_empty());
+}

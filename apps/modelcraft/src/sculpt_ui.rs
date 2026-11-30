@@ -34,6 +34,7 @@ fn stroke_label(m: StrokeMode) -> String {
         StrokeMode::Spray { .. } => crate::tl!("Spray"),
         StrokeMode::Trail { .. } => crate::tl!("Trail"),
         StrokeMode::Drag => crate::tl!("Drag out"),
+        StrokeMode::Curve => crate::tl!("Curve"),
     }
 }
 
@@ -49,7 +50,14 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.end_row();
         ui.label(crate::tl!("Stroke"));
         let r = egui::ComboBox::from_id_salt("stroke-mode").selected_text(stroke_label(app.brush.stroke)).show_ui(ui, |ui| {
-            for m in [StrokeMode::Spaced, StrokeMode::Dots, StrokeMode::Spray { scatter: 1.0 }, StrokeMode::Trail { leash: 1.5 }, StrokeMode::Drag] {
+            for m in [
+                StrokeMode::Spaced,
+                StrokeMode::Dots,
+                StrokeMode::Spray { scatter: 1.0 },
+                StrokeMode::Trail { leash: 1.5 },
+                StrokeMode::Drag,
+                StrokeMode::Curve,
+            ] {
                 let on = std::mem::discriminant(&app.brush.stroke) == std::mem::discriminant(&m);
                 if ui.selectable_label(on, stroke_label(m)).clicked() {
                     app.brush.stroke = m;
