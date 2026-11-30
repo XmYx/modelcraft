@@ -1,0 +1,1 @@
+- Command line: `modelcraft-cli viewport` saves the viewport's picture of a project as a PNG, for thumbnails and checks.
