@@ -26,6 +26,9 @@ mod bake_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
+mod clone_weights_ui;
+#[cfg(test)]
+mod clone_weights_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
