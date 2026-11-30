@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use craft_render_core::Film;
-use modelcraft_scene::stage::{OutputFormat, Pass, RenderConfig};
+use modelcraft_scene::stage::{OutputFormat, Pass, RenderConfig, ViewTransform};
 
 /// The part of a `width × height` picture a region (fractions: left, top, right, bottom) keeps, as
 /// `(x, y, width, height)` in pixels; the whole picture without a region, and always at least one
@@ -38,19 +38,51 @@ fn crop_plane<T: Copy>(src: &[T], width: u32, rect: (u32, u32, u32, u32)) -> Vec
     out
 }
 
-/// The film as 8-bit sRGB (opaque RGBA), or the filtered image when there is one.
-pub fn display_pixels(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32) -> Vec<u8> {
+/// The film as 8-bit sRGB (opaque RGBA), or the filtered image when there is one, scaled by
+/// `2^exposure` and turned into colours by `view`.
+pub fn display_pixels(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform) -> Vec<u8> {
     match filtered {
-        Some(image) => Film::image_to_srgb8(image, exposure),
-        None => film.to_srgb8(exposure),
+        Some(image) => image_to_display(image, exposure, view),
+        None => image_to_display(&film.mean(), exposure, view),
     }
 }
 
+/// Linear light to 8-bit sRGB through a view transform.
+pub fn image_to_display(image: &[[f32; 3]], exposure: f32, view: ViewTransform) -> Vec<u8> {
+    match view {
+        ViewTransform::Standard => Film::image_to_srgb8(image, exposure),
+        ViewTransform::FilmCurve => {
+            let gain = if exposure.is_finite() { 2f32.powf(exposure.clamp(-32.0, 32.0)) } else { 1.0 };
+            let mut out = Vec::with_capacity(image.len() * 4);
+            for p in image {
+                for c in p {
+                    let v = craft_render_core::render::linear_to_srgb(film_curve(c * gain));
+                    out.push((v * 255.0 + 0.5) as u8);
+                }
+                out.push(255);
+            }
+            out
+        }
+    }
+}
+
+/// The film curve: Narkowicz's rational fit of the ACES reference rendering and display
+/// transform for sRGB ("ACES Filmic Tone Mapping Curve", 2016), with his 0.6 pre-scale so mid
+/// grey lands where the full transform puts it. Monotonic from 0 to 1; not a number is black.
+pub fn film_curve(x: f32) -> f32 {
+    if !x.is_finite() {
+        return if x == f32::INFINITY { 1.0 } else { 0.0 };
+    }
+    let x = (x * 0.6).max(0.0);
+    let (a, b, c, d, e) = (2.51, 0.03, 2.43, 0.59, 0.14);
+    ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
+}
+
 /// Save a PNG: the picture (or the filtered one) cut to `region`.
-pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, region: Option<[f32; 4]>) -> Result<(), String> {
+pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform, region: Option<[f32; 4]>) -> Result<(), String> {
     use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
     let rect = crop_rect(film.width, film.height, region);
-    let pixels = display_pixels(film, filtered, exposure);
+    let pixels = display_pixels(film, filtered, exposure, view);
     let rgba: Vec<[u8; 4]> = pixels.as_chunks::<4>().0.to_vec();
     let cut: Vec<u8> = crop_plane(&rgba, film.width, rect).into_iter().flatten().collect();
     let image = Image::from_raw(rect.2, rect.3, ChannelLayout::Rgba, SampleType::U8, cut).map_err(|e| e.to_string())?;
@@ -121,7 +153,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
 pub fn write_picture(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, config: &RenderConfig) -> Result<(), String> {
     let c = config.sanitized();
     match c.format {
-        OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.region),
+        OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.view, c.region),
         OutputFormat::Exr => write_exr(path, film, filtered, &c.passes, c.region, c.exr_half),
     }
 }
@@ -413,6 +445,28 @@ mod tests {
     }
 
     #[test]
+    fn the_film_curve_rolls_highlights_off_and_keeps_order() {
+        assert_eq!((film_curve(0.0), film_curve(-3.0), film_curve(f32::NAN), film_curve(f32::INFINITY)), (0.0, 0.0, 0.0, 1.0));
+        // Strictly rising over the useful range, below 1 well past white, and reaching it.
+        let mut last = 0.0;
+        for i in 1..2000 {
+            let y = film_curve(i as f32 * 0.01);
+            assert!(y > last, "rising at {}", i as f32 * 0.01);
+            last = y;
+        }
+        assert!(film_curve(1.0) < 0.9 && film_curve(4.0) < 1.0 && film_curve(1e4) > 0.999);
+        // Mid grey stays a mid tone.
+        assert!((0.1..0.25).contains(&film_curve(0.18)), "{}", film_curve(0.18));
+        // Through the output: standard clips a bright patch that the film curve still separates.
+        let image = [[1.5, 1.5, 1.5], [3.0, 3.0, 3.0]];
+        let std8 = image_to_display(&image, 0.0, ViewTransform::Standard);
+        let film8 = image_to_display(&image, 0.0, ViewTransform::FilmCurve);
+        assert_eq!((std8[0], std8[4]), (255, 255), "both clip");
+        assert!(film8[0] < film8[4] && film8[4] < 255, "{film8:?}");
+        assert_eq!((film8[3], film8.len()), (255, 8));
+    }
+
+    #[test]
     fn half_float_exr_keeps_depth_full_and_never_writes_infinity() {
         use craft_exr::decode::{Limits, Samples, decode_part};
         let mut f = film(8, 4);
@@ -438,7 +492,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = film(8, 4);
         let png = dir.join("a.png");
-        write_png(&png, &f, None, 0.0, Some([0.0, 0.0, 0.5, 1.0])).unwrap();
+        write_png(&png, &f, None, 0.0, ViewTransform::Standard, Some([0.0, 0.0, 0.5, 1.0])).unwrap();
         let back = craft_image_codecs::decode(&std::fs::read(&png).unwrap()).unwrap();
         assert_eq!((back.width(), back.height()), (4, 4));
         // The EXR holds exactly the layers asked for.
