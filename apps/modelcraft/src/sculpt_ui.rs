@@ -105,7 +105,7 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
             name(ui, &r.response, crate::tl!("Radial axis"));
         });
         ui.end_row();
-        if let modelcraft_engine::sculpt::Stamp::Image { turn, .. } = &mut app.brush.stamp {
+        if let Some(turn) = app.brush.stamp.turn_mut() {
             ui.label(crate::tl!("Stamp turn"));
             let mut deg = turn.to_degrees();
             let r = ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"));
