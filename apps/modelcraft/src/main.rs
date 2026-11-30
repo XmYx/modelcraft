@@ -94,6 +94,9 @@ mod plugin_ui;
 mod plugin_ui_tests;
 mod prefs;
 mod prefs_ui;
+mod proc_ui;
+#[cfg(test)]
+mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;

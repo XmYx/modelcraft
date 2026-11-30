@@ -1,0 +1,1 @@
+- Collision and Wrap deformers: dent a mesh with another object (or keep it inside one), and make a detailed mesh follow a simple cage or any surface after Bind Wrap.

@@ -116,6 +116,7 @@ pub enum Action {
     Cut(crate::cut_ui::Op),
     Soft(crate::soft_ui::Op),
     Paint(crate::paint_ui::Op),
+    Proc(crate::proc_ui::ProcAction),
 }
 
 pub const PRIMITIVES: &[&str] = modelcraft_engine::ops::primitives::KINDS;
@@ -183,6 +184,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
+    v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
     v.extend([
@@ -276,6 +278,8 @@ pub fn deformer_label(d: &str) -> String {
         "delta_smooth" => tl!("Delta Smooth"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
+        "collide" => tl!("Collision"),
+        "wrap" => tl!("Wrap"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }
@@ -433,6 +437,7 @@ impl Action {
             Cut(o) => o.label(),
             Soft(o) => o.label(),
             Paint(o) => o.label(),
+            Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
             NextPanel => tl!("Focus Next Panel"),
             CoordinatePanel => tl!("Coordinates Panel"),
@@ -573,6 +578,7 @@ impl Action {
             Cut(o) => o.id(),
             Soft(o) => o.id(),
             Paint(o) => o.id(),
+            Proc(o) => o.id(),
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
             Anim(a) => a.id(),
@@ -732,6 +738,7 @@ impl Action {
             Hair(_) => "Hair",
             Uv(_) => "UV",
             Paint(_) => "Paint",
+            Proc(_) => "Create",
             _ => "View",
         }
     }

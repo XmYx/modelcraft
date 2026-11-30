@@ -1081,6 +1081,7 @@ impl ModelApp {
             Cut(op) => crate::cut_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            Proc(op) => crate::proc_ui::run(self, op),
         }
     }
 
