@@ -2949,7 +2949,7 @@ dependencies = [
 name = "modelcraft-text"
 version = "0.1.0"
 dependencies = [
- "glam 0.30.10",
+ "glam 0.33.12",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-spline",
