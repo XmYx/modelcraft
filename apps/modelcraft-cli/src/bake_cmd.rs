@@ -1,4 +1,5 @@
-//! `modelcraft-cli bake-maps`: bake normal, displacement, occlusion, curvature, cavity and colour
+//! `modelcraft-cli bake-maps`: bake normal, displacement, occlusion, curvature, cavity, colour,
+//! thickness and edges
 //! maps from dense meshes onto a target's UV layout ([`modelcraft_bake`]).
 
 use std::path::PathBuf;
@@ -11,7 +12,8 @@ use modelcraft_engine::scene::ObjectId;
 pub const USAGE: &str = "  bake-maps <file> --target NAME|ID -o PREFIX [options]
                                     bake maps onto the target's UV layout; writes PREFIX_normal.png …
       --source NAME|ID[,…]          the dense meshes (default: every other visible surface)
-      --maps LIST                   normal, displacement, occlusion (ao), curvature, cavity, colour
+      --maps LIST                   normal, displacement, occlusion (ao), curvature, cavity, colour,
+                                    thickness, edges
                                     (default normal)
       --size N | --width N --height N   map size in texels (default 1024)
       --cage D --distance D         rays start D above the target and reach D further down (world
@@ -39,7 +41,10 @@ pub fn parse_maps(a: &[String]) -> Result<Vec<MapKind>, String> {
         None => Ok(vec![MapKind::Normal]),
         Some(v) => v
             .split(',')
-            .map(|m| MapKind::from_id(m.trim()).ok_or_else(|| format!("--maps: no map {m:?} (normal, displacement, occlusion, curvature, cavity, colour)")))
+            .map(|m| {
+                MapKind::from_id(m.trim())
+                    .ok_or_else(|| format!("--maps: no map {m:?} (normal, displacement, occlusion, curvature, cavity, colour, thickness, edges)"))
+            })
             .collect(),
     }
 }

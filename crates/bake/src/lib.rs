@@ -20,6 +20,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod attach;
 mod curvature;
 
 use std::path::Path;
@@ -56,10 +57,17 @@ pub enum MapKind {
     Cavity,
     /// The dense mesh's base colour.
     Colour,
+    /// How thin the dense mesh is behind its surface: white where rays sent inwards leave it
+    /// again soon (thin parts let light through), black where it is at least the ray distance
+    /// thick.
+    Thickness,
+    /// White on outward edges and ridges (the convex part of the curvature), for wear.
+    Edges,
 }
 
 impl MapKind {
-    pub const ALL: [MapKind; 6] = [MapKind::Normal, MapKind::Displacement, MapKind::Occlusion, MapKind::Curvature, MapKind::Cavity, MapKind::Colour];
+    pub const ALL: [MapKind; 8] =
+        [MapKind::Normal, MapKind::Displacement, MapKind::Occlusion, MapKind::Curvature, MapKind::Cavity, MapKind::Colour, MapKind::Thickness, MapKind::Edges];
 
     /// The name in commands and file names.
     pub fn id(self) -> &'static str {
@@ -70,6 +78,8 @@ impl MapKind {
             MapKind::Curvature => "curvature",
             MapKind::Cavity => "cavity",
             MapKind::Colour => "colour",
+            MapKind::Thickness => "thickness",
+            MapKind::Edges => "edges",
         }
     }
 
@@ -90,6 +100,8 @@ impl MapKind {
             MapKind::Curvature => "Curvature",
             MapKind::Cavity => "Cavity",
             MapKind::Colour => "Colour",
+            MapKind::Thickness => "Thickness",
+            MapKind::Edges => "Edges",
         }
     }
 }
@@ -406,8 +418,15 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
         return Err(BakeError::NoSources);
     }
     let want = |k: MapKind| opt.maps.contains(&k);
-    let needs_hit = want(MapKind::Normal) || want(MapKind::Displacement) || want(MapKind::Colour) || want(MapKind::Curvature) || want(MapKind::Cavity);
-    let curvature = if want(MapKind::Curvature) || want(MapKind::Cavity) { curvature::corner_curvature(&scene.positions) } else { Vec::new() };
+    let needs_hit = want(MapKind::Normal)
+        || want(MapKind::Displacement)
+        || want(MapKind::Colour)
+        || want(MapKind::Curvature)
+        || want(MapKind::Cavity)
+        || want(MapKind::Thickness)
+        || want(MapKind::Edges);
+    let curvature =
+        if want(MapKind::Curvature) || want(MapKind::Cavity) || want(MapKind::Edges) { curvature::corner_curvature(&scene.positions) } else { Vec::new() };
     let size = (scene.bounds.max - scene.bounds.min).length().max(1e-6);
     let radius = opt.curvature_radius.unwrap_or(size * 0.05);
 
@@ -444,6 +463,7 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
             let mut disp = [opt.distance / reach.max(1e-12); 3];
             let mut colour = [0.0, 0.0, 0.0, 1.0];
             let mut curv = 0.0f32;
+            let mut thin = 0.0f32;
             if needs_hit {
                 let ray = Ray::segment(pos + nrm * opt.cage, -nrm, 0.0, reach);
                 match scene.accel.intersect(&ray) {
@@ -464,6 +484,28 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
                             if let Some(k) = curvature.get(hit.prim as usize) {
                                 let wh = [1.0 - hit.u - hit.v, hit.u, hit.v];
                                 curv = k[0] * wh[0] + k[1] * wh[1] + k[2] * wh[2];
+                            }
+                            if want(MapKind::Thickness) {
+                                // Rays into the dense mesh from just under its surface, spread
+                                // around the inward normal; each counts how soon it leaves.
+                                let at = pos + nrm * opt.cage - nrm * hit.t - sn * eps;
+                                let (st, sb) = (sn.any_orthonormal_vector(), sn.any_orthonormal_vector().cross(sn));
+                                let base = (y as u32).wrapping_mul(0x2545_f491) ^ (x as u32).wrapping_mul(0x9e37_79b9) ^ opt.seed;
+                                let (r1, r2) = (unit(base), unit(base ^ 0x3c6e_f372));
+                                let mut sum = 0.0f32;
+                                for i in 0..opt.rays {
+                                    let u1 = (i as f32 / opt.rays as f32 + r1).fract();
+                                    let u2 = (radical_inverse(i) + r2).fract();
+                                    let (r, phi) = (u1.sqrt(), std::f32::consts::TAU * u2);
+                                    let d = (st * (r * phi.cos()) + sb * (r * phi.sin()) - sn * (1.0 - u1).max(0.0).sqrt()).normalize_or_zero();
+                                    if d == Vec3::ZERO {
+                                        continue;
+                                    }
+                                    let inside = Ray::segment(at, d, 0.0, opt.distance);
+                                    let t_out = scene.accel.intersect(&inside).map_or(opt.distance, |h| h.t.min(opt.distance));
+                                    sum += 1.0 - t_out / opt.distance.max(1e-12);
+                                }
+                                thin = (sum / opt.rays.max(1) as f32).clamp(0.0, 1.0);
                             }
                         }
                     }
@@ -506,6 +548,11 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
                         [v, v, v, 1.0]
                     }
                     MapKind::Colour => colour,
+                    MapKind::Thickness => [thin, thin, thin, 1.0],
+                    MapKind::Edges => {
+                        let v = (curv * radius).clamp(0.0, 1.0);
+                        [v, v, v, 1.0]
+                    }
                 };
             }
         }
@@ -951,5 +998,51 @@ mod tests {
         assert!(matches!(vertex_colour_map(&bare, 8, 8, 0), Err(BakeError::NoUvs)));
         let tiny = vertex_colour_map(&g, 0, 0, 0).unwrap();
         assert_eq!((tiny.width, tiny.height), (1, 1), "sizes are clamped");
+    }
+
+    /// A box of `height` whose top is at y = 0, centred, 2 × 2 across.
+    fn slab(height: f32) -> PolyMesh {
+        let b = Primitive::Cube { size: Vec3::new(2.0, height, 2.0), segments: 12 }.build().unwrap();
+        let pos: Vec<Vec3> = b.positions().iter().map(|p| *p - Vec3::Y * height * 0.5).collect();
+        let mut m = b.clone();
+        m.set_positions(&pos).unwrap();
+        m
+    }
+
+    /// Mean of a map's centre texels (away from the layout's edges).
+    fn centre(map: &Baked) -> f32 {
+        let (mut sum, mut n) = (0.0, 0.0);
+        for y in map.height / 3..map.height * 2 / 3 {
+            for x in map.width / 3..map.width * 2 / 3 {
+                sum += map.at(x, y)[0];
+                n += 1.0;
+            }
+        }
+        sum / n
+    }
+
+    #[test]
+    fn thickness_is_white_where_the_dense_mesh_is_thin_and_edges_mark_ridges() {
+        // A small plane at y = 0 takes the maps of slabs under it, one thin, one thick.
+        let plane = Primitive::default_of("plane").unwrap().build().unwrap();
+        let plane = {
+            let s = 0.3 / plane.bounds().1.x.max(1e-6);
+            let pos: Vec<Vec3> = plane.positions().iter().map(|p| *p * s).collect();
+            let mut m = plane.clone();
+            m.set_positions(&pos).unwrap();
+            m
+        };
+        let opt = Options { width: 24, height: 24, maps: vec![MapKind::Thickness, MapKind::Edges], cage: 0.05, distance: 1.0, rays: 32, ..Options::default() };
+        let thin = slab(0.1);
+        let thick = slab(3.0);
+        let a = baked(&plane, &[Source { mesh: &thin, world: Mat4::IDENTITY, color: [1.0; 3] }], &opt);
+        let b = baked(&plane, &[Source { mesh: &thick, world: Mat4::IDENTITY, color: [1.0; 3] }], &opt);
+        let (ta, tb) = (centre(&a.maps[0]), centre(&b.maps[0]));
+        assert!(ta > 0.7, "a slab a tenth as thick as the ray distance is mostly thin: {ta}");
+        assert!(tb < 0.05, "a slab thicker than the ray distance is not: {tb}");
+        // The middle of a flat top has no edges.
+        assert!(centre(&a.maps[1]) < 0.05);
+        assert_eq!(MapKind::from_id("thickness"), Some(MapKind::Thickness));
+        assert_eq!(MapKind::from_id("edges"), Some(MapKind::Edges));
     }
 }
