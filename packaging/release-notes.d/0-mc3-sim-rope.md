@@ -1,0 +1,1 @@
+- Simulation: Add Rope makes a spline hang and swing like a rope; baked hair now trails a moving head and is saved with the project.

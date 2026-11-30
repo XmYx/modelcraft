@@ -24,9 +24,11 @@ pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
+pub mod pose;
 pub mod rig;
 mod rle;
 pub mod sim;
@@ -149,6 +151,14 @@ pub struct Material {
     pub transmission: f32,
     #[serde(default = "default_ior", skip_serializing_if = "is_default_ior")]
     pub ior: f32,
+    /// The colour light inside a transmissive object takes after travelling
+    /// `transmission_depth` (water, tinted glass); white keeps it clear.
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub transmission_color: [f32; 3],
+    /// Distance in scene units at which light inside reaches `transmission_color`; 0 means no
+    /// absorption by distance.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub transmission_depth: f32,
     /// A node graph that makes the surface's maps (noise, ramps, mixes, pictures); where it links
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +195,56 @@ impl Default for Material {
             sheen: 0.0,
             transmission: 0.0,
             ior: default_ior(),
+            transmission_color: white(),
+            transmission_depth: 0.0,
             graph: None,
+        }
+    }
+}
+
+/// Ready-made materials. Values are physical where a measurement exists: water's index of
+/// refraction is 1.333 and pure water absorbs red light most (it loses about a third of the red
+/// over a metre and very little blue); sea water also absorbs and scatters towards green.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialPreset {
+    Water,
+    SeaWater,
+    ClearGlass,
+}
+
+impl MaterialPreset {
+    pub const ALL: [MaterialPreset; 3] = [MaterialPreset::Water, MaterialPreset::SeaWater, MaterialPreset::ClearGlass];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "water",
+            MaterialPreset::SeaWater => "sea_water",
+            MaterialPreset::ClearGlass => "clear_glass",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<MaterialPreset> {
+        MaterialPreset::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// English name (the interface translates it).
+    pub fn name(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "Water",
+            MaterialPreset::SeaWater => "Sea water",
+            MaterialPreset::ClearGlass => "Clear glass",
+        }
+    }
+
+    /// The preset as a whole material: every optical setting is replaced, and a linked file or
+    /// a material graph is dropped (it would override the preset's numbers).
+    pub fn material(self) -> Material {
+        let clear = Material { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.0, transmission: 1.0, ..Material::default() };
+        match self {
+            MaterialPreset::Water => Material { ior: 1.333, transmission_color: [0.65, 0.94, 0.97], transmission_depth: 1.0, ..clear },
+            MaterialPreset::SeaWater => Material { ior: 1.34, roughness: 0.02, transmission_color: [0.32, 0.78, 0.74], transmission_depth: 1.0, ..clear },
+            MaterialPreset::ClearGlass => Material { ior: 1.5, ..clear },
         }
     }
 }
@@ -354,6 +413,9 @@ pub enum StepOp {
         erase: bool,
         #[serde(default)]
         falloff: modelcraft_sculpt::brush::Falloff,
+        /// Pen pressure at each point, 0 to 1 (empty: full pressure everywhere).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pressure: Vec<f32>,
     },
     /// Set the colour of the corners at the listed vertices (all when empty).
     FillColor {
@@ -771,7 +833,7 @@ impl StepOp {
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
-            StepOp::PaintStroke { points, .. } => points.len() * 12,
+            StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
@@ -1075,6 +1137,9 @@ pub struct Scene {
     /// Saved attribute sets ([`organize::AttributePreset`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<AttributePreset>,
+    /// The pose library ([`pose`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<pose::Pose>,
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
@@ -1189,6 +1254,7 @@ impl Scene {
             s.name = s.name.chars().take(256).collect();
         }
         self.repair_organization();
+        pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
         Ok(self)
     }

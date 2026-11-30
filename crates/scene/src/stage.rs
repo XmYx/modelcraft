@@ -365,6 +365,33 @@ impl OutputFormat {
     }
 }
 
+/// How linear light becomes the colours of an 8-bit picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewTransform {
+    /// The sRGB curve on the light as it is: anything brighter than white clips.
+    #[default]
+    Standard,
+    /// A film-like curve that rolls bright light off into white instead of clipping and adds
+    /// contrast in the mid-tones (the ACES filmic shape).
+    FilmCurve,
+}
+
+impl ViewTransform {
+    pub const ALL: [ViewTransform; 2] = [ViewTransform::Standard, ViewTransform::FilmCurve];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ViewTransform::Standard => "standard",
+            ViewTransform::FilmCurve => "film",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ViewTransform> {
+        ViewTransform::ALL.into_iter().find(|v| v.id() == id)
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
 /// Most frames one render queue holds.
@@ -402,6 +429,8 @@ pub struct RenderConfig {
     pub denoise: bool,
     /// Brightness of 8-bit pictures, in stops.
     pub exposure: f32,
+    /// How 8-bit pictures turn light into colours (EXR files keep the light as it is).
+    pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
 }
@@ -425,6 +454,7 @@ impl Default for RenderConfig {
             region: None,
             denoise: false,
             exposure: 0.0,
+            view: ViewTransform::Standard,
             output: String::new(),
         }
     }
@@ -466,6 +496,7 @@ impl RenderConfig {
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
+            view: self.view,
             output: self.output.chars().take(4096).collect(),
         }
     }
@@ -645,6 +676,10 @@ mod tests {
         .sanitized();
         assert_eq!((c.width, c.height, c.samples, c.bounces, c.frame_step, c.exposure), (16, MAX_SIDE, 1, 64, 1, 0.0));
         assert_eq!((c.lobe_bounces, c.clamp), ([3, 64, 0], 0.0));
+        let old: RenderConfig = serde_json::from_str(r#"{"width":640}"#).unwrap();
+        assert_eq!(old.view, ViewTransform::Standard, "projects from before view transforms stay standard");
+        assert_eq!(ViewTransform::from_id("film"), Some(ViewTransform::FilmCurve));
+        assert_eq!(ViewTransform::from_id("log"), None);
         assert_eq!((c.frame_start, c.frame_end, c.region), (5, 5, None), "an empty range is one frame and an upside-down region is none");
         let q = RenderConfig { frame_start: 1, frame_end: 10, frame_step: 3, ..Default::default() };
         assert_eq!(q.frames(), vec![1, 4, 7, 10]);

@@ -1,0 +1,1 @@
+| 2026-11-30 | Honeycomb clone layout and clone weight maps: clones in shifted rows packed so each has six neighbours, across any axis; a clone modifier acts on the clones its weight map names, by their weights, set by typing clone numbers and ranges in Properties (one undo step each) |

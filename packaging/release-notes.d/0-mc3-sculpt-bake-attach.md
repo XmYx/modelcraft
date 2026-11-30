@@ -1,0 +1,1 @@
+- Bake Maps: tick "Attach the maps to the target's material" and the baked normal, colour and occlusion maps are wired into the target's material when the bake finishes.

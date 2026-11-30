@@ -1,0 +1,1 @@
+- Bake Maps: new Thickness and Edges maps, for light through thin parts and for wear on edges.

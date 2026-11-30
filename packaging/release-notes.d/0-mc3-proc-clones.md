@@ -1,0 +1,1 @@
+- Honeycomb clone layout, and clone weights: a clone modifier can act on chosen clones only (type "0-4, 7"), each by its own weight.

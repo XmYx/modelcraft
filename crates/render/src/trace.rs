@@ -326,6 +326,8 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         specular_roughness: m.roughness,
         specular_ior: m.ior,
         transmission_weight: m.transmission,
+        transmission_color: Vec3::from_array(m.transmission_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 })),
+        transmission_depth: if m.transmission_depth.is_finite() { m.transmission_depth.clamp(0.0, 1.0e6) } else { 0.0 },
         coat_weight: m.coat,
         coat_roughness: m.coat_roughness,
         fuzz_weight: m.sheen,
@@ -387,12 +389,15 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::SplineGenerator { .. }
                         | ObjectKind::Instance { .. }
                 )
-            )
+            ) || scene.is_particles(*id)
         })
         .collect()
 }
 
 /// The generators a render shows as instances of one mesh: clone generators and particle systems.
+/// Most tinted materials one instanced object adds to a render.
+const MAX_TINTS: usize = 64;
+
 pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
     scene
         .tree_order()
@@ -485,8 +490,28 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let material = b.add_material(trace_material(&owner.material))?;
         let data = trace_mesh(&inst.source);
         let world = scene.world_matrix(id);
+        // Tinted instances (particles coloured by age or speed): one material per tint, the tints
+        // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
+        let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
         for c in &inst.clones.instances {
-            b.add_mesh(&data, world * c.matrix, material)?;
+            let m = if c.color == [1.0; 4] || tints.len() >= MAX_TINTS {
+                material
+            } else {
+                let key = [0, 1, 2].map(|k| (c.color[k].clamp(0.0, 1.0) * 16.0).round() as u8);
+                match tints.get(&key) {
+                    Some(m) => *m,
+                    None => {
+                        let mut tinted = owner.material.clone();
+                        for k in 0..3 {
+                            tinted.base_color[k] *= f32::from(key[k]) / 16.0;
+                        }
+                        let m = b.add_material(trace_material(&tinted))?;
+                        tints.insert(key, m);
+                        m
+                    }
+                }
+            };
+            b.add_mesh(&data, world * c.matrix, m)?;
         }
     }
     crate::hair_trace::add_hair(&mut b, scene, eval)?;
@@ -1136,5 +1161,17 @@ mod tests {
         let t = export_scene(&s, &mut eval, &Camera::default(), &ExportOptions::default()).unwrap();
         assert_eq!(t.textures.len(), 0);
         assert!(t.triangle_count() > 0, "the object still renders");
+    }
+
+    #[test]
+    fn the_tint_inside_reaches_the_path_tracer_and_hostile_values_are_clear() {
+        let water = trace_material(&modelcraft_scene::MaterialPreset::Water.material());
+        assert_eq!((water.specular_ior, water.transmission_weight, water.transmission_depth), (1.333, 1.0, 1.0));
+        let a = water.absorption();
+        assert!(a.x > a.y && a.y > a.z && a.z > 0.0, "red is absorbed most: {a:?}");
+        let hostile = Material { transmission: 1.0, transmission_color: [f32::NAN, -3.0, 7.0], transmission_depth: f32::INFINITY, ..Material::default() };
+        let t = trace_material(&hostile);
+        assert_eq!((t.transmission_color, t.transmission_depth), (Vec3::new(1.0, 0.0, 1.0), 0.0));
+        assert!(t.absorption().is_finite());
     }
 }

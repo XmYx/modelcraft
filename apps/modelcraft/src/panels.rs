@@ -1324,6 +1324,8 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::bake_ui::show(app, ctx);
     crate::scene_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
+    crate::pose_ui::show(app, ctx);
+    crate::capture_ui::show(app, ctx);
     crate::picture_viewer::show(app, ctx);
     crate::script_ui::show(app, ctx);
     crate::plugin_ui::show(app, ctx);

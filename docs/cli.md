@@ -113,7 +113,9 @@ collisions, metres), `friction`, `iterations` per substep, `gravity`, `wind` (`d
 the simulation's `seed`), `collide` (with other visible meshes, or only the ids in `collide_with`),
 `self_collision`, and the pins: `pinned` (vertex indices; `sim pin_vertices` adds or releases
 some), `pin_mask` (also hold the vertices whose sculpt mask is above one half) and `pin_follow`
-(a mesh or group id: the pins move as that object does). Colliders are read from the scene at every
+(a mesh or group id: the pins move as that object does), and `tear` (0 is off; otherwise an
+edge stretched past that many times its rest length, 1.05 to 100, tears and the faces on both sides
+of it are removed; the torn faces are baked beside the points; soft bodies do not tear). Colliders are read from the scene at every
 frame, so moving objects, deformed meshes and baked rigid bodies all work; a cloth does not push
 its colliders back. A cloth is baked on its own (`bake` on it), and a cloth baked earlier is a
 collider for the next. Edits to the colliders do not mark a cloth's cache stale.
@@ -324,6 +326,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
 | `follow_spline` | `target`, `spline` (a spline object), `position` (0 start … 1 end, by length; keyable as `constraint.<id>.position`), `follow` (default true: the `aim` axis, default z, points along the curve and `up`, default y, keeps up), `loops?` (positions past the ends wrap), `animate?` (key the position 0 → 1 from `start?` to `end?`, the playback range without them), `name?` |
 | `set_path` | `id`, `follow?`, `loops?`, `aim?`, `up?`, `spline?` |
+| `bake_simulation` | `meshes` (meshes with a baked rigid-body simulation), `step` (default 1), `keep?`: key each body's motion from its cache on its transform channels (base layer, in its parent's space), then switch the simulation off |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
 | `set_shape` | `mesh`, `target`, `weight?`, `name?` |
@@ -419,6 +422,18 @@ edits to an overridden attribute while its variant is applied belong to the vari
 attribute cannot be overridden. Variants and the applied one are saved with the project, and
 `render --variant N` renders one without changing the file.
 
+### Pose library
+
+One command, `pose`: `{"cmd":"pose","op":"save","name":"Wave","ids":[3,4,5]}`. A pose keeps the
+local transform of each object it was saved from, with the object's name. `apply` (pose, ids?,
+blend 0..1, key?) poses every object of the pose (with `ids`, only those of them), `blend` of the
+way from where they are; with `key` the nine transform channels are keyed at the current frame.
+An object is found by its id when that id still names an object of the saved name, otherwise by
+name, so a pose saved in one project poses the same rig in another; an ambiguous or missing name is
+left out with a warning. `rename`, `remove`, and `import` (poses, replace?) for the `poses` list of
+a `.mcposes` file (`{"format":"modelcraft-poses-1","poses":[…]}`, written by the Pose Library
+window's Export Library). Poses are saved with the project.
+
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
@@ -475,7 +490,7 @@ size, sources, texels covered and missed, seconds). The target needs UVs.
 | Option | Meaning |
 |---|---|
 | `--source NAME\|ID[,…]` | The dense meshes; by default every other surface a render shows |
-| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`; default `normal` |
+| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`, `thickness`, `edges`; default `normal` |
 | `--size N`, `--width N --height N` | Map size in texels, default 1024 (at most 8192, and the memory a bake takes is bounded) |
 | `--cage D --distance D` | Rays start `D` above the target (default 0.05) and reach `D` further down (default 0.1, world units); occlusion rays are `distance` long |
 | `--rays N --seed N` | Occlusion rays per texel (default 64); the same seed gives the same map |

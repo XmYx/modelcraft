@@ -166,6 +166,7 @@ fn worker(
     target: u32,
     device: Device,
     denoise: bool,
+    view: modelcraft_engine::scene::stage::ViewTransform,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -181,8 +182,8 @@ fn worker(
             (true, true) => DenoiseMode::Nfor,
         };
         let pixels = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::pathtrace::Film::image_to_srgb8(&image, 0.0),
-            _ => film.to_srgb8(0.0),
+            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
+            _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
         let mut s = lock(&shared);
         s.pixels = pixels;
@@ -313,6 +314,8 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
+    // The view transform is drawn into the picture, so changing it redraws.
+    h = mix(h, app.doc.scene.render.view as u64);
     h
 }
 
@@ -346,8 +349,10 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let target = v.samples.clamp(1, 1 << 20);
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let view = app.doc.scene.render.view;
+    let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, c, s, repaint));
+    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, view, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
