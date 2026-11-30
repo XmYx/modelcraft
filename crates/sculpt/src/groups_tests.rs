@@ -249,7 +249,9 @@ proptest! {
 fn a_drawn_line_stands_for_the_plane_through_it_and_the_view() {
     // Looking down −Z from z = 5, perspective and orthographic alike.
     let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
-    for proj in [glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0), glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, -100.0, 100.0)] {
+    for proj in
+        [glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0), glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, -100.0, 100.0)]
+    {
         let vp = proj * view;
         // A vertical line in the middle going up: the plane x = 0, normal to the right (+X).
         let (p, n) = line_plane(vp, Vec2::new(0.0, -0.5), Vec2::new(0.0, 0.5)).unwrap();
