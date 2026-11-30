@@ -23,13 +23,17 @@ fn mesh(h: &mut Harness<'static, ModelApp>) -> std::sync::Arc<PolyMesh> {
     st.doc.eval.steps_output(&st.doc.scene, id, usize::MAX).mesh
 }
 
-fn type_number(h: &mut Harness<'static, ModelApp>, text: &str) {
+fn type_text(h: &mut Harness<'static, ModelApp>, text: &str) {
     for _ in 0..10 {
         h.key_press(Key::Backspace);
     }
     h.run();
     h.event(egui::Event::Text(text.to_string()));
     h.run();
+}
+
+fn type_number(h: &mut Harness<'static, ModelApp>, text: &str) {
+    type_text(h, text);
     h.key_press(Key::Enter);
     h.run();
 }
@@ -97,11 +101,12 @@ fn slide_a_vertex_picks_its_edge_by_number() {
     h.state_mut().components = [v].into_iter().collect();
     h.run();
     palette(&mut h, "Slide…");
-    type_number(&mut h, "1");
-    let to_first = mesh(&mut h).position(v);
+    // Tab finishes the amount and moves on to the edge number.
+    type_text(&mut h, "1");
     h.key_press(Key::Tab);
     h.run();
     assert!(h.get_by_label("Along edge (tool options)").is_focused());
+    let to_first = mesh(&mut h).position(v);
     type_number(&mut h, "1");
     assert!(matches!(&steps(&h)[0], StepOp::Slide { of: SlideOf::Vertices, rail: 1, .. }), "{:?}", steps(&h));
     let to_second = mesh(&mut h).position(v);
