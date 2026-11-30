@@ -145,8 +145,8 @@ pub fn tiny_font() -> Vec<u8> {
     be16(&mut out, n as u16);
     be16(&mut out, 64);
     be16(&mut out, 2);
-    be16(&mut out, (n * 16 - 64).max(0) as u16);
-    let mut offset = 12 + n * 16;
+    be16(&mut out, (n * 16).saturating_sub(64) as u16);
+    let offset = 12 + n * 16;
     let mut body = Vec::new();
     for (tag, data) in &tables {
         out.extend_from_slice(*tag);
