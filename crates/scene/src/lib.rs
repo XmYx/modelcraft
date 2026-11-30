@@ -353,6 +353,22 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Slide edges across their faces, or vertices along edge number `rail` (see
+    /// `modelcraft_ops::slide::slide`).
+    Slide {
+        of: modelcraft_ops::slide::SlideOf,
+        ids: Vec<u32>,
+        amount: f32,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        rail: u32,
+    },
+    /// Smooth or relax the listed vertices (all when empty).
+    SmoothVertices {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        verts: Vec<u32>,
+        #[serde(flatten)]
+        options: modelcraft_ops::slide::SmoothOptions,
+    },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
         points: Vec<modelcraft_ops::cut::PenPoint>,
@@ -657,6 +673,9 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::Slide { .. } => "Slide",
+            StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
+            StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::AddPolygon { .. } => "Add polygon",
@@ -702,6 +721,8 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::Slide { ids, .. } => ids.len() * 4,
+            StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
             StepOp::ProjectUvs { faces, .. } => faces.len() * 4,
             StepOp::Seams { edges } => edges.len() * 8,

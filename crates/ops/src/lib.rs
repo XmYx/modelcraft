@@ -25,6 +25,7 @@ pub mod primitives;
 mod primitives_more;
 pub mod remesh;
 pub mod select;
+pub mod slide;
 pub mod soft;
 pub mod spline_gen;
 pub mod subdivide;

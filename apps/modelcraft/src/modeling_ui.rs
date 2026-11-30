@@ -1,5 +1,5 @@
 //! Tool options for the polygon tools that take numbers: extrude (faces and border edges),
-//! bevel (edges and vertices) and loop cut.
+//! bevel (edges and vertices), loop cut, slide and smooth.
 //!
 //! Starting a tool adds its step with the last settings and opens an options window. Every change
 //! in the window rewrites that step (`Command::SetStep`), so the viewport shows the result live.
@@ -41,6 +41,8 @@ pub struct State {
     pub bevel_tension: f32,
     pub extrude_rows: u32,
     pub extrude_caps: bool,
+    pub slide_amount: f32,
+    pub smooth: modelcraft_engine::ops::slide::SmoothOptions,
 }
 
 impl Default for State {
@@ -55,6 +57,8 @@ impl Default for State {
             bevel_tension: 0.5,
             extrude_rows: 1,
             extrude_caps: true,
+            slide_amount: 0.25,
+            smooth: Default::default(),
         }
     }
 }
@@ -66,7 +70,7 @@ impl State {
 }
 
 /// Add `op` as a step and open its options window.
-fn begin(app: &mut ModelApp, op: StepOp) {
+pub(crate) fn begin(app: &mut ModelApp, op: StepOp) {
     // A window that is still open is applied before the next tool starts.
     apply(app);
     let Some(id) = app.edit_target() else {
@@ -129,6 +133,8 @@ fn title(op: &StepOp) -> String {
         StepOp::Bevel { .. } => tl!("Bevel Options"),
         StepOp::BevelVertices { .. } => tl!("Bevel Vertices Options"),
         StepOp::LoopCut { .. } => tl!("Loop Cut Options"),
+        StepOp::Slide { .. } => tl!("Slide Options"),
+        StepOp::SmoothVertices { .. } => tl!("Smooth Options"),
         _ => tl!("Options"),
     }
 }
@@ -150,6 +156,8 @@ fn remember(app: &mut ModelApp, op: &StepOp) {
         }
         StepOp::BevelVertices { width, .. } => app.ops.bevel = *width,
         StepOp::LoopCut { cuts, .. } => app.ops.cuts = *cuts,
+        StepOp::Slide { amount, .. } => app.modeling.slide_amount = *amount,
+        StepOp::SmoothVertices { options, .. } => app.modeling.smooth = *options,
         _ => {}
     }
 }
@@ -240,6 +248,18 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
             rs.push(num(ui, place, offset, 0.01, -1.0..=1.0, tl!("Slide")));
             rs.push(check(ui, place, symmetric, tl!("Symmetric")));
             rs.push(num(ui, place, profile, 0.01, -1.0..=1.0, tl!("Spacing curve")));
+        }
+        StepOp::Slide { of, amount, rail, .. } => {
+            rs.push(num(ui, place, amount, 0.01, -1.0..=1.0, tl!("Slide amount")));
+            if *of == modelcraft_engine::ops::slide::SlideOf::Vertices {
+                rs.push(int(ui, place, rail, 0..=64, tl!("Along edge")));
+            }
+        }
+        StepOp::SmoothVertices { options, .. } => {
+            rs.push(int(ui, place, &mut options.iterations, 1..=modelcraft_engine::ops::slide::MAX_ITERATIONS, tl!("Iterations")));
+            rs.push(num(ui, place, &mut options.strength, 0.01, 0.0..=1.0, tl!("Strength")));
+            rs.push(check(ui, place, &mut options.relax, tl!("Keep the shape (relax)")));
+            rs.push(check(ui, place, &mut options.keep_border, tl!("Keep borders")));
         }
         _ => {}
     }

@@ -135,6 +135,9 @@ mod shot_state;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
+mod slide_ui;
+#[cfg(test)]
+mod slide_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]

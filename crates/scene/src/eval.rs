@@ -608,6 +608,17 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::Slide { of, ids, amount, rail } => {
+            match of {
+                modelcraft_ops::slide::SlideOf::Edges => edit::check_selection(ids, ne, "edge")?,
+                modelcraft_ops::slide::SlideOf::Vertices => edit::check_selection(ids, nv, "vertex")?,
+            }
+            modelcraft_ops::slide::slide(m, *of, ids, *amount, *rail)
+        }
+        StepOp::SmoothVertices { verts, options } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::slide::smooth(m, verts, options).map(|(out, _)| out)
+        }
         StepOp::LoopCut { edge, cuts, offset, symmetric, profile } => {
             edit::check_selection(&[*edge], ne, "edge")?;
             let o = modelcraft_ops::loopcut::LoopCutOptions { cuts: *cuts, offset: *offset, symmetric: *symmetric, profile: *profile };
