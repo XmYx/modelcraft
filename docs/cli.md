@@ -113,7 +113,9 @@ collisions, metres), `friction`, `iterations` per substep, `gravity`, `wind` (`d
 the simulation's `seed`), `collide` (with other visible meshes, or only the ids in `collide_with`),
 `self_collision`, and the pins: `pinned` (vertex indices; `sim pin_vertices` adds or releases
 some), `pin_mask` (also hold the vertices whose sculpt mask is above one half) and `pin_follow`
-(a mesh or group id: the pins move as that object does). Colliders are read from the scene at every
+(a mesh or group id: the pins move as that object does), and `tear` (0 is off; otherwise an
+edge stretched past that many times its rest length, 1.05 to 100, tears and the faces on both sides
+of it are removed; the torn faces are baked beside the points; soft bodies do not tear). Colliders are read from the scene at every
 frame, so moving objects, deformed meshes and baked rigid bodies all work; a cloth does not push
 its colliders back. A cloth is baked on its own (`bake` on it), and a cloth baked earlier is a
 collider for the next. Edits to the colliders do not mark a cloth's cache stale.

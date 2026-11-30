@@ -405,7 +405,8 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
         };
         let mut solver = ClothSolver::new(desc, provider)?;
         solver.set_forces(forces);
-        let whole = bake(&mut solver, &cfg, observer)?;
+        // A tearing cloth bakes which faces are gone beside its points.
+        let (whole, torn) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
         let mut cache = FrameCache::new(whole.fps, whole.start, whole.step, whole.points());
         let mut local: Vec<Vec3> = Vec::with_capacity(whole.points());
         for f in 0..whole.frames() {
@@ -413,7 +414,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
             local.extend(whole.frame(f).unwrap_or_default().iter().map(|p| inv.transform_point3(*p)));
             cache.push(&local, usize::MAX)?;
         }
-        Ok((vec![cache], None))
+        Ok((vec![cache], torn))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
 }

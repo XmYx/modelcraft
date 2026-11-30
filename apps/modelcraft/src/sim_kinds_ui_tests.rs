@@ -143,6 +143,31 @@ fn particles_are_coloured_by_age_from_a_named_combo_box() {
 }
 
 #[test]
+fn cloth_tearing_is_a_named_check_box_and_its_stretch_is_typed_and_undone() {
+    let (mut h, sim) = add("Add Plane", "Add Cloth");
+    let tear = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Cloth(c) => c.tear,
+        other => panic!("not cloth: {other:?}"),
+    };
+    assert_eq!(tear(&h), 0.0);
+    // The stretch field shows only while tearing is on.
+    assert!(h.query_by_role_and_label(Role::SpinButton, "Tears at stretch").is_none());
+    toggle(&mut h, "Tearing");
+    assert_eq!(tear(&h), 2.0, "{}", h.state().status);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Tears at stretch").set_value_accesskit(1.5);
+    h.run();
+    h.run();
+    assert_eq!(tear(&h), 1.5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(tear(&h), 2.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(tear(&h), 0.0);
+}
+
+#[test]
 fn every_new_kind_is_in_the_simulation_actions() {
     use crate::sim_ui::SimAction;
     for a in [SimAction::AddLiquid, SimAction::AddRope, SimAction::AddSmoke, SimAction::AddFire] {
