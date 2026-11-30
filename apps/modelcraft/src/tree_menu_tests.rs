@@ -66,7 +66,7 @@ fn the_statistics_come_with_a_view_readout_that_is_not_announced() {
         .query_all(egui_kittest::kittest::by())
         .find(|n| n.accesskit_node().label().is_some_and(|l| l.contains("Eye ") && l.contains("vertical angle")))
         .expect("a view readout");
-    assert!(readout.accesskit_node().live().is_none(), "orbiting must not announce");
+    assert_eq!(readout.accesskit_node().live(), egui::accesskit::Live::Off, "orbiting must not announce");
     let lines = crate::view_header::view_lines(h.state(), 0);
     assert!(lines.iter().any(|l| l.starts_with("Turn ")), "{lines:?}");
 }
