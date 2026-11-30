@@ -1,0 +1,1 @@
+- New polygon edits in the Mesh menu: Collapse to Point, Poke Faces, Spin Edges and Triangles to Quads. Each is one undo step and stays in the build history.
