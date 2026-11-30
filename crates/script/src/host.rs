@@ -227,6 +227,7 @@ impl Shared {
             | Command::Stage(_)
             | Command::Spline(_)
             | Command::Variant(_)
+            | Command::TraceClones { .. }
             | Command::Pose(_)
             | Command::AddCloner { .. }
             | Command::SetCloner { .. }

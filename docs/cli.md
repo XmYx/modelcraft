@@ -40,6 +40,7 @@ Object ids are numbers (`info` prints them).
 | `add_group` | `name?` |
 | `add_smooth_cage` | `input?`, `levels` (default 2) |
 | `add_deformer` | `kind` (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula), `target` |
+| `trace_clones` | `cloner`, `mode`: `paths` (`start`, `end`, `step?`: one spline per clone through its places over those frames, in a new group; the frame is put back) or `connect` (`closed?`: one spline through the clones now). World space; at most 256 clones, 2,000 frames and 400,000 points |
 | `delete` | `ids` |
 | `duplicate`, `collapse`, `begin_sculpt` | `id` |
 | `rename` | `id`, `name` |

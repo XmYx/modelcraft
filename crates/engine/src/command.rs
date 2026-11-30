@@ -409,6 +409,13 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// Splines through a clone generator's clones: their paths over a range of frames, or one
+    /// spline through them now ([`crate::trace`]).
+    TraceClones {
+        cloner: ObjectId,
+        #[serde(flatten)]
+        mode: crate::trace::TraceMode,
+    },
     /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
     /// ([`crate::pose::PoseCommand`]).
     Pose(crate::pose::PoseCommand),
@@ -443,6 +450,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (
         "add_deformer",
         "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target",
+    ),
+    (
+        "trace_clones",
+        "Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now)",
     ),
     ("add_cloner", "Add a clone generator (linear, radial, grid, honeycomb, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
@@ -629,6 +640,7 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::TraceClones { .. } => "Trace clones".into(),
             Command::Pose(c) => c.label(),
         }
     }

@@ -30,6 +30,7 @@ pub mod sim_bake;
 mod sim_keys;
 pub mod spline;
 pub mod stage;
+pub mod trace;
 mod undo;
 pub mod variants;
 
@@ -68,6 +69,8 @@ pub use modelcraft_uvpack as uvpack;
 mod anim_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]

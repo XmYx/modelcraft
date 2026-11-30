@@ -310,7 +310,7 @@ Weight: 5
 | Instancing at scale (millions of points, render instances) | C M | P | M | Clones share one GPU mesh and one evaluated mesh; capped at 10,000 per generator, one draw call each |
 | Voronoi fracture | C M | M | L | |
 | Animated text per letter / word / line | C | M | M | |
-| Trace clone paths into splines | C | M | S | |
+| Trace clone paths into splines | C | D | S | Trace Clone Paths steps the playback range and makes one spline per clone through where it went (up to 256 clones, 2,000 frames and 400,000 points, refused before any work beyond that), and Connect Clones makes one spline through the clones as they are; both in world space, one undo step, from the palette or Create › Clones (`trace_tests`, `proc_ui_tests`) |
 | Dynamics on clones | C M | M | M | |
 
 ## UVs
