@@ -653,7 +653,7 @@ reports this area's row parity as the UI parity.
 | Searchable command palette | | D | S | Ctrl+K (`command_palette_adds_a_cube_and_the_tree_shows_it`) |
 | Tool options before applying, with live update and Apply | C | D | S | Extrude, bevel and loop cut open an options window that previews live; Apply or Enter is one undo step, Esc cancels (`modeling_ui_tests`); bevel shapes are Flat, Round and a tension, no drawn profile curve |
 | Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only and in-renders switches (the last sets or removes a Render tag, one undo step), type badge and name, then a mark per tag and a material swatch that copies the material when dragged onto another row (`tree_row_tests`); no enabled tick for generators and deformers |
-| Tree menu row, search and filters | C | P | M | Search with clear, a row menu and selection sets; no menu row, filters or bookmarks |
+| Tree menu row, search and filters | C | D | M | The Scene panel has its own menu row (Edit, View, Objects, Sets) so it works when floating; View filters the rows by kind (meshes, generators, deformers, fields, lights and cameras, rig, simulation, others) keeping parents, with a Filtered mark; Sets selects a saved selection; search with clear (`tree_menu_tests`) |
 | Attribute pages split into tabs | C | P | L | Properties is one scroll of collapsible sections |
 | Key marker beside each attribute | C | P | S | Markers (not animated, animated, keyed here) on transform, material, primitive, deformer and count fields, keyed by Enter or Space (`key_marker_tests`); not on falloff, clone-modifier or physics fields |
 | Attribute page navigation: back, forward, lock to object, search | C | M | M | Properties always follows the active object |
@@ -676,7 +676,7 @@ reports this area's row parity as the UI parity.
 | Layers window | C | D | S | Layers from the selection, show, render and lock per layer (`layers_are_made_from_the_selection_and_switched_in_the_layers_window`) |
 | Simulation settings in tabbed pages per body | C | P | S | One scroll with collapsing sections per body |
 | Per-view header menus and camera picker | C | P | M | View, Display, Options and Camera menus per view (`view_header_tests`); no filter or panel menus, and the camera menu lists only the editor camera |
-| In-view statistics, grid-spacing and view-transform readouts | C Z | P | S | Statistics overlay: object, points, polygons, detail level, memory, grid spacing, announced politely; no view-transform readout |
+| In-view statistics, grid-spacing and view-transform readouts | C Z | D | S | Options ▸ Statistics: object, points, polygons, detail level, memory and grid spacing as a polite live region, and a view readout (projection and angle, eye position in the length unit, turn and tilt, the camera looked through) that is not announced (`view_header_tests`, `tree_menu_tests`) |
 | Axis triad, gizmos, field and deformer outlines with handles | C | P | M | Triad, move, rotate and scale gizmos; field outlines and the lattice cage are drawn but have no handles to drag |
 | Tool hints in the status line, tooltips with descriptions | C | P | M | The status line reports results, not what the tool does; tooltips on some controls only |
 

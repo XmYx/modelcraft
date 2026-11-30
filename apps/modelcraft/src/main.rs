@@ -170,6 +170,9 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+mod tree_menu;
+#[cfg(test)]
+mod tree_menu_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]

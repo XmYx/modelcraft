@@ -200,12 +200,40 @@ fn size_text(bytes: usize) -> String {
 
 /// Draw the statistics overlay when the view shows it. The text is one node in the accessibility
 /// tree with a polite live region, so it is read out when it changes and not on every frame.
+/// The view-transform readout of view `i`: how it projects, where its eye is and which camera it
+/// looks through. Not a live region: it changes with every orbit.
+pub fn view_lines(app: &ModelApp, i: usize) -> Vec<String> {
+    let Some(v) = app.views.get(i) else { return Vec::new() };
+    let cam = v.camera;
+    let projection = match cam.projection {
+        modelcraft_render::Projection::Perspective => {
+            crate::tlf!("Perspective, {angle}° vertical angle", angle = format!("{:.0}", cam.fov_y.to_degrees()))
+        }
+        modelcraft_render::Projection::Orthographic => tl!("Orthographic"),
+    };
+    let per = app.unit.per_metre();
+    let e = cam.eye() * per;
+    let mut out = vec![
+        projection,
+        crate::tlf!("Eye {x}, {y}, {z}{unit}", x = number_text(e.x), y = number_text(e.y), z = number_text(e.z), unit = app.unit.suffix()),
+        crate::tlf!("Turn {yaw}°, tilt {pitch}°", yaw = format!("{:.0}", cam.yaw.to_degrees()), pitch = format!("{:.0}", cam.pitch.to_degrees())),
+    ];
+    if let Some(id) = app.stage.looking_through(i)
+        && let Some(o) = app.doc.scene.get(id)
+    {
+        out.push(crate::tlf!("Looking through {camera}", camera = o.name));
+    }
+    out
+}
+
 pub fn stats_overlay(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
     if !app.views.get(i).is_some_and(|v| v.options.stats) {
         return;
     }
     let lines = stats_lines(app, i);
     let text = lines.join("\n");
+    let view_text = view_lines(app, i).join("\n");
+    view_readout(ui, i, rect, &view_text);
     let font = FontId::monospace(11.0);
     let origin = rect.min + vec2(8.0, HEADER_H + 4.0);
     let galley = ui.painter().layout(text.clone(), font, theme::TEXT, 260.0);
@@ -216,4 +244,17 @@ pub fn stats_overlay(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
     let resp = ui.interact(area, Id::unique(("view-statistics", i)), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
     ui.ctx().accesskit_node_builder(resp.id, |n| n.set_live(egui::accesskit::Live::Polite));
+}
+
+/// The view readout at the top right of the view, under the header.
+fn view_readout(ui: &mut Ui, i: usize, rect: Rect, text: &str) {
+    let font = FontId::monospace(11.0);
+    let galley = ui.painter().layout(text.to_string(), font, theme::TEXT, 260.0);
+    let origin = rect.right_top() + vec2(-8.0 - galley.size().x, HEADER_H + 4.0);
+    let area = Rect::from_min_size(origin, galley.size()).expand2(vec2(6.0, 3.0));
+    let p = ui.painter_at(rect);
+    p.rect_filled(area, 3.0, Color32::from_rgba_unmultiplied(12, 13, 15, 170));
+    p.galley(origin, galley, theme::TEXT);
+    let resp = ui.interact(area, Id::unique(("view-readout", i)), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
 }
