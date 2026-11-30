@@ -7,11 +7,14 @@
 //! angles to its triangle; here a border is an open edge, a UV seam or the line between two
 //! patches.
 //!
-//! An edge always collapses onto one of its two ends, so every vertex of the result is a vertex
-//! of the input and every corner keeps a UV the input had at that vertex. A vertex in the middle
-//! of a UV island may go to any neighbour of the same island; a vertex on a seam, on a patch
-//! line or on an open edge only moves along that line; a vertex where three or more of them meet
-//! stays. The result is triangles.
+//! Where both ends of an edge are free (inside one patch, away from seams and open edges, one UV
+//! and one colour at each), the merged vertex goes to the best place on the edge: the point
+//! where the summed quadric is smallest along it (a parabola through its values at the ends and
+//! the middle), and its UV and colour are taken at the same place. Elsewhere an edge collapses
+//! onto one of its ends, so a vertex on a seam, on a patch line or on an open edge only moves
+//! along that line, and a vertex where three or more of them meet stays. An optional weight per
+//! vertex ("keep") makes collapses near heavily weighted vertices dearer, so painted areas keep
+//! more of their triangles. The result is triangles.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -60,11 +63,37 @@ impl Quadric {
     }
 }
 
-/// A candidate: move vertex `from` onto `to`.
+/// Keep weights as text, two hex digits (0..255) a vertex, the way a history step stores them.
+pub fn encode_keep(keep: &[f32]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(keep.len() * 2);
+    for k in keep {
+        let v = if k.is_finite() { (k.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 } else { 0 };
+        let _ = write!(s, "{v:02x}");
+    }
+    s
+}
+
+/// [`encode_keep`] back; None for text that is not two hex digits a vertex or is longer than
+/// `MAX_ELEMENTS` vertices.
+pub fn decode_keep(text: &str) -> Option<Vec<f32>> {
+    let b = text.as_bytes();
+    if !b.len().is_multiple_of(2) || b.len() / 2 > modelcraft_mesh::MAX_ELEMENTS {
+        return None;
+    }
+    let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
+    b.as_chunks::<2>().0.iter().map(|q| Some(f32::from(hex(q[0])? << 4 | hex(q[1])?) / 255.0)).collect()
+}
+
+/// How much dearer a collapse at a vertex with full keep weight is.
+pub const KEEP_FACTOR: f64 = 30.0;
+
+/// A candidate: move vertex `from` onto `to`, and `to` a share `t` of the way to `from`.
 struct Candidate {
     cost: f64,
     from: u32,
     to: u32,
+    t: f64,
     /// The versions of both vertices when the cost was computed; a stale candidate is skipped.
     stamp: (u32, u32),
 }
@@ -100,6 +129,9 @@ struct Work {
     quadric: Vec<Quadric>,
     version: Vec<u32>,
     has_uvs: bool,
+    has_colors: bool,
+    /// Keep weight per vertex, 0..1 (empty: none).
+    keep: Vec<f64>,
 }
 
 fn same_uv(a: Vec2, b: Vec2) -> bool {
@@ -131,8 +163,25 @@ impl Work {
         out
     }
 
-    /// May `from` move onto `to`, and what would it cost? `None`: not allowed.
-    fn cost(&self, from: u32, to: u32) -> Option<f64> {
+    /// A vertex inside one patch with one UV and one colour, away from open edges: it may move
+    /// along an edge, carrying its UV and colour with it.
+    fn free(&self, v: u32) -> bool {
+        let Some(around) = self.vtris.get(v as usize) else { return false };
+        let Some(first) = around.first() else { return false };
+        let patch = self.patch.get(*first as usize);
+        let at = |t: u32| self.corner(t, v);
+        let uv0 = at(*first).and_then(|c| self.uvs.get(*first as usize).map(|u| u[c]));
+        let col0 = at(*first).and_then(|c| self.colors.get(*first as usize).map(|k| k[c]));
+        around.iter().all(|t| {
+            self.patch.get(*t as usize) == patch
+                && (!self.has_uvs || at(*t).and_then(|c| self.uvs.get(*t as usize).map(|u| u[c])).zip(uv0).is_some_and(|(a, b)| same_uv(a, b)))
+                && (!self.has_colors || at(*t).and_then(|c| self.colors.get(*t as usize).map(|k| k[c])) == col0)
+        }) && self.neighbours(v).iter().all(|w| self.edge_tris(v, *w).len() == 2)
+    }
+
+    /// May `from` move onto `to`, and what would it cost? `None`: not allowed. With it, how far
+    /// `to` moves towards `from` (0: stays).
+    fn cost(&self, from: u32, to: u32) -> Option<(f64, f64)> {
         let on_edge = self.edge_tris(from, to);
         if on_edge.is_empty() || on_edge.len() > 2 {
             return None;
@@ -175,13 +224,33 @@ impl Work {
                 target?;
             }
         }
-        // No remaining triangle may turn over.
-        let q = self.pos.get(to as usize).copied()?;
-        for t in around {
-            if on_edge.contains(t) {
+        let sum = Quadric::sum(self.quadric.get(from as usize)?, self.quadric.get(to as usize)?);
+        let (pa, pb) = (self.pos.get(from as usize).copied()?, self.pos.get(to as usize).copied()?);
+        // The best place on the edge for free ends: the error along it is a parabola in t.
+        let t = if self.free(from) && self.free(to) {
+            let f = |t: f64| sum.error(pb + (pa - pb) * t);
+            let (f0, fh, f1) = (f(0.0), f(0.5), f(1.0));
+            let a = 2.0 * (f1 - 2.0 * fh + f0);
+            let b = f1 - f0 - a;
+            let mut best = if f1 < f0 { 1.0 } else { 0.0 };
+            if a > 1e-30 {
+                let tt = (-b / (2.0 * a)).clamp(0.0, 1.0);
+                if f(tt) < f(best) {
+                    best = tt;
+                }
+            }
+            best
+        } else {
+            0.0
+        };
+        let q = pb + (pa - pb) * t;
+        // No remaining triangle around either end may turn over.
+        let around_to = self.vtris.get(to as usize)?;
+        for tt in around.iter().chain(around_to) {
+            if on_edge.contains(tt) {
                 continue;
             }
-            let tri = self.tris.get(*t as usize)?;
+            let tri = self.tris.get(*tt as usize)?;
             let before = self.normal(tri);
             let moved = tri.map(|v| if v == from { to } else { v });
             let p = |i: u32| if i == to { q } else { self.pos.get(i as usize).copied().unwrap_or_default() };
@@ -190,21 +259,34 @@ impl Work {
                 return None;
             }
         }
-        let sum = Quadric::sum(self.quadric.get(from as usize)?, self.quadric.get(to as usize)?);
-        let e = sum.error(q);
-        e.is_finite().then_some(e.max(0.0))
+        let keep = self.keep.get(from as usize).copied().unwrap_or(0.0).max(self.keep.get(to as usize).copied().unwrap_or(0.0));
+        let e = sum.error(q) * (1.0 + KEEP_FACTOR * keep.clamp(0.0, 1.0));
+        // A collapse costs at least a little where keep weight asks for detail, even on a flat
+        // patch whose error is zero.
+        let e = e.max(0.0) + keep * 1e-12;
+        e.is_finite().then_some((e, t))
     }
 
     fn push(&self, heap: &mut BinaryHeap<Candidate>, from: u32, to: u32) {
-        if let Some(cost) = self.cost(from, to) {
+        if let Some((cost, t)) = self.cost(from, to) {
             let stamp = (self.version.get(from as usize).copied().unwrap_or(0), self.version.get(to as usize).copied().unwrap_or(0));
-            heap.push(Candidate { cost, from, to, stamp });
+            heap.push(Candidate { cost, from, to, t, stamp });
         }
     }
 
-    /// Move `from` onto `to`. Returns how many triangles went.
-    fn collapse(&mut self, from: u32, to: u32) -> usize {
+    /// Move `from` onto `to`, and `to` a share `t` of the way towards where `from` was (free
+    /// ends only), its UV and colour with it. Returns how many triangles went.
+    fn collapse(&mut self, from: u32, to: u32, t: f64) -> usize {
         let on_edge = self.edge_tris(from, to);
+        // The merged vertex's place, UV and colour, read before anything changes.
+        let moved = (t > 0.0).then(|| {
+            let (pa, pb) = (self.pos.get(from as usize).copied().unwrap_or_default(), self.pos.get(to as usize).copied().unwrap_or_default());
+            let e = on_edge.first().copied().unwrap_or(0);
+            let (cf, ct) = (self.corner(e, from).unwrap_or(0), self.corner(e, to).unwrap_or(0));
+            let uv = self.uvs.get(e as usize).map(|u| u[ct].lerp(u[cf], t as f32));
+            let col = self.colors.get(e as usize).map(|k| -> [f32; 4] { std::array::from_fn(|i| k[ct][i] + (k[cf][i] - k[ct][i]) * t as f32) });
+            (pb + (pa - pb) * t, uv, col)
+        });
         let around = self.vtris.get(from as usize).cloned().unwrap_or_default();
         // The UV each of `from`'s UVs turns into, read off the edge's triangles.
         let mut carry: Vec<(Vec2, Vec2)> = Vec::new();
@@ -248,6 +330,20 @@ impl Work {
         if let Some(x) = self.quadric.get_mut(to as usize) {
             x.add(&q);
         }
+        if let Some((p, uv, col)) = moved {
+            if let Some(x) = self.pos.get_mut(to as usize) {
+                *x = p;
+            }
+            for tt in self.vtris.get(to as usize).cloned().unwrap_or_default() {
+                let Some(c) = self.corner(tt, to) else { continue };
+                if let (Some(uv), Some(u)) = (uv, self.uvs.get_mut(tt as usize)) {
+                    u[c] = uv;
+                }
+                if let (Some(col), Some(k)) = (col, self.colors.get_mut(tt as usize)) {
+                    k[c] = col;
+                }
+            }
+        }
         on_edge.len()
     }
 }
@@ -257,6 +353,13 @@ impl Work {
 /// the surface, break a UV seam, move a patch line or change an open edge are left out, so a
 /// mesh can stop above the count asked for.
 pub fn decimate(m: &PolyMesh, ratio: f32) -> OpResult {
+    decimate_keeping(m, ratio, &[])
+}
+
+/// [`decimate`] with a keep weight per vertex (0..1): collapses near heavily weighted vertices
+/// cost more, so those areas keep more triangles. A list that does not match the vertex count is
+/// ignored.
+pub fn decimate_keeping(m: &PolyMesh, ratio: f32, keep: &[f32]) -> OpResult {
     if !ratio.is_finite() {
         return Err(OpError::Invalid("the ratio is not a number".into()));
     }
@@ -274,6 +377,8 @@ pub fn decimate(m: &PolyMesh, ratio: f32) -> OpResult {
         quadric: vec![Quadric::default(); n],
         version: vec![0; n],
         has_uvs,
+        has_colors: m.has_colors(),
+        keep: if keep.len() == n { keep.iter().map(|k| if k.is_finite() { f64::from(k.clamp(0.0, 1.0)) } else { 0.0 }).collect() } else { Vec::new() },
     };
     for f in 0..m.face_count() as u32 {
         let hs: Vec<u32> = m.face_half_edges(f).collect();
@@ -355,7 +460,9 @@ pub fn decimate(m: &PolyMesh, ratio: f32) -> OpResult {
         if w.cost(c.from, c.to).is_none() {
             continue;
         }
-        live -= w.collapse(c.from, c.to);
+        // The best place may have changed with the neighbourhood: take the fresh one.
+        let t = w.cost(c.from, c.to).map_or(c.t, |(_, t)| t);
+        live -= w.collapse(c.from, c.to, t);
         // Only the merged vertex has a new quadric: its edges get new costs, both ways. Other
         // candidates keep theirs and are checked again when their turn comes.
         for v in [c.from, c.to] {
@@ -381,7 +488,7 @@ pub fn decimate(m: &PolyMesh, ratio: f32) -> OpResult {
             let Some(slot) = remap.get_mut(*v as usize) else { continue };
             if *slot == u32::MAX {
                 *slot = positions.len() as u32;
-                positions.push(m.position(*v));
+                positions.push(w.pos.get(*v as usize).map_or_else(|| m.position(*v), |p| p.as_vec3()));
             }
             verts.push(*slot);
         }
@@ -421,8 +528,8 @@ mod tests {
         assert_eq!(euler(&out), 2);
         let want = m.triangle_count() / 10;
         assert!(out.face_count() <= want + want / 5, "{} of {}", out.face_count(), m.triangle_count());
-        // Every vertex is one the input had, so it lies on the sphere; the chords stay close.
-        assert!(out.positions().iter().all(|p| (p.length() - 1.0).abs() < 1e-4));
+        // Vertices are the input's or best-fit places on collapsed edges: all near the sphere.
+        assert!(out.positions().iter().all(|p| (p.length() - 1.0).abs() < 0.03));
         assert!((0..out.face_count() as u32).all(|f| out.face_center(f).length() > 0.93));
         assert_eq!(patches(&out), patches(&m), "no patch lost");
         assert_eq!(out.has_uvs(), m.has_uvs());
@@ -511,5 +618,46 @@ mod tests {
             prop_assert!(out.face_count() <= m.triangle_count());
             prop_assert_eq!(patches(&out), patches(&m));
         }
+    }
+
+    #[test]
+    fn free_vertices_move_to_the_best_place_on_the_edge() {
+        // A plain sphere (one patch; its UVs have a seam, so take them off): collapsed vertices
+        // land off the input vertices but stay on the surface.
+        let mut m = Primitive::Sphere { radius: 1.0, segments: 32, rings: 16 }.build().unwrap();
+        m.clear_uvs();
+        let out = decimate(&m, 0.2).unwrap();
+        out.validate().unwrap();
+        let input: Vec<Vec3> = m.positions().to_vec();
+        let moved = out.positions().iter().filter(|p| !input.iter().any(|q| q.distance(**p) < 1e-6)).count();
+        assert!(moved > 0, "some vertices took a best-fit place");
+        let worst = out.positions().iter().map(|p| (p.length() - 1.0).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 0.03, "every vertex stays near the sphere: {worst}");
+    }
+
+    #[test]
+    fn keep_weights_leave_more_triangles_where_they_are_painted() {
+        let mut m = Primitive::Sphere { radius: 1.0, segments: 32, rings: 16 }.build().unwrap();
+        m.clear_uvs();
+        // Keep the top half.
+        let keep: Vec<f32> = m.positions().iter().map(|p| if p.y > 0.0 { 1.0 } else { 0.0 }).collect();
+        let out = decimate_keeping(&m, 0.3, &keep).unwrap();
+        out.validate().unwrap();
+        let (tris, _) = out.triangulate();
+        let up = tris.iter().filter(|t| (out.position(t[0]) + out.position(t[1]) + out.position(t[2])).y > 0.0).count();
+        let down = tris.len() - up;
+        assert!(up > down * 2, "the painted half keeps more: {up} above, {down} below");
+        // A list of the wrong length is ignored.
+        assert_eq!(decimate_keeping(&m, 0.3, &[1.0; 3]).unwrap(), decimate(&m, 0.3).unwrap());
+    }
+
+    #[test]
+    fn keep_weights_round_trip_as_text() {
+        let k = [0.0f32, 0.5, 1.0, f32::NAN, 2.0];
+        let back = decode_keep(&encode_keep(&k)).unwrap();
+        assert_eq!(back.len(), 5);
+        assert!((back[1] - 0.502).abs() < 0.01 && back[2] == 1.0 && back[3] == 0.0 && back[4] == 1.0);
+        assert!(decode_keep("abc").is_none() && decode_keep("zz").is_none());
+        assert_eq!(decode_keep(""), Some(Vec::new()));
     }
 }

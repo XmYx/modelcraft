@@ -296,8 +296,13 @@ mod tests {
         assert!(out.has_colors());
         out.validate().unwrap();
         assert!(out.triangle_count() < painted.triangle_count());
-        // Every colour on the result was on the input (corners are kept, not invented).
-        assert!(out.corner_colors().iter().all(|c| known.contains(c)));
+        // Every colour on the result is an input colour or one between two (a best-fit place
+        // on a collapsed edge takes the colour there): within the input's range per channel.
+        let range = |k: usize| known.iter().fold((f32::MAX, f32::MIN), |(lo, hi), c| (lo.min(c[k]), hi.max(c[k])));
+        assert!(out.corner_colors().iter().all(|c| (0..4).all(|k| {
+            let (lo, hi) = range(k);
+            c[k] >= lo - 1e-6 && c[k] <= hi + 1e-6
+        })));
         // The top is still red, the bottom still white.
         let at = |m: &PolyMesh, y: f32| (0..m.corner_count() as u32).filter(|h| (m.position(m.origin(*h)).y - y).abs() < 0.05).map(|h| m.color(h)).next();
         assert!(at(&out, 1.0).is_none_or(|c| c[1] < 0.5));
