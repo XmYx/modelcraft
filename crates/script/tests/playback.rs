@@ -153,16 +153,18 @@ fn the_budget_is_shared_and_a_callback_cut_by_it_is_skipped_not_blamed() {
     );
     assert!(r.ok());
     let ev = Event::FrameChanged { frame: 1.0, skipped: 0 };
+    // A callback limit far beyond the budget: however slow a busy machine makes the loop, the
+    // 300 ms budget runs out long before the callback's own limit, so only the budget can end it.
     let t = Instant::now();
-    let fired = s.fire_within(&mut d, &mut ctx, &ev, ms(1500), ms(300));
-    assert!(t.elapsed() < ms(1400), "the budget, not the 1.5 s limit, ended it: {:?}", t.elapsed());
+    let fired = s.fire_within(&mut d, &mut ctx, &ev, Duration::from_secs(60), ms(300));
+    assert!(t.elapsed() < Duration::from_secs(30), "the budget, not the 60 s limit, ended it: {:?}", t.elapsed());
     assert_eq!(fired.reports.len(), 2, "the third callback never started");
     assert_eq!(fired.reports[0].lines[0].text, "quick");
     assert!(fired.reports[1].error.is_none(), "cut by the budget is not an error: {:?}", fired.reports[1].error);
     assert_eq!(fired.skipped, 2);
     // Run out of budget many times: nobody is switched off for it.
     for _ in 0..6 {
-        let _ = s.fire_within(&mut d, &mut ctx, &ev, ms(1500), ms(15));
+        let _ = s.fire_within(&mut d, &mut ctx, &ev, Duration::from_secs(60), ms(15));
     }
     assert_eq!(s.callback_count(EventKind::FrameChanged), 3);
 }
@@ -171,12 +173,13 @@ fn the_budget_is_shared_and_a_callback_cut_by_it_is_skipped_not_blamed() {
 fn a_callback_that_overruns_its_own_limit_still_counts_as_failing() {
     let (mut s, mut d, mut ctx) = session("on_frame_changed(|e| { loop { } });");
     let ev = Event::FrameChanged { frame: 1.0, skipped: 0 };
+    // A budget far beyond the callback's own limit, so a slow machine cannot end it by the budget.
     for i in 1..=3 {
-        let fired = s.fire_within(&mut d, &mut ctx, &ev, ms(20), ms(500));
+        let fired = s.fire_within(&mut d, &mut ctx, &ev, ms(20), Duration::from_secs(60));
         assert_eq!(fired.reports[0].error.as_ref().map(|e| e.kind), Some(ErrorKind::Limit), "call {i}");
     }
     assert_eq!(s.callback_count(EventKind::FrameChanged), 0, "switched off after three");
-    assert!(s.fire_within(&mut d, &mut ctx, &ev, ms(20), ms(500)).reports.is_empty());
+    assert!(s.fire_within(&mut d, &mut ctx, &ev, ms(20), Duration::from_secs(60)).reports.is_empty());
 }
 
 #[test]
