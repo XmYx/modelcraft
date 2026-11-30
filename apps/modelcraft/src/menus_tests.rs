@@ -68,8 +68,10 @@ fn the_window_menu_lists_every_window_and_opens_one_by_keyboard() {
     h.run();
     press(&mut h, Role::Button, "Window", Key::Enter);
     // A menu item's name is its label, then its shortcut.
+    // Some windows also have a button elsewhere (the time bar opens the Animation panel), so
+    // each label must be found at least once.
     for a in crate::menus::windows() {
-        h.get_by_label_contains(&a.label());
+        assert!(h.get_all_by_label_contains(&a.label()).next().is_some(), "{} is in the Window menu", a.label());
     }
     h.get_by_role_and_label(Role::Button, "Panels");
     h.get_by_label_contains(&Action::Render(crate::render_ui::RenderAction::Settings).label()).focus();
