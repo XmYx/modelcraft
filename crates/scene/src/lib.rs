@@ -1449,7 +1449,7 @@ impl Scene {
             Some(ObjectKind::SmoothCage { .. }) => true,
             Some(ObjectKind::Array { .. } | ObjectKind::Symmetry { .. } | ObjectKind::Cloner { .. }) => self.generator_input(parent) == Some(id),
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
-            Some(ObjectKind::Sim { .. }) => self.is_particles(parent) && self.generator_input(parent) == Some(id),
+            Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
         }
     }

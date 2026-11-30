@@ -5,7 +5,12 @@
 
 use std::sync::Arc;
 
-use modelcraft_hair::{DynamicsSettings, GrowSpec, Guides, HairCurves, HairError, InterpSpec, Limits, Surface, SurfaceMaps, guides_from_points, interpolate};
+use glam::{Mat4, Vec3};
+
+use modelcraft_hair::{
+    DynamicsSettings, FurSpec, GrowSpec, Guides, HairCurves, HairError, InterpSpec, Limits, StrandSet, Surface, SurfaceMaps, fur_matrices, guides_from_points,
+    interpolate,
+};
 use modelcraft_mesh::PolyMesh;
 use modelcraft_sim::{FrameCache, SimTiming};
 use serde::{Deserialize, Serialize};
@@ -37,6 +42,11 @@ pub struct HairData {
     /// project as a point-cache blob, not in the project JSON.
     #[serde(skip)]
     pub baked: Option<Arc<FrameCache>>,
+    /// Instanced fur: copies of the hair object's first mesh child (a plain feather card without
+    /// one) at the guides or the hairs. The viewport, the renderer and the export then draw the
+    /// copies instead of the strands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fur: Option<FurSpec>,
 }
 
 fn one() -> u64 {
@@ -81,12 +91,14 @@ impl HairData {
             timing: SimTiming::default(),
             seed: 1,
             baked: None,
+            fur: None,
         })
     }
 
     /// Repair data read from a file: maps of the wrong length are dropped, and guide roots that no
     /// longer fit the emitter make the whole hair unusable (`false`).
     pub fn sanitize(&mut self, mesh: &PolyMesh) -> bool {
+        self.fur = self.fur.map(FurSpec::sanitized);
         let n = mesh.vertex_count();
         for m in [&mut self.density, &mut self.mask] {
             if m.as_ref().is_some_and(|v| v.len() != n) {
@@ -124,7 +136,80 @@ impl HairData {
     }
 }
 
+/// The curves a conversion or a fur placement starts from, at the scene frame `frame`: every
+/// point (strand after strand, in the emitter's space), the points per strand and the surface
+/// normal at each root. `strands` asks for the render hairs (at most `max` of them, a prefix of
+/// the groom) instead of the guides.
+pub fn curves_at(hair: &HairData, emitter: &PolyMesh, frame: f64, set: StrandSet, max: usize) -> Result<(Vec<Vec3>, usize, Vec<Vec3>), HairError> {
+    let at = hair.at_frame(frame);
+    let surface = Surface::from_mesh(emitter)?;
+    match set {
+        StrandSet::Guides => {
+            let n = at.guides.len().min(max);
+            let pps = at.guides.points_per_strand();
+            let normals = at.guides.roots().iter().take(n).map(|r| surface.normal(r)).collect();
+            Ok((at.guides.all_points()[..n * pps].to_vec(), pps, normals))
+        }
+        StrandSet::Strands => {
+            let wanted = at.strand_count(emitter).min(max);
+            let curves = at.strands_with_amount(emitter, modelcraft_hair::Amount::Count(wanted))?;
+            let normals = curves.roots().iter().map(|r| surface.normal(r)).collect();
+            Ok((curves.all_points().to_vec(), curves.points_per_strand(), normals))
+        }
+    }
+}
+
+/// A flat card one unit long and a fifth of a unit wide in the XY plane, facing +Z, its base at
+/// the origin: the copy instanced fur uses when the hair object has no mesh of its own.
+pub fn feather_card() -> Arc<PolyMesh> {
+    static CARD: std::sync::OnceLock<Arc<PolyMesh>> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let positions = vec![Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.1, 1.0, 0.0), Vec3::new(-0.1, 1.0, 0.0)];
+        let uvs = vec![glam::Vec2::new(0.0, 0.0), glam::Vec2::new(1.0, 0.0), glam::Vec2::new(1.0, 1.0), glam::Vec2::new(0.0, 1.0)];
+        Arc::new(PolyMesh::build(positions, vec![modelcraft_mesh::Polygon::with_uvs(vec![0, 1, 2, 3], uvs)]).map(|(m, _)| m).unwrap_or_default())
+    })
+    .clone()
+}
+
+/// Instanced fur of a hair object at the scene's current frame, in the hair object's own space:
+/// a copy of `source` (in its own space, placed by `source_local`) at each strand.
+pub fn fur_instances(
+    scene: &Scene,
+    id: ObjectId,
+    hair: &HairData,
+    emitter: &PolyMesh,
+    source: Arc<PolyMesh>,
+    source_object: Option<ObjectId>,
+) -> Result<crate::Instances, HairError> {
+    let spec = hair.fur.unwrap_or_default();
+    let (points, pps, normals) = curves_at(hair, emitter, scene.anim.frame, spec.source, spec.max_instances as usize)?;
+    let matrices = fur_matrices(&points, pps, &normals, &spec)?;
+    // The curves are in the emitter's space; the copies are drawn in the hair object's.
+    let to_local = scene.get(id).map_or(Mat4::IDENTITY, |o| o.transform.matrix().inverse());
+    let to_local = if to_local.is_finite() { to_local } else { Mat4::IDENTITY };
+    let local = source_object.and_then(|c| scene.get(c)).map_or(Mat4::IDENTITY, |o| o.transform.matrix());
+    let mut set = crate::CloneSet::default();
+    let cap = crate::MAX_CLONES;
+    set.truncated = matrices.len() > cap;
+    set.instances = matrices
+        .into_iter()
+        .take(cap)
+        .enumerate()
+        .map(|(i, m)| {
+            let m = to_local * m * local;
+            crate::CloneInstance { matrix: if m.is_finite() { m } else { Mat4::IDENTITY }, color: [1.0; 4], index: i as u32 }
+        })
+        .collect();
+    Ok(crate::Instances { source, source_object, clones: set })
+}
+
 impl Scene {
+    /// Whether the object is shown as instances it places itself: a particle system, or hair with
+    /// instanced fur.
+    pub fn is_instancer(&self, id: ObjectId) -> bool {
+        self.is_particles(id) || matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Hair { hair }) if hair.fur.is_some())
+    }
+
     /// The hair objects growing from a mesh: its `Hair` children, in order.
     pub fn hair_of(&self, mesh: ObjectId) -> Vec<ObjectId> {
         self.objects().iter().filter(|o| o.parent == Some(mesh) && matches!(o.kind, ObjectKind::Hair { .. })).map(|o| o.id).collect()
