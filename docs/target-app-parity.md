@@ -126,7 +126,7 @@ Weight: 6
 | Gizmo step snapping (grid, angle, scale) | C M | D | S | Shift+S; Ctrl inverts per drag |
 | Vertex, edge, face and surface snapping | C M Z | D | M | View ▸ Snapping and Axes: snap a gizmo move onto vertices, edge points and surface points of the other objects (vertex over edge over surface, marker shown, axis handles keep their axis); work is capped by a sampling budget |
 | Gizmo orientation (world, local, normal, custom) and pivot editing | C M Z | P | M | World, local, parent and component-normal axes for move and rotate, and the gizmo sits on the object's pivot (typed or Pivot to Center in Properties); no custom orientation and no dragging of the pivot in the viewport |
-| Isolate selection, hide and unhide | C M Z | P | S | Per-object visibility only |
+| Isolate selection, hide and unhide | C M Z | D | S | View ▸ Isolate Selection (Alt+I) shows only the selection and what is under it in every view without changing the scene; Hide Selected (H), Hide Unselected (Shift+H) and Unhide All (Ctrl+Shift+H) are one undo step each (`view_extras_tests`) |
 | Camera bookmarks and saved views | C M | M | S | |
 | Reference images and image planes | C M Z | M | M | |
 | Viewport lighting: lights, image-based lighting, shadows | C M | P | L | Studio three-light rig with roughness; no image lighting, shadows or scene lights |
@@ -138,7 +138,7 @@ Weight: 6
 | Large-scene drawing: culling, level of detail, proxies | C M | P | L | 2.0 M triangles at ~290 fps; no culling or proxies |
 | Measure tool and scene units | C M | D | M | Measure (View ▸ Snapping and Axes, palette): two clicks on vertices, edge points or surfaces give the distance and its x, y, z parts in the preference's length unit, drawn in the view and announced in the status bar |
 | Camera objects: create, look through, focal length, clipping | C M | P | M | Camera objects (focal length, sensor, focus distance, f-stop, orthographic) with a drawing in the viewport, picking, keys on every number, look-through where moving the view moves the camera, and a render camera the Render View and `render` use; the near and far planes are stored and drawn but the viewport and renders choose their own; no roll while looking through |
-| Safe frames and resolution gate | C M | M | S | |
+| Safe frames and resolution gate | C M | D | S | A view looking through a camera draws the render frame at the render size's aspect with 90 % and 80 % inner frames and dims what falls outside; each view's Options ▸ Safe Frames turns it on or off (`view_extras_tests`) |
 | Colour-managed viewport (view transform from a colour config) | C M R | M | M | |
 
 ## Scene graph, object manager and attributes
@@ -675,7 +675,7 @@ reports this area's row parity as the UI parity.
 | Scene variants, asset browser, point table and profiler windows | C | P | XL | The Variants panel (`variants_ui_tests`); point list for spline points only; no asset browser or profiler |
 | Layers window | C | D | S | Layers from the selection, show, render and lock per layer (`layers_are_made_from_the_selection_and_switched_in_the_layers_window`) |
 | Simulation settings in tabbed pages per body | C | P | S | One scroll with collapsing sections per body |
-| Per-view header menus and camera picker | C | P | M | View, Display, Options and Camera menus per view (`view_header_tests`); no filter or panel menus, and the camera menu lists only the editor camera |
+| Per-view header menus and camera picker | C | P | M | View, Display, Options and Camera menus per view (`view_header_tests`); the Camera menu lists the editor camera and every camera object to look through (`view_extras_tests`); no filter or panel menus |
 | In-view statistics, grid-spacing and view-transform readouts | C Z | P | S | Statistics overlay: object, points, polygons, detail level, memory, grid spacing, announced politely; no view-transform readout |
 | Axis triad, gizmos, field and deformer outlines with handles | C | P | M | Triad, move, rotate and scale gizmos; field outlines and the lattice cage are drawn but have no handles to drag |
 | Tool hints in the status line, tooltips with descriptions | C | P | M | The status line reports results, not what the tool does; tooltips on some controls only |
