@@ -572,6 +572,11 @@ pub enum StepOp {
     /// the patches. The result is triangles.
     Decimate {
         ratio: f32,
+        /// How much detail to keep at each vertex of the step's input, two hex digits (0..255)
+        /// a vertex (made from the sculpt mask): collapses near high values cost more. Empty, or
+        /// a list for another vertex count: even everywhere.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keep: String,
     },
     /// Flatten the surface into UVs: cut along `seams` (and along every edge sharper than
     /// `angle` degrees), solve a least-squares conformal map per island and lay the islands out

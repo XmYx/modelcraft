@@ -832,6 +832,9 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
-        StepOp::Decimate { ratio } => modelcraft_ops::decimate::decimate(m, *ratio),
+        StepOp::Decimate { ratio, keep } => {
+            let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();
+            modelcraft_ops::decimate::decimate_keeping(m, *ratio, &weights)
+        }
     }
 }
