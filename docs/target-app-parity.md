@@ -499,7 +499,7 @@ Weight: 8
 | Viewport preview capture (playblast) | C M | M | S | |
 | Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; simulations (rigid bodies, cloth, particles, hair) bake to per-frame caches, not to keys: there is no command that turns a rigid body's cached motion into transform keys |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
-| Follow a spline | C M | M | S | |
+| Follow a spline | C M | D | S | Follow Spline (Rig menu, palette): a path constraint puts an object at a point along a spline measured by length, turned along the curve (chosen aim and up axes) or not, looping or stopping at the ends, with a keyable position and weight; the action keys the position from start to end over the playback range in straight lines, and Bake Constraints to Keys turns it into transform keys (`rig follow_spline`, `set_path`; tests); no banking |
 | Audio in the timeline | C M | M | S | |
 | Motion-capture import (BVH) and mapping | C M | M | M | |
 | Cached playback | M | M | M | |
