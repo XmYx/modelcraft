@@ -1,4 +1,4 @@
-//! Bake Simulation to Keys from the keyboard (egui_kittest).
+//! Keys from Simulation from the keyboard (egui_kittest).
 
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
@@ -49,7 +49,7 @@ fn harness(select_sim: bool) -> (Harness<'static, ModelApp>, ObjectId, ObjectId)
 fn the_palette_keys_the_selected_rigid_body_and_switches_its_simulation_off() {
     for select_sim in [false, true] {
         let (mut h, cube, sim) = harness(select_sim);
-        palette(&mut h, "Bake Simulation to Keys");
+        palette(&mut h, "Keys from Simulation");
         assert!(h.state().status.contains("1 rigid bodies keyed"), "{}", h.state().status);
         assert_eq!(h.state().doc.scene.anim.curve(cube, "translate.y").map(|c| c.keys.len()), Some(30));
         assert!(!h.state().doc.scene.get(sim).unwrap().visible);
@@ -67,6 +67,6 @@ fn an_object_without_a_rigid_body_reports_why() {
     let other = h.state_mut().doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Ball".into()), parent: None }).unwrap().created[0];
     h.state_mut().select_only(other);
     h.run();
-    palette(&mut h, "Bake Simulation to Keys");
+    palette(&mut h, "Keys from Simulation");
     assert!(h.state().status.contains("no rigid-body simulation"), "{}", h.state().status);
 }

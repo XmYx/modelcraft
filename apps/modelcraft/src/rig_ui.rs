@@ -104,7 +104,7 @@ impl RigAction {
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
-            RigAction::BakeSimulation => tl!("Bake Simulation to Keys"),
+            RigAction::BakeSimulation => tl!("Keys from Simulation"),
         }
     }
 
