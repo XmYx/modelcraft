@@ -268,18 +268,54 @@ fn apply_graph(graph: &modelcraft_matgraph::Graph, read_files: bool, builder: &m
 /// Largest panorama file that is read.
 const MAX_PANORAMA_BYTES: u64 = 1 << 30;
 
-/// Read a Radiance HDR panorama as an environment image.
+/// Largest panorama, in pixels (16384 × 8192).
+const MAX_PANORAMA_PIXELS: u64 = 1 << 27;
+
+/// Read a panorama as an environment image: a Radiance HDR (`.hdr`) or an OpenEXR (`.exr`)
+/// picture, told apart by their first bytes. EXR pixels are linear and kept as they are; the
+/// first part's `R`, `G`, `B` (and `A`, else opaque) channels are read, placed in its display window.
 pub fn load_panorama(path: &str) -> Result<Image, String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
     if size > MAX_PANORAMA_BYTES {
         return Err(format!("{path}: {size} bytes is more than the {MAX_PANORAMA_BYTES} read for a panorama"));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
+        return exr_panorama(&bytes).map_err(|e| format!("{path}: {e}"));
+    }
     if !craft_hdr::sniff(&bytes) {
-        return Err(format!("{path}: not a Radiance HDR (.hdr) picture"));
+        return Err(format!("{path}: not a Radiance HDR (.hdr) or OpenEXR (.exr) picture"));
     }
     let picture = craft_hdr::decode_rgba(&bytes, &craft_hdr::Limits::default()).map_err(|e| format!("{path}: {e}"))?;
     Image::from_data(picture.width, picture.height, Kind::Color, picture.rgba, &Limits::default()).map_err(|e| format!("{path}: {e}"))
+}
+
+/// An OpenEXR picture's colour as an environment image. The size is checked against
+/// [`MAX_PANORAMA_PIXELS`] before any plane is allocated.
+fn exr_panorama(bytes: &[u8]) -> Result<Image, String> {
+    use craft_exr::decode::{Limits as ExrLimits, decode_display_part};
+    let mut limits = ExrLimits::default();
+    limits.max_pixels = MAX_PANORAMA_PIXELS;
+    limits.max_bytes = MAX_PANORAMA_PIXELS * 16;
+    let keep = |name: &str| matches!(name, "R" | "G" | "B" | "A");
+    let fill = |name: &str| if name == "A" { 1.0 } else { 0.0 };
+    let part = decode_display_part(bytes, 0, &keep, &fill, &limits).map_err(|e| e.to_string())?;
+    let window = part.info.display_window;
+    let pixels = usize::try_from(u64::from(window.width) * u64::from(window.height)).map_err(|e| e.to_string())?;
+    let plane = |name: &str| part.channels.iter().find(|c| c.name == name).map(|c| c.samples.as_slice()).filter(|s| s.len() == pixels);
+    let (Some(r), Some(g), Some(b)) = (plane("R"), plane("G"), plane("B")) else {
+        return Err("an OpenEXR panorama needs R, G and B channels".into());
+    };
+    let a = plane("A");
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(pixels.saturating_mul(4)).map_err(|e| e.to_string())?;
+    let finite = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    // Without an alpha plane every pixel is opaque.
+    let alpha = a.unwrap_or_default().iter().chain(std::iter::repeat(&1.0f32));
+    for (((r, g), b), a) in r.iter().zip(g).zip(b).zip(alpha) {
+        rgba.extend_from_slice(&[finite(*r), finite(*g), finite(*b), a.clamp(0.0, 1.0)]);
+    }
+    Image::from_data(window.width, window.height, Kind::Color, rgba, &Limits::default()).map_err(|e| e.to_string())
 }
 
 /// The path tracer's material for a scene material (without its linked maps).
@@ -556,6 +592,72 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
 
 #[cfg(test)]
 mod tests {
+
+    /// An OpenEXR panorama is read as linear colour; a damaged or oversized one is an error.
+    #[test]
+    fn exr_panorama_is_read_and_hostile_ones_are_refused() {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        let dir = std::env::temp_dir().join(format!("modelcraft-exr-pano-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plane = |name: &str, v: f32| Channel { name: name.into(), samples: Samples::F32(vec![v; 8]) };
+        let bytes = write(4, 2, &[plane("R", 4.0), plane("G", 0.5), plane("B", f32::NAN), plane("Z", 9.0)], Compression::Zip16).unwrap();
+        let path = dir.join("sky.exr");
+        std::fs::write(&path, &bytes).unwrap();
+        let image = load_panorama(path.to_str().unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (4, 2));
+        // Radiance above 1 is kept, a NaN becomes black, and no alpha plane means opaque.
+        assert_eq!(image.get(1, 1, false), [4.0, 0.5, 0.0, 1.0]);
+        // Every truncation of the file is an error, never a panic.
+        for cut in (0..bytes.len()).step_by(7) {
+            std::fs::write(&path, &bytes[..cut]).unwrap();
+            assert!(load_panorama(path.to_str().unwrap()).is_err(), "cut at {cut}");
+        }
+        // No colour channels.
+        std::fs::write(&path, write(4, 2, &[plane("Z", 1.0)], Compression::None).unwrap()).unwrap();
+        assert!(load_panorama(path.to_str().unwrap()).unwrap_err().contains("R, G and B"));
+        // A picture over the pixel cap is refused before its planes are allocated.
+        assert!(exr_panorama_with_size(&dir, 1 << 15, 1 << 13).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A material graph's image node reads EXR and HDR textures as linear colour, unchanged.
+    #[test]
+    fn float_textures_are_read_linear() {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        use modelcraft_matgraph::Resolver as _;
+        let dir = std::env::temp_dir().join(format!("modelcraft-exr-tex-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plane = |name: &str, v: f32| Channel { name: name.into(), samples: Samples::F32(vec![v; 4]) };
+        let exr = dir.join("t.exr");
+        std::fs::write(&exr, write(2, 2, &[plane("R", 2.5), plane("G", 0.25), plane("B", 0.0)], Compression::Zip16).unwrap()).unwrap();
+        let picture = FileImages::default().picture(exr.to_str().unwrap()).unwrap();
+        assert_eq!((picture.width, picture.height), (2, 2));
+        assert_eq!(picture.rgb[3], [2.5, 0.25, 0.0]);
+        // Radiance HDR: RGBE of mantissas 128,64,0 and exponent 129 is (1, 0.5, 0).
+        let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        hdr.extend_from_slice(&[128, 64, 0, 129, 128, 64, 0, 129]);
+        let path = dir.join("t.hdr");
+        std::fs::write(&path, &hdr).unwrap();
+        let picture = FileImages::default().picture(path.to_str().unwrap()).unwrap();
+        let p = picture.rgb[1];
+        assert!((p[0] - 1.0).abs() < 0.01 && (p[1] - 0.5).abs() < 0.01 && p[2] == 0.0, "{p:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A tiny EXR whose header claims `w × h` pixels: the data window is patched after writing.
+    fn exr_panorama_with_size(dir: &std::path::Path, w: i32, h: i32) -> Result<Image, String> {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        let c = |n: &str| Channel { name: n.into(), samples: Samples::F32(vec![1.0]) };
+        let mut bytes = write(1, 1, &[c("R"), c("G"), c("B")], Compression::None).unwrap();
+        for attr in [&b"dataWindow\0box2i\0"[..], &b"displayWindow\0box2i\0"[..]] {
+            let at = bytes.windows(attr.len()).position(|x| x == attr).unwrap() + attr.len() + 4;
+            bytes[at + 8..at + 12].copy_from_slice(&(w - 1).to_le_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&(h - 1).to_le_bytes());
+        }
+        let path = dir.join("huge.exr");
+        std::fs::write(&path, &bytes).unwrap();
+        load_panorama(path.to_str().unwrap())
+    }
     use super::*;
     use craft_render_core::{RenderSettings, mean_rgb, render_image};
     use modelcraft_scene::{Material, Primitive, Source};
