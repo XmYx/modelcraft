@@ -2756,6 +2756,7 @@ dependencies = [
  "modelcraft-sculpt",
  "modelcraft-sim",
  "modelcraft-spline",
+ "modelcraft-text",
  "modelcraft-uv",
  "modelcraft-uvpack",
  "proptest",
@@ -2888,6 +2889,7 @@ dependencies = [
  "modelcraft-sculpt",
  "modelcraft-sim",
  "modelcraft-spline",
+ "modelcraft-text",
  "modelcraft-uv",
  "modelcraft-uvpack",
  "proptest",
@@ -2942,6 +2944,19 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "modelcraft-text"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "modelcraft-mesh",
+ "modelcraft-ops",
+ "modelcraft-spline",
+ "proptest",
+ "skrifa",
  "thiserror 2.0.21",
 ]
 
