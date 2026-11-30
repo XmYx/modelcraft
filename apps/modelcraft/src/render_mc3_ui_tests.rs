@@ -52,17 +52,19 @@ fn bounce_limits_by_kind_are_set_by_keyboard_in_one_undo_step_each() {
         field.focus();
         h.run();
         assert!(h.get_by_role_and_label(Role::SpinButton, name).is_focused());
-        // The arrow keys step a focused number down.
-        h.key_press(Key::ArrowDown);
+        // A focused number field takes typed text: select what is there, type, confirm.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
         h.run();
-        h.key_press(Key::Tab);
+        h.event(egui::Event::Text("2".into()));
+        h.run();
+        h.key_press(Key::Enter);
         h.run();
         h.run();
-        assert_eq!(h.state().doc.scene.render.lobe_bounces[k], 63, "{name}");
+        assert_eq!(h.state().doc.scene.render.lobe_bounces[k], 2, "{name}");
         assert_eq!(h.state().doc.undo.len(), undo + k + 1, "{name} is one undo step");
     }
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();
-    assert_eq!(h.state().doc.scene.render.lobe_bounces, [63, 63, 64]);
+    assert_eq!(h.state().doc.scene.render.lobe_bounces, [2, 2, 64]);
 }
