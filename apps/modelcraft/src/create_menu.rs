@@ -13,6 +13,7 @@ use egui::{Align2, Color32, FontId, Painter, Rect, Sense, Stroke, vec2};
 use crate::actions::{ARRAYS, Action, CLONERS, DEFORMERS, FIELDS, MODIFIERS, PRIMITIVES};
 use crate::app::{ModelApp, SelectMode, Tool, Workspace};
 use crate::theme;
+use modelcraft_engine::scene::TagKind;
 
 /// One group of create commands.
 pub struct Group {
@@ -45,6 +46,18 @@ pub fn groups() -> Vec<Group> {
         Group {
             name: tl!("Rig"),
             items: [RigAction::AddJoint, RigAction::AddIk, RigAction::AddBlendShape, RigAction::AddLattice, RigAction::AddCluster].map(Action::Rig).to_vec(),
+        },
+        Group { name: tl!("Materials"), items: crate::matgraph_ui::MatAction::ALL.map(Action::Material).to_vec() },
+        Group {
+            name: tl!("Tags"),
+            items: [
+                crate::organize_ui::Op::AddTag(TagKind::Display),
+                crate::organize_ui::Op::AddTag(TagKind::Render),
+                crate::organize_ui::Op::ToggleProtection,
+                crate::organize_ui::Op::AddTag(TagKind::LookAt),
+            ]
+            .map(Action::Organize)
+            .to_vec(),
         },
         Group {
             name: tl!("Simulation"),

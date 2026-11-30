@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
@@ -68,6 +69,8 @@ pub use modelcraft_uvpack as uvpack;
 #[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
+mod attr_graph_tests;
+#[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
@@ -117,6 +120,8 @@ mod sim_rope_tests;
 mod sim_smoke_tests;
 #[cfg(test)]
 mod sim_soft_tests;
+#[cfg(test)]
+mod sim_tear_tests;
 #[cfg(test)]
 mod sim_tests;
 #[cfg(test)]

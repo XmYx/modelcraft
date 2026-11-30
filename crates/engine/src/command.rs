@@ -416,6 +416,9 @@ pub enum Command {
         #[serde(flatten)]
         mode: crate::trace::TraceMode,
     },
+    /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
+    /// ([`crate::attr_graph::GraphCommand`]).
+    AttrGraph(crate::attr_graph::GraphCommand),
     /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
     /// ([`crate::pose::PoseCommand`]).
     Pose(crate::pose::PoseCommand),
@@ -641,6 +644,7 @@ impl Command {
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
             Command::TraceClones { .. } => "Trace clones".into(),
+            Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
         }
     }

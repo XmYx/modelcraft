@@ -18,11 +18,18 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+mod attr_nodes_ui;
+#[cfg(test)]
+mod attr_nodes_ui_tests;
 #[cfg(test)]
 mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod capture;
+mod capture_ui;
+#[cfg(test)]
+mod capture_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
@@ -85,6 +92,9 @@ mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+mod menus;
+#[cfg(test)]
+mod menus_tests;
 mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
@@ -137,6 +147,9 @@ mod rig_tools_tests;
 mod rig_ui;
 #[cfg(test)]
 mod rig_ui_tests;
+mod saved_views;
+#[cfg(test)]
+mod saved_views_tests;
 mod scene_nodes_ui;
 #[cfg(test)]
 mod scene_nodes_ui_tests;
@@ -211,6 +224,7 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+mod tool_hints;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]

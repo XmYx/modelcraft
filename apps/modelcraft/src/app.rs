@@ -255,6 +255,8 @@ pub struct ModelApp {
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
+    /// The Attribute Nodes window ([`crate::attr_nodes_ui`]).
+    pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// The icon columns (tools on the left, create on the right) are shown; off by default.
     pub icon_palettes: bool,
     /// Isolation of the views.
@@ -280,6 +282,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub capture: crate::capture_ui::State,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -441,6 +444,7 @@ impl ModelApp {
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
+            attr_nodes: Default::default(),
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
@@ -459,6 +463,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            capture: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -1072,6 +1077,7 @@ impl ModelApp {
             TransformDialog => self.numeric = Some(NumericTransform::default()),
             Palette => self.palette = Some(crate::panels::Palette::default()),
             SceneNodes => crate::scene_nodes_ui::toggle(self),
+            AttributeNodes => crate::attr_nodes_ui::toggle(self),
             VariantsPanel => {
                 // Show the panel (it is off by default) and put the keyboard focus in it.
                 if !self.layouts.shown(self.workspace, PanelId::Variants) {
@@ -1085,6 +1091,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1520,6 +1527,7 @@ impl ModelApp {
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);
+        crate::capture_ui::tick(self, &ctx);
         crate::keys::end_frame(&ctx);
         if self.stroke.is_some() || self.drag.is_some() || self.bench.is_some() || self.anim.playback.playing {
             ctx.request_repaint();
@@ -1531,9 +1539,11 @@ impl ModelApp {
             || crate::render_ui::escape(self, ctx)
             || crate::bake_ui::escape(self, ctx)
             || crate::scene_nodes_ui::escape(self, ctx)
+            || crate::attr_nodes_ui::escape(self, ctx)
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
             || crate::pose_ui::escape(self, ctx)
+            || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
             || crate::script_ui::keys(self, ctx)

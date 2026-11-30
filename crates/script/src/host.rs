@@ -228,6 +228,7 @@ impl Shared {
             | Command::Spline(_)
             | Command::Variant(_)
             | Command::TraceClones { .. }
+            | Command::AttrGraph(_)
             | Command::Pose(_)
             | Command::AddCloner { .. }
             | Command::SetCloner { .. }
