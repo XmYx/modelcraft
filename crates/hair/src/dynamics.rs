@@ -147,6 +147,14 @@ pub struct StrandSolver {
     seg: Vec<f32>,
     settings: DynamicsSettings,
     collider: Option<Collider>,
+    /// Force objects of the scene (in the world) and the emitter's world matrix.
+    forces: modelcraft_sim::forces::ForceSet,
+    to_world: glam::Mat4,
+    /// The emitter's world matrix at every frame of the bake (empty: it stays still).
+    emitter_motion: Vec<glam::Mat4>,
+    frame: usize,
+    time: f32,
+    seed: u32,
 }
 
 impl StrandSolver {
@@ -158,7 +166,30 @@ impl StrandSolver {
         let rest = guides.all_points().to_vec();
         let seg: Vec<f32> = guides.all_points().chunks_exact(pps).flat_map(|s| s.windows(2).map(|w| w[0].distance(w[1])).collect::<Vec<_>>()).collect();
         let collider = (settings.collide && surface.triangle_count() > 0).then(|| Collider::new(surface, settings.clearance));
-        Ok(StrandSolver { pps, pos: rest.clone(), prev: rest.clone(), rest, seg, settings: *settings, collider })
+        Ok(StrandSolver {
+            pps,
+            pos: rest.clone(),
+            prev: rest.clone(),
+            rest,
+            seg,
+            settings: *settings,
+            collider,
+            forces: modelcraft_sim::forces::ForceSet::default(),
+            to_world: glam::Mat4::IDENTITY,
+            emitter_motion: Vec::new(),
+            frame: 0,
+            time: 0.0,
+            seed: 0,
+        })
+    }
+
+    /// Let the scene's force objects act on the strands. They are in the world; `to_world` places
+    /// the emitter's space (where the strands are solved) in it.
+    pub fn set_forces(&mut self, mut forces: modelcraft_sim::forces::ForceSet, to_world: glam::Mat4) {
+        forces.tracks.truncate(modelcraft_sim::forces::MAX_FORCES);
+        let ok = to_world.is_finite() && to_world.inverse().is_finite();
+        self.forces = forces;
+        self.to_world = if ok { to_world } else { glam::Mat4::IDENTITY };
     }
 }
 
@@ -167,9 +198,30 @@ impl Solver for StrandSolver {
         self.rest.len()
     }
 
-    fn reset(&mut self, _seed: u64) {
+    fn reset(&mut self, seed: u64) {
         self.pos.clone_from(&self.rest);
         self.prev.clone_from(&self.rest);
+        self.frame = 0;
+        self.time = 0.0;
+        self.seed = (seed ^ (seed >> 32)) as u32;
+    }
+
+    fn begin_frame(&mut self, _frame: f64) {
+        self.frame += 1;
+        // A moving emitter: the strands stay where they were in the world while the roots move
+        // with it, so they trail behind and swing.
+        let (Some(before), Some(now)) = (self.emitter_motion.get(self.frame - 1), self.emitter_motion.get(self.frame)) else { return };
+        let delta = now.inverse() * *before;
+        if !delta.is_finite() || delta.abs_diff_eq(glam::Mat4::IDENTITY, 1e-7) {
+            return;
+        }
+        let pps = self.pps;
+        for (i, (p, q)) in self.pos.iter_mut().zip(self.prev.iter_mut()).enumerate() {
+            if i % pps != 0 {
+                *p = delta.transform_point3(*p);
+                *q = delta.transform_point3(*q);
+            }
+        }
     }
 
     fn step(&mut self, ctx: &StepContext) {
@@ -180,12 +232,24 @@ impl Solver for StrandSolver {
         let (pps, iterations, clearance) = (self.pps, self.settings.iterations, self.settings.clearance);
         let seg_per = pps - 1;
         let collider = self.collider.as_ref();
+        self.time += dt;
+        let forces = if self.forces.is_empty() { Vec::new() } else { self.forces.at(self.frame.saturating_sub(1), ctx.alpha()) };
+        let (to_world, to_local) = (self.to_world, self.to_world.inverse());
+        let (time, seed) = (self.time, self.seed);
+        let forces = &forces;
         self.pos.par_chunks_mut(pps).zip(self.prev.par_chunks_mut(pps)).zip(self.rest.par_chunks(pps)).zip(self.seg.par_chunks(seg_per)).for_each(
             |(((p, q), rest), seg)| {
                 for j in 1..pps {
                     let v = (p[j] - q[j]) * keep;
+                    let push = if forces.is_empty() {
+                        Vec3::ZERO
+                    } else {
+                        let world_v = to_world.transform_vector3(v / dt.max(1e-9));
+                        let a = modelcraft_sim::forces::ForceSet::sum(forces, to_world.transform_point3(p[j]), world_v, time, seed);
+                        to_local.transform_vector3(a) * (dt * dt)
+                    };
                     q[j] = p[j];
-                    p[j] = p[j] + v + accel + (rest[j] - p[j]) * pull;
+                    p[j] = p[j] + v + accel + push + (rest[j] - p[j]) * pull;
                 }
                 for _ in 0..iterations {
                     // Segments from the root outward: the root stays, the other end of each moves.
@@ -223,7 +287,38 @@ pub fn bake_guides(
     max_cache_bytes: usize,
     observer: &mut dyn Observer,
 ) -> Result<FrameCache, HairError> {
+    bake_guides_with(
+        guides,
+        surface,
+        settings,
+        timing,
+        seed,
+        max_cache_bytes,
+        modelcraft_sim::forces::ForceSet::default(),
+        glam::Mat4::IDENTITY,
+        Vec::new(),
+        observer,
+    )
+}
+
+/// [`bake_guides`] with the scene's force objects acting on the strands (`to_world` places the
+/// emitter in the world, where the forces are).
+#[allow(clippy::too_many_arguments)]
+pub fn bake_guides_with(
+    guides: &Guides,
+    surface: &Surface,
+    settings: &DynamicsSettings,
+    timing: SimTiming,
+    seed: u64,
+    max_cache_bytes: usize,
+    forces: modelcraft_sim::forces::ForceSet,
+    to_world: glam::Mat4,
+    emitter_motion: Vec<glam::Mat4>,
+    observer: &mut dyn Observer,
+) -> Result<FrameCache, HairError> {
     let mut solver = StrandSolver::new(guides, surface, settings)?;
+    solver.set_forces(forces, to_world);
+    solver.emitter_motion = emitter_motion.into_iter().map(|m| if m.is_finite() { m } else { glam::Mat4::IDENTITY }).collect();
     bake(&mut solver, &BakeConfig { timing, seed, max_cache_bytes }, observer).map_err(|e| HairError::Simulation(e.to_string()))
 }
 

@@ -128,11 +128,12 @@ pub enum AnimAction {
     PasteKeys,
     SelectAllKeys,
     Ghosts,
+    PoseLibrary,
     CapturePreview,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 19] = [
+    pub const ALL: [AnimAction; 20] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -151,6 +152,7 @@ impl AnimAction {
         AnimAction::PasteKeys,
         AnimAction::SelectAllKeys,
         AnimAction::Ghosts,
+        AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
     ];
 
@@ -174,6 +176,7 @@ impl AnimAction {
             AnimAction::PasteKeys => tl!("Paste Keys at Current Frame"),
             AnimAction::SelectAllKeys => tl!("Select All Shown Keys"),
             AnimAction::Ghosts => tl!("Show Ghosts"),
+            AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
         }
     }
@@ -198,6 +201,7 @@ impl AnimAction {
             AnimAction::PasteKeys => "anim.paste_keys",
             AnimAction::SelectAllKeys => "anim.select_all_keys",
             AnimAction::Ghosts => "anim.ghosts",
+            AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
         }
     }
@@ -222,6 +226,7 @@ impl AnimAction {
             | AnimAction::PasteKeys
             | AnimAction::SelectAllKeys
             | AnimAction::Ghosts
+            | AnimAction::PoseLibrary
             | AnimAction::CapturePreview => return None,
         })
     }
@@ -322,6 +327,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             app.anim.ghosts = !app.anim.ghosts;
             app.status = if app.anim.ghosts { tl!("Ghosts shown for selected moving objects") } else { tl!("Ghosts hidden") };
         }
+        AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {

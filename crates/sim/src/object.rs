@@ -11,8 +11,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::cloth::ClothSettings;
+use crate::forces::ForceSettings;
+use crate::liquid::LiquidSettings;
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
+use crate::rope::RopeSettings;
+use crate::smoke::{Grid, SmokeSettings};
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
 
 /// Which simulation an object runs.
@@ -26,8 +30,21 @@ pub enum SimKind {
     Rigid(RigidSettings),
     /// Cloth: stretch, shear and bend constraints with collisions, pins and wind ([`crate::cloth`]).
     Cloth(ClothSettings),
+    /// A soft body: the cloth solver on a closed mesh that also keeps its volume and springs back
+    /// toward its shape ([`crate::softbody`]).
+    Soft(ClothSettings),
     /// Particles born from the parent mesh and shown as instances ([`crate::particles`]).
     Particles(ParticleSettings),
+    /// A liquid filling or pouring from the parent mesh, shown as drops or as a surface
+    /// ([`crate::liquid`]).
+    Liquid(LiquidSettings),
+    /// A rope: the parent spline's points as a hanging, swinging chain ([`crate::rope`]).
+    Rope(RopeSettings),
+    /// Smoke or fire rising from the parent mesh, on a grid around it ([`crate::smoke`]).
+    Smoke(SmokeSettings),
+    /// A force object: no solver of its own, it acts on the other simulations from where its
+    /// object is ([`crate::forces`]).
+    Force(ForceSettings),
 }
 
 impl SimKind {
@@ -37,19 +54,24 @@ impl SimKind {
             SimKind::Cache => "Cache",
             SimKind::Rigid(_) => "Rigid body",
             SimKind::Cloth(_) => "Cloth",
+            SimKind::Soft(_) => "Soft body",
             SimKind::Particles(_) => "Particles",
+            SimKind::Liquid(_) => "Liquid",
+            SimKind::Rope(_) => "Rope",
+            SimKind::Smoke(_) => "Smoke",
+            SimKind::Force(_) => "Force",
         }
     }
 
     /// Whether the cache holds the points of the parent mesh (so the mesh is shown deformed).
     /// Particles are shown as instances instead.
     pub fn drives_mesh(&self) -> bool {
-        !matches!(self, SimKind::Particles(_))
+        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) | SimKind::Force(_))
     }
 
     /// Whether baking this kind runs a solver (a cache from a file has nothing to run).
     pub fn is_solver(&self) -> bool {
-        !matches!(self, SimKind::Cache)
+        !matches!(self, SimKind::Cache | SimKind::Force(_))
     }
 }
 
@@ -72,6 +94,13 @@ pub struct SimObject {
     /// The baked points. Saved as a blob, not in the project JSON.
     #[serde(skip)]
     pub cache: Option<Arc<FrameCache>>,
+    /// Per-point attributes baked beside the cache (particles: age, life and speed). Saved as a
+    /// blob like the cache.
+    #[serde(skip)]
+    pub attributes: Option<Arc<FrameCache>>,
+    /// Where a smoke's cells were when it was baked (its cache holds one point per cell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
 }
 
 fn one() -> u64 {
@@ -83,7 +112,7 @@ fn default_cache_mib() -> u32 {
 
 impl SimObject {
     pub fn new(kind: SimKind) -> SimObject {
-        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None }
+        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None, attributes: None, grid: None }
     }
 
     /// A hash of everything that changes what a bake produces: the kind with its settings, the
@@ -103,7 +132,7 @@ impl SimObject {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        256 + self.cache.as_ref().map_or(0, |c| c.bytes())
+        256 + self.cache.as_ref().map_or(0, |c| c.bytes()) + self.attributes.as_ref().map_or(0, |c| c.bytes())
     }
 
     /// Repair settings read from a file.
@@ -111,8 +140,12 @@ impl SimObject {
         self.timing = self.timing.sanitized();
         match &mut self.kind {
             SimKind::Rigid(r) => r.sanitize(),
-            SimKind::Cloth(c) => c.sanitize(),
+            SimKind::Cloth(c) | SimKind::Soft(c) => c.sanitize(),
             SimKind::Particles(p) => p.sanitize(),
+            SimKind::Liquid(l) => l.sanitize(),
+            SimKind::Rope(r) => r.sanitize(),
+            SimKind::Smoke(s) => s.sanitize(),
+            SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}
         }
         self.max_cache_mib = self.max_cache_mib.clamp(1, (MAX_CACHE_BYTES >> 20) as u32);
