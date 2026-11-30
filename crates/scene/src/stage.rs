@@ -556,6 +556,7 @@ mod tests {
             spread: 0.0,
             softness: 9.0,
             image: None,
+            shape: AreaShape::Disk,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
