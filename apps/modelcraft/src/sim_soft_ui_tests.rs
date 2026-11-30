@@ -18,7 +18,8 @@ fn a_soft_body_is_added_from_the_palette_and_its_settings_are_named() {
     assert!(matches!(&h.state().doc.scene.get(sim).unwrap().kind, ObjectKind::Sim { sim } if matches!(sim.kind, SimKind::Soft(_))), "{}", h.state().status);
     palette(&mut h, "Simulation Panel");
     h.run();
-    h.get_by_label_contains("Soft body");
+    // The panel heading names the simulation and its kind ("Soft body: Soft body").
+    h.get_by_label("Soft body: Soft body");
     for name in ["Keep volume", "Keep shape", "Inflate", "Stretch stiffness", "Bend stiffness"] {
         h.get_by_role_and_label(Role::SpinButton, name);
     }
