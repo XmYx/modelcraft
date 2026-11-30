@@ -298,3 +298,47 @@ fn restore_brings_the_surface_back_to_the_morph_target_and_inverted_away() {
     assert!(far(&s) > again);
     assert!(s.positions.iter().all(|p| p.is_finite()));
 }
+
+// ---------------------------------------------------------------- the Cloth brush
+
+#[test]
+fn cloth_folds_a_sheet_keeps_its_edges_pins_the_rim_and_replays() {
+    let plane = Primitive::Plane { width: 2.0, depth: 2.0, segments: 40 }.build().unwrap();
+    let mut s = SculptMesh::new(&plane, None, None);
+    let before = s.positions.clone();
+    let edge_len = |s: &SculptMesh| -> Vec<f32> {
+        let mut out = Vec::new();
+        for v in 0..s.vertex_count() as u32 {
+            for w in s.neighbors(v) {
+                if *w > v {
+                    out.push(s.positions[v as usize].distance(s.positions[*w as usize]));
+                }
+            }
+        }
+        out
+    };
+    let rest = edge_len(&s);
+    // Push along +X across the middle of the sheet.
+    let (u, recorded) = stroke(&mut s, BrushSettings::new(BrushKind::Cloth, 0.3), Vec3::new(-0.3, 0.0, 0.0), -Vec3::Y, Vec3::new(0.02, 0.0, 0.0), 15, true);
+    assert!(!u.is_empty());
+    // The sheet left its plane: it folded.
+    let rise = s.positions.iter().map(|p| p.y.abs()).fold(0.0f32, f32::max);
+    assert!(rise > 0.01, "the pushed cloth rose into a fold: {rise}");
+    // Edges kept their lengths far better than a plain push would.
+    let worst = edge_len(&s).iter().zip(&rest).map(|(a, b)| (a - b).abs() / b).fold(0.0f32, f32::max);
+    assert!(worst < 0.25, "edges stretched by {worst}");
+    // Far from the stroke nothing moved.
+    for (p, q) in s.positions.iter().zip(&before) {
+        if q.x < -0.9 || q.x > 0.9 || q.z.abs() > 0.8 {
+            assert!(p.distance(*q) < 1e-6, "{q} moved");
+        }
+    }
+    // A replay gives the same bits; a fully masked sheet does not move.
+    let mut t = SculptMesh::new(&plane, None, None);
+    t.replay(&recorded);
+    assert_eq!(t.positions, s.positions);
+    let mut masked = SculptMesh::new(&plane, None, Some(&vec![1.0; plane.vertex_count()]));
+    masked.replay(&recorded);
+    assert_eq!(masked.positions, before);
+    assert!(s.positions.iter().all(|p| p.is_finite()));
+}

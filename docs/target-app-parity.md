@@ -522,7 +522,7 @@ Weight: 6
 | Liquids | C M | M | XL | |
 | Simulation cache and playback | C M | D | M | A fixed-step, seeded, bounded solver loop caches every frame to a `.mcpc`-shaped cache that is saved in the project and plays by scene frame (linear between frames); the Simulation panel bakes on a worker thread with a progress bar, cancels from the button, Escape or the palette, clears the cache, plays it from its first frame, and marks a cache out of date when its settings change; a `.mcpc` from another tool attaches with `sim attach_cache`; tests cover determinism, bounds, cancel, undo, save and recovery; no Alembic, no per-frame playback of a whole scene |
 | Ropes and hair dynamics | C M | P | L | Hair guides can be baked: Verlet strands pinned to the emitter with gravity, wind, damping, a shape spring, length constraints and collision with the emitter, deterministic by seed, cached per frame through the simulation framework and played by the timeline, in the viewport, in renders and in exports; a bake of 5,000 guides takes 7 ms a frame; strands do not collide with each other and the emitter is taken to be still while baking; no ropes or other dynamic curve objects, and the cache is not saved in the project (the settings are) |
-| Cloth-like sculpt brushes | Z | M | M | |
+| Cloth-like sculpt brushes | Z | D | M | A Cloth brush: the surface under it is pushed along the stroke (or gathered on a still dab) while every edge within twice the radius keeps its length (position-based constraints, eight passes per dab, the rim and the mask pinned), so it folds and wrinkles instead of stretching; deterministic, so strokes replay exactly; at most 50 000 vertices per dab |
 
 ## Hair, fur and grooming
 
