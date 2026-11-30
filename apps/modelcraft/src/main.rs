@@ -242,6 +242,8 @@ mod ux_ui_tests;
 mod variants_ui;
 #[cfg(test)]
 mod variants_ui_tests;
+#[cfg(test)]
+mod vcol_texture_ui_tests;
 mod view_extras;
 #[cfg(test)]
 mod view_extras_tests;
