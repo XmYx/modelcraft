@@ -207,6 +207,7 @@ impl Shared {
             | Command::SculptMask { .. }
             | Command::SculptDetail { .. }
             | Command::SculptShape { .. }
+            | Command::SculptMorph { .. }
             | Command::SculptGroups { .. }
             | Command::SculptVisibility { .. }
             | Command::SculptRegion { .. }
