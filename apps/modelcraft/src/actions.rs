@@ -114,6 +114,7 @@ pub enum Action {
     Snap(crate::snap_ui::Op),
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
+    Parts(crate::parts_ui::Op),
     Soft(crate::soft_ui::Op),
     Paint(crate::paint_ui::Op),
 }
@@ -181,6 +182,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
+    v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
@@ -431,6 +433,7 @@ impl Action {
             Snap(o) => o.label(),
             Organize(o) => o.label(),
             Cut(o) => o.label(),
+            Parts(o) => o.label(),
             Soft(o) => o.label(),
             Paint(o) => o.label(),
             Palette => tl!("Command Palette…"),
@@ -582,6 +585,7 @@ impl Action {
             Render(a) => a.id(),
             Bake(a) => a.id(),
             Spline(a) => return a.id(),
+            Parts(o) => return o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -712,9 +716,8 @@ impl Action {
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_) => {
-                "Mesh"
-            }
+            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
+            | Parts(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | Sculpt(_) => "Sculpt",
