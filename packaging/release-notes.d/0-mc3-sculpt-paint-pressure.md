@@ -1,0 +1,1 @@
+- Vertex colour painting now follows pen pressure (Paint pane: Pressure sets strength).

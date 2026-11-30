@@ -769,7 +769,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
 
 // ---------------------------------------------------------------- sculpt input
 
-fn pressure(ui: &egui::Ui) -> f32 {
+pub(crate) fn pressure(ui: &egui::Ui) -> f32 {
     ui.input(|i| {
         i.raw.events.iter().rev().find_map(|e| match e {
             egui::Event::Touch { force: Some(f), .. } => Some(*f),
