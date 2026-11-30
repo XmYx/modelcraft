@@ -29,6 +29,30 @@ pub enum GroupError {
     Mesh(#[from] modelcraft_mesh::MeshError),
 }
 
+/// The plane a line drawn on the screen stands for: it holds the line and the direction looked
+/// in. `view_proj` takes object space to clip space and `a`, `b` are in normalized device
+/// coordinates (x right, y up). The normal points to the right of the line, going from `a` to
+/// `b`. None when the line is too short or the matrix cannot be inverted.
+pub fn line_plane(view_proj: Mat4, a: Vec2, b: Vec2) -> Option<(Vec3, Vec3)> {
+    if !(a.is_finite() && b.is_finite() && view_proj.is_finite()) || a.distance(b) < 1e-4 {
+        return None;
+    }
+    let inv = view_proj.inverse();
+    if !inv.is_finite() {
+        return None;
+    }
+    let at = |p: Vec2, z: f32| inv.project_point3(p.extend(z));
+    let (a0, a1, b0) = (at(a, 0.0), at(a, 0.5), at(b, 0.0));
+    let mut n = (a1 - a0).cross(b0 - a0).try_normalize()?;
+    let mid = (a + b) * 0.5;
+    let d = b - a;
+    let right = at(mid + Vec2::new(d.y, -d.x).normalize_or_zero() * 0.01, 0.0);
+    if (right - a0).dot(n) < 0.0 {
+        n = -n;
+    }
+    (a0.is_finite() && n.is_finite()).then_some((a0, n))
+}
+
 /// An outline drawn on the screen, with the view it was drawn in. `points` are in normalized
 /// device coordinates (x right, y up, both −1..1); `view_proj` takes object space to clip space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
