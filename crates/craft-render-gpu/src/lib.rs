@@ -196,6 +196,10 @@ struct Params {
     restir_history: f32,
     /// Most bounces by kind of scattering: diffuse, glossy, transmission.
     max_bounces_by_lobe: [u32; 3],
+    /// Aperture blades (0: round), blade turn (radians), radial distortion, unused.
+    lens: [f32; 4],
+    /// The camera's white balance: the gain on every sample (rgb), unused.
+    white_balance: [f32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -689,6 +693,8 @@ impl GpuRenderer {
             restir_radius: restir_cfg.radius,
             restir_history: restir_cfg.history,
             max_bounces_by_lobe: i.max_bounces_by_lobe.map(|n| n.min(MAX_DEPTH)),
+            lens: [cam.blades as f32, cam.blade_rotation, cam.distortion, 0.0],
+            white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1012,6 +1018,19 @@ pub(crate) mod tests {
             let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
             assert!(err < 2e-3, "{limits:?}: relative MSE between GPU and CPU: {err}");
         }
+    }
+
+    #[test]
+    fn gpu_lens_blades_distortion_and_white_balance_match_the_cpu() {
+        let mut scene = scenes::showcase().unwrap();
+        scene.camera.aperture_radius = 0.12;
+        scene.camera.blades = 6;
+        scene.camera.blade_rotation = 0.4;
+        scene.camera.distortion = 0.2;
+        scene.camera.white_balance = glam::Vec3::new(1.3, 1.0, 0.7);
+        let Some((g, c)) = both(scene, 32, 64, IntegratorSettings::default()) else { return };
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
     }
 
     #[test]
