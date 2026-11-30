@@ -15,6 +15,7 @@ mod files;
 mod mesh;
 mod scene;
 mod util;
+mod wasm;
 
 pub(crate) fn register_all(engine: &mut Engine, s: &Rc<Shared>) {
     commands::register(engine, s);
@@ -23,4 +24,5 @@ pub(crate) fn register_all(engine: &mut Engine, s: &Rc<Shared>) {
     files::register(engine, s);
     util::register(engine, s);
     events::register(engine, s);
+    wasm::register(engine, s);
 }
