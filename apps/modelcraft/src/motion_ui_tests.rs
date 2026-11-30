@@ -1,6 +1,7 @@
 //! Import Motion Capture from the app: the action is in the palette and a file becomes keyed
 //! joints in one undo step (the file dialog itself cannot run in a test).
 
+use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -34,7 +35,8 @@ fn a_bvh_file_imports_as_keyed_joints_and_undoes_by_keyboard() {
     assert!(h.state().status.contains("1 joints, 2 frames"), "{}", h.state().status);
     let pelvis = h.state().doc.scene.objects().iter().find(|o| o.name == "Pelvis").map(|o| o.id).unwrap();
     assert!((h.state().doc.scene.attr(pelvis, "translate.y").unwrap() - 1.0).abs() < 1e-5, "centimetres to metres");
-    h.get_by_label_contains("Pelvis");
+    h.get_by_role_and_label(Role::TreeItem, "Pelvis");
+    h.get_by_role_and_label(Role::TreeItem, "Pelvis end");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();
