@@ -22,6 +22,7 @@ pub mod loopcut;
 pub mod paint;
 pub mod parts;
 pub mod patches;
+pub mod polyedit;
 pub mod primitives;
 mod primitives_more;
 pub mod remesh;

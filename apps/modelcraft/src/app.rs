@@ -1080,6 +1080,7 @@ impl ModelApp {
             Organize(op) => crate::organize_ui::run(self, op),
             Cut(op) => crate::cut_ui::run(self, op),
             Parts(op) => crate::parts_ui::run(self, op),
+            Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
         }
