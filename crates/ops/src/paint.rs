@@ -207,7 +207,9 @@ pub fn decode_rgba(text: &str) -> Option<Vec<[u8; 4]>> {
         return None;
     }
     let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
-    b.chunks_exact(8)
+    b.as_chunks::<8>()
+        .0
+        .iter()
         .map(|q| {
             let mut out = [0u8; 4];
             for (i, o) in out.iter_mut().enumerate() {

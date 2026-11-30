@@ -590,7 +590,7 @@ pub fn vertex_colour_map(mesh: &PolyMesh, width: u32, height: u32, padding: u32)
     }
     // Texel colours plus the cover list.
     if texels * 32 > MAX_BYTES {
-        return Err(BakeError::TooLarge(texels * 32 >> 20));
+        return Err(BakeError::TooLarge((texels * 32) >> 20));
     }
     let mut uvs: Vec<[Vec2; 3]> = Vec::new();
     let mut cols: Vec<[[f32; 4]; 3]> = Vec::new();
