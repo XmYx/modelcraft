@@ -355,6 +355,7 @@ impl Document {
             return invalid("the sculpt layer no longer matches the mesh (an earlier step changed the vertex count)");
         }
         let mut mesh = SculptMesh::new(&input, Some(&layer.positions), Some(&layer.mask));
+        mesh.set_morph((!layer.morph.is_empty()).then(|| Arc::clone(&layer.morph)));
         if layer.patches.len() == mesh.face_count() {
             mesh.set_face_patches(&layer.patches);
         }
@@ -368,10 +369,11 @@ impl Document {
     /// After the scene's sculpt layer changed under the session: reuse the session when only
     /// positions moved, rebuild it when the detail level (the topology) changed.
     fn refresh_session(&mut self, id: ObjectId) -> Result<(), EngineError> {
-        let positions = self.sculpt_layer(id).map(|l| Arc::clone(&l.positions));
+        let positions = self.sculpt_layer(id).map(|l| (Arc::clone(&l.positions), Arc::clone(&l.morph)));
         let same = match (&mut self.sculpt, positions) {
-            (Some(s), Some(p)) if s.id == id => {
+            (Some(s), Some((p, morph))) if s.id == id => {
                 s.unsynced = false;
+                s.mesh.set_morph((!morph.is_empty()).then_some(morph));
                 s.mesh.set_positions(&p)
             }
             _ => false,
@@ -408,6 +410,7 @@ impl Document {
         }
         match &mut self.sculpt {
             Some(s) => {
+                s.mesh.set_pictures(&self.scene.stamps);
                 s.mesh.begin_stroke(brush);
                 true
             }
@@ -594,6 +597,7 @@ impl Document {
                     return invalid(why);
                 }
                 let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                s.mesh.set_pictures(&self.scene.stamps);
                 let change = s.mesh.replay(stroke);
                 s.unsynced = true;
                 if !change.is_empty() {
@@ -706,7 +710,7 @@ impl Document {
                 self.sync_session_view(id)?;
                 out
             }
-            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } => {
+            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } | Command::SculptMorph { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
                 if self.sculpt.as_ref().is_some_and(|s| s.mesh.in_stroke()) {
@@ -716,6 +720,7 @@ impl Document {
                 self.scene_change(&cmd, move |doc| match &c {
                     Command::SculptDetail { op, .. } => doc.apply_detail(id, *op).map(|()| Outcome::default()),
                     Command::SculptShape { op, .. } => doc.apply_shape(id, op).map(|()| Outcome::default()),
+                    Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
                 self.refresh_session(id)?;
@@ -908,6 +913,7 @@ impl Document {
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
             | Command::SetDeformer { id, .. }
+            | Command::BindWrap { id }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -1091,17 +1097,54 @@ impl Document {
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                        let old_bind = match d {
+                            Deformer::Wrap { bind, .. } => bind.take(),
+                            _ => None,
+                        };
                         *d = deformer.sanitized();
                         if let Some(new) = limits {
                             *l = new.sanitized();
                         }
+                        let before = *tg;
                         if *clear_target {
                             *tg = None;
                         } else if target.is_some() {
                             *tg = *target;
                         }
+                        // A wrap set without a binding keeps its old one, which belongs to the
+                        // target it was made with: a new target leaves it unbound.
+                        if let Deformer::Wrap { bind, .. } = d
+                            && bind.is_none()
+                            && *tg == before
+                        {
+                            *bind = old_bind;
+                        }
                     }
                     _ => return invalid("not a deformer"),
+                }
+            }
+            Command::BindWrap { id } => {
+                let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
+                    Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
+                    _ => return invalid("not a wrap deformer under a mesh"),
+                };
+                let Some(target) = target.filter(|t| self.scene.get(*t).is_some()) else {
+                    return invalid("choose the object to wrap to first");
+                };
+                // The mesh as it enters its deformers, and the target as it is shown, both in the
+                // mesh's space.
+                let points = self.eval.steps_output(&self.scene, mesh, usize::MAX).mesh;
+                let surface = self.eval.evaluate(&self.scene, target).mesh;
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                if points.vertex_count() > modelcraft_ops::deform::MAX_WRAP_POINTS {
+                    return invalid(format!("a wrap binds at most {} points", modelcraft_ops::deform::MAX_WRAP_POINTS));
+                }
+                let bvh = modelcraft_ops::bvh::TriBvh::from_mesh(&surface, to_mesh);
+                let Some(bind) = modelcraft_ops::deform::bind_wrap(points.positions(), &bvh) else {
+                    return invalid("the target has no surface to wrap to");
+                };
+                if let ObjectKind::Deformer { deformer: Deformer::Wrap { bind: b, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *b = Some(Arc::new(bind));
                 }
             }
             Command::SetField { id, field } => match &mut self.scene.edit(*id)?.kind {
@@ -1318,6 +1361,23 @@ impl Document {
                 }
                 self.scene.sets.remove(*index);
             }
+            Command::AddStampPicture { name, side, pixels } => {
+                let picture = modelcraft_sculpt::StampPicture::new(name, *side, pixels.clone()).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                if let Some(old) = stamps.iter_mut().find(|p| p.id == picture.id) {
+                    old.name = picture.name;
+                } else {
+                    if stamps.len() >= modelcraft_sculpt::alpha::MAX_PICTURES {
+                        return invalid(format!("a document keeps at most {} stamp pictures; remove one first", modelcraft_sculpt::alpha::MAX_PICTURES));
+                    }
+                    stamps.push(picture);
+                }
+            }
+            Command::RemoveStampPicture { id } => {
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                let Some(at) = stamps.iter().position(|p| p.id == *id) else { return invalid(format!("no stamp picture {id}")) };
+                stamps.remove(at);
+            }
             Command::Undo
             | Command::Redo
             | Command::BeginSculpt { .. }
@@ -1331,7 +1391,8 @@ impl Document {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
-            | Command::SculptShape { .. } => {
+            | Command::SculptShape { .. }
+            | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
             }
         }

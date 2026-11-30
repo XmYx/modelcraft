@@ -317,7 +317,7 @@ impl Renderer {
                         }
                         None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
                     };
-                    add_sample(&mut acc, s, l, &f, ndc, previous, w, h);
+                    add_sample(&mut acc, s, l * camera.white_balance(), &f, ndc, previous, w, h);
                 }
                 *px = acc;
             }
