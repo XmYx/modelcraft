@@ -38,6 +38,7 @@ pub mod spline_gen;
 pub mod splines;
 pub mod stage;
 pub mod variants;
+pub mod views;
 
 use std::sync::Arc;
 
@@ -1151,6 +1152,9 @@ pub struct Scene {
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Saved viewport cameras ([`views`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<views::SavedView>,
     /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
     /// history does not copy the pictures.
     #[serde(default, skip_serializing_if = "stamps_empty")]
@@ -1261,6 +1265,7 @@ impl Scene {
         self.repair_organization();
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
+        views::repair(&mut self.views);
         Ok(self)
     }
 
