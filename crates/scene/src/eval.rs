@@ -627,14 +627,14 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::slice(m, &modelcraft_ops::cut::Slice { point: *point, normal: *normal, limits: Vec::new(), faces: faces.clone() })
         }
         StepOp::CutLine { a, b, view, front_only } => modelcraft_ops::cut::cut_line(m, *a, *b, *view, *front_only),
-        StepOp::PaintStroke { points, radius, strength, color, erase, falloff } => {
+        StepOp::PaintStroke { points, radius, strength, color, erase, falloff, pressure } => {
             let brush = modelcraft_ops::paint::Brush {
                 radius: *radius,
                 strength: *strength,
                 color: *color,
                 mode: if *erase { modelcraft_ops::paint::Mode::Erase } else { modelcraft_ops::paint::Mode::Paint },
             };
-            modelcraft_ops::paint::stroke(m, points, &brush, &|x| falloff.weight(x))
+            modelcraft_ops::paint::stroke_with_pressure(m, points, pressure, &brush, &|x| falloff.weight(x))
         }
         StepOp::FillColor { color, verts } => {
             edit::check_selection(verts, nv, "vertex")?;

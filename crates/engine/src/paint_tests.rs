@@ -11,7 +11,15 @@ fn mesh(d: &mut Document, id: ObjectId) -> std::sync::Arc<modelcraft_mesh::PolyM
 }
 
 fn stroke(points: Vec<Vec3>) -> StepOp {
-    StepOp::PaintStroke { points, radius: 0.8, strength: 1.0, color: [1.0, 0.0, 0.0, 1.0], erase: false, falloff: modelcraft_sculpt::brush::Falloff::Linear }
+    StepOp::PaintStroke {
+        points,
+        radius: 0.8,
+        strength: 1.0,
+        color: [1.0, 0.0, 0.0, 1.0],
+        erase: false,
+        falloff: modelcraft_sculpt::brush::Falloff::Linear,
+        pressure: Vec::new(),
+    }
 }
 
 fn sphere(d: &mut Document) -> ObjectId {
