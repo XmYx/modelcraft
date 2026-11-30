@@ -16,6 +16,7 @@ Options:
   --screenshot <PNG>         render the window once to PNG and quit
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics or icon-palettes
+  --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit
   --bench-polys <N>          polygon count for --bench-viewport (default 1000000)
@@ -55,6 +56,8 @@ pub struct Cli {
     pub screenshot: Option<PathBuf>,
     /// Open this window on the first frame (for `--screenshot`).
     pub screenshot_state: Option<crate::shot_state::ShotState>,
+    /// An Asset Library folder for this session only.
+    pub asset_folder: Option<PathBuf>,
     /// Open the UV Editor at start, with this heat map (`none`, `angle`, `area`, `stretch`).
     pub uv_editor: Option<crate::uv_ui::Heat>,
     pub bench_frames: Option<u32>,
@@ -126,6 +129,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Launch, String> {
             "--control" => cli.control = Some(cli.control.flatten()),
             "--control-port" => cli.control = Some(Some(value("--control-port")?.parse().map_err(|_| "--control-port takes a port number")?)),
             "--screenshot" => cli.screenshot = Some(PathBuf::from(value("--screenshot")?)),
+            "--asset-folder" => cli.asset_folder = Some(PathBuf::from(value("--asset-folder")?)),
             "--screenshot-state" => cli.screenshot_state = Some(crate::shot_state::ShotState::parse(&value("--screenshot-state")?)?),
             "--bench-viewport" => cli.bench_frames = Some(value("--bench-viewport")?.parse().map_err(|_| "--bench-viewport takes a frame count")?),
             "--bench-skin" => cli.bench_skin = Some(value("--bench-skin")?.parse().map_err(|_| "--bench-skin takes a frame count")?),

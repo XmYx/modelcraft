@@ -37,11 +37,12 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    FollowSpline,
     CopyWeights,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 28] = [
+    pub const ALL: [RigAction; 29] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -69,6 +70,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::FollowSpline,
         RigAction::CopyWeights,
     ];
 
@@ -101,6 +103,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::FollowSpline => tl!("Follow Spline"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
         }
     }
@@ -134,6 +137,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::FollowSpline => "rig.follow_spline",
             RigAction::CopyWeights => "rig.copy_weights",
         }
     }

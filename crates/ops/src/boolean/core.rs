@@ -394,7 +394,7 @@ pub fn volume(m: &TriMesh) -> f64 {
     m.tris
         .iter()
         .map(|t| {
-            let p = |i: u32| m.positions.get(i as usize).map_or(DVec3::ZERO, Vec3::as_dvec3);
+            let p = |i: u32| m.positions.get(i as usize).map_or(DVec3::ZERO, |v| v.as_dvec3());
             p(t[0]).dot(p(t[1]).cross(p(t[2])))
         })
         .sum::<f64>()

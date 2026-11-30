@@ -495,3 +495,45 @@ fn objects_are_found_by_id_through_every_kind_of_change() {
     assert!(many.iter().all(|id| big.get(*id).is_some_and(|o| o.id == *id)));
     assert!(big.get(ObjectId(123_456)).is_none());
 }
+
+proptest::proptest! {
+    /// Sanitizing twice gives the same transform bit for bit, so a saved, loaded or re-solved
+    /// pose never moves by rounding (normalizing an already unit quaternion again can move it).
+    #[test]
+    fn a_sanitized_transform_is_left_as_it_is(x in -1.0f32..1.0, y in -1.0f32..1.0, z in -1.0f32..1.0, w in -1.0f32..1.0) {
+        let t = Transform { rotation: glam::Quat::from_xyzw(x, y, z, w), ..Transform::default() }.sanitized();
+        proptest::prop_assert!((t.rotation.length() - 1.0).abs() < 1e-5);
+        proptest::prop_assert_eq!(t.sanitized(), t);
+    }
+}
+
+#[test]
+fn a_rotation_a_few_ulps_off_unit_length_is_kept() {
+    // The f32 result of normalizing a solved joint: its squared length is 1 + 2.3e-7.
+    let q = glam::Quat::from_xyzw(0.0, 0.0, -0.866_089_46, 0.499_889_25);
+    let t = Transform { rotation: q, ..Transform::default() };
+    assert_eq!(t.sanitized().rotation, q);
+    // Far from unit length is still normalized.
+    let t = Transform { rotation: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 2.0), ..Transform::default() };
+    assert_eq!(t.sanitized().rotation, glam::Quat::IDENTITY);
+}
+
+#[test]
+fn hostile_stamp_pictures_are_repaired_on_load() {
+    let good = modelcraft_sculpt::StampPicture::new("ok", 4, vec![200; 16]).unwrap();
+    let px: Vec<String> = good.pixels.iter().map(|v| v.to_string()).collect();
+    let json = format!(
+        r#"{{"objects":[],"stamps":[
+            {{"id":1,"name":"huge","side":65536,"pixels":[]}},
+            {{"id":2,"name":"short","side":8,"pixels":[1,2,3]}},
+            {{"id":3,"name":"forged","side":4,"pixels":[{px}]}},
+            {{"id":{id},"name":"again","side":4,"pixels":[{px}]}}
+        ]}}"#,
+        px = px.join(","),
+        id = good.id
+    );
+    let s: Scene = serde_json::from_str::<Scene>(&json).unwrap().repaired().unwrap();
+    assert_eq!(s.stamps.len(), 1, "bad pictures dropped, the repeat merged");
+    assert_eq!(s.stamps[0].id, good.id, "the forged id is replaced by the one the values give");
+    assert_eq!(s.stamps[0].name, "forged");
+}
