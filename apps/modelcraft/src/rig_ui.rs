@@ -37,10 +37,11 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    ImportMotion,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 28] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +69,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::ImportMotion,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +101,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::ImportMotion => tl!("Import Motion Capture…"),
         }
     }
 
@@ -131,6 +134,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::ImportMotion => "rig.import_motion",
         }
     }
 
@@ -245,6 +249,11 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::ImportMotion => {
+            if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Motion capture (BVH)"), &["bvh"]).pick_file() {
+                import_motion(app, &path);
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }
@@ -291,4 +300,13 @@ pub fn bone_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
     out.extend(crate::deform_ui::lattice_lines(app));
     out.extend(crate::rig_tools::weight_lines(app));
     out
+}
+
+/// Read a BVH file into keyed joints at the start of the playback range. BVH files are usually
+/// in centimetres; the `rig import_motion` command takes another scale.
+pub fn import_motion(app: &mut ModelApp, path: &std::path::Path) {
+    let cmd = RigCommand::ImportMotion { path: path.to_string_lossy().into_owned(), scale: 0.01, start: None, parent: None };
+    if app.run(Command::Rig(cmd)) {
+        app.status = crate::tlf!("Motion capture read (centimetres to metres): {summary}", summary = app.status.clone());
+    }
 }

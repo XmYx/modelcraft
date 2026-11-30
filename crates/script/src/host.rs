@@ -177,6 +177,10 @@ impl Shared {
                 let full = self.path(path, Access::Read)?;
                 *path = full.to_string_lossy().into_owned();
             }
+            Command::Rig(modelcraft_engine::RigCommand::ImportMotion { path, .. }) => {
+                let full = self.path(path, Access::Read)?;
+                *path = full.to_string_lossy().into_owned();
+            }
             Command::Batch { commands, .. } => {
                 for c in commands {
                     self.permit(c)?;

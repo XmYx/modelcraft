@@ -326,6 +326,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_cluster` | `mesh`, `points?`, `weights?`, `radius?` (every point within it of the centre, with a smooth falloff), `center?` [x, y, z] in the mesh's space, `name?` |
 | `set_cluster_weights` | `id`, `points`, `weight` (0 takes them out) |
 | `move_in_stack` | `id`, `delta` (negative: earlier) |
+| `import_motion` | `path` (a BVH file), `scale` (default 1; 0.01 turns centimetres into metres), `start?` (the scene frame of the file's first frame; the playback start without it), `parent?`: joints keyed every file frame at `start + i · frame time · fps` |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute

@@ -17,6 +17,7 @@ mod document;
 mod groups;
 pub mod hair;
 mod layers;
+pub mod motion;
 pub mod organize;
 pub mod procedural;
 pub mod record;
@@ -74,6 +75,8 @@ mod gltf_tests;
 mod groups_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
