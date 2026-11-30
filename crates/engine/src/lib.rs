@@ -70,8 +70,6 @@ mod anim_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
-mod trace_tests;
-#[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod deformer_tests;
@@ -127,6 +125,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
