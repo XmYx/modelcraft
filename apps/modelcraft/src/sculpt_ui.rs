@@ -97,7 +97,7 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
             name(ui, &r.response, crate::tl!("Radial axis"));
         });
         ui.end_row();
-        if let modelcraft_engine::sculpt::Stamp::Image { turn, .. } = &mut app.brush.stamp {
+        if let Some(turn) = app.brush.stamp.turn_mut() {
             ui.label(crate::tl!("Stamp turn"));
             let mut deg = turn.to_degrees();
             let r = ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"));
@@ -289,6 +289,23 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
         for a in [Action::DetailDown, Action::DetailUp] {
             let tip = format!("{} ({})", a.label(), a.shortcut_text(app));
             if ui.button(a.label()).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+    });
+    ui.add_space(8.0);
+    ui.label(RichText::new(crate::tl!("Morph target")).strong());
+    let stored = layer.morph.len() == layer.positions.len() && !layer.morph.is_empty();
+    ui.label(
+        RichText::new(if stored { crate::tl!("Stored: the Restore brush brings the surface back to it") } else { crate::tl!("None stored") })
+            .color(theme::TEXT_DIM)
+            .small(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        use modelcraft_engine::MorphOp;
+        for (op, on) in [(MorphOp::Store, true), (MorphOp::Clear, stored), (MorphOp::Switch, stored)] {
+            let a = Action::Morph(op);
+            if ui.add_enabled(on, egui::Button::new(a.label())).clicked() {
                 app.act(&ctx, a);
             }
         }
