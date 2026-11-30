@@ -16,6 +16,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Stamp | brush alpha | Generic | Use |
 | Detail levels | multiresolution / subdivision levels in sculpting | Generic words | Use |
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
+| Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
@@ -48,6 +49,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Joint, Add Joint, Orient Joints, Mirror Joints, Skin, Bind Skin, Unbind Skin, Normalize / Prune / Mirror Skin Weights | joints, skin binding and weight tools | Generic rigging terms | Use |
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
+| Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Place Joints by Clicking, Paint Skin Weights, Weight Brush, Solo Layer, Lock Layer, Key Layer Weight, Move Layer Up / Down, Copy / Paste Keys, Select All Shown Keys, Show Ghosts, Zoom Values In / Out, Fit Values | joint tool, weight painting, layer solo / lock / weight keys, key clipboard, onion-skin ghosts, graph value zoom | Generic terms and plain descriptions | Use |
 | Volume-Preserving Skin | dual-quaternion skinning | Our own description of what the option does; the method's name appears in the docs only | Use |
 | Animation layer, Base layer, Add Layer, Layer weight, Mute Layer, Layer Replaces, Flatten Layers | animation layers (additive / override, merge) | Generic terms | Use |

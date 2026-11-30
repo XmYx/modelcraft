@@ -72,6 +72,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
 | `sculpt_detail` | `id`, `op`: up, down (one detail level; the sculpted detail is kept as a displacement per level) |
+| `sculpt_morph` | `id`, `op`: `store` (keep the current shape as the morph target) · `clear` · `switch` (swap the shape and the target); the `restore` brush brings the surface back to the target |
 | `sculpt_shape` | `id`, `op`: {add: {name?}} · {remove: {index}} · {merge: {index}} · {strength: {index, strength −1..1}} · {select: {index or null}} · {rename: {index, name}} |
 | `add_mesh` | `positions` [[x,y,z]…], `faces` [[i,j,k…]…], `name?`, `parent?` (a mesh from raw geometry; faces that do not fit are dropped with a warning) |
 | `set_positions` | `id`, `positions` [[x,y,z]…] (objects that store their own mesh; one per vertex) |
@@ -319,6 +320,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
+| `follow_spline` | `target`, `spline` (a spline object), `position` (0 start … 1 end, by length; keyable as `constraint.<id>.position`), `follow` (default true: the `aim` axis, default z, points along the curve and `up`, default y, keeps up), `loops?` (positions past the ends wrap), `animate?` (key the position 0 → 1 from `start?` to `end?`, the playback range without them), `name?` |
+| `set_path` | `id`, `follow?`, `loops?`, `aim?`, `up?`, `spline?` |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
 | `set_shape` | `mesh`, `target`, `weight?`, `name?` |

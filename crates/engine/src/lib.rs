@@ -19,6 +19,7 @@ mod groups;
 pub mod hair;
 mod layers;
 pub mod organize;
+pub mod path_follow;
 pub mod procedural;
 pub mod record;
 #[cfg(test)]
@@ -32,7 +33,7 @@ mod undo;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
-pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome, ShapeOp};
+pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, MorphOp, Outcome, ShapeOp};
 pub use document::{DEFAULT_HISTORY_MAX_BYTES, Document, EngineError, SculptSession};
 pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
@@ -80,9 +81,13 @@ mod groups_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod morph_tests;
+#[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod path_follow_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]

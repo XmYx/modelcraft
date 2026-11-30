@@ -234,6 +234,10 @@ pub struct SculptLayer {
     /// everything shows.
     #[serde(default, skip_serializing_if = "arc_vec_is_empty", with = "rle::hidden")]
     pub hidden: Arc<Vec<bool>>,
+    /// The morph target: positions the Restore brush brings vertices back to (empty: none).
+    /// One per vertex of the level it was stored at; dropped when the level changes.
+    #[serde(default, skip_serializing_if = "arc_is_empty")]
+    pub morph: Arc<Vec<Vec3>>,
 }
 
 fn arc_vec_is_empty<T>(v: &Arc<Vec<T>>) -> bool {

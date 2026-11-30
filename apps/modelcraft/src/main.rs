@@ -91,6 +91,8 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+#[cfg(test)]
+mod path_follow_ui_tests;
 mod picture_viewer;
 mod plugin_ui;
 #[cfg(test)]
@@ -140,6 +142,8 @@ mod script_undo_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
+#[cfg(test)]
+mod sculpt_morph_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
 mod sculpt_ui;
