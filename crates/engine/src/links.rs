@@ -32,6 +32,9 @@ pub enum LinkCommand {
         up: LinkUp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<f32>,
+        /// Read the file again whenever it changes (a live link).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follow: bool,
     },
     /// Read referenced files again: the ones given, or every reference. Unchanged files are left
     /// alone unless `force`.
@@ -47,6 +50,8 @@ pub enum LinkCommand {
     Repath { id: ObjectId, path: String },
     /// Stop referencing: the contents become ordinary objects of this scene.
     MakeLocal { id: ObjectId },
+    /// Read the file again whenever it changes (a live link), or stop.
+    Follow { id: ObjectId, follow: bool },
 }
 
 fn is_auto(u: &LinkUp) -> bool {
@@ -55,11 +60,12 @@ fn is_auto(u: &LinkUp) -> bool {
 
 /// The `op` names of the `link` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add", "Reference a mesh file or a .modelcraft project as a locked group: path, parent?, up?, scale?"),
+    ("add", "Reference a mesh file or a .modelcraft project as a locked group: path, parent?, up?, scale?, follow?"),
     ("reload", "Read referenced files again (changed ones, or all with force): ids? (every reference), force?"),
     ("proxy", "Show a reference in full, as boxes, or unloaded: id, proxy (full | boxes | unloaded)"),
     ("repath", "Point a reference at another file and read it: id, path"),
     ("make_local", "Stop referencing: the contents become ordinary objects: id"),
+    ("follow", "Read the file again whenever it changes (a live link): id, follow"),
 ];
 
 /// Most references one reload reads.
@@ -75,6 +81,8 @@ impl LinkCommand {
             LinkCommand::Proxy { .. } => "Reference proxy",
             LinkCommand::Repath { .. } => "Change referenced file",
             LinkCommand::MakeLocal { .. } => "Make reference local",
+            LinkCommand::Follow { follow: true, .. } => "Follow referenced file",
+            LinkCommand::Follow { follow: false, .. } => "Stop following referenced file",
         }
         .into()
     }
@@ -85,8 +93,31 @@ pub fn targets(cmd: &LinkCommand) -> Vec<ObjectId> {
     match cmd {
         LinkCommand::Add { .. } => Vec::new(),
         LinkCommand::Reload { ids, .. } => ids.clone(),
-        LinkCommand::Proxy { id, .. } | LinkCommand::Repath { id, .. } | LinkCommand::MakeLocal { id } => vec![*id],
+        LinkCommand::Proxy { id, .. } | LinkCommand::Repath { id, .. } | LinkCommand::MakeLocal { id } | LinkCommand::Follow { id, .. } => vec![*id],
     }
+}
+
+/// A file's modification time in whole seconds since 1970, or 0.
+fn modified_secs(path: &Path) -> u64 {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+}
+
+/// The followed references whose file changed since it was read (by size and modification time:
+/// no file is read, so this is cheap enough to ask every second). At most [`MAX_RELOAD`].
+pub fn changed(doc: &Document) -> Vec<ObjectId> {
+    let mut out = Vec::new();
+    for o in doc.scene.objects() {
+        let Some(link) = o.link.as_deref().filter(|l| l.follow && l.proxy != Proxy::Unloaded) else { continue };
+        let path = resolve(doc, &link.path);
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() != link.size || modified_secs(&path) != link.modified {
+            out.push(o.id);
+            if out.len() >= MAX_RELOAD {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The file a link names: as given when absolute or found, else next to the project.
@@ -235,13 +266,14 @@ fn refresh(doc: &mut Document, root: ObjectId, mut link: FileLink, only_if_chang
     out.warnings.extend(warnings);
     link.size = bytes.len() as u64;
     link.hash = hash;
+    link.modified = modified_secs(&path);
     doc.scene.edit(root)?.link = Some(Box::new(link));
     Ok(true)
 }
 
 pub fn apply(doc: &mut Document, cmd: &LinkCommand, out: &mut Outcome) -> Result<(), EngineError> {
     match cmd {
-        LinkCommand::Add { path, parent, up, scale } => {
+        LinkCommand::Add { path, parent, up, scale, follow } => {
             if path.trim().is_empty() || path.len() > MAX_PATH {
                 return Err(EngineError::Invalid("a reference needs a file path".into()));
             }
@@ -252,7 +284,7 @@ pub fn apply(doc: &mut Document, cmd: &LinkCommand, out: &mut Outcome) -> Result
             }
             let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("Reference").to_string();
             let root = doc.scene.add(doc.scene.unique_name(&stem), ObjectKind::Group, *parent)?;
-            let link = FileLink { path: path.clone(), up: *up, scale: *scale, ..FileLink::default() };
+            let link = FileLink { path: path.clone(), up: *up, scale: *scale, follow: *follow, ..FileLink::default() };
             if let Err(e) = refresh(doc, root, link, false, out) {
                 doc.scene.remove(root);
                 return Err(e);
@@ -322,6 +354,11 @@ pub fn apply(doc: &mut Document, cmd: &LinkCommand, out: &mut Outcome) -> Result
             let mut link = link_of(doc, *id)?;
             link.path = path.clone();
             refresh(doc, *id, link, false, out)?;
+        }
+        LinkCommand::Follow { id, follow } => {
+            let mut link = link_of(doc, *id)?;
+            link.follow = *follow;
+            doc.scene.edit(*id)?.link = Some(Box::new(link));
         }
         LinkCommand::MakeLocal { id } => {
             let link = link_of(doc, *id)?;

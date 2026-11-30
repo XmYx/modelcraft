@@ -27,10 +27,24 @@ pub enum Op {
     MakeLocal,
     /// Show the selected references this way.
     Proxy(Proxy),
+    /// Send the selection (or the scene) into the live-link folder.
+    SendLive,
+    /// Follow the selected references' files, or stop.
+    ToggleFollow,
 }
 
-pub const ALL: [Op; 8] =
-    [Op::Add, Op::ReloadAll, Op::ReloadSelected, Op::Repath, Op::MakeLocal, Op::Proxy(Proxy::Full), Op::Proxy(Proxy::Boxes), Op::Proxy(Proxy::Unloaded)];
+pub const ALL: [Op; 10] = [
+    Op::Add,
+    Op::ReloadAll,
+    Op::ReloadSelected,
+    Op::Repath,
+    Op::MakeLocal,
+    Op::Proxy(Proxy::Full),
+    Op::Proxy(Proxy::Boxes),
+    Op::Proxy(Proxy::Unloaded),
+    Op::SendLive,
+    Op::ToggleFollow,
+];
 
 /// The files a reference can point at.
 pub const EXTENSIONS: &[&str] = &["modelcraft", "glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"];
@@ -46,6 +60,8 @@ impl Op {
             Op::Proxy(Proxy::Full) => tl!("Show Reference in Full"),
             Op::Proxy(Proxy::Boxes) => tl!("Show Reference as Boxes"),
             Op::Proxy(Proxy::Unloaded) => tl!("Unload Reference"),
+            Op::SendLive => tl!("Send to Live Link"),
+            Op::ToggleFollow => tl!("Follow Referenced File"),
         }
     }
     pub fn id(self) -> &'static str {
@@ -58,12 +74,15 @@ impl Op {
             Op::Proxy(Proxy::Full) => "file.reference_full",
             Op::Proxy(Proxy::Boxes) => "file.reference_boxes",
             Op::Proxy(Proxy::Unloaded) => "file.reference_unload",
+            Op::SendLive => "file.live_link_send",
+            Op::ToggleFollow => "file.reference_follow",
         }
     }
     pub fn default_binding(self) -> Option<&'static str> {
         match self {
             Op::Add => Some("Cmd+Alt+I"),
             Op::ReloadAll => Some("Cmd+Alt+R"),
+            Op::SendLive => Some("Cmd+Alt+L"),
             _ => None,
         }
     }
@@ -129,7 +148,93 @@ pub fn run(app: &mut ModelApp, op: Op) {
             let commands: Vec<Command> = ids.into_iter().map(|id| Command::Link(LinkCommand::Proxy { id, proxy })).collect();
             app.run(Command::Batch { commands, label: Some(op.label()) });
         }
+        Op::SendLive => send_live(app),
+        Op::ToggleFollow => {
+            let ids = selected_links(app);
+            if ids.is_empty() {
+                app.status = tl!("Select a reference first");
+                return;
+            }
+            let follow = !ids.iter().all(|id| app.doc.scene.get(*id).and_then(|o| o.link.as_ref()).is_some_and(|l| l.follow));
+            let commands: Vec<Command> = ids.into_iter().map(|id| Command::Link(LinkCommand::Follow { id, follow })).collect();
+            app.run(Command::Batch { commands, label: Some(op.label()) });
+        }
     }
+}
+
+/// The live link: the shared folder, its listing (read at most once a second) and when followed
+/// files were last checked.
+#[derive(Default)]
+pub struct LiveLink {
+    /// The folder; `None` uses the platform's ([`folder`]). Tests point it at a temporary one.
+    pub folder: Option<std::path::PathBuf>,
+    inbox: Vec<modelcraft_engine::live_link::Slot>,
+    listed: Option<std::time::Instant>,
+    pub(crate) checked: Option<std::time::Instant>,
+}
+
+/// The live-link folder shared by the Craft apps.
+pub fn folder(app: &ModelApp) -> Option<std::path::PathBuf> {
+    app.live_link.folder.clone().or_else(|| craft_settings::paths::data_dir(modelcraft_engine::live_link::FOLDER))
+}
+
+fn send_live(app: &mut ModelApp) {
+    let Some(dir) = folder(app) else {
+        app.status = tl!("No folder for the live link on this system");
+        return;
+    };
+    let ids = app.selection.clone();
+    let name = ids.first().and_then(|id| app.doc.scene.get(*id)).map_or_else(|| tl!("Scene"), |o| o.name.clone());
+    match modelcraft_engine::live_link::send(&app.doc, &ids, &name, &dir) {
+        Ok(_) => {
+            app.status = crate::tlf!("Sent {name} to the live link", name = name);
+            app.live_link.listed = None;
+        }
+        Err(e) => app.status = e.to_string(),
+    }
+}
+
+/// Reads changed followed files again, at most once a second (a cheap check of size and time).
+pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
+    let now = std::time::Instant::now();
+    if app.live_link.checked.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(1)) {
+        return;
+    }
+    app.live_link.checked = Some(now);
+    let ids = modelcraft_engine::links::changed(&app.doc);
+    if !ids.is_empty() && app.drag.is_none() {
+        app.run(Command::Link(LinkCommand::Reload { ids, force: false }));
+        ctx.request_repaint();
+    }
+    if app.doc.scene.objects().iter().any(|o| o.link.as_ref().is_some_and(|l| l.follow)) {
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The File ▸ Live Link menu: send, and the models waiting in the folder.
+fn live_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    crate::panels::action_button(app, ui, crate::actions::Action::Link(Op::SendLive));
+    ui.separator();
+    let stale = app.live_link.listed.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1));
+    if stale {
+        app.live_link.inbox = folder(app).map(|d| modelcraft_engine::live_link::inbox(&d)).unwrap_or_default();
+        app.live_link.listed = Some(std::time::Instant::now());
+    }
+    if app.live_link.inbox.is_empty() {
+        ui.label(RichText::new(tl!("Nothing has been sent yet.")).color(theme::TEXT_DIM));
+    }
+    for slot in app.live_link.inbox.clone() {
+        let label = crate::tlf!("Receive {name} (from {app})", name = slot.manifest.name, app = slot.manifest.from);
+        if ui.button(label).clicked() {
+            receive(app, &slot);
+            ui.close();
+        }
+    }
+}
+
+/// References a sent model and follows it.
+pub fn receive(app: &mut ModelApp, slot: &modelcraft_engine::live_link::Slot) {
+    app.run(Command::Link(LinkCommand::Add { path: slot.path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: true }));
 }
 
 /// References `path` with the exchange settings' axis and unit.
@@ -141,7 +246,7 @@ pub fn add(app: &mut ModelApp, path: String) {
         Up::Y => LinkUp::Y,
         Up::Z => LinkUp::Z,
     };
-    app.run(Command::Link(LinkCommand::Add { path, parent: None, up, scale: app.exchange.scale }));
+    app.run(Command::Link(LinkCommand::Add { path, parent: None, up, scale: app.exchange.scale, follow: false }));
 }
 
 /// The File menu's reference items.
@@ -149,6 +254,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     for op in [Op::Add, Op::ReloadAll] {
         crate::panels::action_button(app, ui, crate::actions::Action::Link(op));
     }
+    ui.menu_button(tl!("Live Link"), |ui| live_menu(app, ui));
 }
 
 /// The Reference section of a reference's Properties.
@@ -169,6 +275,10 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         set_name(ui, &r, crate::tlf!("Proxy: {value}", value = proxy_label(proxy)));
         if proxy != link.proxy {
             app.run(Command::Link(LinkCommand::Proxy { id, proxy }));
+        }
+        let mut follow = link.follow;
+        if ui.checkbox(&mut follow, tl!("Follow changes to the file")).changed() {
+            app.run(Command::Link(LinkCommand::Follow { id, follow }));
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(tl!("Reload")).clicked() {

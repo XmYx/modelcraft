@@ -64,6 +64,17 @@ pub struct FileLink {
     pub size: u64,
     #[serde(default)]
     pub hash: u64,
+    /// The file's modification time when last read, in seconds since 1970 (0: unknown), for a
+    /// cheap check whether a followed file changed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub modified: u64,
+    /// Read the file again whenever it changes (a live link).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 fn is_auto(u: &LinkUp) -> bool {
@@ -99,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_link_round_trips_through_json_and_old_files_read() {
-        let link = FileLink { path: "parts/a.glb".into(), up: LinkUp::Z, scale: Some(0.01), proxy: Proxy::Boxes, size: 3, hash: 9 };
+        let link = FileLink { path: "parts/a.glb".into(), up: LinkUp::Z, scale: Some(0.01), proxy: Proxy::Boxes, size: 3, hash: 9, modified: 5, follow: true };
         let back: FileLink = serde_json::from_str(&serde_json::to_string(&link).unwrap()).unwrap();
         assert_eq!(back, link);
         let bare: FileLink = serde_json::from_str(r#"{"path":"x.obj"}"#).unwrap();

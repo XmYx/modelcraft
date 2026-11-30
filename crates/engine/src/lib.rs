@@ -19,6 +19,7 @@ mod groups;
 pub mod hair;
 mod layers;
 pub mod links;
+pub mod live_link;
 pub mod organize;
 pub mod path_follow;
 pub mod pose;
