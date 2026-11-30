@@ -188,12 +188,10 @@ pub fn window(app: &mut ModelApp, ctx: &egui::Context) {
         app.status = tl!("Grow Fibres closed");
         return;
     }
-    if grow {
-        if app.run(Command::Hair(w.command())) {
-            app.status = tl!("Fibres grown as a new mesh object; sculpt them like any mesh");
-            return;
-        }
-        // The status says why; the window stays so the numbers can change.
+    // When growing fails the status says why, and the window stays so the numbers can change.
+    if grow && app.run(Command::Hair(w.command())) {
+        app.status = tl!("Fibres grown as a new mesh object; sculpt them like any mesh");
+        return;
     }
     app.groom.geo.fibres = Some(w);
 }
