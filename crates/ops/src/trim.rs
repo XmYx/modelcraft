@@ -41,6 +41,8 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
     }
     let d = |v: u32| dist.get(v as usize).copied().unwrap_or(0.0);
     let uv_mode = m.has_uvs();
+    let color_mode = m.has_colors();
+    let lerp4 = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
     let mut pos = m.positions().to_vec();
     let mut polys: Vec<Polygon> = Vec::with_capacity(m.face_count());
     // The new vertex on a cut edge, keyed by the edge's (inside, outside) vertices.
@@ -53,6 +55,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
         if outside == 0 {
             let mut p = Polygon::new(hs.iter().map(|h| m.origin(*h)).collect());
             p.uvs = uv_mode.then(|| hs.iter().map(|h| m.uv(*h)).collect());
+            p.colors = color_mode.then(|| hs.iter().map(|h| m.color(*h)).collect());
             p.patch = m.patch(f);
             polys.push(p);
             continue;
@@ -62,6 +65,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
         }
         let mut verts: Vec<u32> = Vec::with_capacity(hs.len() + 2);
         let mut uvs: Vec<Vec2> = Vec::with_capacity(hs.len() + 2);
+        let mut colors: Vec<[f32; 4]> = Vec::with_capacity(hs.len() + 2);
         let (mut exit, mut entry) = (None, None);
         for (i, h) in hs.iter().enumerate() {
             let Some(hn) = hs.get((i + 1) % hs.len()) else { continue };
@@ -70,6 +74,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
             if da <= 0.0 {
                 verts.push(a);
                 uvs.push(m.uv(*h));
+                colors.push(m.color(*h));
             }
             if (da <= 0.0) == (db <= 0.0) {
                 continue;
@@ -86,6 +91,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
                 })
             };
             let (ui, uo) = if da <= 0.0 { (m.uv(*h), m.uv(*hn)) } else { (m.uv(*hn), m.uv(*h)) };
+            let (ci, co) = if da <= 0.0 { (m.color(*h), m.color(*hn)) } else { (m.color(*hn), m.color(*h)) };
             if da <= 0.0 {
                 exit = Some(v);
             } else {
@@ -94,6 +100,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
             if verts.last() != Some(&v) {
                 verts.push(v);
                 uvs.push(ui.lerp(uo, t));
+                colors.push(lerp4(ci, co, t));
             }
         }
         if let (Some(a), Some(b)) = (exit, entry)
@@ -107,6 +114,7 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
         }
         let mut p = Polygon::new(verts);
         p.uvs = uv_mode.then_some(uvs);
+        p.colors = color_mode.then_some(colors);
         p.patch = m.patch(f);
         polys.push(p);
     }
@@ -141,6 +149,8 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
                 let k = verts.len();
                 let mut p = Polygon::new(verts);
                 p.uvs = uv_mode.then(|| vec![Vec2::ZERO; k]);
+                // Caps are new faces: white, as `PolyMesh` gives new faces.
+                p.colors = color_mode.then(|| vec![[1.0; 4]; k]);
                 p.patch = patch;
                 polys.push(p);
             };
