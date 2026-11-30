@@ -69,7 +69,7 @@ enum Glyph {
 fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, name: String, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 20.0), Sense::click());
     let resp = resp.on_hover_text(name.clone());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, &name));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
     set_name(ui, &resp, name);
     let visuals = ui.style().interact_selectable(&resp, on);
     ui.painter().rect_filled(rect, 3.0, visuals.weak_bg_fill);
