@@ -33,6 +33,7 @@ pub enum SculptAction {
     ExtractShell,
     Decimate,
     ProjectDetail,
+    ImportStamp,
 }
 
 /// What a primary-button drag in the viewport does while sculpting.
@@ -107,7 +108,7 @@ impl RegionTool {
 }
 
 impl SculptAction {
-    pub const ALL: [SculptAction; 23] = [
+    pub const ALL: [SculptAction; 24] = [
         SculptAction::PatchesByAngle,
         SculptAction::PatchesByUv,
         SculptAction::PatchesByPart,
@@ -131,6 +132,7 @@ impl SculptAction {
         SculptAction::ExtractShell,
         SculptAction::Decimate,
         SculptAction::ProjectDetail,
+        SculptAction::ImportStamp,
     ];
 
     pub fn label(self) -> String {
@@ -151,6 +153,7 @@ impl SculptAction {
             SculptAction::ExtractShell => tl!("Extract Shell from Mask"),
             SculptAction::Decimate => tl!("Decimate"),
             SculptAction::ProjectDetail => tl!("Project Detail"),
+            SculptAction::ImportStamp => tl!("Import Stamp Picture…"),
         }
     }
 
@@ -179,6 +182,7 @@ impl SculptAction {
             SculptAction::ExtractShell => "sculpt.extract_shell",
             SculptAction::Decimate => "sculpt.decimate",
             SculptAction::ProjectDetail => "sculpt.project_detail",
+            SculptAction::ImportStamp => "sculpt.import_stamp",
         }
     }
 
@@ -358,6 +362,11 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         };
         return;
     }
+    // Importing a picture needs no sculpt session: the picture goes to the document.
+    if a == SculptAction::ImportStamp {
+        crate::sculpt_alpha_ui::import_dialog(app);
+        return;
+    }
     let Some(id) = session(app) else { return };
     let patch_op = |app: &mut ModelApp, f: fn(u32) -> VisibilityOp| match target_triangle(app) {
         Some(triangle) => {
@@ -419,6 +428,7 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         }
         SculptAction::Decimate => decimate(app),
         SculptAction::ProjectDetail => project(app),
+        SculptAction::ImportStamp => {}
         SculptAction::Tool(_) => {}
     }
 }

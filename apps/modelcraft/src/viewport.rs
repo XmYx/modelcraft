@@ -104,7 +104,7 @@ fn drawables(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Cloner { .. }
                         | ObjectKind::Instance { .. }
                 )
-            ) || scene.is_particles(*id)
+            ) || scene.is_instancer(*id)
         })
         .collect()
 }
@@ -936,11 +936,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
 type Item = (ObjectId, Option<Arc<PolyMesh>>, Mat4, [f32; 4]);
 const WHITE: [f32; 4] = [1.0; 4];
 
-/// The object whose material colours `o`: a clone generator or particle system is coloured by its source.
+/// The object whose material colours `o`: a clone generator, particle system or instanced fur is
+/// coloured by its source.
 fn material_source<'a>(scene: &'a Scene, o: &'a Object) -> &'a Object {
     match &o.kind {
         ObjectKind::Cloner { .. } => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
-        ObjectKind::Sim { .. } if scene.is_particles(o.id) => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
+        ObjectKind::Sim { .. } | ObjectKind::Hair { .. } if scene.is_instancer(o.id) => {
+            scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c))
+        }
         _ => o,
     }
 }
@@ -962,6 +965,9 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
         out.extend(line(a.into(), b.into(), color));
     }
     for (a, b, color) in crate::hair_ui::guide_lines(app) {
+        out.extend(line(a.into(), b.into(), color));
+    }
+    for (a, b, color) in crate::sim_joints_ui::joint_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
     for (a, b, color) in crate::stage_ui::lines(app, i) {
