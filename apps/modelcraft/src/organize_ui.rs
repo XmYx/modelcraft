@@ -87,7 +87,7 @@ pub fn mode_label(m: DisplayMode) -> String {
     }
 }
 
-fn tag_label(k: TagKind) -> String {
+pub(crate) fn tag_label(k: TagKind) -> String {
     match k {
         TagKind::Display => tl!("Display"),
         TagKind::Render => tl!("Render"),

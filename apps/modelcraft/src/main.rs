@@ -91,6 +91,8 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+#[cfg(test)]
+mod path_follow_ui_tests;
 mod picture_viewer;
 mod plugin_ui;
 #[cfg(test)]
@@ -100,10 +102,15 @@ mod poly_ui;
 mod poly_ui_tests;
 mod prefs;
 mod prefs_ui;
+mod proc_ui;
+#[cfg(test)]
+mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
 mod radial;
+#[cfg(test)]
+mod render_mc3_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -132,7 +139,14 @@ mod script_run_ui_tests;
 mod script_ui;
 #[cfg(test)]
 mod script_undo_ui_tests;
+mod sculpt_alpha_ui;
+#[cfg(test)]
+mod sculpt_alpha_ui_tests;
 mod sculpt_groups_ui;
+#[cfg(test)]
+mod sculpt_holes_ui_tests;
+#[cfg(test)]
+mod sculpt_morph_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
 mod sculpt_ui;
@@ -167,6 +181,8 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+#[cfg(test)]
+mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;
