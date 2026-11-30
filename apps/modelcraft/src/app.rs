@@ -1083,6 +1083,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            ReferenceImage => crate::reference_image::pick(self),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };

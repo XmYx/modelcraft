@@ -128,11 +128,11 @@ Weight: 6
 | Gizmo orientation (world, local, normal, custom) and pivot editing | C M Z | P | M | World, local, parent and component-normal axes for move and rotate, and the gizmo sits on the object's pivot (typed or Pivot to Center in Properties); no custom orientation and no dragging of the pivot in the viewport |
 | Isolate selection, hide and unhide | C M Z | D | S | View ▸ Isolate Selection (Alt+I) shows only the selection and what is under it in every view without changing the scene; Hide Selected (H), Hide Unselected (Shift+H) and Unhide All (Ctrl+Shift+H) are one undo step each (`view_extras_tests`) |
 | Camera bookmarks and saved views | C M | M | S | |
-| Reference images and image planes | C M Z | M | M | |
+| Reference images and image planes | C M Z | D | M | Create ▸ Reference Image…: a picture becomes a plane facing the front view at the picture's aspect, its material showing the picture, reference only (drawn, not picked) and out of renders, one undo step (`reference_image_tests`) |
 | Viewport lighting: lights, image-based lighting, shadows | C M | P | L | Studio three-light rig with roughness; no image lighting, shadows or scene lights |
 | Screen-space ambient occlusion, reflections, antialiasing options | C M | M | M | |
 | Matcap library for sculpting | C M Z | P | S | One clay look |
-| Textures shown in the viewport | C M Z | M | M | |
+| Textures shown in the viewport | C M Z | D | M | A material graph's base colour is baked to a 256² texture (once per graph, at most 64 kept) and drawn through the mesh's UVs in the viewport (`render::gpu` texture test on a GPU adapter); other maps stay flat |
 | Heads-up statistics (polygons, frame rate) | C M Z | D | S | Options ▸ Statistics in a view header overlays the selected object's (or the scene's) points and polygons, the sculpt detail level, an estimate of the mesh memory and the grid spacing, as a polite live region; frame rate stays in the status bar |
 | Headless viewport renders for thumbnails and CI | M | P | S | GPU readback works in `modelcraft-cli bench` and tests; no render command |
 | Large-scene drawing: culling, level of detail, proxies | C M | P | L | 2.0 M triangles at ~290 fps; no culling or proxies |

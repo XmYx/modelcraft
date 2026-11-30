@@ -107,6 +107,29 @@ pub struct DrawItem<'a> {
     /// Draw a checker from the UVs instead of the colour (needs UVs on the mesh).
     pub uv_checker: bool,
     pub roughness: f32,
+    /// A colour texture multiplied into the colour through the mesh's UVs (`None`: plain colour).
+    pub texture: Option<&'a GpuTexture>,
+}
+
+fn new_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("viewport texture"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// Largest side of a viewport texture.
+pub const MAX_TEXTURE_SIDE: u32 = 4096;
+
+/// A colour picture uploaded for the viewport, sampled with the mesh's UVs (repeating).
+pub struct GpuTexture {
+    bind: wgpu::BindGroup,
 }
 
 pub struct Frame<'a> {
@@ -151,6 +174,12 @@ pub struct Renderer {
     draw_cap: u64,
     line_buf: Option<(wgpu::Buffer, u64)>,
     overlay_buf: Option<(wgpu::Buffer, u64)>,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// One white texel: what an untextured draw samples (written on the first render).
+    white: GpuTexture,
+    white_texture: wgpu::Texture,
+    white_ready: bool,
 }
 
 fn uniform_layout(device: &wgpu::Device, dynamic: bool, label: &str) -> wgpu::BindGroupLayout {
@@ -178,6 +207,32 @@ impl Renderer {
             bind_group_layouts: &[Some(&cam_layout), Some(&draw_layout)],
             immediate_size: 0,
         });
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("texture layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("textured mesh pipeline layout"),
+            bind_group_layouts: &[Some(&cam_layout), Some(&draw_layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("line layout"),
             bind_group_layouts: &[Some(&cam_layout)],
@@ -195,7 +250,7 @@ impl Renderer {
         let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
         let mesh_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mesh pipeline"),
-            layout: Some(&mesh_layout),
+            layout: Some(&textured_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_mesh"),
@@ -266,6 +321,16 @@ impl Renderer {
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment.max(1));
         let draw_stride = (std::mem::size_of::<DrawU>() as u64).div_ceil(align) * align;
         let (draw_buf, draw_bg) = Self::draw_buffer(device, &draw_layout, draw_stride, 64);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("texture sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let white_texture = new_texture(device, 1, 1);
+        let white = Self::make_texture(device, white_texture.clone(), &texture_layout, &sampler);
         Renderer {
             mesh_pipe,
             line_pipe,
@@ -280,7 +345,41 @@ impl Renderer {
             draw_cap: 64,
             line_buf: None,
             overlay_buf: None,
+            texture_layout,
+            sampler,
+            white,
+            white_texture,
+            white_ready: false,
         }
+    }
+
+    fn make_texture(device: &wgpu::Device, texture: wgpu::Texture, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler) -> GpuTexture {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("texture"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        });
+        GpuTexture { bind }
+    }
+
+    /// Upload an sRGB RGBA8 picture of `width` × `height` (rows from the top); `None` when the
+    /// size is out of range or the bytes do not match it.
+    pub fn texture(&self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> Option<GpuTexture> {
+        if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE || rgba.len() != (width * height * 4) as usize {
+            return None;
+        }
+        let texture = new_texture(device, width, height);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        Some(Self::make_texture(device, texture, &self.texture_layout, &self.sampler))
     }
 
     fn draw_buffer(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, stride: u64, cap: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -328,6 +427,15 @@ impl Renderer {
 
     /// Render a frame into `target` and submit it.
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &Target, frame: &Frame<'_>) {
+        if !self.white_ready {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.white_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &[255, 255, 255, 255],
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+            self.white_ready = true;
+        }
         let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array() };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
         let n = (frame.draws.len() + frame.hair.len()) as u64;
@@ -387,6 +495,7 @@ impl Renderer {
                     continue;
                 }
                 pass.set_bind_group(1, &self.draw_bg, &[(i as u64 * self.draw_stride) as u32]);
+                pass.set_bind_group(2, &d.texture.unwrap_or(&self.white).bind, &[]);
                 pass.set_vertex_buffer(0, d.mesh.vbuf.slice(..));
                 pass.set_index_buffer(d.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..d.mesh.index_count, 0, 0..1);
@@ -465,6 +574,50 @@ mod tests {
     use modelcraft_mesh::{PolyMesh, Polygon};
 
     #[test]
+    fn a_texture_is_drawn_through_the_uvs_when_a_gpu_is_present() {
+        let Some((device, queue, _)) = headless() else { return };
+        let mut m = PolyMesh::build(
+            vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
+            vec![Polygon::new(vec![0, 1, 2, 3])],
+        )
+        .unwrap()
+        .0;
+        m.set_uvs(&[glam::Vec2::new(0.0, 1.0), glam::Vec2::new(1.0, 1.0), glam::Vec2::new(1.0, 0.0), glam::Vec2::new(0.0, 0.0)]).unwrap();
+        let mesh = GpuMesh::new(&device, &crate::buffers::mesh_data(&m));
+        let target = Target::new(&device, [64, 64]);
+        let mut r = Renderer::new(&device);
+        // Left half red, right half green.
+        let tex = r.texture(&device, &queue, 2, 1, &[255, 0, 0, 255, 0, 255, 0, 255]).unwrap();
+        assert!(r.texture(&device, &queue, 2, 1, &[0; 4]).is_none(), "the bytes must match the size");
+        let cam = Camera { yaw: 0.0, pitch: 0.0, distance: 3.0, ..Default::default() };
+        let frame = Frame {
+            view_proj: cam.view_proj(1.0),
+            eye: cam.eye(),
+            clear: [0.0, 0.0, 0.0, 1.0],
+            draws: vec![DrawItem {
+                mesh: &mesh,
+                model: Mat4::IDENTITY,
+                color: [1.0; 4],
+                selected: false,
+                show_mask: false,
+                patch_tint: false,
+                uv_checker: false,
+                roughness: 0.5,
+                texture: Some(&tex),
+            }],
+            lines: &[],
+            overlay: &[],
+            hair: Vec::new(),
+        };
+        r.render(&device, &queue, &target, &frame);
+        let px = Renderer::readback(&device, &queue, &target).unwrap();
+        let at = |x: usize, y: usize| [px[(y * 64 + x) * 4], px[(y * 64 + x) * 4 + 1], px[(y * 64 + x) * 4 + 2]];
+        let (left, right) = (at(24, 32), at(40, 32));
+        assert!(left[0] > left[1] + 40, "left is red: {left:?}");
+        assert!(right[1] > right[0] + 40, "right is green: {right:?}");
+    }
+
+    #[test]
     fn renders_a_quad_when_a_gpu_is_present() {
         // CI machines without an adapter skip the GPU half (the CPU data path is tested in buffers).
         let Some((device, queue, _)) = headless() else { return };
@@ -491,6 +644,7 @@ mod tests {
                 patch_tint: false,
                 uv_checker: false,
                 roughness: 0.5,
+                texture: None,
             }],
             lines: &[],
             overlay: &[],
@@ -531,6 +685,7 @@ mod tests {
                     patch_tint: false,
                     uv_checker: checker,
                     roughness: 0.5,
+                    texture: None,
                 }],
                 lines: &[],
                 overlay: &[],

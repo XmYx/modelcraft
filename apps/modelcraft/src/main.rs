@@ -115,6 +115,9 @@ mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
 mod radial;
+mod reference_image;
+#[cfg(test)]
+mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
 mod render_ui;

@@ -40,7 +40,10 @@ pub fn groups() -> Vec<Group> {
             items: DEFORMERS.iter().map(|d| Action::AddDeformer(d)).chain(crate::proc_ui::ProcAction::ALL.map(Action::Proc)).collect(),
         },
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
-        Group { name: tl!("Lights and cameras"), items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).collect() },
+        Group {
+            name: tl!("Lights and cameras"),
+            items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
+        },
         Group {
             name: tl!("Rig"),
             items: [RigAction::AddJoint, RigAction::AddIk, RigAction::AddBlendShape, RigAction::AddLattice, RigAction::AddCluster].map(Action::Rig).to_vec(),
