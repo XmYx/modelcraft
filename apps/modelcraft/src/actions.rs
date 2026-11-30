@@ -326,6 +326,7 @@ fn brush_label_id(k: BrushKind) -> &'static str {
         BrushKind::ElasticMove => "elastic_move",
         BrushKind::Scrape => "scrape",
         BrushKind::Restore => "restore",
+        BrushKind::Cloth => "cloth",
     }
 }
 
@@ -354,6 +355,7 @@ pub fn brush_label(k: BrushKind) -> String {
         BrushKind::ElasticMove => tl!("Elastic Move"),
         BrushKind::Scrape => tl!("Scrape"),
         BrushKind::Restore => tl!("Restore"),
+        BrushKind::Cloth => tl!("Cloth"),
     }
 }
 
