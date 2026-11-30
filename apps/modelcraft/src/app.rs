@@ -89,11 +89,21 @@ pub enum PanelId {
     Simulation,
     Coordinates,
     Variants,
+    Assets,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 8] =
-        [PanelId::Tree, PanelId::Properties, PanelId::Brushes, PanelId::Paint, PanelId::History, PanelId::Simulation, PanelId::Coordinates, PanelId::Variants];
+    pub const ALL: [PanelId; 9] = [
+        PanelId::Tree,
+        PanelId::Properties,
+        PanelId::Brushes,
+        PanelId::Paint,
+        PanelId::History,
+        PanelId::Simulation,
+        PanelId::Coordinates,
+        PanelId::Variants,
+        PanelId::Assets,
+    ];
     pub fn label(self) -> String {
         match self {
             PanelId::Tree => tl!("Scene"),
@@ -104,6 +114,7 @@ impl PanelId {
             PanelId::Simulation => tl!("Simulation"),
             PanelId::Coordinates => tl!("Coordinates"),
             PanelId::Variants => tl!("Variants"),
+            PanelId::Assets => tl!("Asset Library"),
         }
     }
 }
@@ -209,6 +220,7 @@ pub struct ModelApp {
     pub rename: Option<(ObjectId, String)>,
     pub about: bool,
     pub render_view: crate::render_view::RenderView,
+    pub assets: crate::assets_ui::AssetsUi,
     /// Up axis and unit of files read and written (File ▸ Exchange Settings).
     pub exchange: modelcraft_engine::formats::exchange::Convert,
     pub script: crate::script_ui::ScriptState,
@@ -396,6 +408,7 @@ impl ModelApp {
             rename: None,
             about: false,
             render_view: Default::default(),
+            assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),
@@ -530,6 +543,7 @@ impl ModelApp {
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
         self.allow_agents = p.allow_agents;
+        self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
         self.show_grid = p.show_grid;
         self.show_axes = p.show_axes;
@@ -554,8 +568,10 @@ impl ModelApp {
         let (shelf, grid, axes, wire, patches, unit, language) =
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
+        let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
+                p.asset_folders = asset_folders;
                 p.keep_history = keep_history;
                 p.layouts = layouts;
                 p.allow_agents = allow_agents;
@@ -1031,6 +1047,7 @@ impl ModelApp {
             MaskInvert => self.mask(modelcraft_engine::MaskOp::Invert),
             MaskFill => self.mask(modelcraft_engine::MaskOp::Fill),
             MaskOp(op) => self.mask(op),
+            Morph(op) => self.sculpt_layer_command(|id| Command::SculptMorph { id, op }),
             BrushBigger => self.brush_px = (self.brush_px * 1.15).min(800.0),
             BrushSmaller => self.brush_px = (self.brush_px / 1.15).max(4.0),
             DetailUp => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Up }),
@@ -1099,6 +1116,7 @@ impl ModelApp {
             Cut(op) => crate::cut_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
+            Assets(op) => crate::assets_ui::run(self, op, ctx),
             Paint(op) => crate::paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
