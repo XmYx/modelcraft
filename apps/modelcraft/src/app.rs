@@ -247,6 +247,8 @@ pub struct ModelApp {
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// The icon columns (tools on the left, create on the right) are shown; off by default.
     pub icon_palettes: bool,
+    /// The transport strip under the viewport.
+    pub time_bar: crate::time_bar::TimeBar,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -425,6 +427,7 @@ impl ModelApp {
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
             icon_palettes: false,
+            time_bar: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
@@ -828,11 +831,21 @@ impl ModelApp {
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
+                // Undoing a history step made while sculpting (trim, split, decimate) ends the
+                // session; carry on sculpting the same object.
+                if self.workspace == crate::app::Workspace::Sculpt && self.doc.sculpt.is_none() {
+                    self.begin_sculpt();
+                }
                 self.status = tl!("Undo");
             }
             Redo => {
                 self.drag = None;
                 self.run(Command::Redo);
+                // Undoing a history step made while sculpting (trim, split, decimate) ends the
+                // session; carry on sculpting the same object.
+                if self.workspace == crate::app::Workspace::Sculpt && self.doc.sculpt.is_none() {
+                    self.begin_sculpt();
+                }
                 self.status = tl!("Redo");
             }
             Anim(a) => crate::anim_ui::act(self, a),
@@ -1045,6 +1058,10 @@ impl ModelApp {
                 let idx = PanelId::ALL.iter().position(|x| *x == PanelId::Variants).unwrap_or(0);
                 ctx.memory_mut(|m| m.request_focus(egui::Id::unique(("panel-focus", idx))));
             }
+            TimeBar => {
+                self.time_bar.hidden = !self.time_bar.hidden;
+                self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1086,6 +1103,7 @@ impl ModelApp {
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            Proc(op) => crate::proc_ui::run(self, op),
         }
     }
 

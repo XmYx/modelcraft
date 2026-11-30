@@ -912,6 +912,7 @@ impl Document {
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
             | Command::SetDeformer { id, .. }
+            | Command::BindWrap { id }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -1095,17 +1096,54 @@ impl Document {
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                        let old_bind = match d {
+                            Deformer::Wrap { bind, .. } => bind.take(),
+                            _ => None,
+                        };
                         *d = deformer.sanitized();
                         if let Some(new) = limits {
                             *l = new.sanitized();
                         }
+                        let before = *tg;
                         if *clear_target {
                             *tg = None;
                         } else if target.is_some() {
                             *tg = *target;
                         }
+                        // A wrap set without a binding keeps its old one, which belongs to the
+                        // target it was made with: a new target leaves it unbound.
+                        if let Deformer::Wrap { bind, .. } = d
+                            && bind.is_none()
+                            && *tg == before
+                        {
+                            *bind = old_bind;
+                        }
                     }
                     _ => return invalid("not a deformer"),
+                }
+            }
+            Command::BindWrap { id } => {
+                let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
+                    Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
+                    _ => return invalid("not a wrap deformer under a mesh"),
+                };
+                let Some(target) = target.filter(|t| self.scene.get(*t).is_some()) else {
+                    return invalid("choose the object to wrap to first");
+                };
+                // The mesh as it enters its deformers, and the target as it is shown, both in the
+                // mesh's space.
+                let points = self.eval.steps_output(&self.scene, mesh, usize::MAX).mesh;
+                let surface = self.eval.evaluate(&self.scene, target).mesh;
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                if points.vertex_count() > modelcraft_ops::deform::MAX_WRAP_POINTS {
+                    return invalid(format!("a wrap binds at most {} points", modelcraft_ops::deform::MAX_WRAP_POINTS));
+                }
+                let bvh = modelcraft_ops::bvh::TriBvh::from_mesh(&surface, to_mesh);
+                let Some(bind) = modelcraft_ops::deform::bind_wrap(points.positions(), &bvh) else {
+                    return invalid("the target has no surface to wrap to");
+                };
+                if let ObjectKind::Deformer { deformer: Deformer::Wrap { bind: b, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *b = Some(Arc::new(bind));
                 }
             }
             Command::SetField { id, field } => match &mut self.scene.edit(*id)?.kind {
