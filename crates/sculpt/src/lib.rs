@@ -12,6 +12,7 @@
 pub mod alpha;
 pub mod brush;
 mod bvh;
+pub mod cloth;
 pub mod detail;
 pub mod groups;
 pub mod live;

@@ -27,6 +27,7 @@ mod record_tests;
 pub mod rig;
 pub mod sim;
 pub mod sim_bake;
+mod sim_keys;
 pub mod spline;
 pub mod stage;
 mod undo;
@@ -99,6 +100,8 @@ mod rig_tests;
 mod sim_cloth_tests;
 #[cfg(test)]
 mod sim_force_tests;
+#[cfg(test)]
+mod sim_keys_tests;
 #[cfg(test)]
 mod sim_liquid_tests;
 #[cfg(test)]
