@@ -353,6 +353,16 @@ pub enum RigCommand {
         #[serde(default)]
         spline: Option<ObjectId>,
     },
+    /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
+    /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
+    /// then switched off (`keep` leaves them on).
+    BakeSimulation {
+        meshes: Vec<ObjectId>,
+        #[serde(default = "one_frame")]
+        step: f64,
+        #[serde(default)]
+        keep: bool,
+    },
     /// Move the skeleton under `to` the way the skeleton under `from` moves, joints paired by
     /// name (or by `map`, `[source name, target name]` pairs), both standing in the same rest pose
     /// at `rest_frame` (the current frame without it); keys over `start`..`end` (the playback
@@ -428,6 +438,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Put an object on a spline (a path constraint): target, spline, position (0..1 by length), follow (default true), aim (default z), up (default y), loops?, animate? (key 0..1 over start?..end?), name?",
     ),
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
+    ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
+    (
         "retarget",
         "Move one skeleton the way another moves, joints paired by name: from, to (root joints), map? [[source, target]], start?, end?, step (default 1), rest_frame?, translate (default true)",
     ),
@@ -469,6 +481,7 @@ impl RigCommand {
             RigCommand::MoveInStack { .. } => "Reorder deformers",
             RigCommand::FollowSpline { .. } => "Follow spline",
             RigCommand::SetPath { .. } => "Path settings",
+            RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
             RigCommand::Retarget { .. } => "Retarget motion",
         }
         .into()
@@ -527,6 +540,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::Retarget { from, to, map, start, end, step, rest_frame, translate } => {
             return crate::retarget::retarget(doc, *from, *to, map, *start, *end, *step, *rest_frame, *translate, out);
         }

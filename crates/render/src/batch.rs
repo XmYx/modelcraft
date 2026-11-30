@@ -146,7 +146,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             None
         };
         let rect = output::crop_rect(film.width, film.height, config.region);
-        let pixels = output::display_pixels(&film, filtered.as_deref(), config.exposure);
+        let pixels = output::display_pixels(&film, filtered.as_deref(), config.exposure, config.view);
         let picture = Picture {
             label: format!("Frame {frame} ({label})"),
             size: [rect.2, rect.3],

@@ -286,6 +286,11 @@ pub struct RigidWorld {
     inner: Option<Inner>,
     /// Frames since the start, for animated passive bodies.
     frame: usize,
+    /// Force objects of the scene that act on the active bodies.
+    forces: crate::forces::ForceSet,
+    /// Seconds since the start, for turbulence.
+    time: f32,
+    seed: u32,
 }
 
 fn rv(v: Vec3) -> rapier3d::math::Vector {
@@ -301,6 +306,13 @@ fn pose_of(t: Vec3, r: Quat) -> rapier3d::math::Pose {
 }
 
 impl RigidWorld {
+    /// Let the scene's force objects act on the active bodies, at each body's centre of mass (at
+    /// most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: crate::forces::ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     /// Check the description and prepare the world. Fails on non-finite points, too many bodies
     /// or points, and a mesh shape on an active body.
     pub fn new(desc: WorldDesc) -> Result<RigidWorld, SimError> {
@@ -338,7 +350,7 @@ impl RigidWorld {
         if total > MAX_POINTS {
             return Err(SimError::Invalid(format!("{total} points is more than the {MAX_POINTS} a simulation may have")));
         }
-        Ok(RigidWorld { desc, local, centres, active, ranges, inner: None, frame: 0 })
+        Ok(RigidWorld { desc, local, centres, active, ranges, inner: None, frame: 0, forces: crate::forces::ForceSet::default(), time: 0.0, seed: 0 })
     }
 
     /// The active bodies' scene ids with the range of the output each one's points occupy.
@@ -524,9 +536,11 @@ impl Solver for RigidWorld {
         self.ranges.last().map_or(0, |r| r.end)
     }
 
-    fn reset(&mut self, _seed: u64) {
+    fn reset(&mut self, seed: u64) {
         self.inner = Some(self.build());
         self.frame = 0;
+        self.time = 0.0;
+        self.seed = (seed ^ (seed >> 32)) as u32;
     }
 
     fn begin_frame(&mut self, _frame: f64) {
@@ -546,6 +560,19 @@ impl Solver for RigidWorld {
                 let (t, r) = (t0.lerp(t1, a), r0.slerp(r1, a));
                 if let Some(body) = inner.handles.get(i).and_then(|h| inner.world.bodies.get_mut(*h)) {
                     body.set_next_kinematic_position(pose_of(t, r));
+                }
+            }
+        }
+        self.time += ctx.dt;
+        if !self.forces.is_empty() {
+            let forces = self.forces.at(self.frame.saturating_sub(1), ctx.alpha());
+            for i in &self.active {
+                let Some(body) = inner.handles.get(*i).and_then(|h| inner.world.bodies.get_mut(*h)) else { continue };
+                let (p, v) = (from_rv(body.center_of_mass()), from_rv(body.linvel()));
+                let a = crate::forces::ForceSet::sum(&forces, p, v, self.time, self.seed);
+                body.reset_forces(false);
+                if a != Vec3::ZERO {
+                    body.add_force(rv(a * body.mass()), false);
                 }
             }
         }

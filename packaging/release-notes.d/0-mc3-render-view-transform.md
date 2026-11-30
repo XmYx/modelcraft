@@ -1,0 +1,1 @@
+- Rendering: choose the Film curve view transform (Render Settings, Save; `modelcraft-cli render --view film`) so bright light rolls off into white instead of clipping.

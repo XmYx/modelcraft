@@ -1,0 +1,1 @@
+- Viewport: save a view's camera with the project and go back to it from the view's View menu.

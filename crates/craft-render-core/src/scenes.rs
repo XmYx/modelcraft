@@ -8,7 +8,7 @@ use crate::camera::Camera;
 use crate::light::Light;
 use crate::material::Material;
 use crate::scene::{Scene, SceneBuilder, SceneError};
-use crate::shapes::{cuboid, quad, uv_sphere};
+use crate::shapes::{MeshData, cuboid, quad, uv_sphere};
 use crate::sky::Sky;
 
 /// The Cornell box layout (Goral et al. 1984): a room with a red and a green wall, a small
@@ -253,6 +253,83 @@ pub fn studio() -> Result<Scene, SceneError> {
     Ok(b.build())
 }
 
+/// A pool of water on a tiled floor in sunlight: a closed slab of water whose top carries small
+/// waves (so the floor shows caustics), seen at an angle so both the refracted floor and the
+/// depth tint read, beside a glass of water. The water test scene.
+pub fn water() -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let tiles =
+        b.add_texture(Image::generate(64, 64, Kind::Color, |x, y| if x % 16 == 0 || y % 16 == 0 { [0.25, 0.27, 0.3, 1.0] } else { [0.85, 0.88, 0.9, 1.0] }))?;
+    let floor = b.add_material(Material { base_color: Vec3::ONE, base_color_texture: Some(tiles), specular_roughness: 0.6, ..Material::default() })?;
+    let mut ground = quad(Vec3::new(-6.0, 0.0, -6.0), Vec3::Z * 12.0, Vec3::X * 12.0);
+    if let Some(uvs) = &mut ground.uvs {
+        for t in uvs.iter_mut() {
+            *t = t.map(|uv| uv * 6.0);
+        }
+    }
+    b.add_mesh(&ground, Mat4::IDENTITY, floor)?;
+    let water = b.add_material(Material {
+        base_color: Vec3::ONE,
+        specular_roughness: 0.0,
+        transmission_color: Vec3::new(0.65, 0.94, 0.97),
+        transmission_depth: 1.0,
+        ..Material::glass(1.333, 0.0)
+    })?;
+    b.add_mesh(&wavy_slab(Vec3::new(-2.5, 0.001, -2.5), Vec3::new(2.5, 0.8, 1.0), 64), Mat4::IDENTITY, water)?;
+    // A glass with water in it: the glass wall, and the water filling most of it.
+    let glass = b.add_material(Material::glass(1.5, 0.0))?;
+    b.add_mesh(&cuboid(Vec3::new(1.35, 0.0, 1.55), Vec3::new(2.05, 1.2, 2.25)), Mat4::IDENTITY, glass)?;
+    b.add_mesh(&cuboid(Vec3::new(1.4, 0.05, 1.6), Vec3::new(2.0, 0.85, 2.2)), Mat4::IDENTITY, water)?;
+    b.add_light(Light::Sun { direction: Vec3::new(0.4, 1.0, 0.3).normalize(), irradiance: Vec3::new(3.2, 3.0, 2.7), angular_radius: 0.01 })?;
+    b.set_environment(Vec3::new(0.35, 0.45, 0.6));
+    b.set_camera(Camera { eye: Vec3::new(0.5, 3.4, 5.6), target: Vec3::new(0.0, 0.2, 0.0), fov_y: 42f32.to_radians(), ..Camera::default() });
+    Ok(b.build())
+}
+
+/// A closed box from `min` to `max` whose top is a grid of `n` × `n` cells displaced by small
+/// waves; every face points outwards.
+pub(crate) fn wavy_slab(min: Vec3, max: Vec3, n: u32) -> MeshData {
+    let n = n.clamp(1, 512);
+    let wave = |x: f32, z: f32| 0.025 * ((x * 3.1).sin() + (z * 2.3 + x * 0.7).sin() + 0.5 * (x * 7.3 - z * 5.9).sin());
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let at = |i: u32, j: u32| (min.x + (max.x - min.x) * i as f32 / n as f32, min.z + (max.z - min.z) * j as f32 / n as f32);
+    // Top grid, then bottom grid, (n + 1)² points each.
+    for y_top in [true, false] {
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, z) = at(i, j);
+                positions.push(Vec3::new(x, if y_top { max.y + wave(x, z) } else { min.y }, z));
+            }
+        }
+    }
+    let row = n + 1;
+    let bottom = row * row;
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * row + i;
+            let (b2, c, d) = (a + 1, a + row, a + row + 1);
+            // Top faces up (+y), bottom faces down.
+            indices.push([a, c, b2]);
+            indices.push([b2, c, d]);
+            indices.push([bottom + a, bottom + b2, bottom + c]);
+            indices.push([bottom + b2, bottom + d, bottom + c]);
+        }
+    }
+    // Sides: join the top and bottom rims.
+    let mut side = |p: u32, q: u32| {
+        indices.push([p, bottom + p, q]);
+        indices.push([q, bottom + p, bottom + q]);
+    };
+    for i in 0..n {
+        side(i + 1, i); // z = min, facing -z
+        side(n * row + i, n * row + i + 1); // z = max, facing +z
+        side(i * row, (i + 1) * row); // x = min, facing -x
+        side((i + 1) * row + n, i * row + n); // x = max, facing +x
+    }
+    MeshData { positions, indices, normals: None, uvs: None }
+}
+
 /// The benchmark scenes by name, each isolating one difficulty of light transport.
 pub const BENCHMARKS: &[&str] = &["cornell", "materials", "interior", "night-street", "studio", "showcase"];
 
@@ -265,6 +342,7 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         "interior" => interior(),
         "night-street" => night_street(),
         "studio" => studio(),
+        "water" => water(),
         "furnace" => furnace(Material::metal(Vec3::ONE, 0.5)),
         _ => return None,
     })

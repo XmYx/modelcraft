@@ -1,0 +1,1 @@
+- Pose Library (Animate menu): save the pose of the selected joints or objects, apply it again or blend towards it, key it, and share the library with other projects as a file.
