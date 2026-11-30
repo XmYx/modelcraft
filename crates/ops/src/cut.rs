@@ -22,6 +22,7 @@ pub const MAX_PEN_POINTS: usize = 256;
 struct Corner {
     v: u32,
     uv: Vec2,
+    color: [f32; 4],
 }
 
 /// What a slice does.
@@ -144,18 +145,20 @@ pub fn slice(m: &PolyMesh, s: &Slice) -> OpResult {
     });
     // Pass 2: every face gets the new points on its edges; cut faces are split.
     let uv_mode = m.has_uvs();
+    let color_mode = m.has_colors();
     let mut out: Vec<Polygon> = Vec::with_capacity(m.face_count() + pairs.len());
     for f in 0..m.face_count() as u32 {
         let mut corners: Vec<Corner> = Vec::new();
         for h in m.face_half_edges(f) {
             let (a, b) = (m.origin(h), m.dest(h));
             let (ua, ub) = (m.uv(h), m.uv(m.next(h)));
-            corners.push(Corner { v: a, uv: ua });
+            let (ca, cb) = (m.color(h), m.color(m.next(h)));
+            corners.push(Corner { v: a, uv: ua, color: ca });
             let e = m.edge_of(h);
             if let Some(&nv) = new_on.get(&e) {
                 let (da, db) = (dist.get(a as usize).copied().unwrap_or(0.0), dist.get(b as usize).copied().unwrap_or(0.0));
                 let t = if (da - db).abs() > 1e-30 { (da / (da - db)).clamp(0.0, 1.0) } else { 0.5 };
-                corners.push(Corner { v: nv, uv: ua.lerp(ub, t) });
+                corners.push(Corner { v: nv, uv: ua.lerp(ub, t), color: std::array::from_fn(|i| ca[i] + (cb[i] - ca[i]) * t) });
             }
         }
         let patch = m.patch(f);
@@ -180,6 +183,7 @@ pub fn slice(m: &PolyMesh, s: &Slice) -> OpResult {
         for p in pieces {
             let mut poly = Polygon::new(p.iter().map(|c| c.v).collect());
             poly.uvs = uv_mode.then(|| p.iter().map(|c| c.uv).collect());
+            poly.colors = color_mode.then(|| p.iter().map(|c| c.color).collect());
             poly.patch = patch;
             out.push(poly);
         }

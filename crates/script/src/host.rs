@@ -196,6 +196,7 @@ impl Shared {
             | Command::SetPrimitive { .. }
             | Command::SetCageLevels { .. }
             | Command::SetDeformer { .. }
+            | Command::BindWrap { .. }
             | Command::AddStep { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
