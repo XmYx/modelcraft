@@ -1133,6 +1133,7 @@ impl ModelApp {
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
+            Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }

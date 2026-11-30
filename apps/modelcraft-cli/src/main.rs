@@ -214,6 +214,9 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             for (name, help) in modelcraft_engine::pose::COMMANDS {
                 println!("pose op={name}\t{help}");
             }
+            for (name, help) in modelcraft_engine::links::COMMANDS {
+                println!("link op={name}\t{help}");
+            }
             Ok(())
         }
         "new" => save(&mut Document::new(), arg(a, 0, "output file")?),

@@ -18,6 +18,7 @@ mod document;
 mod groups;
 pub mod hair;
 mod layers;
+pub mod links;
 pub mod organize;
 pub mod path_follow;
 pub mod pose;
@@ -40,6 +41,7 @@ pub use document::{DEFAULT_HISTORY_MAX_BYTES, Document, EngineError, SculptSessi
 pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
+pub use links::LinkCommand;
 pub use organize::OrganizeCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
@@ -85,6 +87,8 @@ mod groups_tests;
 mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod links_tests;
 #[cfg(test)]
 mod morph_tests;
 #[cfg(test)]

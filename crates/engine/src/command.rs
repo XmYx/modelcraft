@@ -415,6 +415,8 @@ pub enum Command {
     /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
     /// ([`crate::pose::PoseCommand`]).
     Pose(crate::pose::PoseCommand),
+    /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
+    Link(crate::links::LinkCommand),
 }
 
 fn default_axis() -> u32 {
@@ -634,6 +636,7 @@ impl Command {
             Command::Variant(c) => c.label(),
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
+            Command::Link(c) => c.label(),
         }
     }
 }

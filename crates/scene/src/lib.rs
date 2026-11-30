@@ -25,6 +25,7 @@ pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod links;
 pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
@@ -1039,6 +1040,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The file this object's contents come from: set on the group of a file reference
+    /// ([`links`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Box<links::FileLink>>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1350,6 +1355,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            link: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
