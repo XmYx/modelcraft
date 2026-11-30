@@ -311,6 +311,48 @@ pub enum RigCommand {
         id: ObjectId,
         delta: i32,
     },
+    /// Put `target` on `spline` at `position` (0 its start, 1 its end, by length; keyable as
+    /// `constraint.<id>.position`). With `follow` (the default) its `aim` axis points along the
+    /// curve and its `up` axis keeps up; with `loops`, positions past the ends wrap around. With
+    /// `animate`, the position is keyed from 0 at `start` to 1 at `end` (the playback range
+    /// without them), in straight lines.
+    FollowSpline {
+        target: ObjectId,
+        spline: ObjectId,
+        #[serde(default)]
+        position: f32,
+        #[serde(default = "yes")]
+        follow: bool,
+        #[serde(default = "axis_z")]
+        aim: String,
+        #[serde(default = "axis_y")]
+        up: String,
+        #[serde(default)]
+        loops: bool,
+        #[serde(default)]
+        animate: bool,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change a path constraint: follow the curve's direction or not, wrap around, the aim and
+    /// up axes, another spline.
+    SetPath {
+        id: u32,
+        #[serde(default)]
+        follow: Option<bool>,
+        #[serde(default)]
+        loops: Option<bool>,
+        #[serde(default)]
+        aim: Option<String>,
+        #[serde(default)]
+        up: Option<String>,
+        #[serde(default)]
+        spline: Option<ObjectId>,
+    },
     /// Read a BVH motion-capture file into joints with keyed curves: positions times `scale`
     /// (BVH files are often in centimetres: 0.01), the first frame at scene frame `start` (the
     /// playback start without it), the root under `parent`.
@@ -377,6 +419,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_cluster", "Make a cluster of points that follows its own transform: mesh, points?, weights?, radius? (soft falloff), center?, name?"),
     ("set_cluster_weights", "Set the weight of points in a cluster: id, points, weight"),
     ("move_in_stack", "Reorder a deformer in its mesh's deformer stack: id, delta"),
+    (
+        "follow_spline",
+        "Put an object on a spline (a path constraint): target, spline, position (0..1 by length), follow (default true), aim (default z), up (default y), loops?, animate? (key 0..1 over start?..end?), name?",
+    ),
+    ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
     ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
 ];
 
@@ -414,6 +461,8 @@ impl RigCommand {
             RigCommand::AddCluster { .. } => "Add cluster",
             RigCommand::SetClusterWeights { .. } => "Cluster weights",
             RigCommand::MoveInStack { .. } => "Reorder deformers",
+            RigCommand::FollowSpline { .. } => "Follow spline",
+            RigCommand::SetPath { .. } => "Path settings",
             RigCommand::ImportMotion { .. } => "Import motion capture",
         }
         .into()
@@ -471,6 +520,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddCluster { .. }
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
+        RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {

@@ -1,0 +1,1 @@
+- Follow Spline (Rig menu): select a spline, then an object, and the object travels along the curve over the playback range, facing along it; the position, looping and turning are in Properties.

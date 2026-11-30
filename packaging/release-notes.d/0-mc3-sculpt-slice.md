@@ -1,0 +1,1 @@
+- Sculpting: draw a line across the object to clip, trim or split it along that line (Clip, Trim and Split Line tools); Split by Plane keeps both sides, joined with their own patches or apart as two closed shells, and the plane dialog takes any angle. Undoing a trim or split while sculpting keeps you sculpting.
