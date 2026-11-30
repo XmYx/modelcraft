@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
@@ -19,6 +20,7 @@ pub mod hair;
 mod layers;
 pub mod organize;
 pub mod path_follow;
+pub mod pose;
 pub mod procedural;
 pub mod record;
 #[cfg(test)]
@@ -26,6 +28,7 @@ mod record_tests;
 pub mod rig;
 pub mod sim;
 pub mod sim_bake;
+mod sim_keys;
 pub mod spline;
 pub mod stage;
 mod undo;
@@ -38,6 +41,7 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use organize::OrganizeCommand;
+pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
 pub use rig::{BindMethod, RigCommand, WeightOp};
@@ -64,6 +68,8 @@ pub use modelcraft_uvpack as uvpack;
 #[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
+mod attr_graph_tests;
+#[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
@@ -75,6 +81,8 @@ mod formats_tests;
 mod gltf_tests;
 #[cfg(test)]
 mod groups_tests;
+#[cfg(test)]
+mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
@@ -88,15 +96,33 @@ mod paint_tests;
 #[cfg(test)]
 mod path_follow_tests;
 #[cfg(test)]
+mod pose_tests;
+#[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
 #[cfg(test)]
+mod sim_force_tests;
+#[cfg(test)]
+mod sim_keys_tests;
+#[cfg(test)]
+mod sim_liquid_tests;
+#[cfg(test)]
+mod sim_particle_attr_tests;
+#[cfg(test)]
 mod sim_particle_tests;
 #[cfg(test)]
 mod sim_rigid_tests;
+#[cfg(test)]
+mod sim_rope_tests;
+#[cfg(test)]
+mod sim_smoke_tests;
+#[cfg(test)]
+mod sim_soft_tests;
+#[cfg(test)]
+mod sim_tear_tests;
 #[cfg(test)]
 mod sim_tests;
 #[cfg(test)]

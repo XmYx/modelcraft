@@ -1,0 +1,1 @@
+| 2026-11-30 | Cloth tears: an edge stretched past a set multiple of its rest length tears and the faces beside it go, baked frame by frame, shown in the viewport and renders, saved with the project; Tearing in the Simulation panel and `tear` on cloth settings |
