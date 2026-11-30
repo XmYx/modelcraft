@@ -14,8 +14,16 @@ fn an_arc_becomes_a_rope_that_hangs_from_its_start() {
     let arc = d.execute(Command::Spline(P::Add { kind: "arc".into(), parent: None, name: None })).unwrap().created[0];
     let sim = d.execute(Command::Sim(S::Add { mesh: arc, kind: "rope".into() })).unwrap().created[0];
     assert_eq!(d.scene.get(sim).unwrap().name, "Rope");
-    d.execute(Command::Sim(S::Set { id: sim, start_frame: Some(1.0), end_frame: Some(36.0), fps: Some(24.0), substeps: Some(8), seed: None, max_cache_mib: None }))
-        .unwrap();
+    d.execute(Command::Sim(S::Set {
+        id: sim,
+        start_frame: Some(1.0),
+        end_frame: Some(36.0),
+        fps: Some(24.0),
+        substeps: Some(8),
+        seed: None,
+        max_cache_mib: None,
+    }))
+    .unwrap();
     d.set_frame(1.0);
     let rest = d.eval.spline(&d.scene, arc).unwrap();
     let first = rest.lines[0].points[0];

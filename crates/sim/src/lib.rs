@@ -38,10 +38,10 @@ pub mod liquid;
 mod object;
 pub mod particles;
 pub mod rigid;
+mod rng;
 pub mod rope;
 pub mod smoke;
 pub mod softbody;
-mod rng;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -348,16 +348,16 @@ mod cloth_tests;
 #[cfg(test)]
 mod forces_tests;
 #[cfg(test)]
-mod soft_tests;
-#[cfg(test)]
 mod liquid_tests;
+#[cfg(test)]
+mod particles_tests;
+#[cfg(test)]
+mod rigid_tests;
 #[cfg(test)]
 mod rope_tests;
 #[cfg(test)]
 mod smoke_tests;
 #[cfg(test)]
-mod particles_tests;
-#[cfg(test)]
-mod rigid_tests;
+mod soft_tests;
 #[cfg(test)]
 mod tests;

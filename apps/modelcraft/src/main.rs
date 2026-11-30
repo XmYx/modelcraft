@@ -132,13 +132,13 @@ mod sculpt_ui;
 mod sculpt_ui_tests;
 mod shelf;
 mod shot_state;
-mod sim_ui;
-#[cfg(test)]
-mod sim_ui_tests;
 #[cfg(test)]
 mod sim_force_ui_tests;
 #[cfg(test)]
 mod sim_soft_ui_tests;
+mod sim_ui;
+#[cfg(test)]
+mod sim_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]

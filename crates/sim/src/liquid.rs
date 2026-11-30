@@ -410,7 +410,8 @@ impl LiquidSolver {
                 if self.coll_tris.len() >= crate::cloth::MAX_COLLIDER_TRIANGLES {
                     break;
                 }
-                let (Some(a), Some(b), Some(c)) = (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
+                let (Some(a), Some(b), Some(c)) =
+                    (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
                 else {
                     continue;
                 };
@@ -435,7 +436,8 @@ impl LiquidSolver {
                 let Some((m, t)) = self.coll_tris.get(k as usize).copied() else { continue };
                 let Some(mesh) = self.colliders.get(m as usize) else { continue };
                 let Some(tri) = mesh.triangles.get(t as usize) else { continue };
-                let (Some(a), Some(b), Some(c)) = (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
+                let (Some(a), Some(b), Some(c)) =
+                    (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
                 else {
                     continue;
                 };
@@ -549,7 +551,10 @@ impl LiquidSolver {
         let (x, v) = (&self.x, &self.v);
         let this = &*self;
         let omega: Vec<Vec3> = if eps > 0.0 {
-            (0..n).into_par_iter().map(|i| this.neighbours(i).iter().fold(Vec3::ZERO, |w, j| w + (v[*j as usize] - v[i]).cross(kern.grad(x[i] - x[*j as usize])))).collect()
+            (0..n)
+                .into_par_iter()
+                .map(|i| this.neighbours(i).iter().fold(Vec3::ZERO, |w, j| w + (v[*j as usize] - v[i]).cross(kern.grad(x[i] - x[*j as usize]))))
+                .collect()
         } else {
             Vec::new()
         };

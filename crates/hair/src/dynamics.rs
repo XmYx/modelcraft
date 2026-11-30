@@ -287,7 +287,18 @@ pub fn bake_guides(
     max_cache_bytes: usize,
     observer: &mut dyn Observer,
 ) -> Result<FrameCache, HairError> {
-    bake_guides_with(guides, surface, settings, timing, seed, max_cache_bytes, modelcraft_sim::forces::ForceSet::default(), glam::Mat4::IDENTITY, Vec::new(), observer)
+    bake_guides_with(
+        guides,
+        surface,
+        settings,
+        timing,
+        seed,
+        max_cache_bytes,
+        modelcraft_sim::forces::ForceSet::default(),
+        glam::Mat4::IDENTITY,
+        Vec::new(),
+        observer,
+    )
 }
 
 /// [`bake_guides`] with the scene's force objects acting on the strands (`to_world` places the

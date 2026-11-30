@@ -240,7 +240,9 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                     }
                     (SimKind::Particles(p), "Particles")
                 }
-                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, rope, smoke, fire, particles)")),
+                other => {
+                    return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, rope, smoke, fire, particles)"));
+                }
             };
             let mut sim = SimObject::new(kind);
             let t = doc.scene.anim.time;

@@ -58,9 +58,9 @@ pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
     let generator = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::SplineGenerator { .. }));
     let rope = generator
         && scene
-        .subtree(mesh)
-        .into_iter()
-        .any(|c| matches!(scene.get(c).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Rope(_)) && sim.cache.is_some()));
+            .subtree(mesh)
+            .into_iter()
+            .any(|c| matches!(scene.get(c).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Rope(_)) && sim.cache.is_some()));
     if !particles && !rope && scene.sims_of(mesh).is_empty() {
         return 0;
     }
@@ -107,7 +107,8 @@ pub fn particle_instances(
                 set.truncated = true;
                 break;
             }
-            let (color, grow) = if have_attrs { attrs.get(i).filter(|a| a.is_finite()).map_or(([1.0; 4], 1.0), |a| settings.look(*a)) } else { ([1.0; 4], 1.0) };
+            let (color, grow) =
+                if have_attrs { attrs.get(i).filter(|a| a.is_finite()).map_or(([1.0; 4], 1.0), |a| settings.look(*a)) } else { ([1.0; 4], 1.0) };
             let size = settings.size_of(i) * grow;
             let m = match local {
                 Some(l) => to_local * glam::Mat4::from_translation(*p) * glam::Mat4::from_scale(Vec3::splat(size / settings.size.max(1e-6))) * l,
@@ -233,7 +234,11 @@ pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke
                         [g, g, g, 1.0]
                     };
                     let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(grid.cell * fill), glam::Quat::IDENTITY, grid.centre(i, j, k));
-                    set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color, index: grid.index(i, j, k) as u32 });
+                    set.instances.push(CloneInstance {
+                        matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY },
+                        color,
+                        index: grid.index(i, j, k) as u32,
+                    });
                 }
             }
         }

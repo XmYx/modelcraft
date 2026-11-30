@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::cloth::ClothSettings;
 use crate::forces::ForceSettings;
 use crate::liquid::LiquidSettings;
-use crate::rope::RopeSettings;
-use crate::smoke::{Grid, SmokeSettings};
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
+use crate::rope::RopeSettings;
+use crate::smoke::{Grid, SmokeSettings};
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
 
 /// Which simulation an object runs.

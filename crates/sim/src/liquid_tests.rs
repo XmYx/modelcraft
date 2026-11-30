@@ -12,7 +12,16 @@ use crate::{BakeConfig, FrameCache, Silent, SimTiming, bake, is_live};
 /// The 12 triangles of an axis-aligned box, wound outward.
 fn cube(lo: Vec3, hi: Vec3) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let p = |x: bool, y: bool, z: bool| Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
-    let pts = vec![p(false, false, false), p(true, false, false), p(true, true, false), p(false, true, false), p(false, false, true), p(true, false, true), p(true, true, true), p(false, true, true)];
+    let pts = vec![
+        p(false, false, false),
+        p(true, false, false),
+        p(true, true, false),
+        p(false, true, false),
+        p(false, false, true),
+        p(true, false, true),
+        p(true, true, true),
+        p(false, true, true),
+    ];
     let quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
     (pts, quads.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect())
 }
@@ -96,7 +105,8 @@ fn particles_that_leave_the_domain_are_gone_and_hostile_settings_are_repaired() 
     let mut s = solver(cube(Vec3::ZERO, Vec3::splat(0.3)), settings, None);
     let c = bake(&mut s, &cfg(48, 2), &mut Silent).unwrap();
     assert!(live(&c, 47).is_empty(), "they fell out of the domain");
-    let mut bad = LiquidSettings { spacing: f32::NAN, capacity: u32::MAX, iterations: 0, viscosity: 9.0, ground: Some(f32::INFINITY), ..LiquidSettings::default() };
+    let mut bad =
+        LiquidSettings { spacing: f32::NAN, capacity: u32::MAX, iterations: 0, viscosity: 9.0, ground: Some(f32::INFINITY), ..LiquidSettings::default() };
     bad.sanitize();
     assert!(bad.spacing > 0.0 && bad.capacity as usize == MAX_LIQUID_PARTICLES && bad.iterations == 1 && bad.viscosity == 1.0);
     assert!(bad.ground.is_some_and(f32::is_finite));

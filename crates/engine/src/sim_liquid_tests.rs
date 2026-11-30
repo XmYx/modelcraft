@@ -11,16 +11,27 @@ use crate::{Command, Document};
 
 fn water(d: &mut Document, f: impl FnOnce(&mut LiquidSettings)) -> (ObjectId, ObjectId) {
     let block = d.execute(Command::AddPrimitive { kind: "cube".into(), name: Some("Water".into()), parent: None }).unwrap().created[0];
-    d.execute(Command::SetTransform { id: block, transform: Transform { translation: Vec3::new(0.0, 1.0, 0.0), scale: Vec3::splat(0.3), ..Default::default() } })
-        .unwrap();
+    d.execute(Command::SetTransform {
+        id: block,
+        transform: Transform { translation: Vec3::new(0.0, 1.0, 0.0), scale: Vec3::splat(0.3), ..Default::default() },
+    })
+    .unwrap();
     let sim = d.execute(Command::Sim(S::Add { mesh: block, kind: "liquid".into() })).unwrap().created[0];
     let ObjectKind::Sim { sim: s } = &d.scene.get(sim).unwrap().kind else { panic!() };
     let SimKind::Liquid(mut l) = s.kind.clone() else { panic!("not a liquid") };
     l.spacing = 0.05;
     f(&mut l);
     d.execute(Command::Sim(S::SetKind { id: sim, kind: SimKind::Liquid(l) })).unwrap();
-    d.execute(Command::Sim(S::Set { id: sim, start_frame: Some(1.0), end_frame: Some(24.0), fps: Some(24.0), substeps: Some(4), seed: None, max_cache_mib: None }))
-        .unwrap();
+    d.execute(Command::Sim(S::Set {
+        id: sim,
+        start_frame: Some(1.0),
+        end_frame: Some(24.0),
+        fps: Some(24.0),
+        substeps: Some(4),
+        seed: None,
+        max_cache_mib: None,
+    }))
+    .unwrap();
     (block, sim)
 }
 

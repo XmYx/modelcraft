@@ -13,11 +13,11 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene, StepOp};
 use modelcraft_sim::cloth::{ClothDesc, ClothSettings, ClothSolver, ColliderMesh, ColliderProvider};
+use modelcraft_sim::forces::{Affects, ForceSet, ForceSettings, ForceTrack, MAX_FORCES};
 use modelcraft_sim::liquid::{LiquidDesc, LiquidSettings, LiquidSolver};
-use modelcraft_sim::rope::{RopeDesc, RopeSettings, RopeSolver};
 use modelcraft_sim::particles::{EmitterGeometry, EmitterKind, ParticleDesc, ParticleSettings, ParticleSolver};
 use modelcraft_sim::rigid::{BodyDesc, BodyRole, RigidSettings, RigidWorld, WorldDesc};
-use modelcraft_sim::forces::{Affects, ForceSet, ForceSettings, ForceTrack, MAX_FORCES};
+use modelcraft_sim::rope::{RopeDesc, RopeSettings, RopeSolver};
 use modelcraft_sim::{BakeConfig, FrameCache, Observer, SimError, SimKind, SimObject, SimTiming, bake};
 
 use crate::command::{Command, Outcome};
@@ -676,7 +676,9 @@ impl Document {
         match sim.kind {
             SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) => sim.baked_with != solo_key(&self.scene, sim),
+            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) => {
+                sim.baked_with != solo_key(&self.scene, sim)
+            }
         }
     }
 }

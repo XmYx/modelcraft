@@ -2929,6 +2929,7 @@ dependencies = [
  "glam 0.30.10",
  "proptest",
  "rapier3d",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

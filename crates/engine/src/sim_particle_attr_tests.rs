@@ -25,8 +25,16 @@ fn fountain(d: &mut Document, f: impl FnOnce(&mut ParticleSettings)) -> ObjectId
     };
     f(&mut p);
     d.execute(Command::Sim(S::SetKind { id: sim, kind: SimKind::Particles(p) })).unwrap();
-    d.execute(Command::Sim(S::Set { id: sim, start_frame: Some(1.0), end_frame: Some(36.0), fps: Some(24.0), substeps: Some(2), seed: None, max_cache_mib: None }))
-        .unwrap();
+    d.execute(Command::Sim(S::Set {
+        id: sim,
+        start_frame: Some(1.0),
+        end_frame: Some(36.0),
+        fps: Some(24.0),
+        substeps: Some(2),
+        seed: None,
+        max_cache_mib: None,
+    }))
+    .unwrap();
     sim
 }
 

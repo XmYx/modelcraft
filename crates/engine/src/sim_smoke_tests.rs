@@ -20,8 +20,16 @@ fn a_fire_on_a_box_rises_as_tinted_cells_and_keeps_its_grid() {
     assert!(s.fuel_rate > 0.0);
     s.resolution = 16;
     d.execute(Command::Sim(S::SetKind { id: fire, kind: SimKind::Smoke(s) })).unwrap();
-    d.execute(Command::Sim(S::Set { id: fire, start_frame: Some(1.0), end_frame: Some(24.0), fps: Some(24.0), substeps: Some(1), seed: None, max_cache_mib: None }))
-        .unwrap();
+    d.execute(Command::Sim(S::Set {
+        id: fire,
+        start_frame: Some(1.0),
+        end_frame: Some(24.0),
+        fps: Some(24.0),
+        substeps: Some(1),
+        seed: None,
+        max_cache_mib: None,
+    }))
+    .unwrap();
     d.bake_sim(fire).unwrap();
     assert!(!d.sim_stale(fire));
     let ObjectKind::Sim { sim } = &d.scene.get(fire).unwrap().kind else { panic!() };

@@ -14,14 +14,28 @@ fn volume(points: &[Vec3], mesh: &modelcraft_mesh::PolyMesh) -> f32 {
 
 fn soft_ball(d: &mut Document) -> (ObjectId, ObjectId) {
     let ball = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Ball".into()), parent: None }).unwrap().created[0];
-    d.execute(Command::SetTransform { id: ball, transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), scale: Vec3::splat(0.5), ..Default::default() } })
-        .unwrap();
+    d.execute(Command::SetTransform {
+        id: ball,
+        transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), scale: Vec3::splat(0.5), ..Default::default() },
+    })
+    .unwrap();
     let floor = d.execute(Command::AddPrimitive { kind: "cube".into(), name: Some("Floor".into()), parent: None }).unwrap().created[0];
-    d.execute(Command::SetTransform { id: floor, transform: Transform { translation: Vec3::new(0.0, -0.5, 0.0), scale: Vec3::new(3.0, 0.5, 3.0), ..Default::default() } })
-        .unwrap();
+    d.execute(Command::SetTransform {
+        id: floor,
+        transform: Transform { translation: Vec3::new(0.0, -0.5, 0.0), scale: Vec3::new(3.0, 0.5, 3.0), ..Default::default() },
+    })
+    .unwrap();
     let sim = d.execute(Command::Sim(S::Add { mesh: ball, kind: "soft".into() })).unwrap().created[0];
-    d.execute(Command::Sim(S::Set { id: sim, start_frame: Some(1.0), end_frame: Some(36.0), fps: Some(24.0), substeps: Some(8), seed: None, max_cache_mib: None }))
-        .unwrap();
+    d.execute(Command::Sim(S::Set {
+        id: sim,
+        start_frame: Some(1.0),
+        end_frame: Some(36.0),
+        fps: Some(24.0),
+        substeps: Some(8),
+        seed: None,
+        max_cache_mib: None,
+    }))
+    .unwrap();
     (ball, sim)
 }
 

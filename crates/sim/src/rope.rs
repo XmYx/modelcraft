@@ -207,7 +207,8 @@ impl RopeSolver {
                 if self.coll_tris.len() >= crate::cloth::MAX_COLLIDER_TRIANGLES {
                     break;
                 }
-                let (Some(a), Some(b), Some(c)) = (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
+                let (Some(a), Some(b), Some(c)) =
+                    (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
                 else {
                     continue;
                 };
@@ -236,7 +237,8 @@ impl RopeSolver {
                 let Some((m, t)) = self.coll_tris.get(*k as usize).copied() else { continue };
                 let Some(mesh) = self.colliders.get(m as usize) else { continue };
                 let Some(tri) = mesh.triangles.get(t as usize) else { continue };
-                let (Some(a), Some(b), Some(c)) = (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
+                let (Some(a), Some(b), Some(c)) =
+                    (mesh.positions.get(tri[0] as usize), mesh.positions.get(tri[1] as usize), mesh.positions.get(tri[2] as usize))
                 else {
                     continue;
                 };
@@ -260,11 +262,7 @@ impl RopeSolver {
 
     /// The largest relative change of a stretch link from its rest length (for tests).
     pub fn max_stretch(&self) -> f32 {
-        self.links
-            .iter()
-            .filter(|l| !l.3)
-            .map(|(a, b, rest, _)| ((self.x[*a as usize] - self.x[*b as usize]).length() - rest).abs() / rest)
-            .fold(0.0, f32::max)
+        self.links.iter().filter(|l| !l.3).map(|(a, b, rest, _)| ((self.x[*a as usize] - self.x[*b as usize]).length() - rest).abs() / rest).fold(0.0, f32::max)
     }
 }
 

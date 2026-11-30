@@ -61,7 +61,9 @@ fn a_dropped_rope_lies_on_the_floor_and_repeats() {
 fn several_chains_and_hostile_input() {
     let (c, _) = run(vec![line(5, 1.0, 1.0), line(3, 1.0, 2.0)], RopeSettings { collide: false, ..RopeSettings::default() }, None, 4);
     assert_eq!(c.points(), 8);
-    let bad = |chains: Vec<Vec<Vec3>>| RopeSolver::new(RopeDesc { chains, settings: RopeSettings::default(), pin_motion: Vec::new(), start_frame: 1.0 }, None).is_err();
+    let bad = |chains: Vec<Vec<Vec3>>| {
+        RopeSolver::new(RopeDesc { chains, settings: RopeSettings::default(), pin_motion: Vec::new(), start_frame: 1.0 }, None).is_err()
+    };
     assert!(bad(vec![]));
     assert!(bad(vec![vec![Vec3::NAN, Vec3::ZERO]]));
     assert!(bad((0..MAX_CHAINS + 1).map(|_| vec![Vec3::ZERO]).collect()));

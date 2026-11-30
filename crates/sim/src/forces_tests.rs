@@ -105,7 +105,12 @@ fn burst() -> ParticleDesc {
         speed_variation: 0.0,
         ..Default::default()
     };
-    ParticleDesc { settings, emitter: EmitterGeometry { origin: Vec3::ZERO, positions: vec![], triangles: vec![], motion: Vec::new() }, start_frame: 1.0, fps: 24.0 }
+    ParticleDesc {
+        settings,
+        emitter: EmitterGeometry { origin: Vec3::ZERO, positions: vec![], triangles: vec![], motion: Vec::new() },
+        start_frame: 1.0,
+        fps: 24.0,
+    }
 }
 
 fn cfg(frames: u32) -> BakeConfig {
@@ -160,7 +165,8 @@ fn a_gravity_force_pulls_cloth_and_an_attractor_lifts_a_rigid_body() {
     assert!(c.frame(11).unwrap()[0].y < 1.5, "a gravity force pulled it down");
     // A box in a world without gravity: an attractor overhead lifts it.
     let cube: Vec<Vec3> = (0..8).map(|k| Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32) * 0.5).collect();
-    let body = BodyDesc { id: 1, points: cube, triangles: Vec::new(), settings: RigidSettings { gravity: [0.0; 3], ..RigidSettings::default() }, motion: Vec::new() };
+    let body =
+        BodyDesc { id: 1, points: cube, triangles: Vec::new(), settings: RigidSettings { gravity: [0.0; 3], ..RigidSettings::default() }, motion: Vec::new() };
     let world = || RigidWorld::new(WorldDesc { gravity: Vec3::ZERO, ground: None, bodies: vec![body.clone()] }).unwrap();
     let mut w = world();
     let calm = bake(&mut w, &cfg(12), &mut Silent).unwrap();

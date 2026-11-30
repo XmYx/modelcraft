@@ -17,12 +17,12 @@ use std::time::Instant;
 use egui::RichText;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
-use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
-use modelcraft_engine::simulation::rope::RopeSettings;
-use modelcraft_engine::simulation::smoke::SmokeSettings;
 use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
+use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
 use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
+use modelcraft_engine::simulation::rope::RopeSettings;
+use modelcraft_engine::simulation::smoke::SmokeSettings;
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
 
@@ -912,7 +912,17 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddLiquid, SimAction::AddRope, SimAction::AddSmoke, SimAction::AddFire, SimAction::AddParticles] {
+                for a in [
+                    SimAction::AddRigidBody,
+                    SimAction::AddCollider,
+                    SimAction::AddCloth,
+                    SimAction::AddSoftBody,
+                    SimAction::AddLiquid,
+                    SimAction::AddRope,
+                    SimAction::AddSmoke,
+                    SimAction::AddFire,
+                    SimAction::AddParticles,
+                ] {
                     let r = ui.button(a.label());
                     if r.clicked() {
                         act(app, a);
