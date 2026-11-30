@@ -124,7 +124,10 @@ fn the_mesh_menu_lists_the_polygon_edits() {
     let mut h = harness();
     h.run();
     h.get_by_label("Mesh").click();
-    // The menu opens on the next frame.
+    // The menu opens on the next frame; the edits are in its More Edits submenu.
+    h.run();
+    h.run();
+    h.get_by_label("More Edits").click();
     h.run();
     h.run();
     let shown: Vec<String> = h.query_all_by_role(egui::accesskit::Role::Button).filter_map(|n| n.accesskit_node().label()).collect();

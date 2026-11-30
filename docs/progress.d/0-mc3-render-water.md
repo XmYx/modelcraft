@@ -1,0 +1,1 @@
+| 2026-11-30 | Water rendering, first part: the tint light takes inside a transmissive material (colour and distance) in Properties and the path tracer, ready-made Water, Sea water and Clear glass materials, and a water test scene (`builtin:water`) checked on the CPU and the GPU |

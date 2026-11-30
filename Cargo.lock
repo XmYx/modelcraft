@@ -872,11 +872,12 @@ dependencies = [
 [[package]]
 name = "craft-exr"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
 dependencies = [
  "exr",
  "flate2",
  "half",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -990,6 +991,14 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "craft-media"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1147,6 +1156,15 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "craft-video"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+dependencies = [
+ "craft-media",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2644,8 +2662,10 @@ dependencies = [
  "craft-i18n",
  "craft-image-codecs",
  "craft-keymap",
+ "craft-media",
  "craft-settings",
  "craft-ui",
+ "craft-video",
  "eframe",
  "egui",
  "egui-wgpu",
@@ -2927,6 +2947,7 @@ dependencies = [
  "glam 0.33.12",
  "proptest",
  "rapier3d",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

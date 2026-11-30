@@ -70,6 +70,7 @@ struct Running {
     rx: Mutex<Receiver<Message>>,
     handle: Option<JoinHandle<()>>,
     name: String,
+    target: ObjectId,
 }
 
 impl Drop for Running {
@@ -90,6 +91,9 @@ pub struct BakeUi {
     pub from_all: bool,
     /// Write EXR files instead of PNG.
     pub exr: bool,
+    /// Put the colour, occlusion and normal maps on the target's material when the bake ends
+    /// (the occlusion and normal maps are then written as EXR, so their values stay as baked).
+    pub attach: bool,
     /// Where the files go: this plus `_<map>.png`.
     pub prefix: String,
     job: Option<Running>,
@@ -107,6 +111,7 @@ impl Default for BakeUi {
             options: Options { width: 1024, height: 1024, maps: vec![MapKind::Normal, MapKind::Occlusion], ..Options::default() },
             from_all: true,
             exr: false,
+            attach: false,
             prefix: String::new(),
             job: None,
             state: String::new(),
@@ -178,7 +183,7 @@ fn start(app: &mut ModelApp, ctx: &egui::Context) {
     });
     match spawned {
         Ok(handle) => {
-            app.bake.job = Some(Running { cancel, progress, rx: Mutex::new(rx), handle: Some(handle), name });
+            app.bake.job = Some(Running { cancel, progress, rx: Mutex::new(rx), handle: Some(handle), name, target });
             app.bake.files.clear();
             app.bake.state = tl!("Baking…");
         }
@@ -212,14 +217,27 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     };
     let job = app.bake.job.take();
     let (name, exr) = (job.as_ref().map(|j| j.name.clone()).unwrap_or_default(), app.bake.exr);
+    let target = job.as_ref().map(|j| j.target);
+    let attach = app.bake.attach;
+    let mut maps = modelcraft_bake::attach::Attach::default();
     app.bake.state = match result {
         Err(BakeError::Cancelled) => tl!("Bake cancelled"),
         Err(e) => crate::tlf!("Bake failed: {error}", error = e),
         Ok(out) => {
             let mut failed = None;
             for map in &out.maps {
+                // A map the material reads as data keeps its values in an EXR.
+                let data = attach && matches!(map.kind, MapKind::Normal | MapKind::Occlusion);
+                let exr = exr || data;
                 let path = PathBuf::from(format!("{}_{}.{}", app.bake.prefix, map.kind.id(), if exr { "exr" } else { "png" }));
                 let written = if exr { map.write_exr(&path) } else { map.write_png(&path) };
+                let file = Some(path.display().to_string());
+                match map.kind {
+                    MapKind::Colour => maps.colour = file,
+                    MapKind::Occlusion => maps.occlusion = file,
+                    MapKind::Normal => maps.normal = file,
+                    _ => {}
+                }
                 match written {
                     Ok(()) => app.bake.files.push(path),
                     Err(e) => {
@@ -237,11 +255,32 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
             }
             match failed {
                 Some(e) => crate::tlf!("Bake failed: {error}", error = e),
-                None => crate::tlf!("Bake finished: {count} maps, {missed} texels found no surface", count = out.maps.len(), missed = out.missed),
+                None => {
+                    let finished = crate::tlf!("Bake finished: {count} maps, {missed} texels found no surface", count = out.maps.len(), missed = out.missed);
+                    match target.filter(|_| attach) {
+                        Some(id) => match attach_to(app, id, &maps) {
+                            Ok(true) => crate::tlf!("{finished}; the maps are on the target's material", finished = finished),
+                            Ok(false) => finished,
+                            Err(e) => crate::tlf!("{finished}; attaching them failed: {error}", finished = finished, error = e),
+                        },
+                        None => finished,
+                    }
+                }
             }
         }
     };
     app.status = app.bake.state.clone();
+}
+
+/// Link the baked files into the material of `id` (one undo step). False when there was nothing
+/// to attach.
+pub fn attach_to(app: &mut ModelApp, id: ObjectId, maps: &modelcraft_bake::attach::Attach) -> Result<bool, String> {
+    let Some(material) = app.doc.scene.get(id).map(|o| o.material.clone()) else { return Err(tl!("the target is gone")) };
+    let out = modelcraft_bake::attach::attach(&material, maps).map_err(|e| e.to_string())?;
+    if out == material {
+        return Ok(false);
+    }
+    app.doc.execute(modelcraft_engine::Command::SetMaterial { id, material: out }).map(|_| true).map_err(|e| e.to_string())
 }
 
 /// Esc cancels a running bake, or closes the window when focus is inside it.
@@ -314,6 +353,9 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         ui.checkbox(&mut b.options.flip_green, tl!("Flip the normal map's green channel"));
         ui.checkbox(&mut b.exr, tl!("Write EXR files"));
+        ui.checkbox(&mut b.attach, tl!("Attach the maps to the target's material")).on_hover_text(tl!(
+            "Colour drives the base colour, occlusion darkens it and the normal map shapes the surface; the occlusion and normal maps are written as EXR"
+        ));
         ui.horizontal(|ui| {
             ui.label(tl!("Write to"));
             let r = ui.add(egui::TextEdit::singleline(&mut b.prefix).hint_text(tl!("a path such as /folder/rock (then _normal.png …)")).desired_width(240.0));
