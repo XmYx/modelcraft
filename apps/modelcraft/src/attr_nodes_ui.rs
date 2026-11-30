@@ -211,7 +211,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         for (id, p) in placed {
             s.positions.entry(id).or_insert(p);
         }
-        egui::TopBottomPanel::bottom(egui::Id::new("attr-node-settings")).resizable(false).show_inside(ui, |ui| {
+        egui::TopBottomPanel::bottom(egui::Id::unique("attr-node-settings")).resizable(false).show_inside(ui, |ui| {
             settings = node_settings(&app.doc.scene, ui, s.editor.selected);
         });
         let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
