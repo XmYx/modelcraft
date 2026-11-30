@@ -1,0 +1,1 @@
+- Viewport: isolate the selection, hide selected or unselected objects and show everything again; pick a camera to look through from each view's Camera menu, with safe frames showing what a render will include.

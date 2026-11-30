@@ -163,6 +163,9 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ] {
                     action_button(app, ui, a);
                 }
+                ui.separator();
+                crate::view_extras::menu(app, ui);
+                ui.separator();
                 crate::snap_ui::menu(app, ui);
                 crate::stage_ui::view_menu(app, ui);
                 ui.checkbox(&mut app.show_wire, tl!("Wireframe on Selection"));

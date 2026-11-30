@@ -79,6 +79,7 @@ pub enum Action {
     VariantsPanel,
     SceneNodes,
     IconPalettes,
+    ViewExtra(crate::view_extras::ViewAction),
     About,
     SaveIncremental,
     SelectLoop,
@@ -236,6 +237,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::hair_ui::HairAction::all().into_iter().map(Hair));
     v.extend(crate::sculpt_groups_ui::SculptAction::ALL.map(Sculpt));
     v.extend(crate::uv_ui::UvAction::ALL.map(Uv));
+    v.extend(crate::view_extras::ViewAction::ALL.map(ViewExtra));
     v
 }
 
@@ -463,6 +465,7 @@ impl Action {
             Hair(a) => a.label(),
             Sculpt(a) => a.label(),
             Uv(a) => a.label(),
+            ViewExtra(a) => a.label(),
         }
     }
 
@@ -586,6 +589,7 @@ impl Action {
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
             Uv(a) => a.id(),
+            ViewExtra(a) => a.id(),
             NextPanel => "view.next_panel",
             CoordinatePanel => "view.coordinates",
             VariantsPanel => "view.variants",
@@ -696,6 +700,7 @@ impl Action {
             Hair(a) => return a.default_binding(),
             Sculpt(a) => return a.default_binding(),
             Uv(a) => return a.default_binding(),
+            ViewExtra(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),

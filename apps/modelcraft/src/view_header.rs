@@ -7,7 +7,7 @@
 //! menu; each button's name starts with its label and says which view it belongs to.
 
 use egui::{Align, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
-use modelcraft_engine::scene::DisplayMode;
+use modelcraft_engine::scene::{DisplayMode, ObjectId};
 use modelcraft_render::ViewPreset;
 
 use crate::app::ModelApp;
@@ -19,6 +19,9 @@ pub const HEADER_H: f32 = 22.0;
 
 /// Spacing of the ground grid in metres (the grid has 20 cells each way).
 pub const GRID_SPACING_M: f32 = 0.5;
+
+/// Most camera objects a view's Camera menu lists.
+const MAX_CAMERAS_LISTED: usize = 64;
 
 /// Most objects the statistics add up when nothing is selected.
 const MAX_STAT_OBJECTS: usize = 4000;
@@ -32,6 +35,8 @@ pub struct ViewOptions {
     pub patches: Option<bool>,
     /// Show the statistics overlay.
     pub stats: bool,
+    /// Draw the render frame; `None` draws it while the view looks through a camera.
+    pub safe_frames: Option<bool>,
 }
 
 pub fn display_of(app: &ModelApp, i: usize) -> DisplayMode {
@@ -126,6 +131,10 @@ fn options_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         app.views[i].options.axes = Some(axes);
     }
     ui.checkbox(&mut app.views[i].options.stats, tl!("Statistics"));
+    let mut safe = crate::view_extras::safe_frames_of(app, i);
+    if ui.checkbox(&mut safe, tl!("Safe Frames")).changed() {
+        app.views[i].options.safe_frames = Some(safe);
+    }
     ui.separator();
     if ui.button(tl!("Reset View Options")).clicked() {
         app.views[i].options = ViewOptions::default();
@@ -134,8 +143,31 @@ fn options_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
 }
 
 fn camera_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
-    // The editor camera is the only camera until camera objects exist.
-    let _ = ui.radio(true, tl!("Editor Camera"));
+    // The view's own camera, or any camera object in the scene to look through.
+    let looking = app.stage.looking_through(i);
+    if ui.radio(looking.is_none(), tl!("Editor Camera")).clicked() {
+        if looking.is_some() {
+            app.active_view = i;
+            crate::stage_ui::act(app, crate::stage_ui::StageAction::StopLookingThrough);
+        }
+        ui.close();
+    }
+    let cameras: Vec<(ObjectId, String)> = app
+        .doc
+        .scene
+        .objects()
+        .iter()
+        .filter(|o| app.doc.scene.camera_data(o.id).is_some())
+        .take(MAX_CAMERAS_LISTED)
+        .map(|o| (o.id, o.name.clone()))
+        .collect();
+    for (id, name) in cameras {
+        if ui.radio(looking == Some(id), name).clicked() {
+            crate::stage_ui::look_through(app, i, id);
+            app.active_view = i;
+            ui.close();
+        }
+    }
     ui.separator();
     if ui.button(tl!("Reset Camera")).clicked() {
         let preset = app.views[i].preset;
