@@ -1,9 +1,10 @@
 //! Imported sculpt stamp pictures: the commands, undo, the cap, and strokes that name them.
 
 use glam::Vec3;
-use modelcraft_sculpt::{BrushKind, BrushSettings, Dab, Falloff, Stamp, Stroke, StampPicture};
+use modelcraft_sculpt::{BrushKind, BrushSettings, Dab, Falloff, Stamp, StampPicture, Stroke};
 
-use crate::{Command, Document, ObjectId};
+use crate::{Command, Document};
+use modelcraft_scene::ObjectId;
 
 fn half_picture() -> StampPicture {
     let values: Vec<f32> = (0..32 * 32).map(|i| if i % 32 < 16 { 1.0 } else { 0.0 }).collect();

@@ -302,7 +302,8 @@ impl Pictures {
         if self.list.len() == pictures.len() && self.ids().zip(pictures).all(|(a, b)| a == b.id) {
             return;
         }
-        self.list = pictures.iter().take(MAX_PICTURES).filter(|p| p.pixels.len() == (p.side * p.side) as usize).map(|p| (p.id, p.side as usize, p.values())).collect();
+        self.list =
+            pictures.iter().take(MAX_PICTURES).filter(|p| p.pixels.len() == (p.side * p.side) as usize).map(|p| (p.id, p.side as usize, p.values())).collect();
     }
     /// The values and side of picture `id`.
     pub(crate) fn get(&self, id: u32) -> Option<(&[f32], usize)> {

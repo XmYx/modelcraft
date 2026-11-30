@@ -24,7 +24,12 @@ pub fn read_gray(path: &std::path::Path) -> Result<(u32, u32, Vec<f32>), String>
     let image = craft_image_codecs::decode(&bytes).map_err(|e| e.to_string())?;
     let (w, h) = (image.width(), image.height());
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_SOURCE_PIXELS {
-        return Err(crate::tlf!("the image is {w} by {h} pixels; a stamp picture takes up to {n} million", w = w, h = h, n = MAX_SOURCE_PIXELS / (1024 * 1024)));
+        return Err(crate::tlf!(
+            "the image is {w} by {h} pixels; a stamp picture takes up to {n} million",
+            w = w,
+            h = h,
+            n = MAX_SOURCE_PIXELS / (1024 * 1024)
+        ));
     }
     let gray = image.convert(craft_image_codecs::ChannelLayout::GrayA, craft_image_codecs::SampleType::F32);
     let samples = gray.to_f32_samples().ok_or_else(|| crate::tl!("the image has no samples to read"))?;
