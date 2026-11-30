@@ -92,6 +92,9 @@ mod picture_viewer;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
+mod poly_ui;
+#[cfg(test)]
+mod poly_ui_tests;
 mod pose_ui;
 #[cfg(test)]
 mod pose_ui_tests;

@@ -1,0 +1,1 @@
+| 2026-11-30 | Polygon edits: Collapse to Point (edges, faces or joined vertices to their centre), Poke Faces, Spin Edges (any polygons, seams and borders kept) and Triangles to Quads (flat convex pairs, patches and seams kept) as history steps from the Mesh menu and the palette, each one undo step; property-tested random sequences stay valid; kittest by keyboard |
