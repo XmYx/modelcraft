@@ -1,0 +1,1 @@
+- Menus: the Mesh menu is grouped into submenus, a new Window menu lists every window and panel, and the Create menu gains Materials and Tags groups.

@@ -381,6 +381,8 @@ lists the operations.
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_render_camera` | `id` (none: the viewport's view) |
 | `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
+| `remove_view` | `name` |
 
 A light or camera looks and shines along its own -Z axis. Intensity is a radiant intensity (W/sr)
 for point and spot lights, an irradiance on a surface that faces it for a sun, and a radiance for
@@ -421,6 +423,20 @@ switch first puts the main scene's values back, so the main data is never change
 edits to an overridden attribute while its variant is applied belong to the variant. An animated
 attribute cannot be overridden. Variants and the applied one are saved with the project, and
 `render --variant N` renders one without changing the file.
+
+### Attribute graph
+
+One command, `attr_graph`: `{"cmd":"attr_graph","op":"link","from":1,"to":3,"input":0}`. Nodes are
+`driver` (object, path: reads an attribute), `driven` (object, path: writes one), `math` (op add,
+subtract, multiply, divide, minimum, maximum, power; a, b), `function` (func negate, absolute, sine,
+cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), `remap` (in_min,
+in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
+greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
+`number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
+node), `link` (from, output?, to, input?) and `unlink` (to, input?). An input with no link uses the
+node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,
+ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
+links, and links never make a loop. The Attribute Nodes window edits the same graph.
 
 ### Pose library
 

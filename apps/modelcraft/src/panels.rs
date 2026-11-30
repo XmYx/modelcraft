@@ -101,39 +101,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
             crate::create_menu::menu(app, ui);
-            ui.menu_button(tl!("Mesh"), |ui| {
-                for a in [
-                    Action::Extrude,
-                    Action::Inset,
-                    Action::Bevel,
-                    Action::LoopCut,
-                    Action::Merge,
-                    Action::Bridge,
-                    Action::FillHole,
-                    Action::Mirror(0),
-                    Action::Mirror(1),
-                    Action::Mirror(2),
-                    Action::Subdivide,
-                    Action::Triangulate,
-                    Action::Flip,
-                    Action::Collapse,
-                ] {
-                    action_button(app, ui, a);
-                }
-                ui.separator();
-                for o in crate::cut_ui::ALL {
-                    action_button(app, ui, Action::Cut(o));
-                }
-                ui.separator();
-                for o in crate::poly_ui::ALL {
-                    action_button(app, ui, Action::Poly(o));
-                }
-                ui.menu_button(tl!("Patches and Cleanup"), |ui| {
-                    for t in crate::mesh_tools::ALL {
-                        action_button(app, ui, Action::MeshTool(*t));
-                    }
-                });
-            });
+            crate::menus::mesh_menu(app, ui);
             ui.menu_button(tl!("Sculpt"), |ui| {
                 for k in modelcraft_engine::sculpt::brush::KINDS {
                     action_button(app, ui, Action::Brush(*k));
@@ -166,6 +134,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::CoordinatePanel,
                     Action::VariantsPanel,
                     Action::SceneNodes,
+                    Action::AttributeNodes,
                     Action::IconPalettes,
                     Action::TimeBar,
                     Action::RadialMenu,
@@ -208,6 +177,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
             crate::spline_ui::menu(app, ui);
             crate::organize_ui::menu(app, ui);
             crate::hair_ui::menu(app, ui);
+            crate::menus::window_menu(app, ui);
             ui.menu_button(tl!("Help"), |ui| {
                 action_button(app, ui, Action::Palette);
                 action_button(app, ui, Action::KeyboardShortcuts);
@@ -251,7 +221,8 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     (Tool::Rotate, Action::ToolRotate, tl!("Rotate")),
                     (Tool::Scale, Action::ToolScale, tl!("Scale")),
                 ] {
-                    if tab(ui, app.tool == t, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
+                    let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
+                    if tab(ui, app.tool == t, l, tip) {
                         app.act(&ctx, a);
                     }
                 }
@@ -448,6 +419,10 @@ pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let status = ui.label(RichText::new(&app.status).color(theme::TEXT));
             ui.ctx().accesskit_node_builder(status.id, |n| n.set_live(egui::accesskit::Live::Polite));
+            if let Some(hint) = crate::tool_hints::hint(app) {
+                ui.separator();
+                ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dim = |s: String| RichText::new(s).color(theme::TEXT_DIM).small();
                 let ft: Vec<f32> = app.frame_times.iter().copied().collect();
@@ -1323,6 +1298,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
     crate::scene_nodes_ui::show(app, ctx);
+    crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
     crate::pose_ui::show(app, ctx);
     crate::capture_ui::show(app, ctx);
