@@ -18,6 +18,9 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+mod attr_nodes_ui;
+#[cfg(test)]
+mod attr_nodes_ui_tests;
 #[cfg(test)]
 mod bake_attach_ui_tests;
 mod bake_ui;

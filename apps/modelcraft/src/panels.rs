@@ -166,6 +166,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::CoordinatePanel,
                     Action::VariantsPanel,
                     Action::SceneNodes,
+                    Action::AttributeNodes,
                     Action::IconPalettes,
                     Action::TimeBar,
                     Action::RadialMenu,
@@ -1323,6 +1324,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
     crate::scene_nodes_ui::show(app, ctx);
+    crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
     crate::pose_ui::show(app, ctx);
     crate::capture_ui::show(app, ctx);
