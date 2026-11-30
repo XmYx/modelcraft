@@ -122,7 +122,8 @@ fn top_loops(m: &PolyMesh, top: f32) -> Result<Vec<Vec<Vec3>>, EngineError> {
         let Some(start) = from.iter().find(|(_, v)| !v.is_empty()).map(|(k, _)| *k) else { break };
         let mut lp: Vec<Vec2> = Vec::new();
         let mut at = start;
-        for _ in 0..=left {
+        let bound = left;
+        for _ in 0..=bound {
             let Some((a, b)) = from.get_mut(&at).and_then(|v| v.pop()) else { break };
             left -= 1;
             lp.push(a);
