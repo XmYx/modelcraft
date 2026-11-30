@@ -907,8 +907,10 @@ mod tests {
             Deformer::default_of(k).unwrap().apply(&mut m, Mat4::IDENTITY);
             m.validate().unwrap();
             assert_eq!(m.face_count(), base.face_count());
-            // Delta smoothing and shrink-wrapping need more than the mesh: see their own tests.
-            if !matches!(*k, "delta_smooth" | "shrink_wrap") {
+            // Delta smoothing, the deformers with a target object and the explosion (which runs
+            // after the stack, through `explode`) need more than the mesh: see their own tests.
+            let d = Deformer::default_of(k).unwrap();
+            if *k != "delta_smooth" && !d.needs_target() && !d.changes_topology() {
                 assert!(m.positions() != base.positions(), "{k} did nothing");
             }
         }
