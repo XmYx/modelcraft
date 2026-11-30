@@ -414,7 +414,11 @@ proptest::proptest! {
 fn a_hinge_motor_turns_a_body_at_its_speed_without_gravity() {
     // A bar pinned at its centre about Z with a 90 degrees per second motor, in no gravity.
     let mut b = active(1, Vec3::ZERO, Vec3::new(1.0, 0.1, 0.1), RigidSettings { can_sleep: false, angular_damping: 0.0, ..Default::default() });
-    b.settings.joints.push(JointSpec { axis: [0.0, 0.0, 1.0], motor: Some(Motor { speed: 90.0, max_force: 0.0 }), ..JointSpec::new(JointKind::Hinge, None, [0.0; 3]) });
+    b.settings.joints.push(JointSpec {
+        axis: [0.0, 0.0, 1.0],
+        motor: Some(Motor { speed: 90.0, max_force: 0.0 }),
+        ..JointSpec::new(JointKind::Hinge, None, [0.0; 3])
+    });
     let mut w = RigidWorld::new(WorldDesc { gravity: Vec3::ZERO, ground: None, bodies: vec![b] }).unwrap();
     let c = run(&mut w, 25, 8);
     // One second later the corner at (+X, -Y) has turned a quarter.
@@ -445,7 +449,11 @@ fn a_slider_moves_only_along_its_axis_and_stops_at_its_limit() {
     assert!((extent(&c, 47, 0..8).2.y - 4.0).abs() < 0.1, "it rests on the limit");
     // A slider motor drives it along at a speed.
     let mut m = active(1, Vec3::ZERO, Vec3::splat(0.2), RigidSettings { can_sleep: false, ..Default::default() });
-    m.settings.joints.push(JointSpec { axis: [1.0, 0.0, 0.0], motor: Some(Motor { speed: 2.0, max_force: 0.0 }), ..JointSpec::new(JointKind::Slider, None, [0.0; 3]) });
+    m.settings.joints.push(JointSpec {
+        axis: [1.0, 0.0, 0.0],
+        motor: Some(Motor { speed: 2.0, max_force: 0.0 }),
+        ..JointSpec::new(JointKind::Slider, None, [0.0; 3])
+    });
     let mut w = world(vec![m], None);
     let c = run(&mut w, 25, 8);
     let moved = extent(&c, 24, 0..8).2;
