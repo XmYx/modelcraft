@@ -13,6 +13,7 @@ pub mod bevel;
 pub mod boolean;
 pub mod bridge;
 pub mod bvh;
+pub mod coil;
 pub mod connect;
 pub mod cut;
 pub mod decimate;
