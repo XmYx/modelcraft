@@ -104,3 +104,20 @@ fn the_live_link_sends_by_shortcut_and_a_followed_reference_reloads_by_itself() 
     assert_eq!(meshes(&h, root), 2);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn opening_a_project_says_when_a_referenced_file_changed() {
+    let (mut h, file, root) = referenced("stale");
+    let project = file.with_file_name("shot.modelcraft");
+    assert!(h.state_mut().doc.save_as(&project).is_ok());
+    std::fs::write(&file, TWO).unwrap();
+    h.state_mut().open_path(project.clone());
+    h.run();
+    assert!(h.state().status.contains("1 referenced files changed"), "{}", h.state().status);
+    // Reload by shortcut reads it.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::R);
+    h.run();
+    let root = h.state().doc.scene.objects().iter().find(|o| o.link.is_some()).map_or(root, |o| o.id);
+    assert_eq!(meshes(&h, root), 2);
+    std::fs::remove_dir_all(file.parent().unwrap()).ok();
+}

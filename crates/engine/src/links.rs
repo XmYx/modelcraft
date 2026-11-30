@@ -102,6 +102,28 @@ fn modified_secs(path: &Path) -> u64 {
     std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
+/// Every reference whose file changed since it was read, or is missing (by size and
+/// modification time; no file is read), at most [`MAX_RELOAD`]: what to tell the user when a
+/// project opens.
+pub fn stale(doc: &Document) -> Vec<ObjectId> {
+    let mut out = Vec::new();
+    for o in doc.scene.objects() {
+        let Some(link) = o.link.as_deref().filter(|l| l.proxy != Proxy::Unloaded) else { continue };
+        let path = resolve(doc, &link.path);
+        let changed = match std::fs::metadata(&path) {
+            Ok(meta) => meta.len() != link.size || modified_secs(&path) != link.modified,
+            Err(_) => true,
+        };
+        if changed {
+            out.push(o.id);
+            if out.len() >= MAX_RELOAD {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The followed references whose file changed since it was read (by size and modification time:
 /// no file is read, so this is cheap enough to ask every second). At most [`MAX_RELOAD`].
 pub fn changed(doc: &Document) -> Vec<ObjectId> {

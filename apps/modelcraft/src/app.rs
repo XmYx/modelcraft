@@ -1306,6 +1306,7 @@ impl ModelApp {
                     if pending > 0 {
                         self.recovery = Some(path);
                     }
+                    crate::links_ui::opened(self);
                     self.frame_selection();
                 }
                 Err(e) => self.status = crate::tlf!("Could not open {file}: {error}", file = path.display(), error = e),
