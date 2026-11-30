@@ -274,7 +274,8 @@ pub struct LiquidSolver {
     hash: SpatialHash,
     nbr: Vec<u32>,
     nbr_count: Vec<u8>,
-    provider: Option<ColliderProvider>,
+    /// Behind a lock so the solver can be shared with the parallel passes (which never call it).
+    provider: Option<std::sync::Mutex<ColliderProvider>>,
     colliders: Vec<ColliderMesh>,
     coll_hash: SpatialHash,
     coll_tris: Vec<(u32, u32)>,
@@ -337,7 +338,7 @@ impl LiquidSolver {
             hash,
             nbr: Vec::new(),
             nbr_count: Vec::new(),
-            provider,
+            provider: provider.map(std::sync::Mutex::new),
             colliders: Vec::new(),
             coll_hash: SpatialHash::new(1.0),
             coll_tris: Vec::new(),
@@ -399,7 +400,7 @@ impl LiquidSolver {
     }
 
     fn update_colliders(&mut self, frame: f64) {
-        let Some(provider) = self.provider.as_mut() else { return };
+        let Some(provider) = self.provider.as_mut().and_then(|p| p.get_mut().ok()) else { return };
         self.colliders = provider(frame);
         self.coll_tris.clear();
         let r = self.desc.settings.spacing;
