@@ -101,6 +101,31 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             }
             app.run(Command::Rig(RigCommand::BakeConstraints { objects, start: None, end: None, step: 1.0, keep: false }));
         }
+        RigAction::FollowSpline => {
+            let is_spline = |id: &ObjectId| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Spline { .. }));
+            let target = app.active();
+            let spline = app.selection.iter().copied().find(|id| Some(*id) != target && is_spline(id));
+            let (Some(target), Some(spline)) = (target, spline) else {
+                app.status = tl!("Select the spline, then the object to move along it");
+                return;
+            };
+            let cmd = RigCommand::FollowSpline {
+                target,
+                spline,
+                position: 0.0,
+                follow: true,
+                aim: "z".into(),
+                up: "y".into(),
+                loops: false,
+                animate: true,
+                start: None,
+                end: None,
+                name: None,
+            };
+            if app.run(Command::Rig(cmd)) && app.doc.scene.constraints.problems().is_empty() {
+                app.status = tl!("Follows the spline from start to end over the playback range; change the position in Properties");
+            }
+        }
         RigAction::RemoveConstraints => {
             let ids: Vec<u32> = app.doc.scene.constraints.list().iter().filter(|c| app.selection.contains(&c.target)).map(|c| c.id).collect();
             if ids.is_empty() {
@@ -133,6 +158,7 @@ fn kind_label(k: &ConstraintKind) -> String {
         ConstraintKind::Parent { .. } => tl!("As child"),
         ConstraintKind::Aim { .. } => tl!("Look at"),
         ConstraintKind::Ik { .. } => tl!("IK"),
+        ConstraintKind::Path { .. } => tl!("Follow spline"),
         ConstraintKind::Driven { .. } => tl!("Driven key"),
         ConstraintKind::Expression { .. } => tl!("Formula"),
     }
@@ -168,6 +194,7 @@ fn follows(app: &ModelApp, c: &Constraint) -> String {
             )
         }
         ConstraintKind::Expression { path, .. } => crate::tlf!("Drives {path}", path = path),
+        ConstraintKind::Path { spline, .. } => crate::tlf!("Follows the spline {name}", name = name_of(app, *spline)),
         k => crate::tlf!("Follows {names}", names = k.sources().iter().map(|s| name_of(app, s.object)).collect::<Vec<_>>().join(", ")),
     }
 }
@@ -320,6 +347,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                             }
                         });
                     }
+                    ConstraintKind::Path { position, follow, loops, .. } => path_rows(app, ui, id, c, *position, *follow, *loops),
                     ConstraintKind::Expression { path, expr } => {
                         ui.horizontal(|ui| {
                             let key = ui.scope_id().with("formula");
@@ -344,6 +372,40 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             });
         }
         add_rows(app, ui, id);
+    });
+}
+
+/// A path constraint's position (a keyable attribute, so one undo step per edit) and switches.
+#[allow(clippy::too_many_arguments)]
+fn path_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, c: &Constraint, position: f32, follow: bool, loops: bool) {
+    let cid = c.id;
+    let attr = modelcraft_engine::scene::constraint::position_path(cid);
+    ui.horizontal(|ui| {
+        let mut p = position;
+        let range = if loops { -1000.0..=1000.0 } else { 0.0..=1.0 };
+        let r = crate::panels::drag_k(ui, &attr, &mut p, 0.005, range, crate::tlf!("{name} position along the spline", name = c.name));
+        if r.changed() && r.dragged() {
+            if app.prop_snapshot.is_none() {
+                app.prop_snapshot = Some(Box::new(app.doc.scene.clone()));
+            }
+            let _ = app.doc.scene.set_attr(id, &attr, f64::from(p));
+            app.doc.scene.solve_constraints();
+        } else if r.drag_stopped() || r.changed() {
+            if let Some(s) = app.prop_snapshot.take() {
+                app.doc.scene = *s;
+            }
+            app.run(Command::Anim(modelcraft_engine::AnimCommand::SetAttr { id, path: attr.clone(), value: f64::from(p) }));
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut f = follow;
+        if ui.checkbox(&mut f, crate::tlf!("{name}: turn along the curve", name = c.name)).changed() {
+            app.run(Command::Rig(RigCommand::SetPath { id: cid, follow: Some(f), loops: None, aim: None, up: None, spline: None }));
+        }
+        let mut l = loops;
+        if ui.checkbox(&mut l, crate::tlf!("{name}: loop", name = c.name)).changed() {
+            app.run(Command::Rig(RigCommand::SetPath { id: cid, follow: None, loops: Some(l), aim: None, up: None, spline: None }));
+        }
     });
 }
 

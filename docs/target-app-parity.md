@@ -22,40 +22,42 @@ never estimated by hand.
 <!-- parity:start -->
 | | Value | Kind |
 |---|---|---|
-| In-scope feature rows | 330 | counted |
-| Done / exceeds / partial / missing | 78 / 7 / 48 / 197 | counted |
+| In-scope feature rows | 379 | counted |
+| Done / exceeds / partial / missing | 168 / 7 / 109 / 95 | counted |
 | Out of scope (not in any denominator) | 4 | counted |
-| **Row parity**, (D + X + ½·P) / rows | **33.0 %** | counted |
-| **Weighted parity**, area weights × size-weighted rows | **24.5 %** | counted |
-| Size-weighted parity over all rows, no area weights | 24.0 % | counted |
+| **Row parity**, (D + X + ½·P) / rows | **60.6 %** | counted |
+| **Weighted parity**, area weights × size-weighted rows | **53.3 %** | counted |
+| Size-weighted parity over all rows, no area weights | 51.6 % | counted |
+| **UI parity**, rows of the reference-layout area | **55.4 %** | counted |
 
 | Area | Weight | Rows | D | X | P | M | Out | Row parity | Effort parity |
 |---|---|---|---|---|---|---|---|---|---|
-| Viewport, navigation and display | 6 (5 %) | 25 | 8 | 0 | 7 | 10 | 0 | 46 % | 39 % |
-| Scene graph, object manager and attributes | 5 (4 %) | 17 | 5 | 0 | 1 | 11 | 0 | 32 % | 27 % |
-| Dependency graph, history and node editing | 5 (4 %) | 14 | 7 | 1 | 0 | 6 | 0 | 57 % | 33 % |
-| Primitives and generators | 4 (3 %) | 12 | 2 | 0 | 0 | 10 | 0 | 17 % | 8 % |
-| Splines, curves and NURBS | 4 (3 %) | 9 | 0 | 0 | 0 | 9 | 0 | 0 % | 0 % |
-| Polygon modeling | 9 (7 %) | 36 | 11 | 1 | 3 | 21 | 0 | 38 % | 30 % |
-| Subdivision surfaces | 2 (2 %) | 6 | 3 | 0 | 0 | 3 | 0 | 50 % | 36 % |
-| Deformers and fields | 4 (3 %) | 13 | 2 | 0 | 0 | 11 | 0 | 15 % | 8 % |
-| Procedural cloning and effectors | 5 (4 %) | 9 | 0 | 0 | 0 | 9 | 0 | 0 % | 0 % |
-| UVs | 4 (3 %) | 10 | 0 | 0 | 1 | 9 | 0 | 5 % | 2 % |
-| Sculpting: brushes, strokes and masks | 7 (5 %) | 22 | 8 | 1 | 4 | 9 | 0 | 50 % | 36 % |
-| Sculpting: resolution and topology | 6 (5 %) | 9 | 2 | 0 | 2 | 5 | 0 | 33 % | 35 % |
-| Painting, texturing and baking | 5 (4 %) | 9 | 0 | 0 | 1 | 8 | 0 | 6 % | 2 % |
-| Materials and shading | 5 (4 %) | 9 | 2 | 0 | 3 | 4 | 0 | 39 % | 30 % |
-| Render engine: core | 8 (6 %) | 17 | 5 | 0 | 5 | 7 | 2 | 44 % | 53 % |
-| Render engine: lights, camera effects and output | 6 (5 %) | 19 | 2 | 0 | 6 | 11 | 0 | 26 % | 20 % |
-| Rigging | 6 (5 %) | 15 | 1 | 0 | 3 | 11 | 0 | 17 % | 11 % |
-| Animation | 8 (6 %) | 17 | 3 | 0 | 6 | 8 | 0 | 35 % | 36 % |
-| Simulation | 6 (5 %) | 10 | 0 | 0 | 0 | 10 | 0 | 0 % | 0 % |
-| Hair, fur and grooming | 4 (3 %) | 6 | 0 | 0 | 0 | 6 | 0 | 0 % | 0 % |
-| Volumes | 2 (2 %) | 2 | 0 | 0 | 0 | 2 | 0 | 0 % | 0 % |
-| Scripting and automation | 5 (4 %) | 10 | 1 | 1 | 3 | 5 | 1 | 35 % | 21 % |
-| Pipeline formats and referencing | 6 (5 %) | 15 | 5 | 1 | 0 | 9 | 1 | 40 % | 19 % |
-| UI and workspaces | 4 (3 %) | 13 | 7 | 1 | 3 | 2 | 0 | 73 % | 62 % |
-| Stability and performance | 3 (2 %) | 6 | 4 | 1 | 0 | 1 | 0 | 83 % | 75 % |
+| Viewport, navigation and display | 6 (4 %) | 25 | 12 | 0 | 7 | 6 | 0 | 62 % | 57 % |
+| Scene graph, object manager and attributes | 5 (4 %) | 17 | 16 | 0 | 1 | 0 | 0 | 97 % | 92 % |
+| Dependency graph, history and node editing | 5 (4 %) | 14 | 7 | 1 | 3 | 3 | 0 | 68 % | 45 % |
+| Primitives and generators | 4 (3 %) | 12 | 8 | 0 | 0 | 4 | 0 | 67 % | 65 % |
+| Splines, curves and NURBS | 4 (3 %) | 9 | 0 | 0 | 3 | 6 | 0 | 17 % | 9 % |
+| Polygon modeling | 9 (7 %) | 36 | 23 | 1 | 3 | 9 | 0 | 71 % | 63 % |
+| Subdivision surfaces | 2 (1 %) | 6 | 3 | 0 | 0 | 3 | 0 | 50 % | 36 % |
+| Deformers and fields | 4 (3 %) | 13 | 2 | 0 | 6 | 5 | 0 | 38 % | 35 % |
+| Procedural cloning and effectors | 5 (4 %) | 9 | 1 | 0 | 3 | 5 | 0 | 28 % | 30 % |
+| UVs | 4 (3 %) | 12 | 11 | 0 | 1 | 0 | 0 | 96 % | 98 % |
+| Sculpting: brushes, strokes and masks | 7 (5 %) | 22 | 12 | 1 | 4 | 5 | 0 | 68 % | 54 % |
+| Sculpting: resolution and topology | 6 (4 %) | 9 | 4 | 0 | 3 | 2 | 0 | 61 % | 52 % |
+| Painting, texturing and baking | 5 (4 %) | 9 | 1 | 0 | 4 | 4 | 0 | 33 % | 31 % |
+| Materials and shading | 5 (4 %) | 9 | 2 | 0 | 5 | 2 | 0 | 50 % | 48 % |
+| Render engine: core | 8 (6 %) | 17 | 7 | 0 | 6 | 4 | 2 | 59 % | 67 % |
+| Render engine: lights, camera effects and output | 6 (4 %) | 19 | 4 | 0 | 7 | 8 | 0 | 39 % | 35 % |
+| Rigging | 6 (4 %) | 15 | 6 | 0 | 2 | 7 | 0 | 47 % | 36 % |
+| Animation | 8 (6 %) | 17 | 6 | 0 | 4 | 7 | 0 | 47 % | 50 % |
+| Simulation | 6 (4 %) | 10 | 1 | 0 | 5 | 4 | 0 | 35 % | 26 % |
+| Hair, fur and grooming | 4 (3 %) | 6 | 2 | 0 | 1 | 3 | 0 | 42 % | 57 % |
+| Volumes | 2 (1 %) | 2 | 0 | 0 | 0 | 2 | 0 | 0 % | 0 % |
+| Scripting and automation | 5 (4 %) | 10 | 8 | 1 | 1 | 0 | 1 | 95 % | 90 % |
+| Pipeline formats and referencing | 6 (4 %) | 15 | 9 | 1 | 1 | 4 | 1 | 70 % | 50 % |
+| UI and workspaces | 4 (3 %) | 14 | 12 | 1 | 1 | 0 | 0 | 96 % | 95 % |
+| Stability and performance | 3 (2 %) | 6 | 4 | 1 | 1 | 0 | 0 | 92 % | 88 % |
+| UI parity with the reference layout | 5 (4 %) | 46 | 7 | 0 | 37 | 2 | 0 | 55 % | 50 % |
 <!-- parity:end -->
 
 Measured outside the map (see [performance.md](performance.md)): viewport 296 fps orbiting and
@@ -284,12 +286,12 @@ Weight: 4
 | Bend, twist, taper | C M Z | D | S | In the deformer's own frame; each works limited (held beyond the box), unlimited (carries on) or within the box only, over the box that fits the mesh or one of its own size |
 | Ripple / wave, spherify | C M | D | S | Ripple, Round |
 | Lattice / free-form deformation | C M | P | M | A lattice of up to 8 cells per axis around a mesh, as one Bézier volume (the 1986 paper) or cell by cell, with a deformer stack order shared with clusters, blend shapes and skins (reorder by command); control points are moved by number and are keyable; the cage is drawn but its points are not picked in the viewport; clusters (weighted points following an object, with a soft radius) live in the same stack |
-| Wrap, shrink-wrap and surface deformers | C M | P | M | Shrink-wrap pulls the points onto a target object (nearest point, or along the deformer's Y axis) with an offset and the falloff fields as weights; no wrap to a cage and no surface deformer |
+| Wrap, shrink-wrap and surface deformers | C M | D | M | Shrink-wrap pulls the points onto a target object (nearest point, or along the deformer's Y axis) with an offset; Wrap binds each point to its nearest place on a target surface or cage (Bind Wrap, one undo step) and then follows that surface as it moves, turns, stretches or is deformed, by a keyable strength; both weighted by the falloff fields (`collide_wrap_tests`, `proc_ui_tests`) |
 | Noise and texture displacement deformer | C M | P | S | Displace along the normals by seeded fractal noise or by the falloff fields' weight; a formula deformer moves points by a formula of their place, index and the time along the normal, an axis or away from the Y axis (parsed once, capped at 67 108 864 steps, re-evaluated when the frame changes); no texture maps |
 | Smooth, relax and delta-smoothing deformers | C M | P | M | Smooth (passes and strength, weighted by the fields) and delta smoothing, which smooths only what the deformers before it did; no separate volume-keeping relax |
 | Spline-driven deformation (curve warp, spline wrap) | C M | M | M | |
 | Wire, wrinkle and sculpt-object deformers | M | M | M | |
-| Collision deformer | C | M | M | |
+| Collision deformer | C | D | M | Keeps the points outside (or inside) a target object, an offset away from its surface (inside found by the even-odd ray rule), then relaxes the points around the dent for up to 50 passes without letting them cross back; weighted by the falloff fields (`collide_wrap_tests`, `proc_ui_tests`) |
 | Explode / shatter deformer | C | M | S | |
 | Deformer weights painted per vertex | C M | M | M | |
 | Falloff fields: linear, spherical, radial, box, noise, shader | C | P | L | Sphere, box, linear, noise, radial, cylinder, cone, capsule, torus, random-cell and formula fields with a remap curve; they weight the deformers and clone modifiers they sit in; no shader field |
@@ -317,7 +319,7 @@ Weight: 4
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| UVs on primitives, kept through edits | C M Z | P | S | Interpolated through ops; extrude walls get simple UVs |
+| UVs on primitives, kept through edits | C M Z | P | S | Every primitive has UVs; subdivide, bevel, inset, loop cut, cut, connect, decimate, mirror, triangulate, array and trim interpolate them. Extrude walls and bridges get simple strips; Even remesh drops UVs; fill hole, trim caps and thicken rims get zero UVs; a boolean keeps them only when both inputs have them; sculpting with live detail drops them |
 | UV editor | C M | D | L | UV Editor window: select vertices, edges, faces and islands (click, box, keyboard), move, rotate, scale by dragging, keys or numbers, pin, weld, flip, undoable history steps |
 | Seams and conformal unwrap | C M Z | D | L | `modelcraft-uv`: seams by edge, angle and path, automatic cuts into discs, conformal (LSCM) unwrap with pins, as history steps, the UV menu and the UV Editor; seams show red in the viewport |
 | Angle-based unwrap (ABF) | C M Z | D | M | `modelcraft-uv`: ABF with the reduced Newton system of ABF++ (Sheffer et al. 2001, 2005) as a second solver beside LSCM; chosen with the Unwrap solver box in the UV Editor, `Unwrap UVs (Angle-Based)` in the UV menu and the palette, `method` on the Unwrap step, or `uv-bench --method abf`; an island that does not converge falls back to LSCM and the report says so. Compared with LSCM in `docs/performance.md` |
@@ -344,14 +346,14 @@ Weight: 7
 | Lasso and rectangle masks; clip, trim and slice brushes | Z | D | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path. Clip Line, Trim Line and Split Line tools: drag a line across the object and the plane through it and the view direction clips the side to its right (left with Ctrl), cuts it away, or splits the mesh there keeping both sides (joined, the far side in patches of its own, or apart as two shells, capped). Clip, Trim or Split by Plane is the keyboard path, with an object axis, the view direction or a typed normal. Trim and split are history steps (`trim_plane`, `split_plane`) and undo in one step while sculpting goes on |
 | X, Y, Z symmetry | C M Z | D | S | |
 | Radial and topological symmetry | C Z | P | M | Radial copies: 2 to 64 around an object axis, together with the mirrors. No topological symmetry |
-| Pen pressure to strength and size | C M Z | P | S | Through egui touch force; not verified on every tablet driver |
+| Pen pressure to strength and size | C M Z | P | S | Sculpt brushes: through egui touch force (1 when a device reports none); not verified on every tablet driver. The vertex colour brush ignores pressure |
 | Falloff curves and procedural stamps | C M Z | D | S | Seven curves and a hardness control; noise, rings, square stamps |
-| Image alphas and an alpha library | C M Z | P | M | Eight built-in pictures (drawn in code), with a turn angle; importing your own images is missing |
+| Image alphas and an alpha library | C M Z | D | M | Eight built-in pictures (drawn in code) and your own: Import Stamp Picture (Sculpt menu, palette, the Stamp box) reads PNG, JPEG, EXR and other images as grey (times their alpha), fitted into 128 × 128 in proportion, kept with the project (`add_stamp_picture`, up to 64) and listed in the Stamp box; strokes name a picture by a hash of its values, so they replay exactly; a turn angle for every picture |
 | Stroke types: lazy / stabilized, dots, spray, rectangle drag, curve strokes | C M Z | P | M | Spaced (with a spacing control), Dots, Spray, Trail (stabilized) and Drag out; no curve strokes |
 | Brush presets and saved brushes | C M Z | D | S | Ten built-in presets; save and remove your own (kept in the preferences) |
 | Polygon-group visibility: hide, show, isolate | Z | D | M | Patches by angle, UV island, part and from the mask while sculpting; hide, show and isolate a patch (under the pointer, in the middle of the view, or in the patch list), invert, hide masked. Hidden faces are skipped by picking and brushes and saved with the sculpt. Live detail waits until everything shows |
 | Sculpt layers with blend strength | C Z | D | L | "Shape layers": named offsets with a strength of −1..1; record, merge, remove. No per-layer mask; stepping down a detail level needs them merged |
-| Morph target and restore brush | C Z | M | M | |
+| Morph target and restore brush | C Z | D | M | Store Morph Target keeps the current shape (shared until it changes, saved with the project); the Restore brush brings the surface back to it, inverted pushes away from it; Switch with Morph Target swaps the two; Clear forgets it. Sculpt panel, palette and `sculpt_morph`; undoable; a detail level change drops the target (other vertices) |
 | Gizmo deformers in sculpt mode (bend, twist, stretch with a handle) | Z | M | M | |
 | Insert-mesh brushes and curve brushes | Z | M | L | |
 | Live booleans between sculpted parts | Z | M | L | |
@@ -373,7 +375,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time |
+| Close holes and make watertight | Z | D | S | Close Holes (Sculpt panel, palette, `close_holes` step) fills every hole at once, or those up to a number of edges: small holes as one polygon, others as a fan around their centre, continuing the neighbouring UVs and colours, in a patch of their own; the result is closed (a half-edge mesh has no non-manifold edges to repair). Fill Hole closes one hole by an edge |
 
 ## Painting, texturing and baking
 
@@ -386,8 +388,8 @@ Weight: 5
 | Texture and PBR channel painting | C M Z | M | L | Hand-off to TextureCraft (GLB export) instead |
 | Projection painting from images and stencils | Z | M | M | |
 | Paint materials per region (material capture painting) | Z | M | M | |
-| Vertex colour to texture and back | Z | M | M | |
-| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake`: for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
+| Vertex colour to texture and back | Z | M | M | The colour bake takes each object's flat base colour, not its corner colours; nothing turns a texture into vertex colours |
+| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake` (which also bakes a colour map from each source object's base colour): for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
 | Bake displacement maps (scalar and vector) | M Z | P | M | The scalar height of the dense mesh above or below the target within the ray distance (0.5 is level), as a PNG or float EXR; tested on a dome over a plane; no vector displacement |
 | Bake occlusion, curvature and cavity maps | C M Z | P | M | Cosine-weighted occlusion rays up to a distance (checked in an open box against the closed-form form factor), mean curvature from the dense mesh's normals, and its concave part as a cavity map; one window, one worker thread; no thickness or edge-wear maps |
 
@@ -424,7 +426,7 @@ Weight: 8
 | Bucket mode | R | M | M | |
 | Interactive preview render with live edits | C M R | P | L | Render View (F9) restarts on scene, material and camera changes and on its own lighting choice (studio, daylight with sun height and direction, or a panorama with its turn); not during a sculpt stroke, no region and no exposure control in the view |
 | Denoiser | C R | P | L | `craft-render-denoise`: the variance-guided filter for the Render View while passes arrive and a first-order regression filter on the two half renderings for finished pictures and `--denoise` (2.6 to 125× lower error from 4 spp on the benchmark scenes, [performance.md](performance.md)); CPU only, no firefly handling, history under camera motion blurs, no learned denoiser |
-| Path controls: bounces per type, clamping, sample limits | R | P | S | Total bounces, indirect clamp and sample count; not per lobe type |
+| Path controls: bounces per type, clamping, sample limits | R | D | S | Total bounces, bounces by kind (diffuse, glossy, transmission: a path whose next direction goes over its kind's limit keeps the light it finds and ends), the brightest indirect sample and the sample count, in Render Settings (Quality) and `modelcraft-cli render` (`--diffuse-bounces`, `--glossy-bounces`, `--transmission-bounces`, `--clamp`), on the CPU and the GPU (tests: k diffuse bounces equal k + 1 total in a diffuse room; GPU and CPU agree under each limit); the guided estimator counts the total only |
 | Instanced geometry at render time | C M R | M | L | |
 | Render region | C M R | P | S | The project keeps a region; saved pictures are cut to it (the whole picture is still rendered) |
 | Batch and command-line renders | C M Z R | D | M | `modelcraft-cli render` writes PNG or EXR (`--passes`), one picture per call or a range of frames to numbered files (`--frames 1-24:2`), through the project's camera object (`--camera`), on CPU or GPU |
@@ -450,11 +452,11 @@ Weight: 6
 | Volumes: homogeneous, heterogeneous, sparse grids | C M R | M | L | |
 | Render-time displacement with adaptive subdivision | C M R | M | L | |
 | Motion blur: transform and deformation | C M R | M | L | |
-| Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop and focus distance (keyable) and renders use them, on CPU and GPU; no bokeh shapes, no focus picking |
-| Physical camera: exposure, white balance, lens distortion | C M R | P | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); no white balance or lens distortion |
+| Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop, focus distance and the aperture's blades (3 to 16 sides, turned by an angle, so out-of-focus highlights are polygons; tested to sample the polygon evenly and to keep the focus plane) and renders use them, on CPU and GPU; no focus picking |
+| Physical camera: exposure, white balance, lens distortion | C M R | D | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); camera objects set a white balance in kelvin (gains from black-body colours through the CIE 1931 matching functions, so light of the set temperature renders neutral; tested) and radial lens distortion (barrel or pincushion), both on the CPU and the GPU (tested to agree), in Properties by keyboard |
 | Caustics and path guiding | R | P | L | Path guiding on the CPU: a hash grid over the scene learns, per cell, where light arrives from and a radiance cache; paths sample from it mixed with the BSDF, and are ended or split by their expected contribution (`--guiding --splitting`, "Learn where light comes from" in the Render View); same expected image, tested. Fixed 16×16 directions per cell, so sharp caustics from a small sun on a near-mirror are still noisy ([performance.md](performance.md)); no GPU port, no caustics-specific method (photon mapping, manifold walks) |
 | Render passes (AOVs) and ID mattes | C M R | P | M | First-hit albedo, world normal, depth, screen motion and per-pixel variance accumulate with the image on the CPU and the GPU path and are written into the `.exr`; the project chooses which layers an `.exr` holds (Render Settings, Passes, and `--passes`); no ID mattes, no per-light or per-lobe passes |
-| OpenEXR output: multi-layer, half and float | C M R | P | M | `modelcraft-cli render -o file.exr`: one part of 32-bit float channels, linear radiance plus the feature layers by name, through craft-exr, written by the frame queue (Render Settings, Save: EXR) and the CLI, cut to the project's region; no half floats, multi-part files or metadata, and the Render View's Save Image is PNG |
+| OpenEXR output: multi-layer, half and float | C M R | P | M | `modelcraft-cli render -o file.exr`: one part of float channels, linear radiance plus the feature layers by name, through craft-exr, written by the frame queue (Render Settings, Save: EXR) and the CLI, cut to the project's region; 16-bit half or 32-bit float colour layers (Render Settings, Half floats; `--half`; depth always 32-bit, values held in the half range); the Render View saves a finished render as EXR with every layer; no multi-part files or metadata (craft-exr writes one part without attributes) |
 | Colour management: colour config files and an ACES pipeline | C M R | M | M | |
 | Toon and contour rendering | C M R | M | M | |
 | Render statistics and time limits | R | P | S | Every CLI render prints its time, samples per second and triangle count as JSON, and `render-bench` reports error against time with a converged reference (relative MSE, and with `--flip` the FLIP perceptual difference, written from the paper and not checked against the reference implementation); no time limit or per-ray statistics |
@@ -497,7 +499,7 @@ Weight: 8
 | Viewport preview capture (playblast) | C M | M | S | |
 | Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; simulations (rigid bodies, cloth, particles, hair) bake to per-frame caches, not to keys: there is no command that turns a rigid body's cached motion into transform keys |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
-| Follow a spline | C M | M | S | |
+| Follow a spline | C M | D | S | Follow Spline (Rig menu, palette): a path constraint puts an object at a point along a spline measured by length, turned along the curve (chosen aim and up axes) or not, looping or stopping at the ends, with a keyable position and weight; the action keys the position from start to end over the playback range in straight lines, and Bake Constraints to Keys turns it into transform keys (`rig follow_spline`, `set_path`; tests); no banking |
 | Audio in the timeline | C M | M | S | |
 | Motion-capture import (BVH) and mapping | C M | M | M | |
 | Cached playback | M | M | M | |
@@ -511,7 +513,7 @@ Weight: 6
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Rigid bodies with collisions and constraints | C M | P | L | Active and passive bodies (a passive one follows its keyed animation) with box, sphere, hull and triangle-mesh colliders, gravity, friction, bounciness, damping, sleeping, continuous collision detection and fixed, hinge (with limits) and point joints, baked together as one world through `sim add` / `sim bake` (Rapier, deterministic); edited in the Simulation panel (role, shape, mass, damping, sleeping, friction, bounciness, gravity, ground) and baked there in the background; tests bound energy gain and penetration depth; joints only by command, no viewport tools, no motors or springs, no collision groups |
+| Rigid bodies with collisions and constraints | C M | D | L | Active and passive bodies (a passive one follows its keyed animation) with box, sphere, hull and triangle-mesh colliders, gravity, friction, bounciness, damping, sleeping, continuous collision detection and 16 collision groups; fixed, hinge, ball, slider and spring joints to another body or the world, with angle or distance limits and a motor or a spring on hinges and sliders; baked together as one world (Rapier, deterministic) from the Simulation panel in the background or `sim bake`; the panel edits every body setting, the joint list (add, remove, kind, joined body, anchor, axis, limits, motor, spring) and the groups by name, and the viewport draws each joint; tests bound energy gain and penetration depth and cover motors, slider limits, springs and groups; joints are placed by typing, not by dragging in the viewport |
 | Soft bodies | C M | M | L | |
 | Cloth | C M | P | L | XPBD on any mesh: stretch, shear and dihedral bend with a stiffness each, pins by vertex list, by sculpt mask or following an object, collisions with every other mesh or a chosen list (moving, deformed and baked colliders included) with friction, self collision, wind with turbulence; baked through `sim bake` and played from the cache; edited in the Simulation panel (stiffnesses, damping, thickness, friction, iterations, collisions, wind, gravity, pins from the vertex selection or the sculpt mask); tests cover hanging, draping on a sphere and a box without penetration, moving floors, friction carrying, pins, wind and determinism; no viewport tools, no tearing, no cloth-sculpt brushes, cloth does not push its colliders |
 | Particles: emitters, birth and death, per-particle attributes | C M | P | L | Point, surface (along the normal) and volume emitters with rate, burst, lifetime, speed and cone spread with variations, inherited emitter speed, a pool of up to a million slots cached per frame, swept collisions with bounce and friction against any mesh, drawn as instances (sphere or any mesh inside the system) in the viewport, the export and the path-traced render; no per-particle attributes beyond position and a size fixed per slot (no age, colour or velocity channels), no particle-particle collision, no sprites or trails; emitter, rates, life, speed, forces, collisions and pool size are edited in the Simulation panel, attractors only by command |
@@ -530,10 +532,10 @@ Weight: 4
 |---|---|---|---|---|
 | Guide curves on a surface; comb, cut, length brushes | C M Z | D | L | Add Hair grows seeded guides on a mesh (count, length, jitter, density map); comb, cut, length, puff, smooth, clump and frizz brushes by pointer (Shift smooths, Ctrl inverts), by typing (Properties and the palette) and as `hair` commands; symmetry on X, Y, Z, a per-vertex mask, one undo step per stroke, saved with the project; guides drawn as lines in the viewport; no hair cards or per-guide selection yet |
 | Render hair interpolated from guides: density, clumping, frizz | C M | D | L | `modelcraft-hair` blends up to millions of strands from the guides (barycentric or nearest-k) with density map, clump, frizz, width taper and hard memory caps, editable in Properties; the viewport draws them on the GPU as one call with a display percentage and a 100,000-strand edit limit (1,000,000 strands at 821 fps, 10 % at 3,443 fps on an RTX 4090, 1920x1080, `docs/performance.md`); guides show for selected hair; no strand shading in the viewport, and the path tracer does not see strands yet (see Hair and fibre shading) |
-| Sculpted fibre meshes | Z | M | M | |
-| Hair to cards / geometry | C M | M | M | |
+| Sculpted fibre meshes | Z | D | M | Grow Fibres (palette, Hair menu, `hair fibres`) grows seeded tube fibres on the selected mesh as one new mesh object: count, length, length variation, droop, sides, root and tip width, and optionally only where the sculpt mask is; a keyboard-driven window (focus on the first field, Escape closes, Shift+Enter grows), one undo step, capped at 4,000,000 faces; tests cover face counts, the mask, determinism and the window by keyboard; the fibres are ordinary polygons, so they are sculpted and edited like any mesh, but they are not a live fibre object |
+| Hair to cards / geometry | C M | D | M | Hair to Cards and Hair to Tubes (Hair menu, palette, Properties, `hair to_mesh`) turn the guides or up to 100,000 render hairs into a new mesh object of flat ribbons or tubes (3 to 16 sides) with parallel-transport framing, root-to-tip width taper and UVs along each strand, placed at the hair's world transform; sizes follow the groom unless typed; capped at 4,000,000 faces and rebuilt through the validating mesh builder; tests cover face counts, UVs, orientation, the caps and the UI by keyboard and accessibility tree; the result is a one-off copy, not kept in sync with the groom |
 | Import and export of curve grooms | C M | P | S | Export only: render hairs or guides as glTF line segments (with a `_WIDTH` attribute and the strand counts in `extras`, checked against the glTF container rules and read back by the project's glTF reader) and guides as a `.mcpc` point cache with every baked frame, from the Hair menu and `modelcraft-cli hair-export`; there is no groom import yet |
-| Instanced fur and feathers | C M | M | M | |
+| Instanced fur and feathers | C M | D | M | Fur Copies (Hair menu, palette, `hair set_fur`) places a copy of the hair's child object, or a built-in feather card, on each guide or render hair, aligned to the strand or the surface normal, with size, scaling by strand length, seeded size variation and roll, and at most 1,000,000 copies; the copies are instances drawn by the viewport and the path tracer and follow baked hair dynamics frame by frame; every setting is typed in Properties and undoable; tests cover placement, determinism, the cap and the UI by keyboard |
 
 ## Volumes
 
@@ -576,9 +578,9 @@ Weight: 6
 | USD: layers, references, variants, import and export | C M | P | XL | Text `.usda` and `.usdz` packages read and written for the prim hierarchy, transforms, meshes with UVs and preview-surface materials (`convert`, File ▸ Export USD, Import); reading composes sublayers, references and payloads (other layers in the folder or package, and prims of the same layer) and selected variants, bounded and loop-safe (`usd_tests.rs`); not yet: binary `.usdc`, writing variant sets or references, inherits and specializes |
 | Alembic caches: import and export | C M | M | L | |
 | File references and proxies | C M | M | L | |
-| Asset browser / content library | C M | M | M | |
+| Asset browser / content library | C M | D | M | The Asset Library panel (File ▸ Asset Library, Ctrl+Shift+L): the scenes, models, materials and panoramas in the folders the user adds (kept in the preferences), with search, a kind filter and pictures made off the UI thread; Enter imports a model, opens a scene, applies a material to the selection (one undo step) or lights the Render View with a panorama; scans are bounded and do not follow links (`library.rs` tests, `assets_ui_tests.rs`) |
 | Live link with other apps (send and receive meshes) | C M Z | M | M | Planned with TextureCraft |
-| EXR and HDR images as textures and lighting | C M R | M | M | |
+| EXR and HDR images as textures and lighting | C M R | D | M | Material graph image nodes and `.mcmat` maps read OpenEXR and Radiance HDR textures as linear float (through craft-image-codecs); an `.hdr` or `.exr` panorama lights the scene from a Dome light, the Render View and `modelcraft-cli render --env`; EXR reads are bounded before allocating (`exr_panorama_is_read_and_hostile_ones_are_refused`, `float_textures_are_read_linear`) |
 | 3MF export for printing | C Z | D | S | File ▸ Export 3MF and `convert`/`export` to .3mf: one object per mesh, world transform per build item, sRGB base colours, Z up and a named unit from Exchange Settings; round-tripped through craft-mesh's reader |
 | Up-axis and unit conversion on import and export | C M Z | D | S | FBX axes and unit read from the file; Y/Z up and metres/cm/mm/inches for any format (File ▸ Exchange Settings, `--up`, `--scale`) |
 | Native project, atomic saves | C M Z | D | S | `.modelcraft` ZIP |
@@ -625,20 +627,20 @@ Weight: 5
 
 How close ModelCraft's screens come to the reference modeller's layout, compared screen by screen
 with reference captures kept outside the repository. The rows follow its screens, in our own
-words; each status was checked in the code and a test on `staging` (2026-11-23, commit `79015d7`).
+words; each status was checked in the code and a test on `staging` (re-checked 2026-11-30, commit `b2b0cad`).
 `--screenshot-state` shows many of these states for a side-by-side comparison. `cargo xtask parity`
 reports this area's row parity as the UI parity.
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | Tree and Undo History on the left, Properties on the right; transport shows only with the Animation panel open (`dock.rs` `default_layout`) |
+| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | A time bar sits under the view in every workspace (start, keys, play, end, a frame slider with key ticks, the frame, Auto-Key, Key Transform, the Animation panel), hidden from View ▸ Time Bar and while the Animation panel is open (`time_bar_tests`); the tree and Undo History stay on the left and Properties on the right at full height (`dock.rs` `default_layout`), not the tree stacked over the attributes |
 | Layout switcher with a layout per task (nine in the reference) | C | P | L | Six workspaces (Model, Sculpt, Paint, UV, Animate, Groom; Ctrl+1..6); UV, Animate and Groom are the Model layout plus a window or panel and an action strip; no node or script layout |
 | Modelling layout with four views and a coordinate panel | C | P | S | Coordinate panel (position, rotation, size, world or local, components too, one undo step per apply) and four views exist, but both are off at start (`coord_ui_tests`) |
 | Sculpt layout: brush palette, sculpt-layer manager, statistics in the view | C Z | P | M | The in-view statistics overlay exists; brushes are text buttons, shape layers and detail levels a radio list at the bottom of the panel, not a manager with columns |
 | UV layout: 3D view and UV view side by side | C | P | M | The UV workspace opens the UV Editor as a floating window, not docked beside the view |
 | Paint layout: colour picker, brushes, swatches, paint tools | C Z | P | L | Paint panel with a vertex-colour brush, colour and hex fields, swatches and fills (`paint_ui_tests`); no visual colour picker, texture painting, brush presets or tool palette |
 | Groom layout with a hair tool palette | C | P | M | Groom workspace with an action strip (add, groom, regrow, bake); the hair tools stay in Properties |
-| Node layout with a node editor and console | C | M | XL | No node editor; the only console is the Scripts window's output |
+| Node layout with a node editor and console | C | P | XL | A node editor exists (the Scene Nodes and Material Nodes windows) and the Scripts window has an output console, but there is no node workspace that lays them out together |
 | Docking, floating windows and tabs | C | D | S | craft-ui docking: tab groups, splits, float, hide, a saved layout per workspace, keyboard paths (`panels_dock_tab_and_hide_without_dragging`) |
 | Top menu bar covering every area, with a menu listing every window | C | P | M | File, Edit, Select, Create, Mesh, Spline, Sculpt, Rendering, Animate, Rig, Simulate and more; no volume menu, and View ▸ Panels lists only the docked panels |
 | Create menu grouped by kind | C | P | S | Submenus for primitives, generators, clones, deformers, fields, lights and cameras, rig and simulation (`create_menu_tests`); no materials or tags groups |
@@ -650,7 +652,7 @@ reports this area's row parity as the UI parity.
 | Vertical create palette with fold-outs on the right | C | P | S | The same palette setting adds Create groups as fold-outs of icon buttons; off by default, most icons are a letter |
 | Searchable command palette | | D | S | Ctrl+K (`command_palette_adds_a_cube_and_the_tree_shows_it`) |
 | Tool options before applying, with live update and Apply | C | D | S | Extrude, bevel and loop cut open an options window that previews live; Apply or Enter is one undo step, Esc cancels (`modeling_ui_tests`); bevel shapes are Flat, Round and a tension, no drawn profile curve |
-| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only toggle, type badge and name; no render toggle, enabled tick or tag column |
+| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only and in-renders switches (the last sets or removes a Render tag, one undo step), type badge and name, then a mark per tag and a material swatch that copies the material when dragged onto another row (`tree_row_tests`); no enabled tick for generators and deformers |
 | Tree menu row, search and filters | C | P | M | Search with clear, a row menu and selection sets; no menu row, filters or bookmarks |
 | Attribute pages split into tabs | C | P | L | Properties is one scroll of collapsible sections |
 | Key marker beside each attribute | C | P | S | Markers (not animated, animated, keyed here) on transform, material, primitive, deformer and count fields, keyed by Enter or Space (`key_marker_tests`); not on falloff, clone-modifier or physics fields |
@@ -662,7 +664,7 @@ reports this area's row parity as the UI parity.
 | Key sheet docked under the view | C | P | M | Rows per curve with key diamonds, ruler and transport; no summary row, hierarchy folding or interpolation toolbar |
 | Curve editor | C | D | S | Coloured curves, value axis, zoom, curve list, tangent and interpolation editing by number (`curve_editor_edits_interpolation_and_tangents_by_number`); shares the bottom panel with the key sheet, which docks like any panel |
 | Key properties page | C | P | S | Key fields (frame, value, interpolation, tangents, extrapolation) inside the animation panel, not a page of their own |
-| Material editor with a channel list and preview | C | M | L | Material is a section of fields in Properties (base, coat, sheen, transmission, emission, linked file); no editor, channel list or preview |
+| Material editor with a channel list and preview | C | P | L | The Material Nodes window (Rendering menu): a strip of the scene's materials with their colours, and the active material's graph as node cards with a thumbnail each (`matgraph_ui_tests`); the flat material is still a Properties section, with no channel list or rendered preview ball |
 | Node editor for materials and scene nodes, with a node browser | C M | P | XL | A reusable node editor (`node_editor`): nodes and ports in the accessibility tree, links made and removed from the keyboard or by dragging, pan and zoom, a searchable node browser (Shift+A), node and link caps checked before an edit, every edit through the host's undo (`node_editor_tests`). Scene Nodes shows the objects with parent links, adds primitives and groups from the browser and removes objects (`scene_nodes_ui_tests`). Material graphs do not use the canvas yet, and there are no scene nodes beyond the hierarchy (no transform, math or effect nodes) |
 | Attribute node graph: driver and driven objects, math and remap nodes | M | M | L | A formula field and driven-key controls in Properties instead (`constraints_formulas_and_driven_keys_from_properties`) |
 | Render settings window with categories | C | D | S | Render Settings: Output, Save, Passes, Region, Quality, Frame Queue pages, each edit one undo step saved with the project (`render_ui_tests`); fewer pages than the reference and one setup per project |

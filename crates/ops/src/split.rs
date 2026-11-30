@@ -40,6 +40,7 @@ pub fn split_plane(m: &PolyMesh, point: Vec3, normal: Vec3, apart: bool, cap: bo
             return Err(OpError::TooLarge(faces));
         }
         let uv_mode = near.has_uvs() || far.has_uvs();
+        let color_mode = near.has_colors() || far.has_colors();
         let mut pos = near.positions().to_vec();
         let mut polys = Vec::with_capacity(faces);
         let mut take = |part: &PolyMesh, base: u32, patch_shift: u32| {
@@ -47,6 +48,7 @@ pub fn split_plane(m: &PolyMesh, point: Vec3, normal: Vec3, apart: bool, cap: bo
                 let hs: Vec<u32> = part.face_half_edges(f).collect();
                 let mut p = Polygon::new(hs.iter().map(|h| part.origin(*h).saturating_add(base)).collect());
                 p.uvs = uv_mode.then(|| hs.iter().map(|h| part.uv(*h)).collect());
+                p.colors = color_mode.then(|| hs.iter().map(|h| part.color(*h)).collect());
                 p.patch = part.patch(f).saturating_add(patch_shift);
                 polys.push(p);
             }
@@ -134,5 +136,50 @@ mod tests {
         assert!(split_plane(&m, Vec3::ZERO, Vec3::ZERO, false, true).is_err());
         assert!(split_plane(&m, Vec3::splat(f32::INFINITY), Vec3::Y, true, true).is_err());
         assert!(split_plane(&m, Vec3::ZERO, Vec3::new(f32::NAN, 1.0, 0.0), true, true).is_err());
+    }
+
+    /// Colour every corner by where its vertex is: linear in position, so a corner made on a cut
+    /// edge must get the colour of its place.
+    fn painted() -> PolyMesh {
+        let mut m = ball();
+        let f = |p: Vec3| [p.x * 0.25 + 0.5, p.y * 0.25 + 0.5, p.z * 0.25 + 0.5, 1.0];
+        let colors: Vec<[f32; 4]> =
+            (0..m.face_count() as u32).flat_map(|f_| m.face_half_edges(f_).collect::<Vec<_>>()).map(|h| f(m.position(m.origin(h)))).collect();
+        m.set_colors(&colors).unwrap();
+        m
+    }
+
+    #[test]
+    fn corner_colours_survive_trims_and_both_splits() {
+        let m = painted();
+        let f = |p: Vec3| [p.x * 0.25 + 0.5, p.y * 0.25 + 0.5, p.z * 0.25 + 0.5, 1.0];
+        let (point, normal) = (Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.2, 1.0, 0.1));
+        let outs = [
+            ("trim", crate::trim::trim_plane(&m, point, normal, true).unwrap()),
+            ("joined", split_plane(&m, point, normal, false, true).unwrap()),
+            ("apart", split_plane(&m, point, normal, true, true).unwrap()),
+        ];
+        for (what, out) in outs {
+            assert!(out.has_colors(), "{what} keeps the colours");
+            let n = normal.normalize();
+            let mut on_cut = 0;
+            for face in 0..out.face_count() as u32 {
+                for h in out.face_half_edges(face) {
+                    let p = out.position(out.origin(h));
+                    let c = out.color(h);
+                    let cap = out.face_normal(face).dot(n).abs() > 0.999 && (p - point).dot(n).abs() < 1e-4;
+                    if cap {
+                        assert_eq!(c, [1.0; 4], "{what}: a cap is white");
+                        continue;
+                    }
+                    let want = f(p);
+                    assert!((0..4).all(|i| (c[i] - want[i]).abs() < 1e-3), "{what}: {c:?} at {p} wants {want:?}");
+                    if (p - point).dot(n).abs() < 1e-4 {
+                        on_cut += 1;
+                    }
+                }
+            }
+            assert!(on_cut > 0, "{what}: corners on the cut were checked");
+        }
     }
 }
