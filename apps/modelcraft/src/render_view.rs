@@ -70,6 +70,9 @@ struct Shared {
     seconds: f64,
     done: bool,
     error: Option<String>,
+    /// The finished film (kept only once the render is done: copying it every pass would cost
+    /// as much as the pass), for saving as EXR.
+    film: Option<Arc<modelcraft_render::pathtrace::Film>>,
 }
 
 struct Job {
@@ -188,6 +191,7 @@ fn worker(
         s.device = label.to_string();
         s.seconds = start.elapsed().as_secs_f64();
         s.done = done;
+        s.film = done.then(|| Arc::new(film.clone()));
         drop(s);
         ctx.request_repaint();
     };
@@ -265,6 +269,12 @@ impl RenderView {
             j.cancel.store(true, Ordering::Relaxed);
             lock(&j.shared).done = true;
         }
+    }
+
+    /// The finished film, once the render is done.
+    pub fn film(&self) -> Option<Arc<modelcraft_render::pathtrace::Film>> {
+        let j = self.job.as_ref()?;
+        lock(&j.shared).film.clone()
     }
 
     /// The latest image as sRGB bytes with its size, if a pass has finished.
@@ -373,7 +383,22 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     false
 }
 
-fn save_image(app: &mut ModelApp, path: &Path) {
+/// Save the picture: an `.exr` name writes the finished film's linear radiance and every
+/// feature layer, any other name the picture as shown, as PNG.
+pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exr")) {
+        let Some(film) = app.render_view.film() else {
+            app.status = tl!("An EXR can be saved once the render has finished");
+            return;
+        };
+        let passes: Vec<modelcraft_engine::scene::stage::Pass> =
+            modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, false) {
+            Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
+            Err(e) => crate::tlf!("Save failed: {error}", error = e),
+        };
+        return;
+    }
     let Some((pixels, [w, h])) = app.render_view.image() else { return };
     let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
     app.status = match crate::viewport::save_png(path, &img) {
@@ -453,7 +478,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 app.render_view.stop();
             }
             if ui.add_enabled(app.render_view.image().is_some(), egui::Button::new(tl!("Save Image…"))).clicked() {
-                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("render.png").save_file();
+                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).add_filter("OpenEXR", &["exr"]).set_file_name("render.png").save_file();
             }
             if ui.button(tl!("Settings…")).clicked() {
                 let ctx = ui.ctx().clone();
@@ -500,7 +525,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
                 ui.label(RichText::new(shown).color(theme::TEXT_DIM));
                 if ui.button(tl!("Choose Panorama…")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("Radiance HDR"), &["hdr"]).pick_file()
+                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
                     let path = path.display().to_string();
                     match modelcraft_render::trace::load_panorama(&path) {

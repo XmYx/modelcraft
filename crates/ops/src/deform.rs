@@ -26,6 +26,10 @@ pub const MAX_OCTAVES: u32 = 6;
 /// Most steps one formula deformer takes in one evaluation: the points times the nodes of its
 /// formula. A deformer over it leaves the mesh alone and says so ([`Deformer::problem`]).
 pub const MAX_FORMULA_WORK: usize = 1 << 26;
+/// Most points one wrap deformer binds (each holds 36 bytes).
+pub const MAX_WRAP_POINTS: usize = 2_000_000;
+/// Most relaxing passes a collision deformer makes.
+pub const MAX_COLLIDE_PASSES: u32 = 50;
 
 /// The direction a formula deformer moves points along.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +150,91 @@ pub enum DisplaceSource {
     Field,
 }
 
+/// Which side of the target a collision deformer keeps the points on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollideSide {
+    /// Points that went into the target are pushed back out: the target dents the mesh.
+    #[default]
+    Outside,
+    /// Points that left the target are pulled back in: the mesh stays inside it.
+    Inside,
+}
+
+/// Where one point of a wrapped mesh sits relative to the target surface when it was bound.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WrapPoint {
+    /// The target triangle nearest the point.
+    pub tri: u32,
+    /// The nearest place on it, as the weights of its second and third corners.
+    pub uv: [f32; 2],
+    /// The point seen from that place, in the triangle's own frame (along its first edge, its
+    /// normal, and the third direction).
+    pub local: [f32; 3],
+    /// The point itself when it was bound.
+    pub at: [f32; 3],
+}
+
+/// What binding a wrap deformer records: each point's place on the target as it was then.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WrapBind {
+    /// How many triangles the target had; a target whose shape changed needs binding again.
+    pub triangles: u32,
+    pub points: Vec<WrapPoint>,
+}
+
+impl WrapBind {
+    pub fn heap_bytes(&self) -> usize {
+        self.points.len() * std::mem::size_of::<WrapPoint>()
+    }
+}
+
+/// The frame of a triangle a wrap measures in: its first corner, its first edge direction, its
+/// normal and the direction across both. `None` for a flat or broken triangle.
+fn tri_frame([a, b, c]: [Vec3; 3]) -> Option<(Vec3, Vec3, Vec3, Vec3)> {
+    let e1 = (b - a).normalize_or_zero();
+    let n = (b - a).cross(c - a).normalize_or_zero();
+    if e1 == Vec3::ZERO || n == Vec3::ZERO || !a.is_finite() {
+        return None;
+    }
+    Some((a, e1, n, n.cross(e1)))
+}
+
+/// Bind `points` to the surface of `target` (both in the same space): each point records the
+/// nearest place on the target and where it sits from there. More than [`MAX_WRAP_POINTS`]
+/// points, or an empty target, gives `None`.
+pub fn bind_wrap(points: &[Vec3], target: &TriBvh) -> Option<WrapBind> {
+    if points.len() > MAX_WRAP_POINTS || target.is_empty() || target.len() > u32::MAX as usize {
+        return None;
+    }
+    let mut out = Vec::with_capacity(points.len());
+    for p in points {
+        let hit = target.closest(*p);
+        let bound = hit.and_then(|h| {
+            let t = target.triangle(h.tri)?;
+            let (a, e1, n, e2) = tri_frame(t)?;
+            let (u, v) = barycentric(h.point, t);
+            let d = *p - (a + (t[1] - a) * u + (t[2] - a) * v);
+            Some(WrapPoint { tri: h.tri, uv: [u, v], local: [d.dot(e1), d.dot(n), d.dot(e2)], at: p.to_array() })
+        });
+        // A point with no usable triangle stays where the deformers before put it.
+        out.push(bound.unwrap_or(WrapPoint { tri: u32::MAX, uv: [0.0; 2], local: [0.0; 3], at: p.to_array() }));
+    }
+    Some(WrapBind { triangles: target.len() as u32, points: out })
+}
+
+/// The weights of the second and third corners of `t` at `p` (a point on its plane).
+fn barycentric(p: Vec3, [a, b, c]: [Vec3; 3]) -> (f32, f32) {
+    let (e1, e2, d) = (b - a, c - a, p - a);
+    let (d11, d12, d22) = (e1.dot(e1), e1.dot(e2), e2.dot(e2));
+    let (d1, d2) = (d.dot(e1), d.dot(e2));
+    let den = d11 * d22 - d12 * d12;
+    if den.abs() < 1e-20 {
+        return (0.0, 0.0);
+    }
+    ((d22 * d1 - d12 * d2) / den, (d11 * d2 - d12 * d1) / den)
+}
+
 /// How a shrink-wrap finds its place on the target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -188,6 +277,26 @@ pub enum Deformer {
     Displace { amplitude: f32, scale: f32, octaves: u32, seed: u32, source: DisplaceSource },
     /// Pull points onto the surface of the target object, keeping `offset` away from it.
     ShrinkWrap { mode: WrapMode, offset: f32 },
+    /// Keep the points on one side of the target object's surface, `offset` away from it; then
+    /// relax the points that were not pushed, `passes` times, so the dent spreads softly (a
+    /// relaxed point that crosses the surface is pushed back).
+    Collide {
+        #[serde(default)]
+        side: CollideSide,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default)]
+        passes: u32,
+    },
+    /// Make the mesh follow the target object (a cage or any surface) as it moves and changes
+    /// shape: each point keeps where it sat from the target when it was bound, by `strength`.
+    Wrap {
+        #[serde(default = "one")]
+        strength: f32,
+        /// The binding (none until the deformer is bound).
+        #[serde(default)]
+        bind: Option<std::sync::Arc<WrapBind>>,
+    },
     /// Move each point `amount` times the value of `expr` along `along`. The formula reads `x`,
     /// `y`, `z` (the point in the deformer's frame), `r` (its distance from the deformer's
     /// origin), `t` (its height through the box, 0 at the bottom and 1 at the top), `i` and `n`
@@ -202,8 +311,23 @@ pub enum Deformer {
     },
 }
 
-pub const KINDS: &[&str] =
-    &["bend", "twist", "taper", "ripple", "round", "shear", "bulge", "squash", "smooth", "delta_smooth", "displace", "shrink_wrap", "formula"];
+pub const KINDS: &[&str] = &[
+    "bend",
+    "twist",
+    "taper",
+    "ripple",
+    "round",
+    "shear",
+    "bulge",
+    "squash",
+    "smooth",
+    "delta_smooth",
+    "displace",
+    "shrink_wrap",
+    "collide",
+    "wrap",
+    "formula",
+];
 
 impl Deformer {
     pub fn default_of(kind: &str) -> Option<Deformer> {
@@ -220,6 +344,8 @@ impl Deformer {
             "delta_smooth" => Deformer::DeltaSmooth { iterations: 5, strength: 0.5 },
             "displace" => Deformer::Displace { amplitude: 0.1, scale: 2.0, octaves: 3, seed: 1, source: DisplaceSource::Noise },
             "shrink_wrap" => Deformer::ShrinkWrap { mode: WrapMode::Closest, offset: 0.0 },
+            "collide" => Deformer::Collide { side: CollideSide::Outside, offset: 0.0, passes: 3 },
+            "wrap" => Deformer::Wrap { strength: 1.0, bind: None },
             "formula" => Deformer::Formula { expr: default_formula(), along: Along::Normal, amount: 1.0 },
             _ => return None,
         })
@@ -239,6 +365,8 @@ impl Deformer {
             Deformer::DeltaSmooth { .. } => "delta_smooth",
             Deformer::Displace { .. } => "displace",
             Deformer::ShrinkWrap { .. } => "shrink_wrap",
+            Deformer::Collide { .. } => "collide",
+            Deformer::Wrap { .. } => "wrap",
             Deformer::Formula { .. } => "formula",
         }
     }
@@ -250,6 +378,14 @@ impl Deformer {
             Deformer::Formula { expr, along, amount } => {
                 Deformer::Formula { expr: expr.chars().take(modelcraft_anim::expr::MAX_SOURCE).collect(), along: *along, amount: finite(*amount) }
             }
+            Deformer::Collide { side, offset, passes } => {
+                Deformer::Collide { side: *side, offset: finite(*offset).clamp(-100_000.0, 100_000.0), passes: (*passes).min(MAX_COLLIDE_PASSES) }
+            }
+            // A binding too big to hold, or one that names no real triangle count, is dropped.
+            Deformer::Wrap { strength, bind } => Deformer::Wrap {
+                strength: finite(*strength).clamp(-10.0, 10.0),
+                bind: bind.clone().filter(|b| b.points.len() <= MAX_WRAP_POINTS && b.triangles > 0),
+            },
             d => d.clone(),
         }
     }
@@ -257,6 +393,13 @@ impl Deformer {
     /// Why the deformer would leave a mesh of `points` points alone: a formula that does not
     /// parse or that needs more than [`MAX_FORMULA_WORK`] steps over that many points.
     pub fn problem(&self, points: usize) -> Option<String> {
+        if let Deformer::Wrap { bind, .. } = self {
+            return match bind {
+                None => Some("it is not bound yet: choose Bind in the Properties panel".into()),
+                Some(b) if b.points.len() != points => Some(format!("it was bound to {} points but the mesh now has {points}: bind it again", b.points.len())),
+                Some(_) => None,
+            };
+        }
         let Deformer::Formula { expr, .. } = self else { return None };
         match Expr::parse(expr) {
             Err(e) => Some(format!("its formula does not work: {e}")),
@@ -280,7 +423,7 @@ impl Deformer {
 
     /// Whether the deformer needs a target object to do anything.
     pub fn needs_target(&self) -> bool {
-        matches!(self, Deformer::ShrinkWrap { .. })
+        matches!(self, Deformer::ShrinkWrap { .. } | Deformer::Collide { .. } | Deformer::Wrap { .. })
     }
 
     /// Deform `m` in place. `to_local` maps mesh space into the deformer's frame.
@@ -308,6 +451,12 @@ impl Deformer {
             Deformer::DeltaSmooth { iterations, strength } => smooth(pts, cx, *iterations, *strength, true),
             Deformer::Displace { amplitude, scale, octaves, seed, source } => displace(pts, cx, *amplitude, *scale, *octaves, *seed, *source),
             Deformer::ShrinkWrap { mode, offset } => shrink_wrap(pts, cx, *mode, *offset),
+            Deformer::Collide { side, offset, passes } => collide(pts, cx, *side, *offset, *passes),
+            Deformer::Wrap { strength, bind } => {
+                if let Some(b) = bind {
+                    wrap(pts, cx, *strength, b);
+                }
+            }
             Deformer::Formula { expr, along, amount } => formula(pts, cx, expr, *along, *amount),
             _ => self.pointwise(pts, cx),
         }
@@ -669,6 +818,99 @@ fn shrink_wrap(pts: &mut [Vec3], cx: &Context, mode: WrapMode, offset: f32) {
     }
 }
 
+/// Where `p` belongs when it must stay on `side` of `target`, `offset` away from the surface:
+/// `None` when it is fine where it is.
+fn collide_goal(p: Vec3, target: &TriBvh, side: CollideSide, offset: f32) -> Option<Vec3> {
+    let hit = target.closest(p)?;
+    let n = target.normal(hit.tri);
+    let inside = target.contains(p);
+    let wrong = match side {
+        // Inside, or outside but nearer than the offset.
+        CollideSide::Outside => inside || (offset > 0.0 && hit.distance < offset),
+        CollideSide::Inside => !inside || (offset > 0.0 && hit.distance < offset),
+    };
+    if !wrong {
+        return None;
+    }
+    // The triangle's normal points out of a closed surface built the usual way round.
+    let out = if side == CollideSide::Outside { 1.0 } else { -1.0 };
+    Some(hit.point + n * (offset.max(0.0) * out))
+}
+
+fn collide(pts: &mut [Vec3], cx: &Context, side: CollideSide, offset: f32, passes: u32) {
+    let Some(target) = cx.target else { return };
+    if target.is_empty() {
+        return;
+    }
+    let offset = finite(offset).clamp(-100_000.0, 100_000.0);
+    let w = weights(pts, cx);
+    let mut pushed = vec![false; pts.len()];
+    for (i, p) in pts.iter_mut().enumerate() {
+        if w[i] <= 0.0 {
+            continue;
+        }
+        if let Some(goal) = collide_goal(*p, target, side, offset) {
+            *p = p.lerp(goal, w[i]);
+            pushed[i] = true;
+        }
+    }
+    // Relax: the points that were not pushed move towards their neighbours, so the dent spreads
+    // into the surface around it; one that crosses the target is pushed back.
+    let passes = passes.min(MAX_COLLIDE_PASSES);
+    let Some(m) = cx.topology.filter(|m| m.vertex_count() == pts.len()) else { return };
+    if passes == 0 || !pushed.iter().any(|p| *p) {
+        return;
+    }
+    let (offsets, nb) = neighbours(m, pts.len());
+    // Only points within reach of a pushed one move: one ring per pass.
+    let mut reach = pushed.clone();
+    for _ in 0..passes {
+        let before = reach.clone();
+        for i in 0..pts.len() {
+            if !before[i] && nb[offsets[i] as usize..offsets[i + 1] as usize].iter().any(|j| before.get(*j as usize).copied().unwrap_or(false)) {
+                reach[i] = true;
+            }
+        }
+        let cur = pts.to_vec();
+        for i in 0..pts.len() {
+            if pushed[i] || !reach[i] || w[i] <= 0.0 {
+                continue;
+            }
+            let n = &nb[offsets[i] as usize..offsets[i + 1] as usize];
+            if n.is_empty() {
+                continue;
+            }
+            let avg = n.iter().filter_map(|j| cur.get(*j as usize)).copied().sum::<Vec3>() / n.len() as f32;
+            let mut q = cur[i].lerp(avg, 0.5 * w[i]);
+            if let Some(goal) = collide_goal(q, target, side, offset) {
+                q = goal;
+            }
+            pts[i] = q;
+        }
+    }
+}
+
+fn wrap(pts: &mut [Vec3], cx: &Context, strength: f32, bind: &WrapBind) {
+    let Some(target) = cx.target else { return };
+    if bind.points.len() != pts.len() || bind.triangles as usize != target.len() {
+        return;
+    }
+    let strength = finite(strength).clamp(-10.0, 10.0);
+    let w = weights(pts, cx);
+    for (i, p) in pts.iter_mut().enumerate() {
+        let b = bind.points[i];
+        let Some(t) = target.triangle(b.tri) else { continue };
+        let Some((a, e1, n, e2)) = tri_frame(t) else { continue };
+        let [u, v] = b.uv;
+        let [lx, ly, lz] = b.local;
+        let now = a + (t[1] - a) * u + (t[2] - a) * v + e1 * lx + n * ly + e2 * lz;
+        let delta = now - Vec3::from_array(b.at);
+        if delta.is_finite() {
+            *p += delta * (strength * w[i]);
+        }
+    }
+}
+
 fn finite(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1000.0, 1000.0) } else { 0.0 }
 }
@@ -686,8 +928,9 @@ mod tests {
             Deformer::default_of(k).unwrap().apply(&mut m, Mat4::IDENTITY);
             m.validate().unwrap();
             assert_eq!(m.face_count(), base.face_count());
-            // Delta smoothing and shrink-wrapping need more than the mesh: see their own tests.
-            if !matches!(*k, "delta_smooth" | "shrink_wrap") {
+            // Delta smoothing and the deformers with a target object need more than the mesh:
+            // see their own tests.
+            if *k != "delta_smooth" && !Deformer::default_of(k).unwrap().needs_target() {
                 assert!(m.positions() != base.positions(), "{k} did nothing");
             }
         }
