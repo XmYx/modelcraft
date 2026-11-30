@@ -204,7 +204,7 @@ pub enum Sink {
     /// Numbered PNG files named after this path.
     Pictures(PathBuf),
     /// One movie; created on the first picture, when its size is known.
-    Movie { path: PathBuf, fps: u32, movie: Option<Movie> },
+    Movie { path: PathBuf, fps: u32, movie: Option<Box<Movie>> },
 }
 
 impl Sink {
@@ -230,7 +230,7 @@ impl Sink {
             Sink::Pictures(base) => crate::viewport::save_png(&frame_path(base, frame), img),
             Sink::Movie { path, fps, movie } => {
                 if movie.is_none() {
-                    *movie = Some(Movie::create(path, img.size, *fps)?);
+                    *movie = Some(Box::new(Movie::create(path, img.size, *fps)?));
                 }
                 match movie {
                     Some(m) => m.add(img),
