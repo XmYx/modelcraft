@@ -113,6 +113,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod properties_nav;
+#[cfg(test)]
+mod properties_nav_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;
@@ -200,6 +203,9 @@ mod ux_ui_tests;
 mod variants_ui;
 #[cfg(test)]
 mod variants_ui_tests;
+mod view_extras;
+#[cfg(test)]
+mod view_extras_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
