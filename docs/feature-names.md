@@ -51,6 +51,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
+| Capture Preview | playblast / viewport preview render | Generic words; the reference apps' feature names are not used | Use |
 | Place Joints by Clicking, Paint Skin Weights, Weight Brush, Solo Layer, Lock Layer, Key Layer Weight, Move Layer Up / Down, Copy / Paste Keys, Select All Shown Keys, Show Ghosts, Zoom Values In / Out, Fit Values | joint tool, weight painting, layer solo / lock / weight keys, key clipboard, onion-skin ghosts, graph value zoom | Generic terms and plain descriptions | Use |
 | Pose Library, Save Pose, Apply to Selected, Key when applying, Blend | pose library / pose manager | Generic words for a list of saved poses; the reference apps' panel names are not used | Use |
 | Volume-Preserving Skin | dual-quaternion skinning | Our own description of what the option does; the method's name appears in the docs only | Use |
