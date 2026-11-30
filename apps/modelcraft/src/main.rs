@@ -92,6 +92,9 @@ mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+mod menus;
+#[cfg(test)]
+mod menus_tests;
 mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
@@ -221,6 +224,7 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+mod tool_hints;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
