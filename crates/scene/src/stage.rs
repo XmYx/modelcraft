@@ -294,6 +294,12 @@ pub struct RenderConfig {
     pub samples: u32,
     /// How many times light may bounce.
     pub bounces: u32,
+    /// How many of those bounces may be diffuse, glossy and transmitted (each 0 to 64; 0 keeps
+    /// only direct light of that kind).
+    pub lobe_bounces: [u32; 3],
+    /// Upper bound on the brightness one indirect sample adds (0: none); removes rare bright
+    /// specks at the cost of a little energy.
+    pub clamp: f32,
     /// The frames a queue renders: first, last (both included) and the step between them.
     pub frame_start: i32,
     pub frame_end: i32,
@@ -319,6 +325,8 @@ impl Default for RenderConfig {
             height: 540,
             samples: 256,
             bounces: 12,
+            lobe_bounces: [64; 3],
+            clamp: 0.0,
             frame_start: 0,
             frame_end: 0,
             frame_step: 1,
@@ -357,6 +365,8 @@ impl RenderConfig {
             height: self.height.clamp(16, MAX_SIDE),
             samples: self.samples.clamp(1, 1 << 20),
             bounces: self.bounces.clamp(1, 64),
+            lobe_bounces: self.lobe_bounces.map(|n| n.min(64)),
+            clamp: if self.clamp.is_finite() { self.clamp.clamp(0.0, 1.0e6) } else { 0.0 },
             frame_start: a,
             frame_end: b.max(a),
             frame_step: self.frame_step.clamp(1, 10_000),
@@ -499,11 +509,14 @@ mod tests {
             frame_end: 2,
             frame_step: 0,
             exposure: f32::NAN,
+            lobe_bounces: [3, 900, 0],
+            clamp: f32::NAN,
             region: Some([0.5, 0.5, 0.4, 0.9]),
             ..Default::default()
         }
         .sanitized();
         assert_eq!((c.width, c.height, c.samples, c.bounces, c.frame_step, c.exposure), (16, MAX_SIDE, 1, 64, 1, 0.0));
+        assert_eq!((c.lobe_bounces, c.clamp), ([3, 64, 0], 0.0));
         assert_eq!((c.frame_start, c.frame_end, c.region), (5, 5, None), "an empty range is one frame and an upside-down region is none");
         let q = RenderConfig { frame_start: 1, frame_end: 10, frame_step: 3, ..Default::default() };
         assert_eq!(q.frames(), vec![1, 4, 7, 10]);

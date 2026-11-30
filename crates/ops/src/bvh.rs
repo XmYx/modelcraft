@@ -121,6 +121,73 @@ impl TriBvh {
         self.nodes.is_empty()
     }
 
+    /// How many triangles it was built from (left-out ones included, so indices stay those of
+    /// the input).
+    pub fn len(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// The box around every triangle, or `None` when there are none.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.nodes.first().map(|n| (n.lo, n.hi))
+    }
+
+    /// Whether `p` lies inside the closed surface: the ray from `p` along a fixed, oddly slanted
+    /// direction crosses the surface an odd number of times (the even-odd rule). A surface with
+    /// holes gives an answer for each point, not always the expected one.
+    pub fn contains(&self, p: Vec3) -> bool {
+        let Some((lo, hi)) = self.bounds() else { return false };
+        if !p.is_finite() || p.cmplt(lo).any() || p.cmpgt(hi).any() {
+            return false;
+        }
+        // Slanted so it rarely runs along an edge of an axis-aligned mesh.
+        let d = Vec3::new(0.531_2, 0.719_4, 0.386_2).normalize();
+        self.crossings(p, d) % 2 == 1
+    }
+
+    /// How many triangles the ray `o + t d`, `t > 0`, crosses. Walks only the nodes the ray
+    /// meets, each once, so the work is bounded by the size of the hierarchy.
+    pub fn crossings(&self, o: Vec3, d: Vec3) -> usize {
+        if self.nodes.is_empty() || !o.is_finite() || !d.is_finite() || d == Vec3::ZERO {
+            return 0;
+        }
+        let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let mut count = 0;
+        let mut stack = vec![0usize];
+        while let Some(ni) = stack.pop() {
+            let Some(n) = self.nodes.get(ni).copied() else { continue };
+            let (t0, t1) = ((n.lo - o) * inv, (n.hi - o) * inv);
+            let (tn, tf) = (t0.min(t1), t0.max(t1));
+            let (enter, exit) = (tn.max_element().max(0.0), tf.min_element());
+            if enter > exit && !(enter.is_nan() || exit.is_nan()) {
+                continue;
+            }
+            if n.count > 0 {
+                for i in self.order.get(n.first as usize..(n.first + n.count) as usize).unwrap_or(&[]) {
+                    let [a, b, c] = self.tris[*i as usize];
+                    let (e1, e2) = (b - a, c - a);
+                    let pv = d.cross(e2);
+                    let det = e1.dot(pv);
+                    if det.abs() < 1e-12 {
+                        continue;
+                    }
+                    let s = o - a;
+                    let u = s.dot(pv) / det;
+                    let q = s.cross(e1);
+                    let v = d.dot(q) / det;
+                    let t = e2.dot(q) / det;
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 {
+                        count += 1;
+                    }
+                }
+            } else {
+                stack.push(n.first as usize);
+                stack.push(n.first as usize + 1);
+            }
+        }
+        count
+    }
+
     pub fn triangle(&self, i: u32) -> Option<[Vec3; 3]> {
         self.tris.get(i as usize).copied()
     }
@@ -230,6 +297,21 @@ mod tests {
         let m = Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }.build().unwrap();
         let b = TriBvh::from_mesh(&m, glam::Mat4::IDENTITY);
         (m, b)
+    }
+
+    #[test]
+    fn contains_tells_inside_from_outside_by_the_even_odd_rule() {
+        let (m, bvh) = sphere_bvh();
+        assert!(bvh.contains(Vec3::ZERO));
+        assert!(bvh.contains(Vec3::new(0.5, -0.3, 0.2)));
+        assert!(!bvh.contains(Vec3::new(1.2, 0.0, 0.0)));
+        assert!(!bvh.contains(Vec3::new(0.0, 5.0, 0.0)));
+        assert!(!bvh.contains(Vec3::NAN));
+        // From inside, a ray leaves once; from outside towards the sphere, it enters and leaves.
+        assert_eq!(bvh.crossings(Vec3::ZERO, Vec3::X), 1);
+        assert_eq!(bvh.crossings(Vec3::new(-3.0, 0.01, 0.02), Vec3::X), 2);
+        assert!(!TriBvh::default().contains(Vec3::ZERO));
+        assert_eq!(bvh.len(), m.triangulate().0.len());
     }
 
     #[test]

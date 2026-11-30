@@ -493,6 +493,16 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
         Category::Quality => {
             drag_u32(app, ui, c, tl!("Samples per pixel"), 1..=65_536, |c| &mut c.samples);
             drag_u32(app, ui, c, tl!("Light bounces"), 1..=64, |c| &mut c.bounces);
+            drag_u32(app, ui, c, tl!("Diffuse bounces"), 0..=64, |c| &mut c.lobe_bounces[0]);
+            drag_u32(app, ui, c, tl!("Glossy bounces"), 0..=64, |c| &mut c.lobe_bounces[1]);
+            drag_u32(app, ui, c, tl!("Transmission bounces"), 0..=64, |c| &mut c.lobe_bounces[2]);
+            ui.horizontal(|ui| {
+                ui.label(tl!("Brightest indirect sample"));
+                let r = ui.add(egui::DragValue::new(&mut c.clamp).speed(0.1).range(0.0..=1.0e6));
+                set_name(ui, &r, tl!("Brightest indirect sample"));
+                commit(app, &r, c);
+            });
+            ui.label(RichText::new(tl!("0 leaves indirect light unbounded; a limit removes bright specks.")).color(theme::TEXT_DIM).small());
             ui.label(
                 RichText::new(tl!("These are used for frames written to files. The Render View has its own, lighter settings.")).color(theme::TEXT_DIM).small(),
             );

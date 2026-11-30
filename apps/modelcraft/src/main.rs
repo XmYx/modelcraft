@@ -97,10 +97,15 @@ mod poly_ui;
 mod poly_ui_tests;
 mod prefs;
 mod prefs_ui;
+mod proc_ui;
+#[cfg(test)]
+mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
 mod radial;
+#[cfg(test)]
+mod render_mc3_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -162,6 +167,9 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 mod theme;
+mod time_bar;
+#[cfg(test)]
+mod time_bar_tests;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;
