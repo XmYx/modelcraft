@@ -375,6 +375,8 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
+    Link(crate::links::LinkCommand),
 }
 
 fn default_axis() -> u32 {
@@ -573,6 +575,7 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::Link(c) => c.label(),
         }
     }
 }

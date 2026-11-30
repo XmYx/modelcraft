@@ -49,6 +49,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for a in [Action::Save, Action::SaveAs, Action::SaveIncremental, Action::Import] {
                     action_button(app, ui, a);
                 }
+                crate::links_ui::menu(app, ui);
                 ui.menu_button(tl!("Export"), |ui| {
                     for a in [Action::ExportGlb, Action::ExportObj, Action::ExportStl, Action::ExportFbx, Action::Export3mf, Action::ExportUsda] {
                         action_button(app, ui, a);
@@ -893,6 +894,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::constraint_ui::properties(app, ui, id);
     crate::organize_ui::properties(app, ui, id);
     crate::hair_ui::properties(app, ui, id);
+    crate::links_ui::properties(app, ui, id);
     if let Some(target) = app.edit_target() {
         history(app, ui, target);
         crate::mesh_tools::section(app, ui);

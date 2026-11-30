@@ -116,6 +116,8 @@ pub enum Action {
     Cut(crate::cut_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
+    /// File references ([`crate::links_ui`]).
+    Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
 }
 
@@ -184,6 +186,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
+    v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
@@ -435,6 +438,7 @@ impl Action {
             Cut(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
+            Link(o) => o.label(),
             Paint(o) => o.label(),
             Palette => tl!("Command Palette…"),
             NextPanel => tl!("Focus Next Panel"),
@@ -576,6 +580,7 @@ impl Action {
             Cut(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
+            Link(o) => o.id(),
             Paint(o) => o.id(),
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
@@ -702,6 +707,7 @@ impl Action {
             Uv(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
+            Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
             _ => return None,
         })
@@ -711,7 +717,7 @@ impl Action {
     pub fn menu(self) -> &'static str {
         use Action::*;
         match self {
-            New | Open | Save | SaveAs | SaveIncremental | Import | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => "File",
+            New | Open | Save | SaveAs | SaveIncremental | Import | Link(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => "File",
             Undo | Redo | Delete | Duplicate | Rename | SelectAll | SelectNone | TransformDialog | Preferences | Objects(_) => "Edit",
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)

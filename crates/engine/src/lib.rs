@@ -17,6 +17,7 @@ mod document;
 mod groups;
 pub mod hair;
 mod layers;
+pub mod links;
 pub mod organize;
 pub mod procedural;
 pub mod record;
@@ -45,6 +46,7 @@ pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
 pub use undo::{UndoEntry, UndoStack};
+pub use links::LinkCommand;
 pub use variants::VariantCommand;
 
 pub use modelcraft_anim as animation;
@@ -96,5 +98,7 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod uv_udim_tests;
+#[cfg(test)]
+mod links_tests;
 #[cfg(test)]
 mod variants_tests;

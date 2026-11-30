@@ -575,7 +575,7 @@ Weight: 6
 | FBX import and export | C M Z | D | M | Import binary and ASCII 6.x/7.x through craft-mesh; export FBX 7.4 ASCII (meshes with quads, UVs, normals, material colour, hierarchy, TRS); round-trip tested |
 | USD: layers, references, variants, import and export | C M | P | XL | Text `.usda` read and written for the prim hierarchy, transforms, meshes with UVs and preview-surface materials (`convert`, File ▸ Export USD, Import); no layers, references, variants, binary `.usdc` or `.usdz` yet |
 | Alembic caches: import and export | C M | M | L | |
-| File references and proxies | C M | M | L | |
+| File references and proxies | C M | P | L | File ▸ Reference File… (`link` command): a mesh file in any format ModelCraft reads, or another `.modelcraft` project as its evaluated objects, comes in as a group of locked objects, read again when the file changed (size and content hash; Reload References, Ctrl+Alt+R); proxies show the contents as boxes in the viewport or unload them to one never-rendered box; change file and make local; the contents are kept in the project, so a missing file loses nothing (`links_tests.rs`, `links_ui_tests.rs`); not yet: a prompt on open when a referenced file changed, editing a reference in place, references written to USD |
 | Asset browser / content library | C M | M | M | |
 | Live link with other apps (send and receive meshes) | C M Z | M | M | Planned with TextureCraft |
 | EXR and HDR images as textures and lighting | C M R | M | M | |
