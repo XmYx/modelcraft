@@ -215,6 +215,19 @@ pub struct BsdfSample {
     /// `f · |cos θi| / pdf`.
     pub weight: Rgb,
     pub pdf: f32,
+    /// The lobe that chose the direction (what per-kind bounce limits count).
+    pub lobe: Lobe,
+}
+
+/// The kind of scattering a sampled direction belongs to, for per-kind bounce limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lobe {
+    /// Rough diffuse and fuzz.
+    Diffuse,
+    /// Specular reflection: the metal or dielectric reflection and the coat.
+    Glossy,
+    /// Refraction through the surface.
+    Transmission,
 }
 
 const FUZZ: usize = 0;
@@ -480,8 +493,13 @@ impl Bsdf {
             }
             _ => cosine_hemisphere(u),
         };
+        let lobe = match pick {
+            COAT | SPEC => Lobe::Glossy,
+            TRANSMIT => Lobe::Transmission,
+            _ => Lobe::Diffuse,
+        };
         let (f, pdf) = self.eval(wi);
-        (pdf > 0.0 && f.is_finite()).then(|| BsdfSample { wi, weight: f / pdf, pdf })
+        (pdf > 0.0 && f.is_finite()).then(|| BsdfSample { wi, weight: f / pdf, pdf, lobe })
     }
 
     /// Probability that [`Bsdf::sample`] draws from a wide lobe (diffuse or fuzz), where a

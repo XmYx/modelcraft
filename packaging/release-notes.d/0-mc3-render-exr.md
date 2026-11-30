@@ -1,0 +1,1 @@
+- Rendering: EXR files can use 16-bit half floats for half the size (Render Settings, Save; `modelcraft-cli render --half`), and the Render View can save a finished render as an EXR with all its layers.
