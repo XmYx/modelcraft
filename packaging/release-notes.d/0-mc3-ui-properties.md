@@ -1,0 +1,1 @@
+- Properties: go back and forward through the objects it showed, lock it to one object while you select others, search an object's attributes, and drag a slider beside numbers such as roughness.
