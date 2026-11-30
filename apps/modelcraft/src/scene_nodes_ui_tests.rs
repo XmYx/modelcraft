@@ -96,6 +96,8 @@ fn the_browser_adds_a_primitive_and_delete_removes_a_node() {
     focus(&mut h, Part::Node(ball.0));
     press(&mut h, Key::Delete);
     assert!(h.state().doc.scene.get(ball).is_none());
+    assert!(!h.state().scene_nodes.positions.contains_key(&ball), "a removed object's place is forgotten");
+    assert_eq!(h.state().scene_nodes.positions.len(), h.state().doc.scene.objects().len());
     // Esc on the canvas closes the window.
     press(&mut h, Key::Escape);
     assert!(!h.state().scene_nodes.open);

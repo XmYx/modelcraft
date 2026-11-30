@@ -104,6 +104,17 @@ pub enum Primitive {
         scale: f32,
         octaves: u32,
     },
+    /// A round tube wound `turns` times around the Y axis at `radius`, `height` tall
+    /// ([`crate::coil`]); `segments` steps per turn, `sides` around the tube.
+    Coil {
+        radius: f32,
+        tube: f32,
+        height: f32,
+        turns: f32,
+        segments: u32,
+        sides: u32,
+        caps: bool,
+    },
 }
 
 /// The primitive kinds, in menu order.
@@ -125,6 +136,7 @@ pub const KINDS: &[&str] = &[
     "dodecahedron",
     "icosahedron",
     "landscape",
+    "coil",
 ];
 
 impl Primitive {
@@ -143,6 +155,7 @@ impl Primitive {
             "tube" => Primitive::Tube { radius: 1.0, inner_radius: 0.6, height: 2.0, sides: 32, rings: 1, caps: true },
             "capsule" => Primitive::Capsule { radius: 0.6, height: 1.6, sides: 24, rings: 8 },
             "pyramid" => Primitive::Pyramid { width: 2.0, depth: 2.0, height: 2.0 },
+            "coil" => Primitive::Coil { radius: 1.0, tube: 0.15, height: 2.0, turns: 3.0, segments: 32, sides: 12, caps: true },
             "landscape" => Primitive::Landscape { width: 8.0, depth: 8.0, height: 2.0, segments: 64, seed: 1, scale: 4.0, octaves: 4 },
             other => Primitive::Platonic { solid: Solid::from_kind(other)?, radius: 1.0 },
         })
@@ -164,6 +177,7 @@ impl Primitive {
             Primitive::Pyramid { .. } => "pyramid",
             Primitive::Platonic { solid, .. } => solid.kind(),
             Primitive::Landscape { .. } => "landscape",
+            Primitive::Coil { .. } => "coil",
         }
     }
 
@@ -204,6 +218,9 @@ impl Primitive {
                 let height = if height.is_finite() { height.clamp(-1e4, 1e4) } else { 0.0 };
                 let scale = if scale.is_finite() { scale.clamp(0.01, 256.0) } else { 4.0 };
                 more::landscape(len(width), len(depth), height, seg(segments, 1), seed, scale, octaves.clamp(1, 8))
+            }
+            Primitive::Coil { radius, tube, height, turns, segments, sides, caps } => {
+                crate::coil::coil(len(radius), len(tube), len(height), turns, seg(segments, 3), seg(sides, 3), caps)
             }
             _ => return None,
         })

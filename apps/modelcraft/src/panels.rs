@@ -119,6 +119,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for o in crate::cut_ui::ALL {
                     action_button(app, ui, Action::Cut(o));
                 }
+                ui.separator();
+                for o in crate::poly_ui::ALL {
+                    action_button(app, ui, Action::Poly(o));
+                }
                 ui.menu_button(tl!("Patches and Cleanup"), |ui| {
                     for t in crate::mesh_tools::ALL {
                         action_button(app, ui, Action::MeshTool(*t));
@@ -1083,6 +1087,15 @@ fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Prim
             rs.push(r);
             rs.push(drag(ui, scale, 0.05, 0.01..=256.0, tl!("Feature scale")));
             rs.push(int(ui, octaves, 8, tl!("Octaves")));
+        }
+        Primitive::Coil { radius, tube, height, turns, segments, sides, caps } => {
+            rs.push(drag(ui, radius, 0.01, 0.001..=1e4, tl!("Radius")));
+            rs.push(drag(ui, tube, 0.005, 0.001..=1e4, tl!("Tube radius")));
+            rs.push(drag(ui, height, 0.01, 0.001..=1e4, tl!("Height")));
+            rs.push(drag(ui, turns, 0.05, 0.05..=modelcraft_engine::ops::coil::MAX_TURNS, tl!("Turns")));
+            rs.push(int(ui, segments, 1024, tl!("Segments per turn")));
+            rs.push(int(ui, sides, 1024, tl!("Sides")));
+            rs.push(ui.checkbox(caps, tl!("Caps")));
         }
     });
     if let Some(r) = rs.iter().find(|r| r.changed() || r.drag_stopped()) {
