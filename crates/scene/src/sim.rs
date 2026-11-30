@@ -218,7 +218,8 @@ pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke
                 for i in 0..nx {
                     let v = cells[grid.index(i, j, k)];
                     let (smoke, flame) = (v.x, v.z);
-                    if !(smoke.max(flame) > SMOKE_SHOWN) {
+                    let shown = smoke.max(flame);
+                    if shown.is_nan() || shown <= SMOKE_SHOWN {
                         continue;
                     }
                     if set.instances.len() >= MAX_SMOKE_CELLS {
