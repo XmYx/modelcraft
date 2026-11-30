@@ -37,10 +37,11 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    CopyWeights,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 28] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +69,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::CopyWeights,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +101,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
         }
     }
 
@@ -131,6 +134,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::CopyWeights => "rig.copy_weights",
         }
     }
 
@@ -245,6 +249,18 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::CopyWeights => {
+            // From the bound mesh selected first to the active mesh.
+            let to = app.active().filter(|id| is_mesh(app, *id));
+            let from = app.selection.iter().copied().find(|id| Some(*id) != to && is_mesh(app, *id) && !app.doc.scene.skins_of(*id).is_empty());
+            let (Some(from), Some(to)) = (from, to) else {
+                app.status = tl!("Select the bound mesh, then the mesh to copy its weights to");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::CopyWeights { from, to, influences: 4 })) {
+                app.status = tl!("Weights copied by closest point; pose a joint to check them");
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }
