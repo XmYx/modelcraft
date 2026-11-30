@@ -225,8 +225,13 @@ mod tests {
             t.hard = true;
         });
         let s = catmull_clark(&m, 2).unwrap();
-        // The creased ring stays at the top edge of the box: some vertices still reach y = 1 and |x| = 1.
-        assert!(s.positions().iter().any(|p| (p.y - 1.0).abs() < 1e-5 && (p.x.abs() - 1.0).abs() < 1e-5));
+        // The creased ring stays in the plane of the top face (a crease curve); without the crease
+        // the top sinks.
+        let top_y = |m: &PolyMesh| m.positions().iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!((top_y(&s) - 1.0).abs() < 1e-5, "{}", top_y(&s));
+        let on_top = s.positions().iter().filter(|p| (p.y - 1.0).abs() < 1e-5).count();
+        assert!(on_top >= 16, "the ring's vertices stay up: {on_top}");
+        assert!(top_y(&catmull_clark(&c, 2).unwrap()) < 0.95);
         let hard = (0..s.edge_count() as u32).filter(|e| s.edge_hard(*e)).count();
         assert_eq!(hard, 4 * 4, "each hard edge became four");
         assert!(!catmull_clark(&c, 2).unwrap().has_edge_tags());

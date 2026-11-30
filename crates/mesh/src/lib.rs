@@ -104,7 +104,8 @@ impl Polygon {
         }
         if let Some(t) = self.edges.as_mut() {
             t.reverse();
-            t.rotate_left(1.min(t.len()));
+            let k = 1.min(t.len());
+            t.rotate_left(k);
         }
     }
 }
@@ -281,7 +282,8 @@ impl PolyMesh {
                 // Edge k ran from corner k to k + 1; reversed, it leaves the corner that was k + 1.
                 if let Some(t) = poly.edges.as_mut() {
                     t.reverse();
-                    t.rotate_left(1.min(t.len()));
+                    let k = 1.min(t.len());
+                    t.rotate_left(k);
                 }
                 report.flipped += 1;
                 for e in edges_of(&poly.verts) {

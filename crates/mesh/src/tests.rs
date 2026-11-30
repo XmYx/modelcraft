@@ -165,12 +165,14 @@ fn edge_tags_stay_on_their_edges_through_flips_merges_and_saving() {
 fn updating_tags_clamps_and_drops_them_when_plain() {
     let mut m = quad_grid(2);
     assert!(!m.has_edge_tags());
-    m.update_edge_tags(&[0, 1, 999], |t| t.crease = f32::INFINITY);
+    m.update_edge_tags(&[0, 999], |t| t.crease = f32::INFINITY);
+    assert!(!m.has_edge_tags(), "a non-finite crease is no crease");
+    m.update_edge_tags(&[1], |t| t.crease = 2.0);
     assert!(m.has_edge_tags());
     assert_eq!(m.edge_crease(0), 0.0, "a non-finite crease becomes 0");
     m.update_edge_tags(&[0], |t| t.crease = 1e9);
     assert_eq!(m.edge_crease(0), MAX_CREASE);
     m.validate().unwrap();
-    m.update_edge_tags(&[0], |t| t.crease = 0.0);
+    m.update_edge_tags(&[0, 1], |t| t.crease = 0.0);
     assert!(!m.has_edge_tags(), "nothing tagged: the array goes");
 }
