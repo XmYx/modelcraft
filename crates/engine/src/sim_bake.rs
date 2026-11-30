@@ -38,6 +38,8 @@ pub struct BakeJob {
     work: Work,
     /// Settings shared by every body of a rigid world: gravity and ground.
     world: Option<([f32; 3], Option<f32>)>,
+    /// A smoke's grid.
+    grid: Option<modelcraft_sim::smoke::Grid>,
 }
 
 /// A finished bake, waiting to be stored.
@@ -50,6 +52,7 @@ pub struct BakeResult {
     /// Per-point attributes of the first object (particles).
     attributes: Option<FrameCache>,
     world: Option<([f32; 3], Option<f32>)>,
+    grid: Option<modelcraft_sim::smoke::Grid>,
 }
 
 impl BakeJob {
@@ -61,7 +64,7 @@ impl BakeJob {
     /// Simulate. Safe to call on another thread.
     pub fn run(self, observer: &mut dyn Observer) -> Result<BakeResult, SimError> {
         let (caches, attributes) = (self.work)(observer)?;
-        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, attributes, world: self.world })
+        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, attributes, world: self.world, grid: self.grid })
     }
 }
 
@@ -88,6 +91,7 @@ pub fn prepare(doc: &Document, target: ObjectId) -> Result<BakeJob, EngineError>
         SimKind::Particles(settings) => prepare_particles(doc, target, &sim, settings),
         SimKind::Liquid(settings) => prepare_liquid(doc, target, &sim, settings),
         SimKind::Rope(settings) => prepare_rope(doc, target, &sim, settings),
+        SimKind::Smoke(settings) => prepare_smoke(doc, target, &sim, settings),
         SimKind::Force(_) => invalid("a force has nothing to bake: bake the particles, cloth, hair or rigid bodies it acts on"),
     }
 }
@@ -169,7 +173,7 @@ pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
 pub fn solo_key(scene: &Scene, sim: &SimObject) -> u64 {
     let forces = match sim.kind {
         SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Rope(_) => forces_key(scene, Takes::Cloth, sim.timing),
-        SimKind::Particles(_) | SimKind::Liquid(_) => forces_key(scene, Takes::Particles, sim.timing),
+        SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_) => forces_key(scene, Takes::Particles, sim.timing),
         _ => 0,
     };
     (sim.settings_key() ^ forces.rotate_left(7)) | 1
@@ -279,7 +283,7 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
         }
         Ok((caches, None))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: sim_ids, work, world: Some((world_settings.gravity, ground)) })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: sim_ids, work, world: Some((world_settings.gravity, ground)), grid: None })
 }
 
 /// The scene at `frame` with the given simulations switched off, for reading rest shapes.
@@ -411,7 +415,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
         }
         Ok((vec![cache], None))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
 }
 
 fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings: &ParticleSettings) -> Result<BakeJob, EngineError> {
@@ -468,7 +472,7 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
         let (points, attributes) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
         Ok((vec![points], attributes))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
 }
 
 fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &LiquidSettings) -> Result<BakeJob, EngineError> {
@@ -513,7 +517,7 @@ fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &
         solver.set_forces(forces);
         Ok((vec![bake(&mut solver, &cfg, observer)?], None))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
 }
 
 fn prepare_rope(doc: &Document, target: ObjectId, sim: &SimObject, settings: &RopeSettings) -> Result<BakeJob, EngineError> {
@@ -566,7 +570,32 @@ fn prepare_rope(doc: &Document, target: ObjectId, sim: &SimObject, settings: &Ro
         solver.set_forces(forces);
         Ok((vec![bake(&mut solver, &cfg, observer)?], None))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
+}
+
+fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &modelcraft_sim::smoke::SmokeSettings) -> Result<BakeJob, EngineError> {
+    let timing = sim.timing;
+    let source_id = doc.scene.get(target).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the smoke has no source".into()))?;
+    if !matches!(doc.scene.get(source_id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+        return invalid("smoke rises from a mesh object");
+    }
+    let scene = rest_scene(doc, timing.start_frame, |_| true)?;
+    let mut ev = Evaluator::new();
+    let mesh = ev.evaluate(&scene, source_id).mesh;
+    let m0 = scene.world_matrix(source_id);
+    if mesh.vertex_count() == 0 || !m0.is_finite() {
+        return invalid("the smoke's source has no points, or a transform that is not finite");
+    }
+    let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
+    let mut s = settings.clone();
+    s.sanitize();
+    // Built here so a grid that is too large is an error before the bake starts.
+    let mut solver = modelcraft_sim::smoke::SmokeSolver::new(modelcraft_sim::smoke::SmokeDesc { settings: s, positions }).map_err(sim_error)?;
+    let grid = solver.grid();
+    let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    solver.set_forces(force_set(&doc.scene, Takes::Particles, timing));
+    let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], None)));
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: Some(grid) })
 }
 
 /// Store a finished bake: every simulated object gets its cache, and the rigid world's shared
@@ -605,6 +634,9 @@ pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(),
             let s = Arc::make_mut(sim);
             s.cache = Some(Arc::new(cache));
             s.attributes = attributes.take();
+            if r.grid.is_some() {
+                s.grid = r.grid;
+            }
             s.baked_with = baked_with;
         }
     }
@@ -644,7 +676,7 @@ impl Document {
         match sim.kind {
             SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) => sim.baked_with != solo_key(&self.scene, sim),
+            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) => sim.baked_with != solo_key(&self.scene, sim),
         }
     }
 }

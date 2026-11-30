@@ -34,7 +34,7 @@ impl Scene {
     /// Whether the object is a simulation shown by itself: a particle system (as instances) or a
     /// liquid (as drops or a surface).
     pub fn is_particles(&self, id: ObjectId) -> bool {
-        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_)))
+        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_)))
     }
 
     /// Every simulation object under (or at) `id`'s children, with or without a cache.
@@ -53,7 +53,7 @@ impl Scene {
 /// A number that changes with the current frame while the mesh has a visible simulation with a
 /// cache; zero otherwise.
 pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
-    let particles = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_)) && sim.cache.is_some());
+    let particles = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_)) && sim.cache.is_some());
     // A spline generator follows the ropes of the splines inside it.
     let generator = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::SplineGenerator { .. }));
     let rope = generator
@@ -190,6 +190,55 @@ pub fn apply_rope(scene: &Scene, spline: ObjectId, cache: &modelcraft_sim::Frame
             k += 1;
         }
     }
+}
+
+/// Most cells a smoke draws.
+pub const MAX_SMOKE_CELLS: usize = 200_000;
+/// Cells with less smoke and flame than this are not drawn.
+const SMOKE_SHOWN: f32 = 0.05;
+
+/// A unit cube (side 1, centred), the shape a smoke cell is drawn as.
+pub fn smoke_cube() -> Arc<PolyMesh> {
+    static CUBE: std::sync::OnceLock<Arc<PolyMesh>> = std::sync::OnceLock::new();
+    CUBE.get_or_init(|| Arc::new(crate::Primitive::Cube { size: Vec3::ONE, segments: 1 }.build().unwrap_or_default())).clone()
+}
+
+/// A smoke at the scene's current frame as tinted cubes in its object's space: smoke grey and
+/// growing with its density, fire from orange to yellow with its flame.
+pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke::Grid, cache: &modelcraft_sim::FrameCache) -> Instances {
+    let mut set = CloneSet::default();
+    let mut cells: Vec<Vec3> = Vec::new();
+    let [nx, ny, nz] = grid.size;
+    if cache.points() == nx * ny * nz && cache.sample(scene.anim.frame, &mut cells) {
+        let to_local = scene.world_matrix(id).inverse();
+        let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
+        'outer: for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let v = cells[grid.index(i, j, k)];
+                    let (smoke, flame) = (v.x, v.z);
+                    if !(smoke.max(flame) > SMOKE_SHOWN) {
+                        continue;
+                    }
+                    if set.instances.len() >= MAX_SMOKE_CELLS {
+                        set.truncated = true;
+                        break 'outer;
+                    }
+                    let fill = smoke.max(flame).clamp(0.0, 1.0).cbrt();
+                    let color = if flame > SMOKE_SHOWN {
+                        let f = flame.clamp(0.0, 1.0);
+                        [1.0, 0.35 + 0.6 * f, 0.08 + 0.3 * f, 1.0]
+                    } else {
+                        let g = (0.85 - 0.35 * smoke.clamp(0.0, 1.0)).clamp(0.2, 1.0);
+                        [g, g, g, 1.0]
+                    };
+                    let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(grid.cell * fill), glam::Quat::IDENTITY, grid.centre(i, j, k));
+                    set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color, index: grid.index(i, j, k) as u32 });
+                }
+            }
+        }
+    }
+    Instances { source: smoke_cube(), source_object: None, clones: set }
 }
 
 /// Most drops a liquid draws as instances.

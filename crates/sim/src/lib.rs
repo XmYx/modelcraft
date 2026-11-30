@@ -11,6 +11,7 @@
 //! - [`field`] and [`hash`]: wind and turbulence, and the spatial hash the solvers share.
 //! - [`softbody`]: volume and shape-matching constraints that make the cloth solver a soft body.
 //! - [`liquid`]: position-based fluids filling or pouring from a mesh.
+//! - [`smoke`]: smoke and fire on a grid (stable fluids with buoyancy, burning and swirl).
 //! - [`rigid`]: rigid bodies on Rapier (colliders, joints, sleeping, animated passive bodies).
 //! - [`bake`] runs a solver over a frame range: [`SimTiming`] gives the start and end frame, the
 //!   frame rate and the substeps per frame; frame `start` is the rest state and every later frame
@@ -38,6 +39,7 @@ mod object;
 pub mod particles;
 pub mod rigid;
 pub mod rope;
+pub mod smoke;
 pub mod softbody;
 mod rng;
 
@@ -351,6 +353,8 @@ mod soft_tests;
 mod liquid_tests;
 #[cfg(test)]
 mod rope_tests;
+#[cfg(test)]
+mod smoke_tests;
 #[cfg(test)]
 mod particles_tests;
 #[cfg(test)]

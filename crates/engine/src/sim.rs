@@ -86,7 +86,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("attach_cache", "Play a .mcpc point cache on a mesh: mesh, path, start_frame? (the scene frame of the file's first sample)"),
     ("set", "Change a simulation: id, start_frame?, end_frame?, fps?, substeps? (1 to 64), seed?, max_cache_mib?"),
     ("clear_cache", "Throw a baked cache away: id"),
-    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, soft, liquid, rope, particles)"),
+    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, soft, liquid, rope, smoke, fire, particles)"),
     (
         "set_kind",
         "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, joints, …}",
@@ -231,6 +231,8 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 "soft" => (SimKind::Soft(ClothSettings::soft()), "Soft body"),
                 "liquid" => (SimKind::Liquid(modelcraft_sim::liquid::LiquidSettings::default()), "Liquid"),
                 "rope" => (SimKind::Rope(modelcraft_sim::rope::RopeSettings::default()), "Rope"),
+                "smoke" => (SimKind::Smoke(modelcraft_sim::smoke::SmokeSettings::default()), "Smoke"),
+                "fire" => (SimKind::Smoke(modelcraft_sim::smoke::SmokeSettings::fire()), "Fire"),
                 "particles" => {
                     let mut p = ParticleSettings::default();
                     if !is_mesh {
@@ -238,7 +240,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                     }
                     (SimKind::Particles(p), "Particles")
                 }
-                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, rope, particles)")),
+                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, rope, smoke, fire, particles)")),
             };
             let mut sim = SimObject::new(kind);
             let t = doc.scene.anim.time;
@@ -316,6 +318,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 let s = Arc::make_mut(sim);
                 s.cache = None;
                 s.attributes = None;
+                s.grid = None;
                 s.baked_with = 0;
             }
         }

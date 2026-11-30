@@ -14,6 +14,7 @@ use crate::cloth::ClothSettings;
 use crate::forces::ForceSettings;
 use crate::liquid::LiquidSettings;
 use crate::rope::RopeSettings;
+use crate::smoke::{Grid, SmokeSettings};
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
@@ -39,6 +40,8 @@ pub enum SimKind {
     Liquid(LiquidSettings),
     /// A rope: the parent spline's points as a hanging, swinging chain ([`crate::rope`]).
     Rope(RopeSettings),
+    /// Smoke or fire rising from the parent mesh, on a grid around it ([`crate::smoke`]).
+    Smoke(SmokeSettings),
     /// A force object: no solver of its own, it acts on the other simulations from where its
     /// object is ([`crate::forces`]).
     Force(ForceSettings),
@@ -55,6 +58,7 @@ impl SimKind {
             SimKind::Particles(_) => "Particles",
             SimKind::Liquid(_) => "Liquid",
             SimKind::Rope(_) => "Rope",
+            SimKind::Smoke(_) => "Smoke",
             SimKind::Force(_) => "Force",
         }
     }
@@ -62,7 +66,7 @@ impl SimKind {
     /// Whether the cache holds the points of the parent mesh (so the mesh is shown deformed).
     /// Particles are shown as instances instead.
     pub fn drives_mesh(&self) -> bool {
-        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Force(_))
+        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) | SimKind::Force(_))
     }
 
     /// Whether baking this kind runs a solver (a cache from a file has nothing to run).
@@ -94,6 +98,9 @@ pub struct SimObject {
     /// blob like the cache.
     #[serde(skip)]
     pub attributes: Option<Arc<FrameCache>>,
+    /// Where a smoke's cells were when it was baked (its cache holds one point per cell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
 }
 
 fn one() -> u64 {
@@ -105,7 +112,7 @@ fn default_cache_mib() -> u32 {
 
 impl SimObject {
     pub fn new(kind: SimKind) -> SimObject {
-        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None, attributes: None }
+        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None, attributes: None, grid: None }
     }
 
     /// A hash of everything that changes what a bake produces: the kind with its settings, the
@@ -137,6 +144,7 @@ impl SimObject {
             SimKind::Particles(p) => p.sanitize(),
             SimKind::Liquid(l) => l.sanitize(),
             SimKind::Rope(r) => r.sanitize(),
+            SimKind::Smoke(s) => s.sanitize(),
             SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}
         }

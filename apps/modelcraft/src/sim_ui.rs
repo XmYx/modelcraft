@@ -19,6 +19,7 @@ use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
 use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
 use modelcraft_engine::simulation::rope::RopeSettings;
+use modelcraft_engine::simulation::smoke::SmokeSettings;
 use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
 use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
@@ -37,6 +38,8 @@ pub enum SimAction {
     AddSoftBody,
     AddLiquid,
     AddRope,
+    AddSmoke,
+    AddFire,
     AddParticles,
     AddForce(ForceKind),
     Bake,
@@ -49,13 +52,15 @@ pub enum SimAction {
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 20] = [
+    pub const ALL: [SimAction; 22] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
         SimAction::AddSoftBody,
         SimAction::AddLiquid,
         SimAction::AddRope,
+        SimAction::AddSmoke,
+        SimAction::AddFire,
         SimAction::AddParticles,
         SimAction::AddForce(ForceKind::Gravity),
         SimAction::AddForce(ForceKind::Wind),
@@ -80,6 +85,8 @@ impl SimAction {
             SimAction::AddSoftBody => tl!("Add Soft Body"),
             SimAction::AddLiquid => tl!("Add Liquid"),
             SimAction::AddRope => tl!("Add Rope"),
+            SimAction::AddSmoke => tl!("Add Smoke"),
+            SimAction::AddFire => tl!("Add Fire"),
             SimAction::AddParticles => tl!("Add Particles"),
             SimAction::AddForce(ForceKind::Gravity) => tl!("Add Gravity Force"),
             SimAction::AddForce(ForceKind::Wind) => tl!("Add Wind Force"),
@@ -105,6 +112,8 @@ impl SimAction {
             SimAction::AddSoftBody => "sim.add_soft_body",
             SimAction::AddLiquid => "sim.add_liquid",
             SimAction::AddRope => "sim.add_rope",
+            SimAction::AddSmoke => "sim.add_smoke",
+            SimAction::AddFire => "sim.add_fire",
             SimAction::AddParticles => "sim.add_particles",
             SimAction::AddForce(ForceKind::Gravity) => "sim.add_force.gravity",
             SimAction::AddForce(ForceKind::Wind) => "sim.add_force.wind",
@@ -283,6 +292,8 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::AddSoftBody => add(app, "soft"),
         SimAction::AddLiquid => add(app, "liquid"),
         SimAction::AddRope => add(app, "rope"),
+        SimAction::AddSmoke => add(app, "smoke"),
+        SimAction::AddFire => add(app, "fire"),
         SimAction::AddParticles => add(app, "particles"),
         SimAction::AddForce(force) => {
             if app.run(Command::Sim(SimCommand::AddForce { force, parent: None, name: None })) {
@@ -445,6 +456,8 @@ fn kind_label(kind: &SimKind) -> String {
         SimKind::Soft(_) => tl!("Soft body"),
         SimKind::Liquid(_) => tl!("Liquid"),
         SimKind::Rope(_) => tl!("Rope"),
+        SimKind::Smoke(s) if s.fuel_rate > 0.0 => tl!("Fire"),
+        SimKind::Smoke(_) => tl!("Smoke"),
         SimKind::Particles(_) => tl!("Particles"),
         SimKind::Force(f) => force_label(f.kind),
     }
@@ -721,6 +734,33 @@ fn liquid_fields(ui: &mut egui::Ui, l: &mut LiquidSettings, id: ObjectId, drags:
     discrete
 }
 
+fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::Response>) -> bool {
+    ui.horizontal(|ui| {
+        drags.push(count(ui, &mut s.resolution, 4..=modelcraft_engine::simulation::smoke::MAX_SIDE, tl!("Grid resolution")));
+        drags.push(drag(ui, &mut s.domain_scale, 0.05, 1.0..=100.0, tl!("Domain size")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.smoke_rate, 0.05, 0.0..=100.0, tl!("Smoke rate")));
+        drags.push(drag(ui, &mut s.heat_rate, 0.05, 0.0..=100.0, tl!("Heat rate")));
+        drags.push(drag(ui, &mut s.fuel_rate, 0.05, 0.0..=100.0, tl!("Fuel rate (fire)")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.buoyancy, 0.05, -1000.0..=1000.0, tl!("Buoyancy")));
+        drags.push(drag(ui, &mut s.weight, 0.05, -1000.0..=1000.0, tl!("Smoke weight")));
+        drags.push(drag(ui, &mut s.vorticity, 0.05, 0.0..=100.0, tl!("Swirl")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.smoke_fade, 0.01, 0.0..=100.0, tl!("Smoke fade")));
+        drags.push(drag(ui, &mut s.cooling, 0.01, 0.0..=100.0, tl!("Cooling")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.burn_rate, 0.05, 0.0..=100.0, tl!("Burn rate")));
+        drags.push(drag(ui, &mut s.ignition, 0.01, 0.0..=100.0, tl!("Ignition heat")));
+        drags.push(count(ui, &mut s.iterations, 1..=200, tl!("Pressure iterations")));
+    });
+    false
+}
+
 fn rope_fields(ui: &mut egui::Ui, r: &mut RopeSettings, drags: &mut Vec<egui::Response>) -> bool {
     let mut discrete = false;
     ui.horizontal(|ui| {
@@ -753,6 +793,7 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
         SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
         SimKind::Liquid(l) => liquid_fields(ui, l, id, &mut drags),
         SimKind::Rope(r) => rope_fields(ui, r, &mut drags),
+        SimKind::Smoke(s) => smoke_fields(ui, s, &mut drags),
         SimKind::Soft(c) => {
             ui.horizontal(|ui| {
                 drags.push(drag(ui, &mut c.volume, 0.01, 0.0..=1.0, tl!("Keep volume")));
@@ -871,7 +912,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddLiquid, SimAction::AddRope, SimAction::AddParticles] {
+                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddLiquid, SimAction::AddRope, SimAction::AddSmoke, SimAction::AddFire, SimAction::AddParticles] {
                     let r = ui.button(a.label());
                     if r.clicked() {
                         act(app, a);
