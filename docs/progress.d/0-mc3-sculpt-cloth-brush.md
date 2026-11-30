@@ -1,0 +1,1 @@
+| 2026-11-30 | Cloth brush: the surface under the brush is pushed (or gathered) while keeping its edge lengths through position-based constraints, so it folds and wrinkles; rim and mask pinned, deterministic replay, capped work; tests and kittest |

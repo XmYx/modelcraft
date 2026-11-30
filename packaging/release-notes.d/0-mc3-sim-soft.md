@@ -1,0 +1,1 @@
+- Simulation: Add Soft Body makes a closed mesh squash and spring back while keeping its volume; it can be inflated.

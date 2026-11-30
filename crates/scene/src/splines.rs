@@ -85,13 +85,20 @@ impl Evaluator {
     pub fn spline(&mut self, scene: &Scene, id: ObjectId) -> Option<Arc<SplineEval>> {
         let obj = scene.get(id)?;
         let ObjectKind::Spline { source, tess } = &obj.kind else { return None };
+        // A rope inside the spline moves its points by the scene frame.
+        let rope = crate::sim::rope_of(scene, id);
+        let key = obj.rev ^ rope.as_ref().map_or(0, |_| scene.anim.frame.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         if let Some((rev, e)) = self.splines.items.get(&id)
-            && *rev == obj.rev
+            && *rev == key
         {
             return Some(e.clone());
         }
-        let e = Arc::new(evaluate_source(source, *tess));
-        self.splines.items.insert(id, (obj.rev, e.clone()));
+        let mut e = evaluate_source(source, *tess);
+        if let Some(cache) = rope {
+            crate::sim::apply_rope(scene, id, &cache, &mut e.lines);
+        }
+        let e = Arc::new(e);
+        self.splines.items.insert(id, (key, e.clone()));
         Some(e)
     }
 }

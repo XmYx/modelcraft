@@ -631,6 +631,37 @@ fn a_sun_in_a_mirror_is_found_by_the_path_and_weighted_against_aiming_at_it() {
 }
 
 #[test]
+fn the_water_scene_is_closed_tinted_and_finite() {
+    let scene = scenes::water().unwrap();
+    // Water tints what is seen through it towards blue: the same scene with clear water is redder.
+    let tinted = render(scenes::water().unwrap(), 48, 32, 16, IntegratorSettings::default());
+    let mut clear_scene = scenes::water().unwrap();
+    for m in &mut clear_scene.materials {
+        m.transmission_depth = 0.0;
+    }
+    let clear = render(clear_scene, 48, 32, 16, IntegratorSettings::default());
+    let (t, c) = (mean_rgb(&tinted.mean()), mean_rgb(&clear.mean()));
+    assert!(t.iter().chain(c.iter()).all(|v| v.is_finite() && *v > 0.0), "{t:?} {c:?}");
+    assert!(t[2] / t[0] > c[2] / c[0] * 1.01, "tinted {t:?} clear {c:?}");
+    assert!(t[0] < c[0], "red is absorbed");
+    assert!(scene.accel.tris.len() > 8000);
+    // The pool is one closed, consistently wound surface: every directed edge appears once and
+    // its reverse once, so light inside always finds its way out through a face pointing out.
+    let slab = scenes::wavy_slab(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.5, 1.0), 6);
+    let mut edges = std::collections::HashMap::new();
+    for t in &slab.indices {
+        for k in 0..3 {
+            *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0u32) += 1;
+        }
+    }
+    assert!(edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1)));
+    // Outward: the signed volume is positive and equals the box's, give or take the waves.
+    let p = &slab.positions;
+    let vol: f32 = slab.indices.iter().map(|t| p[t[0] as usize].dot(p[t[1] as usize].cross(p[t[2] as usize])) / 6.0).sum();
+    assert!((vol - 2.0).abs() < 0.2, "volume {vol}");
+}
+
+#[test]
 fn a_diffuse_bounce_limit_equals_the_total_limit_in_a_diffuse_scene() {
     // Every surface of the Cornell box is diffuse, so k diffuse bounces end each path exactly
     // where a total of k + 1 bounces does: the light the last direction finds is kept, nothing

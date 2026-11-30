@@ -827,7 +827,7 @@ fn clone_generator_commands_undo_and_export_instances() {
     assert!(d.execute(Command::SetCloner { id: gen_id, cloner: Cloner::default_of("surface").unwrap(), target: Some(gen_id) }).is_err());
     let cube = add(&mut d, "cube");
     assert!(d.execute(Command::SetCloner { id: cube, cloner: Cloner::default_of("grid").unwrap(), target: None }).is_err());
-    assert!(d.execute(Command::AddCloner { kind: "honeycomb".into(), input: None }).is_err());
+    assert!(d.execute(Command::AddCloner { kind: "hexagons".into(), input: None }).is_err());
     // An existing object becomes the source.
     let g2 = d.execute(Command::AddCloner { kind: "linear".into(), input: Some(cube) }).unwrap().created[0];
     assert_eq!(d.scene.get(cube).unwrap().parent, Some(g2));

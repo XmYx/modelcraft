@@ -89,11 +89,21 @@ pub enum PanelId {
     Simulation,
     Coordinates,
     Variants,
+    Assets,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 8] =
-        [PanelId::Tree, PanelId::Properties, PanelId::Brushes, PanelId::Paint, PanelId::History, PanelId::Simulation, PanelId::Coordinates, PanelId::Variants];
+    pub const ALL: [PanelId; 9] = [
+        PanelId::Tree,
+        PanelId::Properties,
+        PanelId::Brushes,
+        PanelId::Paint,
+        PanelId::History,
+        PanelId::Simulation,
+        PanelId::Coordinates,
+        PanelId::Variants,
+        PanelId::Assets,
+    ];
     pub fn label(self) -> String {
         match self {
             PanelId::Tree => tl!("Scene"),
@@ -104,6 +114,7 @@ impl PanelId {
             PanelId::Simulation => tl!("Simulation"),
             PanelId::Coordinates => tl!("Coordinates"),
             PanelId::Variants => tl!("Variants"),
+            PanelId::Assets => tl!("Asset Library"),
         }
     }
 }
@@ -209,6 +220,7 @@ pub struct ModelApp {
     pub rename: Option<(ObjectId, String)>,
     pub about: bool,
     pub render_view: crate::render_view::RenderView,
+    pub assets: crate::assets_ui::AssetsUi,
     /// Up axis and unit of files read and written (File ▸ Exchange Settings).
     pub exchange: modelcraft_engine::formats::exchange::Convert,
     pub script: crate::script_ui::ScriptState,
@@ -243,10 +255,16 @@ pub struct ModelApp {
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
+    /// The Attribute Nodes window ([`crate::attr_nodes_ui`]).
+    pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// The icon columns (tools on the left, create on the right) are shown; off by default.
     pub icon_palettes: bool,
+    /// Isolation of the views.
+    pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Back, forward, lock and search of the Properties panel.
+    pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -263,6 +281,8 @@ pub struct ModelApp {
     pub recovery_dir: Option<PathBuf>,
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
+    pub poses: crate::pose_ui::State,
+    pub capture: crate::capture_ui::State,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -396,6 +416,7 @@ impl ModelApp {
             rename: None,
             about: false,
             render_view: Default::default(),
+            assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),
@@ -423,8 +444,11 @@ impl ModelApp {
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
+            attr_nodes: Default::default(),
             icon_palettes: false,
+            view_extras: Default::default(),
             time_bar: Default::default(),
+            props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
@@ -438,6 +462,8 @@ impl ModelApp {
             autosave_at: None,
             recovery_dir: None,
             anim: Default::default(),
+            poses: Default::default(),
+            capture: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -530,6 +556,7 @@ impl ModelApp {
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
         self.allow_agents = p.allow_agents;
+        self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
         self.show_grid = p.show_grid;
         self.show_axes = p.show_axes;
@@ -554,8 +581,10 @@ impl ModelApp {
         let (shelf, grid, axes, wire, patches, unit, language) =
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
+        let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
+                p.asset_folders = asset_folders;
                 p.keep_history = keep_history;
                 p.layouts = layouts;
                 p.allow_agents = allow_agents;
@@ -856,6 +885,7 @@ impl ModelApp {
             Hair(a) => crate::hair_ui::act(self, a),
             Sculpt(a) => crate::sculpt_groups_ui::act(self, ctx, a),
             Uv(a) => crate::uv_ui::act(self, a),
+            ViewExtra(a) => crate::view_extras::act(self, a),
             Delete => {
                 // Selected spline points go first; with none selected it deletes objects as before.
                 if crate::spline_pen::delete_points(self) {
@@ -1047,6 +1077,7 @@ impl ModelApp {
             TransformDialog => self.numeric = Some(NumericTransform::default()),
             Palette => self.palette = Some(crate::panels::Palette::default()),
             SceneNodes => crate::scene_nodes_ui::toggle(self),
+            AttributeNodes => crate::attr_nodes_ui::toggle(self),
             VariantsPanel => {
                 // Show the panel (it is off by default) and put the keyboard focus in it.
                 if !self.layouts.shown(self.workspace, PanelId::Variants) {
@@ -1060,6 +1091,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1101,6 +1133,7 @@ impl ModelApp {
             BridgeOp(op) => crate::bridge_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
+            Assets(op) => crate::assets_ui::run(self, op, ctx),
             Paint(op) => crate::paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
@@ -1495,6 +1528,7 @@ impl ModelApp {
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);
+        crate::capture_ui::tick(self, &ctx);
         crate::keys::end_frame(&ctx);
         if self.stroke.is_some() || self.drag.is_some() || self.bench.is_some() || self.anim.playback.playing {
             ctx.request_repaint();
@@ -1506,8 +1540,11 @@ impl ModelApp {
             || crate::render_ui::escape(self, ctx)
             || crate::bake_ui::escape(self, ctx)
             || crate::scene_nodes_ui::escape(self, ctx)
+            || crate::attr_nodes_ui::escape(self, ctx)
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
+            || crate::pose_ui::escape(self, ctx)
+            || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
             || crate::script_ui::keys(self, ctx)

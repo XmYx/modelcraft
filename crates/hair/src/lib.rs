@@ -13,6 +13,8 @@
 //! - [`bake_guides`] and [`StrandSolver`]: guides that hang and swing under gravity and wind, with
 //!   length constraints and emitter collision, baked per frame through `modelcraft-sim`.
 //! - [`to_glb`]: curves as a glTF binary of line segments.
+//! - [`strands_to_mesh`]: strands as polygons, flat cards or closed tubes ([`GeometrySpec`]).
+//! - [`fur_matrices`]: where copies of an object go for instanced fur and feathers ([`FurSpec`]).
 //! - [`Limits`]: hard caps on guide counts, strand counts, points per strand and total memory, checked
 //!   before anything is allocated.
 //!
@@ -30,6 +32,8 @@
 mod brush;
 mod dynamics;
 mod export;
+mod fur;
+mod geometry;
 mod guides;
 mod interp;
 mod kdtree;
@@ -41,11 +45,15 @@ mod brush_tests;
 #[cfg(test)]
 mod dynamics_tests;
 #[cfg(test)]
+mod geometry_tests;
+#[cfg(test)]
 mod tests;
 
 pub use brush::{Brush, BrushKind, Dab, MAX_DABS, Stroke, StrokeReport, Symmetry, apply_dabs, apply_stroke, paint_map};
-pub use dynamics::{DynamicsSettings, MAX_ITERATIONS, StrandSolver, bake_guides, guides_from_points};
+pub use dynamics::{DynamicsSettings, MAX_ITERATIONS, StrandSolver, bake_guides, bake_guides_with, guides_from_points};
 pub use export::{CurveExport, MAX_EXPORT_POINTS, to_glb};
+pub use fur::{FurAlign, FurSpec, MAX_FUR_INSTANCES, StrandSet, fur_matrices};
+pub use geometry::{GeometrySpec, MAX_GEOMETRY_FACES, MAX_TUBE_SIDES, StrandShape, strands_to_mesh};
 pub use guides::{Amount, GrowSpec, Guides, grow_guides};
 pub use interp::{Blend, Clump, Frizz, HairCurves, InterpSpec, Width, interpolate};
 pub use kdtree::MAX_K;
