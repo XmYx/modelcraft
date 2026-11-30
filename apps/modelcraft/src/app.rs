@@ -351,6 +351,7 @@ impl ModelApp {
     /// Set up on an egui context (also used by the UI tests: no GPU, no autosave).
     pub fn with_context(ctx: &egui::Context, cli: Cli) -> Self {
         crate::i18n::install_fonts(ctx);
+        crate::text_ui::register_fonts();
         crate::i18n::set_language(None);
         crate::theme::apply(ctx);
         let views = [

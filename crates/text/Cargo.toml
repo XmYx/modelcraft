@@ -1,0 +1,22 @@
+[package]
+name = "modelcraft-text"
+description = "ModelCraft text: font outlines laid out into splines, and extruded into closed solid meshes with a patch per letter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = { workspace = true }
+modelcraft-mesh = { workspace = true }
+modelcraft-ops = { workspace = true }
+modelcraft-spline = { workspace = true }
+skrifa = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

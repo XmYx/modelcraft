@@ -57,6 +57,7 @@ pub use modelcraft_scene as scene;
 pub use modelcraft_sculpt as sculpt;
 pub use modelcraft_sim as simulation;
 pub use modelcraft_spline as curves;
+pub use modelcraft_text as text;
 pub use modelcraft_uv as uv;
 pub use modelcraft_uvpack as uvpack;
 
@@ -94,6 +95,8 @@ mod sim_tests;
 mod spline_tests;
 #[cfg(test)]
 mod stage_tests;
+#[cfg(test)]
+mod text_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]

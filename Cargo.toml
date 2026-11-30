@@ -33,6 +33,7 @@ craft-render-denoise = { path = "crates/craft-render-denoise" }
 modelcraft-uv = { path = "crates/uv" }
 modelcraft-uvpack = { path = "crates/uvpack" }
 modelcraft-hair = { path = "crates/hair" }
+modelcraft-text = { path = "crates/text" }
 modelcraft-bake = { path = "crates/bake" }
 modelcraft-spline = { path = "crates/spline" }
 modelcraft-matgraph = { path = "crates/matgraph" }
@@ -53,6 +54,9 @@ craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11
 craft-control = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
 craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "0649a07aa11834fa5bd7052c8b97a861db532a22", version = "=0.1.0" }
+
+# font outlines for 3D text (MIT OR Apache-2.0); the version egui already uses
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
 
 # physics (Apache-2.0): rigid bodies and joints
 rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
