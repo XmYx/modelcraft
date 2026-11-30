@@ -656,6 +656,10 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             };
             modelcraft_ops::paint::stroke(m, points, &brush, &|x| falloff.weight(x))
         }
+        StepOp::CornerColors { rgba } => match modelcraft_ops::paint::decode_rgba(rgba) {
+            Some(list) => modelcraft_ops::paint::set_corner_colors(m, &list),
+            None => Err(modelcraft_ops::OpError::Invalid("the colour list is not eight hex digits a corner".into())),
+        },
         StepOp::FillColor { color, verts } => {
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::paint::fill(m, verts, *color)

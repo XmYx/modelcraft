@@ -414,6 +414,12 @@ pub enum StepOp {
         #[serde(default)]
         falloff: modelcraft_sculpt::brush::Falloff,
     },
+    /// Give every corner its own colour: RGBA8 (sRGB colour) as eight hex digits a corner, in
+    /// corner order (made by reading a picture through the UVs). A list that no longer fits the
+    /// mesh is a step error.
+    CornerColors {
+        rgba: String,
+    },
     /// Set the colour of the corners at the listed vertices (all when empty).
     FillColor {
         color: [f32; 4],
@@ -774,6 +780,7 @@ impl StepOp {
             StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
+            StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::LoopCut { .. } => "Loop cut",
@@ -831,6 +838,7 @@ impl StepOp {
             StepOp::SetUvs { uvs } => uvs.len() * 8,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
             StepOp::PaintStroke { points, .. } => points.len() * 12,
+            StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
