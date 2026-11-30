@@ -40,8 +40,11 @@ fn decimate_turns_the_mask_into_keep_weights_unless_asked_not_to() {
     let keep = keep_of(&h).expect("a decimate step");
     assert!(!keep.is_empty() && keep.chars().any(|c| c != '0'), "the mask went into the step");
     // Off: no weights.
-    h.state_mut().run(modelcraft_engine::Command::Undo);
+    h.get_by_label_contains("Viewport, Perspective").focus();
     h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(h.state().doc.sculpt.is_some(), "undo keeps sculpting");
     h.get_by_role_and_label(Role::CheckBox, "Keep detail where masked").scroll_to_me();
     h.run();
     h.get_by_role_and_label(Role::CheckBox, "Keep detail where masked").click();
