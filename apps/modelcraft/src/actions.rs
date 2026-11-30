@@ -115,6 +115,7 @@ pub enum Action {
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
+    Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
     Paint(crate::paint_ui::Op),
 }
@@ -183,6 +184,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
+    v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
@@ -434,6 +436,7 @@ impl Action {
             Organize(o) => o.label(),
             Cut(o) => o.label(),
             BridgeOp(o) => o.label(),
+            Poly(o) => o.label(),
             Soft(o) => o.label(),
             Paint(o) => o.label(),
             Palette => tl!("Command Palette…"),
@@ -575,6 +578,7 @@ impl Action {
             Organize(o) => o.id(),
             Cut(o) => o.id(),
             BridgeOp(o) => o.id(),
+            Poly(o) => o.id(),
             Soft(o) => o.id(),
             Paint(o) => o.id(),
             Palette => "help.palette",
@@ -718,6 +722,7 @@ impl Action {
             | AddGroup => "Create",
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
             | BridgeOp(_) => "Mesh",
+            | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | Sculpt(_) => "Sculpt",
