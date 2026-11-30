@@ -92,3 +92,13 @@ fn the_animation_panel_and_the_view_menu_hide_the_bar() {
     palette(&mut h, "Time Bar");
     h.get_by_role_and_label(Role::Slider, "Frame slider");
 }
+
+#[test]
+fn smooth_playback_is_not_snapped_to_whole_frames_by_the_slider() {
+    let mut h = harness();
+    h.state_mut().doc.set_frame(3.4);
+    for _ in 0..3 {
+        h.run();
+    }
+    assert_eq!(frame(&h), 3.4, "drawing the bar leaves an in-between frame alone");
+}

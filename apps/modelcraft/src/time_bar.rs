@@ -182,7 +182,10 @@ fn slider(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(60.0);
     let r = ui.add(egui::Slider::new(&mut f, start..=end).step_by(1.0).show_value(false));
     set_name(ui, &r, tl!("Frame slider"));
-    if r.changed() && f.is_finite() {
+    // The slider snaps to whole frames, which would also "change" an in-between frame while the
+    // timeline plays smoothly; only a drag, a click or a key on the slider moves the frame.
+    let pressed = r.has_focus() && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
+    if r.changed() && (r.dragged() || r.clicked() || pressed) && f.is_finite() {
         app.doc.set_frame(f);
     }
     // Key ticks over the slider's track.
