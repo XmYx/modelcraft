@@ -578,7 +578,7 @@ Weight: 6
 | USD: layers, references, variants, import and export | C M | P | XL | Text `.usda` read and written for the prim hierarchy, transforms, meshes with UVs and preview-surface materials (`convert`, File ▸ Export USD, Import); no layers, references, variants, binary `.usdc` or `.usdz` yet |
 | Alembic caches: import and export | C M | M | L | |
 | File references and proxies | C M | M | L | |
-| Asset browser / content library | C M | M | M | |
+| Asset browser / content library | C M | D | M | The Asset Library panel (File ▸ Asset Library, Ctrl+Shift+L): the scenes, models, materials and panoramas in the folders the user adds (kept in the preferences), with search, a kind filter and pictures made off the UI thread; Enter imports a model, opens a scene, applies a material to the selection (one undo step) or lights the Render View with a panorama; scans are bounded and do not follow links (`library.rs` tests, `assets_ui_tests.rs`) |
 | Live link with other apps (send and receive meshes) | C M Z | M | M | Planned with TextureCraft |
 | EXR and HDR images as textures and lighting | C M R | D | M | Material graph image nodes and `.mcmat` maps read OpenEXR and Radiance HDR textures as linear float (through craft-image-codecs); an `.hdr` or `.exr` panorama lights the scene from a Dome light, the Render View and `modelcraft-cli render --env`; EXR reads are bounded before allocating (`exr_panorama_is_read_and_hostile_ones_are_refused`, `float_textures_are_read_linear`) |
 | 3MF export for printing | C Z | D | S | File ▸ Export 3MF and `convert`/`export` to .3mf: one object per mesh, world transform per build item, sRGB base colours, Z up and a named unit from Exchange Settings; round-tripped through craft-mesh's reader |

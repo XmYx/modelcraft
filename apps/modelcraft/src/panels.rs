@@ -49,6 +49,11 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for a in [Action::Save, Action::SaveAs, Action::SaveIncremental, Action::Import] {
                     action_button(app, ui, a);
                 }
+                ui.menu_button(tl!("Asset Library"), |ui| {
+                    for o in crate::assets_ui::ALL {
+                        action_button(app, ui, Action::Assets(o));
+                    }
+                });
                 ui.menu_button(tl!("Export"), |ui| {
                     for a in [Action::ExportGlb, Action::ExportObj, Action::ExportStl, Action::ExportFbx, Action::Export3mf, Action::ExportUsda] {
                         action_button(app, ui, a);
@@ -498,6 +503,7 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::Simulation => crate::sim_ui::panel(app, ui),
         PanelId::Coordinates => crate::coord_ui::panel(app, ui),
         PanelId::Variants => crate::variants_ui::panel(app, ui),
+        PanelId::Assets => crate::assets_ui::panel(app, ui),
     }
 }
 
