@@ -17,7 +17,7 @@ use modelcraft_render::{Camera, Projection};
 
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
-                                    interior, night-street, studio, showcase, furnace. A .exr output also holds
+                                    interior, night-street, studio, showcase, water, furnace. A .exr output also holds
                                     the feature images (albedo, normal, depth, motion, variance)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)

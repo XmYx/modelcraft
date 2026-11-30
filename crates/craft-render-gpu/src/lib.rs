@@ -1002,6 +1002,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn gpu_renders_the_water_scene_like_the_cpu() {
+        let Some((g, c)) = both(scenes::water().unwrap(), 32, 32, IntegratorSettings::default()) else { return };
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
+    }
+
+    #[test]
     fn gpu_passes_the_furnace_and_matches_analytic_lights() {
         let Some((g, c)) = both(scenes::furnace(Material::metal(glam::Vec3::ONE, 0.6)).unwrap(), 32, 64, IntegratorSettings::default()) else { return };
         let (gm, cm) = (mean_rgb(&g.mean()), mean_rgb(&c.mean()));
