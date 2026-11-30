@@ -177,7 +177,7 @@ Weight: 5
 | Stale steps degrade gracefully | M | X | S | A step whose selection no longer fits is skipped and flagged, never fatal |
 | Generators as objects (cage of a child) | C | D | M | Smooth cage |
 | Deformers as children | C M | D | M | Bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta smooth, displace, shrink-wrap and formula, in one stack order with blend shapes, lattices, clusters and skins |
-| Node view of the dependency graph | M | M | L | |
+| Node view of the dependency graph | M | P | L | Scene Nodes (`scene_nodes_ui`) shows every object as a node with its parent link, so a deformer, field or clone modifier is seen feeding the object it sits under; links are made and cut from the keyboard or by dragging, each one undo step (`scene_nodes_ui_tests`). Targets, constraints and formula drivers are not drawn as links yet |
 | Connect any attribute to any other | M | P | M | A formula on any keyable number (`=@Lever.rotate.z`, typed into the field) or a driven key makes one attribute follow another, ordered and cycle-checked with the constraints; no wiring view and no vector or colour connections |
 | Utility nodes: math, conditions, remap, vector ops | C M | M | M | |
 | Expressions and driven keys | C M | P | M | Formulas over the frame, time and any attribute of any object (a small safe language: arithmetic, comparisons, 24 functions; property-tested against hostile text) and driven keys through a curve, both ordered with the constraints; typed as `=` into any keyable field in Properties, with errors and cycles shown in the field; parsed once, solved once per change and capped in work per frame; the driven curve has no editor yet, formulas give one number (no vectors or strings) |
@@ -413,7 +413,7 @@ Weight: 8
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Real-time viewport PBR | C M Z | P | M | Rasterized studio lighting; no shadows or image lighting |
+| Real-time viewport PBR | C M Z | P | M | Rasterized studio lighting: a key, fill and rim set that turns with the view and a highlight sharpened by roughness; metalness, maps and scene lights are not shown, no shadows or image lighting |
 | Path tracing on the CPU | C M R | D | XL | `craft-render-core`: unidirectional, all cores, deterministic per seed; checked against analytic lights and a furnace test. Which surface, light and output features it carries is counted in their own rows |
 | Path tracing on the GPU | C R | D | XL | `craft-render-gpu`: everything the CPU path renders, as one wgpu compute pipeline (Vulkan, Metal, DX12): the full layered surface model, textures, normal and bump maps, cut-outs, absorbing glass, every light type, panorama lighting with importance sampling, the light tree and the feature images; 30–50× the 24-thread CPU on an RTX 4090 ([performance.md](performance.md)); software BVH traversal by default, with optional hardware ray queries (feature `hw-ray-query`, `--hardware-rays`; about 8× on a 2 M triangle scene, Vulkan only); a scene too large for the device's buffers falls back to the CPU |
 | One scene, matching CPU and GPU results | R | D | L | Same samples, same estimator: tests hold the two images to a relative MSE under 0.002 on the Cornell box, the layered-material showcase, a panorama-lit studio, a many-light street, an interior and a scene of cut-outs and maps (measured: 0.0001 or less), and the feature images to matching means |
@@ -422,7 +422,7 @@ Weight: 8
 | Adaptive sampling with a noise threshold | R | M | M | |
 | Progressive mode | R | D | M | Passes accumulate on one film; any number of passes equals one render of the same sample count |
 | Bucket mode | R | M | M | |
-| Interactive preview render with live edits | C M R | P | L | Render View (F9) restarts on scene, material and camera changes; not during a sculpt stroke, no region, no light or exposure controls |
+| Interactive preview render with live edits | C M R | P | L | Render View (F9) restarts on scene, material and camera changes and on its own lighting choice (studio, daylight with sun height and direction, or a panorama with its turn); not during a sculpt stroke, no region and no exposure control in the view |
 | Denoiser | C R | P | L | `craft-render-denoise`: the variance-guided filter for the Render View while passes arrive and a first-order regression filter on the two half renderings for finished pictures and `--denoise` (2.6 to 125× lower error from 4 spp on the benchmark scenes, [performance.md](performance.md)); CPU only, no firefly handling, history under camera motion blurs, no learned denoiser |
 | Path controls: bounces per type, clamping, sample limits | R | P | S | Total bounces, indirect clamp and sample count; not per lobe type |
 | Instanced geometry at render time | C M R | M | L | |
@@ -451,7 +451,7 @@ Weight: 6
 | Render-time displacement with adaptive subdivision | C M R | M | L | |
 | Motion blur: transform and deformation | C M R | M | L | |
 | Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop and focus distance (keyable) and renders use them, on CPU and GPU; no bokeh shapes, no focus picking |
-| Physical camera: exposure, white balance, lens distortion | C M R | M | S | |
+| Physical camera: exposure, white balance, lens distortion | C M R | P | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); no white balance or lens distortion |
 | Caustics and path guiding | R | P | L | Path guiding on the CPU: a hash grid over the scene learns, per cell, where light arrives from and a radiance cache; paths sample from it mixed with the BSDF, and are ended or split by their expected contribution (`--guiding --splitting`, "Learn where light comes from" in the Render View); same expected image, tested. Fixed 16×16 directions per cell, so sharp caustics from a small sun on a near-mirror are still noisy ([performance.md](performance.md)); no GPU port, no caustics-specific method (photon mapping, manifold walks) |
 | Render passes (AOVs) and ID mattes | C M R | P | M | First-hit albedo, world normal, depth, screen motion and per-pixel variance accumulate with the image on the CPU and the GPU path and are written into the `.exr`; the project chooses which layers an `.exr` holds (Render Settings, Passes, and `--passes`); no ID mattes, no per-light or per-lobe passes |
 | OpenEXR output: multi-layer, half and float | C M R | P | M | `modelcraft-cli render -o file.exr`: one part of 32-bit float channels, linear radiance plus the feature layers by name, through craft-exr, written by the frame queue (Render Settings, Save: EXR) and the CLI, cut to the project's region; no half floats, multi-part files or metadata, and the Render View's Save Image is PNG |
@@ -495,7 +495,7 @@ Weight: 8
 | Animation layers | C M | D | M | Adding and replacing layers with weight, mute, solo and lock; the weight can be keyed and fades the layer over time; layers move up and down the stack; keys go to the active layer and keying a pose solves for the layer's value; flatten to the base |
 | Motion paths and ghosting | C M | P | M | Paths of selected moving objects in the viewport with a tick per frame and a mark per key, following animated parents; ghosts three steps before and after the current frame (joints as bones, other objects as axis crosses, from the curves); no mesh ghosts, paths are not editable |
 | Viewport preview capture (playblast) | C M | M | S | |
-| Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; there are no simulations to bake |
+| Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; simulations (rigid bodies, cloth, particles, hair) bake to per-frame caches, not to keys: there is no command that turns a rigid body's cached motion into transform keys |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
 | Follow a spline | C M | M | S | |
 | Audio in the timeline | C M | M | S | |
