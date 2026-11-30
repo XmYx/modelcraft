@@ -82,11 +82,9 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
-<<<<<<< HEAD
 mod links_tests;
-=======
+#[cfg(test)]
 mod morph_tests;
->>>>>>> origin/staging
 #[cfg(test)]
 mod organize_tests;
 #[cfg(test)]

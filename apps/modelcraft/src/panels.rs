@@ -49,15 +49,12 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for a in [Action::Save, Action::SaveAs, Action::SaveIncremental, Action::Import] {
                     action_button(app, ui, a);
                 }
-<<<<<<< HEAD
                 crate::links_ui::menu(app, ui);
-=======
                 ui.menu_button(tl!("Asset Library"), |ui| {
                     for o in crate::assets_ui::ALL {
                         action_button(app, ui, Action::Assets(o));
                     }
                 });
->>>>>>> origin/staging
                 ui.menu_button(tl!("Export"), |ui| {
                     for a in [Action::ExportGlb, Action::ExportObj, Action::ExportStl, Action::ExportFbx, Action::Export3mf, Action::ExportUsda] {
                         action_button(app, ui, a);
