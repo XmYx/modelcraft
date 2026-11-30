@@ -178,7 +178,10 @@ fn the_new_commands_are_json_and_listed() {
     let (_, hair) = grown(&mut d);
     for json in [
         format!(r#"{{"cmd":"hair","op":"set_fur","id":{},"fur":{{"size":0.5,"max_instances":10}}}}"#, hair.0),
-        format!(r#"{{"cmd":"hair","op":"to_mesh","id":{},"curves":"guides","geometry":{{"shape":{{"type":"tube","sides":5}},"root_width":0.02,"tip_width":0.01}}}}"#, hair.0),
+        format!(
+            r#"{{"cmd":"hair","op":"to_mesh","id":{},"curves":"guides","geometry":{{"shape":{{"type":"tube","sides":5}},"root_width":0.02,"tip_width":0.01}}}}"#,
+            hair.0
+        ),
         format!(r#"{{"cmd":"hair","op":"set_fur","id":{},"fur":null}}"#, hair.0),
     ] {
         let cmd: Command = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{json}: {e}"));

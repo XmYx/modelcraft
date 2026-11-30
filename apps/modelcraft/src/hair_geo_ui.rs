@@ -246,7 +246,7 @@ fn fur_section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, fur: Option<
         return;
     };
     // The draft follows the document unless a field is being dragged.
-    if app.groom.geo.fur.is_none_or(|(f, s)| f != id || (s != saved && !ui.ctx().is_using_pointer())) {
+    if app.groom.geo.fur.is_none_or(|(f, s)| f != id || (s != saved && !ui.ctx().input(|i| i.pointer.any_down()))) {
         app.groom.geo.fur = Some((id, saved));
     }
     let Some((_, mut spec)) = app.groom.geo.fur else { return };
@@ -256,13 +256,8 @@ fn fur_section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, fur: Option<
     };
     ui.label(RichText::new(source).color(theme::TEXT_DIM).small());
     let mut changed = false;
-    changed |= combo(
-        ui,
-        ("fur-source", id.0),
-        tl!("Copies at"),
-        &mut spec.source,
-        &[(StrandSet::Guides, tl!("Each guide")), (StrandSet::Strands, tl!("Each hair"))],
-    );
+    changed |=
+        combo(ui, ("fur-source", id.0), tl!("Copies at"), &mut spec.source, &[(StrandSet::Guides, tl!("Each guide")), (StrandSet::Strands, tl!("Each hair"))]);
     changed |= combo(
         ui,
         ("fur-align", id.0),

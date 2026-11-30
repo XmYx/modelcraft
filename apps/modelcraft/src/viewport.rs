@@ -941,7 +941,9 @@ const WHITE: [f32; 4] = [1.0; 4];
 fn material_source<'a>(scene: &'a Scene, o: &'a Object) -> &'a Object {
     match &o.kind {
         ObjectKind::Cloner { .. } => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
-        ObjectKind::Sim { .. } | ObjectKind::Hair { .. } if scene.is_instancer(o.id) => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
+        ObjectKind::Sim { .. } | ObjectKind::Hair { .. } if scene.is_instancer(o.id) => {
+            scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c))
+        }
         _ => o,
     }
 }

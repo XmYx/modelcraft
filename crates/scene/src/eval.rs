@@ -351,7 +351,10 @@ impl Evaluator {
                     match crate::hair::fur_instances(scene, id, hair, &mesh, source, source_object) {
                         Ok(inst) => {
                             if inst.clones.truncated {
-                                out.errors.push(StepError { step: usize::MAX, message: format!("more than {} fur copies; the rest are not drawn", crate::MAX_CLONES) });
+                                out.errors.push(StepError {
+                                    step: usize::MAX,
+                                    message: format!("more than {} fur copies; the rest are not drawn", crate::MAX_CLONES),
+                                });
                             }
                             out.instances = Some(Arc::new(inst));
                         }

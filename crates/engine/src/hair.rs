@@ -11,8 +11,8 @@ use glam::Vec3;
 use std::path::Path;
 
 use modelcraft_hair::{
-    Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps,
-    Symmetry, apply_stroke, bake_guides, grow_guides, paint_map, strands_to_mesh, to_glb,
+    Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps, Symmetry,
+    apply_stroke, bake_guides, grow_guides, paint_map, strands_to_mesh, to_glb,
 };
 use modelcraft_scene::hair::HairData;
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, StepOp};
