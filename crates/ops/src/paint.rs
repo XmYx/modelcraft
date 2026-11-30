@@ -138,6 +138,95 @@ pub fn stroke_with_pressure(m: &PolyMesh, points: &[Vec3], pressure: &[f32], bru
     with_colors(m, &colors)
 }
 
+/// Most corners a colour list may hold (16 MB of RGBA8).
+pub const MAX_CORNER_COLORS: usize = 4_000_000;
+
+/// Give every corner its own colour (RGBA8, sRGB colour and linear alpha, in corner order). The
+/// list must have one entry per corner: a stale list (the mesh changed before this) is an error.
+pub fn set_corner_colors(m: &PolyMesh, rgba: &[[u8; 4]]) -> OpResult {
+    if rgba.len() != m.corner_count() {
+        return Err(OpError::Invalid(format!("{} colours for {} corners: the mesh has changed since they were made", rgba.len(), m.corner_count())));
+    }
+    let colors: Vec<[f32; 4]> = rgba.iter().map(|c| [srgb(c[0]), srgb(c[1]), srgb(c[2]), f32::from(c[3]) / 255.0]).collect();
+    with_colors(m, &colors)
+}
+
+fn srgb(b: u8) -> f32 {
+    let c = f32::from(b) / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn to_srgb8(c: f32) -> u8 {
+    let c = if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 };
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+/// The colour of every corner read from a picture through the mesh's UVs: `pixels` are
+/// `width * height` linear RGBA values, rows from the top, sampled bilinearly (UVs tile).
+/// Returns RGBA8 (sRGB colour) in corner order, for [`set_corner_colors`]. A mesh without UVs is
+/// an error.
+pub fn colors_from_picture(m: &PolyMesh, width: u32, height: u32, pixels: &[[f32; 4]]) -> Result<Vec<[u8; 4]>, OpError> {
+    if !m.has_uvs() {
+        return Err(OpError::Invalid("the mesh has no UVs to read the picture through".into()));
+    }
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || pixels.len() != w.saturating_mul(h) {
+        return Err(OpError::Invalid("the picture is empty or the wrong size".into()));
+    }
+    if m.corner_count() > MAX_CORNER_COLORS {
+        return Err(OpError::TooLarge(m.corner_count()));
+    }
+    let at = |x: usize, y: usize| pixels.get(x.min(w - 1) + y.min(h - 1) * w).copied().unwrap_or([0.0; 4]);
+    let out = (0..m.corner_count() as u32)
+        .map(|c| {
+            let uv = m.uv(c);
+            // The same layout the map baker writes: u across, v up (row 0 at v = 1).
+            // UVs inside the square stay (1 is the right edge, not the left again); others tile.
+            let wrap = |t: f32| if (0.0..=1.0).contains(&t) { t } else { t.rem_euclid(1.0) };
+            let (fx, fy) = (wrap(uv.x) * w as f32 - 0.5, (1.0 - wrap(uv.y)) * h as f32 - 0.5);
+            let (fx, fy) = (if fx.is_finite() { fx.max(0.0) } else { 0.0 }, if fy.is_finite() { fy.max(0.0) } else { 0.0 });
+            let (x0, y0) = (fx as usize, fy as usize);
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            let lerp = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+            let p = lerp(lerp(at(x0, y0), at(x0 + 1, y0), tx), lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), tx), ty);
+            [to_srgb8(p[0]), to_srgb8(p[1]), to_srgb8(p[2]), (p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
+        })
+        .collect();
+    Ok(out)
+}
+
+/// The corner colours as RGBA8 hex (eight digits a corner), the way a history step stores them.
+pub fn encode_rgba(rgba: &[[u8; 4]]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(rgba.len() * 8);
+    for c in rgba {
+        let _ = write!(s, "{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
+    }
+    s
+}
+
+/// [`encode_rgba`] back; None for text that is not eight hex digits a corner or holds more than
+/// [`MAX_CORNER_COLORS`].
+pub fn decode_rgba(text: &str) -> Option<Vec<[u8; 4]>> {
+    let b = text.as_bytes();
+    if !b.len().is_multiple_of(8) || b.len() / 8 > MAX_CORNER_COLORS {
+        return None;
+    }
+    let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
+    b.as_chunks::<8>()
+        .0
+        .iter()
+        .map(|q| {
+            let mut out = [0u8; 4];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = hex(*q.get(i * 2)?)? << 4 | hex(*q.get(i * 2 + 1)?)?;
+            }
+            Some(out)
+        })
+        .collect()
+}
+
 /// Set the colour of every corner at the listed vertices (all of them when the list is empty).
 pub fn fill(m: &PolyMesh, verts: &[u32], color: [f32; 4]) -> OpResult {
     let Some(color) = clean_color(color) else { return Err(OpError::Invalid("the colour is not a number".into())) };
@@ -329,6 +418,37 @@ mod tests {
         // A mesh with no colours writes none.
         let plain = Primitive::Plane { width: 1.0, depth: 1.0, segments: 1 }.build().unwrap();
         assert!(!serde_json::to_string(&plain).unwrap().contains("colors"));
+    }
+
+    #[test]
+    fn colours_come_from_a_picture_through_the_uvs_and_round_trip_as_text() {
+        let g = crate::primitives::Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }.build().unwrap();
+        assert!(g.has_uvs());
+        // Left half red, right half blue (linear).
+        let (w, h) = (16u32, 16u32);
+        let pixels: Vec<[f32; 4]> = (0..w * h).map(|i| if i % w < w / 2 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] }).collect();
+        let rgba = colors_from_picture(&g, w, h, &pixels).unwrap();
+        assert_eq!(rgba.len(), g.corner_count());
+        for (c, col) in rgba.iter().enumerate() {
+            let u = g.uv(c as u32).x;
+            if u < 0.4 {
+                assert_eq!(*col, [255, 0, 0, 255], "corner {c} at u {u}");
+            } else if u > 0.6 {
+                assert_eq!(*col, [0, 0, 255, 255], "corner {c} at u {u}");
+            }
+        }
+        let text = encode_rgba(&rgba);
+        assert_eq!(decode_rgba(&text).unwrap(), rgba);
+        assert!(decode_rgba("12345").is_none() && decode_rgba("zz000000").is_none());
+        let painted = set_corner_colors(&g, &rgba).unwrap();
+        assert!(painted.has_colors());
+        assert!((painted.corner_colors()[0][3] - 1.0).abs() < 1e-6);
+        // A stale list is refused; a mesh without UVs and a bad picture are errors.
+        assert!(set_corner_colors(&g, &rgba[1..]).is_err());
+        assert!(colors_from_picture(&g, 0, 0, &[]).is_err());
+        let mut no_uv = g.clone();
+        no_uv.clear_uvs();
+        assert!(colors_from_picture(&no_uv, w, h, &pixels).is_err());
     }
 
     #[test]
