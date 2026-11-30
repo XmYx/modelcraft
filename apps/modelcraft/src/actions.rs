@@ -258,6 +258,7 @@ fn prim_label(p: &str) -> String {
         "dodecahedron" => tl!("Dodecahedron"),
         "icosahedron" => tl!("Icosahedron"),
         "landscape" => tl!("Landscape"),
+        "coil" => tl!("Coil"),
         _ => p.to_string(),
     }
 }
