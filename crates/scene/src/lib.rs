@@ -20,6 +20,7 @@
 
 pub mod anim;
 pub mod attr;
+pub mod attr_graph;
 pub mod constraint;
 mod eval;
 pub mod generator;
@@ -37,6 +38,7 @@ pub mod spline_gen;
 pub mod splines;
 pub mod stage;
 pub mod variants;
+pub mod views;
 
 use std::sync::Arc;
 
@@ -1143,10 +1145,16 @@ pub struct Scene {
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
+    /// The attribute graph: drivers, math, remap and driven attributes ([`attr_graph`]).
+    #[serde(default, skip_serializing_if = "attr_graph::AttrGraph::is_empty")]
+    pub attr_graph: attr_graph::AttrGraph,
     /// What renders of the project use: the camera object, and (with the render settings) the rest
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Saved viewport cameras ([`views`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<views::SavedView>,
     /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
     /// history does not copy the pictures.
     #[serde(default, skip_serializing_if = "stamps_empty")]
@@ -1243,6 +1251,7 @@ impl Scene {
         self.reindex();
         self.anim.repair(|id| ids.contains(&id));
         self.constraints.repair(|id| ids.contains(&id));
+        self.attr_graph.repair(|id| ids.contains(&id));
         rig::repair(&mut self);
         hair::repair(&mut self);
         sim::repair(&mut self);
@@ -1256,6 +1265,7 @@ impl Scene {
         self.repair_organization();
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
+        views::repair(&mut self.views);
         Ok(self)
     }
 
@@ -1396,6 +1406,7 @@ impl Scene {
         for (_, o) in &out {
             self.anim.remove_object(o.id);
             self.constraints.remove_object(o.id);
+            self.attr_graph.remove_object(o.id);
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
