@@ -640,9 +640,9 @@ reports this area's row parity as the UI parity.
 | Groom layout with a hair tool palette | C | P | M | Groom workspace with an action strip (add, groom, regrow, bake); the hair tools stay in Properties |
 | Node layout with a node editor and console | C | M | XL | No node editor; the only console is the Scripts window's output |
 | Docking, floating windows and tabs | C | D | S | craft-ui docking: tab groups, splits, float, hide, a saved layout per workspace, keyboard paths (`panels_dock_tab_and_hide_without_dragging`) |
-| Top menu bar covering every area, with a menu listing every window | C | P | M | File, Edit, Select, Create, Mesh, Spline, Sculpt, Rendering, Animate, Rig, Simulate and more; no volume menu, and View ▸ Panels lists only the docked panels |
-| Create menu grouped by kind | C | P | S | Submenus for primitives, generators, clones, deformers, fields, lights and cameras, rig and simulation (`create_menu_tests`); no materials or tags groups |
-| Mesh menu with tool submenus | C | P | S | A flat list of tools plus one Patches and Cleanup submenu |
+| Top menu bar covering every area, with a menu listing every window | C | D | M | File, Edit, Select, Create, Mesh, Sculpt, Scripts, View, UV, Animate, Rig, Simulate, Rendering, Spline, Organize, Hair, Window and Help; Window lists every window (Scene Nodes, Material Nodes, Render View, Render Settings, Picture Viewer, UV Editor, Animation panel, Layers, Coordinates, Variants, Scripts, Plug-ins, Preferences, Keyboard Shortcuts, Command Palette) and ticks every dockable panel (`menus_tests`); volumes join when they exist |
+| Create menu grouped by kind | C | D | S | Submenus for primitives, generators, clones, deformers, fields, lights and cameras, rig, materials (material graph, copy to selection, Material Nodes), tags (display, render, protection, look at) and simulation (`create_menu_tests`, `menus_tests`) |
+| Mesh menu with tool submenus | C | D | S | Submenus: Add Geometry, Cut, Merge and Remove, Mirror, Polygons and Normals, More Edits, Patches and Cleanup; every tool kept (`menus_tests`) |
 | Animation menu: playback, recording, preview, non-linear editing | C | P | M | Playback, keys, auto-key, motion paths, ghosts, turntable, rotation cleanup; no preview capture and nothing non-linear |
 | Character menu | C | P | M | Joints, binding, weights, IK, constraints, FK/IK match, blend shapes, lattice, cluster, deformer stack; no templates, muscles or weight manager |
 | Simulation menu with forces, connectors, particles and hair | C | P | M | Rigid body, collider, cloth, particles, bake and pin; wind and gravity are per-object fields, no force objects or connectors |
@@ -676,7 +676,7 @@ reports this area's row parity as the UI parity.
 | Per-view header menus and camera picker | C | P | M | View, Display, Options and Camera menus per view (`view_header_tests`); no filter or panel menus, and the camera menu lists only the editor camera |
 | In-view statistics, grid-spacing and view-transform readouts | C Z | P | S | Statistics overlay: object, points, polygons, detail level, memory, grid spacing, announced politely; no view-transform readout |
 | Axis triad, gizmos, field and deformer outlines with handles | C | P | M | Triad, move, rotate and scale gizmos; field outlines and the lattice cage are drawn but have no handles to drag |
-| Tool hints in the status line, tooltips with descriptions | C | P | M | The status line reports results, not what the tool does; tooltips on some controls only |
+| Tool hints in the status line, tooltips with descriptions | C | D | M | The status line says what the current tool or brush does and which keys change it (Shift, Ctrl, the transform-by-numbers and brush-size shortcuts as bound), next to the last result; the tool buttons' tooltips carry the same description (`menus_tests`) |
 
 ## What works today (evidence)
 

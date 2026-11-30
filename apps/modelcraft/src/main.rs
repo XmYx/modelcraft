@@ -72,6 +72,9 @@ mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+mod menus;
+#[cfg(test)]
+mod menus_tests;
 mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
@@ -158,6 +161,7 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 mod theme;
+mod tool_hints;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;
