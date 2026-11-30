@@ -70,7 +70,10 @@ fn hair_becomes_cards_and_tubes_from_the_palette() {
     let cards = h.state().doc.scene.objects().iter().find(|o| o.name == "Hair cards").map(|o| o.id).expect("a cards mesh");
     assert!(matches!(h.state().doc.scene.get(cards).unwrap().kind, ObjectKind::Mesh { .. }));
     h.get_by_role_and_label(Role::TreeItem, "Hair cards");
-    // The new mesh is not selected, so the hair still is: tubes next.
+    // Like every new object, the cards mesh is selected; select the hair again for tubes.
+    assert_eq!(h.state().selection, vec![cards]);
+    h.state_mut().select_only(hair);
+    h.run();
     palette(&mut h, "Hair to Tubes");
     assert!(h.state().doc.scene.objects().iter().any(|o| o.name == "Hair tubes"), "{}", h.state().status);
     // Typed sizes: the Properties fields are named and the button makes the polygons.
@@ -83,7 +86,11 @@ fn hair_becomes_cards_and_tubes_from_the_palette() {
     h.run();
     assert!(h.state().groom.geo.typed);
     let n = h.state().doc.scene.len();
+    // The button can sit below the fold of the Properties panel: scroll to it, then click.
+    h.get_by_role_and_label(Role::Button, "Make Polygons").scroll_to_me();
+    h.run();
     h.get_by_role_and_label(Role::Button, "Make Polygons").click();
+    h.run();
     h.run();
     assert_eq!(h.state().doc.scene.len(), n + 1, "{}", h.state().status);
     // Without hair, the actions say what to select.
