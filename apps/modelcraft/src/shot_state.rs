@@ -22,10 +22,9 @@ pub enum ShotState {
     Layers,
     Statistics,
     IconPalettes,
-    SculptPlane,
 }
 
-pub const ALL: [ShotState; 12] = [
+pub const ALL: [ShotState; 11] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -37,7 +36,6 @@ pub const ALL: [ShotState; 12] = [
     ShotState::Layers,
     ShotState::Statistics,
     ShotState::IconPalettes,
-    ShotState::SculptPlane,
 ];
 
 impl ShotState {
@@ -54,7 +52,6 @@ impl ShotState {
             ShotState::Layers => "layers",
             ShotState::Statistics => "statistics",
             ShotState::IconPalettes => "icon-palettes",
-            ShotState::SculptPlane => "sculpt-plane",
         }
     }
 
@@ -99,8 +96,6 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         // The overlay is a per-view option, not part of the saved layout.
         ShotState::IconPalettes => app.icon_palettes = true,
         ShotState::Statistics => app.views.iter_mut().for_each(|v| v.options.stats = true),
-        // The Clip, Trim or Split by Plane dialog (shown while sculpting).
-        ShotState::SculptPlane => app.sculpt_groups.plane = Some(crate::sculpt_groups_ui::PlaneDialog::default()),
     }
 }
 
@@ -153,7 +148,6 @@ mod tests {
                 ShotState::Layers => app.organize.layers_open,
                 ShotState::IconPalettes => app.icon_palettes,
                 ShotState::Statistics => app.views.iter().all(|v| v.options.stats),
-                ShotState::SculptPlane => app.sculpt_groups.plane.is_some(),
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");
