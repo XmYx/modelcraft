@@ -57,6 +57,9 @@ pub enum BrushKind {
     ElasticMove,
     /// Plane away what stands proud of the surface, a little deeper with every pass.
     Scrape,
+    /// Bring the surface back towards the stored morph target (inverted: push it further away
+    /// from it). Does nothing where there is no target.
+    Restore,
 }
 
 pub const KINDS: &[BrushKind] = &[
@@ -82,6 +85,7 @@ pub const KINDS: &[BrushKind] = &[
     BrushKind::Rotate,
     BrushKind::ElasticMove,
     BrushKind::Scrape,
+    BrushKind::Restore,
 ];
 
 impl BrushKind {
@@ -109,6 +113,7 @@ impl BrushKind {
             BrushKind::Rotate => "Rotate",
             BrushKind::ElasticMove => "Elastic move",
             BrushKind::Scrape => "Scrape",
+            BrushKind::Restore => "Restore",
         }
     }
 
@@ -553,6 +558,17 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
                         ns.iter().map(|k| m.positions.get(*k as usize).copied().unwrap_or(p)).sum::<Vec3>() / ns.len() as f32
                     };
                     targets.push((*v, flat.lerp(avg, (0.35 * strength * w).clamp(0.0, 1.0))));
+                }
+            }
+            BrushKind::Restore => {
+                // Towards the morph target, by the weight and strength of the dab; inverted, away
+                // from it by the same amount. Vertices without a target (made by live detail
+                // after it was stored) stay.
+                let Some(target) = m.morph.as_ref() else { continue };
+                let amount = (strength * 0.5).clamp(0.0, 1.0);
+                for (v, w) in verts.iter().zip(&weights) {
+                    let (Some(p), Some(t)) = (m.positions.get(*v as usize).copied(), target.get(*v as usize).copied()) else { continue };
+                    targets.push((*v, p + (t - p) * (amount * w).clamp(0.0, 1.0) * sign));
                 }
             }
             BrushKind::Plateau => {

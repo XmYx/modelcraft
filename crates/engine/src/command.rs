@@ -40,6 +40,18 @@ pub enum DetailOp {
     Down,
 }
 
+/// The morph target of the mesh being sculpted: the shape the Restore brush brings it back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphOp {
+    /// Keep the current shape as the target.
+    Store,
+    /// Forget the target.
+    Clear,
+    /// Swap the current shape and the target.
+    Switch,
+}
+
 /// Edit the shape layers of a sculpt layer (named offsets, each blended with its own strength).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,6 +311,11 @@ pub enum Command {
         id: ObjectId,
         op: ShapeOp,
     },
+    /// Store, clear or switch the morph target of the mesh being sculpted.
+    SculptMorph {
+        id: ObjectId,
+        op: MorphOp,
+    },
     /// Make patches on the mesh being sculpted.
     SculptGroups {
         id: ObjectId,
@@ -485,6 +502,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
+    ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
         "Edit shape layers: id, op (add {name?}, remove {index}, merge {index}, strength {index, strength}, select {index or null}, rename {index, name})",
@@ -555,6 +573,12 @@ impl Command {
                 ShapeOp::Strength { .. } => "Shape layer strength",
                 ShapeOp::Select { .. } => "Select shape layer",
                 ShapeOp::Rename { .. } => "Rename shape layer",
+            }
+            .into(),
+            Command::SculptMorph { op, .. } => match op {
+                MorphOp::Store => "Store morph target",
+                MorphOp::Clear => "Clear morph target",
+                MorphOp::Switch => "Switch with morph target",
             }
             .into(),
             Command::SculptGroups { op, .. } => match op {

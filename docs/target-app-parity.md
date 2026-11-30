@@ -353,7 +353,7 @@ Weight: 7
 | Brush presets and saved brushes | C M Z | D | S | Ten built-in presets; save and remove your own (kept in the preferences) |
 | Polygon-group visibility: hide, show, isolate | Z | D | M | Patches by angle, UV island, part and from the mask while sculpting; hide, show and isolate a patch (under the pointer, in the middle of the view, or in the patch list), invert, hide masked. Hidden faces are skipped by picking and brushes and saved with the sculpt. Live detail waits until everything shows |
 | Sculpt layers with blend strength | C Z | D | L | "Shape layers": named offsets with a strength of −1..1; record, merge, remove. No per-layer mask; stepping down a detail level needs them merged |
-| Morph target and restore brush | C Z | M | M | |
+| Morph target and restore brush | C Z | D | M | Store Morph Target keeps the current shape (shared until it changes, saved with the project); the Restore brush brings the surface back to it, inverted pushes away from it; Switch with Morph Target swaps the two; Clear forgets it. Sculpt panel, palette and `sculpt_morph`; undoable; a detail level change drops the target (other vertices) |
 | Gizmo deformers in sculpt mode (bend, twist, stretch with a handle) | Z | M | M | |
 | Insert-mesh brushes and curve brushes | Z | M | L | |
 | Live booleans between sculpted parts | Z | M | L | |

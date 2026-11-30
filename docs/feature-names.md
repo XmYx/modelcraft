@@ -16,6 +16,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Stamp; Stamp picture, Import Stamp Picture | brush alpha; an imported alpha image | Generic | Use |
 | Detail levels | multiresolution / subdivision levels in sculpting | Generic words | Use |
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
+| Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |

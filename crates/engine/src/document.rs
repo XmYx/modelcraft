@@ -355,6 +355,7 @@ impl Document {
             return invalid("the sculpt layer no longer matches the mesh (an earlier step changed the vertex count)");
         }
         let mut mesh = SculptMesh::new(&input, Some(&layer.positions), Some(&layer.mask));
+        mesh.set_morph((!layer.morph.is_empty()).then(|| Arc::clone(&layer.morph)));
         if layer.patches.len() == mesh.face_count() {
             mesh.set_face_patches(&layer.patches);
         }
@@ -368,10 +369,11 @@ impl Document {
     /// After the scene's sculpt layer changed under the session: reuse the session when only
     /// positions moved, rebuild it when the detail level (the topology) changed.
     fn refresh_session(&mut self, id: ObjectId) -> Result<(), EngineError> {
-        let positions = self.sculpt_layer(id).map(|l| Arc::clone(&l.positions));
+        let positions = self.sculpt_layer(id).map(|l| (Arc::clone(&l.positions), Arc::clone(&l.morph)));
         let same = match (&mut self.sculpt, positions) {
-            (Some(s), Some(p)) if s.id == id => {
+            (Some(s), Some((p, morph))) if s.id == id => {
                 s.unsynced = false;
+                s.mesh.set_morph((!morph.is_empty()).then_some(morph));
                 s.mesh.set_positions(&p)
             }
             _ => false,
@@ -708,7 +710,7 @@ impl Document {
                 self.sync_session_view(id)?;
                 out
             }
-            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } => {
+            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } | Command::SculptMorph { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
                 if self.sculpt.as_ref().is_some_and(|s| s.mesh.in_stroke()) {
@@ -718,6 +720,7 @@ impl Document {
                 self.scene_change(&cmd, move |doc| match &c {
                     Command::SculptDetail { op, .. } => doc.apply_detail(id, *op).map(|()| Outcome::default()),
                     Command::SculptShape { op, .. } => doc.apply_shape(id, op).map(|()| Outcome::default()),
+                    Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
                 self.refresh_session(id)?;
@@ -1388,7 +1391,8 @@ impl Document {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
-            | Command::SculptShape { .. } => {
+            | Command::SculptShape { .. }
+            | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
             }
         }

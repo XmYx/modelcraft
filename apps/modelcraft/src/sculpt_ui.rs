@@ -294,6 +294,23 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(8.0);
+    ui.label(RichText::new(crate::tl!("Morph target")).strong());
+    let stored = layer.morph.len() == layer.positions.len() && !layer.morph.is_empty();
+    ui.label(
+        RichText::new(if stored { crate::tl!("Stored: the Restore brush brings the surface back to it") } else { crate::tl!("None stored") })
+            .color(theme::TEXT_DIM)
+            .small(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        use modelcraft_engine::MorphOp;
+        for (op, on) in [(MorphOp::Store, true), (MorphOp::Clear, stored), (MorphOp::Switch, stored)] {
+            let a = Action::Morph(op);
+            if ui.add_enabled(on, egui::Button::new(a.label())).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+    });
+    ui.add_space(8.0);
     ui.label(RichText::new(crate::tl!("Shape layers")).strong());
     if ui.button(Action::ShapeAdd.label()).clicked() {
         app.act(&ctx, Action::ShapeAdd);

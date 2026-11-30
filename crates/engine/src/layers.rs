@@ -36,6 +36,30 @@ fn settle(layer: &mut SculptLayer) {
     reanchor(layer);
 }
 
+/// Store, clear or switch the morph target. The target shares the positions' storage until one
+/// of them changes, so storing costs nothing up front.
+fn morph(layer: &mut SculptLayer, op: crate::MorphOp) -> Result<(), EngineError> {
+    match op {
+        crate::MorphOp::Store => layer.morph = Arc::clone(&layer.positions),
+        crate::MorphOp::Clear => {
+            if layer.morph.is_empty() {
+                return invalid("there is no morph target");
+            }
+            layer.morph = Arc::default();
+        }
+        crate::MorphOp::Switch => {
+            if layer.morph.len() != layer.positions.len() {
+                return invalid("store a morph target at this detail level first");
+            }
+            if !layer.shapes.is_empty() {
+                return invalid("merge or remove the shape layers before switching with the morph target");
+            }
+            std::mem::swap(&mut layer.morph, &mut layer.positions);
+        }
+    }
+    Ok(())
+}
+
 /// Start measuring what is sculpted into the active shape layer from the current positions.
 fn reanchor(layer: &mut SculptLayer) {
     layer.anchor = if layer.active_shape.is_some() { Arc::clone(&layer.positions) } else { Arc::default() };
@@ -52,6 +76,8 @@ fn clean_name(name: &str, fallback: usize) -> String {
 
 fn detail(layer: &mut SculptLayer, input: &PolyMesh, op: DetailOp) -> Result<(), EngineError> {
     settle(layer);
+    // A morph target holds one position per vertex of its level.
+    layer.morph = Arc::default();
     let bad = |e: detail::DetailError| EngineError::Invalid(e.to_string());
     match op {
         DetailOp::Up => {
@@ -192,5 +218,9 @@ impl Document {
 
     pub(crate) fn apply_shape(&mut self, id: ObjectId, op: &ShapeOp) -> Result<(), EngineError> {
         self.edit_sculpt_layer(id, |layer, _| shapes(layer, op))
+    }
+
+    pub(crate) fn apply_morph(&mut self, id: ObjectId, op: crate::MorphOp) -> Result<(), EngineError> {
+        self.edit_sculpt_layer(id, |layer, _| morph(layer, op))
     }
 }
