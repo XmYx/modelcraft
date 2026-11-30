@@ -140,7 +140,7 @@ pub fn search_results(app: &mut ModelApp, ui: &mut egui::Ui) -> bool {
     egui::Grid::new("attr-search").num_columns(2).show(ui, |ui| {
         for (path, value) in found {
             ui.label(&path);
-            let draft = ui.id().with(("attr-search", &path));
+            let draft = ui.scope_id().with(("attr-search", &path));
             let mut v = ui.data(|d| d.get_temp::<f64>(draft)).unwrap_or(value);
             let r = ui.add(egui::DragValue::new(&mut v).speed(0.01).max_decimals(4));
             set_name(ui, &r, path.clone());
