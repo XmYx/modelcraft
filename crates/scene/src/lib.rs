@@ -471,6 +471,12 @@ pub enum StepOp {
     EvenRemesh {
         cell: f32,
     },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
+    },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
         point: Vec3,
@@ -725,6 +731,7 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
             StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
