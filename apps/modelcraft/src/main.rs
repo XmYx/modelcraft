@@ -171,6 +171,8 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 #[cfg(test)]
+mod tree_row_tests;
+#[cfg(test)]
 mod ui_tests;
 mod uv_ui;
 #[cfg(test)]
