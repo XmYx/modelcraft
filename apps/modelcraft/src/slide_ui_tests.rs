@@ -4,7 +4,7 @@
 
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use modelcraft_engine::mesh::PolyMesh;
 use modelcraft_engine::ops::slide::SlideOf;
 use modelcraft_engine::scene::{ObjectId, StepOp};
