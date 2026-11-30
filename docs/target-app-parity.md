@@ -375,7 +375,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time (picked by an edge, one polygon of up to the corner limit, zero UVs) |
+| Close holes and make watertight | Z | D | S | Close Holes (Sculpt panel, palette, `close_holes` step) fills every hole at once, or those up to a number of edges: small holes as one polygon, others as a fan around their centre, continuing the neighbouring UVs and colours, in a patch of their own; the result is closed (a half-edge mesh has no non-manifold edges to repair). Fill Hole closes one hole by an edge |
 
 ## Painting, texturing and baking
 
@@ -652,7 +652,7 @@ reports this area's row parity as the UI parity.
 | Vertical create palette with fold-outs on the right | C | P | S | The same palette setting adds Create groups as fold-outs of icon buttons; off by default, most icons are a letter |
 | Searchable command palette | | D | S | Ctrl+K (`command_palette_adds_a_cube_and_the_tree_shows_it`) |
 | Tool options before applying, with live update and Apply | C | D | S | Extrude, bevel and loop cut open an options window that previews live; Apply or Enter is one undo step, Esc cancels (`modeling_ui_tests`); bevel shapes are Flat, Round and a tension, no drawn profile curve |
-| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only toggle, type badge and name; no render toggle, enabled tick or tag column |
+| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only and in-renders switches (the last sets or removes a Render tag, one undo step), type badge and name, then a mark per tag and a material swatch that copies the material when dragged onto another row (`tree_row_tests`); no enabled tick for generators and deformers |
 | Tree menu row, search and filters | C | P | M | Search with clear, a row menu and selection sets; no menu row, filters or bookmarks |
 | Attribute pages split into tabs | C | P | L | Properties is one scroll of collapsible sections |
 | Key marker beside each attribute | C | P | S | Markers (not animated, animated, keyed here) on transform, material, primitive, deformer and count fields, keyed by Enter or Space (`key_marker_tests`); not on falloff, clone-modifier or physics fields |
