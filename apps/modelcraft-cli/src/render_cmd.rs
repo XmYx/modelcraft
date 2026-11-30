@@ -46,7 +46,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     form (faster on the CPU, not on the GPU; see docs/performance.md)
       --sky R,G,B                   uniform sky light instead of the studio light; --no-ground
       --sun ELEVATION[,AZIMUTH]     daylight: a physical sky with the sun at these angles (degrees)
-      --env FILE.hdr [--env-rotation DEG]  light the scene with a Radiance HDR panorama
+      --env FILE.hdr [--env-rotation DEG]  light the scene with an HDR or EXR panorama
       --variant N                   render scene variant N (see `variant` in `modelcraft-cli commands`); the
                                     file is not changed
       --camera NAME|ID              look through this camera object (by default the project's render

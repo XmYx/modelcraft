@@ -85,7 +85,7 @@ pub struct LightData {
     pub spread: f32,
     /// Spot: how much of the cone's edge fades out, 0 (hard) to 1.
     pub softness: f32,
-    /// Dome: a Radiance HDR panorama to light the scene with, instead of the flat colour.
+    /// Dome: an HDR or EXR panorama to light the scene with, instead of the flat colour.
     pub image: Option<String>,
 }
 

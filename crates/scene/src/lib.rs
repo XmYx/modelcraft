@@ -477,6 +477,16 @@ pub enum StepOp {
         normal: Vec3,
         cap: bool,
     },
+    /// Cut with a plane and keep both sides: joined along the cut with the side the normal points
+    /// to in patches of its own, or (`apart`) as two shells, each closed when `cap` is set.
+    SplitPlane {
+        point: Vec3,
+        normal: Vec3,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        apart: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        cap: bool,
+    },
     /// Reduce the mesh to about `ratio` of its triangles (0..1), keeping the shape, the UVs and
     /// the patches. The result is triangles.
     Decimate {
@@ -716,6 +726,7 @@ impl StepOp {
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
             StepOp::TrimPlane { .. } => "Trim by plane",
+            StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
             StepOp::Unwrap { .. } => "Unwrap UVs",
             StepOp::PackUvs { .. } => "Pack UV islands",

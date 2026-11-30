@@ -341,7 +341,7 @@ Weight: 7
 | Broader brush set: snake hook, layer, clay build-up, trim, scrape, fill, blob, nudge, rotate, elastic move | C M Z | D | L | Thirteen more, twenty-two in all: Pull, Plateau, Trim, Fill, Polish, Buildup, Surface grab, Gouge, Slide, Bulge, Rotate, Elastic move (a regularized Kelvinlet; keeps the volume), Scrape |
 | Mask brush; clear, invert, fill; mask by patch | C M Z | D | S | |
 | Masks by cavity, curvature, occlusion; blur, sharpen, grow mask | C Z | D | M | Mask hollows, mask ridges, mask occlusion (4 to 24 rays per vertex), blur, sharpen, grow, shrink |
-| Lasso and rectangle masks; clip, trim and slice brushes | Z | P | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path; clip to a plane and trim by a plane (a capped history step) across an object axis. No slice that keeps both halves, no plane at a free angle, no drawn clip outline |
+| Lasso and rectangle masks; clip, trim and slice brushes | Z | D | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path. Clip Line, Trim Line and Split Line tools: drag a line across the object and the plane through it and the view direction clips the side to its right (left with Ctrl), cuts it away, or splits the mesh there keeping both sides (joined, the far side in patches of its own, or apart as two shells, capped). Clip, Trim or Split by Plane is the keyboard path, with an object axis, the view direction or a typed normal. Trim and split are history steps (`trim_plane`, `split_plane`) and undo in one step while sculpting goes on |
 | X, Y, Z symmetry | C M Z | D | S | |
 | Radial and topological symmetry | C Z | P | M | Radial copies: 2 to 64 around an object axis, together with the mirrors. No topological symmetry |
 | Pen pressure to strength and size | C M Z | P | S | Through egui touch force; not verified on every tablet driver |
@@ -578,7 +578,7 @@ Weight: 6
 | File references and proxies | C M | M | L | |
 | Asset browser / content library | C M | M | M | |
 | Live link with other apps (send and receive meshes) | C M Z | M | M | Planned with TextureCraft |
-| EXR and HDR images as textures and lighting | C M R | M | M | |
+| EXR and HDR images as textures and lighting | C M R | D | M | Material graph image nodes and `.mcmat` maps read OpenEXR and Radiance HDR textures as linear float (through craft-image-codecs); an `.hdr` or `.exr` panorama lights the scene from a Dome light, the Render View and `modelcraft-cli render --env`; EXR reads are bounded before allocating (`exr_panorama_is_read_and_hostile_ones_are_refused`, `float_textures_are_read_linear`) |
 | 3MF export for printing | C Z | D | S | File ▸ Export 3MF and `convert`/`export` to .3mf: one object per mesh, world transform per build item, sRGB base colours, Z up and a named unit from Exchange Settings; round-tripped through craft-mesh's reader |
 | Up-axis and unit conversion on import and export | C M Z | D | S | FBX axes and unit read from the file; Y/Z up and metres/cm/mm/inches for any format (File ▸ Exchange Settings, `--up`, `--scale`) |
 | Native project, atomic saves | C M Z | D | S | `.modelcraft` ZIP |
