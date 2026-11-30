@@ -260,11 +260,8 @@ pub fn apply(doc: &mut Document, cmd: &LinkCommand, out: &mut Outcome) -> Result
             out.created.push(root);
         }
         LinkCommand::Reload { ids, force } => {
-            let targets: Vec<ObjectId> = if ids.is_empty() {
-                doc.scene.objects().iter().filter(|o| o.link.is_some()).map(|o| o.id).collect()
-            } else {
-                ids.clone()
-            };
+            let targets: Vec<ObjectId> =
+                if ids.is_empty() { doc.scene.objects().iter().filter(|o| o.link.is_some()).map(|o| o.id).collect() } else { ids.clone() };
             if targets.len() > MAX_RELOAD {
                 return Err(EngineError::Invalid(format!("at most {MAX_RELOAD} references at once")));
             }

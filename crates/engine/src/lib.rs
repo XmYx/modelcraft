@@ -37,6 +37,7 @@ pub use document::{DEFAULT_HISTORY_MAX_BYTES, Document, EngineError, SculptSessi
 pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
+pub use links::LinkCommand;
 pub use organize::OrganizeCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
@@ -46,7 +47,6 @@ pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
 pub use undo::{UndoEntry, UndoStack};
-pub use links::LinkCommand;
 pub use variants::VariantCommand;
 
 pub use modelcraft_anim as animation;
@@ -77,6 +77,8 @@ mod groups_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod links_tests;
+#[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;
@@ -98,7 +100,5 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod uv_udim_tests;
-#[cfg(test)]
-mod links_tests;
 #[cfg(test)]
 mod variants_tests;

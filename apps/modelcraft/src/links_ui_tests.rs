@@ -65,7 +65,8 @@ fn the_reference_section_names_its_file_and_proxy() {
     let (mut h, file, _root) = referenced("tree");
     h.run();
     let path = file.display().to_string();
-    h.get_by_label(&format!("Referenced file: {path}"));
+    // The file is published as the text of a label node, named "Referenced file: …".
+    assert!(h.query_all(egui_kittest::kittest::by().value(&path).include_labels()).any(|n| format!("{n:?}").contains("Referenced file: ")));
     h.get_by_label("Proxy: Full");
     h.get_by_label("Reload");
     std::fs::remove_dir_all(file.parent().unwrap()).ok();
