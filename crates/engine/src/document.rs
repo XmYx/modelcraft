@@ -410,6 +410,7 @@ impl Document {
         }
         match &mut self.sculpt {
             Some(s) => {
+                s.mesh.set_pictures(&self.scene.stamps);
                 s.mesh.begin_stroke(brush);
                 true
             }
@@ -596,6 +597,7 @@ impl Document {
                     return invalid(why);
                 }
                 let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                s.mesh.set_pictures(&self.scene.stamps);
                 let change = s.mesh.replay(stroke);
                 s.unsynced = true;
                 if !change.is_empty() {
@@ -1358,6 +1360,23 @@ impl Document {
                     return invalid(format!("no selection set {index}"));
                 }
                 self.scene.sets.remove(*index);
+            }
+            Command::AddStampPicture { name, side, pixels } => {
+                let picture = modelcraft_sculpt::StampPicture::new(name, *side, pixels.clone()).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                if let Some(old) = stamps.iter_mut().find(|p| p.id == picture.id) {
+                    old.name = picture.name;
+                } else {
+                    if stamps.len() >= modelcraft_sculpt::alpha::MAX_PICTURES {
+                        return invalid(format!("a document keeps at most {} stamp pictures; remove one first", modelcraft_sculpt::alpha::MAX_PICTURES));
+                    }
+                    stamps.push(picture);
+                }
+            }
+            Command::RemoveStampPicture { id } => {
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                let Some(at) = stamps.iter().position(|p| p.id == *id) else { return invalid(format!("no stamp picture {id}")) };
+                stamps.remove(at);
             }
             Command::Undo
             | Command::Redo

@@ -102,6 +102,8 @@ mod spline_tests;
 #[cfg(test)]
 mod stage_tests;
 #[cfg(test)]
+mod stamp_tests;
+#[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
