@@ -175,7 +175,9 @@ pub fn colors_from_picture(m: &PolyMesh, width: u32, height: u32, pixels: &[[f32
         .map(|c| {
             let uv = m.uv(c);
             // The same layout the map baker writes: u across, v up (row 0 at v = 1).
-            let (fx, fy) = (uv.x.rem_euclid(1.0) * w as f32 - 0.5, (1.0 - uv.y.rem_euclid(1.0)) * h as f32 - 0.5);
+            // UVs inside the square stay (1 is the right edge, not the left again); others tile.
+            let wrap = |t: f32| if (0.0..=1.0).contains(&t) { t } else { t.rem_euclid(1.0) };
+            let (fx, fy) = (wrap(uv.x) * w as f32 - 0.5, (1.0 - wrap(uv.y)) * h as f32 - 0.5);
             let (fx, fy) = (if fx.is_finite() { fx.max(0.0) } else { 0.0 }, if fy.is_finite() { fy.max(0.0) } else { 0.0 });
             let (x0, y0) = (fx as usize, fy as usize);
             let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
