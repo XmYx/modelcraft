@@ -375,6 +375,9 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
+    /// ([`crate::attr_graph::GraphCommand`]).
+    AttrGraph(crate::attr_graph::GraphCommand),
 }
 
 fn default_axis() -> u32 {
@@ -573,6 +576,7 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::AttrGraph(c) => c.label(),
         }
     }
 }

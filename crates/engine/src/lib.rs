@@ -29,6 +29,7 @@ pub mod spline;
 pub mod stage;
 mod undo;
 pub mod variants;
+pub mod attr_graph;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
 pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome, ShapeOp};
@@ -98,3 +99,5 @@ mod stage_tests;
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod attr_graph_tests;

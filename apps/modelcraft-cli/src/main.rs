@@ -208,6 +208,9 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             for (name, help) in modelcraft_engine::variants::COMMANDS {
                 println!("variant op={name}\t{help}");
             }
+            for (name, help) in modelcraft_engine::attr_graph::COMMANDS {
+                println!("attr_graph op={name}\t{help}");
+            }
             Ok(())
         }
         "new" => save(&mut Document::new(), arg(a, 0, "output file")?),
