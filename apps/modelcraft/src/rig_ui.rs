@@ -253,10 +253,10 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             // From the skeleton selected first to the active one; their top joints are the roots.
             let root = |app: &ModelApp, id: ObjectId| {
                 let mut r = id;
-                while let Some(p) = app.doc.scene.get(r).and_then(|o| o.parent).filter(|p| is_joint(app, *p)) {
-                    r = p;
-                    if r == id {
-                        break;
+                for _ in 0..modelcraft_engine::scene::MAX_DEPTH {
+                    match app.doc.scene.get(r).and_then(|o| o.parent).filter(|p| is_joint(app, *p)) {
+                        Some(p) => r = p,
+                        None => break,
                     }
                 }
                 r
