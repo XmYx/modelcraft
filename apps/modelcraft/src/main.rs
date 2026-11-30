@@ -180,6 +180,8 @@ mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;
 #[cfg(test)]
+mod sim_keys_ui_tests;
+#[cfg(test)]
 mod sim_kinds_ui_tests;
 #[cfg(test)]
 mod sim_soft_ui_tests;
