@@ -77,7 +77,7 @@ impl Camera {
         self.target + self.back() * self.distance
     }
     pub fn view(&self) -> Mat4 {
-        Mat4::look_at_rh(self.eye(), self.target, Vec3::Y)
+        glam::camera::rh::view::look_at_mat4(self.eye(), self.target, Vec3::Y)
     }
     fn near_far(&self) -> (f32, f32) {
         let d = self.distance.max(1e-3);
@@ -87,10 +87,10 @@ impl Camera {
         let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
         let (n, f) = self.near_far();
         match self.projection {
-            Projection::Perspective => Mat4::perspective_rh(self.fov_y, aspect, n, f),
+            Projection::Perspective => glam::camera::rh::proj::directx::perspective(self.fov_y, aspect, n, f),
             Projection::Orthographic => {
                 let h = self.distance * (self.fov_y * 0.5).tan();
-                Mat4::orthographic_rh(-h * aspect, h * aspect, -h, h, -f, f)
+                glam::camera::rh::proj::directx::orthographic(-h * aspect, h * aspect, -h, h, -f, f)
             }
         }
     }
