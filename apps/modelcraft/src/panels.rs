@@ -1193,7 +1193,11 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
         set_name(ui, &r.response, tl!("Falloff"));
         ui.end_row();
         ui.label(tl!("Stamp"));
-        let r = egui::ComboBox::from_id_salt("stamp").selected_text(stamp_label(app.brush.stamp)).show_ui(ui, |ui| {
+        let shown = match app.brush.stamp {
+            Stamp::Picture { id, .. } => crate::sculpt_alpha_ui::picture_name(app, id),
+            s => stamp_label(s),
+        };
+        let r = egui::ComboBox::from_id_salt("stamp").selected_text(shown).show_ui(ui, |ui| {
             for s in [Stamp::None, Stamp::Noise { scale: 6.0 }, Stamp::Rings { count: 4.0 }, Stamp::Square] {
                 ui.selectable_value(&mut app.brush.stamp, s, stamp_label(s));
             }
@@ -1204,6 +1208,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.brush.stamp = s;
                 }
             }
+            crate::sculpt_alpha_ui::stamp_entries(app, ui);
         });
         set_name(ui, &r.response, tl!("Stamp"));
         ui.end_row();
@@ -1252,6 +1257,7 @@ fn stamp_label(s: Stamp) -> String {
         Stamp::Rings { .. } => tl!("Rings"),
         Stamp::Square => tl!("Square"),
         Stamp::Image { alpha, .. } => crate::sculpt_ui::alpha_label(alpha),
+        Stamp::Picture { .. } => tl!("Imported picture"),
     }
 }
 

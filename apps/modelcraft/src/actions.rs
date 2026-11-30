@@ -61,6 +61,7 @@ pub enum Action {
     MaskInvert,
     MaskFill,
     MaskOp(modelcraft_engine::MaskOp),
+    Morph(modelcraft_engine::MorphOp),
     BrushBigger,
     BrushSmaller,
     DetailUp,
@@ -210,6 +211,9 @@ pub fn all() -> Vec<Action> {
         DetailUp,
         DetailDown,
         ShapeAdd,
+        Morph(modelcraft_engine::MorphOp::Store),
+        Morph(modelcraft_engine::MorphOp::Clear),
+        Morph(modelcraft_engine::MorphOp::Switch),
         LiveDetail,
         EvenRemesh,
         CloseHoles,
@@ -319,6 +323,7 @@ fn brush_label_id(k: BrushKind) -> &'static str {
         BrushKind::Rotate => "rotate",
         BrushKind::ElasticMove => "elastic_move",
         BrushKind::Scrape => "scrape",
+        BrushKind::Restore => "restore",
     }
 }
 
@@ -346,6 +351,7 @@ pub fn brush_label(k: BrushKind) -> String {
         BrushKind::Rotate => tl!("Rotate"),
         BrushKind::ElasticMove => tl!("Elastic Move"),
         BrushKind::Scrape => tl!("Scrape"),
+        BrushKind::Restore => tl!("Restore"),
     }
 }
 
@@ -411,6 +417,11 @@ impl Action {
             MaskClear => tl!("Clear Mask"),
             MaskInvert => tl!("Invert Mask"),
             MaskFill => tl!("Mask All"),
+            Morph(op) => match op {
+                modelcraft_engine::MorphOp::Store => tl!("Store Morph Target"),
+                modelcraft_engine::MorphOp::Clear => tl!("Clear Morph Target"),
+                modelcraft_engine::MorphOp::Switch => tl!("Switch with Morph Target"),
+            },
             MaskOp(op) => match op {
                 modelcraft_engine::MaskOp::Blur => tl!("Blur Mask"),
                 modelcraft_engine::MaskOp::Sharpen => tl!("Sharpen Mask"),
@@ -556,6 +567,11 @@ impl Action {
             MaskClear => "sculpt.mask_clear",
             MaskInvert => "sculpt.mask_invert",
             MaskFill => "sculpt.mask_fill",
+            Morph(op) => match op {
+                modelcraft_engine::MorphOp::Store => "sculpt.morph_store",
+                modelcraft_engine::MorphOp::Clear => "sculpt.morph_clear",
+                modelcraft_engine::MorphOp::Switch => "sculpt.morph_switch",
+            },
             MaskOp(op) => match op {
                 modelcraft_engine::MaskOp::Blur => "sculpt.mask_blur",
                 modelcraft_engine::MaskOp::Sharpen => "sculpt.mask_sharpen",
@@ -742,7 +758,7 @@ impl Action {
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
             | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
-            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
+            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",

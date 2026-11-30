@@ -68,3 +68,96 @@ fn bounce_limits_by_kind_are_set_by_keyboard_in_one_undo_step_each() {
     h.run();
     assert_eq!(h.state().doc.scene.render.lobe_bounces, [2, 2, 64]);
 }
+
+/// Focus a named number field, type a value and confirm it.
+fn type_into(h: &mut Harness<'static, ModelApp>, name: &str, text: &str) {
+    h.get_by_role_and_label(Role::SpinButton, name).focus();
+    h.run();
+    assert!(h.get_by_role_and_label(Role::SpinButton, name).is_focused(), "{name}");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.event(egui::Event::Text(text.into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
+#[test]
+fn a_cameras_lens_and_white_balance_are_set_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Camera");
+    let cam = h.state().selection[0];
+    let lens = |h: &Harness<'static, ModelApp>| match &h.state().doc.scene.get(cam).unwrap().kind {
+        modelcraft_engine::scene::ObjectKind::Camera { camera } => camera.clone(),
+        _ => panic!("not a camera"),
+    };
+    let undo = h.state().doc.undo.len();
+    type_into(&mut h, "Aperture blades (0 for round)", "6");
+    type_into(&mut h, "Lens distortion", "0.1");
+    type_into(&mut h, "White balance (kelvin)", "3200");
+    let c = lens(&h);
+    assert_eq!((c.blades, c.white_balance), (6, 3200.0));
+    assert!((c.distortion - 0.1).abs() < 1e-6);
+    assert_eq!(h.state().doc.undo.len(), undo + 3, "one undo step each");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(lens(&h).white_balance, modelcraft_engine::scene::stage::NEUTRAL_KELVIN);
+}
+
+#[test]
+fn half_float_exr_is_a_keyboard_toggle_that_needs_the_exr_format() {
+    let mut h = harness();
+    let exr = modelcraft_engine::scene::stage::RenderConfig { format: modelcraft_engine::scene::stage::OutputFormat::Exr, ..Default::default() };
+    settings_category(&mut h, "Save");
+    let png_box = h.get_by_role_and_label(Role::CheckBox, "Half floats (16-bit EXR)");
+    assert!(png_box.accesskit_node().is_disabled(), "a PNG has no half floats");
+    h.state_mut().doc.execute(Command::Stage(modelcraft_engine::StageCommand::SetRenderSettings { config: exr })).unwrap();
+    h.run();
+    h.run();
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::CheckBox, "Half floats (16-bit EXR)").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.run();
+    assert!(h.state().doc.scene.render.exr_half);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    assert!(h.get_by_role_and_label(Role::CheckBox, "Half floats (16-bit EXR)").is_focused());
+}
+
+#[test]
+fn the_render_view_saves_a_finished_render_as_exr_with_its_layers() {
+    let mut h = harness();
+    h.state_mut().render_view.width = 32;
+    h.state_mut().render_view.height = 24;
+    h.state_mut().render_view.samples = 2;
+    h.run();
+    let dir = std::env::temp_dir().join(format!("mc3-render-exr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("view.exr");
+    h.key_press(Key::F9);
+    for _ in 0..1500 {
+        h.step();
+        if !h.state().render_view.rendering() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.step();
+    crate::render_view::save_image(h.state_mut(), &path);
+    let bytes = std::fs::read(&path).unwrap();
+    // An OpenEXR file: its magic number, and the header's channel list names each layer as a
+    // NUL-terminated string (the layers' contents are checked in modelcraft-render's tests).
+    assert_eq!(bytes.get(..4), Some(&[0x76, 0x2f, 0x31, 0x01][..]));
+    for want in ["albedo.R", "N.X", "motion.X", "variance"] {
+        let needle = [want.as_bytes(), &[0]].concat();
+        assert!(bytes.windows(needle.len()).any(|w| w == needle.as_slice()), "{want} is a layer");
+    }
+    // A PNG name still saves the picture as shown.
+    crate::render_view::save_image(h.state_mut(), &dir.join("view.png"));
+    assert!(std::fs::metadata(dir.join("view.png")).is_ok_and(|m| m.len() > 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
