@@ -1,0 +1,1 @@
+- Rendering: limit diffuse, glossy and transmitted bounces separately and cap the brightest indirect sample (Render Settings, Quality; `modelcraft-cli render --diffuse-bounces`, `--glossy-bounces`, `--transmission-bounces`, `--clamp`).

@@ -44,9 +44,11 @@ struct Params {
     restir_neighbors: u32,
     restir_radius: f32,
     restir_history: f32,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    max_diffuse: u32,       // most bounces by kind of scattering
+    max_glossy: u32,
+    max_transmission: u32,
+    lens: vec4<f32>,          // x: aperture blades (0: round), y: blade turn, z: radial distortion
+    white_balance: vec4<f32>, // rgb: gain on every sample
 }
 
 struct Tri {
@@ -246,6 +248,20 @@ fn next2() -> vec2<f32> {
 
 fn next1() -> f32 {
     return next2().x;
+}
+
+// A uniform point in the regular polygon of `n` sides inscribed in the unit circle, turned by
+// `rotation` (the twin of craft-render-core's polygon_point).
+fn polygon_point(u: vec2<f32>, n: u32, rotation: f32) -> vec2<f32> {
+    let m = max(n, 3u);
+    let k = min(u.x * f32(m), f32(m) - 1e-4);
+    let i = floor(k);
+    let along = k - i;
+    let step = 2.0 * PI / f32(m);
+    let a0 = rotation + i * step;
+    let v0 = vec2<f32>(cos(a0), sin(a0));
+    let v1 = vec2<f32>(cos(a0 + step), sin(a0 + step));
+    return (v0 * (1.0 - along) + v1 * along) * sqrt(max(u.y, 0.0));
 }
 
 fn concentric_disk(u: vec2<f32>) -> vec2<f32> {
@@ -865,10 +881,11 @@ struct BsdfSample {
     wi: vec3<f32>,
     pdf: f32, // 0 when no direction was produced
     weight: vec3<f32>,
+    lobe: u32, // 0 diffuse, 1 glossy, 2 transmission
 }
 
 fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
-    var none = BsdfSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0));
+    var none = BsdfSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0u);
     var p = b.p;
     var acc = 0.0;
     var pick = DIFFUSE;
@@ -901,9 +918,15 @@ fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
     } else {
         wi = cosine_hemisphere(u);
     }
+    var kind = 0u;
+    if pick == COAT || pick == SPEC {
+        kind = 1u;
+    } else if pick == TRANSMIT {
+        kind = 2u;
+    }
     let fe = bsdf_eval(b, wi);
     if fe.w > 0.0 && finite3(fe.rgb) {
-        return BsdfSample(wi, fe.w, fe.rgb / fe.w);
+        return BsdfSample(wi, fe.w, fe.rgb / fe.w, kind);
     }
     return none;
 }
@@ -1401,6 +1424,10 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     // Cut-outs passed without spending a bounce (bounded, so a stack of them cannot loop forever).
     var passes = 0u;
     var depth = 0u;
+    // Bounces taken by kind (diffuse, glossy, transmission); `last` ends the path at this vertex
+    // when the bounce that led here went over its kind's limit.
+    var bounces = vec3<u32>(0u);
+    var last = false;
     loop {
         if depth > params.max_depth {
             break;
@@ -1499,7 +1526,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             }
         }
         var frame = frame_new(ns);
-        if depth == params.max_depth {
+        if depth == params.max_depth || last {
             if first {
                 f_albedo = m.base_color;
                 f_normal = frame.n;
@@ -1569,6 +1596,9 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             in_medium = front && max3(m.absorption) > 0.0;
             medium = m.absorption;
         }
+        bounces[bs.lobe] += 1u;
+        let limits = vec3<u32>(params.max_diffuse, params.max_glossy, params.max_transmission);
+        last = bounces[bs.lobe] > limits[bs.lobe];
         throughput *= bs.weight;
         prev_pdf = bs.pdf;
         if depth >= params.roulette_start {
@@ -1617,8 +1647,14 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
         (f32(x) + jitter.x) / f32(params.size.x) * 2.0 - 1.0,
         1.0 - (f32(y) + jitter.y) / f32(params.size.y) * 2.0,
     );
-    let sx = ndc.x * params.cam_origin.w;
-    let sy = ndc.y * params.cam_right.w;
+    var sx = ndc.x * params.cam_origin.w;
+    var sy = ndc.y * params.cam_right.w;
+    if params.lens.z != 0.0 {
+        let uv = vec2<f32>(sx, sy) / params.cam_right.w;
+        let f = 1.0 + params.lens.z * dot(uv, uv);
+        sx *= f;
+        sy *= f;
+    }
     var o = params.cam_origin.xyz;
     var d = params.cam_forward.xyz;
     if params.ortho != 0u {
@@ -1628,7 +1664,10 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
         d = normalize(dir);
         if params.cam_up.w > 0.0 {
             let focus = o + dir * params.cam_forward.w;
-            let l = concentric_disk(lens) * params.cam_up.w;
+            var l = concentric_disk(lens) * params.cam_up.w;
+            if params.lens.x >= 3.0 {
+                l = polygon_point(lens, u32(params.lens.x), params.lens.y) * params.cam_up.w;
+            }
             o += params.cam_right.xyz * l.x + params.cam_up.xyz * l.y;
             d = normalize(focus - o);
         }
@@ -1664,7 +1703,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let ndc = cr.ndc;
         let o = cr.o;
         let d = cr.d;
-        let l = radiance(o, d);
+        let l = radiance(o, d) * params.white_balance.rgb;
         acc += l;
         if ((params.first_sample + s) & 1u) == 1u {
             odd += l;
@@ -2160,7 +2199,7 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     rs_active = true;
     rs_killed = false;
     rs_resv = resv[plane * n + i];
-    let l = radiance(cr.o, cr.d);
+    let l = radiance(cr.o, cr.d) * params.white_balance.rgb;
     if rs_killed {
         // The kept point is hidden from this pixel: the history it would leave counts for nothing.
         resv[plane * n + i] = resv_empty();
