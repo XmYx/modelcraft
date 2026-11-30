@@ -1,0 +1,1 @@
+- Cameras: white balance (kelvin), lens distortion, and aperture blades that shape out-of-focus highlights, in the camera's Properties; renders on the processor and the graphics card use them.

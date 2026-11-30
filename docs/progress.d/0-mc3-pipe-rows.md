@@ -1,0 +1,1 @@
+| 2026-11-30 | Pipeline rows re-checked against the code: EXR and HDR as textures and lighting is done (material graph image nodes and `.mcmat` maps read both as linear float), and EXR panoramas now light the scene as well as Radiance HDR ones, from a Dome light, the Render View and `render --env`, with the size checked before any plane is allocated and truncated files refused |

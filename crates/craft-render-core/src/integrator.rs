@@ -5,7 +5,7 @@
 use craft_render_bvh::Ray;
 use glam::Vec3A;
 
-use crate::bsdf::Bsdf;
+use crate::bsdf::{Bsdf, Lobe};
 use crate::hair::{CurveSet, FibreHit, HairBsdf, fibre_frame, leave_fibre};
 use crate::light::LightSampling;
 use crate::material::Material;
@@ -50,6 +50,38 @@ pub struct IntegratorSettings {
     pub adaptive_splitting: bool,
     /// Resampled direct lighting at the first surface (see [`crate::restir`]).
     pub restir: crate::restir::RestirSettings,
+    /// Most bounces a path may take by each kind of scattering: diffuse, glossy and
+    /// transmission (indexed by [`lobe_index`]). A path whose next direction goes over its kind's
+    /// limit still finds the light it hits, then ends, exactly as at `max_depth`; 0 keeps only
+    /// direct light for that kind. The total stays bounded by `max_depth`. The guided estimator
+    /// counts the total only.
+    pub max_bounces_by_lobe: [u32; 3],
+}
+
+/// Bounces taken so far by each kind of scattering.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LobeBounces([u32; 3]);
+
+impl LobeBounces {
+    /// Count a bounce of `lobe`; `false` when that went over the limit (the next vertex is the
+    /// path's last).
+    pub(crate) fn take(&mut self, lobe: Lobe, limits: &[u32; 3]) -> bool {
+        let i = lobe_index(lobe);
+        let n = self.0.get(i).copied().unwrap_or(0).saturating_add(1);
+        if let Some(c) = self.0.get_mut(i) {
+            *c = n;
+        }
+        n <= limits.get(i).copied().unwrap_or(MAX_DEPTH)
+    }
+}
+
+/// Position of a lobe kind in [`IntegratorSettings::max_bounces_by_lobe`].
+pub fn lobe_index(lobe: Lobe) -> usize {
+    match lobe {
+        Lobe::Diffuse => 0,
+        Lobe::Glossy => 1,
+        Lobe::Transmission => 2,
+    }
 }
 
 impl Default for IntegratorSettings {
@@ -63,6 +95,7 @@ impl Default for IntegratorSettings {
             guiding: false,
             adaptive_splitting: false,
             restir: crate::restir::RestirSettings::default(),
+            max_bounces_by_lobe: [MAX_DEPTH; 3],
         }
     }
 }
@@ -115,6 +148,9 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     // Cut-outs passed without spending a bounce (bounded, so a stack of them cannot loop forever).
     let mut passes = 0u32;
     let mut depth = 0u32;
+    let mut bounces = LobeBounces::default();
+    // The kind of the bounce that led here went over its limit: this vertex ends the path.
+    let mut last = false;
     while depth <= max_depth {
         let tri = scene.accel.intersect(&ray);
         if !scene.curves.is_empty()
@@ -126,7 +162,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 let albedo = curves.params.sigma_a.to_array().map(|s| (-s).exp());
                 features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p) };
             }
-            if depth == max_depth {
+            if depth == max_depth || last {
                 break;
             }
             let step = fibre_step(scene, curves, &fh, &ray, sampler, cfg);
@@ -206,7 +242,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             };
             add(throughput * le * w, depth);
         }
-        if depth == max_depth {
+        if depth == max_depth || last {
             if first {
                 features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
             }
@@ -259,6 +295,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             // Crossed the surface: entering sets the object's absorption, leaving clears it.
             medium = if sf.front { Some(material.absorption()).filter(|s| s.max_element() > 0.0) } else { None };
         }
+        last = !bounces.take(bs.lobe, &cfg.max_bounces_by_lobe);
         throughput *= bs.weight;
         prev_pdf = bs.pdf;
         if depth >= cfg.roulette_start {
