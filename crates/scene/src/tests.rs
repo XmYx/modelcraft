@@ -518,3 +518,25 @@ fn material_presets_are_named_physical_and_old_materials_read_clear() {
     let back: Material = serde_json::from_str(&serde_json::to_string(&water).unwrap()).unwrap();
     assert_eq!(back, water);
 }
+
+proptest::proptest! {
+    /// Sanitizing twice gives the same transform bit for bit, so a saved, loaded or re-solved
+    /// pose never moves by rounding (normalizing an already unit quaternion again can move it).
+    #[test]
+    fn a_sanitized_transform_is_left_as_it_is(x in -1.0f32..1.0, y in -1.0f32..1.0, z in -1.0f32..1.0, w in -1.0f32..1.0) {
+        let t = Transform { rotation: glam::Quat::from_xyzw(x, y, z, w), ..Transform::default() }.sanitized();
+        proptest::prop_assert!((t.rotation.length() - 1.0).abs() < 1e-5);
+        proptest::prop_assert_eq!(t.sanitized(), t);
+    }
+}
+
+#[test]
+fn a_rotation_a_few_ulps_off_unit_length_is_kept() {
+    // The f32 result of normalizing a solved joint: its squared length is 1 + 2.3e-7.
+    let q = glam::Quat::from_xyzw(0.0, 0.0, -0.866_089_46, 0.499_889_25);
+    let t = Transform { rotation: q, ..Transform::default() };
+    assert_eq!(t.sanitized().rotation, q);
+    // Far from unit length is still normalized.
+    let t = Transform { rotation: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 2.0), ..Transform::default() };
+    assert_eq!(t.sanitized().rotation, glam::Quat::IDENTITY);
+}
