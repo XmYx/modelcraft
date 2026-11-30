@@ -122,11 +122,42 @@ pub struct Frame<'a> {
     pub hair: Vec<HairDraw<'a>>,
 }
 
+/// How the viewport shades surfaces: the studio light on each object's own colour, or one of a
+/// library of fixed looks for judging form (sculpting) whatever the materials are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Studio,
+    Clay,
+    Wax,
+    Chrome,
+    Toon,
+    Normals,
+}
+
+impl Look {
+    pub const ALL: [Look; 6] = [Look::Studio, Look::Clay, Look::Wax, Look::Chrome, Look::Toon, Look::Normals];
+
+    /// The number the shader reads.
+    fn index(self) -> f32 {
+        match self {
+            Look::Studio => 0.0,
+            Look::Clay => 1.0,
+            Look::Wax => 2.0,
+            Look::Chrome => 3.0,
+            Look::Toon => 4.0,
+            Look::Normals => 5.0,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraU {
     view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
+    /// x: the [`Look`].
+    look: [f32; 4],
 }
 
 #[repr(C)]
@@ -151,6 +182,7 @@ pub struct Renderer {
     draw_cap: u64,
     line_buf: Option<(wgpu::Buffer, u64)>,
     overlay_buf: Option<(wgpu::Buffer, u64)>,
+    look: Look,
 }
 
 fn uniform_layout(device: &wgpu::Device, dynamic: bool, label: &str) -> wgpu::BindGroupLayout {
@@ -280,6 +312,7 @@ impl Renderer {
             draw_cap: 64,
             line_buf: None,
             overlay_buf: None,
+            look: Look::Studio,
         }
     }
 
@@ -326,9 +359,14 @@ impl Renderer {
         }
     }
 
+    /// The look the next frames are shaded with.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
     /// Render a frame into `target` and submit it.
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &Target, frame: &Frame<'_>) {
-        let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array() };
+        let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array(), look: [self.look.index(), 0.0, 0.0, 0.0] };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
         let n = (frame.draws.len() + frame.hair.len()) as u64;
         if n > self.draw_cap {
@@ -463,6 +501,55 @@ mod tests {
     use super::*;
     use crate::camera::Camera;
     use modelcraft_mesh::{PolyMesh, Polygon};
+
+    #[test]
+    fn every_look_shades_the_quad_its_own_way_when_a_gpu_is_present() {
+        let Some((device, queue, _)) = headless() else { return };
+        let m = PolyMesh::build(
+            vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
+            vec![Polygon::new(vec![0, 1, 2, 3])],
+        )
+        .unwrap()
+        .0;
+        let mesh = GpuMesh::new(&device, &crate::buffers::mesh_data(&m));
+        let target = Target::new(&device, [32, 32]);
+        let mut r = Renderer::new(&device);
+        let cam = Camera { yaw: 0.0, pitch: 0.0, distance: 3.0, ..Default::default() };
+        let mut centres = Vec::new();
+        for look in Look::ALL {
+            r.set_look(look);
+            let frame = Frame {
+                view_proj: cam.view_proj(1.0),
+                eye: cam.eye(),
+                clear: [0.0, 0.0, 0.0, 1.0],
+                draws: vec![DrawItem {
+                    mesh: &mesh,
+                    model: Mat4::IDENTITY,
+                    color: [0.8, 0.8, 0.8, 1.0],
+                    selected: false,
+                    show_mask: false,
+                    patch_tint: false,
+                    uv_checker: false,
+                    roughness: 0.5,
+                }],
+                lines: &[],
+                overlay: &[],
+                hair: Vec::new(),
+            };
+            r.render(&device, &queue, &target, &frame);
+            let px = Renderer::readback(&device, &queue, &target).unwrap();
+            let c = (16 * 32 + 16) * 4;
+            centres.push([px[c], px[c + 1], px[c + 2]]);
+        }
+        for a in 0..centres.len() {
+            for b in a + 1..centres.len() {
+                assert_ne!(centres[a], centres[b], "{:?} and {:?} look the same", Look::ALL[a], Look::ALL[b]);
+            }
+        }
+        // The normals look shows the quad's normal (+Z) as blue.
+        let n = centres[5];
+        assert!(n[2] > n[0] && n[2] > n[1], "{n:?}");
+    }
 
     #[test]
     fn renders_a_quad_when_a_gpu_is_present() {
