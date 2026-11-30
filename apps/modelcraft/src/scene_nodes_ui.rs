@@ -138,14 +138,18 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             ui.label(crate::tlf!("Showing the first {n} of {count} objects.", n = MAX_SCENE_NODES, count = count));
         }
         let s = &mut app.scene_nodes;
-        // Keep where the editor first placed each node, so nodes stay put as the scene changes.
-        let placed = {
+        // Forget the places of objects that are gone (deleted, or undone away).
+        if s.positions.len() > count.min(MAX_SCENE_NODES) || s.positions.keys().any(|id| app.doc.scene.get(*id).is_none()) {
+            s.positions.retain(|id, _| app.doc.scene.get(*id).is_some());
+        }
+        // Keep where the editor first placed each node, so nodes stay put as the scene changes;
+        // the layout is only worked out on a frame where some object has no place yet.
+        if app.doc.scene.objects().iter().take(MAX_SCENE_NODES).any(|o| !s.positions.contains_key(&o.id)) {
             let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions };
-            let nodes = graph.nodes();
-            if nodes.iter().any(|n| n.pos.is_none()) { crate::node_editor::layout(&nodes, &graph.links()) } else { HashMap::new() }
-        };
-        for (id, p) in placed {
-            s.positions.entry(ObjectId(id)).or_insert(p);
+            let placed = crate::node_editor::layout(&graph.nodes(), &graph.links());
+            for (id, p) in placed {
+                s.positions.entry(ObjectId(id)).or_insert(p);
+            }
         }
         let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions };
         edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
