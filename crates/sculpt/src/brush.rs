@@ -177,9 +177,30 @@ pub enum Stamp {
         #[serde(default)]
         turn: f32,
     },
+    /// An imported picture ([`crate::alpha::StampPicture`]) named by its id, turned by `turn`
+    /// radians. A stroke whose picture the mesh does not have works as if it had no stamp.
+    Picture {
+        id: u32,
+        #[serde(default)]
+        turn: f32,
+    },
+}
+
+/// (`u`, `v`) turned by `turn` radians.
+fn turned(u: f32, v: f32, turn: f32) -> (f32, f32) {
+    let (s, c) = if turn.is_finite() { turn.sin_cos() } else { (0.0, 1.0) };
+    (u * c + v * s, v * c - u * s)
 }
 
 impl Stamp {
+    /// The turn of a picture stamp (built in or imported).
+    pub fn turn_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            Stamp::Image { turn, .. } | Stamp::Picture { turn, .. } => Some(turn),
+            _ => None,
+        }
+    }
+
     fn sample(&self, u: f32, v: f32) -> f32 {
         match *self {
             Stamp::None => 1.0,
@@ -195,9 +216,11 @@ impl Stamp {
             }
             Stamp::Rings { count } => 0.5 + 0.5 * ((u * u + v * v).sqrt() * count.clamp(1.0, 32.0) * std::f32::consts::TAU).cos(),
             Stamp::Image { alpha, turn } => {
-                let (s, c) = if turn.is_finite() { turn.sin_cos() } else { (0.0, 1.0) };
-                alpha.sample(u * c + v * s, v * c - u * s)
+                let (u, v) = turned(u, v, turn);
+                alpha.sample(u, v)
             }
+            // Sampled through the mesh's pictures in `apply`.
+            Stamp::Picture { .. } => 1.0,
             Stamp::Square => {
                 if u.abs().max(v.abs()) < 0.7 {
                     1.0
@@ -451,12 +474,21 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
         }
         // Weights and the area normal.
         let (tu, tv) = tangent_basis(view);
+        // An imported picture is looked up once per dab.
+        let picture = match b.stamp {
+            Stamp::Picture { id, turn } => m.pictures.get(id).map(|(px, side)| (px, side, turn)),
+            _ => None,
+        };
         let weigh = |v: &u32| {
             let p = m.positions.get(*v as usize).copied().unwrap_or_default();
             let d = p - center;
             let mut w = b.weight(d.length() / radius);
-            if b.stamp != Stamp::None {
-                w *= b.stamp.sample(d.dot(tu) / radius, d.dot(tv) / radius);
+            let (su, sv) = (d.dot(tu) / radius, d.dot(tv) / radius);
+            if let Some((px, side, turn)) = picture {
+                let (su, sv) = turned(su, sv, turn);
+                w *= crate::alpha::sample(px, side, su, sv);
+            } else if b.stamp != Stamp::None {
+                w *= b.stamp.sample(su, sv);
             }
             if b.kind != crate::BrushKind::Mask {
                 w *= 1.0 - m.mask.get(*v as usize).copied().unwrap_or(0.0).clamp(0.0, 1.0);

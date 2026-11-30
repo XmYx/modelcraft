@@ -22,7 +22,7 @@ pub mod stroke;
 use glam::Vec3;
 use modelcraft_mesh::PolyMesh;
 
-pub use alpha::Alpha;
+pub use alpha::{Alpha, StampPicture};
 pub use brush::{BrushKind, BrushSettings, Dab, Falloff, Stamp, Stroke, Symmetry};
 pub use bvh::Bvh;
 pub use groups::ScreenRegion;
@@ -58,6 +58,8 @@ pub struct SculptMesh {
     stamp: Vec<u32>,
     stamp_gen: u32,
     stroke: Option<StrokeState>,
+    /// Imported stamp pictures strokes may name ([`SculptMesh::set_pictures`]).
+    pictures: alpha::Pictures,
 }
 
 /// Who is next to whom: packed lists while the triangles are fixed, growable ones once live
@@ -187,9 +189,16 @@ impl SculptMesh {
             stamp: vec![0; n],
             stamp_gen: 0,
             stroke: None,
+            pictures: alpha::Pictures::default(),
         };
         s.recompute_all_normals();
         s
+    }
+
+    /// The imported stamp pictures strokes may name (the document's list); cheap when it has not
+    /// changed.
+    pub fn set_pictures(&mut self, pictures: &[alpha::StampPicture]) {
+        self.pictures.set(pictures);
     }
 
     pub fn vertex_count(&self) -> usize {

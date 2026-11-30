@@ -170,3 +170,142 @@ pub fn sample(pixels: &[f32], side: usize, u: f32, v: f32) -> f32 {
     let b = g(x0, y1) + (g(x1, y1) - g(x0, y1)) * fx;
     a + (b - a) * fy
 }
+
+/// Fewest and most samples on a side of an imported stamp picture.
+pub const MIN_PICTURE_SIDE: u32 = 4;
+pub const MAX_PICTURE_SIDE: u32 = 256;
+/// The side an imported image is resampled to.
+pub const IMPORT_SIDE: u32 = 128;
+/// Most imported pictures one document keeps.
+pub const MAX_PICTURES: usize = 64;
+/// Longest picture name, in characters.
+pub const MAX_PICTURE_NAME: usize = 64;
+
+/// An imported stamp picture: a square grid of grey values (0 black .. 255 white), row by row
+/// from the top. `id` is a hash of the size and the values, so the same picture always has the
+/// same id and a stroke that names it replays the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StampPicture {
+    pub id: u32,
+    pub name: String,
+    pub side: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Why a picture cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PictureError {
+    #[error("a stamp picture is {MIN_PICTURE_SIDE} to {MAX_PICTURE_SIDE} samples on a side")]
+    Side,
+    #[error("the picture has {got} values where {want} were expected")]
+    Size { got: usize, want: usize },
+    #[error("the image has no pixels")]
+    Empty,
+}
+
+/// FNV-1a over the side and the values.
+fn picture_id(side: u32, pixels: &[u8]) -> u32 {
+    let mut h: u32 = 0x811C_9DC5;
+    for b in side.to_le_bytes().iter().chain(pixels) {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+impl StampPicture {
+    /// A picture from `side * side` grey values; the name is trimmed to [`MAX_PICTURE_NAME`].
+    pub fn new(name: &str, side: u32, pixels: Vec<u8>) -> Result<StampPicture, PictureError> {
+        if !(MIN_PICTURE_SIDE..=MAX_PICTURE_SIDE).contains(&side) {
+            return Err(PictureError::Side);
+        }
+        let want = (side * side) as usize;
+        if pixels.len() != want {
+            return Err(PictureError::Size { got: pixels.len(), want });
+        }
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_PICTURE_NAME).collect();
+        Ok(StampPicture { id: picture_id(side, &pixels), name, side, pixels })
+    }
+
+    /// Fit a grey image (`width * height` values in 0..1, row by row from the top) into a square
+    /// of `side` samples, keeping its proportions (the rest is black) by averaging the source
+    /// pixels that fall in each sample. The work is bounded by the source size plus `side²`.
+    pub fn from_gray(name: &str, width: u32, height: u32, values: &[f32], side: u32) -> Result<StampPicture, PictureError> {
+        let side = side.clamp(MIN_PICTURE_SIDE, MAX_PICTURE_SIDE);
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 {
+            return Err(PictureError::Empty);
+        }
+        if values.len() != w.saturating_mul(h) {
+            return Err(PictureError::Size { got: values.len(), want: w.saturating_mul(h) });
+        }
+        let s = side as usize;
+        // The image's longer side spans the square; the shorter one is centred.
+        let scale = s as f64 / w.max(h) as f64;
+        let (fw, fh) = (w as f64 * scale, h as f64 * scale);
+        let (ox, oy) = ((s as f64 - fw) * 0.5, (s as f64 - fh) * 0.5);
+        let mut sum = vec![0.0f64; s * s];
+        let mut count = vec![0u32; s * s];
+        for y in 0..h {
+            let ty = ((oy + (y as f64 + 0.5) * scale) as usize).min(s - 1);
+            for x in 0..w {
+                let tx = ((ox + (x as f64 + 0.5) * scale) as usize).min(s - 1);
+                let v = values.get(x + y * w).copied().unwrap_or(0.0);
+                let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+                if let (Some(a), Some(c)) = (sum.get_mut(tx + ty * s), count.get_mut(tx + ty * s)) {
+                    *a += f64::from(v);
+                    *c += 1;
+                }
+            }
+        }
+        // A sample no source pixel landed in (an image smaller than the square) takes the
+        // nearest source pixel instead.
+        let mut pixels = Vec::with_capacity(s * s);
+        for ty in 0..s {
+            for tx in 0..s {
+                let k = tx + ty * s;
+                let c = count.get(k).copied().unwrap_or(0);
+                let v = if c > 0 {
+                    sum.get(k).copied().unwrap_or(0.0) / f64::from(c)
+                } else {
+                    let sx = (tx as f64 + 0.5 - ox) / scale;
+                    let sy = (ty as f64 + 0.5 - oy) / scale;
+                    if sx < 0.0 || sy < 0.0 || sx >= w as f64 || sy >= h as f64 {
+                        0.0
+                    } else {
+                        f64::from(values.get(sx as usize + sy as usize * w).copied().unwrap_or(0.0).clamp(0.0, 1.0))
+                    }
+                };
+                pixels.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        StampPicture::new(name, side, pixels)
+    }
+
+    /// The values as 0..1, for [`sample`].
+    pub fn values(&self) -> Vec<f32> {
+        self.pixels.iter().map(|p| f32::from(*p) / 255.0).collect()
+    }
+}
+
+/// Imported pictures ready to sample, kept by a sculpt mesh.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Pictures {
+    list: Vec<(u32, usize, Vec<f32>)>,
+}
+
+impl Pictures {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.list.iter().map(|(id, _, _)| *id)
+    }
+    pub(crate) fn set(&mut self, pictures: &[StampPicture]) {
+        if self.list.len() == pictures.len() && self.ids().zip(pictures).all(|(a, b)| a == b.id) {
+            return;
+        }
+        self.list = pictures.iter().take(MAX_PICTURES).filter(|p| p.pixels.len() == (p.side * p.side) as usize).map(|p| (p.id, p.side as usize, p.values())).collect();
+    }
+    /// The values and side of picture `id`.
+    pub(crate) fn get(&self, id: u32) -> Option<(&[f32], usize)> {
+        self.list.iter().find(|(i, _, _)| *i == id).map(|(_, side, v)| (v.as_slice(), *side))
+    }
+}

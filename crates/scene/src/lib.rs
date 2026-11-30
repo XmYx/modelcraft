@@ -1051,6 +1051,14 @@ pub struct Scene {
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
+    /// history does not copy the pictures.
+    #[serde(default, skip_serializing_if = "stamps_empty")]
+    pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+}
+
+fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
+    s.is_empty()
 }
 
 #[allow(clippy::borrowed_box)]

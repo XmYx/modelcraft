@@ -229,6 +229,8 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::set_template` | Show objects for reference only (not picked in the viewport): ids, template |
 | `cmd::add_selection_set` | Remember a selection: name, ids |
 | `cmd::remove_selection_set` | Forget a selection set: index |
+| `cmd::add_stamp_picture` | Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn} |
+| `cmd::remove_stamp_picture` | Remove an imported stamp picture: id |
 | `cmd::import_file` | Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit) |
 | `cmd::begin_sculpt` | Start sculpting a mesh object: id |
 | `cmd::end_sculpt` | Stop sculpting |
