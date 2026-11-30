@@ -43,7 +43,10 @@ fn a_graph_drives_an_attribute_and_undo_takes_each_edit_back() {
     let graph_constraints = d.scene.constraints.list().iter().filter(|c| c.name.starts_with(CONSTRAINT_PREFIX)).count();
     assert_eq!(graph_constraints, 1, "one constraint per driven node");
     // Changing the remap rewrites the formula.
-    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"set","id":{remap},"node":{{"kind":"remap","in_min":0,"in_max":90,"out_min":0,"out_max":4,"clamp":true}}}}"#));
+    run(
+        &mut d,
+        &format!(r#"{{"cmd":"attr_graph","op":"set","id":{remap},"node":{{"kind":"remap","in_min":0,"in_max":90,"out_min":0,"out_max":4,"clamp":true}}}}"#),
+    );
     assert!((d.scene.attr(door, "translate.y").unwrap() - 4.0).abs() < 1e-4);
     // Undo the settings change, then the lever moves, then the link: nothing drives the door.
     d.execute(Command::Undo).unwrap();
@@ -107,7 +110,13 @@ fn a_cycle_through_attributes_is_reported_and_deleted_objects_leave_the_graph() 
     }
     // Deleting the lever: its nodes lose their object and the door's formula goes.
     d.execute(Command::Delete { ids: vec![lever] }).unwrap();
-    assert!(d.scene.attr_graph.nodes.iter().all(|n| !matches!(&n.kind, NodeKind::Driver { object: Some(o), .. } | NodeKind::Driven { object: Some(o), .. } if *o == lever)));
+    assert!(
+        d.scene
+            .attr_graph
+            .nodes
+            .iter()
+            .all(|n| !matches!(&n.kind, NodeKind::Driver { object: Some(o), .. } | NodeKind::Driven { object: Some(o), .. } if *o == lever))
+    );
     assert!(d.scene.constraints.formula(door, "translate.y").is_none());
     assert!(crate::attr_graph::problems(&d).values().any(|m| m.contains("driver has no object")));
 }

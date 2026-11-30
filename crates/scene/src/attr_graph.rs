@@ -484,7 +484,14 @@ impl AttrGraph {
 
     /// Append the formula of node `id`'s output. `budget` caps the nodes visited (the graph has
     /// no loops, but a node feeding many inputs is written once per use).
-    fn write(&self, id: u64, inputs: &BTreeMap<(u64, usize), &GraphLink>, has_attr: &dyn Fn(ObjectId, &str) -> bool, s: &mut String, budget: &mut usize) -> Result<(), String> {
+    fn write(
+        &self,
+        id: u64,
+        inputs: &BTreeMap<(u64, usize), &GraphLink>,
+        has_attr: &dyn Fn(ObjectId, &str) -> bool,
+        s: &mut String,
+        budget: &mut usize,
+    ) -> Result<(), String> {
         if *budget == 0 || s.len() > MAX_SOURCE {
             return Err(format!("the chain is longer than one formula holds ({MAX_SOURCE} characters)"));
         }

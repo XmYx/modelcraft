@@ -20,6 +20,7 @@
 
 pub mod anim;
 pub mod attr;
+pub mod attr_graph;
 pub mod constraint;
 mod eval;
 pub mod generator;
@@ -35,7 +36,6 @@ pub mod spline_gen;
 pub mod splines;
 pub mod stage;
 pub mod variants;
-pub mod attr_graph;
 
 use std::sync::Arc;
 

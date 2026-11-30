@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
@@ -29,7 +30,6 @@ pub mod spline;
 pub mod stage;
 mod undo;
 pub mod variants;
-pub mod attr_graph;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
 pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome, ShapeOp};
@@ -63,6 +63,8 @@ pub use modelcraft_uvpack as uvpack;
 
 #[cfg(test)]
 mod anim_tests;
+#[cfg(test)]
+mod attr_graph_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
@@ -101,5 +103,3 @@ mod stage_tests;
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
-#[cfg(test)]
-mod attr_graph_tests;

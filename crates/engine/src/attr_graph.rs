@@ -166,7 +166,8 @@ pub fn sync(doc: &mut Document) -> Vec<String> {
 /// Why each driven node drives nothing, by node id (for the window).
 pub fn problems(doc: &Document) -> BTreeMap<u64, String> {
     let scene = &doc.scene;
-    let mut out: BTreeMap<u64, String> = scene.attr_graph.compile(&|o, p| scene.attr(o, p).is_some()).into_iter().filter_map(|(id, r)| r.err().map(|e| (id, e))).collect();
+    let mut out: BTreeMap<u64, String> =
+        scene.attr_graph.compile(&|o, p| scene.attr(o, p).is_some()).into_iter().filter_map(|(id, r)| r.err().map(|e| (id, e))).collect();
     // What the solve reported about the constraints that exist (a cycle through attributes).
     for p in scene.constraints.problems() {
         if let Some(node) = scene.constraints.get(p.constraint).and_then(|c| node_of(&c.name)) {

@@ -143,7 +143,11 @@ fn a_node_that_drives_nothing_says_why_and_a_condition_has_four_inputs() {
     let drive = add_node(&mut h, "Drive Attribute");
     // No object yet: the node's second line says so.
     let title = format!("Drive Attribute {drive}");
-    let says = h.root().query_all(egui_kittest::kittest::by()).filter_map(|n| n.accesskit_node().label()).any(|l| l.starts_with(&title) && l.contains("choose the object"));
+    let says = h
+        .root()
+        .query_all(egui_kittest::kittest::by())
+        .filter_map(|n| n.accesskit_node().label())
+        .any(|l| l.starts_with(&title) && l.contains("choose the object"));
     assert!(says, "the node says what it needs");
     // A condition node has four named inputs and a test to choose.
     let cond = add_node(&mut h, "Condition");

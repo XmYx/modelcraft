@@ -266,7 +266,8 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
         NodeKind::Driver { object, path } | NodeKind::Driven { object, path } => {
             done |= object_pick(ui, ("attr-node-object", id), tl!("Object"), &objects, object);
             // The attribute list is built only for the chosen object.
-            let paths: Vec<String> = object.and_then(|o| scene.get(o)).map(|o| modelcraft_engine::scene::attr::list(o).into_iter().map(|(p, _)| p).collect()).unwrap_or_default();
+            let paths: Vec<String> =
+                object.and_then(|o| scene.get(o)).map(|o| modelcraft_engine::scene::attr::list(o).into_iter().map(|(p, _)| p).collect()).unwrap_or_default();
             if !paths.is_empty() {
                 let cur = paths.iter().position(|p| p == path).unwrap_or(0);
                 if let Some(i) = pick(ui, ("attr-node-path", id), tl!("Attribute"), cur, &paths) {
