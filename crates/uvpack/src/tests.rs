@@ -1,5 +1,5 @@
 use super::*;
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
 use modelcraft_ops::{edit, primitives::Primitive};
 use proptest::prelude::*;
@@ -286,8 +286,8 @@ fn spherical_projection_handles_the_poles() {
 fn camera_projection_follows_the_view() {
     let m = Primitive::Plane { width: 2.0, depth: 2.0, segments: 2 }.build().unwrap();
     // Look straight down at the plane, +X to the right and -Z up on screen, like a planar projection.
-    let view = Mat4::look_at_rh(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
-    let proj = Mat4::orthographic_rh(-1.0, 1.0, -1.0, 1.0, 0.1, 10.0);
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    let proj = glam::camera::rh::proj::directx::orthographic(-1.0, 1.0, -1.0, 1.0, 0.1, 10.0);
     let cam = ProjectOptions { fit: Fit::None, ..ProjectOptions::new(Projection::Camera { view_proj: (proj * view).to_cols_array() }) };
     let out = project_mesh(&m, &cam).unwrap();
     let planar = project_mesh(&m, &ProjectOptions::new(Projection::Planar { from: Axis::PosY })).unwrap();
@@ -352,7 +352,7 @@ proptest! {
             1 => Projection::Box,
             2 => Projection::Cylindrical { axis: Axis::ALL[(seed % 6) as usize] },
             3 => Projection::Spherical { axis: Axis::ALL[(seed % 6) as usize] },
-            _ => Projection::Camera { view_proj: Mat4::perspective_rh(1.0, 1.0, 0.1, 100.0).to_cols_array() },
+            _ => Projection::Camera { view_proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0).to_cols_array() },
         };
         let fit = [Fit::None, Fit::Uniform, Fit::Stretch][fit as usize];
         match project(&m, &ProjectOptions { projection, fit, faces: vec![] }) {
@@ -411,17 +411,17 @@ fn an_exhausted_budget_falls_back_to_shelves_and_stays_valid() {
 fn faces_behind_the_camera_keep_their_uvs() {
     let m = Primitive::Plane { width: 2.0, depth: 2.0, segments: 2 }.build().unwrap();
     // A perspective camera at height 1 looking down: the plane is in front. Moving the camera below the plane puts it behind.
-    let proj = Mat4::perspective_rh(1.0, 1.0, 0.1, 100.0);
-    let front = Mat4::look_at_rh(Vec3::new(0.0, 3.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    let proj = glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0);
+    let front = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 3.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
     let ok = project(&m, &ProjectOptions { fit: Fit::None, ..ProjectOptions::new(Projection::Camera { view_proj: (proj * front).to_cols_array() }) }).unwrap();
     assert_ne!(ok, m.corner_uvs());
-    let behind = Mat4::look_at_rh(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, -6.0, 0.0), Vec3::NEG_Z);
+    let behind = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, -6.0, 0.0), Vec3::NEG_Z);
     let out =
         project(&m, &ProjectOptions { fit: Fit::None, ..ProjectOptions::new(Projection::Camera { view_proj: (proj * behind).to_cols_array() }) }).unwrap();
     assert_eq!(out, m.corner_uvs(), "nothing is in front of the camera, so nothing is projected");
     // A face straddling the camera plane is skipped, the others are projected.
     let tall = Primitive::Plane { width: 2.0, depth: 8.0, segments: 4 }.build().unwrap();
-    let cam = Mat4::look_at_rh(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.5, -1.0), Vec3::Y);
+    let cam = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.5, -1.0), Vec3::Y);
     let o = project(&tall, &ProjectOptions { fit: Fit::None, ..ProjectOptions::new(Projection::Camera { view_proj: (proj * cam).to_cols_array() }) }).unwrap();
     assert!(o.iter().all(|u| u.is_finite() && u.abs().max_element() < 1e4), "no huge values from w near zero");
 }
