@@ -122,6 +122,8 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.separator();
                 for o in crate::crease_ui::ALL {
                     action_button(app, ui, Action::Crease(o));
+                }
+                ui.separator();
                 for o in crate::poly_ui::ALL {
                     action_button(app, ui, Action::Poly(o));
                 }

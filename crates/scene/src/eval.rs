@@ -619,6 +619,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             let mut out = m.clone();
             out.update_edge_tags(edges, |t| t.hard = *hard);
             Ok(out)
+        }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;
             let (len, what) = match elements {
@@ -628,10 +629,13 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             };
             edit::check_selection(ids, len, what)?;
             modelcraft_ops::polyedit::collapse(m, *elements, ids)
+        }
         StepOp::Poke { faces, offset } => {
             edit::check_selection(faces, nf, "face")?;
             modelcraft_ops::polyedit::poke(m, faces, *offset)
+        }
         StepOp::SpinEdges { edges } => {
+            edit::check_selection(edges, ne, "edge")?;
             let (out, turned) = modelcraft_ops::polyedit::spin_edges(m, edges)?;
             if turned < edges.len() {
                 warnings.push(format!(
@@ -640,6 +644,8 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
                     edges.len()
                 ));
             }
+            Ok(out)
+        }
         StepOp::Quadrangulate { faces, angle } => {
             edit::check_selection(faces, nf, "face")?;
             modelcraft_ops::polyedit::quadrangulate(m, faces, *angle).map(|(out, _)| out)
