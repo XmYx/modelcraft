@@ -1171,6 +1171,7 @@ impl Scene {
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        self.stamps = std::sync::Arc::new(modelcraft_sculpt::alpha::repaired(&self.stamps));
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));

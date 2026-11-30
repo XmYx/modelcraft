@@ -157,7 +157,7 @@ fn hash(x: f32, y: f32, salt: u32) -> f32 {
 
 /// Bilinear sample of a square picture at (`u`, `v`) in −1..1; 0 outside or for a bad picture.
 pub fn sample(pixels: &[f32], side: usize, u: f32, v: f32) -> f32 {
-    if side == 0 || pixels.len() != side * side || !(u.is_finite() && v.is_finite()) || u.abs() > 1.0 || v.abs() > 1.0 {
+    if side == 0 || side.checked_mul(side) != Some(pixels.len()) || !(u.is_finite() && v.is_finite()) || u.abs() > 1.0 || v.abs() > 1.0 {
         return 0.0;
     }
     let f = |t: f32| ((t * 0.5 + 0.5) * side as f32 - 0.5).clamp(0.0, side as f32 - 1.0);
@@ -219,7 +219,7 @@ impl StampPicture {
         if !(MIN_PICTURE_SIDE..=MAX_PICTURE_SIDE).contains(&side) {
             return Err(PictureError::Side);
         }
-        let want = (side * side) as usize;
+        let want = area(side) as usize;
         if pixels.len() != want {
             return Err(PictureError::Size { got: pixels.len(), want });
         }
@@ -288,6 +288,29 @@ impl StampPicture {
     }
 }
 
+/// A picture list read from a file, made safe: at most [`MAX_PICTURES`], each with a side in
+/// range, the right number of values, a clean name and the id its values give (a forged id is
+/// replaced, so a stroke can never name a picture it was not made with); repeated ids keep the
+/// first.
+pub fn repaired(pictures: &[StampPicture]) -> Vec<StampPicture> {
+    let mut out: Vec<StampPicture> = Vec::new();
+    for p in pictures {
+        if out.len() >= MAX_PICTURES {
+            break;
+        }
+        let Ok(p) = StampPicture::new(&p.name, p.side, p.pixels.clone()) else { continue };
+        if !out.iter().any(|q| q.id == p.id) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The number of values a picture of `side` holds, without overflowing.
+fn area(side: u32) -> u64 {
+    u64::from(side) * u64::from(side)
+}
+
 /// Imported pictures ready to sample, kept by a sculpt mesh.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pictures {
@@ -302,8 +325,12 @@ impl Pictures {
         if self.list.len() == pictures.len() && self.ids().zip(pictures).all(|(a, b)| a == b.id) {
             return;
         }
-        self.list =
-            pictures.iter().take(MAX_PICTURES).filter(|p| p.pixels.len() == (p.side * p.side) as usize).map(|p| (p.id, p.side as usize, p.values())).collect();
+        self.list = pictures
+            .iter()
+            .take(MAX_PICTURES)
+            .filter(|p| (MIN_PICTURE_SIDE..=MAX_PICTURE_SIDE).contains(&p.side) && p.pixels.len() as u64 == area(p.side))
+            .map(|p| (p.id, p.side as usize, p.values()))
+            .collect();
     }
     /// The values and side of picture `id`.
     pub(crate) fn get(&self, id: u32) -> Option<(&[f32], usize)> {

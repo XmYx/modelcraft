@@ -243,3 +243,24 @@ fn an_imported_picture_shapes_the_dab_and_replays_the_same() {
     u.replay(&recorded);
     assert!(moved(&u, 1.0) > 0 && moved(&u, -1.0) > 0);
 }
+
+#[test]
+fn hostile_picture_lists_are_dropped_not_trusted() {
+    // A side whose square overflows 32 bits panicked in debug builds before the area was taken
+    // in 64 bits.
+    let huge = StampPicture { id: 1, name: "huge".into(), side: 65_536, pixels: Vec::new() };
+    let wrong = StampPicture { id: 2, name: "short".into(), side: 8, pixels: vec![0; 10] };
+    let good = StampPicture::new("ok", 4, vec![255; 16]).unwrap();
+    let forged = StampPicture { id: good.id.wrapping_add(1), ..good.clone() };
+    let mut s = ball(8);
+    s.set_pictures(&[huge.clone(), wrong.clone(), good.clone()]);
+    assert!(s.pictures.get(1).is_none() && s.pictures.get(2).is_none());
+    assert!(s.pictures.get(good.id).is_some());
+    // Repairing a list read from a file: bad ones go, a forged id is replaced by the real one,
+    // a repeat keeps the first, the count is capped.
+    let fixed = crate::alpha::repaired(&[huge, wrong, forged, good.clone()]);
+    assert_eq!(fixed, vec![good.clone()]);
+    let many: Vec<StampPicture> = (0..200u32).map(|k| StampPicture::new("p", 4, k.to_le_bytes().repeat(4)).unwrap()).collect();
+    assert_eq!(crate::alpha::repaired(&many).len(), crate::alpha::MAX_PICTURES);
+    assert_eq!(crate::alpha::sample(&[], usize::MAX, 0.0, 0.0), 0.0, "a side whose square overflows samples as empty");
+}
