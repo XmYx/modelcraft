@@ -695,3 +695,17 @@ fn glossy_and_transmission_limits_darken_only_what_they_limit() {
         assert!(lum(&cut) < lum(&full) * 1.001, "{limits:?}: {} vs {}", lum(&cut), lum(&full));
     }
 }
+
+#[test]
+fn white_balance_scales_every_sample_by_its_gain() {
+    // Same samples, so the gained film is the plain one times the gain, channel by channel.
+    let plain = render(scenes::cornell_box().unwrap(), 16, 16, 4, IntegratorSettings::default());
+    let mut scene = scenes::cornell_box().unwrap();
+    scene.camera.white_balance = Vec3::new(2.0, 1.0, 0.5);
+    let warm = render(scene, 16, 16, 4, IntegratorSettings::default());
+    for (a, b) in warm.sum.iter().zip(&plain.sum) {
+        for (k, g) in [2.0f32, 1.0, 0.5].into_iter().enumerate() {
+            assert!((a[k] - b[k] * g).abs() <= 1e-4 * (1.0 + b[k].abs()), "{a:?} vs {b:?}");
+        }
+    }
+}
