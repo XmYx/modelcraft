@@ -1,0 +1,1 @@
+- Sculpting: Store Morph Target keeps the current shape, and the new Restore brush paints the surface back to it (or, inverted, further away). Switch with Morph Target swaps the two.

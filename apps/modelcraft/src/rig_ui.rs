@@ -37,10 +37,11 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    FollowSpline,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 28] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +69,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::FollowSpline,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +101,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::FollowSpline => tl!("Follow Spline"),
         }
     }
 
@@ -131,6 +134,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::FollowSpline => "rig.follow_spline",
         }
     }
 

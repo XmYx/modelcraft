@@ -48,6 +48,11 @@ fn every_brush_changes_something_and_stays_finite() {
             // Roughen first so there is something to smooth.
             stroke(&mut s, BrushSettings { stamp: Stamp::Noise { scale: 8.0 }, ..BrushSettings::new(BrushKind::Draw, 0.5) }, &[Vec3::Y]);
         }
+        if *kind == BrushKind::Restore {
+            // A target to go back to, then something to undo.
+            s.set_morph(Some(std::sync::Arc::new(s.positions.clone())));
+            stroke(&mut s, BrushSettings::new(BrushKind::Draw, 0.5), &[Vec3::Y]);
+        }
         let before = (s.positions.clone(), s.mask.clone());
         s.begin_stroke(BrushSettings::new(*kind, 0.4));
         for i in 0..5 {

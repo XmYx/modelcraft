@@ -40,6 +40,18 @@ pub enum DetailOp {
     Down,
 }
 
+/// The morph target of the mesh being sculpted: the shape the Restore brush brings it back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphOp {
+    /// Keep the current shape as the target.
+    Store,
+    /// Forget the target.
+    Clear,
+    /// Swap the current shape and the target.
+    Switch,
+}
+
 /// Edit the shape layers of a sculpt layer (named offsets, each blended with its own strength).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +191,11 @@ pub enum Command {
         #[serde(default)]
         clear_target: bool,
     },
+    /// Bind a wrap deformer to its target as both are now: each point of the mesh keeps where it
+    /// sits from the target surface from then on.
+    BindWrap {
+        id: ObjectId,
+    },
     SetArray {
         id: ObjectId,
         array: Array,
@@ -251,6 +268,18 @@ pub enum Command {
     RemoveSelectionSet {
         index: usize,
     },
+    /// Add an imported sculpt stamp picture to the document: `side * side` grey values (0..255,
+    /// row by row from the top). Strokes name it by its id (`Stamp::Picture`), a hash of the
+    /// values; adding the same picture again only renames it.
+    AddStampPicture {
+        name: String,
+        side: u32,
+        pixels: Vec<u8>,
+    },
+    /// Remove the imported stamp picture with this id (strokes that name it keep their result).
+    RemoveStampPicture {
+        id: u32,
+    },
     /// Import a glTF/GLB/OBJ/STL/PLY file as new objects.
     Import {
         path: String,
@@ -281,6 +310,11 @@ pub enum Command {
     SculptShape {
         id: ObjectId,
         op: ShapeOp,
+    },
+    /// Store, clear or switch the morph target of the mesh being sculpted.
+    SculptMorph {
+        id: ObjectId,
+        op: MorphOp,
     },
     /// Make patches on the mesh being sculpted.
     SculptGroups {
@@ -408,7 +442,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_symmetry", "Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z)"),
     (
         "add_deformer",
-        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, formula) under target",
+        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target",
     ),
     ("add_cloner", "Add a clone generator (linear, radial, grid, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
@@ -427,8 +461,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cage_levels", "Change a smooth cage's levels: id, levels"),
     (
         "set_deformer",
-        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or shrink-wrap target: id, deformer, limits?, target?, clear_target?",
+        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
     ),
+    ("bind_wrap", "Bind a wrap deformer to its target as both are now: id"),
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
@@ -436,7 +471,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
-        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, trim_plane {point, normal, cap}, decimate {ratio}): id, op",
+        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio}): id, op",
     ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
@@ -446,6 +481,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_template", "Show objects for reference only (not picked in the viewport): ids, template"),
     ("add_selection_set", "Remember a selection: name, ids"),
     ("remove_selection_set", "Forget a selection set: index"),
+    (
+        "add_stamp_picture",
+        "Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn}",
+    ),
+    ("remove_stamp_picture", "Remove an imported stamp picture: id"),
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
@@ -465,6 +505,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
+    ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
         "Edit shape layers: id, op (add {name?}, remove {index}, merge {index}, strength {index, strength}, select {index or null}, rename {index, name})",
@@ -503,6 +544,7 @@ impl Command {
             Command::SetPrimitive { .. } => "Primitive settings".into(),
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
+            Command::BindWrap { .. } => "Bind wrap".into(),
             Command::SetArray { .. } => "Array settings".into(),
             Command::SetSymmetry { .. } => "Symmetry settings".into(),
             Command::SetField { .. } => "Field settings".into(),
@@ -518,6 +560,8 @@ impl Command {
             Command::SetTemplate { .. } => "Reference only".into(),
             Command::AddSelectionSet { .. } => "Add selection set".into(),
             Command::RemoveSelectionSet { .. } => "Remove selection set".into(),
+            Command::AddStampPicture { .. } => "Import stamp picture".into(),
+            Command::RemoveStampPicture { .. } => "Remove stamp picture".into(),
             Command::Import { .. } => "Import".into(),
             Command::BeginSculpt { .. } => "Start sculpting".into(),
             Command::EndSculpt => "Stop sculpting".into(),
@@ -532,6 +576,12 @@ impl Command {
                 ShapeOp::Strength { .. } => "Shape layer strength",
                 ShapeOp::Select { .. } => "Select shape layer",
                 ShapeOp::Rename { .. } => "Rename shape layer",
+            }
+            .into(),
+            Command::SculptMorph { op, .. } => match op {
+                MorphOp::Store => "Store morph target",
+                MorphOp::Clear => "Clear morph target",
+                MorphOp::Switch => "Switch with morph target",
             }
             .into(),
             Command::SculptGroups { op, .. } => match op {
