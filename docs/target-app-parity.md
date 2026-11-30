@@ -303,10 +303,10 @@ Weight: 5
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Cloner: linear, radial, grid, honeycomb, on-object modes | C M | P | L | Clones object: linear, radial, grid, scatter, surface and vertex layouts, seeded; no honeycomb or per-clone selections |
+| Cloner: linear, radial, grid, honeycomb, on-object modes | C M | D | L | Clones object: linear, radial, grid, honeycomb (shifted rows packed for six neighbours, across any axis), scatter, surface and vertex layouts, seeded and capped at 10,000 clones (`honeycomb_rows_are_shifted_packed_and_centred`, `clone_weights_ui_tests`) |
 | Effectors: plain, random, shader, step, delay, time, target, formula | C M | P | L | Clone modifiers: plain, random, noise (shader), step, delay (time based, follows the timeline) and target, and formula (a factor from the clone's index, count, place and the time; capped at 2 097 152 steps), each acting on position, rotation, scale and tint, stacked in order; no mesh-sampled shader |
 | Fields drive effectors | C | D | M | Falloff fields placed inside a clone modifier weigh each clone; several combine as in deformers |
-| Clone selections and weight maps | C | M | M | |
+| Clone selections and weight maps | C | P | M | A clone modifier carries a weight per clone (0 to 1) that scales its change, set by typing clone numbers and ranges ("0-4, 7, 10-20:2") and a weight in Properties, one undo step each; a selection is a map of ones and zeros (`a_weight_map_limits_which_clones_change_and_how_much`, `clone_weights_ui_tests`). Clones are not picked or painted in the viewport yet, and one map belongs to one modifier |
 | Instancing at scale (millions of points, render instances) | C M | P | M | Clones share one GPU mesh and one evaluated mesh; capped at 10,000 per generator, one draw call each |
 | Voronoi fracture | C M | M | L | |
 | Animated text per letter / word / line | C | M | M | |
@@ -389,9 +389,9 @@ Weight: 5
 | Projection painting from images and stencils | Z | M | M | |
 | Paint materials per region (material capture painting) | Z | M | M | |
 | Vertex colour to texture and back | Z | M | M | The colour bake takes each object's flat base colour, not its corner colours; nothing turns a texture into vertex colours |
-| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake` (which also bakes a colour map from each source object's base colour): for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
+| Bake normal maps from high to low resolution | C M Z | D | L | `modelcraft-bake` (which also bakes a colour map from each source object's base colour): for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; Attach the maps to the target's material (a Bake Maps option) links the normal map into the material graph's surface normal, the colour map into its base colour and the occlusion map multiplied over it, in one undo step (data maps are then written as EXR so their values stay as baked) |
 | Bake displacement maps (scalar and vector) | M Z | P | M | The scalar height of the dense mesh above or below the target within the ray distance (0.5 is level), as a PNG or float EXR; tested on a dome over a plane; no vector displacement |
-| Bake occlusion, curvature and cavity maps | C M Z | P | M | Cosine-weighted occlusion rays up to a distance (checked in an open box against the closed-form form factor), mean curvature from the dense mesh's normals, and its concave part as a cavity map; one window, one worker thread; no thickness or edge-wear maps |
+| Bake occlusion, curvature and cavity maps | C M Z | D | M | Cosine-weighted occlusion rays up to a distance (checked in an open box against the closed-form form factor), mean curvature from the dense mesh's normals, and its concave part as a cavity map; one window, one worker thread; a thickness map (rays sent inwards from the dense surface, white where they leave it again soon) and an edges map (the convex part of the curvature, for wear) |
 
 ## Materials and shading
 
