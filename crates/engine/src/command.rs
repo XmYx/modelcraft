@@ -268,6 +268,18 @@ pub enum Command {
     RemoveSelectionSet {
         index: usize,
     },
+    /// Add an imported sculpt stamp picture to the document: `side * side` grey values (0..255,
+    /// row by row from the top). Strokes name it by its id (`Stamp::Picture`), a hash of the
+    /// values; adding the same picture again only renames it.
+    AddStampPicture {
+        name: String,
+        side: u32,
+        pixels: Vec<u8>,
+    },
+    /// Remove the imported stamp picture with this id (strokes that name it keep their result).
+    RemoveStampPicture {
+        id: u32,
+    },
     /// Import a glTF/GLB/OBJ/STL/PLY file as new objects.
     Import {
         path: String,
@@ -469,6 +481,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_template", "Show objects for reference only (not picked in the viewport): ids, template"),
     ("add_selection_set", "Remember a selection: name, ids"),
     ("remove_selection_set", "Forget a selection set: index"),
+    (
+        "add_stamp_picture",
+        "Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn}",
+    ),
+    ("remove_stamp_picture", "Remove an imported stamp picture: id"),
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
@@ -543,6 +560,8 @@ impl Command {
             Command::SetTemplate { .. } => "Reference only".into(),
             Command::AddSelectionSet { .. } => "Add selection set".into(),
             Command::RemoveSelectionSet { .. } => "Remove selection set".into(),
+            Command::AddStampPicture { .. } => "Import stamp picture".into(),
+            Command::RemoveStampPicture { .. } => "Remove stamp picture".into(),
             Command::Import { .. } => "Import".into(),
             Command::BeginSculpt { .. } => "Start sculpting".into(),
             Command::EndSculpt => "Stop sculpting".into(),

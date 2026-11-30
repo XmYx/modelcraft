@@ -79,6 +79,8 @@ mod gltf_tests;
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
+mod hair_geo_tests;
+#[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
 mod morph_tests;
@@ -104,6 +106,8 @@ mod sim_tests;
 mod spline_tests;
 #[cfg(test)]
 mod stage_tests;
+#[cfg(test)]
+mod stamp_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
