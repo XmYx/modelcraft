@@ -15,6 +15,9 @@ mod anim_ui;
 mod anim_ui_tests;
 mod app;
 mod args;
+mod assets_ui;
+#[cfg(test)]
+mod assets_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
