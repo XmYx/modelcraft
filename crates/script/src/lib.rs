@@ -26,6 +26,7 @@ pub mod macros;
 mod pacing;
 mod perm;
 pub mod plugin;
+pub mod wasm;
 mod session;
 
 pub use api::events::{Event, EventKind, ToolInfo};

@@ -35,12 +35,12 @@ pub const OUTPUT_FOLDER: &str = "plugin-out";
 pub const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 pub const MAX_FILES: usize = 200;
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
-pub const MAX_PACKAGE_BYTES: u64 = 4 << 20;
+pub const MAX_PACKAGE_BYTES: u64 = 8 << 20;
 pub const MAX_DEPTH: usize = 4;
 /// Most plugins one scan reads.
 pub const MAX_PLUGINS: usize = 256;
 /// File extensions a package may contain.
-pub const ALLOWED_EXTENSIONS: &[&str] = &["rhai", "json", "md", "txt"];
+pub const ALLOWED_EXTENSIONS: &[&str] = &["rhai", "json", "md", "txt", "wasm"];
 
 /// What a plugin may ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -289,8 +289,10 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<PathBuf>, total: 
             if !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
                 return Err(format!("{}: a package holds only {} files", rel.display(), ALLOWED_EXTENSIONS.join(", ")));
             }
-            if meta.len() > MAX_FILE_BYTES {
-                return Err(format!("{}: larger than {MAX_FILE_BYTES} bytes", rel.display()));
+            // A compiled module may be larger than a script ([`crate::wasm::MAX_MODULE_BYTES`]).
+            let cap = if ext == "wasm" { crate::wasm::MAX_MODULE_BYTES as u64 } else { MAX_FILE_BYTES };
+            if meta.len() > cap {
+                return Err(format!("{}: larger than {cap} bytes", rel.display()));
             }
             *total += meta.len();
             if *total > MAX_PACKAGE_BYTES {
