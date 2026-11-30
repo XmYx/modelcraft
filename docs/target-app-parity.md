@@ -177,7 +177,7 @@ Weight: 5
 | Stale steps degrade gracefully | M | X | S | A step whose selection no longer fits is skipped and flagged, never fatal |
 | Generators as objects (cage of a child) | C | D | M | Smooth cage |
 | Deformers as children | C M | D | M | Bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta smooth, displace, shrink-wrap and formula, in one stack order with blend shapes, lattices, clusters and skins |
-| Node view of the dependency graph | M | M | L | |
+| Node view of the dependency graph | M | P | L | Scene Nodes (`scene_nodes_ui`) shows every object as a node with its parent link, so a deformer, field or clone modifier is seen feeding the object it sits under; links are made and cut from the keyboard or by dragging, each one undo step (`scene_nodes_ui_tests`). Targets, constraints and formula drivers are not drawn as links yet |
 | Connect any attribute to any other | M | P | M | A formula on any keyable number (`=@Lever.rotate.z`, typed into the field) or a driven key makes one attribute follow another, ordered and cycle-checked with the constraints; no wiring view and no vector or colour connections |
 | Utility nodes: math, conditions, remap, vector ops | C M | M | M | |
 | Expressions and driven keys | C M | P | M | Formulas over the frame, time and any attribute of any object (a small safe language: arithmetic, comparisons, 24 functions; property-tested against hostile text) and driven keys through a curve, both ordered with the constraints; typed as `=` into any keyable field in Properties, with errors and cycles shown in the field; parsed once, solved once per change and capped in work per frame; the driven curve has no editor yet, formulas give one number (no vectors or strings) |
