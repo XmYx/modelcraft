@@ -330,6 +330,26 @@ impl Evaluator {
                     }
                     out.instances = Some(Arc::new(inst));
                 }
+                if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
+                    let inst = crate::sim::smoke_instances(scene, id, grid, cache);
+                    if inst.clones.truncated {
+                        out.errors.push(StepError {
+                            step: usize::MAX,
+                            message: format!("more than {} smoke cells; the rest are not drawn", crate::sim::MAX_SMOKE_CELLS),
+                        });
+                    }
+                    out.instances = Some(Arc::new(inst));
+                }
+                if let (modelcraft_sim::SimKind::Liquid(l), Some(cache)) = (&sim.kind, &sim.cache) {
+                    let (mesh, inst, note) = crate::sim::liquid_display(scene, id, l, cache);
+                    if let Some(m) = mesh {
+                        out.mesh = Arc::new(m);
+                    }
+                    out.instances = inst.map(Arc::new);
+                    if let Some(message) = note {
+                        out.errors.push(StepError { step: usize::MAX, message });
+                    }
+                }
                 out
             }
             ObjectKind::Instance { .. }

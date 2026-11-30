@@ -1,0 +1,1 @@
+| 2026-11-30 | Liquids: position-based fluids that fill a mesh or pour from it, collide with the scene and follow force objects, shown and rendered as a surface or as drops; Simulation panel, menu, palette and `sim add kind=liquid` |
