@@ -1,0 +1,1 @@
+| 2026-11-30 | Asset Library panel: the scenes, models, materials and panoramas in the user's library folders, searched and filtered by kind, with pictures made off the UI thread; Enter imports, opens, applies a material to the selection as one step or lights the Render View; bounded scans that never follow links; kittest by keyboard |

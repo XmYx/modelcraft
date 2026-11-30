@@ -19,7 +19,21 @@ pub struct Camera {
     pub aperture_radius: f32,
     /// Distance from the eye to the plane in perfect focus.
     pub focus_distance: f32,
+    /// Number of straight blades the aperture has (3 to 16), which gives out-of-focus highlights
+    /// that many sides; 0 is a round opening.
+    pub blades: u32,
+    /// Turn of the blade polygon, radians.
+    pub blade_rotation: f32,
+    /// Radial lens distortion: positive bows straight lines outwards from the centre (barrel),
+    /// negative inwards (pincushion). The image plane point at radius r (in units of half the
+    /// picture height) is moved to `r · (1 + k·r²)`.
+    pub distortion: f32,
+    /// What every sample's radiance is multiplied by: the camera's white balance (ones for none).
+    pub white_balance: Vec3,
 }
+
+/// Most aperture blades.
+pub const MAX_BLADES: u32 = 16;
 
 impl Default for Camera {
     fn default() -> Self {
@@ -31,6 +45,10 @@ impl Default for Camera {
             ortho_height: None,
             aperture_radius: 0.0,
             focus_distance: 5.0,
+            blades: 0,
+            blade_rotation: 0.0,
+            distortion: 0.0,
+            white_balance: Vec3::ONE,
         }
     }
 }
@@ -47,6 +65,10 @@ pub struct PreparedCamera {
     ortho: bool,
     aperture: f32,
     focus: f32,
+    blades: u32,
+    blade_rotation: f32,
+    distortion: f32,
+    white_balance: Vec3A,
 }
 
 /// A [`PreparedCamera`] as plain numbers.
@@ -62,6 +84,11 @@ pub struct CameraData {
     pub orthographic: bool,
     pub aperture_radius: f32,
     pub focus_distance: f32,
+    /// 0 for a round aperture, else 3 to [`MAX_BLADES`].
+    pub blades: u32,
+    pub blade_rotation: f32,
+    pub distortion: f32,
+    pub white_balance: [f32; 3],
 }
 
 impl Camera {
@@ -81,6 +108,10 @@ impl Camera {
         };
         let aperture = if self.aperture_radius.is_finite() { self.aperture_radius.max(0.0) } else { 0.0 };
         let focus = if self.focus_distance.is_finite() && self.focus_distance > 1e-6 { self.focus_distance } else { (target - eye).length().max(1e-3) };
+        let blades = if self.blades >= 3 { self.blades.min(MAX_BLADES) } else { 0 };
+        let blade_rotation = if self.blade_rotation.is_finite() { self.blade_rotation.rem_euclid(std::f32::consts::TAU) } else { 0.0 };
+        let distortion = if self.distortion.is_finite() { self.distortion.clamp(-0.5, 0.5) } else { 0.0 };
+        let white_balance = Vec3A::from(self.white_balance).to_array().map(|g| if g.is_finite() { g.clamp(0.0, 64.0) } else { 1.0 });
         PreparedCamera {
             origin: eye.into(),
             right: right.into(),
@@ -91,15 +122,41 @@ impl Camera {
             ortho,
             aperture,
             focus,
+            blades,
+            blade_rotation,
+            distortion,
+            white_balance: Vec3A::from_array(white_balance),
         }
     }
+}
+
+/// A uniform point in the regular polygon of `n` sides inscribed in the unit circle, turned by
+/// `rotation`, from two uniform numbers: the first picks one of the `n` triangles fanning out of
+/// the centre (and is reused within it), the second places the point by its distance.
+#[inline]
+pub fn polygon_point(u: Vec2, n: u32, rotation: f32) -> Vec2 {
+    let n = n.max(3);
+    let k = (u.x * n as f32).min(n as f32 - 1e-4);
+    let i = k.floor();
+    let along = k - i;
+    let step = std::f32::consts::TAU / n as f32;
+    let a0 = rotation + i * step;
+    let (v0, v1) = (Vec2::new(a0.cos(), a0.sin()), Vec2::new((a0 + step).cos(), (a0 + step).sin()));
+    // Uniform in the triangle (centre, v0, v1): distance from the centre by the square root.
+    (v0 * (1.0 - along) + v1 * along) * u.y.max(0.0).sqrt()
 }
 
 impl PreparedCamera {
     /// The ray through `ndc` (x and y in -1..1, y up). `lens` picks the point on the aperture.
     #[inline]
     pub fn ray(&self, ndc: Vec2, lens: Vec2) -> Ray {
-        let (sx, sy) = (ndc.x * self.half_w, ndc.y * self.half_h);
+        let (mut sx, mut sy) = (ndc.x * self.half_w, ndc.y * self.half_h);
+        if self.distortion != 0.0 {
+            let (u, v) = (sx / self.half_h, sy / self.half_h);
+            let f = 1.0 + self.distortion * (u * u + v * v);
+            sx *= f;
+            sy *= f;
+        }
         if self.ortho {
             let origin = self.origin + self.right * sx + self.up * sy;
             return Ray { origin, dir: self.forward, tmin: 0.0, tmax: f32::INFINITY };
@@ -110,7 +167,7 @@ impl PreparedCamera {
         }
         // Thin lens: every ray through the lens meets the pinhole ray on the focus plane.
         let focus_point = self.origin + dir * self.focus;
-        let l = concentric_disk(lens) * self.aperture;
+        let l = if self.blades >= 3 { polygon_point(lens, self.blades, self.blade_rotation) } else { concentric_disk(lens) } * self.aperture;
         let origin = self.origin + self.right * l.x + self.up * l.y;
         Ray { origin, dir: (focus_point - origin).normalize(), tmin: 0.0, tmax: f32::INFINITY }
     }
@@ -119,8 +176,15 @@ impl PreparedCamera {
         self.forward
     }
 
+    /// The gain every sample's radiance is multiplied by (the camera's white balance).
+    #[inline]
+    pub fn white_balance(&self) -> Vec3A {
+        self.white_balance
+    }
+
     /// Where a world point appears, in the same coordinates [`PreparedCamera::ray`] takes;
-    /// `None` behind a perspective camera.
+    /// `None` behind a perspective camera. Lens distortion is left out (the motion feature
+    /// image of a distorting lens is approximate).
     #[inline]
     pub fn project(&self, p: Vec3A) -> Option<Vec2> {
         let d = p - self.origin;
@@ -143,6 +207,10 @@ impl PreparedCamera {
             orthographic: self.ortho,
             aperture_radius: self.aperture,
             focus_distance: self.focus,
+            blades: self.blades,
+            blade_rotation: self.blade_rotation,
+            distortion: self.distortion,
+            white_balance: self.white_balance.to_array(),
         }
     }
 }
@@ -191,10 +259,61 @@ mod tests {
             ortho_height: Some(-1.0),
             aperture_radius: f32::NAN,
             focus_distance: 0.0,
+            blades: 1000,
+            blade_rotation: f32::NAN,
+            distortion: f32::INFINITY,
+            white_balance: Vec3::new(f32::NAN, -1.0, 1e9),
         };
         let r = cam.prepare(f32::NAN).ray(Vec2::new(0.3, 0.3), Vec2::splat(0.2));
         assert!(r.origin.is_finite() && r.dir.is_finite() && (r.dir.length() - 1.0).abs() < 1e-4);
         let same = Camera { eye: Vec3::ONE, target: Vec3::ONE, ..Camera::default() }.prepare(1.0).ray(Vec2::ZERO, Vec2::ZERO);
         assert!(same.dir.is_finite());
+    }
+
+    #[test]
+    fn distortion_bends_the_edges_and_leaves_the_centre() {
+        let base = Camera { eye: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, ..Camera::default() };
+        let angle = |k: f32, ndc: Vec2| {
+            let r = Camera { distortion: k, ..base }.prepare(1.5).ray(ndc, Vec2::ZERO);
+            r.dir.dot(Vec3A::NEG_Z).clamp(-1.0, 1.0).acos()
+        };
+        assert!((angle(0.3, Vec2::ZERO) - angle(0.0, Vec2::ZERO)).abs() < 1e-6);
+        let corner = Vec2::new(0.9, 0.8);
+        assert!(angle(0.3, corner) > angle(0.0, corner) + 0.01, "barrel looks further out at the edge");
+        assert!(angle(-0.3, corner) < angle(0.0, corner) - 0.01, "pincushion looks further in");
+    }
+
+    #[test]
+    fn a_bladed_aperture_samples_its_polygon_evenly() {
+        // Every point lies inside the hexagon (within the apothem of each edge's normal), the
+        // corners are reached, and both halves of the polygon get half the points.
+        let (n, rot) = (6u32, 0.3f32);
+        let apothem = (std::f32::consts::PI / n as f32).cos();
+        let mut far = 0.0f32;
+        let mut upper = 0;
+        let count = 64 * 64;
+        for i in 0..64 {
+            for j in 0..64 {
+                let p = polygon_point(Vec2::new((i as f32 + 0.5) / 64.0, (j as f32 + 0.5) / 64.0), n, rot);
+                for e in 0..n {
+                    let mid = rot + (e as f32 + 0.5) * std::f32::consts::TAU / n as f32;
+                    assert!(p.dot(Vec2::new(mid.cos(), mid.sin())) <= apothem + 1e-4, "{p:?} outside edge {e}");
+                }
+                far = far.max(p.length());
+                upper += usize::from(p.y > 0.0);
+            }
+        }
+        assert!(far > 0.97, "corners reached: {far}");
+        assert!((upper as f32 / count as f32 - 0.5).abs() < 0.03, "{upper} of {count} above the middle");
+        // Thin-lens focus still holds with blades: every lens point meets on the focus plane.
+        let cam = Camera { eye: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, aperture_radius: 0.3, focus_distance: 4.0, blades: 5, ..Camera::default() };
+        let p = cam.prepare(1.0);
+        let on_plane = Camera { aperture_radius: 0.0, ..cam }.prepare(1.0).ray(Vec2::new(0.2, 0.1), Vec2::ZERO);
+        let target = on_plane.at(4.0 / on_plane.dir.dot(Vec3A::NEG_Z));
+        for lens in [Vec2::new(0.1, 0.9), Vec2::new(0.7, 0.4)] {
+            let r = p.ray(Vec2::new(0.2, 0.1), lens);
+            let t = (target - r.origin).dot(Vec3A::NEG_Z) / r.dir.dot(Vec3A::NEG_Z);
+            assert!((r.at(t) - target).length() < 1e-4);
+        }
     }
 }

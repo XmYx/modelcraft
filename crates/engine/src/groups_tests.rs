@@ -12,7 +12,8 @@ fn sculpting(kind: &str) -> (Document, ObjectId) {
 }
 
 fn front() -> Mat4 {
-    Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0) * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
+    glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0)
+        * glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
 }
 
 fn patches(d: &mut Document, id: ObjectId) -> Vec<u32> {

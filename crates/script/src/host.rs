@@ -200,6 +200,7 @@ impl Shared {
             | Command::SetPrimitive { .. }
             | Command::SetCageLevels { .. }
             | Command::SetDeformer { .. }
+            | Command::BindWrap { .. }
             | Command::AddStep { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
@@ -211,6 +212,7 @@ impl Shared {
             | Command::SculptMask { .. }
             | Command::SculptDetail { .. }
             | Command::SculptShape { .. }
+            | Command::SculptMorph { .. }
             | Command::SculptGroups { .. }
             | Command::SculptVisibility { .. }
             | Command::SculptRegion { .. }
@@ -243,6 +245,9 @@ impl Shared {
             | Command::SetTemplate { .. }
             | Command::AddSelectionSet { .. }
             | Command::RemoveSelectionSet { .. }
+            // The picture's values travel in the command; no file is read.
+            | Command::AddStampPicture { .. }
+            | Command::RemoveStampPicture { .. }
             | Command::Undo
             | Command::Redo => {}
         }
