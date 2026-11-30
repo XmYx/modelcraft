@@ -33,7 +33,8 @@ pub fn read_gray(path: &std::path::Path) -> Result<(u32, u32, Vec<f32>), String>
     }
     let gray = image.convert(craft_image_codecs::ChannelLayout::GrayA, craft_image_codecs::SampleType::F32);
     let samples = gray.to_f32_samples().ok_or_else(|| crate::tl!("the image has no samples to read"))?;
-    let values: Vec<f32> = samples.chunks_exact(2).map(|c| c.first().copied().unwrap_or(0.0) * c.get(1).copied().unwrap_or(1.0)).collect();
+    let (pairs, _) = samples.as_chunks::<2>();
+    let values: Vec<f32> = pairs.iter().map(|[grey, alpha]| grey * alpha).collect();
     Ok((w, h, values))
 }
 
