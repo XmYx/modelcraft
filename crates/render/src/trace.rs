@@ -81,15 +81,104 @@ pub fn trace_mesh(m: &PolyMesh) -> MeshData {
 /// Largest linked material file that is read.
 const MAX_LINKED_BYTES: u64 = 256 << 20;
 
+/// Largest side of a map a linked material's graph is evaluated to.
+const LINKED_MAP_SIDE: u32 = 1024;
+/// Bytes of evaluated linked-material maps kept between renders (the Render View restarts often).
+const LINKED_CACHE_BYTES: usize = 768 << 20;
+
+type LinkedMaps = Arc<std::collections::BTreeMap<craft_sbs_eval::Usage, craft_sbs_eval::Map>>;
+
+/// Evaluated MCMAT v3 materials by file, size and modification time, oldest first.
+static LINKED_CACHE: std::sync::Mutex<Vec<((String, u64, u128), LinkedMaps)>> = std::sync::Mutex::new(Vec::new());
+
+fn map_bytes(maps: &LinkedMaps) -> usize {
+    maps.values().map(|m| m.pixels.len() * 16).sum()
+}
+
+/// The maps of an MCMAT v3 material, evaluated from its SBS graph, or from the cache when the
+/// file has not changed.
+fn linked_v3_maps(path: &str, size: u64, material: &craft_mcmat::Material) -> Result<LinkedMaps, String> {
+    let stamp =
+        std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let key = (path.to_string(), size, stamp);
+    let mut cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, maps)) = cache.iter().find(|(k, _)| *k == key) {
+        return Ok(maps.clone());
+    }
+    drop(cache);
+    let limits = craft_sbs_eval::Limits { max_side: LINKED_MAP_SIDE, ..craft_sbs_eval::Limits::default() };
+    let maps: LinkedMaps = Arc::new(craft_sbs_eval::evaluate(&material.source, &material.resources, &limits).map_err(|e| e.to_string())?);
+    let mut cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    cache.retain(|(k, _)| k.0 != key.0);
+    cache.push((key, maps.clone()));
+    while cache.iter().map(|(_, m)| map_bytes(m)).sum::<usize>() > LINKED_CACHE_BYTES && cache.len() > 1 {
+        cache.remove(0);
+    }
+    Ok(maps)
+}
+
 /// Read the maps of a linked MaterialCraft material (`.mcmat`) into `builder` and point `material`
-/// at them. Anything unreadable is skipped: the plain parameters still render.
+/// at them. Version 3 holds an SBS graph, evaluated here ([`craft_sbs_eval`]); versions 1 and 2
+/// hold finished maps. Anything unreadable is skipped: the plain parameters still render.
 fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_LINKED_BYTES {
         return Err(format!("{size} bytes is more than the {MAX_LINKED_BYTES} read for a linked material"));
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let limits = craft_mcmat::Limits {
+    match craft_mcmat::Material::open(&bytes, craft_mcmat::Limits::default()) {
+        Ok(v3) => {
+            let maps = linked_v3_maps(path, size, &v3)?;
+            for (usage, map) in maps.iter() {
+                let name = usage.sbs_name();
+                let mut values: Vec<f32> = map.pixels.iter().flat_map(|p| *p).collect();
+                // A base colour graph works in sRGB-encoded values; the renderer's are linear.
+                if *usage == craft_sbs_eval::Usage::BaseColor {
+                    for (i, c) in values.iter_mut().enumerate() {
+                        if i % 4 != 3 {
+                            *c = srgb_to_linear(c.clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                let Ok(image) = Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()) else { continue };
+                if !set_linked_map(name, image, builder, material) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        Err(craft_mcmat::Error::Version(v)) if v < craft_mcmat::VERSION => apply_linked_v2(&bytes, builder, material),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Put `image` in the texture slot `usage` names; `false` when the scene can take no more textures.
+fn set_linked_map(usage: &str, image: Image, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> bool {
+    let slot = match usage {
+        "baseColor" => &mut material.base_color_texture,
+        "roughness" => &mut material.roughness_texture,
+        "metallic" => &mut material.metalness_texture,
+        "normal" => &mut material.normal_texture,
+        "opacity" => &mut material.opacity_texture,
+        "height" => &mut material.bump_texture,
+        _ => return true,
+    };
+    let Ok(id) = builder.add_texture(image) else { return false };
+    *slot = Some(id);
+    match usage {
+        // A map replaces the flat value it stands for.
+        "baseColor" => material.base_color = Vec3::ONE,
+        "roughness" => material.specular_roughness = 1.0,
+        "metallic" => material.base_metalness = 1.0,
+        "height" => material.bump_scale = 0.02,
+        _ => {}
+    }
+    true
+}
+
+/// A version 1 or 2 material: its finished maps, read as they were before version 3.
+fn apply_linked_v2(bytes: &[u8], builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
+    let limits = craft_mcmat_v2::Limits {
         min_version: 1,
         max_version: u32::MAX,
         max_entries: 256,
@@ -98,18 +187,12 @@ fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMate
         max_entry_bytes: 128 << 20,
         max_total_bytes: 512 << 20,
     };
-    let mut archive = craft_mcmat::Material::open(&bytes, limits).map_err(|e| e.to_string())?;
+    let mut archive = craft_mcmat_v2::Material::open(bytes, limits).map_err(|e| e.to_string())?;
     let maps = archive.manifest.maps.clone();
     for map in maps {
-        let slot = match map.usage.as_str() {
-            "baseColor" => &mut material.base_color_texture,
-            "roughness" => &mut material.roughness_texture,
-            "metallic" => &mut material.metalness_texture,
-            "normal" => &mut material.normal_texture,
-            "opacity" => &mut material.opacity_texture,
-            "height" => &mut material.bump_texture,
-            _ => continue,
-        };
+        if !matches!(map.usage.as_str(), "baseColor" | "roughness" | "metallic" | "normal" | "opacity" | "height") {
+            continue;
+        }
         let Ok(encoded) = archive.read(&map.file) else { continue };
         let Ok(decoded) = craft_image_codecs::decode(&encoded) else { continue };
         let integer = matches!(decoded.sample_type(), craft_image_codecs::SampleType::U8 | craft_image_codecs::SampleType::U16);
@@ -123,15 +206,8 @@ fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMate
             }
         }
         let Ok(image) = Image::from_data(rgba.width(), rgba.height(), Kind::Color, values, &Limits::default()) else { continue };
-        let Ok(id) = builder.add_texture(image) else { break };
-        *slot = Some(id);
-        match map.usage.as_str() {
-            // A map replaces the flat value it stands for.
-            "baseColor" => material.base_color = Vec3::ONE,
-            "roughness" => material.specular_roughness = 1.0,
-            "metallic" => material.base_metalness = 1.0,
-            "height" => material.bump_scale = 0.02,
-            _ => {}
+        if !set_linked_map(&map.usage, image, builder, material) {
+            break;
         }
     }
     Ok(())
@@ -810,20 +886,20 @@ mod tests {
         }
         let image = craft_image_codecs::Image::from_raw(8, 4, craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::U8, px).unwrap();
         let png = craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
-        let manifest = craft_mcmat::Manifest {
-            format: craft_mcmat::FORMAT.into(),
+        let manifest = craft_mcmat_v2::Manifest {
+            format: craft_mcmat_v2::FORMAT.into(),
             version: 1,
             name: "Two tone".into(),
             graph: String::new(),
             size: [8, 4],
-            maps: vec![craft_mcmat::MapEntry { usage: "baseColor".into(), file: "maps/base.png".into(), extra: Default::default() }],
+            maps: vec![craft_mcmat_v2::MapEntry { usage: "baseColor".into(), file: "maps/base.png".into(), extra: Default::default() }],
             parameters: vec![],
             inputs: vec![],
             presets: vec![],
             source: "source.json".into(),
             extra: Default::default(),
         };
-        let archive = craft_mcmat::write(&manifest, &[("maps/base.png".to_string(), png)], b"{}").unwrap();
+        let archive = craft_mcmat_v2::write(&manifest, &[("maps/base.png".to_string(), png)], b"{}").unwrap();
         let path = dir.join("two-tone.mcmat");
         std::fs::write(&path, archive).unwrap();
 
@@ -847,6 +923,31 @@ mod tests {
         let img = film.mean();
         let (left, right) = (img[16 * 32 + 11], img[16 * 32 + 20]);
         assert!(left[0] > 3.0 * left[1] && right[1] > 3.0 * right[0], "left {left:?} right {right:?}");
+
+        // The same picture in an MCMAT v3 archive: an SBS graph whose bitmap feeds the base colour,
+        // evaluated on export (and taken from the cache the second time).
+        let sbs = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><package><identifier v="t"/><content><graph><identifier v="m"/><uid v="1"/><options><option><name v="defaultParentSize"/><value v="3x3"/></option></options><graphOutputs><graphoutput><identifier v="basecolor"/><uid v="90"/><usages><usage><name v="baseColor"/></usage></usages></graphoutput></graphOutputs><compNodes><compNode><uid v="10"/><compImplementation><compFilter><filter v="bitmap"/><parameters><parameter><name v="bitmapresourcepath"/><paramValue><constantValueString v="pkg:///Resources/asset_1?dependency=1"/></paramValue></parameter></parameters></compFilter></compImplementation></compNode><compNode><uid v="11"/><connections><connection><identifier v="inputNodeOutput"/><connRef v="10"/></connection></connections><compImplementation><compOutputBridge><output v="90"/></compOutputBridge></compImplementation></compNode></compNodes></graph><group><identifier v="Resources"/><content><resource><identifier v="asset_1"/><source><externalcopy><filename v="{file}"/></externalcopy></source></resource></content></group></content></package>"#,
+            file = "resources/two-tone.png"
+        );
+        let png3 = craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+        let v3 = craft_mcmat::write(sbs.as_bytes(), [("resources/two-tone.png", png3.as_slice())]).unwrap();
+        let path3 = dir.join("two-tone-v3.mcmat");
+        std::fs::write(&path3, v3).unwrap();
+        s.edit(id).unwrap().material = Material { linked: Some(path3.display().to_string()), ..Material::default() };
+        for _ in 0..2 {
+            let t = export_scene(&s, &mut eval, &cam, &options).unwrap();
+            assert_eq!((t.textures.len(), t.materials[0].base_color_texture), (1, Some(0)), "the v3 graph's base colour is a texture");
+            let film = render_image(Arc::new(t), RenderSettings { width: 32, height: 32, ..RenderSettings::default() }, 64).unwrap();
+            let img = film.mean();
+            let (left, right) = (img[16 * 32 + 11], img[16 * 32 + 20]);
+            assert!(left[0] > 3.0 * left[1] && right[1] > 3.0 * right[0], "v3: left {left:?} right {right:?}");
+        }
+        // A v3 graph that cannot be read yet falls back to the plain colour, without a texture.
+        let unsupported = sbs.replace(r#"<filter v="bitmap"/>"#, r#"<filter v="fxmaps"/>"#);
+        std::fs::write(&path3, craft_mcmat::write(unsupported.as_bytes(), std::iter::empty()).unwrap()).unwrap();
+        let t = export_scene(&s, &mut eval, &cam, &options).unwrap();
+        assert!(t.textures.is_empty(), "a changed file is evaluated again, and an unsupported graph adds nothing");
 
         // An emissive material becomes a light; a missing link falls back to the plain colour.
         s.edit(id).unwrap().material = Material { linked: Some(dir.join("gone.mcmat").display().to_string()), emission_strength: 5.0, ..Material::default() };
