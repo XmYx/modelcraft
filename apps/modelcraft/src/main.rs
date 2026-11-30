@@ -88,6 +88,8 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+#[cfg(test)]
+mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
 mod links_ui_tests;
