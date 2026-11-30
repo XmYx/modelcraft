@@ -20,6 +20,7 @@
 
 pub mod anim;
 pub mod attr;
+pub mod attr_graph;
 pub mod constraint;
 mod eval;
 pub mod generator;
@@ -1143,6 +1144,9 @@ pub struct Scene {
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
+    /// The attribute graph: drivers, math, remap and driven attributes ([`attr_graph`]).
+    #[serde(default, skip_serializing_if = "attr_graph::AttrGraph::is_empty")]
+    pub attr_graph: attr_graph::AttrGraph,
     /// What renders of the project use: the camera object, and (with the render settings) the rest
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
@@ -1243,6 +1247,7 @@ impl Scene {
         self.reindex();
         self.anim.repair(|id| ids.contains(&id));
         self.constraints.repair(|id| ids.contains(&id));
+        self.attr_graph.repair(|id| ids.contains(&id));
         rig::repair(&mut self);
         hair::repair(&mut self);
         sim::repair(&mut self);
@@ -1396,6 +1401,7 @@ impl Scene {
         for (_, o) in &out {
             self.anim.remove_object(o.id);
             self.constraints.remove_object(o.id);
+            self.attr_graph.remove_object(o.id);
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));

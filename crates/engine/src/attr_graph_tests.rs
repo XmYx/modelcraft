@@ -1,0 +1,122 @@
+use modelcraft_scene::ObjectId;
+use modelcraft_scene::attr_graph::{CONSTRAINT_PREFIX, NodeKind};
+
+use crate::{AnimCommand, Command, Document, Outcome};
+
+fn run(d: &mut Document, json: &str) -> Outcome {
+    d.execute(serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))).unwrap_or_else(|e| panic!("{json}: {e}"))
+}
+
+fn group(d: &mut Document, name: &str) -> ObjectId {
+    d.execute(Command::AddGroup { name: Some(name.into()) }).unwrap().created[0]
+}
+
+fn add(d: &mut Document, kind: &str, node: &str) -> u64 {
+    let out = run(d, &format!(r#"{{"cmd":"attr_graph","op":"add","kind":"{kind}"{node}}}"#));
+    out.warnings.iter().find_map(|w| w.strip_prefix("node ").and_then(|n| n.parse().ok())).unwrap()
+}
+
+fn set_x(d: &mut Document, id: ObjectId, v: f64) {
+    d.execute(Command::Anim(AnimCommand::SetAttr { id, path: "rotate.z".into(), value: v })).unwrap();
+}
+
+/// A lever's turn (0 to 90 degrees) opens a door: driver → remap → driven.
+fn door_rig(d: &mut Document) -> (ObjectId, ObjectId, u64, u64, u64) {
+    let lever = group(d, "Lever");
+    let door = group(d, "Door");
+    let drv = add(d, "driver", &format!(r#","node":{{"kind":"driver","object":{},"path":"rotate.z"}}"#, lever.0));
+    let remap = add(d, "remap", r#","node":{"kind":"remap","in_min":0,"in_max":90,"out_min":0,"out_max":2,"clamp":true}"#);
+    let out = add(d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"translate.y"}}"#, door.0));
+    run(d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{drv},"to":{remap}}}"#));
+    run(d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{remap},"to":{out}}}"#));
+    (lever, door, drv, remap, out)
+}
+
+#[test]
+fn a_graph_drives_an_attribute_and_undo_takes_each_edit_back() {
+    let mut d = Document::new();
+    let (lever, door, _, remap, out) = door_rig(&mut d);
+    set_x(&mut d, lever, 45.0);
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 1.0).abs() < 1e-4);
+    set_x(&mut d, lever, 120.0);
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 2.0).abs() < 1e-4, "clamped");
+    let graph_constraints = d.scene.constraints.list().iter().filter(|c| c.name.starts_with(CONSTRAINT_PREFIX)).count();
+    assert_eq!(graph_constraints, 1, "one constraint per driven node");
+    // Changing the remap rewrites the formula.
+    run(
+        &mut d,
+        &format!(r#"{{"cmd":"attr_graph","op":"set","id":{remap},"node":{{"kind":"remap","in_min":0,"in_max":90,"out_min":0,"out_max":4,"clamp":true}}}}"#),
+    );
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 4.0).abs() < 1e-4);
+    // Undo the settings change, then the lever moves, then the link: nothing drives the door.
+    d.execute(Command::Undo).unwrap();
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 2.0).abs() < 1e-4);
+    d.execute(Command::Undo).unwrap();
+    d.execute(Command::Undo).unwrap();
+    d.execute(Command::Undo).unwrap();
+    assert!(d.scene.constraints.formula(door, "translate.y").is_none(), "the last link undone, the formula goes too");
+    let p = crate::attr_graph::problems(&d);
+    assert!(p.get(&out).is_some_and(|m| m.contains("nothing")), "{p:?}");
+    d.execute(Command::Redo).unwrap();
+    assert!(d.scene.constraints.formula(door, "translate.y").is_some());
+}
+
+#[test]
+fn a_graph_survives_save_and_load_and_its_formula_cannot_be_edited_elsewhere() {
+    let dir = std::env::temp_dir().join(format!("modelcraft-attr-graph-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("g.modelcraft");
+    let mut d = Document::new();
+    let (lever, door, ..) = door_rig(&mut d);
+    let refused = Command::Rig(crate::rig::RigCommand::SetExpression { target: door, path: "translate.y".into(), expr: "1".into() });
+    assert!(d.execute(refused).is_err_and(|e| e.to_string().contains("attribute graph")));
+    // A field formula on the same attribute stops the graph from taking it over.
+    let free = group(&mut d, "Free");
+    d.execute(Command::Rig(crate::rig::RigCommand::SetExpression { target: free, path: "translate.x".into(), expr: "5".into() })).unwrap();
+    let busy = add(&mut d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"translate.x"}}"#, free.0));
+    let n = add(&mut d, "number", "");
+    let out = run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{n},"to":{busy}}}"#));
+    assert!(out.warnings.iter().any(|w| w.contains("already has a formula")), "{:?}", out.warnings);
+    assert_eq!(d.scene.attr(free, "translate.x"), Some(5.0));
+    set_x(&mut d, lever, 90.0);
+    d.save_as(&path).unwrap();
+    let mut back = Document::open(&path).unwrap();
+    assert_eq!(back.scene.attr_graph, d.scene.attr_graph);
+    set_x(&mut back, lever, 45.0);
+    assert!((back.scene.attr(door, "translate.y").unwrap() - 1.0).abs() < 1e-4, "the reopened graph still drives");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cycle_through_attributes_is_reported_and_deleted_objects_leave_the_graph() {
+    let mut d = Document::new();
+    let (lever, door, ..) = door_rig(&mut d);
+    // Back from the door to the lever: a loop through two attributes.
+    let back_drv = add(&mut d, "driver", &format!(r#","node":{{"kind":"driver","object":{},"path":"translate.y"}}"#, door.0));
+    let back_out = add(&mut d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"rotate.z"}}"#, lever.0));
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{back_drv},"to":{back_out}}}"#));
+    let p = crate::attr_graph::problems(&d);
+    assert!(p.values().filter(|m| m.contains("cycle")).count() >= 2, "{p:?}");
+    // Loops inside the graph are refused outright.
+    let bad = format!(r#"{{"cmd":"attr_graph","op":"link","from":{back_out},"to":{back_drv}}}"#);
+    assert!(d.execute(serde_json::from_str(&bad).unwrap()).is_err());
+    for bad in [
+        r#"{"cmd":"attr_graph","op":"add","kind":"teleport"}"#,
+        r#"{"cmd":"attr_graph","op":"add","kind":"math","node":{"kind":"number","value":1}}"#,
+        r#"{"cmd":"attr_graph","op":"remove","id":999}"#,
+        r#"{"cmd":"attr_graph","op":"unlink","to":999}"#,
+    ] {
+        assert!(d.execute(serde_json::from_str(bad).unwrap()).is_err(), "{bad}");
+    }
+    // Deleting the lever: its nodes lose their object and the door's formula goes.
+    d.execute(Command::Delete { ids: vec![lever] }).unwrap();
+    assert!(
+        d.scene
+            .attr_graph
+            .nodes
+            .iter()
+            .all(|n| !matches!(&n.kind, NodeKind::Driver { object: Some(o), .. } | NodeKind::Driven { object: Some(o), .. } if *o == lever))
+    );
+    assert!(d.scene.constraints.formula(door, "translate.y").is_none());
+    assert!(crate::attr_graph::problems(&d).values().any(|m| m.contains("driver has no object")));
+}
