@@ -1,0 +1,1 @@
+- Capture Preview (Animate menu): record the active view over a frame range as an MP4 movie or numbered PNG pictures, for example a turntable of a sculpt.

@@ -18,6 +18,10 @@ mod args;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod capture;
+mod capture_ui;
+#[cfg(test)]
+mod capture_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;

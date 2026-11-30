@@ -494,7 +494,7 @@ Weight: 8
 | Non-linear clips: blend, loop, offset | C M | M | L | |
 | Animation layers | C M | D | M | Adding and replacing layers with weight, mute, solo and lock; the weight can be keyed and fades the layer over time; layers move up and down the stack; keys go to the active layer and keying a pose solves for the layer's value; flatten to the base |
 | Motion paths and ghosting | C M | P | M | Paths of selected moving objects in the viewport with a tick per frame and a mark per key, following animated parents; ghosts three steps before and after the current frame (joints as bones, other objects as axis crosses, from the curves); no mesh ghosts, paths are not editable |
-| Viewport preview capture (playblast) | C M | M | S | |
+| Viewport preview capture (playblast) | C M | D | S | Capture Preview (Animate menu, palette): steps through a frame range and records the active view as drawn (below its header) to numbered PNG pictures or an H.264 MP4 movie (craft-video's encoder in craft-media's muxer, written as a part file and renamed when done); progress in the window, Esc or Stop ends it early and removes a half-written movie, the scene returns to its frame and the history is untouched (tests read the movie back with the MP4 demuxer); no sound track |
 | Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; there are no simulations to bake |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
 | Follow a spline | C M | M | S | |
@@ -503,7 +503,7 @@ Weight: 8
 | Cached playback | M | M | M | |
 | Camera sequencer / shot list | C M | M | M | |
 | Point cache of deformed meshes | C M | P | M | `modelcraft-cli bake` writes an object's vertices per frame to a documented `.mcpc` file (local or world space); `sim attach_cache` plays such a file on a mesh through the timeline (see Simulation); no Alembic |
-| Turntable and simple timeline for sculpts | Z | P | S | Turntable command (one linear turn that repeats) and the timeline; no movie recording |
+| Turntable and simple timeline for sculpts | Z | D | S | Turntable command (one linear turn that repeats, Animate menu) and the timeline; Capture Preview records the turn as an MP4 movie or numbered pictures |
 
 ## Simulation
 

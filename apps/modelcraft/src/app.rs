@@ -261,6 +261,7 @@ pub struct ModelApp {
     pub recovery_dir: Option<PathBuf>,
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
+    pub capture: crate::capture_ui::State,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -435,6 +436,7 @@ impl ModelApp {
             autosave_at: None,
             recovery_dir: None,
             anim: Default::default(),
+            capture: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -1473,6 +1475,7 @@ impl ModelApp {
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);
+        crate::capture_ui::tick(self, &ctx);
         crate::keys::end_frame(&ctx);
         if self.stroke.is_some() || self.drag.is_some() || self.bench.is_some() || self.anim.playback.playing {
             ctx.request_repaint();
@@ -1486,6 +1489,7 @@ impl ModelApp {
             || crate::scene_nodes_ui::escape(self, ctx)
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
+            || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
             || crate::script_ui::keys(self, ctx)
