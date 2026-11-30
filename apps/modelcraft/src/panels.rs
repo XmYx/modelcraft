@@ -764,9 +764,12 @@ pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mu
 
 fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::properties_nav::bar(app, ui);
-    // A locked object is shown as if it were the selection, which is given back afterwards.
-    let saved = crate::properties_nav::begin(app);
-    if !crate::properties_nav::search_results(app, ui) {
+    // A locked object is shown as if it were the selection; `with_shown` gives the selection back
+    // however the body returns.
+    crate::properties_nav::with_shown(app, |app| {
+        if crate::properties_nav::search_results(app, ui) {
+            return;
+        }
         match app.active() {
             Some(id) => {
                 crate::key_marker::begin(app, ui, id);
@@ -775,8 +778,7 @@ fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             None => properties_body(app, ui),
         }
-    }
-    crate::properties_nav::end(app, saved);
+    });
 }
 
 fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {

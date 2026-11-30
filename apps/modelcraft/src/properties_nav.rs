@@ -106,17 +106,15 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
-/// While Properties draws for a locked object that is not the active one, it is the selection;
-/// the real selection is handed back afterwards by [`end`].
-pub fn begin(app: &mut ModelApp) -> Option<Vec<ObjectId>> {
-    let id = shown(app)?;
-    if app.active() == Some(id) {
-        return None;
-    }
-    Some(std::mem::replace(&mut app.selection, vec![id]))
-}
-
-pub fn end(app: &mut ModelApp, saved: Option<Vec<ObjectId>>) {
+/// Run `body` with the shown object as the selection when it is a locked object that is not the
+/// active one, and give the real selection back afterwards, whatever `body` does (it cannot
+/// return early past the give-back, which is outside it).
+pub fn with_shown(app: &mut ModelApp, body: impl FnOnce(&mut ModelApp)) {
+    let saved = match shown(app) {
+        Some(id) if app.active() != Some(id) => Some(std::mem::replace(&mut app.selection, vec![id])),
+        _ => None,
+    };
+    body(app);
     if let Some(sel) = saved {
         app.selection = sel;
     }
