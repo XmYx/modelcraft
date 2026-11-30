@@ -429,7 +429,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
-    ("set_clone_modifier", "Change a clone modifier (mode, strength, position, rotation, scale, tint, weights per clone) and its target object: id, modifier, target?"),
+    (
+        "set_clone_modifier",
+        "Change a clone modifier (mode, strength, position, rotation, scale, tint, weights per clone) and its target object: id, modifier, target?",
+    ),
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",

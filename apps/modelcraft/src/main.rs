@@ -21,6 +21,9 @@ mod bake_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
+mod clone_weights_ui;
+#[cfg(test)]
+mod clone_weights_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -140,9 +143,6 @@ mod sim_ui;
 mod sim_ui_tests;
 mod snap_ui;
 mod soft_ui;
-mod clone_weights_ui;
-#[cfg(test)]
-mod clone_weights_ui_tests;
 #[cfg(test)]
 mod soft_ui_tests;
 mod spline_gen_ui;

@@ -29,7 +29,7 @@ fn clone_count(app: &mut ModelApp, id: ObjectId) -> usize {
 
 pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: &Modifier, target: Option<ObjectId>) {
     egui::CollapsingHeader::new(tl!("Clone weights")).id_salt(("clone-weights", id.0)).default_open(modifier.weights.is_some()).show(ui, |ui| {
-        let key = egui::Id::new(("clone-weights-draft", id.0));
+        let key = egui::Id::unique(("clone-weights-draft", id.0));
         let mut draft = ui.data_mut(|d| d.get_temp::<Draft>(key)).unwrap_or(Draft { text: String::new(), weight: 1.0 });
         let count = clone_count(app, id);
         ui.horizontal(|ui| {
