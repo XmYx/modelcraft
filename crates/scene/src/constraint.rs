@@ -10,6 +10,7 @@
 //! | parent | position and rotation | as if the target were a child of the sources |
 //! | aim | rotation | one axis looks at the sources, another keeps up |
 //! | ik | the rotations of a joint chain | the chain's end reaches a goal; a pole sets the bend |
+//! | path | position, and rotation when following | a point along a spline, by length |
 //! | driven | one attribute | another attribute, through a curve ("driven key") |
 //! | expression | one attribute | a formula over attributes and the frame |
 //!
@@ -82,6 +83,15 @@ fn is_identity(t: &Transform) -> bool {
 }
 fn aim_y() -> u8 {
     1
+}
+fn aim_z() -> u8 {
+    2
+}
+fn up_y() -> u8 {
+    1
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 fn up_z() -> u8 {
     2
@@ -188,6 +198,25 @@ pub enum ConstraintKind {
         #[serde(default = "default_tolerance")]
         tolerance: f32,
     },
+    /// The target sits `position` of the way along `spline` (0 its start, 1 its end, measured by
+    /// length on its first segment; keyable as `constraint.<id>.position`). With `follow`, its
+    /// `aim` axis points along the curve and its `up` axis as near as it can to `up_vector`.
+    /// With `loops`, positions past either end wrap around instead of stopping there.
+    Path {
+        spline: ObjectId,
+        #[serde(default)]
+        position: f32,
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        follow: bool,
+        #[serde(default = "aim_z")]
+        aim: u8,
+        #[serde(default = "up_y")]
+        up: u8,
+        #[serde(default = "world_up")]
+        up_vector: Vec3,
+        #[serde(default, skip_serializing_if = "is_false")]
+        loops: bool,
+    },
     /// `path` of the target follows `driver_path` of `driver` through `curve` (the curve's
     /// time axis is the driver's value).
     Driven {
@@ -213,6 +242,7 @@ impl ConstraintKind {
             ConstraintKind::Parent { .. } => "Parent",
             ConstraintKind::Aim { .. } => "Aim",
             ConstraintKind::Ik { .. } => "IK",
+            ConstraintKind::Path { .. } => "Path",
             ConstraintKind::Driven { .. } => "Driven key",
             ConstraintKind::Expression { .. } => "Expression",
         }
@@ -393,6 +423,7 @@ impl Constraints {
                     *goal != id
                 }
                 ConstraintKind::Driven { driver, .. } => *driver != id,
+                ConstraintKind::Path { spline, .. } => *spline != id,
                 ConstraintKind::Expression { .. } => true,
                 ConstraintKind::Aim { sources, up_object, .. } => {
                     if *up_object == Some(id) {
@@ -414,18 +445,49 @@ impl Constraints {
         self.solved.remove(&id);
     }
 
-    /// The value of `constraint.<id>.weight` for a constraint on `target`.
+    /// The value of `constraint.<id>.weight` (or `.position` of a path constraint) for a
+    /// constraint on `target`.
     pub fn weight_attr(&self, target: ObjectId, path: &str) -> Option<f64> {
-        let id = weight_path_id(path)?;
-        self.get(id).filter(|c| c.target == target).map(|c| c.weight as f64)
+        let (id, field) = constraint_attr(path)?;
+        let c = self.get(id).filter(|c| c.target == target)?;
+        match (field, &c.kind) {
+            (Field::Weight, _) => Some(c.weight as f64),
+            (Field::Position, ConstraintKind::Path { position, .. }) => Some(*position as f64),
+            (Field::Position, _) => None,
+        }
     }
 
-    /// Set `constraint.<id>.weight`; `Some(changed)` when the path names a constraint on `target`.
+    /// Set `constraint.<id>.weight` (or `.position` of a path constraint); `Some(changed)` when
+    /// the path names such a number of a constraint on `target`.
     pub fn set_weight_attr(&mut self, target: ObjectId, path: &str, value: f64) -> Option<bool> {
-        let id = weight_path_id(path)?;
+        let (id, field) = constraint_attr(path)?;
         let c = self.get_mut(id).filter(|c| c.target == target)?;
-        let w = if value.is_finite() { (value as f32).clamp(0.0, 1.0) } else { return Some(false) };
-        Some(std::mem::replace(&mut c.weight, w) != w)
+        if !value.is_finite() {
+            return matches!((field, &c.kind), (Field::Weight, _) | (Field::Position, ConstraintKind::Path { .. })).then_some(false);
+        }
+        match (field, &mut c.kind) {
+            (Field::Weight, _) => {
+                let w = (value as f32).clamp(0.0, 1.0);
+                Some(std::mem::replace(&mut c.weight, w) != w)
+            }
+            (Field::Position, ConstraintKind::Path { position, .. }) => {
+                let p = (value as f32).clamp(-MAX_PATH_POSITION, MAX_PATH_POSITION);
+                Some(std::mem::replace(position, p) != p)
+            }
+            (Field::Position, _) => None,
+        }
+    }
+
+    /// The keyable numbers of the constraints on `target` with their values (attribute paths).
+    pub fn attrs_of(&self, target: ObjectId) -> Vec<(String, f64)> {
+        let mut out = Vec::new();
+        for c in self.of(target) {
+            out.push((weight_path(c.id), c.weight as f64));
+            if let ConstraintKind::Path { position, .. } = &c.kind {
+                out.push((position_path(c.id), *position as f64));
+            }
+        }
+        out
     }
 
     /// Repair constraints read from a file.
@@ -452,8 +514,29 @@ pub fn weight_path(id: u32) -> String {
     format!("{WEIGHT_PREFIX}{id}.weight")
 }
 
-fn weight_path_id(path: &str) -> Option<u32> {
-    path.strip_prefix(WEIGHT_PREFIX)?.strip_suffix(".weight")?.parse().ok()
+/// The path of a path constraint's position on its target.
+pub fn position_path(id: u32) -> String {
+    format!("{WEIGHT_PREFIX}{id}.position")
+}
+
+/// Largest position a path constraint keeps (a looping one may go round many times).
+pub const MAX_PATH_POSITION: f32 = 1e6;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Weight,
+    Position,
+}
+
+fn constraint_attr(path: &str) -> Option<(u32, Field)> {
+    let rest = path.strip_prefix(WEIGHT_PREFIX)?;
+    let (id, field) = rest.split_once('.')?;
+    let field = match field {
+        "weight" => Field::Weight,
+        "position" => Field::Position,
+        _ => return None,
+    };
+    Some((id.parse().ok()?, field))
 }
 
 fn sanitize(c: &mut Constraint) {
@@ -493,6 +576,15 @@ fn sanitize(c: &mut Constraint) {
         ConstraintKind::Expression { path, expr } => {
             truncate(path, attr::MAX_PATH);
             truncate(expr, modelcraft_anim::expr::MAX_SOURCE);
+        }
+        ConstraintKind::Path { position, aim, up, up_vector, .. } => {
+            *position = if position.is_finite() { position.clamp(-MAX_PATH_POSITION, MAX_PATH_POSITION) } else { 0.0 };
+            if *aim > 2 || *up > 2 || *aim == *up {
+                (*aim, *up) = (aim_z(), up_y());
+            }
+            if !up_vector.is_finite() || up_vector.length_squared() < 1e-12 {
+                *up_vector = Vec3::Y;
+            }
         }
         _ => {}
     }
@@ -686,6 +778,16 @@ impl Scene {
                     }
                 }
             }
+            ConstraintKind::Path { spline, follow, .. } => {
+                self.world_reads(*spline, &mut io.reads);
+                if let Some(p) = parent {
+                    self.world_reads(p, &mut io.reads);
+                }
+                io.writes.push((t, Chan::Translate));
+                if *follow {
+                    io.writes.push((t, Chan::Rotate));
+                }
+            }
             ConstraintKind::Driven { path, driver, driver_path, .. } => {
                 io.reads.push((*driver, chan_of(driver_path)));
                 io.writes.push((t, chan_of(path)));
@@ -829,6 +931,7 @@ impl Scene {
             let cost = match &c.kind {
                 ConstraintKind::Expression { .. } => formulas.parsed.get(&c.id).and_then(|e| e.as_ref().ok()).map_or(1, |e| e.cost()),
                 ConstraintKind::Ik { iterations, bones, .. } => (*iterations as usize).saturating_mul(*bones as usize + 1).max(1),
+                ConstraintKind::Path { spline, .. } => self.path_cost(*spline),
                 _ => 1,
             };
             if work.saturating_add(cost) > MAX_SOLVE_WORK {
@@ -985,6 +1088,14 @@ impl Scene {
                 let aimed = skeleton::aim_rotation(at - here, hint, *aim as usize, *up as usize).ok_or("it is on top of what it aims at")?;
                 next.rotation = now.rotation.slerp((parent_rot.inverse() * aimed * *offset).normalize(), w);
             }
+            ConstraintKind::Path { spline, position, follow, aim, up, up_vector, loops } => {
+                let (at, tangent) = self.path_point(*spline, *position, *loops)?;
+                next.translation = now.translation.lerp(to_parent.transform_point3(at), w);
+                if *follow {
+                    let aimed = skeleton::aim_rotation(tangent, *up_vector, *aim as usize, *up as usize).ok_or("the curve has no direction there")?;
+                    next.rotation = now.rotation.slerp((parent_rot.inverse() * aimed).normalize(), w);
+                }
+            }
             ConstraintKind::Ik { goal, pole, bones, solver, iterations, tolerance } => {
                 self.solve_ik(c.target, *goal, *pole, *bones, *solver, *iterations, *tolerance, w)?;
                 return Ok(false);
@@ -1019,6 +1130,31 @@ impl Scene {
             *t = next;
         }
         Ok(false)
+    }
+
+    /// The work a path constraint on `spline` costs: its samples.
+    fn path_cost(&self, spline: ObjectId) -> usize {
+        match self.get(spline).map(|o| &o.kind) {
+            Some(crate::ObjectKind::Spline { source, .. }) => source.spline().segments.first().map_or(1, |s| s.piece_count().saturating_mul(PATH_STEPS).max(1)),
+            _ => 1,
+        }
+    }
+
+    /// The world position and direction `position` (0..1 of the length) along the first segment
+    /// of a spline object.
+    fn path_point(&self, spline: ObjectId, position: f32, loops: bool) -> Result<(Vec3, Vec3), String> {
+        let Some(crate::ObjectKind::Spline { source, .. }) = self.get(spline).map(|o| &o.kind) else {
+            return Err("it follows something that is not a spline".into());
+        };
+        let curve = source.spline();
+        let segment = curve.segments.first().ok_or("its spline is empty")?;
+        let world = self.world_matrix(spline);
+        let (p, d) = path_sample(segment, position, loops).ok_or("its spline has no length")?;
+        let (p, d) = (world.transform_point3(p), world.transform_vector3(d));
+        if !p.is_finite() || !d.is_finite() {
+            return Err("its spline is not a number".into());
+        }
+        Ok((p, d))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1135,6 +1271,55 @@ impl Scene {
             _ => {}
         }
     }
+}
+
+/// Samples per piece when measuring a spline for a path constraint.
+pub const PATH_STEPS: usize = 32;
+
+/// The point and direction at `position` (0..1) of the length of `segment`, in its own space.
+/// Measured on [`PATH_STEPS`] samples per piece; `None` when the segment has no length.
+pub fn path_sample(segment: &modelcraft_spline::Segment, position: f32, loops: bool) -> Option<(Vec3, Vec3)> {
+    use modelcraft_spline::{derivative_piece, eval_piece};
+    let pieces = segment.pieces();
+    if pieces.is_empty() {
+        return None;
+    }
+    // Cumulative length at the end of each sample step, piece by piece.
+    let mut lengths: Vec<f32> = Vec::with_capacity(pieces.len().saturating_mul(PATH_STEPS));
+    let mut total = 0.0f32;
+    for p in &pieces {
+        let mut prev = p[0];
+        for k in 1..=PATH_STEPS {
+            let q = eval_piece(p, k as f32 / PATH_STEPS as f32);
+            total += prev.distance(q);
+            prev = q;
+            lengths.push(total);
+        }
+    }
+    if !total.is_finite() || total <= 1e-9 {
+        return None;
+    }
+    let t = if !position.is_finite() {
+        0.0
+    } else if loops {
+        position.rem_euclid(1.0)
+    } else {
+        position.clamp(0.0, 1.0)
+    };
+    let want = t * total;
+    let step = lengths.partition_point(|l| *l < want).min(lengths.len() - 1);
+    let end = lengths.get(step).copied().unwrap_or(total);
+    let start = if step == 0 { 0.0 } else { lengths.get(step - 1).copied().unwrap_or(0.0) };
+    let f = if end - start > 1e-12 { ((want - start) / (end - start)).clamp(0.0, 1.0) } else { 0.0 };
+    let piece = pieces.get(step / PATH_STEPS)?;
+    let u = ((step % PATH_STEPS) as f32 + f) / PATH_STEPS as f32;
+    let mut d = derivative_piece(piece, u);
+    if d.length_squared() < 1e-12 {
+        // A cusp or a zero handle: the direction of the chord around it.
+        let (a, b) = ((u - 0.01).max(0.0), (u + 0.01).min(1.0));
+        d = eval_piece(piece, b) - eval_piece(piece, a);
+    }
+    Some((eval_piece(piece, u), d))
 }
 
 /// The object and attribute path a variable of an expression names: `self.<path>`,
