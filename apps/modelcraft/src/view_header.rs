@@ -32,6 +32,20 @@ pub struct ViewOptions {
     pub patches: Option<bool>,
     /// Show the statistics overlay.
     pub stats: bool,
+    /// How surfaces are shaded: the studio light on object colours or a fixed look.
+    pub look: modelcraft_render::gpu::Look,
+}
+
+pub fn look_label(l: modelcraft_render::gpu::Look) -> String {
+    use modelcraft_render::gpu::Look;
+    match l {
+        Look::Studio => tl!("Studio Light"),
+        Look::Clay => tl!("Clay"),
+        Look::Wax => tl!("Red Wax"),
+        Look::Chrome => tl!("Chrome"),
+        Look::Toon => tl!("Toon"),
+        Look::Normals => tl!("Normal Colours"),
+    }
 }
 
 pub fn display_of(app: &ModelApp, i: usize) -> DisplayMode {
@@ -111,6 +125,14 @@ fn display_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         }
     }
     ui.separator();
+    ui.menu_button(tl!("Look"), |ui| {
+        for l in modelcraft_render::gpu::Look::ALL {
+            if ui.radio(app.views[i].options.look == l, look_label(l)).clicked() {
+                app.views[i].options.look = l;
+                ui.close();
+            }
+        }
+    });
     let mut patches = patches_of(app, i);
     if ui.checkbox(&mut patches, tl!("Show Patches")).changed() {
         app.views[i].options.patches = Some(patches);

@@ -12,9 +12,11 @@ use std::time::Instant;
 use glam::{Mat4, Vec3};
 use modelcraft_engine::Document;
 use modelcraft_engine::mesh::PolyMesh;
+use modelcraft_render::gpu::Look;
 use modelcraft_render::{Camera, ViewPreset};
 
-pub const USAGE: &str = "  viewport <file> -o <out.png> [--width N] [--height N] [--view perspective|front|right|top] [--no-grid]
+pub const USAGE: &str =
+    "  viewport <file> -o <out.png> [--width N] [--height N] [--view perspective|front|right|top] [--look studio|clay|wax|chrome|toon|normals] [--no-grid]
                                   draw the project as the viewport shows it (needs a GPU adapter)";
 
 /// Most meshes (objects and clones) one picture draws.
@@ -30,6 +32,7 @@ pub struct Args {
     pub height: u32,
     pub view: ViewPreset,
     pub grid: bool,
+    pub look: Look,
 }
 
 fn flag<'a>(a: &'a [String], name: &str) -> Option<&'a str> {
@@ -53,7 +56,16 @@ pub fn parse(a: &[String]) -> Result<Args, String> {
         "top" => ViewPreset::Top,
         other => return Err(format!("--view {other:?}: perspective, front, right or top")),
     };
-    Ok(Args { width: side("--width", 960)?, height: side("--height", 540)?, view, grid: !a.iter().any(|x| x == "--no-grid") })
+    let look = match flag(a, "--look").unwrap_or("studio") {
+        "studio" => Look::Studio,
+        "clay" => Look::Clay,
+        "wax" => Look::Wax,
+        "chrome" => Look::Chrome,
+        "toon" => Look::Toon,
+        "normals" => Look::Normals,
+        other => return Err(format!("--look {other:?}: studio, clay, wax, chrome, toon or normals")),
+    };
+    Ok(Args { width: side("--width", 960)?, height: side("--height", 540)?, view, grid: !a.iter().any(|x| x == "--no-grid"), look })
 }
 
 /// What was drawn, as one JSON line.
@@ -146,6 +158,7 @@ pub fn run(file: &str, out: &str, args: &Args, load: impl Fn(&str) -> Result<Doc
     let gpu: Vec<_> = draws.iter().map(|(m, ..)| modelcraft_render::gpu::GpuMesh::new(&device, &modelcraft_render::buffers::mesh_data(m))).collect();
     let target = modelcraft_render::gpu::Target::new(&device, [args.width, args.height]);
     let mut renderer = modelcraft_render::gpu::Renderer::new(&device);
+    renderer.set_look(args.look);
     let grid = if args.grid { modelcraft_render::buffers::grid(10, 0.5, [0.25, 0.25, 0.27, 1.0], [0.35, 0.35, 0.38, 1.0]) } else { Vec::new() };
     let frame = modelcraft_render::gpu::Frame {
         view_proj: cam.view_proj(args.width as f32 / args.height as f32),
@@ -193,10 +206,12 @@ mod tests {
     #[test]
     fn options_are_checked() {
         let a = parse(&s(&["scene.modelcraft", "-o", "x.png", "--width", "320", "--view", "top", "--no-grid"])).unwrap();
-        assert_eq!((a.width, a.height, a.view, a.grid), (320, 540, ViewPreset::Top, false));
+        assert_eq!((a.width, a.height, a.view, a.grid, a.look), (320, 540, ViewPreset::Top, false, Look::Studio));
         assert!(parse(&s(&["--width", "99999"])).is_err());
         assert!(parse(&s(&["--width", "0"])).is_err());
         assert!(parse(&s(&["--view", "sideways"])).is_err());
+        assert_eq!(parse(&s(&["--look", "clay"])).unwrap().look, Look::Clay);
+        assert!(parse(&s(&["--look", "plastic"])).is_err());
     }
 
     #[test]
@@ -213,7 +228,7 @@ mod tests {
             d.execute(modelcraft_engine::Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).map_err(|e| e.to_string())?;
             Ok(d)
         };
-        let args = Args { width: 64, height: 48, view: ViewPreset::Perspective, grid: true };
+        let args = Args { width: 64, height: 48, view: ViewPreset::Perspective, grid: true, look: Look::Studio };
         let report = run("cube", out.to_str().unwrap(), &args, load).unwrap();
         assert_eq!(report.objects, 1);
         assert_eq!(report.triangles, 12);
@@ -224,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_output_must_be_a_png() {
-        let args = Args { width: 64, height: 48, view: ViewPreset::Perspective, grid: true };
+        let args = Args { width: 64, height: 48, view: ViewPreset::Perspective, grid: true, look: Look::Studio };
         assert!(run("x", "out.jpg", &args, |_| Err("unused".into())).is_err());
     }
 }

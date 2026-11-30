@@ -131,7 +131,7 @@ Weight: 6
 | Reference images and image planes | C M Z | M | M | |
 | Viewport lighting: lights, image-based lighting, shadows | C M | P | L | Studio three-light rig with roughness; no image lighting, shadows or scene lights |
 | Screen-space ambient occlusion, reflections, antialiasing options | C M | M | M | |
-| Matcap library for sculpting | C M Z | P | S | One clay look |
+| Matcap library for sculpting | C M Z | D | S | Each view's Display ▸ Look: Studio Light (object colours) or a fixed look for judging form, Clay, Red Wax, Chrome, Toon or Normal Colours, drawn by the viewport shader; `viewport --look` too (`render::gpu` test that every look draws differently, `view_look_tests`) |
 | Textures shown in the viewport | C M Z | M | M | |
 | Heads-up statistics (polygons, frame rate) | C M Z | D | S | Options ▸ Statistics in a view header overlays the selected object's (or the scene's) points and polygons, the sculpt detail level, an estimate of the mesh memory and the grid spacing, as a polite live region; frame rate stays in the status bar |
 | Headless viewport renders for thumbnails and CI | M | D | S | `modelcraft-cli viewport <file> -o out.png [--width --height --view --no-grid]` draws the project with the viewport's GPU raster, light and grid, framed to fit, and prints one JSON line; it fails with a message when there is no adapter; draws and triangles are capped (`viewport_cmd` tests; the picture test skips without an adapter) |
