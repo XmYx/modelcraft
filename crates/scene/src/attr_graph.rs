@@ -1,0 +1,636 @@
+//! The attribute graph: driver and driven attributes joined through math and remap nodes.
+//!
+//! A graph is a set of [`GraphNode`]s and [`GraphLink`]s from an output of one node to an input of
+//! another. **Driver** nodes read an attribute of an object, **Number** and **Time** nodes give a
+//! value, **Distance** gives how far apart two objects are, **Math**, **Function**, **Clamp**,
+//! **Remap** and **Condition** nodes combine values, and **Driven** nodes write one attribute.
+//!
+//! The graph does not evaluate itself: [`AttrGraph::compile`] turns the chain into each driven
+//! node into one formula of the expression language ([`modelcraft_anim::expr`]) over
+//! `@<id>.<path>`, `time` and `frame`, and the engine keeps an expression constraint per driven
+//! node in step with it. So a graph is ordered with every other constraint, its cycles through
+//! attributes are found and reported by the same solve, its work is capped by the same cap, and
+//! it is solved only when what it reads changes.
+//!
+//! Everything is bounded: [`MAX_NODES`] nodes, [`MAX_LINKS`] links, each input fed by at most one
+//! link, no loops among the nodes themselves (refused when linking, cut when loading), and a
+//! compiled formula no longer than the expression language reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use modelcraft_anim::expr::{Expr, MAX_SOURCE};
+use serde::{Deserialize, Serialize};
+
+use crate::{ObjectId, attr};
+
+/// Most nodes in one graph.
+pub const MAX_NODES: usize = 256;
+/// Most links in one graph.
+pub const MAX_LINKS: usize = 1024;
+/// Prefix of the name of the constraint a driven node keeps: `Node graph <node id>`.
+pub const CONSTRAINT_PREFIX: &str = "Node graph ";
+/// Largest number a Number node or a parameter holds.
+const MAX_VALUE: f64 = 1.0e9;
+
+/// What a math node does with its two inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathOp {
+    #[default]
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Minimum,
+    Maximum,
+    Power,
+}
+
+impl MathOp {
+    pub const ALL: [MathOp; 7] = [MathOp::Add, MathOp::Subtract, MathOp::Multiply, MathOp::Divide, MathOp::Minimum, MathOp::Maximum, MathOp::Power];
+}
+
+/// How a condition node compares its first two inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Compare {
+    #[default]
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Equal,
+    NotEqual,
+}
+
+impl Compare {
+    pub const ALL: [Compare; 6] = [Compare::Less, Compare::LessOrEqual, Compare::Greater, Compare::GreaterOrEqual, Compare::Equal, Compare::NotEqual];
+    fn symbol(self) -> &'static str {
+        match self {
+            Compare::Less => " < ",
+            Compare::LessOrEqual => " <= ",
+            Compare::Greater => " > ",
+            Compare::GreaterOrEqual => " >= ",
+            Compare::Equal => " == ",
+            Compare::NotEqual => " != ",
+        }
+    }
+}
+
+/// What a function node does with its input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Func {
+    #[default]
+    Negate,
+    Absolute,
+    Sine,
+    Cosine,
+    SquareRoot,
+    Floor,
+    Round,
+    Sign,
+    /// Radians to degrees.
+    Degrees,
+    /// Degrees to radians.
+    Radians,
+}
+
+impl Func {
+    pub const ALL: [Func; 10] =
+        [Func::Negate, Func::Absolute, Func::Sine, Func::Cosine, Func::SquareRoot, Func::Floor, Func::Round, Func::Sign, Func::Degrees, Func::Radians];
+    fn name(self) -> &'static str {
+        match self {
+            Func::Negate => "-",
+            Func::Absolute => "abs",
+            Func::Sine => "sin",
+            Func::Cosine => "cos",
+            Func::SquareRoot => "sqrt",
+            Func::Floor => "floor",
+            Func::Round => "round",
+            Func::Sign => "sign",
+            Func::Degrees => "deg",
+            Func::Radians => "rad",
+        }
+    }
+}
+
+/// One node.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NodeKind {
+    /// Reads `path` of `object`.
+    Driver {
+        #[serde(default)]
+        object: Option<ObjectId>,
+        #[serde(default)]
+        path: String,
+    },
+    /// Writes its input into `path` of `object`.
+    Driven {
+        #[serde(default)]
+        object: Option<ObjectId>,
+        #[serde(default)]
+        path: String,
+    },
+    /// `a op b`; an input with no link uses its number.
+    Math {
+        #[serde(default)]
+        op: MathOp,
+        #[serde(default)]
+        a: f64,
+        #[serde(default)]
+        b: f64,
+    },
+    /// Maps `in_min..in_max` onto `out_min..out_max`, clamped to the ends when `clamp` is on.
+    Remap {
+        #[serde(default)]
+        in_min: f64,
+        #[serde(default = "one")]
+        in_max: f64,
+        #[serde(default)]
+        out_min: f64,
+        #[serde(default = "one")]
+        out_max: f64,
+        #[serde(default = "yes")]
+        clamp: bool,
+    },
+    /// `then_value` where `a compare b` holds, `else_value` where it does not; an input with no
+    /// link uses its number.
+    Condition {
+        #[serde(default)]
+        compare: Compare,
+        #[serde(default)]
+        a: f64,
+        #[serde(default)]
+        b: f64,
+        #[serde(default = "one")]
+        then_value: f64,
+        #[serde(default)]
+        else_value: f64,
+    },
+    /// Its input kept between `min` and `max`.
+    Clamp {
+        #[serde(default)]
+        min: f64,
+        #[serde(default = "one")]
+        max: f64,
+    },
+    /// A function of its input.
+    Function {
+        #[serde(default)]
+        func: Func,
+    },
+    /// How far apart two objects are: the length of the difference of their positions (each in
+    /// its parent's space).
+    Distance {
+        #[serde(default)]
+        a: Option<ObjectId>,
+        #[serde(default)]
+        b: Option<ObjectId>,
+    },
+    /// A constant.
+    Number {
+        #[serde(default)]
+        value: f64,
+    },
+    /// The time in seconds, or the frame.
+    Time {
+        #[serde(default)]
+        frame: bool,
+    },
+}
+
+fn one() -> f64 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+
+/// The kinds a graph can add, by id.
+pub const KINDS: &[&str] = &["driver", "driven", "math", "remap", "condition", "clamp", "function", "distance", "number", "time"];
+
+impl NodeKind {
+    pub fn default_of(kind: &str) -> Option<NodeKind> {
+        Some(match kind {
+            "driver" => NodeKind::Driver { object: None, path: "translate.x".into() },
+            "driven" => NodeKind::Driven { object: None, path: "translate.x".into() },
+            "math" => NodeKind::Math { op: MathOp::Multiply, a: 0.0, b: 1.0 },
+            "remap" => NodeKind::Remap { in_min: 0.0, in_max: 1.0, out_min: 0.0, out_max: 1.0, clamp: true },
+            "condition" => NodeKind::Condition { compare: Compare::Less, a: 0.0, b: 0.0, then_value: 1.0, else_value: 0.0 },
+            "clamp" => NodeKind::Clamp { min: 0.0, max: 1.0 },
+            "function" => NodeKind::Function { func: Func::Negate },
+            "distance" => NodeKind::Distance { a: None, b: None },
+            "number" => NodeKind::Number { value: 1.0 },
+            "time" => NodeKind::Time { frame: false },
+            _ => return None,
+        })
+    }
+
+    pub fn id(&self) -> &'static str {
+        match self {
+            NodeKind::Driver { .. } => "driver",
+            NodeKind::Driven { .. } => "driven",
+            NodeKind::Math { .. } => "math",
+            NodeKind::Remap { .. } => "remap",
+            NodeKind::Condition { .. } => "condition",
+            NodeKind::Clamp { .. } => "clamp",
+            NodeKind::Function { .. } => "function",
+            NodeKind::Distance { .. } => "distance",
+            NodeKind::Number { .. } => "number",
+            NodeKind::Time { .. } => "time",
+        }
+    }
+
+    /// How many inputs and outputs the node has.
+    pub fn ports(&self) -> (usize, usize) {
+        match self {
+            NodeKind::Driver { .. } | NodeKind::Number { .. } | NodeKind::Time { .. } | NodeKind::Distance { .. } => (0, 1),
+            NodeKind::Driven { .. } => (1, 0),
+            NodeKind::Math { .. } => (2, 1),
+            NodeKind::Remap { .. } | NodeKind::Clamp { .. } | NodeKind::Function { .. } => (1, 1),
+            NodeKind::Condition { .. } => (4, 1),
+        }
+    }
+
+    fn sanitize(&mut self) {
+        let num = |v: &mut f64| *v = if v.is_finite() { v.clamp(-MAX_VALUE, MAX_VALUE) } else { 0.0 };
+        match self {
+            NodeKind::Driver { path, .. } | NodeKind::Driven { path, .. } => {
+                if path.len() > attr::MAX_PATH || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
+                    path.clear();
+                }
+            }
+            NodeKind::Math { a, b, .. } => {
+                num(a);
+                num(b);
+            }
+            NodeKind::Remap { in_min, in_max, out_min, out_max, .. } => {
+                for v in [in_min, in_max, out_min, out_max] {
+                    num(v);
+                }
+            }
+            NodeKind::Number { value } => num(value),
+            NodeKind::Condition { a, b, then_value, else_value, .. } => {
+                for v in [a, b, then_value, else_value] {
+                    num(v);
+                }
+            }
+            NodeKind::Clamp { min, max } => {
+                num(min);
+                num(max);
+            }
+            NodeKind::Time { .. } | NodeKind::Function { .. } | NodeKind::Distance { .. } => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GraphNode {
+    pub id: u64,
+    #[serde(flatten)]
+    pub kind: NodeKind,
+}
+
+/// A link from output `output` of `from` to input `input` of `to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct GraphLink {
+    pub from: u64,
+    #[serde(default)]
+    pub output: usize,
+    pub to: u64,
+    #[serde(default)]
+    pub input: usize,
+}
+
+/// Why a graph edit was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphError(pub String);
+
+fn refuse<T>(m: impl Into<String>) -> Result<T, GraphError> {
+    Err(GraphError(m.into()))
+}
+
+/// The attribute graph of a scene.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AttrGraph {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<GraphNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<GraphLink>,
+    #[serde(default)]
+    next_id: u64,
+}
+
+impl AttrGraph {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.links.is_empty()
+    }
+
+    pub fn node(&self, id: u64) -> Option<&GraphNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// Add a node; its id is assigned here.
+    pub fn add(&mut self, mut kind: NodeKind) -> Result<u64, GraphError> {
+        if self.nodes.len() >= MAX_NODES {
+            return refuse(format!("a graph holds at most {MAX_NODES} nodes"));
+        }
+        kind.sanitize();
+        self.next_id = self.next_id.max(self.nodes.iter().map(|n| n.id).max().unwrap_or(0)).saturating_add(1);
+        let id = self.next_id;
+        self.nodes.push(GraphNode { id, kind });
+        Ok(id)
+    }
+
+    /// Remove a node and its links.
+    pub fn remove(&mut self, id: u64) -> Result<(), GraphError> {
+        let Some(i) = self.nodes.iter().position(|n| n.id == id) else { return refuse(format!("no node {id}")) };
+        self.nodes.remove(i);
+        self.links.retain(|l| l.from != id && l.to != id);
+        Ok(())
+    }
+
+    /// Replace a node's settings; its kind must stay the same (the ports would change).
+    pub fn set(&mut self, id: u64, mut kind: NodeKind) -> Result<(), GraphError> {
+        let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return refuse(format!("no node {id}")) };
+        if n.kind.id() != kind.id() {
+            return refuse("a node keeps its kind; add a new node instead");
+        }
+        kind.sanitize();
+        n.kind = kind;
+        Ok(())
+    }
+
+    /// Whether `l` may be made: both ends exist, the ports exist, and it would not close a loop.
+    pub fn check_link(&self, l: &GraphLink) -> Result<(), GraphError> {
+        let (Some(from), Some(to)) = (self.node(l.from), self.node(l.to)) else { return refuse("both nodes must exist") };
+        if l.output >= from.kind.ports().1 || l.input >= to.kind.ports().0 {
+            return refuse("no such port");
+        }
+        if l.from == l.to || self.reaches(l.to, l.from) {
+            return refuse("that link would make a loop");
+        }
+        Ok(())
+    }
+
+    /// Link `l`, replacing any link into the same input.
+    pub fn link(&mut self, l: GraphLink) -> Result<(), GraphError> {
+        self.check_link(&l)?;
+        self.links.retain(|x| !(x.to == l.to && x.input == l.input));
+        if self.links.len() >= MAX_LINKS {
+            return refuse(format!("a graph holds at most {MAX_LINKS} links"));
+        }
+        self.links.push(l);
+        Ok(())
+    }
+
+    pub fn unlink(&mut self, to: u64, input: usize) -> Result<(), GraphError> {
+        let before = self.links.len();
+        self.links.retain(|x| !(x.to == to && x.input == input));
+        if self.links.len() == before { refuse("that input has no link") } else { Ok(()) }
+    }
+
+    /// Whether `to` can be reached from `from` along links (visits each node once).
+    fn reaches(&self, from: u64, to: u64) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![from];
+        while let Some(n) = stack.pop() {
+            if n == to {
+                return true;
+            }
+            if seen.insert(n) {
+                stack.extend(self.links.iter().filter(|l| l.from == n).map(|l| l.to));
+            }
+        }
+        false
+    }
+
+    /// Repair a graph read from a file: caps, unique ids, links between existing ports, one link
+    /// per input, no loops, objects that exist.
+    pub(crate) fn repair(&mut self, exists: impl Fn(ObjectId) -> bool) {
+        self.nodes.truncate(MAX_NODES);
+        let mut seen = BTreeSet::new();
+        self.nodes.retain(|n| n.id != 0 && seen.insert(n.id));
+        for n in &mut self.nodes {
+            n.kind.sanitize();
+            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } = &mut n.kind
+                && object.is_some_and(|o| !exists(o))
+            {
+                *object = None;
+            }
+            if let NodeKind::Distance { a, b } = &mut n.kind {
+                for o in [a, b] {
+                    if o.is_some_and(|x| !exists(x)) {
+                        *o = None;
+                    }
+                }
+            }
+        }
+        self.next_id = self.next_id.max(self.nodes.iter().map(|n| n.id).max().unwrap_or(0));
+        let links = std::mem::take(&mut self.links);
+        for l in links.into_iter().take(MAX_LINKS) {
+            // `link` checks the ports and loops and keeps one link per input.
+            let _ = self.link(l);
+        }
+    }
+
+    /// Forget an object that left the scene.
+    pub fn remove_object(&mut self, id: ObjectId) {
+        for n in &mut self.nodes {
+            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } = &mut n.kind
+                && *object == Some(id)
+            {
+                *object = None;
+            }
+            if let NodeKind::Distance { a, b } = &mut n.kind {
+                for o in [a, b] {
+                    if *o == Some(id) {
+                        *o = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The formula of every driven node, or why it has none, by node id. `has_attr` says
+    /// whether an object has an attribute.
+    pub fn compile(&self, has_attr: &dyn Fn(ObjectId, &str) -> bool) -> BTreeMap<u64, Result<Compiled, String>> {
+        let inputs: BTreeMap<(u64, usize), &GraphLink> = self.links.iter().map(|l| ((l.to, l.input), l)).collect();
+        let mut out = BTreeMap::new();
+        for n in &self.nodes {
+            let NodeKind::Driven { object, path } = &n.kind else { continue };
+            let result = (|| {
+                let object = object.ok_or_else(|| "choose the object it drives".to_string())?;
+                if !has_attr(object, path) {
+                    return Err(format!("that object has no attribute {path:?}"));
+                }
+                let link = inputs.get(&(n.id, 0)).ok_or_else(|| "nothing is linked into it".to_string())?;
+                let mut text = String::new();
+                let mut budget = MAX_NODES * 2;
+                self.write(link.from, &inputs, has_attr, &mut text, &mut budget)?;
+                if text.len() > MAX_SOURCE {
+                    return Err(format!("the chain is longer than one formula holds ({} of {MAX_SOURCE} characters)", text.len()));
+                }
+                Expr::parse(&text).map_err(|e| format!("the chain does not make a formula: {e}"))?;
+                Ok(Compiled { object, path: path.clone(), expr: text })
+            })();
+            out.insert(n.id, result);
+        }
+        out
+    }
+
+    /// Append the formula of node `id`'s output. `budget` caps the nodes visited (the graph has
+    /// no loops, but a node feeding many inputs is written once per use).
+    fn write(
+        &self,
+        id: u64,
+        inputs: &BTreeMap<(u64, usize), &GraphLink>,
+        has_attr: &dyn Fn(ObjectId, &str) -> bool,
+        s: &mut String,
+        budget: &mut usize,
+    ) -> Result<(), String> {
+        if *budget == 0 || s.len() > MAX_SOURCE {
+            return Err(format!("the chain is longer than one formula holds ({MAX_SOURCE} characters)"));
+        }
+        *budget -= 1;
+        let node = self.node(id).ok_or_else(|| "a linked node is gone".to_string())?;
+        let input = |k: usize, s: &mut String, budget: &mut usize, fallback: f64| -> Result<(), String> {
+            match inputs.get(&(id, k)) {
+                Some(l) => self.write(l.from, inputs, has_attr, s, budget),
+                None => {
+                    number(s, fallback);
+                    Ok(())
+                }
+            }
+        };
+        match &node.kind {
+            NodeKind::Driver { object, path } => {
+                let o = object.ok_or_else(|| "a driver has no object".to_string())?;
+                if !has_attr(o, path) {
+                    return Err(format!("a driver reads {path:?}, which its object does not have"));
+                }
+                let _ = write!(s, "@{}.{path}", o.0);
+            }
+            NodeKind::Number { value } => number(s, *value),
+            NodeKind::Time { frame } => s.push_str(if *frame { "frame" } else { "time" }),
+            NodeKind::Math { op, a, b } => {
+                let infix = match op {
+                    MathOp::Add => Some(" + "),
+                    MathOp::Subtract => Some(" - "),
+                    MathOp::Multiply => Some(" * "),
+                    MathOp::Divide => Some(" / "),
+                    _ => None,
+                };
+                match infix {
+                    Some(sym) => {
+                        s.push('(');
+                        input(0, s, budget, *a)?;
+                        s.push_str(sym);
+                        input(1, s, budget, *b)?;
+                        s.push(')');
+                    }
+                    None => {
+                        s.push_str(match op {
+                            MathOp::Minimum => "min(",
+                            MathOp::Maximum => "max(",
+                            _ => "pow(",
+                        });
+                        input(0, s, budget, *a)?;
+                        s.push_str(", ");
+                        input(1, s, budget, *b)?;
+                        s.push(')');
+                    }
+                }
+            }
+            NodeKind::Remap { in_min, in_max, out_min, out_max, clamp } => {
+                if (in_max - in_min).abs() < 1e-12 {
+                    return Err("a remap needs two different input ends".into());
+                }
+                s.push_str("lerp(");
+                number(s, *out_min);
+                s.push_str(", ");
+                number(s, *out_max);
+                s.push_str(if *clamp { ", clamp((" } else { ", (" });
+                input(0, s, budget, 0.0)?;
+                s.push_str(" - ");
+                number(s, *in_min);
+                s.push_str(") / ");
+                number(s, in_max - in_min);
+                s.push_str(if *clamp { ", 0, 1))" } else { ")" });
+            }
+            NodeKind::Condition { compare, a, b, then_value, else_value } => {
+                // lerp(else, then, 1 when the comparison holds, 0 when not).
+                s.push_str("lerp(");
+                input(3, s, budget, *else_value)?;
+                s.push_str(", ");
+                input(2, s, budget, *then_value)?;
+                s.push_str(", (");
+                input(0, s, budget, *a)?;
+                s.push_str(compare.symbol());
+                input(1, s, budget, *b)?;
+                s.push_str("))");
+            }
+            NodeKind::Clamp { min, max } => {
+                s.push_str("clamp(");
+                input(0, s, budget, 0.0)?;
+                s.push_str(", ");
+                number(s, min.min(*max));
+                s.push_str(", ");
+                number(s, min.max(*max));
+                s.push(')');
+            }
+            NodeKind::Function { func } => {
+                if *func == Func::Negate {
+                    s.push_str("(0 - ");
+                } else {
+                    s.push_str(func.name());
+                    s.push('(');
+                }
+                input(0, s, budget, 0.0)?;
+                s.push(')');
+            }
+            NodeKind::Distance { a, b } => {
+                let (Some(a), Some(b)) = (a, b) else { return Err("a distance node needs both objects".into()) };
+                s.push_str("sqrt(");
+                for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+                    if k > 0 {
+                        s.push_str(" + ");
+                    }
+                    let _ = write!(s, "pow(@{}.translate.{axis} - @{}.translate.{axis}, 2)", a.0, b.0);
+                }
+                s.push(')');
+            }
+            NodeKind::Driven { .. } => return Err("a driven node has no output".into()),
+        }
+        Ok(())
+    }
+}
+
+/// A number as formula text: finite, and in brackets when negative.
+fn number(s: &mut String, v: f64) {
+    let v = if v.is_finite() { v.clamp(-MAX_VALUE, MAX_VALUE) } else { 0.0 };
+    // `{:?}` keeps every digit; very small numbers would come out with an exponent, which the
+    // parser reads too, but fixed digits keep the text plain.
+    let text = format!("{v:?}");
+    let text = if text.contains('e') { format!("{v:.9}") } else { text };
+    if v < 0.0 {
+        let _ = write!(s, "({text})");
+    } else {
+        s.push_str(&text);
+    }
+}
+
+/// The formula a driven node gives its attribute.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compiled {
+    pub object: ObjectId,
+    pub path: String,
+    pub expr: String,
+}
+
+#[cfg(test)]
+#[path = "attr_graph_tests.rs"]
+mod tests;

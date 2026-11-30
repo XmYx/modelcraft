@@ -496,6 +496,29 @@ fn objects_are_found_by_id_through_every_kind_of_change() {
     assert!(big.get(ObjectId(123_456)).is_none());
 }
 
+#[test]
+fn material_presets_are_named_physical_and_old_materials_read_clear() {
+    for p in MaterialPreset::ALL {
+        assert_eq!(MaterialPreset::from_id(p.id()), Some(p));
+        let m = p.material();
+        assert_eq!((m.transmission, m.metallic, m.graph.is_none(), m.linked.is_none()), (1.0, 0.0, true, true), "{p:?}");
+    }
+    assert_eq!(MaterialPreset::from_id("lava"), None);
+    let water = MaterialPreset::Water.material();
+    assert_eq!(water.ior, 1.333);
+    // Water absorbs red most and blue least.
+    let [r, g, b] = water.transmission_color;
+    assert!(r < g && g < b && water.transmission_depth > 0.0);
+    assert_eq!(MaterialPreset::ClearGlass.material().transmission_depth, 0.0);
+    // A material saved before the tint existed has none, and a clear one writes no tint fields.
+    let old: Material = serde_json::from_str(r#"{"base_color":[1,1,1,1],"metallic":0,"roughness":0.5,"transmission":1}"#).unwrap();
+    assert_eq!((old.transmission_color, old.transmission_depth), ([1.0; 3], 0.0));
+    let json = serde_json::to_string(&Material::default()).unwrap();
+    assert!(!json.contains("transmission_color") && !json.contains("transmission_depth"), "{json}");
+    let back: Material = serde_json::from_str(&serde_json::to_string(&water).unwrap()).unwrap();
+    assert_eq!(back, water);
+}
+
 proptest::proptest! {
     /// Sanitizing twice gives the same transform bit for bit, so a saved, loaded or re-solved
     /// pose never moves by rounding (normalizing an already unit quaternion again can move it).

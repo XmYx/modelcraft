@@ -748,10 +748,14 @@ impl Document {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
                     modelcraft_scene::anim::auto_key(&before, &mut self.scene);
                 }
+                // A graph's formulas follow objects and attributes that came or went.
+                if !self.scene.attr_graph.is_empty() {
+                    crate::attr_graph::sync(self);
+                }
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes();
+                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -1335,6 +1339,8 @@ impl Document {
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
+            Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
+            Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1542,7 +1548,13 @@ impl Document {
             let here = items.len();
             items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
             if let Some(inst) = instances {
-                let material = inst.source_object.and_then(|s| self.scene.get(s)).map(|s| s.material.clone()).unwrap_or_default();
+                // Instanced fur without a mesh of its own takes the hair's colour.
+                let material = inst
+                    .source_object
+                    .and_then(|s| self.scene.get(s))
+                    .map(|s| s.material.clone())
+                    .or_else(|| matches!(o.kind, ObjectKind::Hair { .. }).then(|| o.material.clone()))
+                    .unwrap_or_default();
                 let mut baked_vertices = 0usize;
                 for c in &inst.clones.instances {
                     let (transform, mesh) = clone_node(c.matrix, &inst.source, &mut baked_vertices);

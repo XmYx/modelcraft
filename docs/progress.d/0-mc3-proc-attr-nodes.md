@@ -1,0 +1,1 @@
+| 2026-11-30 | Attribute Nodes: a node editor for the attribute graph, where read and drive nodes join any keyable number of any object to any other through math, function, clamp, remap, condition, distance, number and time nodes; each driven attribute becomes one formula constraint, ordered and cycle-checked with the others; every edit is one undo step, by keyboard or mouse |
