@@ -104,6 +104,8 @@ mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
 mod radial;
+#[cfg(test)]
+mod render_mc3_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
