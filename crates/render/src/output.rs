@@ -68,7 +68,8 @@ pub fn image_to_display(image: &[[f32; 3]], exposure: f32, view: ViewTransform) 
 
 /// The film curve: Narkowicz's rational fit of the ACES reference rendering and display
 /// transform for sRGB ("ACES Filmic Tone Mapping Curve", 2016), with his 0.6 pre-scale so mid
-/// grey lands where the full transform puts it. Monotonic from 0 to 1; not a number is black.
+/// grey lands where the full transform puts it. Rises from 0 and reaches white near twelve times
+/// white (the fit tends to about 1.03 and is held at 1); not a number is black.
 pub fn film_curve(x: f32) -> f32 {
     if !x.is_finite() {
         return if x == f32::INFINITY { 1.0 } else { 0.0 };
@@ -447,11 +448,18 @@ mod tests {
     #[test]
     fn the_film_curve_rolls_highlights_off_and_keeps_order() {
         assert_eq!((film_curve(0.0), film_curve(-3.0), film_curve(f32::NAN), film_curve(f32::INFINITY)), (0.0, 0.0, 0.0, 1.0));
-        // Strictly rising over the useful range, below 1 well past white, and reaching it.
+        // Strictly rising up to ten times white, never falling beyond (the fit tends to about
+        // 1.03, so it reaches white near twelve times white and holds there), below 1 well past
+        // white, and reaching it.
         let mut last = 0.0;
-        for i in 1..2000 {
-            let y = film_curve(i as f32 * 0.01);
-            assert!(y > last, "rising at {}", i as f32 * 0.01);
+        for i in 1..4000 {
+            let x = i as f32 * 0.01;
+            let y = film_curve(x);
+            if x <= 10.0 {
+                assert!(y > last, "rising at {x}");
+            } else {
+                assert!(y >= last, "never falling, at {x}");
+            }
             last = y;
         }
         assert!(film_curve(1.0) < 0.9 && film_curve(4.0) < 1.0 && film_curve(1e4) > 0.999);
