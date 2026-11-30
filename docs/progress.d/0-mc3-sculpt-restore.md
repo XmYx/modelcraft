@@ -1,0 +1,1 @@
+| 2026-11-30 | Morph target and Restore brush: store, clear and switch the morph target of a sculpt (`sculpt_morph`, saved in the layer blob, version 3), and a Restore brush that brings the surface back to it (inverted: away); Sculpt panel and palette; tests and kittest |

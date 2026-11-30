@@ -991,6 +991,12 @@ fn step_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, i: usize, op
             StepOp::Inset { amount, .. } => Some(drag(ui, amount, 0.01, 0.0..=0.99, tl!("Amount"))),
             StepOp::Weld { distance } => Some(drag(ui, distance, 0.0001, 0.0..=1.0, tl!("Distance"))),
             StepOp::EvenRemesh { cell } => Some(drag(ui, cell, 0.001, 0.0001..=1000.0, tl!("Cell size"))),
+            StepOp::CloseHoles { max_edges } => {
+                ui.label(tl!("Largest hole (edges, 0 for all)"));
+                let r = ui.add(egui::DragValue::new(max_edges).range(0..=1_000_000));
+                set_name(ui, &r, tl!("Largest hole (edges, 0 for all)"));
+                Some(r)
+            }
             StepOp::Decimate { ratio } => Some(drag(ui, ratio, 0.005, 0.001..=1.0, tl!("Share of triangles kept"))),
             StepOp::Subdivide { levels } => {
                 ui.label(tl!("Levels"));
@@ -1203,7 +1209,11 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
         set_name(ui, &r.response, tl!("Falloff"));
         ui.end_row();
         ui.label(tl!("Stamp"));
-        let r = egui::ComboBox::from_id_salt("stamp").selected_text(stamp_label(app.brush.stamp)).show_ui(ui, |ui| {
+        let shown = match app.brush.stamp {
+            Stamp::Picture { id, .. } => crate::sculpt_alpha_ui::picture_name(app, id),
+            s => stamp_label(s),
+        };
+        let r = egui::ComboBox::from_id_salt("stamp").selected_text(shown).show_ui(ui, |ui| {
             for s in [Stamp::None, Stamp::Noise { scale: 6.0 }, Stamp::Rings { count: 4.0 }, Stamp::Square] {
                 ui.selectable_value(&mut app.brush.stamp, s, stamp_label(s));
             }
@@ -1214,6 +1224,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.brush.stamp = s;
                 }
             }
+            crate::sculpt_alpha_ui::stamp_entries(app, ui);
         });
         set_name(ui, &r.response, tl!("Stamp"));
         ui.end_row();
@@ -1262,6 +1273,7 @@ fn stamp_label(s: Stamp) -> String {
         Stamp::Rings { .. } => tl!("Rings"),
         Stamp::Square => tl!("Square"),
         Stamp::Image { alpha, .. } => crate::sculpt_ui::alpha_label(alpha),
+        Stamp::Picture { .. } => tl!("Imported picture"),
     }
 }
 
