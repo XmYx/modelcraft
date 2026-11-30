@@ -1,0 +1,1 @@
+| 2026-11-30 | Rendering and materials parity rows re-checked against the code: the project exposure makes the physical camera row partial; the Render View lighting choice and the viewport shading are described as they are |
