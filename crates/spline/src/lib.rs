@@ -26,6 +26,7 @@ mod apply;
 mod curve;
 pub mod edit;
 pub mod modify;
+pub mod offset;
 mod path;
 pub mod primitives;
 mod tess;

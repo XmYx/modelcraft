@@ -26,6 +26,7 @@ pub mod rig;
 pub mod sim;
 pub mod sim_bake;
 pub mod spline;
+mod spline_bool;
 pub mod stage;
 mod undo;
 pub mod variants;
@@ -90,6 +91,8 @@ mod sim_particle_tests;
 mod sim_rigid_tests;
 #[cfg(test)]
 mod sim_tests;
+#[cfg(test)]
+mod spline_bool_tests;
 #[cfg(test)]
 mod spline_tests;
 #[cfg(test)]

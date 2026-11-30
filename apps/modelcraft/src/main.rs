@@ -142,6 +142,8 @@ mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
 mod soft_ui_tests;
+#[cfg(test)]
+mod spline_bool_ui_tests;
 mod spline_gen_ui;
 #[cfg(test)]
 mod spline_gen_ui_tests;
