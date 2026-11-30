@@ -158,22 +158,14 @@ impl Composer<'_> {
     /// Parses one layer's text, `id` naming it for the layers it refers to.
     fn parse(&mut self, bytes: &[u8], id: &str) -> Result<(Layer, Stage)> {
         if bytes.starts_with(b"PXR-USDC") {
-            return Err(FormatError::Unsupported(format!(
-                "USD: `{id}` is a binary crate file (.usdc); save it as .usda from the application that made it"
-            )));
+            return Err(FormatError::Unsupported(format!("USD: `{id}` is a binary crate file (.usdc); save it as .usda from the application that made it")));
         }
         let head = String::from_utf8_lossy(bytes.get(..bytes.len().min(32)).unwrap_or_default()).to_ascii_lowercase();
         if !head.starts_with("#usda") {
             return bad(format!("`{id}` does not start with `#usda`"));
         }
-        let mut p = Parser {
-            lx: Lexer::new(bytes),
-            prims: self.prims,
-            warnings: Vec::new(),
-            stage: Stage::default(),
-            sublayers: Vec::new(),
-            default_prim: None,
-        };
+        let mut p =
+            Parser { lx: Lexer::new(bytes), prims: self.prims, warnings: Vec::new(), stage: Stage::default(), sublayers: Vec::new(), default_prim: None };
         let mut roots = p.layer()?;
         self.prims = p.prims;
         let mut warnings = std::mem::take(&mut p.warnings);

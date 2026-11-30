@@ -173,7 +173,7 @@ fn a_hand_written_scene_with_the_usual_syntax_is_read() {
     let p = world_points(&items, quad).into_iter().find(|p| p.z.abs() > 0.01 && (p.x - 0.1).abs() < 1e-3).expect("the image of (1, 0, 0)");
     assert!(p.y.abs() < 1e-4 && (p.z + 0.02).abs() < 1e-4, "{p:?}");
     assert!(warnings.iter().any(|w| w.contains("Unsupported") || w.contains("Cube")), "{warnings:?}");
-    assert!(warnings.iter().any(|w| w.contains("references")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("other.usda") && w.contains("not found")), "the reference is followed and reported missing: {warnings:?}");
     assert!(warnings.iter().any(|w| w.contains("first time sample")), "{warnings:?}");
     assert!(items.iter().all(|i| i.name != "Looks"), "the materials folder is not a scene object");
 }
@@ -421,7 +421,10 @@ fn reference_fan_out_is_stopped_by_the_composed_prim_budget() {
     let mut files: Vec<(String, String)> = Vec::new();
     for level in 0..40 {
         let next = format!("l{}.usda", level + 1);
-        files.push((format!("l{level}.usda"), format!("#usda 1.0\ndef \"N\"\n{{\n def \"A\" (\n references = @{next}@\n )\n {{\n }}\n def \"B\" (\n references = @{next}@\n )\n {{\n }}\n}}\n")));
+        files.push((
+            format!("l{level}.usda"),
+            format!("#usda 1.0\ndef \"N\"\n{{\n def \"A\" (\n references = @{next}@\n )\n {{\n }}\n def \"B\" (\n references = @{next}@\n )\n {{\n }}\n}}\n"),
+        ));
     }
     files.push(("l40.usda".into(), "#usda 1.0\ndef \"N\"\n{\n}\n".into()));
     let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
