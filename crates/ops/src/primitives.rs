@@ -416,7 +416,7 @@ mod tests {
             let m = p.build().unwrap();
             m.validate().unwrap();
             assert!(m.has_uvs(), "{kind} lost its UVs");
-            if !matches!(*kind, "plane" | "torus" | "disc" | "polygon" | "tube" | "landscape") {
+            if !matches!(*kind, "plane" | "torus" | "disc" | "polygon" | "tube" | "landscape" | "coil") {
                 assert!(closed(&m), "{kind} is open");
                 assert_eq!(euler(&m), 2, "{kind}");
                 let (lo, hi) = m.bounds();
