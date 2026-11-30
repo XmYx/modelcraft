@@ -108,7 +108,10 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             Deformer::Wrap { strength, .. } => vec![drag_k(ui, "deformer.strength", strength, 0.01, -10.0..=10.0, tl!("Strength"))],
             Deformer::Formula { amount, .. } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -1000.0..=1000.0, tl!("Amount"))],
             Deformer::AlongSpline { offset, roll, .. } => {
-                vec![drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")), drag_k(ui, "deformer.roll", roll, 0.5, -36_000.0..=36_000.0, tl!("Roll"))]
+                vec![
+                    drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")),
+                    drag_k(ui, "deformer.roll", roll, 0.5, -36_000.0..=36_000.0, tl!("Roll")),
+                ]
             }
             Deformer::Explode { strength, distance, spin, gravity, seed } => {
                 let mut v = vec![

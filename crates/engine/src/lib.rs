@@ -68,8 +68,6 @@ mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
-mod spline_explode_tests;
-#[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
 mod formats_tests;
@@ -101,6 +99,8 @@ mod sim_particle_tests;
 mod sim_rigid_tests;
 #[cfg(test)]
 mod sim_tests;
+#[cfg(test)]
+mod spline_explode_tests;
 #[cfg(test)]
 mod spline_tests;
 #[cfg(test)]

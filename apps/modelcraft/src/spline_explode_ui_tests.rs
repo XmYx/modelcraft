@@ -48,7 +48,12 @@ fn deformer_of(h: &Harness<'static, ModelApp>, id: ObjectId) -> (Deformer, Optio
 fn an_along_spline_deformer_follows_a_spline_chosen_by_keyboard() {
     let mut h = harness();
     h.run();
-    let arc = h.state_mut().doc.execute(Command::Spline(modelcraft_engine::spline::SplineCommand::Add { kind: "arc".into(), parent: None, name: Some("Path".into()) })).unwrap().created[0];
+    let arc = h
+        .state_mut()
+        .doc
+        .execute(Command::Spline(modelcraft_engine::spline::SplineCommand::Add { kind: "arc".into(), parent: None, name: Some("Path".into()) }))
+        .unwrap()
+        .created[0];
     palette(&mut h, "Add Cylinder");
     let rod = h.state().selection[0];
     palette(&mut h, "Add Along Spline Deformer");

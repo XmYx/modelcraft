@@ -286,11 +286,9 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
         let from = deformed.as_ref().unwrap_or(mesh);
         match modelcraft_ops::deform::explode(deformer, from, o.local_matrix().inverse(), &weight) {
             Some(m) => deformed = Some(m),
-            None => errors.push(format!(
-                "{} was skipped: the mesh has more than {} corners to break apart",
-                o.name,
-                modelcraft_ops::deform::MAX_EXPLODE_CORNERS
-            )),
+            None => {
+                errors.push(format!("{} was skipped: the mesh has more than {} corners to break apart", o.name, modelcraft_ops::deform::MAX_EXPLODE_CORNERS))
+            }
         }
     }
     (deformed, errors)

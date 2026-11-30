@@ -1473,7 +1473,16 @@ mod tests {
         assert!(d.problem(points - 1).is_none(), "one point fewer fits");
         let mut pts = vec![Vec3::ZERO; points];
         let one = |_: Vec3| 1.0;
-        let cx = Context { to_local: Mat4::IDENTITY, limits: Limits::default(), weight: &one, topology: None, rest: None, target: None, time: Time::default(), curve: None };
+        let cx = Context {
+            to_local: Mat4::IDENTITY,
+            limits: Limits::default(),
+            weight: &one,
+            topology: None,
+            rest: None,
+            target: None,
+            time: Time::default(),
+            curve: None,
+        };
         d.apply_points(&mut pts, &cx);
         assert!(pts.iter().all(|p| *p == Vec3::ZERO), "nothing ran");
         for bad in ["@1.translate.x", "self.translate.x", "1 +"] {

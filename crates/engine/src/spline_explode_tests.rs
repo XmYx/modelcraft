@@ -51,7 +51,8 @@ fn a_mesh_follows_a_spline_along_its_axis() {
     assert!((end(lowest) / n(lowest) - Vec3::new(1.0, 0.0, 0.0)).length() < 0.05, "{}", end(lowest) / n(lowest));
     assert!((end(highest) / n(highest) - Vec3::new(-1.0, 0.0, 0.0)).length() < 0.05, "{}", end(highest) / n(highest));
     // Moving the spline moves the mesh (the cache follows the target).
-    d.execute(Command::SetTransform { id: arc, transform: modelcraft_scene::Transform { translation: Vec3::new(0.0, 0.0, 5.0), ..Default::default() } }).unwrap();
+    d.execute(Command::SetTransform { id: arc, transform: modelcraft_scene::Transform { translation: Vec3::new(0.0, 0.0, 5.0), ..Default::default() } })
+        .unwrap();
     assert!(positions(&mut d, rod).iter().all(|p| p.z > 4.0));
     // Not stretched, offset half way and rolled: still finite, still near the circle's plane.
     set(&mut d, follow, Deformer::AlongSpline { axis: Along::Y, offset: 0.5, stretch: false, roll: 90.0 }, None).unwrap();
