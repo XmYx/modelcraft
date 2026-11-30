@@ -1,0 +1,1 @@
+- Cloth can push rigid bodies: switch on Pushes rigid bodies in the Simulation panel and the cloth bakes together with the rigid bodies, weighing on them and knocking them about. Baking either one bakes both.
