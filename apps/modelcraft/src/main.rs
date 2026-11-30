@@ -163,10 +163,10 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 mod theme;
-mod tool_hints;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+mod tool_hints;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;
