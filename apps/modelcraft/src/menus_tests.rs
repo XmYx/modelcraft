@@ -56,8 +56,10 @@ fn the_mesh_menu_keeps_every_tool_in_a_submenu() {
     let mut h = harness();
     h.run();
     press(&mut h, Role::Button, "Mesh", Key::Enter);
-    press(&mut h, Role::Button, "Add Geometry", Key::Enter);
-    h.get_by_role_and_label(Role::Button, "Extrude");
+    h.get_by_label("Add Geometry").click();
+    h.run();
+    h.run();
+    h.get_by_label_contains("Extrude");
 }
 
 #[test]
@@ -65,11 +67,16 @@ fn the_window_menu_lists_every_window_and_opens_one_by_keyboard() {
     let mut h = harness();
     h.run();
     press(&mut h, Role::Button, "Window", Key::Enter);
+    // A menu item's name is its label, then its shortcut.
     for a in crate::menus::windows() {
-        h.get_by_role_and_label(Role::Button, &a.label());
+        h.get_by_label_contains(&a.label());
     }
     h.get_by_role_and_label(Role::Button, "Panels");
-    press(&mut h, Role::Button, &Action::Render(crate::render_ui::RenderAction::Settings).label(), Key::Enter);
+    h.get_by_label_contains(&Action::Render(crate::render_ui::RenderAction::Settings).label()).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     h.get_by_label("Render Settings");
 }
 
