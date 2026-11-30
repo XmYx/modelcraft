@@ -103,10 +103,14 @@ mod tests {
         assert!(closed(&m));
         assert_eq!(euler(&m), 2);
         assert!(m.has_uvs());
-        let Primitive::Coil { radius, tube, height, turns, .. } = p else { panic!("not a coil") };
-        // About the volume of a straight tube of the same length: π r² L.
+        let Primitive::Coil { radius, tube, height, turns, sides, .. } = p else { panic!("not a coil") };
+        // About the volume of a straight tube of the same length: the cross-section's area times
+        // L. The cross-section is a polygon of `sides` corners, (n/2)·r²·sin(2π/n), not π r².
+        // (The bounding-box test in `primitives` cannot judge a coil, whose inner wall faces the
+        // axis; this signed volume is what shows the faces point out.)
         let length = ((TAU * radius * turns).powi(2) + height * height).sqrt();
-        let expect = std::f32::consts::PI * tube * tube * length;
+        let n = sides as f32;
+        let expect = 0.5 * n * (TAU / n).sin() * tube * tube * length;
         let v = signed_volume(&m);
         assert!(v > 0.0, "faces point outwards");
         assert!((v - expect).abs() / expect < 0.05, "{v} vs {expect}");
