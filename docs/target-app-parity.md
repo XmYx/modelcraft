@@ -625,7 +625,7 @@ Weight: 5
 
 How close ModelCraft's screens come to the reference modeller's layout, compared screen by screen
 with reference captures kept outside the repository. The rows follow its screens, in our own
-words; each status was checked in the code and a test on `staging` (2026-11-23, commit `79015d7`).
+words; each status was checked in the code and a test on `staging` (re-checked 2026-11-30, commit `b2b0cad`).
 `--screenshot-state` shows many of these states for a side-by-side comparison. `cargo xtask parity`
 reports this area's row parity as the UI parity.
 
@@ -638,7 +638,7 @@ reports this area's row parity as the UI parity.
 | UV layout: 3D view and UV view side by side | C | P | M | The UV workspace opens the UV Editor as a floating window, not docked beside the view |
 | Paint layout: colour picker, brushes, swatches, paint tools | C Z | P | L | Paint panel with a vertex-colour brush, colour and hex fields, swatches and fills (`paint_ui_tests`); no visual colour picker, texture painting, brush presets or tool palette |
 | Groom layout with a hair tool palette | C | P | M | Groom workspace with an action strip (add, groom, regrow, bake); the hair tools stay in Properties |
-| Node layout with a node editor and console | C | M | XL | No node editor; the only console is the Scripts window's output |
+| Node layout with a node editor and console | C | P | XL | A node editor exists (the Scene Nodes and Material Nodes windows) and the Scripts window has an output console, but there is no node workspace that lays them out together |
 | Docking, floating windows and tabs | C | D | S | craft-ui docking: tab groups, splits, float, hide, a saved layout per workspace, keyboard paths (`panels_dock_tab_and_hide_without_dragging`) |
 | Top menu bar covering every area, with a menu listing every window | C | P | M | File, Edit, Select, Create, Mesh, Spline, Sculpt, Rendering, Animate, Rig, Simulate and more; no volume menu, and View ▸ Panels lists only the docked panels |
 | Create menu grouped by kind | C | P | S | Submenus for primitives, generators, clones, deformers, fields, lights and cameras, rig and simulation (`create_menu_tests`); no materials or tags groups |
@@ -662,7 +662,7 @@ reports this area's row parity as the UI parity.
 | Key sheet docked under the view | C | P | M | Rows per curve with key diamonds, ruler and transport; no summary row, hierarchy folding or interpolation toolbar |
 | Curve editor | C | D | S | Coloured curves, value axis, zoom, curve list, tangent and interpolation editing by number (`curve_editor_edits_interpolation_and_tangents_by_number`); shares the bottom panel with the key sheet, which docks like any panel |
 | Key properties page | C | P | S | Key fields (frame, value, interpolation, tangents, extrapolation) inside the animation panel, not a page of their own |
-| Material editor with a channel list and preview | C | M | L | Material is a section of fields in Properties (base, coat, sheen, transmission, emission, linked file); no editor, channel list or preview |
+| Material editor with a channel list and preview | C | P | L | The Material Nodes window (Rendering menu): a strip of the scene's materials with their colours, and the active material's graph as node cards with a thumbnail each (`matgraph_ui_tests`); the flat material is still a Properties section, with no channel list or rendered preview ball |
 | Node editor for materials and scene nodes, with a node browser | C M | P | XL | A reusable node editor (`node_editor`): nodes and ports in the accessibility tree, links made and removed from the keyboard or by dragging, pan and zoom, a searchable node browser (Shift+A), node and link caps checked before an edit, every edit through the host's undo (`node_editor_tests`). Scene Nodes shows the objects with parent links, adds primitives and groups from the browser and removes objects (`scene_nodes_ui_tests`). Material graphs do not use the canvas yet, and there are no scene nodes beyond the hierarchy (no transform, math or effect nodes) |
 | Attribute node graph: driver and driven objects, math and remap nodes | M | M | L | A formula field and driven-key controls in Properties instead (`constraints_formulas_and_driven_keys_from_properties`) |
 | Render settings window with categories | C | D | S | Render Settings: Output, Save, Passes, Region, Quality, Frame Queue pages, each edit one undo step saved with the project (`render_ui_tests`); fewer pages than the reference and one setup per project |
