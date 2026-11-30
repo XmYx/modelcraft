@@ -151,15 +151,21 @@ fn an_ambiguous_or_missing_name_poses_nothing_and_says_so() {
     let j = arm(&mut d);
     save(&mut d, "P", &j);
     let pose = d.scene.poses[0].clone();
+    // Another scene: no Elbow, the Shoulder under another id, and two objects called Wrist
+    // (names are made unique when objects are added; a file can still repeat one).
     let mut e = Document::new();
-    // Ids 1 and 2 exist here with other names; the Elbow is missing and Wrist is ambiguous.
     joint(&mut e, None, "Wrist");
-    joint(&mut e, None, "Wrist");
+    joint(&mut e, None, "Hand");
     let s = joint(&mut e, None, "Shoulder");
+    let mut json = serde_json::to_value(&e.scene).unwrap();
+    json["objects"][1]["name"] = serde_json::json!("Wrist");
+    let scene: Scene = serde_json::from_value(json).unwrap();
+    let scene = scene.repaired().unwrap();
+    assert_eq!(pose.resolve(&scene, None).iter().map(|(i, _)| *i).collect::<Vec<_>>(), [s], "neither Wrist is guessed");
+    // Through the command: the missing joints are reported.
     run(&mut e, P::Import { poses: vec![pose], replace: false });
-    assert_eq!(e.scene.poses[0].resolve(&e.scene, None).iter().map(|(i, _)| *i).collect::<Vec<_>>(), [s], "neither Wrist is guessed");
     let out = e.execute(Command::Pose(P::Apply { pose: "P".into(), ids: None, blend: 1.0, key: false })).unwrap();
-    assert!(out.warnings.iter().any(|w| w.contains("2 objects")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("1 objects")), "the Elbow is missing: {:?}", out.warnings);
 }
 
 #[test]
@@ -207,9 +213,12 @@ fn hostile_pose_files_are_bounded_and_repaired() {
     assert!(PoseLibrary::from_json(b"not json").is_err());
     assert!(PoseLibrary::from_json(br#"{"format":"other","poses":[]}"#).is_err());
     let entry = serde_json::json!({"id": 1, "name": "x".repeat(5000), "transform": {"translation": [1.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 0.0], "scale": [0.0, 1.0, 1.0]}});
-    let pose = serde_json::json!({"name": "P", "entries": vec![entry.clone(); MAX_POSE_OBJECTS + 5]});
+    // One pose over the object bound, and more poses than the library holds (small ones).
+    let big = serde_json::json!({"name": "Big", "entries": vec![entry.clone(); MAX_POSE_OBJECTS + 5]});
+    let pose = serde_json::json!({"name": "P", "entries": [entry.clone()]});
     let blank = serde_json::json!({"name": "   ", "entries": [entry]});
     let mut poses = vec![pose; MAX_POSES + 5];
+    poses.insert(0, big);
     poses.insert(0, blank);
     let file = serde_json::json!({"format": PoseLibrary::FORMAT, "poses": poses});
     let lib = PoseLibrary::from_json(serde_json::to_string(&file).unwrap().as_bytes()).unwrap();
