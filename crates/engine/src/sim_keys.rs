@@ -79,7 +79,7 @@ pub fn bake(doc: &mut Document, meshes: &[ObjectId], step: f64, keep: bool, out:
     if !step.is_finite() || step <= 0.0 {
         return invalid("a bake needs a positive step");
     }
-    let mut jobs = Vec::with_capacity(meshes.len());
+    let mut jobs: Vec<(ObjectId, ObjectId, Arc<FrameCache>, usize)> = Vec::with_capacity(meshes.len());
     let mut total = 0usize;
     for mesh in meshes {
         if jobs.iter().any(|(m, ..)| m == mesh) {
