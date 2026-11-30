@@ -225,6 +225,7 @@ impl Shared {
             | Command::Stage(_)
             | Command::Spline(_)
             | Command::Variant(_)
+            | Command::AttrGraph(_)
             | Command::AddCloner { .. }
             | Command::SetCloner { .. }
             | Command::AddCloneModifier { .. }
