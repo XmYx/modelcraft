@@ -346,6 +346,8 @@ fn cmd(d: &mut Document, json: &str) -> Result<crate::Outcome, EngineError> {
 
 #[test]
 fn a_generator_with_no_inputs_makes_its_own_and_every_kind_is_documented() {
+    // Text needs a font: the app registers the system's, a test process only the ones it registers.
+    modelcraft_text::testing::register_tiny().unwrap();
     let mut d = Document::new();
     for kind in generator::KINDS {
         let out = cmd(&mut d, &format!(r#"{{"cmd":"procedural","op":"add_generator","kind":"{kind}"}}"#)).unwrap();
