@@ -68,6 +68,7 @@ pub enum Action {
     ShapeAdd,
     LiveDetail,
     EvenRemesh,
+    CloseHoles,
     ViewPerspective,
     ViewFront,
     ViewRight,
@@ -79,6 +80,7 @@ pub enum Action {
     VariantsPanel,
     SceneNodes,
     IconPalettes,
+    TimeBar,
     About,
     SaveIncremental,
     SelectLoop,
@@ -117,6 +119,7 @@ pub enum Action {
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
     Paint(crate::paint_ui::Op),
+    Proc(crate::proc_ui::ProcAction),
 }
 
 pub const PRIMITIVES: &[&str] = modelcraft_engine::ops::primitives::KINDS;
@@ -185,6 +188,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
+    v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
     v.extend([
@@ -205,6 +209,7 @@ pub fn all() -> Vec<Action> {
         ShapeAdd,
         LiveDetail,
         EvenRemesh,
+        CloseHoles,
         ViewPerspective,
         ViewFront,
         ViewRight,
@@ -222,6 +227,7 @@ pub fn all() -> Vec<Action> {
         VariantsPanel,
         SceneNodes,
         IconPalettes,
+        TimeBar,
         Palette,
         KeyboardShortcuts,
         NextPanel,
@@ -279,6 +285,8 @@ pub fn deformer_label(d: &str) -> String {
         "delta_smooth" => tl!("Delta Smooth"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
+        "collide" => tl!("Collision"),
+        "wrap" => tl!("Wrap"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }
@@ -416,6 +424,7 @@ impl Action {
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
             EvenRemesh => tl!("Even Remesh"),
+            CloseHoles => tl!("Close Holes"),
             ViewPerspective => tl!("Perspective View"),
             ViewFront => tl!("Front View"),
             ViewRight => tl!("Right View"),
@@ -437,12 +446,14 @@ impl Action {
             Poly(o) => o.label(),
             Soft(o) => o.label(),
             Paint(o) => o.label(),
+            Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
             NextPanel => tl!("Focus Next Panel"),
             CoordinatePanel => tl!("Coordinates Panel"),
             VariantsPanel => tl!("Variants Panel"),
             SceneNodes => tl!("Scene Nodes…"),
             IconPalettes => tl!("Icon Palettes"),
+            TimeBar => tl!("Time Bar"),
             About => tl!("About ModelCraft"),
             SaveIncremental => tl!("Save Incremental"),
             SelectLoop => tl!("Select Edge Loop"),
@@ -557,6 +568,7 @@ impl Action {
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
             EvenRemesh => "sculpt.even_remesh",
+            CloseHoles => "sculpt.close_holes",
             ViewPerspective => "view.perspective",
             ViewFront => "view.front",
             ViewRight => "view.right",
@@ -578,6 +590,7 @@ impl Action {
             Poly(o) => o.id(),
             Soft(o) => o.id(),
             Paint(o) => o.id(),
+            Proc(o) => o.id(),
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
             Anim(a) => a.id(),
@@ -596,6 +609,7 @@ impl Action {
             VariantsPanel => "view.variants",
             SceneNodes => "view.scene_nodes",
             IconPalettes => "view.icon_palettes",
+            TimeBar => "view.time_bar",
             About => "help.about",
         };
         s.to_string()
@@ -721,7 +735,7 @@ impl Action {
             | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
-            | LiveDetail | EvenRemesh | Sculpt(_) => "Sculpt",
+            | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
@@ -736,6 +750,7 @@ impl Action {
             Hair(_) => "Hair",
             Uv(_) => "UV",
             Paint(_) => "Paint",
+            Proc(_) => "Create",
             _ => "View",
         }
     }

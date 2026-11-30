@@ -500,7 +500,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
                 ui.label(RichText::new(shown).color(theme::TEXT_DIM));
                 if ui.button(tl!("Choose Panorama…")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("Radiance HDR"), &["hdr"]).pick_file()
+                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
                     let path = path.display().to_string();
                     match modelcraft_render::trace::load_panorama(&path) {

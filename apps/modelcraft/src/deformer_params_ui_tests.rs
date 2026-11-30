@@ -133,7 +133,7 @@ fn a_shrink_wrap_target_is_picked_from_the_keyboard_and_the_mesh_lands_on_it() {
     let ball = h.state().selection[0];
     palette(&mut h, "Add Shrink Wrap Deformer");
     h.run();
-    h.get_by_label("Choose the object to wrap onto.");
+    h.get_by_label("Choose the target object.");
     let e = {
         let s = h.state_mut();
         s.doc.eval.evaluate(&s.doc.scene, ball)
