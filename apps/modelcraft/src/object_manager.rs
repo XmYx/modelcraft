@@ -346,15 +346,18 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             });
             // Drag a row onto another to put it under that one.
             r.dnd_set_drag_payload(*id);
+            // A material swatch dropped here (checked first: a release takes the payload whatever
+            // its type).
+            if r.dnd_hover_payload::<MaterialDrag>().is_some()
+                && let Some(m) = r.dnd_release_payload::<MaterialDrag>()
+                && m.0 != *id
+            {
+                copy_material = Some((m.0, *id));
+            }
             if let Some(dragged) = r.dnd_release_payload::<ObjectId>()
                 && *dragged != *id
             {
                 reparent = Some((*dragged, Some(*id)));
-            }
-            if let Some(m) = r.dnd_release_payload::<MaterialDrag>()
-                && m.0 != *id
-            {
-                copy_material = Some((m.0, *id));
             }
             if r.dnd_hover_payload::<MaterialDrag>().is_some_and(|m| m.0 != *id) {
                 ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
