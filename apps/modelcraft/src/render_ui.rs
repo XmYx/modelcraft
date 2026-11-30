@@ -400,7 +400,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                 ui.label(tl!("Format"));
                 let name = |f: OutputFormat| match f {
                     OutputFormat::Png => tl!("PNG (8-bit)"),
-                    OutputFormat::Exr => tl!("EXR (32-bit float)"),
+                    OutputFormat::Exr => tl!("EXR (float)"),
                 };
                 let r = egui::ComboBox::from_id_salt("render-format").selected_text(name(c.format)).show_ui(ui, |ui| {
                     for f in [OutputFormat::Png, OutputFormat::Exr] {
@@ -413,6 +413,10 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                     r.response.request_focus();
                 }
             });
+            let r = ui.add_enabled(c.format == OutputFormat::Exr, egui::Checkbox::new(&mut c.exr_half, tl!("Half floats (16-bit EXR)")));
+            if r.changed() {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            }
             ui.horizontal(|ui| {
                 ui.label(tl!("Frames go to"));
                 // The text is kept while it is edited, and follows the project otherwise.

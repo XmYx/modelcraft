@@ -19,6 +19,10 @@ pub const MAX_RENDER_STRANDS: usize = 1_000_000;
 pub fn add_hair(builder: &mut SceneBuilder, scene: &Scene, eval: &mut Evaluator) -> Result<(), SceneError> {
     for o in scene.objects().iter().filter(|o| scene.visible(o.id)) {
         let (ObjectKind::Hair { hair }, Some(emitter)) = (&o.kind, o.parent) else { continue };
+        // Instanced fur renders its copies (as instances), not strands.
+        if hair.fur.is_some() {
+            continue;
+        }
         // A baked hair is drawn as it is at the scene's current frame.
         let hair = hair.at_frame(scene.anim.frame);
         let mesh = eval.evaluate(scene, emitter).mesh;
