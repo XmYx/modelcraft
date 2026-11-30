@@ -844,8 +844,8 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             _ => {}
         }
     }
-    if crate::properties_pages::shows(app, crate::properties_pages::Page::Material) {
-        if matches!(
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Material)
+        && matches!(
             obj.kind,
             ObjectKind::Mesh { .. }
                 | ObjectKind::SmoothCage { .. }
@@ -854,51 +854,51 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 | ObjectKind::Generator { .. }
                 | ObjectKind::SplineGenerator { .. }
                 | ObjectKind::Instance { .. }
-        ) {
-            egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
-            if obj.material.graph.is_some() {
-                // The graph's surface node decides these where it renders; say so where they are.
-                ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::TEXT_DIM));
-            }
-            let mut m = obj.material.clone();
-            let mut rgb = [m.base_color[0], m.base_color[1], m.base_color[2]];
-            ui.horizontal(|ui| {
-                ui.label(tl!("Base colour"));
-                let r = ui.color_edit_button_rgb(&mut rgb);
-                set_name(ui, &r, tl!("Base colour"));
-                m.base_color = [rgb[0], rgb[1], rgb[2], m.base_color[3]];
-                let mm = m.clone();
-                let batch = crate::object_manager::material_batch(app, id, mm.clone());
-                commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
-            });
-            let mut m2 = obj.material.clone();
-            ui.horizontal(|ui| {
-                let r = drag_k(ui, "material.metallic", &mut m2.metallic, 0.01, 0.0..=1.0, tl!("Metallic"));
-                let mm = m2.clone();
-                let batch = crate::object_manager::material_batch(app, id, mm.clone());
-                commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
-            });
-            let mut m3 = obj.material.clone();
-            ui.horizontal(|ui| {
-                let r = drag_k(ui, "material.roughness", &mut m3.roughness, 0.01, 0.0..=1.0, tl!("Roughness"));
-                let mm = m3.clone();
-                let batch = crate::object_manager::material_batch(app, id, mm.clone());
-                commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
-            });
-            crate::material_ui::rows(app, ui, id, &obj);
-            ui.horizontal(|ui| {
-                ui.label(tl!("MaterialCraft link"));
-                ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::TEXT_DIM));
-                if ui.button(tl!("Link .mcmat…")).clicked()
-                    && let Some(p) = rfd::FileDialog::new().add_filter("MaterialCraft", &["mcmat"]).pick_file()
-                {
-                    let mut m = obj.material.clone();
-                    m.linked = Some(p.display().to_string());
-                    app.run(Command::SetMaterial { id, material: m });
-                }
-            });
-        });
+        )
+    {
+        egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
+        if obj.material.graph.is_some() {
+            // The graph's surface node decides these where it renders; say so where they are.
+            ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::TEXT_DIM));
         }
+        let mut m = obj.material.clone();
+        let mut rgb = [m.base_color[0], m.base_color[1], m.base_color[2]];
+        ui.horizontal(|ui| {
+            ui.label(tl!("Base colour"));
+            let r = ui.color_edit_button_rgb(&mut rgb);
+            set_name(ui, &r, tl!("Base colour"));
+            m.base_color = [rgb[0], rgb[1], rgb[2], m.base_color[3]];
+            let mm = m.clone();
+            let batch = crate::object_manager::material_batch(app, id, mm.clone());
+            commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
+        });
+        let mut m2 = obj.material.clone();
+        ui.horizontal(|ui| {
+            let r = drag_k(ui, "material.metallic", &mut m2.metallic, 0.01, 0.0..=1.0, tl!("Metallic"));
+            let mm = m2.clone();
+            let batch = crate::object_manager::material_batch(app, id, mm.clone());
+            commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
+        });
+        let mut m3 = obj.material.clone();
+        ui.horizontal(|ui| {
+            let r = drag_k(ui, "material.roughness", &mut m3.roughness, 0.01, 0.0..=1.0, tl!("Roughness"));
+            let mm = m3.clone();
+            let batch = crate::object_manager::material_batch(app, id, mm.clone());
+            commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
+        });
+        crate::material_ui::rows(app, ui, id, &obj);
+        ui.horizontal(|ui| {
+            ui.label(tl!("MaterialCraft link"));
+            ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::TEXT_DIM));
+            if ui.button(tl!("Link .mcmat…")).clicked()
+                && let Some(p) = rfd::FileDialog::new().add_filter("MaterialCraft", &["mcmat"]).pick_file()
+            {
+                let mut m = obj.material.clone();
+                m.linked = Some(p.display().to_string());
+                app.run(Command::SetMaterial { id, material: m });
+            }
+        });
+    });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
         crate::deform_ui::properties(app, ui, id);
@@ -912,27 +912,27 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
         crate::hair_ui::properties(app, ui, id);
     }
-    if crate::properties_pages::shows(app, crate::properties_pages::Page::History) {
-        if let Some(target) = app.edit_target() {
-            history(app, ui, target);
-            crate::mesh_tools::section(app, ui);
-            crate::soft_ui::section(app, ui);
-        }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::History)
+        && let Some(target) = app.edit_target()
+    {
+        history(app, ui, target);
+        crate::mesh_tools::section(app, ui);
+        crate::soft_ui::section(app, ui);
     }
-    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
-        if let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count())) {
-            egui::CollapsingHeader::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
-                ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));
-                ui.label(crate::tlf!("{count} triangles", count = group_digits(tris)));
-                ui.horizontal_wrapped(|ui| {
-                    for a in [Action::MaskClear, Action::MaskInvert, Action::MaskFill] {
-                        if ui.button(a.label()).clicked() {
-                            app.act(&ctx, a);
-                        }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object)
+        && let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count()))
+    {
+        egui::CollapsingHeader::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
+            ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));
+            ui.label(crate::tlf!("{count} triangles", count = group_digits(tris)));
+            ui.horizontal_wrapped(|ui| {
+                for a in [Action::MaskClear, Action::MaskInvert, Action::MaskFill] {
+                    if ui.button(a.label()).clicked() {
+                        app.act(&ctx, a);
                     }
-                });
+                }
             });
-        }
+        });
     }
 }
 
