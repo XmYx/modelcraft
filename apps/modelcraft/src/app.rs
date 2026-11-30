@@ -1038,6 +1038,7 @@ impl ModelApp {
             DetailDown => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Down }),
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
+            CloseHoles => crate::sculpt_ui::close_holes(self),
             ShapeAdd => self.sculpt_layer_command(|id| Command::SculptShape { id, op: modelcraft_engine::ShapeOp::Add { name: None } }),
             ViewPerspective => self.set_view(ViewPreset::Perspective),
             ViewFront => self.set_view(ViewPreset::Front),
