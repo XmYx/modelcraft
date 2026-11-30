@@ -373,7 +373,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time |
+| Close holes and make watertight | Z | D | S | Close Holes (Sculpt panel, palette, `close_holes` step) fills every hole at once, or those up to a number of edges: small holes as one polygon, others as a fan around their centre, continuing the neighbouring UVs and colours, in a patch of their own; the result is closed (a half-edge mesh has no non-manifold edges to repair). Fill Hole closes one hole by an edge |
 
 ## Painting, texturing and baking
 
