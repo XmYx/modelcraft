@@ -398,7 +398,7 @@ pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
         };
         let passes: Vec<modelcraft_engine::scene::stage::Pass> =
             modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
-        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, false) {
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &modelcraft_render::output::ExrOptions::default()) {
             Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
             Err(e) => crate::tlf!("Save failed: {error}", error = e),
         };
