@@ -1,1 +1,2 @@
 - Command line: `modelcraft-cli viewport` saves the viewport's picture of a project as a PNG, for thumbnails and checks.
+- Viewport: each view can be shaded with a fixed look for judging form (clay, red wax, chrome, toon, normal colours) from its Display menu.
