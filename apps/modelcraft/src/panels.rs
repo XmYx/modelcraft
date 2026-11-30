@@ -174,6 +174,9 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ] {
                     action_button(app, ui, a);
                 }
+                ui.separator();
+                crate::view_extras::menu(app, ui);
+                ui.separator();
                 crate::snap_ui::menu(app, ui);
                 crate::stage_ui::view_menu(app, ui);
                 ui.checkbox(&mut app.show_wire, tl!("Wireframe on Selection"));
@@ -305,7 +308,35 @@ pub(crate) fn drag(ui: &mut egui::Ui, v: &mut f32, speed: f32, range: std::ops::
 pub(crate) fn drag_k(ui: &mut egui::Ui, path: &str, v: &mut f32, speed: f32, range: std::ops::RangeInclusive<f32>, name: String) -> egui::Response {
     crate::key_marker::marker(ui, path, &name);
     ui.label(name.clone());
-    crate::formula_field::number(ui, path, &name, v, speed, Some(range), None)
+    let r = crate::formula_field::number(ui, path, &name, v, speed, Some(range.clone()), None);
+    // A number with a natural range gets a slider beside it, unless a formula drives it.
+    let driven = crate::key_marker::scope(ui).is_some_and(|s| s.formulas.contains_key(path));
+    if !driven && let Some(s) = range_slider(ui, v, range, &name) {
+        return r.union(s);
+    }
+    r
+}
+
+/// The widest range a number field gets a slider for: wider ranges (positions, sizes) are only
+/// typed or dragged.
+pub(crate) const SLIDER_MAX_SPAN: f32 = 100.0;
+
+/// A short slider for `v` when `range` is a natural one (finite, at most [`SLIDER_MAX_SPAN`]
+/// wide). Its name is the field's, marked as the slider, so the two never share a name.
+pub(crate) fn range_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, name: &str) -> Option<egui::Response> {
+    let (lo, hi) = (*range.start(), *range.end());
+    let span = hi - lo;
+    if !(lo.is_finite() && hi.is_finite() && span > 0.0 && span <= SLIDER_MAX_SPAN) {
+        return None;
+    }
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = 72.0;
+            ui.add(egui::Slider::new(v, range).show_value(false))
+        })
+        .inner;
+    set_name(ui, &r, crate::tlf!("{name}, slider", name = name));
+    Some(r)
 }
 
 pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -742,10 +773,22 @@ pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mu
 }
 
 fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let Some(id) = app.active() else { return properties_body(app, ui) };
-    crate::key_marker::begin(app, ui, id);
-    properties_body(app, ui);
-    crate::key_marker::end(app, ui);
+    crate::properties_nav::bar(app, ui);
+    // A locked object is shown as if it were the selection; `with_shown` gives the selection back
+    // however the body returns.
+    crate::properties_nav::with_shown(app, |app| {
+        if crate::properties_nav::search_results(app, ui) {
+            return;
+        }
+        match app.active() {
+            Some(id) => {
+                crate::key_marker::begin(app, ui, id);
+                properties_body(app, ui);
+                crate::key_marker::end(app, ui);
+            }
+            None => properties_body(app, ui),
+        }
+    });
 }
 
 fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
