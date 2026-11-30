@@ -85,6 +85,7 @@ mod hair_geo_tests;
 mod hair_tests;
 #[cfg(test)]
 mod morph_tests;
+#[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
 mod organize_tests;
