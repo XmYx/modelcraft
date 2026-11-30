@@ -36,6 +36,8 @@ pub struct Prefs {
     pub language: Option<String>,
     #[serde(with = "craft_keymap::keymap::overrides_list")]
     pub shortcuts: craft_keymap::Overrides,
+    /// The Asset Library's folders.
+    pub asset_folders: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -60,6 +62,7 @@ impl Default for Prefs {
             unit: Default::default(),
             language: None,
             shortcuts: Default::default(),
+            asset_folders: Vec::new(),
         }
     }
 }

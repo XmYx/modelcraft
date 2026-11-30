@@ -1,0 +1,1 @@
+- Hair: copy an object or a feather card onto every guide or hair (fur copies), turn hair into cards or tubes, and grow fibres out of a masked mesh as polygons you can sculpt.

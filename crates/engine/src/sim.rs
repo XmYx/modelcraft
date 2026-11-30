@@ -78,7 +78,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, particles)"),
     (
         "set_kind",
-        "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, joints, …}",
+        "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, groups, collides_with, joints [{kind (fixed, hinge, point, slider, spring), other?, anchor, axis?, limit?, motor? {speed, max_force}, spring? {stiffness, damping, target}, other_anchor?}], …}",
     ),
     ("pin_vertices", "Pin or release cloth vertices: id, vertices [index…], pin (default true)"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),

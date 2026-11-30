@@ -242,6 +242,9 @@ impl Shared {
             | Command::SetTemplate { .. }
             | Command::AddSelectionSet { .. }
             | Command::RemoveSelectionSet { .. }
+            // The picture's values travel in the command; no file is read.
+            | Command::AddStampPicture { .. }
+            | Command::RemoveStampPicture { .. }
             | Command::Undo
             | Command::Redo => {}
         }
