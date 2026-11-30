@@ -96,7 +96,12 @@ fn a_search_lists_matching_attributes_and_says_when_nothing_matches() {
 fn a_number_with_a_natural_range_has_a_slider_that_works_by_keyboard() {
     let (mut h, ids) = two();
     select(&mut h, ids[0]);
-    press(&mut h, Role::Button, "Material", Key::Enter);
+    // Open the Material section by keyboard.
+    h.get_by_label("Material").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     let before = h.state().doc.scene.get(ids[0]).unwrap().material.roughness;
     let steps = h.state().doc.undo.len();
     press(&mut h, Role::Slider, "Roughness, slider", Key::ArrowRight);
