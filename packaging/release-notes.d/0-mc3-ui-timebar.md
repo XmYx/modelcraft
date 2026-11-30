@@ -1,0 +1,1 @@
+- Interface: a time bar under the view with play controls, a frame slider that marks the selection's keys, Auto-Key and Key Transform, so playback is always at hand without opening the Animation panel.
