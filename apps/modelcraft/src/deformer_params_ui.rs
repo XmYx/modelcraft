@@ -5,7 +5,9 @@
 use egui::RichText;
 use glam::Vec3;
 use modelcraft_engine::Command;
-use modelcraft_engine::ops::deform::{Along, DisplaceSource, LIMIT_MODES, LimitMode, Limits, MAX_OCTAVES, MAX_SMOOTH_ITERATIONS, WrapMode};
+use modelcraft_engine::ops::deform::{
+    Along, CollideSide, DisplaceSource, LIMIT_MODES, LimitMode, Limits, MAX_COLLIDE_PASSES, MAX_OCTAVES, MAX_SMOOTH_ITERATIONS, WrapMode,
+};
 use modelcraft_engine::scene::{Deformer, ObjectId, ObjectKind};
 
 use crate::app::ModelApp;
@@ -33,6 +35,13 @@ fn wrap_label(m: WrapMode) -> String {
     match m {
         WrapMode::Closest => tl!("Closest point"),
         WrapMode::Project => tl!("Along Y"),
+    }
+}
+
+fn side_label(s: CollideSide) -> String {
+    match s {
+        CollideSide::Outside => tl!("Keep outside"),
+        CollideSide::Inside => tl!("Keep inside"),
     }
 }
 
@@ -93,6 +102,10 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 v
             }
             Deformer::ShrinkWrap { offset, .. } => vec![drag_k(ui, "deformer.offset", offset, 0.005, -1000.0..=1000.0, tl!("Offset"))],
+            Deformer::Collide { offset, passes, .. } => {
+                vec![drag_k(ui, "deformer.offset", offset, 0.005, 0.0..=1000.0, tl!("Offset")), int(ui, passes, 0..=MAX_COLLIDE_PASSES, tl!("Relax passes"))]
+            }
+            Deformer::Wrap { strength, .. } => vec![drag_k(ui, "deformer.strength", strength, 0.01, -10.0..=10.0, tl!("Strength"))],
             Deformer::Formula { amount, .. } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -1000.0..=1000.0, tl!("Amount"))],
             Deformer::AlongSpline { offset, roll, .. } => {
                 vec![drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")), drag_k(ui, "deformer.roll", roll, 0.5, -36_000.0..=36_000.0, tl!("Roll"))]
@@ -132,36 +145,6 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 *mode = opts[i];
                 discrete = true;
             }
-            // The target: any other mesh that is not inside this one.
-            let mesh = app.doc.scene.get(id).and_then(|o| o.parent);
-            let candidates: Vec<(ObjectId, String)> = app
-                .doc
-                .scene
-                .objects()
-                .iter()
-                .filter(|o| {
-                    o.id != id
-                        && Some(o.id) != mesh
-                        && matches!(o.kind, ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. } | ObjectKind::Array { .. } | ObjectKind::Symmetry { .. })
-                        && !mesh.is_some_and(|m| app.doc.scene.subtree(m).contains(&o.id))
-                })
-                .map(|o| (o.id, o.name.clone()))
-                .collect();
-            let mut names = vec![tl!("None")];
-            names.extend(candidates.iter().map(|(_, n)| n.clone()));
-            let cur = tgt.and_then(|t| candidates.iter().position(|(i, _)| *i == t)).map_or(0, |p| p + 1);
-            if let Some(i) = pick(ui, ("wrap-target", id.0), tl!("Target object"), cur, &names) {
-                if i == 0 {
-                    tgt = None;
-                    cleared = true;
-                } else {
-                    tgt = candidates.get(i - 1).map(|(c, _)| *c);
-                }
-                discrete = true;
-            }
-            if tgt.is_none() {
-                ui.label(RichText::new(tl!("Choose the object to wrap onto.")).color(theme::TEXT_DIM).small());
-            }
         }
         Deformer::AlongSpline { axis, stretch, .. } => {
             let opts = [Along::X, Along::Y, Along::Z];
@@ -194,32 +177,85 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
         Deformer::Explode { .. } => {
             ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::TEXT_DIM).small());
         }
-        Deformer::Formula { expr, along, .. } => {
-            let labels: Vec<String> = Along::ALL.iter().map(|a| along_label(*a)).collect();
-            let cur = Along::ALL.iter().position(|a| a == along).unwrap_or(0);
-            if let Some(i) = pick(ui, ("formula-along", id.0), tl!("Move along"), cur, &labels)
-                && let Some(a) = Along::ALL.get(i)
-            {
-                *along = *a;
-                discrete = true;
-            }
-            let points = app.doc.scene.get(id).and_then(|o| o.parent).map_or(0, |m| app.doc.eval.evaluate(&app.doc.scene, m).mesh.vertex_count());
-            let problem = d.problem(points);
-            let hint = tl!("x, y, z, r, t, i, n, time, frame");
-            if let Some(text) = crate::formula_modes_ui::formula_text(
-                ui,
-                ("deformer-formula", id.0),
-                &tl!("Formula"),
-                expr,
-                problem,
-                &hint,
-                modelcraft_engine::ops::deform::FORMULA_NAMES,
-            ) {
-                *expr = text;
+        Deformer::Collide { side, .. } => {
+            let opts = [CollideSide::Outside, CollideSide::Inside];
+            let labels: Vec<String> = opts.iter().map(|m| side_label(*m)).collect();
+            let cur = opts.iter().position(|m| m == side).unwrap_or(0);
+            if let Some(i) = pick(ui, ("collide-side", id.0), tl!("Points"), cur, &labels) {
+                *side = opts[i];
                 discrete = true;
             }
         }
         _ => {}
+    }
+    // The mesh a deformer works against (an along-spline deformer picks its spline above).
+    if q.needs_target() && !q.needs_curve() {
+        // The target: any other mesh that is not inside this one.
+        let mesh = app.doc.scene.get(id).and_then(|o| o.parent);
+        let candidates: Vec<(ObjectId, String)> = app
+            .doc
+            .scene
+            .objects()
+            .iter()
+            .filter(|o| {
+                o.id != id
+                    && Some(o.id) != mesh
+                    && matches!(o.kind, ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. } | ObjectKind::Array { .. } | ObjectKind::Symmetry { .. })
+                    && !mesh.is_some_and(|m| app.doc.scene.subtree(m).contains(&o.id))
+            })
+            .map(|o| (o.id, o.name.clone()))
+            .collect();
+        let mut names = vec![tl!("None")];
+        names.extend(candidates.iter().map(|(_, n)| n.clone()));
+        let cur = tgt.and_then(|t| candidates.iter().position(|(i, _)| *i == t)).map_or(0, |p| p + 1);
+        if let Some(i) = pick(ui, ("wrap-target", id.0), tl!("Target object"), cur, &names) {
+            if i == 0 {
+                tgt = None;
+                cleared = true;
+            } else {
+                tgt = candidates.get(i - 1).map(|(c, _)| *c);
+            }
+            discrete = true;
+        }
+        if tgt.is_none() {
+            ui.label(RichText::new(tl!("Choose the target object.")).color(theme::TEXT_DIM).small());
+        }
+        if let Deformer::Wrap { bind, .. } = &q {
+            let action = crate::actions::Action::Proc(crate::proc_ui::ProcAction::BindWrap);
+            let label = if bind.is_some() { tl!("Bind Again") } else { action.label() };
+            let r = ui.add_enabled(tgt.is_some() && tgt == target, egui::Button::new(label.clone()));
+            set_name(ui, &r, label);
+            if r.clicked() {
+                app.run(Command::BindWrap { id });
+            }
+            let note = if bind.is_some() { tl!("Bound: the mesh follows its target.") } else { tl!("Not bound yet: the mesh does not follow its target.") };
+            ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
+        }
+    }
+    if let Deformer::Formula { expr, along, .. } = &mut q {
+        let labels: Vec<String> = Along::ALL.iter().map(|a| along_label(*a)).collect();
+        let cur = Along::ALL.iter().position(|a| a == along).unwrap_or(0);
+        if let Some(i) = pick(ui, ("formula-along", id.0), tl!("Move along"), cur, &labels)
+            && let Some(a) = Along::ALL.get(i)
+        {
+            *along = *a;
+            discrete = true;
+        }
+        let points = app.doc.scene.get(id).and_then(|o| o.parent).map_or(0, |m| app.doc.eval.evaluate(&app.doc.scene, m).mesh.vertex_count());
+        let problem = d.problem(points);
+        let hint = tl!("x, y, z, r, t, i, n, time, frame");
+        if let Some(text) = crate::formula_modes_ui::formula_text(
+            ui,
+            ("deformer-formula", id.0),
+            &tl!("Formula"),
+            expr,
+            problem,
+            &hint,
+            modelcraft_engine::ops::deform::FORMULA_NAMES,
+        ) {
+            *expr = text;
+            discrete = true;
+        }
     }
 
     // The box and how far the deformer reaches.

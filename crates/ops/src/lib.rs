@@ -29,6 +29,7 @@ pub mod remesh;
 pub mod select;
 pub mod soft;
 pub mod spline_gen;
+pub mod split;
 pub mod subdivide;
 pub mod thicken;
 pub mod triangulate2d;
