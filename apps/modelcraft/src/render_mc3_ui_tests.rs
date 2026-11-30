@@ -68,3 +68,41 @@ fn bounce_limits_by_kind_are_set_by_keyboard_in_one_undo_step_each() {
     h.run();
     assert_eq!(h.state().doc.scene.render.lobe_bounces, [2, 2, 64]);
 }
+
+/// Focus a named number field, type a value and confirm it.
+fn type_into(h: &mut Harness<'static, ModelApp>, name: &str, text: &str) {
+    h.get_by_role_and_label(Role::SpinButton, name).focus();
+    h.run();
+    assert!(h.get_by_role_and_label(Role::SpinButton, name).is_focused(), "{name}");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.event(egui::Event::Text(text.into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
+#[test]
+fn a_cameras_lens_and_white_balance_are_set_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Camera");
+    let cam = h.state().selection[0];
+    let lens = |h: &Harness<'static, ModelApp>| match &h.state().doc.scene.get(cam).unwrap().kind {
+        modelcraft_engine::scene::ObjectKind::Camera { camera } => camera.clone(),
+        _ => panic!("not a camera"),
+    };
+    let undo = h.state().doc.undo.len();
+    type_into(&mut h, "Aperture blades (0 for round)", "6");
+    type_into(&mut h, "Lens distortion", "0.1");
+    type_into(&mut h, "White balance (kelvin)", "3200");
+    let c = lens(&h);
+    assert_eq!((c.blades, c.white_balance), (6, 3200.0));
+    assert!((c.distortion - 0.1).abs() < 1e-6);
+    assert_eq!(h.state().doc.undo.len(), undo + 3, "one undo step each");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(lens(&h).white_balance, modelcraft_engine::scene::stage::NEUTRAL_KELVIN);
+}

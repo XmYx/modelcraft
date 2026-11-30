@@ -153,7 +153,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_camera", "Add a camera looking along its own -Z: name?, parent?, transform?"),
     (
         "set_camera",
-        "Change a camera: id, camera {focal_length (mm), sensor_width, sensor_height, near, far, focus_distance, f_stop (0: no blur), orthographic, ortho_height}",
+        "Change a camera: id, camera {focal_length (mm), sensor_width, sensor_height, near, far, focus_distance, f_stop (0: no blur), orthographic, ortho_height, blades (0 round, 3-16), blade_rotation (degrees), distortion (-0.5..0.5, + barrel), white_balance (kelvin, 6500 neutral)}",
     ),
     ("set_render_camera", "Choose the camera renders look through: id? (none: the viewport's view)"),
     (
