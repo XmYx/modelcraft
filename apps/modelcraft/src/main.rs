@@ -15,6 +15,9 @@ mod anim_ui;
 mod anim_ui_tests;
 mod app;
 mod args;
+mod assets_ui;
+#[cfg(test)]
+mod assets_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
@@ -153,6 +156,9 @@ mod shelf;
 mod shot_state;
 #[cfg(test)]
 mod sim_force_ui_tests;
+mod sim_joints_ui;
+#[cfg(test)]
+mod sim_joints_ui_tests;
 #[cfg(test)]
 mod sim_kinds_ui_tests;
 #[cfg(test)]

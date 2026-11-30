@@ -512,7 +512,7 @@ fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &
 }
 
 /// A combo box over `options`; returns whether the choice changed.
-fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
+pub(crate) fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(name.clone());
@@ -533,7 +533,7 @@ fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: 
     changed
 }
 
-fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
+pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
     let r = ui.checkbox(value, name.clone());
     set_name(ui, &r, name);
     r.changed()
@@ -547,7 +547,7 @@ fn count(ui: &mut egui::Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, n
     r
 }
 
-fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
+fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, owner: u64, bodies: &[(u64, String)], drags: &mut Vec<egui::Response>) -> bool {
     let mut discrete = false;
     discrete |= combo(ui, ("sim-role", id.0), tl!("Role"), &mut r.role, &[(BodyRole::Active, tl!("Active")), (BodyRole::Passive, tl!("Passive (collider)"))]);
     discrete |= combo(
@@ -585,7 +585,7 @@ fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, drags: &
     if let Some(g) = &mut r.ground {
         ui.horizontal(|ui| drags.push(drag(ui, g, 0.05, -100_000.0..=100_000.0, tl!("Ground height"))));
     }
-    ui.label(RichText::new(crate::tlf!("{count} joints; add them with the sim command", count = r.joints.len())).color(theme::TEXT_DIM).small());
+    discrete |= crate::sim_joints_ui::fields(ui, r, owner, bodies, drags);
     discrete
 }
 
@@ -789,7 +789,18 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
             ui.label(RichText::new(tl!("This cache came from a file; delete the simulation to remove it.")).color(theme::TEXT_DIM).small());
             false
         }
-        SimKind::Rigid(r) => rigid_fields(ui, r, id, &mut drags),
+        SimKind::Rigid(r) => {
+            // The meshes of the other rigid bodies, which a joint can join.
+            let scene = &app.doc.scene;
+            let bodies: Vec<(u64, String)> = scene
+                .objects()
+                .iter()
+                .filter(|o| matches!(&o.kind, ObjectKind::Sim { sim } if matches!(sim.kind, SimKind::Rigid(_))))
+                .filter_map(|o| o.parent.and_then(|p| scene.get(p)).map(|m| (m.id.0, m.name.clone())))
+                .collect();
+            let owner = scene.get(id).and_then(|o| o.parent).map_or(0, |p| p.0);
+            rigid_fields(ui, r, id, owner, &bodies, &mut drags)
+        }
         SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
         SimKind::Liquid(l) => liquid_fields(ui, l, id, &mut drags),
         SimKind::Rope(r) => rope_fields(ui, r, &mut drags),
