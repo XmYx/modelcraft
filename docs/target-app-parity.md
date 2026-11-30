@@ -192,7 +192,7 @@ Weight: 4
 |---|---|---|---|---|
 | Cube, plane, sphere, cylinder, cone, torus | C M Z | D | S | With UVs and segments |
 | Rounded cube / quad sphere (cube-mapped) | C M Z | D | S | The sculpting base |
-| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | P | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron and icosahedron are Create-menu primitives with editable parameters and UVs; a helix exists as a spline (Spline menu, sweepable), not as a mesh primitive |
+| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | D | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron, icosahedron and Coil (a capped tube wound into a helix: radius, tube radius, height, turns, segments per turn, sides; the tube is thinned so coils never cut each other) are Create-menu primitives with editable parameters and UVs; a helix also exists as a spline |
 | Extruded 3D text | C M | M | M | |
 | Terrain / landscape generator | C | D | M | Seeded fractal-noise height field: size, height, segments, feature scale, octaves and seed in Properties; no erosion or sculpt-in-place yet |
 | Extrude, lathe, loft and sweep generators from splines | C M | D | L | Extrude (axis, steps, caps, holes from nested splines), revolve (any angle, caps, axis points shared), loft (aligned sections, smooth or straight, caps) and sweep (rotation-minimizing frame, end scale, twist, roll, caps) as live generators over spline children, with UVs, undo, commands, export and nesting inside other generators |
@@ -341,7 +341,7 @@ Weight: 7
 | Broader brush set: snake hook, layer, clay build-up, trim, scrape, fill, blob, nudge, rotate, elastic move | C M Z | D | L | Thirteen more, twenty-two in all: Pull, Plateau, Trim, Fill, Polish, Buildup, Surface grab, Gouge, Slide, Bulge, Rotate, Elastic move (a regularized Kelvinlet; keeps the volume), Scrape |
 | Mask brush; clear, invert, fill; mask by patch | C M Z | D | S | |
 | Masks by cavity, curvature, occlusion; blur, sharpen, grow mask | C Z | D | M | Mask hollows, mask ridges, mask occlusion (4 to 24 rays per vertex), blur, sharpen, grow, shrink |
-| Lasso and rectangle masks; clip, trim and slice brushes | Z | P | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path; clip to a plane and trim by a plane (a capped history step) across an object axis. No slice that keeps both halves, no plane at a free angle, no drawn clip outline |
+| Lasso and rectangle masks; clip, trim and slice brushes | Z | D | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path. Clip Line, Trim Line and Split Line tools: drag a line across the object and the plane through it and the view direction clips the side to its right (left with Ctrl), cuts it away, or splits the mesh there keeping both sides (joined, the far side in patches of its own, or apart as two shells, capped). Clip, Trim or Split by Plane is the keyboard path, with an object axis, the view direction or a typed normal. Trim and split are history steps (`trim_plane`, `split_plane`) and undo in one step while sculpting goes on |
 | X, Y, Z symmetry | C M Z | D | S | |
 | Radial and topological symmetry | C Z | P | M | Radial copies: 2 to 64 around an object axis, together with the mirrors. No topological symmetry |
 | Pen pressure to strength and size | C M Z | P | S | Through egui touch force; not verified on every tablet driver |
