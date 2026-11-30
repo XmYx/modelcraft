@@ -22,6 +22,7 @@ pub enum Pane {
     Simulation,
     Coordinates,
     Variants,
+    Assets,
 }
 
 impl Pane {
@@ -36,6 +37,7 @@ impl Pane {
             Pane::Simulation => PanelId::Simulation,
             Pane::Coordinates => PanelId::Coordinates,
             Pane::Variants => PanelId::Variants,
+            Pane::Assets => PanelId::Assets,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -48,6 +50,7 @@ impl Pane {
             PanelId::Simulation => Pane::Simulation,
             PanelId::Coordinates => Pane::Coordinates,
             PanelId::Variants => Pane::Variants,
+            PanelId::Assets => Pane::Assets,
         }
     }
     pub fn label(self) -> String {
