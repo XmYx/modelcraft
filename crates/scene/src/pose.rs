@@ -145,6 +145,15 @@ pub fn repair_poses(poses: &mut Vec<Pose>) {
 }
 
 impl Scene {
+    /// Memory the pose library holds, for the undo history's size estimate.
+    pub fn poses_heap_bytes(&self) -> usize {
+        self.poses
+            .iter()
+            .map(|p| p.name.len() + p.entries.len() * std::mem::size_of::<PoseEntry>() + p.entries.iter().map(|e| e.name.len()).sum::<usize>())
+            .sum::<usize>()
+            + self.poses.len() * std::mem::size_of::<Pose>()
+    }
+
     /// The index of the pose called `name`.
     pub fn pose_index(&self, name: &str) -> Option<usize> {
         self.poses.iter().position(|p| p.name == name)

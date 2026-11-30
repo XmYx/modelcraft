@@ -746,7 +746,7 @@ impl Document {
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes();
+                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);

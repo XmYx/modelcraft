@@ -235,3 +235,48 @@ fn hostile_pose_files_are_bounded_and_repaired() {
     let s = s.repaired().unwrap();
     assert!(!s.poses.is_empty() && s.poses.len() <= MAX_POSES);
 }
+
+#[test]
+fn naming_many_imported_poses_after_one_taken_name_takes_linear_work() {
+    use crate::pose::FreeNames;
+    // A full library of "Wave", "Wave 2", … and as many more poses called "Wave" again.
+    let existing: Vec<String> = std::iter::once("Wave".to_string()).chain((2..=MAX_POSES).map(|i| format!("Wave {i}"))).collect();
+    let mut names = FreeNames::new(existing.iter().map(String::as_str));
+    let mut given = std::collections::HashSet::new();
+    for _ in 0..MAX_POSES {
+        assert!(given.insert(names.take("Wave")), "every name is new");
+    }
+    // The first call walks past the taken names once; every later one tries one candidate.
+    assert!(names.lookups <= 4 * MAX_POSES, "{} lookups for {MAX_POSES} names", names.lookups);
+    // Through the command: an import into a library holding the name numbers the copies.
+    let mut d = Document::new();
+    let j = arm(&mut d);
+    save(&mut d, "Wave", &j);
+    let pose = d.scene.poses[0].clone();
+    run(&mut d, P::Import { poses: vec![pose.clone(); 50], replace: false });
+    assert_eq!(d.scene.poses.len(), 51);
+    assert_eq!(d.scene.poses.last().map(|p| p.name.as_str()), Some("Wave 51"));
+    let unique: std::collections::HashSet<&str> = d.scene.poses.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(unique.len(), 51);
+}
+
+#[test]
+fn a_large_pose_library_counts_in_the_undo_history() {
+    let mut d = Document::new();
+    let j = arm(&mut d);
+    save(&mut d, "Small", &j);
+    let small = d.undo.bytes();
+    // One pose of 10,000 objects (the same three, so the resolve is cheap) makes the next
+    // undo entries count for its entries.
+    let mut big = d.scene.poses[0].clone();
+    big.name = "Big".into();
+    big.entries = (0..MAX_POSE_OBJECTS).map(|i| big.entries[i % 3].clone()).collect();
+    run(&mut d, P::Import { poses: vec![big], replace: false });
+    // A cheap command after it: its snapshots hold the whole library, and its size says so.
+    let before = d.undo.bytes();
+    run(&mut d, P::Rename { pose: "Small".into(), name: "Tiny".into() });
+    let rename = d.undo.bytes() - before;
+    assert!(rename >= MAX_POSE_OBJECTS * std::mem::size_of::<modelcraft_scene::pose::PoseEntry>(), "a rename counts {rename} bytes");
+    assert!(before > small);
+    assert!(d.scene.poses_heap_bytes() >= MAX_POSE_OBJECTS * std::mem::size_of::<modelcraft_scene::pose::PoseEntry>());
+}

@@ -79,12 +79,44 @@ fn index(scene: &Scene, name: &str) -> Result<usize, EngineError> {
     scene.pose_index(name).ok_or_else(|| EngineError::Invalid(format!("no pose called {name:?}")))
 }
 
-/// A name not yet used by a pose: `base`, else `base 2`, `base 3`, ….
-fn free_name(scene: &Scene, base: &str) -> String {
-    if scene.pose_index(base).is_none() {
-        return base.to_string();
+/// Names not yet used, handed out in turn: `base`, else `base 2`, `base 3`, …. Each base
+/// remembers the last number it gave, so naming `n` poses after one taken name takes about `n`
+/// lookups, not `n²`.
+pub struct FreeNames {
+    taken: std::collections::HashSet<String>,
+    next: std::collections::HashMap<String, usize>,
+    /// Candidate names looked up so far (tests bound the work with it).
+    pub lookups: usize,
+}
+
+impl FreeNames {
+    pub fn new<'a>(taken: impl IntoIterator<Item = &'a str>) -> FreeNames {
+        FreeNames { taken: taken.into_iter().map(str::to_string).collect(), next: Default::default(), lookups: 0 }
     }
-    (2..=MAX_POSES + 1).map(|i| format!("{base} {i}")).find(|n| scene.pose_index(n).is_none()).unwrap_or_else(|| base.to_string())
+
+    pub fn is_taken(&self, name: &str) -> bool {
+        self.taken.contains(name)
+    }
+
+    /// A free name for `base`, now taken.
+    pub fn take(&mut self, base: &str) -> String {
+        self.lookups += 1;
+        if !self.taken.contains(base) {
+            self.taken.insert(base.to_string());
+            return base.to_string();
+        }
+        let mut i = self.next.get(base).copied().unwrap_or(2);
+        loop {
+            let candidate = format!("{base} {i}");
+            self.lookups += 1;
+            i += 1;
+            if !self.taken.contains(&candidate) {
+                self.next.insert(base.to_string(), i);
+                self.taken.insert(candidate.clone());
+                return candidate;
+            }
+        }
+    }
 }
 
 pub fn apply(scene: &mut Scene, cmd: &PoseCommand, out: &mut Outcome) -> Result<(), EngineError> {
@@ -146,20 +178,25 @@ pub fn apply(scene: &mut Scene, cmd: &PoseCommand, out: &mut Outcome) -> Result<
             if incoming.is_empty() {
                 return invalid("no poses to import");
             }
+            let mut names = FreeNames::new(scene.poses.iter().map(|p| p.name.as_str()));
+            let mut at: std::collections::HashMap<String, usize> = scene.poses.iter().enumerate().map(|(i, p)| (p.name.clone(), i)).collect();
             for mut p in incoming {
-                match (scene.pose_index(&p.name), replace) {
+                match (at.get(&p.name).copied(), replace) {
                     (Some(i), true) => {
                         if let Some(old) = scene.poses.get_mut(i) {
                             *old = p;
                         }
                         continue;
                     }
-                    (Some(_), false) => p.name = free_name(scene, &p.name),
-                    (None, _) => {}
+                    (Some(_), false) => p.name = names.take(&p.name),
+                    (None, _) => {
+                        names.take(&p.name);
+                    }
                 }
                 if scene.poses.len() >= MAX_POSES {
                     return invalid(format!("the library holds at most {MAX_POSES} poses"));
                 }
+                at.insert(p.name.clone(), scene.poses.len());
                 scene.poses.push(p);
             }
         }

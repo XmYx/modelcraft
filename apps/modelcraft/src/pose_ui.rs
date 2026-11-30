@@ -107,7 +107,7 @@ pub fn import_from(app: &mut ModelApp, path: &std::path::Path) {
     let lib = if too_large {
         Err(tl!("the file is too large"))
     } else {
-        std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| modelcraft_engine::scene::pose::PoseLibrary::from_json(&b).map_err(|e| e.to_string()))
+        read_limited(path).and_then(|b| modelcraft_engine::scene::pose::PoseLibrary::from_json(&b).map_err(|e| e.to_string()))
     };
     match lib {
         Ok(lib) => {
@@ -118,6 +118,14 @@ pub fn import_from(app: &mut ModelApp, path: &std::path::Path) {
         }
         Err(e) => app.status = crate::tlf!("Could not read the poses: {error}", error = e),
     }
+}
+
+/// The file's bytes, refusing more than [`MAX_FILE`] even if it grows while it is read.
+fn read_limited(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_FILE { Err(tl!("the file is too large")) } else { Ok(bytes) }
 }
 
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
