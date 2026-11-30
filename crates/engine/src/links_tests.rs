@@ -139,7 +139,9 @@ fn bad_references_are_refused_without_leaving_anything_behind() {
         if path.extension().is_some_and(|e| e == "txt") {
             std::fs::write(&path, "hello").unwrap();
         }
-        assert!(d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })).is_err());
+        assert!(
+            d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })).is_err()
+        );
     }
     // A damaged file is an error, never a panic.
     let file = t.join("junk.glb");

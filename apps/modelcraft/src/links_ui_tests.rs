@@ -27,7 +27,13 @@ fn referenced(name: &str) -> (Harness<'static, ModelApp>, std::path::PathBuf, Ob
     std::fs::write(&file, TRI).unwrap();
     let mut h = harness();
     h.run();
-    assert!(h.state_mut().run(Command::Link(LinkCommand::Add { path: file.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })));
+    assert!(h.state_mut().run(Command::Link(LinkCommand::Add {
+        path: file.display().to_string(),
+        parent: None,
+        up: Default::default(),
+        scale: None,
+        follow: false
+    })));
     h.run();
     let root = h.state().selection[0];
     assert!(h.state().doc.scene.get(root).unwrap().link.is_some());

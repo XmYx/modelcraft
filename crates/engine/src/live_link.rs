@@ -157,7 +157,13 @@ mod tests {
         // The receiver references it and follows it.
         let mut b = Document::new();
         let root = b
-            .execute(Command::Link(LinkCommand::Add { path: slots[0].path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false }))
+            .execute(Command::Link(LinkCommand::Add {
+                path: slots[0].path.display().to_string(),
+                parent: None,
+                up: Default::default(),
+                scale: None,
+                follow: false,
+            }))
             .unwrap()
             .created[0];
         b.execute(Command::Link(LinkCommand::Follow { id: root, follow: true })).unwrap();
