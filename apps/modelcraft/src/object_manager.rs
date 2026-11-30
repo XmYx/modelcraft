@@ -4,8 +4,8 @@
 //! paste attributes, lock, template). Edits of many objects are one undo step (`Command::Batch`).
 
 use egui::{Color32, RichText};
-use modelcraft_engine::Command;
-use modelcraft_engine::scene::{Material, ObjectId, Transform};
+use modelcraft_engine::scene::{Material, ObjectId, Tag, Transform};
+use modelcraft_engine::{Command, OrganizeCommand};
 
 use crate::actions::Action;
 use crate::app::ModelApp;
@@ -198,6 +198,69 @@ fn template_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     }
 }
 
+/// A small camera: drawn filled when the object goes into renders.
+fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+    let body = egui::Rect::from_center_size(r.center() + egui::vec2(-1.0, 0.0), egui::vec2(8.0, 6.0));
+    let lens = vec![egui::pos2(body.right(), body.center().y - 1.0), egui::pos2(body.right() + 3.0, body.top()), egui::pos2(body.right() + 3.0, body.bottom())];
+    if on {
+        p.rect_filled(body, 1.0, col);
+        p.add(egui::Shape::convex_polygon(lens, col, egui::Stroke::NONE));
+    } else {
+        p.rect_stroke(body, 1.0, egui::Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        p.add(egui::Shape::closed_line(lens, egui::Stroke::new(1.0, col)));
+    }
+}
+
+/// Whether the object goes into renders (no Render tag that keeps it out).
+fn rendered(o: &modelcraft_engine::scene::Object) -> bool {
+    !o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false }))
+}
+
+/// A material being dragged from one row's swatch onto another row.
+#[derive(Clone, Copy)]
+struct MaterialDrag(ObjectId);
+
+/// The tag column of a row: one small mark per tag, then the material's swatch. The swatch can be
+/// dragged onto another row to copy the material (Copy and Paste Attributes do the same from the
+/// keyboard).
+fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
+    for t in o.tags.iter().take(8) {
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(12.0, 14.0), egui::Sense::hover());
+        let label = crate::tlf!("{tag} tag", tag = crate::organize_ui::tag_label(t.kind()));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+        let resp = resp.on_hover_text(label);
+        let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
+        let p = ui.painter();
+        let c = rect.center();
+        let s = egui::Stroke::new(1.0, col);
+        match t {
+            Tag::Display { .. } => {
+                p.rect_stroke(egui::Rect::from_center_size(c - egui::vec2(0.0, 1.0), egui::vec2(9.0, 6.0)), 1.0, s, egui::StrokeKind::Inside);
+                p.line_segment([c + egui::vec2(-2.0, 4.0), c + egui::vec2(2.0, 4.0)], s);
+            }
+            Tag::Render { .. } => render_mark(p, rect, false, col),
+            Tag::Protection { .. } => {
+                let pts =
+                    vec![c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0), c + egui::vec2(3.0, 2.0), c + egui::vec2(0.0, 5.0), c + egui::vec2(-3.0, 2.0)];
+                p.add(egui::Shape::closed_line(pts, s));
+            }
+            Tag::LookAt { .. } => {
+                p.circle_stroke(c, 4.5, s);
+                p.circle_filled(c, 1.5, col);
+            }
+        }
+    }
+    let [r, g, b, _] = o.material.base_color;
+    let fill = Color32::from_rgb((r.clamp(0.0, 1.0) * 255.0) as u8, (g.clamp(0.0, 1.0) * 255.0) as u8, (b.clamp(0.0, 1.0) * 255.0) as u8);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::drag());
+    let label = crate::tlf!("Material of {name}", name = o.name);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+    let resp = resp.on_hover_text(tl!("Drag onto another object to give it this material"));
+    resp.dnd_set_drag_payload(MaterialDrag(o.id));
+    ui.painter().circle_filled(rect.center(), 5.0, fill);
+    ui.painter().circle_stroke(rect.center(), 5.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
+}
+
 /// Rows shown for a search: matches and their ancestors (so a match keeps its place).
 fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::HashSet<ObjectId> {
     let needle = app.objects.filter.trim().to_lowercase();
@@ -244,6 +307,8 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut toggle_vis: Option<(ObjectId, bool)> = None;
     let mut toggle_lock: Option<(ObjectId, bool)> = None;
     let mut toggle_template: Option<(ObjectId, bool)> = None;
+    let mut toggle_render: Option<(ObjectId, bool)> = None;
+    let mut copy_material: Option<(ObjectId, ObjectId)> = None;
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
     for (row, (id, depth)) in visible_rows.iter().enumerate() {
         let Some(o) = app.doc.scene.get(*id).cloned() else { continue };
@@ -259,6 +324,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             if toggle(ui, o.template, crate::tlf!("Reference only: {name}", name = name), template_mark).clicked() {
                 toggle_template = Some((*id, !o.template));
+            }
+            let in_renders = rendered(&o);
+            if toggle(ui, in_renders, crate::tlf!("In renders: {name}", name = name), render_mark).clicked() {
+                toggle_render = Some((*id, !in_renders));
             }
             crate::panels::kind_badge(ui, &o);
             let mut text = RichText::new(&name);
@@ -281,6 +350,14 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 && *dragged != *id
             {
                 reparent = Some((*dragged, Some(*id)));
+            }
+            if let Some(m) = r.dnd_release_payload::<MaterialDrag>()
+                && m.0 != *id
+            {
+                copy_material = Some((m.0, *id));
+            }
+            if r.dnd_hover_payload::<MaterialDrag>().is_some_and(|m| m.0 != *id) {
+                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
             }
             if r.dnd_hover_payload::<ObjectId>().is_some_and(|d| *d != *id) {
                 ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
@@ -355,6 +432,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
+            tag_column(ui, &o);
         });
     }
     // Dropping below the rows puts the object at the top level.
@@ -382,6 +460,19 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     if let Some((id, template)) = toggle_template {
         app.run(Command::SetTemplate { ids: vec![id], template });
+    }
+    if let Some((id, on)) = toggle_render {
+        let c = if on {
+            OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
+        } else {
+            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } }
+        };
+        app.run(Command::Organize(c));
+    }
+    if let Some((from, to)) = copy_material
+        && let Some(material) = app.doc.scene.get(from).map(|o| o.material.clone())
+    {
+        app.run(Command::SetMaterial { id: to, material });
     }
     if let Some((id, parent)) = reparent {
         app.run(Command::Reparent { id, parent });

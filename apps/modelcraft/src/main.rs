@@ -159,6 +159,8 @@ mod stage_ui;
 mod stage_ui_tests;
 mod theme;
 #[cfg(test)]
+mod tree_row_tests;
+#[cfg(test)]
 mod ui_tests;
 mod uv_ui;
 #[cfg(test)]
