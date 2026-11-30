@@ -1537,7 +1537,13 @@ impl Document {
             let here = items.len();
             items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
             if let Some(inst) = instances {
-                let material = inst.source_object.and_then(|s| self.scene.get(s)).map(|s| s.material.clone()).unwrap_or_default();
+                // Instanced fur without a mesh of its own takes the hair's colour.
+                let material = inst
+                    .source_object
+                    .and_then(|s| self.scene.get(s))
+                    .map(|s| s.material.clone())
+                    .or_else(|| matches!(o.kind, ObjectKind::Hair { .. }).then(|| o.material.clone()))
+                    .unwrap_or_default();
                 let mut baked_vertices = 0usize;
                 for c in &inst.clones.instances {
                     let (transform, mesh) = clone_node(c.matrix, &inst.source, &mut baked_vertices);
