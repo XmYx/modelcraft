@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::cloth::ClothSettings;
+use crate::forces::ForceSettings;
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
@@ -28,6 +29,9 @@ pub enum SimKind {
     Cloth(ClothSettings),
     /// Particles born from the parent mesh and shown as instances ([`crate::particles`]).
     Particles(ParticleSettings),
+    /// A force object: no solver of its own, it acts on the other simulations from where its
+    /// object is ([`crate::forces`]).
+    Force(ForceSettings),
 }
 
 impl SimKind {
@@ -38,18 +42,19 @@ impl SimKind {
             SimKind::Rigid(_) => "Rigid body",
             SimKind::Cloth(_) => "Cloth",
             SimKind::Particles(_) => "Particles",
+            SimKind::Force(_) => "Force",
         }
     }
 
     /// Whether the cache holds the points of the parent mesh (so the mesh is shown deformed).
     /// Particles are shown as instances instead.
     pub fn drives_mesh(&self) -> bool {
-        !matches!(self, SimKind::Particles(_))
+        !matches!(self, SimKind::Particles(_) | SimKind::Force(_))
     }
 
     /// Whether baking this kind runs a solver (a cache from a file has nothing to run).
     pub fn is_solver(&self) -> bool {
-        !matches!(self, SimKind::Cache)
+        !matches!(self, SimKind::Cache | SimKind::Force(_))
     }
 }
 
@@ -113,6 +118,7 @@ impl SimObject {
             SimKind::Rigid(r) => r.sanitize(),
             SimKind::Cloth(c) => c.sanitize(),
             SimKind::Particles(p) => p.sanitize(),
+            SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}
         }
         self.max_cache_mib = self.max_cache_mib.clamp(1, (MAX_CACHE_BYTES >> 20) as u32);

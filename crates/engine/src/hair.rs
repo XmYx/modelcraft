@@ -11,7 +11,7 @@ use glam::Vec3;
 use std::path::Path;
 
 use modelcraft_hair::{
-    Amount, Brush, CurveExport, Dab, DynamicsSettings, GrowSpec, InterpSpec, Limits, Stroke, Surface, SurfaceMaps, Symmetry, apply_stroke, bake_guides,
+    Amount, Brush, CurveExport, Dab, DynamicsSettings, GrowSpec, InterpSpec, Limits, Stroke, Surface, SurfaceMaps, Symmetry, apply_stroke,
     grow_guides, paint_map, to_glb,
 };
 use modelcraft_scene::hair::HairData;
@@ -343,7 +343,21 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             let mut local = data.dynamics;
             local.gravity = to_local.transform_vector3(local.gravity);
             local.wind = to_local.transform_vector3(local.wind);
-            let cache = bake_guides(&data.guides, &surface, &local, data.timing, data.seed, modelcraft_sim::DEFAULT_CACHE_BYTES, &mut Silent).map_err(err)?;
+            // Force objects act in the world, where the emitter is placed.
+            let forces = crate::sim_bake::force_set(&doc.scene, crate::sim_bake::Takes::Hair, data.timing);
+            let to_world = doc.scene.world_matrix(emitter);
+            let cache = modelcraft_hair::bake_guides_with(
+                &data.guides,
+                &surface,
+                &local,
+                data.timing,
+                data.seed,
+                modelcraft_sim::DEFAULT_CACHE_BYTES,
+                forces,
+                to_world,
+                &mut Silent,
+            )
+            .map_err(err)?;
             out.warnings.push(format!("{} frames of {} guides baked", cache.frames(), data.guides.len()));
             data.baked = Some(Arc::new(cache));
             store(doc, *id, data)?;

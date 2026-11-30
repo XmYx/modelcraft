@@ -15,6 +15,7 @@ use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene, StepOp};
 use modelcraft_sim::cloth::{ClothDesc, ClothSettings, ClothSolver, ColliderMesh, ColliderProvider};
 use modelcraft_sim::particles::{EmitterGeometry, EmitterKind, ParticleDesc, ParticleSettings, ParticleSolver};
 use modelcraft_sim::rigid::{BodyDesc, BodyRole, RigidSettings, RigidWorld, WorldDesc};
+use modelcraft_sim::forces::{Affects, ForceSet, ForceSettings, ForceTrack, MAX_FORCES};
 use modelcraft_sim::{BakeConfig, FrameCache, Observer, SimError, SimKind, SimObject, SimTiming, bake};
 
 use crate::command::{Command, Outcome};
@@ -80,7 +81,91 @@ pub fn prepare(doc: &Document, target: ObjectId) -> Result<BakeJob, EngineError>
         SimKind::Rigid(settings) => prepare_rigid(doc, target, &sim, settings),
         SimKind::Cloth(settings) => prepare_cloth(doc, target, &sim, settings),
         SimKind::Particles(settings) => prepare_particles(doc, target, &sim, settings),
+        SimKind::Force(_) => invalid("a force has nothing to bake: bake the particles, cloth, hair or rigid bodies it acts on"),
     }
+}
+
+/// Which simulations a force acts on, for picking the forces of a bake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    Particles,
+    Cloth,
+    Hair,
+    Rigid,
+}
+
+impl Takes {
+    fn wants(self, a: &Affects) -> bool {
+        match self {
+            Takes::Particles => a.particles,
+            Takes::Cloth => a.cloth,
+            Takes::Hair => a.hair,
+            Takes::Rigid => a.rigid,
+        }
+    }
+}
+
+/// The visible force objects that act on `takes`, at most [`MAX_FORCES`], in scene order.
+fn force_objects(scene: &Scene, takes: Takes) -> Vec<(ObjectId, ForceSettings)> {
+    scene
+        .objects()
+        .iter()
+        .filter(|o| scene.visible(o.id))
+        .filter_map(|o| match &o.kind {
+            ObjectKind::Sim { sim } => match &sim.kind {
+                SimKind::Force(f) if takes.wants(&f.affects) => Some((o.id, *f)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .take(MAX_FORCES)
+        .collect()
+}
+
+/// The force objects acting on `takes` over `timing`: each one's world matrix sampled at every
+/// frame of the run (once for a force that does not move).
+pub fn force_set(scene: &Scene, takes: Takes, timing: SimTiming) -> ForceSet {
+    let tracks = force_objects(scene, takes)
+        .into_iter()
+        .map(|(id, settings)| {
+            let motion = if scene.moves(id) {
+                (0..timing.frame_count()).map(|i| scene.world_matrix_at(id, timing.frame_of(i))).collect()
+            } else {
+                vec![scene.world_matrix_at(id, timing.start_frame)]
+            };
+            ForceTrack { settings, motion }
+        })
+        .collect();
+    ForceSet { tracks }
+}
+
+/// A hash of the force objects acting on `takes`: their settings and where they are at the start
+/// and the end of `timing`. A cache baked under another hash is stale.
+pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |x: u64| h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
+    for (id, f) in force_objects(scene, takes) {
+        mix(id.0);
+        for b in serde_json::to_string(&f).unwrap_or_default().bytes() {
+            mix(u64::from(b));
+        }
+        for frame in [timing.start_frame, timing.end_frame] {
+            for v in scene.world_matrix_at(id, frame).to_cols_array() {
+                mix(u64::from(v.to_bits()));
+            }
+        }
+    }
+    h
+}
+
+/// What a cloth or particle cache is baked with: its own settings and the forces on it.
+pub fn solo_key(scene: &Scene, sim: &SimObject) -> u64 {
+    let forces = match sim.kind {
+        SimKind::Cloth(_) => forces_key(scene, Takes::Cloth, sim.timing),
+        SimKind::Particles(_) => forces_key(scene, Takes::Particles, sim.timing),
+        _ => 0,
+    };
+    (sim.settings_key() ^ forces.rotate_left(7)) | 1
 }
 
 /// The rigid simulations of the scene whose mesh is visible: (simulation object, mesh, settings).
@@ -100,10 +185,15 @@ fn rigid_sims(doc: &Document) -> Vec<(ObjectId, ObjectId, Arc<SimObject>)> {
 /// the timing and seed. A cache baked under another hash is stale.
 pub fn rigid_world_key(doc: &Document) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut timing = None;
     for (id, mesh, s) in rigid_sims(doc) {
+        timing.get_or_insert(s.timing);
         for x in [id.0, mesh.0, s.settings_key()] {
             h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
         }
+    }
+    if let Some(t) = timing {
+        h ^= forces_key(&doc.scene, Takes::Rigid, t).rotate_left(11);
     }
     h | 1
 }
@@ -159,9 +249,11 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
     let ground = world_settings.ground;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = WorldDesc { gravity, ground, bodies };
+    let forces = force_set(&doc.scene, Takes::Rigid, timing);
     let sim_ids: Vec<ObjectId> = outputs.iter().map(|(_, _, s)| *s).collect();
     let work: Work = Box::new(move |observer| {
         let mut world = RigidWorld::new(desc)?;
+        world.set_forces(forces);
         let ranges = world.outputs();
         let whole = bake(&mut world, &cfg, observer)?;
         // Split the world's points into one cache per body, back in each mesh's own space.
@@ -291,6 +383,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
     let provider_scene = scene;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = ClothDesc { points, polygons, settings: s.clone(), pin_motion, start_frame: timing.start_frame };
+    let forces = force_set(&doc.scene, Takes::Cloth, timing);
     let collide = s.collide;
     let work: Work = Box::new(move |observer| {
         let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
@@ -300,6 +393,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
             None
         };
         let mut solver = ClothSolver::new(desc, provider)?;
+        solver.set_forces(forces);
         let whole = bake(&mut solver, &cfg, observer)?;
         let mut cache = FrameCache::new(whole.fps, whole.start, whole.step, whole.points());
         let mut local: Vec<Vec3> = Vec::with_capacity(whole.points());
@@ -353,6 +447,7 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
     let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = ParticleDesc { settings: s.clone(), emitter: geometry, start_frame: timing.start_frame, fps: timing.fps };
+    let forces = force_set(&doc.scene, Takes::Particles, timing);
     let collide = s.collide;
     let work: Work = Box::new(move |observer| {
         let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
@@ -362,6 +457,7 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
             None
         };
         let mut solver = ParticleSolver::new(desc, provider)?;
+        solver.set_forces(forces);
         Ok(vec![bake(&mut solver, &cfg, observer)?])
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
@@ -387,14 +483,21 @@ pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(),
     let rigid_bake = r.world.is_some();
     let n = r.sims.len();
     for (id, cache) in r.sims.into_iter().zip(r.caches) {
-        match doc.scene.get(id).map(|o| &o.kind) {
-            Some(ObjectKind::Sim { .. }) => {}
+        // A cloth or particle cache records its settings and the forces on it.
+        let baked_with = match doc.scene.get(id).map(|o| &o.kind) {
+            Some(ObjectKind::Sim { sim }) => {
+                if rigid_bake {
+                    key
+                } else {
+                    solo_key(&doc.scene, sim)
+                }
+            }
             _ => return invalid("a simulation was deleted while it was baking"),
-        }
+        };
         if let ObjectKind::Sim { sim } = &mut doc.scene.edit(id)?.kind {
             let s = Arc::make_mut(sim);
             s.cache = Some(Arc::new(cache));
-            s.baked_with = if rigid_bake { key } else { s.settings_key() };
+            s.baked_with = baked_with;
         }
     }
     out.warnings.push(format!("{n} object{} baked", if n == 1 { "" } else { "s" }));
@@ -431,9 +534,9 @@ impl Document {
             return false;
         }
         match sim.kind {
-            SimKind::Cache => false,
+            SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Particles(_) => sim.baked_with != sim.settings_key(),
+            SimKind::Cloth(_) | SimKind::Particles(_) => sim.baked_with != solo_key(&self.scene, sim),
         }
     }
 }

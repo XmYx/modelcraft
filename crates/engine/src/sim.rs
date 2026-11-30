@@ -11,6 +11,7 @@ use modelcraft_formats::FormatError;
 use modelcraft_formats::pointcache::PointCache;
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError};
 use modelcraft_sim::cloth::ClothSettings;
+use modelcraft_sim::forces::{ForceKind, ForceSettings};
 use modelcraft_sim::particles::{EmitterKind, ParticleSettings};
 use modelcraft_sim::rigid::RigidSettings;
 use modelcraft_sim::{SimKind, SimObject, SimTiming};
@@ -64,6 +65,16 @@ pub enum SimCommand {
         #[serde(default = "yes")]
         pin: bool,
     },
+    /// Add a force object: gravity, wind, turbulence, vortex, attract or drag. It acts from where
+    /// it is (its transform, which may be keyed) on every particle system, cloth, hair and rigid
+    /// body it `affects`. Without a `parent` it is a top-level object.
+    AddForce {
+        force: ForceKind,
+        #[serde(default)]
+        parent: Option<ObjectId>,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// Run the simulation from its start frame and cache every frame to its end frame. Rigid
     /// bodies share one world, so this bakes every rigid body of the scene, with the timing, seed,
     /// gravity and ground of the one named here. The same seed gives the same cache.
@@ -80,6 +91,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "set_kind",
         "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, joints, …}",
     ),
+    (
+        "add_force",
+        "Add a force object: force (gravity, wind, turbulence, vortex, attract, drag), parent?, name?; set_kind edits it {type: force, kind, strength, radius, turbulence, scale, speed, affects {particles, cloth, hair, rigid}}",
+    ),
     ("pin_vertices", "Pin or release cloth vertices: id, vertices [index…], pin (default true)"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),
 ];
@@ -94,6 +109,7 @@ impl SimCommand {
             SimCommand::SetKind { .. } => "Simulation settings",
             SimCommand::PinVertices { pin: true, .. } => "Pin vertices",
             SimCommand::PinVertices { .. } => "Release vertices",
+            SimCommand::AddForce { .. } => "Add force",
             SimCommand::Bake { .. } => "Bake simulation",
         }
         .into()
@@ -110,7 +126,8 @@ fn invalid<T>(m: impl Into<String>) -> Result<T, EngineError> {
 
 /// The simulation objects under a mesh.
 fn sim_of(doc: &Document, mesh: ObjectId) -> Option<(ObjectId, Arc<SimObject>)> {
-    doc.scene.sim_children(mesh).into_iter().next()
+    // A force placed under the object is not its simulation.
+    doc.scene.sim_children(mesh).into_iter().find(|(_, s)| !matches!(s.kind, SimKind::Force(_)))
 }
 
 fn sim_object(doc: &Document, id: ObjectId) -> Result<Arc<SimObject>, EngineError> {
@@ -249,6 +266,26 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 *sim = Arc::new(s);
             }
         }
+        SimCommand::AddForce { force, parent, name } => {
+            if let Some(p) = parent
+                && doc.scene.get(*p).is_none()
+            {
+                return Err(SceneError::NoObject(*p).into());
+            }
+            let mut sim = SimObject::new(SimKind::Force(ForceSettings::new(*force)));
+            let t = doc.scene.anim.time;
+            sim.timing = SimTiming { start_frame: t.start, end_frame: t.end, fps: t.fps, substeps: sim.timing.substeps }.sanitized();
+            let label = match force {
+                ForceKind::Gravity => "Gravity",
+                ForceKind::Wind => "Wind",
+                ForceKind::Turbulence => "Turbulence",
+                ForceKind::Vortex => "Vortex",
+                ForceKind::Attract => "Attractor",
+                ForceKind::Drag => "Drag",
+            };
+            let name = doc.scene.unique_name(name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(label));
+            out.created.push(doc.scene.add(name, ObjectKind::Sim { sim: Arc::new(sim) }, *parent)?);
+        }
         SimCommand::Bake { id } => {
             let result = match doc.sim_ready.take() {
                 Some(r) if r.target == *id => r,
@@ -260,6 +297,9 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
             let sim = sim_object(doc, *id)?;
             if sim.kind == SimKind::Cache {
                 return invalid("this cache came from a file; delete the simulation to remove it");
+            }
+            if matches!(sim.kind, SimKind::Force(_)) {
+                return invalid("a force has no cache");
             }
             if let ObjectKind::Sim { sim } = &mut doc.scene.edit(*id)?.kind {
                 let s = Arc::make_mut(sim);

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cloth::{ColliderMesh, ColliderProvider};
 use crate::field::{Wind, vector_noise};
+use crate::forces::ForceSet;
 use crate::hash::SpatialHash;
 use crate::{DEAD, MAX_POINTS, Rng, SimError, Solver, StepContext};
 
@@ -274,6 +275,8 @@ pub struct ParticleSolver {
     /// How many particles were born and have died, for tests and statistics.
     born: u64,
     died: u64,
+    /// Force objects of the scene that act on particles.
+    forces: ForceSet,
 }
 
 fn tri_area(a: Vec3, b: Vec3, c: Vec3) -> f32 {
@@ -304,6 +307,12 @@ fn segment_hits(from: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
 }
 
 impl ParticleSolver {
+    /// Let the scene's force objects act on the particles (at most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     pub fn new(mut desc: ParticleDesc, provider: Option<ColliderProvider>) -> Result<ParticleSolver, SimError> {
         desc.settings.sanitize();
         let g = &desc.emitter;
@@ -348,6 +357,7 @@ impl ParticleSolver {
             coll_boxes: Vec::new(),
             coll_hash: SpatialHash::new(1.0),
             coll_static: false,
+            forces: ForceSet::default(),
             born: 0,
             died: 0,
             desc,
@@ -621,6 +631,7 @@ impl Solver for ParticleSolver {
     fn step(&mut self, ctx: &StepContext) {
         let dt = ctx.dt;
         let (alpha1, alpha0) = (ctx.alpha(), ctx.substep as f32 / ctx.substeps.max(1) as f32);
+        let forces = self.forces.at(self.frame.saturating_sub(1), alpha1);
         self.time += dt;
         // Birth: the rate, carrying the fraction over.
         self.owed += self.desc.settings.rate * dt;
@@ -669,6 +680,7 @@ impl Solver for ParticleSolver {
                     }
                 }
             }
+            a += ForceSet::sum(&forces, p, v, self.time, self.noise_seed);
             v += a * dt;
             let speed = v.length();
             if speed > 1e4 {

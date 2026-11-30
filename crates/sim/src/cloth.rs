@@ -239,6 +239,8 @@ pub struct ClothSolver {
     stamp: Vec<u32>,
     stamp_now: u32,
     self_hash: SpatialHash,
+    /// Force objects of the scene that act on the cloth.
+    forces: crate::forces::ForceSet,
 }
 
 fn tri_area_vec(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
@@ -246,6 +248,12 @@ fn tri_area_vec(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 }
 
 impl ClothSolver {
+    /// Let the scene's force objects act on the cloth (at most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: crate::forces::ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     /// Check the description and build the constraints.
     pub fn new(mut desc: ClothDesc, provider: Option<ColliderProvider>) -> Result<ClothSolver, SimError> {
         let n = desc.points.len();
@@ -389,6 +397,7 @@ impl ClothSolver {
             stamp: Vec::new(),
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
+            forces: crate::forces::ForceSet::default(),
             desc,
         })
     }
@@ -808,6 +817,7 @@ impl Solver for ClothSolver {
         let (alpha1, alpha0) = (ctx.alpha(), (ctx.substep as f32) / ctx.substeps.max(1) as f32);
         self.time += dt;
         self.apply_wind(dt);
+        let forces = self.forces.at(self.frame.saturating_sub(1), alpha1);
         let damp = (-s.damping * dt).exp();
         for i in 0..self.x.len() {
             if self.pinned[i] {
@@ -815,7 +825,8 @@ impl Solver for ClothSolver {
                 self.p[i] = self.pin_target(i, alpha1);
                 continue;
             }
-            self.v[i] = (self.v[i] + g * dt) * damp;
+            let push = crate::forces::ForceSet::sum(&forces, self.x[i], self.v[i], self.time, self.noise_seed);
+            self.v[i] = (self.v[i] + (g + push) * dt) * damp;
             let speed = self.v[i].length();
             if speed > MAX_SPEED {
                 self.v[i] *= MAX_SPEED / speed;

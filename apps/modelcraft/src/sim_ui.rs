@@ -17,6 +17,7 @@ use std::time::Instant;
 use egui::RichText;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
+use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
 use modelcraft_engine::simulation::particles::{Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
@@ -32,6 +33,7 @@ pub enum SimAction {
     AddCollider,
     AddCloth,
     AddParticles,
+    AddForce(ForceKind),
     Bake,
     CancelBake,
     ClearCache,
@@ -42,11 +44,17 @@ pub enum SimAction {
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 11] = [
+    pub const ALL: [SimAction; 17] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
         SimAction::AddParticles,
+        SimAction::AddForce(ForceKind::Gravity),
+        SimAction::AddForce(ForceKind::Wind),
+        SimAction::AddForce(ForceKind::Turbulence),
+        SimAction::AddForce(ForceKind::Vortex),
+        SimAction::AddForce(ForceKind::Attract),
+        SimAction::AddForce(ForceKind::Drag),
         SimAction::Bake,
         SimAction::CancelBake,
         SimAction::ClearCache,
@@ -62,6 +70,12 @@ impl SimAction {
             SimAction::AddCollider => tl!("Add Collider"),
             SimAction::AddCloth => tl!("Add Cloth"),
             SimAction::AddParticles => tl!("Add Particles"),
+            SimAction::AddForce(ForceKind::Gravity) => tl!("Add Gravity Force"),
+            SimAction::AddForce(ForceKind::Wind) => tl!("Add Wind Force"),
+            SimAction::AddForce(ForceKind::Turbulence) => tl!("Add Turbulence Force"),
+            SimAction::AddForce(ForceKind::Vortex) => tl!("Add Vortex Force"),
+            SimAction::AddForce(ForceKind::Attract) => tl!("Add Attractor Force"),
+            SimAction::AddForce(ForceKind::Drag) => tl!("Add Drag Force"),
             SimAction::Bake => tl!("Bake Simulation"),
             SimAction::CancelBake => tl!("Cancel Simulation"),
             SimAction::ClearCache => tl!("Clear Simulation Cache"),
@@ -78,6 +92,12 @@ impl SimAction {
             SimAction::AddCollider => "sim.add_collider",
             SimAction::AddCloth => "sim.add_cloth",
             SimAction::AddParticles => "sim.add_particles",
+            SimAction::AddForce(ForceKind::Gravity) => "sim.add_force.gravity",
+            SimAction::AddForce(ForceKind::Wind) => "sim.add_force.wind",
+            SimAction::AddForce(ForceKind::Turbulence) => "sim.add_force.turbulence",
+            SimAction::AddForce(ForceKind::Vortex) => "sim.add_force.vortex",
+            SimAction::AddForce(ForceKind::Attract) => "sim.add_force.attract",
+            SimAction::AddForce(ForceKind::Drag) => "sim.add_force.drag",
             SimAction::Bake => "sim.bake",
             SimAction::CancelBake => "sim.cancel",
             SimAction::ClearCache => "sim.clear_cache",
@@ -147,7 +167,7 @@ pub fn current(app: &ModelApp) -> Option<ObjectId> {
     if matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { .. })) {
         return Some(id);
     }
-    app.doc.scene.sim_children(id).first().map(|(s, _)| *s)
+    app.doc.scene.sim_children(id).into_iter().find(|(_, s)| !matches!(s.kind, SimKind::Force(_))).map(|(s, _)| s)
 }
 
 fn sim_object(app: &ModelApp, id: ObjectId) -> Option<Arc<SimObject>> {
@@ -247,6 +267,11 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::AddCollider => add(app, "rigid_passive"),
         SimAction::AddCloth => add(app, "cloth"),
         SimAction::AddParticles => add(app, "particles"),
+        SimAction::AddForce(force) => {
+            if app.run(Command::Sim(SimCommand::AddForce { force, parent: None, name: None })) {
+                app.status = tl!("Force added: move or turn it to aim it; it acts on the next bake of particles, cloth, hair and rigid bodies");
+            }
+        }
         SimAction::Bake => match current(app) {
             Some(id) => start_bake(app, id),
             None => app.status = tl!("Select an object with a simulation first"),
@@ -299,7 +324,7 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Simulate"), |ui| {
         for a in SimAction::ALL {
-            if matches!(a, SimAction::Bake | SimAction::PinVertices) {
+            if matches!(a, SimAction::Bake | SimAction::PinVertices | SimAction::AddForce(ForceKind::Gravity)) {
                 ui.separator();
             }
             let action = crate::actions::Action::Sim(a);
@@ -312,6 +337,86 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
+// ---------------------------------------------------------------- force objects in the viewport
+
+/// Most line segments drawn for force objects.
+const MAX_FORCE_SEGMENTS: usize = 20_000;
+
+/// World-space line segments showing every visible force object: an arrow for gravity and wind,
+/// a ring for a vortex, a star for an attractor, a zigzag for turbulence, a box for drag, and its
+/// falloff radius as three rings.
+pub fn force_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
+    use glam::Vec3;
+    let scene = &app.doc.scene;
+    let mut out = Vec::new();
+    for o in scene.objects().iter().filter(|o| scene.visible(o.id)) {
+        let ObjectKind::Sim { sim } = &o.kind else { continue };
+        let SimKind::Force(f) = &sim.kind else { continue };
+        let w = scene.world_matrix(o.id);
+        if !w.is_finite() {
+            continue;
+        }
+        let selected = app.selection.contains(&o.id);
+        let color = if selected { [0.45, 0.85, 1.0, 1.0] } else { [0.30, 0.62, 0.80, 0.9] };
+        let mut seg = |a: Vec3, b: Vec3| {
+            if out.len() < MAX_FORCE_SEGMENTS {
+                out.push((w.transform_point3(a).to_array(), w.transform_point3(b).to_array(), color));
+            }
+        };
+        let ring = |seg: &mut dyn FnMut(Vec3, Vec3), u: Vec3, v: Vec3, r: f32| {
+            for k in 0..24 {
+                let (a0, a1) = (k as f32 / 24.0 * std::f32::consts::TAU, (k + 1) as f32 / 24.0 * std::f32::consts::TAU);
+                seg((u * a0.cos() + v * a0.sin()) * r, (u * a1.cos() + v * a1.sin()) * r);
+            }
+        };
+        let arrow = |seg: &mut dyn FnMut(Vec3, Vec3), from: Vec3, to: Vec3, side: Vec3| {
+            seg(from, to);
+            let back = (from - to).normalize_or_zero() * 0.2;
+            seg(to, to + back + side * 0.1);
+            seg(to, to + back - side * 0.1);
+        };
+        match f.kind {
+            ForceKind::Gravity => arrow(&mut seg, Vec3::ZERO, -Vec3::Y, Vec3::X),
+            ForceKind::Wind => {
+                for dy in [-0.15f32, 0.15] {
+                    arrow(&mut seg, Vec3::new(-0.5, dy, 0.0), Vec3::new(0.5, dy, 0.0), Vec3::Y);
+                }
+            }
+            ForceKind::Vortex => {
+                ring(&mut seg, Vec3::X, Vec3::Z, 0.5);
+                seg(Vec3::new(0.0, -0.5, 0.0), Vec3::new(0.0, 0.5, 0.0));
+            }
+            ForceKind::Attract => {
+                for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                    seg(-axis * 0.3, axis * 0.3);
+                }
+            }
+            ForceKind::Turbulence => {
+                for k in 0..8 {
+                    let (x0, x1) = (k as f32 / 8.0 - 0.5, (k + 1) as f32 / 8.0 - 0.5);
+                    let (y0, y1) = (if k % 2 == 0 { -0.1 } else { 0.1 }, if k % 2 == 0 { 0.1 } else { -0.1 });
+                    seg(Vec3::new(x0, y0, 0.0), Vec3::new(x1, y1, 0.0));
+                }
+            }
+            ForceKind::Drag => {
+                let c = [Vec3::new(-0.3, -0.3, 0.0), Vec3::new(0.3, -0.3, 0.0), Vec3::new(0.3, 0.3, 0.0), Vec3::new(-0.3, 0.3, 0.0)];
+                for k in 0..4 {
+                    seg(c[k], c[(k + 1) % 4]);
+                }
+            }
+        }
+        if f.radius > 0.0 {
+            // The falloff in world units: undo the object's scale so the rings show the true reach.
+            let scale = w.to_scale_rotation_translation().0;
+            let r = Vec3::splat(f.radius) / scale.abs().max(Vec3::splat(1e-6));
+            ring(&mut seg, Vec3::X * r.x, Vec3::Y * r.y, 1.0);
+            ring(&mut seg, Vec3::X * r.x, Vec3::Z * r.z, 1.0);
+            ring(&mut seg, Vec3::Y * r.y, Vec3::Z * r.z, 1.0);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- the panel
 
 fn kind_label(kind: &SimKind) -> String {
@@ -321,7 +426,56 @@ fn kind_label(kind: &SimKind) -> String {
         SimKind::Rigid(_) => tl!("Rigid body"),
         SimKind::Cloth(_) => tl!("Cloth"),
         SimKind::Particles(_) => tl!("Particles"),
+        SimKind::Force(f) => force_label(f.kind),
     }
+}
+
+fn force_label(k: ForceKind) -> String {
+    match k {
+        ForceKind::Gravity => tl!("Gravity force"),
+        ForceKind::Wind => tl!("Wind force"),
+        ForceKind::Turbulence => tl!("Turbulence force"),
+        ForceKind::Vortex => tl!("Vortex force"),
+        ForceKind::Attract => tl!("Attractor force"),
+        ForceKind::Drag => tl!("Drag force"),
+    }
+}
+
+fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
+    let mut discrete = false;
+    let kinds: Vec<(ForceKind, String)> = ForceKind::ALL.iter().map(|k| (*k, force_label(*k))).collect();
+    discrete |= combo(ui, ("sim-force", id.0), tl!("Force"), &mut f.kind, &kinds);
+    let hint = match f.kind {
+        ForceKind::Gravity => tl!("Pulls along the object's -Y axis"),
+        ForceKind::Wind => tl!("Air moving along the object's +X axis"),
+        ForceKind::Turbulence => tl!("A smooth random push that drifts"),
+        ForceKind::Vortex => tl!("Swirls around the object's +Y axis"),
+        ForceKind::Attract => tl!("Pulls toward the object; a negative strength pushes away"),
+        ForceKind::Drag => tl!("Slows everything down"),
+    };
+    ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+    ui.horizontal(|ui| {
+        let name = if f.kind == ForceKind::Wind { tl!("Wind speed") } else { tl!("Strength") };
+        drags.push(drag(ui, &mut f.strength, 0.05, -10_000.0..=10_000.0, name));
+        drags.push(drag(ui, &mut f.radius, 0.05, 0.0..=1_000_000.0, tl!("Falloff radius (0: everywhere)")));
+    });
+    if matches!(f.kind, ForceKind::Wind | ForceKind::Turbulence) {
+        ui.horizontal(|ui| {
+            if f.kind == ForceKind::Wind {
+                drags.push(drag(ui, &mut f.turbulence, 0.01, 0.0..=1.0, tl!("Gusts")));
+            }
+            drags.push(drag(ui, &mut f.scale, 0.05, 0.01..=10_000.0, tl!("Feature size")));
+            drags.push(drag(ui, &mut f.speed, 0.01, 0.0..=1000.0, tl!("Change speed")));
+        });
+    }
+    ui.label(RichText::new(tl!("Acts on")).color(theme::TEXT_DIM).small());
+    ui.horizontal_wrapped(|ui| {
+        discrete |= check(ui, &mut f.affects.particles, tl!("Acts on particles"));
+        discrete |= check(ui, &mut f.affects.cloth, tl!("Acts on cloth"));
+        discrete |= check(ui, &mut f.affects.hair, tl!("Acts on hair"));
+        discrete |= check(ui, &mut f.affects.rigid, tl!("Acts on rigid bodies"));
+    });
+    discrete
 }
 
 /// A combo box over `options`; returns whether the choice changed.
@@ -492,6 +646,7 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
         SimKind::Rigid(r) => rigid_fields(ui, r, id, &mut drags),
         SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
         SimKind::Particles(p) => particle_fields(ui, p, id, &mut drags),
+        SimKind::Force(f) => force_fields(ui, f, id, &mut drags),
     };
     if kind == sim.kind {
         return;
@@ -608,6 +763,15 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
         });
+        ui.label(RichText::new(tl!("Forces act on every simulation:")).color(theme::TEXT_DIM).small());
+        ui.horizontal_wrapped(|ui| {
+            for k in ForceKind::ALL {
+                let a = SimAction::AddForce(k);
+                if ui.button(a.label()).clicked() {
+                    act(app, a);
+                }
+            }
+        });
         if owner.is_none() {
             ui.label(
                 RichText::new(tl!("Select a mesh first: rigid bodies and cloth drive a mesh; particles can come from any object."))
@@ -648,11 +812,15 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         bar.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, text.clone()));
         ui.ctx().accesskit_node_builder(bar.id, |n| n.set_numeric_value(f64::from(fraction * 100.0)));
         ui.label(RichText::new(tl!("Escape or Cancel stops it after the current frame")).color(theme::TEXT_DIM).small());
-    } else {
+    } else if !matches!(sim.kind, SimKind::Force(_)) {
         ui.label(RichText::new(cache_line(app, sim_id, &sim)).color(theme::TEXT_DIM).small());
     }
     ui.add_space(4.0);
-    egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
+    if sim.kind.is_solver() {
+        egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
+    } else if matches!(sim.kind, SimKind::Force(_)) {
+        ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::TEXT_DIM).small());
+    }
     egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| kind_fields(app, ui, sim_id, &sim));
     if matches!(sim.kind, SimKind::Cloth(_)) {
         ui.horizontal_wrapped(|ui| {

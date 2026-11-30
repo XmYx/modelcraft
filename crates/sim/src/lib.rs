@@ -6,6 +6,8 @@
 //!   slots of a particle pool).
 //! - [`cloth`]: position-based cloth with stretch, shear and bend constraints, collisions, pins and wind.
 //! - [`particles`]: emitters, forces, collisions and a fixed pool of slots cached as points.
+//! - [`forces`]: force objects (gravity, wind, turbulence, vortex, attraction, drag) placed in
+//!   the scene that act on particles, cloth, hair and rigid bodies.
 //! - [`field`] and [`hash`]: wind and turbulence, and the spatial hash the solvers share.
 //! - [`rigid`]: rigid bodies on Rapier (colliders, joints, sleeping, animated passive bodies).
 //! - [`bake`] runs a solver over a frame range: [`SimTiming`] gives the start and end frame, the
@@ -27,6 +29,7 @@
 mod cache;
 pub mod cloth;
 pub mod field;
+pub mod forces;
 pub mod hash;
 mod object;
 pub mod particles;
@@ -310,6 +313,8 @@ pub fn bake<S: Solver + ?Sized>(solver: &mut S, config: &BakeConfig, observer: &
 
 #[cfg(test)]
 mod cloth_tests;
+#[cfg(test)]
+mod forces_tests;
 #[cfg(test)]
 mod particles_tests;
 #[cfg(test)]
