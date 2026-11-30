@@ -19,7 +19,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Live detail | dynamic topology | No live software mark found | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
-| Rectangle Mask, Lasso Mask, Rectangle Hide, Lasso Hide (region tools); Clip, Trim by plane; Shell | selection-rectangle and lasso masking and visibility, clip and trim brushes, mesh extraction | Generic tool words; the reference product's tool names avoided | Use |
+| Rectangle Mask, Lasso Mask, Rectangle Hide, Lasso Hide (region tools); Clip, Trim, Split by plane (with Clip, Trim and Split Line tools); Shell | selection-rectangle and lasso masking and visibility, clip and trim brushes, mesh extraction | Generic tool words; the reference product's tool names avoided | Use |
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
@@ -28,6 +28,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |
 | Quad sphere | cube-mapped sphere primitive | Generic | Use |
 | Disc, Polygon, Tube, Capsule, Pyramid, Tetrahedron, Octahedron, Dodecahedron, Icosahedron, Landscape (primitives); Hole radius, Feature scale | disc, n-gon, tube, capsule, pyramid, platonic solid and landscape primitives | Geometry words and plain nouns | Use |
+| Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |
 | Coil (primitive); Tube radius, Turns, Segments per turn | a helix / spring polygon primitive | Plain noun; distinct from the Helix spline | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
@@ -41,7 +42,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Save Incremental | versioned save commands | Generic description | Use |
 | Snap, Toggle Snapping | snapping | Generic | Use |
 | Select Edge Loop, Select Edge Ring, Grow Selection, Shrink Selection | selection tools | Generic modeling terms | Use |
-| Bridge Faces, Fill Hole, Mirror X/Y/Z | polygon tools | Generic modeling terms | Use |
+| Bridge Faces, Fill Hole, Close Holes, Mirror X/Y/Z | polygon tools | Generic modeling terms | Use |
 | Animation (panel), Key Sheet, Curve Editor | timeline, dope sheet and graph/function-curve editors | "Key sheet" and "curve editor" are generic descriptions; the reference apps' editor names are not used | Use |
 | Joint, Add Joint, Orient Joints, Mirror Joints, Skin, Bind Skin, Unbind Skin, Normalize / Prune / Mirror Skin Weights | joints, skin binding and weight tools | Generic rigging terms | Use |
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |

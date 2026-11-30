@@ -788,7 +788,9 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             Ok(out)
         }
         StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
+        StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
+        StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
         StepOp::Decimate { ratio } => modelcraft_ops::decimate::decimate(m, *ratio),
     }
 }

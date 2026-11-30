@@ -472,10 +472,26 @@ pub enum StepOp {
     EvenRemesh {
         cell: f32,
     },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
+    },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
         point: Vec3,
         normal: Vec3,
+        cap: bool,
+    },
+    /// Cut with a plane and keep both sides: joined along the cut with the side the normal points
+    /// to in patches of its own, or (`apart`) as two shells, each closed when `cap` is set.
+    SplitPlane {
+        point: Vec3,
+        normal: Vec3,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        apart: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
         cap: bool,
     },
     /// Reduce the mesh to about `ratio` of its triangles (0..1), keeping the shape, the UVs and
@@ -716,7 +732,9 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
+            StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
             StepOp::Unwrap { .. } => "Unwrap UVs",
             StepOp::PackUvs { .. } => "Pack UV islands",
@@ -1004,6 +1022,7 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
             _ => 0,
         };
         256 + self.name.len()

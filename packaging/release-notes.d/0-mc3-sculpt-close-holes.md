@@ -1,0 +1,1 @@
+- Close Holes fills every hole of a mesh in one step, from the Sculpt panel or the command palette, and keeps the neighbouring UVs and vertex colours going into the fill.
