@@ -220,7 +220,7 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::set_field` | Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field |
 | `cmd::set_clone_modifier` | Change a clone modifier (mode, strength, position, rotation, scale, tint) and its target object: id, modifier, target? |
 | `cmd::set_cloner` | Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target? |
-| `cmd::add_step` | Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio}): id, op |
+| `cmd::add_step` | Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, trim_plane {point, normal, cap}, decimate {ratio}): id, op |
 | `cmd::set_step` | Change a history step: id, index, op |
 | `cmd::enable_step` | Switch a history step on or off: id, index, enabled |
 | `cmd::remove_step` | Remove a history step: id, index |
@@ -229,6 +229,8 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::set_template` | Show objects for reference only (not picked in the viewport): ids, template |
 | `cmd::add_selection_set` | Remember a selection: name, ids |
 | `cmd::remove_selection_set` | Forget a selection set: index |
+| `cmd::add_stamp_picture` | Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn} |
+| `cmd::remove_stamp_picture` | Remove an imported stamp picture: id |
 | `cmd::import_file` | Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit) |
 | `cmd::begin_sculpt` | Start sculpting a mesh object: id |
 | `cmd::end_sculpt` | Stop sculpting |
