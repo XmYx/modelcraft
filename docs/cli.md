@@ -412,6 +412,18 @@ edits to an overridden attribute while its variant is applied belong to the vari
 attribute cannot be overridden. Variants and the applied one are saved with the project, and
 `render --variant N` renders one without changing the file.
 
+### Pose library
+
+One command, `pose`: `{"cmd":"pose","op":"save","name":"Wave","ids":[3,4,5]}`. A pose keeps the
+local transform of each object it was saved from, with the object's name. `apply` (pose, ids?,
+blend 0..1, key?) poses every object of the pose (with `ids`, only those of them), `blend` of the
+way from where they are; with `key` the nine transform channels are keyed at the current frame.
+An object is found by its id when that id still names an object of the saved name, otherwise by
+name, so a pose saved in one project poses the same rig in another; an ambiguous or missing name is
+left out with a warning. `rename`, `remove`, and `import` (poses, replace?) for the `poses` list of
+a `.mcposes` file (`{"format":"modelcraft-poses-1","poses":[…]}`, written by the Pose Library
+window's Export Library). Poses are saved with the project.
+
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable

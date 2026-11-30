@@ -375,6 +375,9 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
+    /// ([`crate::pose::PoseCommand`]).
+    Pose(crate::pose::PoseCommand),
 }
 
 fn default_axis() -> u32 {
@@ -573,6 +576,7 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::Pose(c) => c.label(),
         }
     }
 }

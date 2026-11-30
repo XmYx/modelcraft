@@ -477,7 +477,7 @@ Weight: 6
 | Control shapes and character sets | C M | M | M | |
 | Rig templates: biped, quadruped | C M | M | L | |
 | Retargeting between skeletons | C M | M | L | |
-| Pose library | C M | M | S | |
+| Pose library | C M | D | S | Pose Library window (Animate menu, palette): save the selected objects' local transforms under a name, apply to all of them or only the selected ones, blend part of the way (rotations along the shorter arc), key on apply, rename, remove; poses are saved with the project and shared as a `.mcposes` file, matched by id or by name in another project (`pose` command, tests); no thumbnails, no mirrored apply |
 | Facial rigging tools | C M | M | L | |
 | Muscle and skin-sliding systems | C M | M | XL | |
 
