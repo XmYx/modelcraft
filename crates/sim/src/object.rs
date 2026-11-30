@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cloth::ClothSettings;
 use crate::forces::ForceSettings;
+use crate::liquid::LiquidSettings;
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
@@ -32,6 +33,9 @@ pub enum SimKind {
     Soft(ClothSettings),
     /// Particles born from the parent mesh and shown as instances ([`crate::particles`]).
     Particles(ParticleSettings),
+    /// A liquid filling or pouring from the parent mesh, shown as drops or as a surface
+    /// ([`crate::liquid`]).
+    Liquid(LiquidSettings),
     /// A force object: no solver of its own, it acts on the other simulations from where its
     /// object is ([`crate::forces`]).
     Force(ForceSettings),
@@ -46,6 +50,7 @@ impl SimKind {
             SimKind::Cloth(_) => "Cloth",
             SimKind::Soft(_) => "Soft body",
             SimKind::Particles(_) => "Particles",
+            SimKind::Liquid(_) => "Liquid",
             SimKind::Force(_) => "Force",
         }
     }
@@ -53,7 +58,7 @@ impl SimKind {
     /// Whether the cache holds the points of the parent mesh (so the mesh is shown deformed).
     /// Particles are shown as instances instead.
     pub fn drives_mesh(&self) -> bool {
-        !matches!(self, SimKind::Particles(_) | SimKind::Force(_))
+        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Force(_))
     }
 
     /// Whether baking this kind runs a solver (a cache from a file has nothing to run).
@@ -122,6 +127,7 @@ impl SimObject {
             SimKind::Rigid(r) => r.sanitize(),
             SimKind::Cloth(c) | SimKind::Soft(c) => c.sanitize(),
             SimKind::Particles(p) => p.sanitize(),
+            SimKind::Liquid(l) => l.sanitize(),
             SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}
         }

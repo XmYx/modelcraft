@@ -346,7 +346,7 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::SplineGenerator { .. }
                         | ObjectKind::Instance { .. }
                 )
-            )
+            ) || scene.is_particles(*id)
         })
         .collect()
 }

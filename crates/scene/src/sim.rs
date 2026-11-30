@@ -31,9 +31,10 @@ impl Scene {
             .collect()
     }
 
-    /// Whether the object is a particle system (a simulation shown as instances).
+    /// Whether the object is a simulation shown by itself: a particle system (as instances) or a
+    /// liquid (as drops or a surface).
     pub fn is_particles(&self, id: ObjectId) -> bool {
-        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_)))
+        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_)))
     }
 
     /// Every simulation object under (or at) `id`'s children, with or without a cache.
@@ -52,8 +53,7 @@ impl Scene {
 /// A number that changes with the current frame while the mesh has a visible simulation with a
 /// cache; zero otherwise.
 pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
-    let particles =
-        matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_)) && sim.cache.is_some());
+    let particles = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_)) && sim.cache.is_some());
     if !particles && scene.sims_of(mesh).is_empty() {
         return 0;
     }
@@ -141,6 +141,50 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
             (None, errors)
         }
     }
+}
+
+/// Most drops a liquid draws as instances.
+pub const MAX_DROPS: usize = 200_000;
+
+/// A liquid at the scene's current frame, in the space of its own object: drops (small spheres
+/// `spacing` across) or, with `surface`, one mesh around them ([`crate::liquid_surface`]).
+pub fn liquid_display(
+    scene: &Scene,
+    id: ObjectId,
+    settings: &modelcraft_sim::liquid::LiquidSettings,
+    cache: &modelcraft_sim::FrameCache,
+) -> (Option<PolyMesh>, Option<Instances>, Option<String>) {
+    let mut points: Vec<Vec3> = Vec::new();
+    if !cache.sample(scene.anim.frame, &mut points) {
+        return (None, None, None);
+    }
+    points.retain(|p| p.is_finite());
+    let to_local = scene.world_matrix(id).inverse();
+    let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
+    if settings.surface {
+        return match crate::liquid_surface::surface(&points, settings.spacing) {
+            Ok(mut m) => {
+                let moved: Vec<Vec3> = m.positions().iter().map(|p| to_local.transform_point3(*p)).collect();
+                if m.set_positions(&moved).is_err() {
+                    return (None, None, Some("the liquid surface could not be placed".into()));
+                }
+                (Some(m), None, None)
+            }
+            Err(e) => (None, None, Some(e)),
+        };
+    }
+    let mut set = CloneSet::default();
+    let r = settings.spacing * 0.5;
+    for (i, p) in points.iter().enumerate() {
+        if set.instances.len() >= MAX_DROPS {
+            set.truncated = true;
+            break;
+        }
+        let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(r), glam::Quat::IDENTITY, *p);
+        set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color: [1.0; 4], index: i as u32 });
+    }
+    let note = set.truncated.then(|| format!("more than {MAX_DROPS} drops; the rest are not drawn"));
+    (None, Some(Instances { source: particle_sphere(), source_object: None, clones: set }), note)
 }
 
 /// Repair the simulation objects of a scene read from a file.

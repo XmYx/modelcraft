@@ -13,6 +13,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene, StepOp};
 use modelcraft_sim::cloth::{ClothDesc, ClothSettings, ClothSolver, ColliderMesh, ColliderProvider};
+use modelcraft_sim::liquid::{LiquidDesc, LiquidSettings, LiquidSolver};
 use modelcraft_sim::particles::{EmitterGeometry, EmitterKind, ParticleDesc, ParticleSettings, ParticleSolver};
 use modelcraft_sim::rigid::{BodyDesc, BodyRole, RigidSettings, RigidWorld, WorldDesc};
 use modelcraft_sim::forces::{Affects, ForceSet, ForceSettings, ForceTrack, MAX_FORCES};
@@ -81,6 +82,7 @@ pub fn prepare(doc: &Document, target: ObjectId) -> Result<BakeJob, EngineError>
         SimKind::Rigid(settings) => prepare_rigid(doc, target, &sim, settings),
         SimKind::Cloth(settings) | SimKind::Soft(settings) => prepare_cloth(doc, target, &sim, settings),
         SimKind::Particles(settings) => prepare_particles(doc, target, &sim, settings),
+        SimKind::Liquid(settings) => prepare_liquid(doc, target, &sim, settings),
         SimKind::Force(_) => invalid("a force has nothing to bake: bake the particles, cloth, hair or rigid bodies it acts on"),
     }
 }
@@ -162,7 +164,7 @@ pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
 pub fn solo_key(scene: &Scene, sim: &SimObject) -> u64 {
     let forces = match sim.kind {
         SimKind::Cloth(_) | SimKind::Soft(_) => forces_key(scene, Takes::Cloth, sim.timing),
-        SimKind::Particles(_) => forces_key(scene, Takes::Particles, sim.timing),
+        SimKind::Particles(_) | SimKind::Liquid(_) => forces_key(scene, Takes::Particles, sim.timing),
         _ => 0,
     };
     (sim.settings_key() ^ forces.rotate_left(7)) | 1
@@ -463,6 +465,51 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
 }
 
+fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &LiquidSettings) -> Result<BakeJob, EngineError> {
+    let timing = sim.timing;
+    let source_id = doc.scene.get(target).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the liquid has no mesh to come from".into()))?;
+    if !matches!(doc.scene.get(source_id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+        return invalid("a liquid fills or pours from a mesh object");
+    }
+    let scene = rest_scene(doc, timing.start_frame, |_| true)?;
+    let mut ev = Evaluator::new();
+    let mesh = ev.evaluate(&scene, source_id).mesh;
+    let m0 = scene.world_matrix(source_id);
+    if mesh.face_count() == 0 || !m0.is_finite() {
+        return invalid("the liquid's mesh has no faces, or a transform that is not finite");
+    }
+    let mut s = settings.clone();
+    s.sanitize();
+    let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
+    let triangles = mesh.triangulate().0;
+    // Colliders: the listed meshes, or every other visible mesh (the source is where the liquid is).
+    let ids: Vec<ObjectId> = doc
+        .scene
+        .objects()
+        .iter()
+        .filter(|o| o.id != source_id && matches!(o.kind, ObjectKind::Mesh { .. }) && doc.scene.visible(o.id) && !doc.scene.is_cage_input(o.id))
+        .filter(|o| s.collide_with.is_empty() || s.collide_with.contains(&o.id.0))
+        .map(|o| o.id)
+        .collect();
+    let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
+    let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    let desc = LiquidDesc { settings: s.clone(), positions, triangles, start_frame: timing.start_frame };
+    let forces = force_set(&doc.scene, Takes::Particles, timing);
+    let collide = s.collide;
+    let work: Work = Box::new(move |observer| {
+        let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
+            let mut c = Colliders { scene: provider_scene, ev: Evaluator::new(), ids, cache: HashMap::new() };
+            Some(Box::new(move |frame| c.at(frame)))
+        } else {
+            None
+        };
+        let mut solver = LiquidSolver::new(desc, provider)?;
+        solver.set_forces(forces);
+        Ok(vec![bake(&mut solver, &cfg, observer)?])
+    });
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+}
+
 /// Store a finished bake: every simulated object gets its cache, and the rigid world's shared
 /// settings (timing, seed, gravity, ground) are copied to all of its bodies.
 pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(), EngineError> {
@@ -536,7 +583,7 @@ impl Document {
         match sim.kind {
             SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) => sim.baked_with != solo_key(&self.scene, sim),
+            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) => sim.baked_with != solo_key(&self.scene, sim),
         }
     }
 }

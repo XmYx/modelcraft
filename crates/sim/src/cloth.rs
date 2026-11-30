@@ -799,7 +799,7 @@ fn inside_margin(p: Vec3, t: [Vec3; 3], n: Vec3, margin: f32) -> bool {
 
 /// The point of triangle `abc` nearest to `p`, and whether it is inside the face (not on an
 /// edge or corner). The region walk of the standard closest-point-on-triangle test.
-fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, bool) {
+pub(crate) fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, bool) {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
