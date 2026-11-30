@@ -72,7 +72,10 @@ type Picture = Option<(usize, usize, Vec<u8>)>;
 /// The panel's state.
 #[derive(Default)]
 pub struct AssetsUi {
+    /// The folders kept in the preferences.
     pub folders: Vec<PathBuf>,
+    /// A folder for this session only (`--asset-folder`), never saved.
+    pub session: Option<PathBuf>,
     pub scan: Option<Scan>,
     pub query: String,
     pub kind: Option<AssetKind>,
@@ -82,8 +85,15 @@ pub struct AssetsUi {
 }
 
 impl AssetsUi {
+    /// The panel's state with a folder for this session only.
+    pub fn with_session(session: Option<PathBuf>) -> Self {
+        AssetsUi { session, ..AssetsUi::default() }
+    }
+
     pub fn rescan(&mut self) {
-        self.scan = Some(library::scan(&self.folders));
+        let mut all = self.folders.clone();
+        all.extend(self.session.iter().cloned());
+        self.scan = Some(library::scan(&all));
         self.thumbs.clear();
         self.asked.clear();
     }
@@ -290,7 +300,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    if app.assets.folders.is_empty() {
+    if app.assets.folders.is_empty() && app.assets.session.is_none() {
         ui.label(RichText::new(tl!("Add a folder to see the models, scenes, materials and panoramas in it.")).color(theme::TEXT_DIM));
         return;
     }
@@ -298,7 +308,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     for (i, f) in app.assets.folders.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(RichText::new(f.display().to_string()).color(theme::TEXT_DIM).small());
-            let r = ui.small_button("✕");
+            let r = ui.small_button(tl!("Remove"));
             set_name(ui, &r, crate::tlf!("Remove library folder {path}", path = f.display()));
             if r.clicked() {
                 remove = Some(i);

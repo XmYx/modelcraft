@@ -22,9 +22,10 @@ pub enum ShotState {
     Layers,
     Statistics,
     IconPalettes,
+    AssetLibrary,
 }
 
-pub const ALL: [ShotState; 11] = [
+pub const ALL: [ShotState; 12] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -36,6 +37,7 @@ pub const ALL: [ShotState; 11] = [
     ShotState::Layers,
     ShotState::Statistics,
     ShotState::IconPalettes,
+    ShotState::AssetLibrary,
 ];
 
 impl ShotState {
@@ -52,6 +54,7 @@ impl ShotState {
             ShotState::Layers => "layers",
             ShotState::Statistics => "statistics",
             ShotState::IconPalettes => "icon-palettes",
+            ShotState::AssetLibrary => "asset-library",
         }
     }
 
@@ -96,6 +99,7 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         // The overlay is a per-view option, not part of the saved layout.
         ShotState::IconPalettes => app.icon_palettes = true,
         ShotState::Statistics => app.views.iter_mut().for_each(|v| v.options.stats = true),
+        ShotState::AssetLibrary => app.act(ctx, Action::Assets(crate::assets_ui::Op::Show)),
     }
 }
 

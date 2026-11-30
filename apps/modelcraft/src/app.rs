@@ -408,7 +408,7 @@ impl ModelApp {
             rename: None,
             about: false,
             render_view: Default::default(),
-            assets: Default::default(),
+            assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),

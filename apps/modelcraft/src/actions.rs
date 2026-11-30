@@ -732,7 +732,9 @@ impl Action {
     pub fn menu(self) -> &'static str {
         use Action::*;
         match self {
-            New | Open | Save | SaveAs | SaveIncremental | Import | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => "File",
+            New | Open | Save | SaveAs | SaveIncremental | Import | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => {
+                "File"
+            }
             Undo | Redo | Delete | Duplicate | Rename | SelectAll | SelectNone | TransformDialog | Preferences | Objects(_) => "Edit",
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)

@@ -15,6 +15,9 @@ mod anim_ui;
 mod anim_ui_tests;
 mod app;
 mod args;
+mod assets_ui;
+#[cfg(test)]
+mod assets_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
@@ -149,9 +152,6 @@ mod sim_ui;
 mod sim_ui_tests;
 mod snap_ui;
 mod soft_ui;
-mod assets_ui;
-#[cfg(test)]
-mod assets_ui_tests;
 #[cfg(test)]
 mod soft_ui_tests;
 mod spline_gen_ui;
