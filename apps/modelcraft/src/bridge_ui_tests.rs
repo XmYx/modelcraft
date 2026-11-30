@@ -58,14 +58,34 @@ fn grid_fill_one_hole_by_keyboard() {
     assert_eq!(borders(&mesh(&mut h)).len(), 8);
 }
 
+/// A hollow tube without its rings at the ends: four border loops (outer and inner, top and bottom).
+fn open_tube(h: &mut Harness<'static, ModelApp>) {
+    use modelcraft_engine::scene::Primitive;
+    h.run();
+    palette(h, "Add Tube");
+    let id = h.state().selection[0];
+    let primitive = Primitive::Tube { radius: 1.0, inner_radius: 0.5, height: 2.0, sides: 8, rings: 1, caps: false };
+    h.state_mut().run(modelcraft_engine::Command::SetPrimitive { id, primitive });
+    h.key_press(Key::Num3);
+    h.run();
+}
+
 #[test]
-fn bridge_two_holes_by_keyboard_with_rows() {
+fn bridge_the_two_top_rims_of_a_tube_by_keyboard_with_rows() {
     let mut h = harness();
-    open_box(&mut h);
+    open_tube(&mut h);
     let m = mesh(&mut h);
-    let top = borders(&m).into_iter().find(|e| m.position(m.edge_vertices(*e).0).y > 0.5).unwrap();
-    let bottom = borders(&m).into_iter().find(|e| m.position(m.edge_vertices(*e).0).y < -0.5).unwrap();
-    h.state_mut().components = [top, bottom].into_iter().collect();
+    assert_eq!(borders(&m).len(), 32);
+    let top = |inner: bool| {
+        borders(&m)
+            .into_iter()
+            .find(|e| {
+                let p = m.position(m.edge_vertices(*e).0);
+                p.y > 0.5 && (p.length() < 1.3) == inner
+            })
+            .unwrap()
+    };
+    h.state_mut().components = [top(false), top(true)].into_iter().collect();
     let faces = m.face_count();
     palette(&mut h, "Bridge Edge Loops…");
     assert!(h.get_by_label("Rows (tool options)").is_focused());
@@ -80,8 +100,8 @@ fn bridge_two_holes_by_keyboard_with_rows() {
     h.run();
     assert!(matches!(steps(&h).last(), Some(StepOp::BridgeLoops { segments: 2, .. })), "{:?}", steps(&h));
     let out = mesh(&mut h);
-    assert_eq!(out.face_count(), faces + 8, "two rows of four");
-    assert!(borders(&out).is_empty(), "both holes are joined");
+    assert_eq!(out.face_count(), faces + 16, "two rows of eight close the top ring");
+    assert_eq!(borders(&out).len(), 16, "the bottom rims are still open");
     // Outside edge mode the command says what it needs.
     h.key_press(Key::Num1);
     h.run();
