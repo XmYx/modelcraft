@@ -102,7 +102,7 @@ fn bad_files_scales_and_parents_are_refused() {
 #[test]
 fn a_motion_with_too_many_keys_is_refused_before_anything_is_made() {
     let joints: Vec<Joint> = (0..1024)
-        .map(|i| Joint {
+        .map(|i: usize| Joint {
             name: format!("j{i}"),
             parent: i.checked_sub(1),
             offset: Vec3::Y,
