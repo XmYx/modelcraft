@@ -91,6 +91,8 @@ mod sim_rigid_tests;
 #[cfg(test)]
 mod sim_tests;
 #[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
 mod spline_tests;
 #[cfg(test)]
 mod stage_tests;

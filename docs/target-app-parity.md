@@ -498,7 +498,7 @@ Weight: 8
 | Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; there are no simulations to bake |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
 | Follow a spline | C M | M | S | |
-| Audio in the timeline | C M | M | S | |
+| Audio in the timeline | C M | D | S | One linked sound file per scene (Animation panel: Add Sound, Mute Sound, start frame, Remove Sound; `anim set_sound` / `remove_sound`): decoded by craft-audio on a worker thread (WAV, AIFF, MP3, AAC, Opus and Ogg Vorbis; bounded size and length), drawn as a waveform under the ruler, played through the system output in step with playback (moved back when it drifts) and one frame at a time when stepping while stopped; the sound is linked, not stored in the project |
 | Motion-capture import (BVH) and mapping | C M | M | M | |
 | Cached playback | M | M | M | |
 | Camera sequencer / shot list | C M | M | M | |

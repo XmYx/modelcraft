@@ -261,6 +261,7 @@ pub struct ModelApp {
     pub recovery_dir: Option<PathBuf>,
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
+    pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -435,6 +436,7 @@ impl ModelApp {
             autosave_at: None,
             recovery_dir: None,
             anim: Default::default(),
+            sound: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),

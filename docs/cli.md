@@ -217,6 +217,8 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `set_time` | `frame` (poses the scene; not an undo step) |
 | `set_time_range` | `start?`, `end?`, `fps?` |
 | `set_auto_key` | `on` |
+| `set_sound` | `path?` (a sound file to link; needed when there is none), `start?` (the scene frame its first sample plays at), `gain?` (0–2), `mute?` |
+| `remove_sound` | — |
 
 ```
 $ printf '%s\n' '{"cmd":"add_primitive","kind":"cube"}' \
