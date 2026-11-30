@@ -86,7 +86,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("attach_cache", "Play a .mcpc point cache on a mesh: mesh, path, start_frame? (the scene frame of the file's first sample)"),
     ("set", "Change a simulation: id, start_frame?, end_frame?, fps?, substeps? (1 to 64), seed?, max_cache_mib?"),
     ("clear_cache", "Throw a baked cache away: id"),
-    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, soft, liquid, particles)"),
+    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, soft, liquid, rope, particles)"),
     (
         "set_kind",
         "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, joints, …}",
@@ -212,8 +212,13 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
             if doc.scene.get(*mesh).is_none() {
                 return Err(SceneError::NoObject(*mesh).into());
             }
-            // Particles can be born from any object (a point emitter); the others drive a mesh.
-            if !is_mesh && kind != "particles" {
+            // Particles can be born from any object (a point emitter), a rope hangs from a
+            // spline; the others drive a mesh.
+            let is_spline = doc.scene.is_spline(*mesh);
+            if kind == "rope" && !is_spline {
+                return invalid("a rope is a spline: add it to a spline object");
+            }
+            if !is_mesh && kind != "particles" && kind != "rope" {
                 return invalid("a simulation drives a mesh object");
             }
             if sim_of(doc, *mesh).is_some() {
@@ -225,6 +230,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 "cloth" => (SimKind::Cloth(ClothSettings::default()), "Cloth"),
                 "soft" => (SimKind::Soft(ClothSettings::soft()), "Soft body"),
                 "liquid" => (SimKind::Liquid(modelcraft_sim::liquid::LiquidSettings::default()), "Liquid"),
+                "rope" => (SimKind::Rope(modelcraft_sim::rope::RopeSettings::default()), "Rope"),
                 "particles" => {
                     let mut p = ParticleSettings::default();
                     if !is_mesh {
@@ -232,7 +238,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                     }
                     (SimKind::Particles(p), "Particles")
                 }
-                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, particles)")),
+                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, liquid, rope, particles)")),
             };
             let mut sim = SimObject::new(kind);
             let t = doc.scene.anim.time;

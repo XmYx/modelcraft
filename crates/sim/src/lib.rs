@@ -37,6 +37,7 @@ pub mod liquid;
 mod object;
 pub mod particles;
 pub mod rigid;
+pub mod rope;
 pub mod softbody;
 mod rng;
 
@@ -323,6 +324,8 @@ mod forces_tests;
 mod soft_tests;
 #[cfg(test)]
 mod liquid_tests;
+#[cfg(test)]
+mod rope_tests;
 #[cfg(test)]
 mod particles_tests;
 #[cfg(test)]

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::cloth::ClothSettings;
 use crate::forces::ForceSettings;
 use crate::liquid::LiquidSettings;
+use crate::rope::RopeSettings;
 use crate::particles::ParticleSettings;
 use crate::rigid::RigidSettings;
 use crate::{DEFAULT_CACHE_BYTES, FrameCache, MAX_CACHE_BYTES, SimTiming};
@@ -36,6 +37,8 @@ pub enum SimKind {
     /// A liquid filling or pouring from the parent mesh, shown as drops or as a surface
     /// ([`crate::liquid`]).
     Liquid(LiquidSettings),
+    /// A rope: the parent spline's points as a hanging, swinging chain ([`crate::rope`]).
+    Rope(RopeSettings),
     /// A force object: no solver of its own, it acts on the other simulations from where its
     /// object is ([`crate::forces`]).
     Force(ForceSettings),
@@ -51,6 +54,7 @@ impl SimKind {
             SimKind::Soft(_) => "Soft body",
             SimKind::Particles(_) => "Particles",
             SimKind::Liquid(_) => "Liquid",
+            SimKind::Rope(_) => "Rope",
             SimKind::Force(_) => "Force",
         }
     }
@@ -58,7 +62,7 @@ impl SimKind {
     /// Whether the cache holds the points of the parent mesh (so the mesh is shown deformed).
     /// Particles are shown as instances instead.
     pub fn drives_mesh(&self) -> bool {
-        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Force(_))
+        !matches!(self, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Force(_))
     }
 
     /// Whether baking this kind runs a solver (a cache from a file has nothing to run).
@@ -128,6 +132,7 @@ impl SimObject {
             SimKind::Cloth(c) | SimKind::Soft(c) => c.sanitize(),
             SimKind::Particles(p) => p.sanitize(),
             SimKind::Liquid(l) => l.sanitize(),
+            SimKind::Rope(r) => r.sanitize(),
             SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}
         }

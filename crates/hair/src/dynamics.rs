@@ -150,6 +150,8 @@ pub struct StrandSolver {
     /// Force objects of the scene (in the world) and the emitter's world matrix.
     forces: modelcraft_sim::forces::ForceSet,
     to_world: glam::Mat4,
+    /// The emitter's world matrix at every frame of the bake (empty: it stays still).
+    emitter_motion: Vec<glam::Mat4>,
     frame: usize,
     time: f32,
     seed: u32,
@@ -174,6 +176,7 @@ impl StrandSolver {
             collider,
             forces: modelcraft_sim::forces::ForceSet::default(),
             to_world: glam::Mat4::IDENTITY,
+            emitter_motion: Vec::new(),
             frame: 0,
             time: 0.0,
             seed: 0,
@@ -205,6 +208,20 @@ impl Solver for StrandSolver {
 
     fn begin_frame(&mut self, _frame: f64) {
         self.frame += 1;
+        // A moving emitter: the strands stay where they were in the world while the roots move
+        // with it, so they trail behind and swing.
+        let (Some(before), Some(now)) = (self.emitter_motion.get(self.frame - 1), self.emitter_motion.get(self.frame)) else { return };
+        let delta = now.inverse() * *before;
+        if !delta.is_finite() || delta.abs_diff_eq(glam::Mat4::IDENTITY, 1e-7) {
+            return;
+        }
+        let pps = self.pps;
+        for (i, (p, q)) in self.pos.iter_mut().zip(self.prev.iter_mut()).enumerate() {
+            if i % pps != 0 {
+                *p = delta.transform_point3(*p);
+                *q = delta.transform_point3(*q);
+            }
+        }
     }
 
     fn step(&mut self, ctx: &StepContext) {
@@ -270,7 +287,7 @@ pub fn bake_guides(
     max_cache_bytes: usize,
     observer: &mut dyn Observer,
 ) -> Result<FrameCache, HairError> {
-    bake_guides_with(guides, surface, settings, timing, seed, max_cache_bytes, modelcraft_sim::forces::ForceSet::default(), glam::Mat4::IDENTITY, observer)
+    bake_guides_with(guides, surface, settings, timing, seed, max_cache_bytes, modelcraft_sim::forces::ForceSet::default(), glam::Mat4::IDENTITY, Vec::new(), observer)
 }
 
 /// [`bake_guides`] with the scene's force objects acting on the strands (`to_world` places the
@@ -285,10 +302,12 @@ pub fn bake_guides_with(
     max_cache_bytes: usize,
     forces: modelcraft_sim::forces::ForceSet,
     to_world: glam::Mat4,
+    emitter_motion: Vec<glam::Mat4>,
     observer: &mut dyn Observer,
 ) -> Result<FrameCache, HairError> {
     let mut solver = StrandSolver::new(guides, surface, settings)?;
     solver.set_forces(forces, to_world);
+    solver.emitter_motion = emitter_motion.into_iter().map(|m| if m.is_finite() { m } else { glam::Mat4::IDENTITY }).collect();
     bake(&mut solver, &BakeConfig { timing, seed, max_cache_bytes }, observer).map_err(|e| HairError::Simulation(e.to_string()))
 }
 

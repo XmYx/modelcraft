@@ -67,6 +67,9 @@ fn topology_key(id: ObjectId, step: u64) -> String {
 fn cache_key(id: ObjectId) -> String {
     format!("{}/cache", id.0)
 }
+fn hair_bake_key(id: ObjectId) -> String {
+    format!("{}/hair-bake", id.0)
+}
 
 fn zip_err(e: craft_zip::Error) -> FormatError {
     FormatError::Malformed(e.to_string())
@@ -126,6 +129,13 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
             let entry = format!("blobs/{}-cache.{}", id.0, crate::pointcache::EXTENSION);
             data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(cache).to_bytes()?));
             blobs.insert(cache_key(id), entry);
+        }
+        if let ObjectKind::Hair { hair } = &o.kind
+            && let Some(cache) = &hair.baked
+        {
+            let entry = format!("blobs/{}-hair.{}", id.0, crate::pointcache::EXTENSION);
+            data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(cache).to_bytes()?));
+            blobs.insert(hair_bake_key(id), entry);
         }
         if let ObjectKind::Mesh { source, steps } = &mut o.kind {
             if let Source::Mesh { mesh } = source {
@@ -215,6 +225,17 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
         {
             let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
             Arc::make_mut(sim).cache = Some(Arc::new(crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?));
+            continue;
+        }
+        if let ObjectKind::Hair { hair } = &mut o.kind
+            && let Some(entry) = env.blobs.get(&hair_bake_key(id))
+        {
+            let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+            let cache = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+            // A bake that no longer fits the guides is dropped (the hair shows its groomed shape).
+            if cache.points() == hair.guides.len() * hair.guides.points_per_strand() {
+                Arc::make_mut(hair).baked = Some(Arc::new(cache));
+            }
             continue;
         }
         let ObjectKind::Mesh { source, steps } = &mut o.kind else { continue };

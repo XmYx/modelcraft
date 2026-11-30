@@ -54,7 +54,14 @@ impl Scene {
 /// cache; zero otherwise.
 pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
     let particles = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_)) && sim.cache.is_some());
-    if !particles && scene.sims_of(mesh).is_empty() {
+    // A spline generator follows the ropes of the splines inside it.
+    let generator = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::SplineGenerator { .. }));
+    let rope = generator
+        && scene
+        .subtree(mesh)
+        .into_iter()
+        .any(|c| matches!(scene.get(c).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Rope(_)) && sim.cache.is_some()));
+    if !particles && !rope && scene.sims_of(mesh).is_empty() {
         return 0;
     }
     (scene.anim.frame.to_bits().wrapping_mul(0x0100_0000_01b3) ^ 0x6a09_e667_f3bc_c908) | 1
@@ -139,6 +146,40 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
         Err(e) => {
             errors.push(e.to_string());
             (None, errors)
+        }
+    }
+}
+
+/// The baked cache of the visible rope inside a spline object, if it has one.
+pub fn rope_of(scene: &Scene, spline: ObjectId) -> Option<Arc<modelcraft_sim::FrameCache>> {
+    scene.objects().iter().filter(|o| o.parent == Some(spline) && o.visible).find_map(|o| match &o.kind {
+        ObjectKind::Sim { sim } if matches!(sim.kind, SimKind::Rope(_)) => sim.cache.clone(),
+        _ => None,
+    })
+}
+
+/// Move a spline's drawn points to where its rope's cache has them at the scene frame (the cache
+/// is in world space, chain after chain). A cache that no longer fits the points is left alone.
+pub fn apply_rope(scene: &Scene, spline: ObjectId, cache: &modelcraft_sim::FrameCache, lines: &mut [modelcraft_spline::Polyline]) {
+    let total: usize = lines.iter().map(|l| l.points.len()).sum();
+    if cache.points() != total {
+        return;
+    }
+    let mut points: Vec<Vec3> = Vec::new();
+    if !cache.sample(scene.anim.frame, &mut points) {
+        return;
+    }
+    let to_local = scene.world_matrix(spline).inverse();
+    if !to_local.is_finite() {
+        return;
+    }
+    let mut k = 0;
+    for line in lines.iter_mut() {
+        for p in &mut line.points {
+            if let Some(q) = points.get(k).filter(|q| q.is_finite()) {
+                *p = to_local.transform_point3(*q);
+            }
+            k += 1;
         }
     }
 }

@@ -18,6 +18,7 @@ use egui::RichText;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
 use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
+use modelcraft_engine::simulation::rope::RopeSettings;
 use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
 use modelcraft_engine::simulation::particles::{Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
@@ -35,6 +36,7 @@ pub enum SimAction {
     AddCloth,
     AddSoftBody,
     AddLiquid,
+    AddRope,
     AddParticles,
     AddForce(ForceKind),
     Bake,
@@ -47,12 +49,13 @@ pub enum SimAction {
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 19] = [
+    pub const ALL: [SimAction; 20] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
         SimAction::AddSoftBody,
         SimAction::AddLiquid,
+        SimAction::AddRope,
         SimAction::AddParticles,
         SimAction::AddForce(ForceKind::Gravity),
         SimAction::AddForce(ForceKind::Wind),
@@ -76,6 +79,7 @@ impl SimAction {
             SimAction::AddCloth => tl!("Add Cloth"),
             SimAction::AddSoftBody => tl!("Add Soft Body"),
             SimAction::AddLiquid => tl!("Add Liquid"),
+            SimAction::AddRope => tl!("Add Rope"),
             SimAction::AddParticles => tl!("Add Particles"),
             SimAction::AddForce(ForceKind::Gravity) => tl!("Add Gravity Force"),
             SimAction::AddForce(ForceKind::Wind) => tl!("Add Wind Force"),
@@ -100,6 +104,7 @@ impl SimAction {
             SimAction::AddCloth => "sim.add_cloth",
             SimAction::AddSoftBody => "sim.add_soft_body",
             SimAction::AddLiquid => "sim.add_liquid",
+            SimAction::AddRope => "sim.add_rope",
             SimAction::AddParticles => "sim.add_particles",
             SimAction::AddForce(ForceKind::Gravity) => "sim.add_force.gravity",
             SimAction::AddForce(ForceKind::Wind) => "sim.add_force.wind",
@@ -277,6 +282,7 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::AddCloth => add(app, "cloth"),
         SimAction::AddSoftBody => add(app, "soft"),
         SimAction::AddLiquid => add(app, "liquid"),
+        SimAction::AddRope => add(app, "rope"),
         SimAction::AddParticles => add(app, "particles"),
         SimAction::AddForce(force) => {
             if app.run(Command::Sim(SimCommand::AddForce { force, parent: None, name: None })) {
@@ -438,6 +444,7 @@ fn kind_label(kind: &SimKind) -> String {
         SimKind::Cloth(_) => tl!("Cloth"),
         SimKind::Soft(_) => tl!("Soft body"),
         SimKind::Liquid(_) => tl!("Liquid"),
+        SimKind::Rope(_) => tl!("Rope"),
         SimKind::Particles(_) => tl!("Particles"),
         SimKind::Force(f) => force_label(f.kind),
     }
@@ -688,6 +695,25 @@ fn liquid_fields(ui: &mut egui::Ui, l: &mut LiquidSettings, id: ObjectId, drags:
     discrete
 }
 
+fn rope_fields(ui: &mut egui::Ui, r: &mut RopeSettings, drags: &mut Vec<egui::Response>) -> bool {
+    let mut discrete = false;
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut r.stretch, 0.005, 0.0..=1.0, tl!("Stretch stiffness")));
+        drags.push(drag(ui, &mut r.bend, 0.005, 0.0..=1.0, tl!("Bend stiffness")));
+        drags.push(drag(ui, &mut r.damping, 0.01, 0.0..=100.0, tl!("Damping")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut r.thickness, 0.001, 0.0001..=10.0, tl!("Thickness")));
+        drags.push(drag(ui, &mut r.friction, 0.01, 0.0..=2.0, tl!("Friction")));
+        drags.push(count(ui, &mut r.iterations, 1..=64, tl!("Iterations per substep")));
+    });
+    ui.horizontal(|ui| drags.push(drag(ui, &mut r.gravity[1], 0.05, -1000.0..=1000.0, tl!("Gravity Y"))));
+    discrete |= check(ui, &mut r.pin_start, tl!("Pin the start"));
+    discrete |= check(ui, &mut r.pin_end, tl!("Pin the end"));
+    discrete |= check(ui, &mut r.collide, tl!("Collide with other objects"));
+    discrete
+}
+
 /// The settings of the simulation's kind; commits like the other property sections.
 fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObject) {
     let mut kind = sim.kind.clone();
@@ -700,6 +726,7 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
         SimKind::Rigid(r) => rigid_fields(ui, r, id, &mut drags),
         SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
         SimKind::Liquid(l) => liquid_fields(ui, l, id, &mut drags),
+        SimKind::Rope(r) => rope_fields(ui, r, &mut drags),
         SimKind::Soft(c) => {
             ui.horizontal(|ui| {
                 drags.push(drag(ui, &mut c.volume, 0.01, 0.0..=1.0, tl!("Keep volume")));
@@ -818,7 +845,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddLiquid, SimAction::AddParticles] {
+                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddLiquid, SimAction::AddRope, SimAction::AddParticles] {
                     let r = ui.button(a.label());
                     if r.clicked() {
                         act(app, a);

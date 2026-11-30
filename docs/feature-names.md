@@ -72,6 +72,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
+| Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
 | Liquid, Fills the mesh, Pours from the surface, Particle spacing, Viscosity, Swirl, Show as a surface | liquid simulation | Generic words; the references' fluid product and module names are not used | Use |
 | Soft Body, Keep volume, Keep shape, Inflate | soft-body simulation | Generic physical words; the references' soft-body tag and setting names are not used | Use |
 | Gravity Force, Wind Force, Turbulence Force, Vortex Force, Attractor Force, Drag Force, Falloff radius, Gusts, Acts on | force objects acting on simulations | Generic physical terms; the references' force-object and field product names are not used | Use |

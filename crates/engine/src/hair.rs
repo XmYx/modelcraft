@@ -346,6 +346,12 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             // Force objects act in the world, where the emitter is placed.
             let forces = crate::sim_bake::force_set(&doc.scene, crate::sim_bake::Takes::Hair, data.timing);
             let to_world = doc.scene.world_matrix(emitter);
+            // A keyed emitter moves through the bake: the strands trail it.
+            let motion = if doc.scene.moves(emitter) {
+                (0..data.timing.frame_count()).map(|i| doc.scene.world_matrix_at(emitter, data.timing.frame_of(i))).collect()
+            } else {
+                Vec::new()
+            };
             let cache = modelcraft_hair::bake_guides_with(
                 &data.guides,
                 &surface,
@@ -355,6 +361,7 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
                 modelcraft_sim::DEFAULT_CACHE_BYTES,
                 forces,
                 to_world,
+                motion,
                 &mut Silent,
             )
             .map_err(err)?;
