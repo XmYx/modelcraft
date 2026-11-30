@@ -199,8 +199,8 @@ Weight: 4
 | Array and symmetry generators (live) | C M | D | M | Array joins linear or radial copies into one mesh; Symmetry mirrors across one plane; both chain and follow their input; the destructive Mirror step remains |
 | Boolean generator (live, nested) | C M Z | D | L | Union, subtract and intersect of the meshes inside a Boolean object, folded in order; closed manifold inputs only; exact edge-through-triangle decisions with symbolic perturbation, so shared planes and touching faces resolve; UVs and patches survive along the cut; a Connect or another Boolean inside works as an input; the editor's caps are interactive (300 thousand triangles per input) and an over-limit boolean is an error |
 | Live polygon reduction generator | C | D | M | A Reduce object keeps a share of its input's triangles (quadric error metric, UV seams and patch lines held) and follows it when it changes |
-| Volume mesher: combine shapes as distance fields, then mesh | C | M | L | |
-| Metaballs | C M | M | M | |
+| Volume mesher: combine shapes as distance fields, then mesh | C | D | L | A live Volume generator (Create menu, palette, `procedural add_generator volume`): the closed meshes inside it become signed-distance solids (nearest point plus ray-crossing parity), the first with the others added, subtracted or intersected, joined with a smooth (rounded) seam, and meshed by marching tetrahedra on a grid (cell automatic or set; capped at 2 million samples and coarsened with a note); the result is closed, triangles joined into quads (`crates/ops/src/implicit.rs`) |
+| Metaballs | C M | D | M | A live Metaballs generator: every mesh inside is a ball of its bounding size, influences add with a soft-object falloff and flow together below a threshold; grid cell automatic or set; move a ball and the surface follows |
 | Wireframe-to-geometry generator (atoms and bonds) | C | M | S | |
 
 ## Splines, curves and NURBS

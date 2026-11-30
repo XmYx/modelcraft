@@ -19,6 +19,7 @@ pub mod decimate;
 pub mod deform;
 pub mod edit;
 pub mod extrude;
+pub mod implicit;
 pub mod loopcut;
 pub mod paint;
 pub mod patches;

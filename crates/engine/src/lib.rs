@@ -75,6 +75,8 @@ mod groups_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod implicit_tests;
+#[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;

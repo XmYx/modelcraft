@@ -32,8 +32,14 @@ pub enum ProceduralCommand {
 
 /// The `op` names of the `procedural` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add_generator", "Add a generator (connect, thicken, reduce, boolean) around inputs? (meshes or generators; none makes its own): kind, inputs?"),
-    ("set_generator", "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op}"),
+    (
+        "add_generator",
+        "Add a generator (connect, thicken, reduce, boolean, metaballs, volume) around inputs? (meshes or generators; none makes its own): kind, inputs?",
+    ),
+    (
+        "set_generator",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell}",
+    ),
 ];
 
 impl ProceduralCommand {
@@ -131,6 +137,16 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
             add(doc, "Sphere", Primitive::Sphere { radius: 0.35, segments: 24, rings: 12 }, Vec3::new(0.35, 0.35, 0.35))?;
         }
         "thicken" => add(doc, "Plane", Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }, Vec3::ZERO)?,
+        "metaballs" => {
+            let ball = |r: f32| Primitive::Sphere { radius: r, segments: 16, rings: 8 };
+            add(doc, "Ball", ball(0.6), Vec3::new(-0.5, 0.0, 0.0))?;
+            add(doc, "Ball", ball(0.5), Vec3::new(0.5, 0.2, 0.0))?;
+            add(doc, "Ball", ball(0.4), Vec3::new(0.1, 0.7, 0.2))?;
+        }
+        "volume" => {
+            add(doc, "Cube", Primitive::Cube { size: Vec3::splat(1.2), segments: 1 }, Vec3::ZERO)?;
+            add(doc, "Sphere", Primitive::Sphere { radius: 0.5, segments: 24, rings: 12 }, Vec3::new(0.6, 0.6, 0.0))?;
+        }
         _ => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }, Vec3::ZERO)?,
     }
     Ok(())

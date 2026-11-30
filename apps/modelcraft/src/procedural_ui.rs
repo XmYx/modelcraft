@@ -19,6 +19,8 @@ pub fn generator_label(kind: &str) -> String {
         "thicken" => tl!("Thicken"),
         "reduce" => tl!("Reduce"),
         "boolean" => tl!("Boolean"),
+        "metaballs" => tl!("Metaballs"),
+        "volume" => tl!("Volume"),
         _ => kind.to_string(),
     }
 }
@@ -81,6 +83,39 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 discrete = true;
             }
             note(ui, tl!("Combines the first mesh inside with each of the others. The meshes must be closed. Move one and the result follows."));
+        }
+        Generator::Metaballs { threshold, cell } => {
+            ui.horizontal(|ui| drags.push(drag(ui, threshold, 0.005, 0.01..=0.99, tl!("Threshold"))));
+            ui.horizontal(|ui| drags.push(drag(ui, cell, 0.002, 0.0..=1e4, tl!("Grid cell"))));
+            note(
+                ui,
+                tl!(
+                    "Each mesh inside is a ball the size of its bounds; nearby balls flow together. A lower threshold makes fatter blobs. A grid cell of 0 picks one from the size."
+                ),
+            );
+        }
+        Generator::Volume { blend, smooth, cell } => {
+            let names = [tl!("Add"), tl!("Subtract"), tl!("Intersect")];
+            let all = [
+                modelcraft_engine::ops::implicit::Blend::Union,
+                modelcraft_engine::ops::implicit::Blend::Subtract,
+                modelcraft_engine::ops::implicit::Blend::Intersect,
+            ];
+            let cur = all.iter().position(|b| b == blend).unwrap_or(0);
+            if let Some(i) = pick(ui, ("volume-blend", id.0), tl!("The others"), cur, &names)
+                && let Some(b) = all.get(i)
+            {
+                *blend = *b;
+                discrete = true;
+            }
+            ui.horizontal(|ui| drags.push(drag(ui, smooth, 0.005, 0.0..=1e4, tl!("Smooth join"))));
+            ui.horizontal(|ui| drags.push(drag(ui, cell, 0.002, 0.0..=1e4, tl!("Grid cell"))));
+            note(
+                ui,
+                tl!(
+                    "The meshes inside as solids: the first, with the others added, cut away or kept where they overlap, joined with a rounded seam. The meshes must be closed."
+                ),
+            );
         }
     }
     if q != *generator && discrete {
