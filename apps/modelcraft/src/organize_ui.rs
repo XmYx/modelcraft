@@ -20,9 +20,22 @@ pub enum Op {
     MakeUnique,
     PivotToCenter,
     ToggleProtection,
+    /// Put a display, render or look-at tag on the selection (look at: the last selected object
+    /// is the target).
+    AddTag(TagKind),
 }
 
-pub const ALL: &[Op] = &[Op::Layers, Op::NewLayer, Op::Instance, Op::MakeUnique, Op::PivotToCenter, Op::ToggleProtection];
+pub const ALL: &[Op] = &[
+    Op::Layers,
+    Op::NewLayer,
+    Op::Instance,
+    Op::MakeUnique,
+    Op::PivotToCenter,
+    Op::ToggleProtection,
+    Op::AddTag(TagKind::Display),
+    Op::AddTag(TagKind::Render),
+    Op::AddTag(TagKind::LookAt),
+];
 
 impl Op {
     pub fn label(self) -> String {
@@ -33,6 +46,7 @@ impl Op {
             Op::MakeUnique => tl!("Make Instance Unique"),
             Op::PivotToCenter => tl!("Pivot to Center"),
             Op::ToggleProtection => tl!("Protect or Unprotect"),
+            Op::AddTag(k) => crate::tlf!("Add {tag} Tag", tag = tag_label(k)),
         }
     }
     pub fn id(self) -> &'static str {
@@ -43,6 +57,10 @@ impl Op {
             Op::MakeUnique => "organize.make_unique",
             Op::PivotToCenter => "organize.pivot_to_center",
             Op::ToggleProtection => "organize.protect",
+            Op::AddTag(TagKind::Display) => "organize.tag_display",
+            Op::AddTag(TagKind::Render) => "organize.tag_render",
+            Op::AddTag(TagKind::Protection) => "organize.tag_protection",
+            Op::AddTag(TagKind::LookAt) => "organize.tag_look_at",
         }
     }
 }
@@ -133,6 +151,18 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 org(app, O::SetTag { ids: sel, tag: Tag::Protection { position: true, rotation: true, scale: true } });
             }
         }
+        Op::AddTag(kind) => match Tag::default_of(kind) {
+            Some(tag) => {
+                org(app, O::SetTag { ids: sel, tag });
+            }
+            // Look at: every selected object but the last looks at the last.
+            None => match sel.split_last() {
+                Some((target, rest)) if !rest.is_empty() => {
+                    org(app, O::SetTag { ids: rest.to_vec(), tag: Tag::LookAt { target: *target, constraint: 0 } });
+                }
+                _ => app.status = tl!("Select the objects, then the one to look at"),
+            },
+        },
     }
 }
 

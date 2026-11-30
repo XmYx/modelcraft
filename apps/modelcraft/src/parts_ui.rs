@@ -115,15 +115,3 @@ pub fn run(app: &mut ModelApp, op: Op) {
     };
     app.run(Command::Parts(cmd));
 }
-
-/// The Mesh menu's submenu.
-pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.menu_button(tl!("Parts and Arrangement"), |ui| {
-        for (i, o) in ALL.iter().enumerate() {
-            if i == 4 || i == 13 {
-                ui.separator();
-            }
-            crate::panels::action_button(app, ui, crate::actions::Action::Parts(*o));
-        }
-    });
-}
