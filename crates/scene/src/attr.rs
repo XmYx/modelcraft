@@ -87,6 +87,7 @@ pub fn list(o: &Object) -> Vec<(String, f64)> {
         ObjectKind::Sim { .. } => {}
         // Shapes and control points are data; their weights and positions are named one by one.
         ObjectKind::PointDeformer { deformer } => crate::point_deform::attr_list(deformer, &mut out),
+        kind @ ObjectKind::Deformer { .. } => collect(&*light(kind), "", &mut out),
         kind => collect(kind, "", &mut out),
     }
     out
@@ -122,6 +123,7 @@ pub fn get(o: &Object, path: &str) -> Option<f64> {
             ObjectKind::Hair { .. } => None,
             ObjectKind::Sim { .. } => None,
             ObjectKind::PointDeformer { deformer } => crate::point_deform::attr_get(deformer, path),
+            kind @ ObjectKind::Deformer { .. } => read(&*light(kind), path),
             kind => read(kind, path),
         },
     }
@@ -206,8 +208,37 @@ pub fn set(o: &mut Object, path: &str, value: f64) -> Result<bool, SceneError> {
                 *camera = camera.sanitized();
                 Ok(*camera != before)
             }
+            kind @ ObjectKind::Deformer { .. } => {
+                let bind = take_bind(kind);
+                let r = write(kind, path, value).ok_or_else(|| invalid(path));
+                if let ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: b, .. }, .. } = kind {
+                    *b = bind;
+                }
+                r
+            }
             kind => write(kind, path, value).ok_or_else(|| invalid(path)),
         },
+    }
+}
+
+/// A wrap deformer's binding is data (a place per point), not attributes: it is left out of the
+/// walk, so keying its strength never copies the binding through JSON.
+fn take_bind(kind: &mut ObjectKind) -> Option<std::sync::Arc<modelcraft_ops::deform::WrapBind>> {
+    match kind {
+        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind, .. }, .. } => bind.take(),
+        _ => None,
+    }
+}
+
+/// `kind` without a wrap deformer's binding (see [`take_bind`]).
+fn light(kind: &ObjectKind) -> std::borrow::Cow<'_, ObjectKind> {
+    match kind {
+        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: Some(_), .. }, .. } => {
+            let mut k = kind.clone();
+            take_bind(&mut k);
+            std::borrow::Cow::Owned(k)
+        }
+        _ => std::borrow::Cow::Borrowed(kind),
     }
 }
 

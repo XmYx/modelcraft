@@ -1035,12 +1035,14 @@ impl ModelApp {
             MaskInvert => self.mask(modelcraft_engine::MaskOp::Invert),
             MaskFill => self.mask(modelcraft_engine::MaskOp::Fill),
             MaskOp(op) => self.mask(op),
+            Morph(op) => self.sculpt_layer_command(|id| Command::SculptMorph { id, op }),
             BrushBigger => self.brush_px = (self.brush_px * 1.15).min(800.0),
             BrushSmaller => self.brush_px = (self.brush_px / 1.15).max(4.0),
             DetailUp => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Up }),
             DetailDown => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Down }),
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
+            CloseHoles => crate::sculpt_ui::close_holes(self),
             ShapeAdd => self.sculpt_layer_command(|id| Command::SculptShape { id, op: modelcraft_engine::ShapeOp::Add { name: None } }),
             ViewPerspective => self.set_view(ViewPreset::Perspective),
             ViewFront => self.set_view(ViewPreset::Front),
@@ -1103,6 +1105,7 @@ impl ModelApp {
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            Proc(op) => crate::proc_ui::run(self, op),
         }
     }
 

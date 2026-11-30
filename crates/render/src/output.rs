@@ -58,14 +58,33 @@ pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposu
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Save an OpenEXR of 32-bit float channels: `R G B` (linear radiance, neither exposed nor tone
-/// mapped), then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`,
-/// `motion.X/Y`, `variance`). A filtered picture is `R G B` and the original `noisy.R/G/B`.
-pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>) -> Result<(), String> {
-    use craft_exr::decode::{Channel, Compression, Samples};
+/// Largest finite half float.
+const HALF_MAX: f32 = 65_504.0;
+
+/// Save an OpenEXR of float channels: `R G B` (linear radiance, neither exposed nor tone mapped),
+/// then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`,
+/// `variance`). A filtered picture is `R G B` and the original `noisy.R/G/B`. With `half`, every
+/// channel but the depth `Z` is a 16-bit float (values beyond the half range are held at its
+/// largest finite number, so nothing becomes infinite); otherwise all are 32-bit.
+pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>, half: bool) -> Result<(), String> {
+    let bytes = exr_bytes(film, filtered, passes, region, half)?;
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The bytes [`write_exr`] writes.
+pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>, half: bool) -> Result<Vec<u8>, String> {
+    use craft_exr::decode::{Channel, Compression, Samples, f16};
     let rect = crop_rect(film.width, film.height, region);
     let k = if film.samples > 0 { 1.0 / film.samples as f32 } else { 0.0 };
-    let plane = |name: &str, values: Vec<f32>| Channel { name: name.to_string(), samples: Samples::F32(crop_plane(&values, film.width, rect)) };
+    let plane = |name: &str, values: Vec<f32>| {
+        let cut = crop_plane(&values, film.width, rect);
+        let samples = if half && name != "Z" {
+            Samples::F16(cut.into_iter().map(|v| f16::from_f32(if v.is_nan() { 0.0 } else { v.clamp(-HALF_MAX, HALF_MAX) })).collect())
+        } else {
+            Samples::F32(cut)
+        };
+        Channel { name: name.to_string(), samples }
+    };
     let of3 = |src: &[[f32; 3]], c: usize| src.iter().map(|p| p[c] * k).collect::<Vec<f32>>();
     let mut channels = Vec::new();
     for (c, name) in ["R", "G", "B"].into_iter().enumerate() {
@@ -95,8 +114,7 @@ pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes
     if passes.contains(&Pass::Variance) {
         channels.push(plane("variance", film.variance()));
     }
-    let bytes = craft_exr::decode::write(rect.2, rect.3, &channels, Compression::Zip16).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    craft_exr::decode::write(rect.2, rect.3, &channels, Compression::Zip16).map_err(|e| e.to_string())
 }
 
 /// Save a film as the project's settings say: format, passes, region and exposure.
@@ -104,7 +122,7 @@ pub fn write_picture(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, co
     let c = config.sanitized();
     match c.format {
         OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.region),
-        OutputFormat::Exr => write_exr(path, film, filtered, &c.passes, c.region),
+        OutputFormat::Exr => write_exr(path, film, filtered, &c.passes, c.region, c.exr_half),
     }
 }
 
@@ -395,6 +413,26 @@ mod tests {
     }
 
     #[test]
+    fn half_float_exr_keeps_depth_full_and_never_writes_infinity() {
+        use craft_exr::decode::{Limits, Samples, decode_part};
+        let mut f = film(8, 4);
+        // A sun glint far past the half range, and a value half rounds.
+        f.sum[0] = [1.0e7 * f.samples as f32, 0.25 * f.samples as f32, f32::NAN];
+        let read = |half: bool| decode_part(&exr_bytes(&f, None, &[Pass::Depth, Pass::Albedo], None, half).unwrap(), 0, &|_| true, &Limits::default()).unwrap();
+        let (h, full) = (read(true), read(false));
+        let get = |p: &craft_exr::decode::Part, name: &str| p.channels.iter().find(|c| c.name == name).map(|c| c.samples.clone()).unwrap();
+        assert!(matches!(get(&h, "R"), Samples::F16(_)) && matches!(get(&h, "albedo.G"), Samples::F16(_)));
+        assert!(matches!(get(&h, "Z"), Samples::F32(_)), "depth keeps 32 bits");
+        assert!(matches!(get(&full, "R"), Samples::F32(_)));
+        let (r, g, b) = (get(&h, "R").to_f32(), get(&h, "G").to_f32(), get(&h, "B").to_f32());
+        assert_eq!((r[0], g[0], b[0]), (65_504.0, 0.25, 0.0), "held at the largest half, exact, and NaN written as 0");
+        // Elsewhere half agrees with the float file to half's precision, and the file is smaller.
+        let rf = get(&full, "R").to_f32();
+        assert!(r.iter().zip(&rf).skip(1).all(|(a, b)| (a - b).abs() <= 1e-3 * b.abs().max(1.0)));
+        assert!(exr_bytes(&f, None, &Pass::ALL, None, true).unwrap().len() < exr_bytes(&f, None, &Pass::ALL, None, false).unwrap().len());
+    }
+
+    #[test]
     fn pictures_are_written_cut_and_with_the_chosen_passes() {
         let dir = std::env::temp_dir().join(format!("mc-output-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -406,7 +444,7 @@ mod tests {
         // The EXR holds exactly the layers asked for.
         let names = |passes: &[Pass]| {
             let path = dir.join("a.exr");
-            write_exr(&path, &f, None, passes, None).unwrap();
+            write_exr(&path, &f, None, passes, None, false).unwrap();
             let bytes = std::fs::read(&path).unwrap();
             let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
             let mut n: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
