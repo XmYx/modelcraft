@@ -128,10 +128,11 @@ pub enum AnimAction {
     PasteKeys,
     SelectAllKeys,
     Ghosts,
+    PoseLibrary,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 18] = [
+    pub const ALL: [AnimAction; 19] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -150,6 +151,7 @@ impl AnimAction {
         AnimAction::PasteKeys,
         AnimAction::SelectAllKeys,
         AnimAction::Ghosts,
+        AnimAction::PoseLibrary,
     ];
 
     pub fn label(self) -> String {
@@ -172,6 +174,7 @@ impl AnimAction {
             AnimAction::PasteKeys => tl!("Paste Keys at Current Frame"),
             AnimAction::SelectAllKeys => tl!("Select All Shown Keys"),
             AnimAction::Ghosts => tl!("Show Ghosts"),
+            AnimAction::PoseLibrary => tl!("Pose Library"),
         }
     }
 
@@ -195,6 +198,7 @@ impl AnimAction {
             AnimAction::PasteKeys => "anim.paste_keys",
             AnimAction::SelectAllKeys => "anim.select_all_keys",
             AnimAction::Ghosts => "anim.ghosts",
+            AnimAction::PoseLibrary => "anim.pose_library",
         }
     }
 
@@ -217,7 +221,8 @@ impl AnimAction {
             | AnimAction::CopyKeys
             | AnimAction::PasteKeys
             | AnimAction::SelectAllKeys
-            | AnimAction::Ghosts => return None,
+            | AnimAction::Ghosts
+            | AnimAction::PoseLibrary => return None,
         })
     }
 }
@@ -317,6 +322,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             app.anim.ghosts = !app.anim.ghosts;
             app.status = if app.anim.ghosts { tl!("Ghosts shown for selected moving objects") } else { tl!("Ghosts hidden") };
         }
+        AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");

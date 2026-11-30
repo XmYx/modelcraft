@@ -30,6 +30,24 @@ fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {
     h.run();
 }
 
+/// The palette while the frame queue may be running: a running queue keeps repainting (its
+/// progress), so each step runs a fixed number of frames instead of `run`, which waits for the
+/// window to stop repainting and gives up on a loaded machine.
+fn palette_while_rendering(h: &mut Harness<'static, ModelApp>, text: &str) {
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    h.event(egui::Event::Text(text.to_string()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+}
+
+/// Start the frame queue from the palette.
+fn start_queue(h: &mut Harness<'static, ModelApp>) {
+    palette_while_rendering(h, "Render Frames to Files");
+    assert!(h.state().render_ui.busy());
+}
+
 fn picture(label: &str, grey: u8) -> Picture {
     Picture { label: label.into(), size: [4, 4], pixels: (0..16).flat_map(|_| [grey, grey, grey, 255]).collect(), samples: 8, seconds: 0.5 }
 }
@@ -130,8 +148,7 @@ fn a_frame_range_renders_numbered_files_into_the_viewers_history() {
     let mut h = harness();
     h.run();
     set_config(&mut h, small_config(&dir, 2));
-    palette(&mut h, "Render Frames to Files");
-    assert!(h.state().render_ui.busy());
+    start_queue(&mut h);
     wait_for_queue(&mut h);
     assert_eq!(h.state().render_ui.state, "Frame render finished: 2 files");
     for name in ["shot_0001.png", "shot_0002.png"] {
@@ -154,9 +171,8 @@ fn a_queue_without_a_place_to_write_says_so_and_a_running_one_can_be_cancelled()
     assert!(h.state().render_ui.open, "the window opens on the page that asks");
     // A long queue of heavy frames; cancel it from the palette.
     set_config(&mut h, RenderConfig { samples: 4096, width: 256, height: 256, ..small_config(&dir, 1000) });
-    palette(&mut h, "Render Frames to Files");
-    assert!(h.state().render_ui.busy());
-    palette(&mut h, "Cancel Frame Render");
+    start_queue(&mut h);
+    palette_while_rendering(&mut h, "Cancel Frame Render");
     wait_for_queue(&mut h);
     assert!(h.state().render_ui.state.starts_with("Frame render cancelled after"), "{}", h.state().render_ui.state);
     std::fs::remove_dir_all(&dir).ok();

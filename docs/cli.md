@@ -433,6 +433,18 @@ node's own number. Each driven node becomes one formula constraint named `Node g
 ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
 links, and links never make a loop. The Attribute Nodes window edits the same graph.
 
+### Pose library
+
+One command, `pose`: `{"cmd":"pose","op":"save","name":"Wave","ids":[3,4,5]}`. A pose keeps the
+local transform of each object it was saved from, with the object's name. `apply` (pose, ids?,
+blend 0..1, key?) poses every object of the pose (with `ids`, only those of them), `blend` of the
+way from where they are; with `key` the nine transform channels are keyed at the current frame.
+An object is found by its id when that id still names an object of the saved name, otherwise by
+name, so a pose saved in one project poses the same rig in another; an ambiguous or missing name is
+left out with a warning. `rename`, `remove`, and `import` (poses, replace?) for the `poses` list of
+a `.mcposes` file (`{"format":"modelcraft-poses-1","poses":[…]}`, written by the Pose Library
+window's Export Library). Poses are saved with the project.
+
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
@@ -489,7 +501,7 @@ size, sources, texels covered and missed, seconds). The target needs UVs.
 | Option | Meaning |
 |---|---|
 | `--source NAME\|ID[,…]` | The dense meshes; by default every other surface a render shows |
-| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`; default `normal` |
+| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`, `thickness`, `edges`; default `normal` |
 | `--size N`, `--width N --height N` | Map size in texels, default 1024 (at most 8192, and the memory a bake takes is bounded) |
 | `--cage D --distance D` | Rays start `D` above the target (default 0.05) and reach `D` further down (default 0.1, world units); occlusion rays are `distance` long |
 | `--rays N --seed N` | Occlusion rays per texel (default 64); the same seed gives the same map |

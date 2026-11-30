@@ -1,0 +1,1 @@
+- Simulation: add gravity, wind, turbulence, vortex, attractor and drag forces as objects you can place, aim and animate; they push particles, cloth, hair and rigid bodies.
