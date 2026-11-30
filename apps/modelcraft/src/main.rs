@@ -130,6 +130,8 @@ mod script_ui;
 #[cfg(test)]
 mod script_undo_ui_tests;
 mod sculpt_groups_ui;
+#[cfg(test)]
+mod sculpt_split_ui_tests;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;

@@ -828,11 +828,21 @@ impl ModelApp {
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
+                // Undoing a history step made while sculpting (trim, split, decimate) ends the
+                // session; carry on sculpting the same object.
+                if self.workspace == crate::app::Workspace::Sculpt && self.doc.sculpt.is_none() {
+                    self.begin_sculpt();
+                }
                 self.status = tl!("Undo");
             }
             Redo => {
                 self.drag = None;
                 self.run(Command::Redo);
+                // Undoing a history step made while sculpting (trim, split, decimate) ends the
+                // session; carry on sculpting the same object.
+                if self.workspace == crate::app::Workspace::Sculpt && self.doc.sculpt.is_none() {
+                    self.begin_sculpt();
+                }
                 self.status = tl!("Redo");
             }
             Anim(a) => crate::anim_ui::act(self, a),
