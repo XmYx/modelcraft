@@ -147,6 +147,8 @@ mod shot_state;
 #[cfg(test)]
 mod sim_force_ui_tests;
 #[cfg(test)]
+mod sim_kinds_ui_tests;
+#[cfg(test)]
 mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
