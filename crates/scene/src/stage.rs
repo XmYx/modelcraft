@@ -366,6 +366,8 @@ pub struct RenderConfig {
     pub format: OutputFormat,
     /// What an EXR holds besides the picture.
     pub passes: Vec<Pass>,
+    /// Write an EXR's colour layers as 16-bit (half) floats, half the size; depth stays 32-bit.
+    pub exr_half: bool,
     /// The part of the picture to keep, as fractions of its size: left, top, right, bottom.
     pub region: Option<[f32; 4]>,
     /// Filter the noise out of finished pictures.
@@ -391,6 +393,7 @@ impl Default for RenderConfig {
             frame_step: 1,
             format: OutputFormat::Png,
             passes: Vec::new(),
+            exr_half: false,
             region: None,
             denoise: false,
             exposure: 0.0,
@@ -431,6 +434,7 @@ impl RenderConfig {
             frame_step: self.frame_step.clamp(1, 10_000),
             format: self.format,
             passes,
+            exr_half: self.exr_half,
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
