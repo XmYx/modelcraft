@@ -177,7 +177,7 @@ Weight: 5
 | Stale steps degrade gracefully | M | X | S | A step whose selection no longer fits is skipped and flagged, never fatal |
 | Generators as objects (cage of a child) | C | D | M | Smooth cage |
 | Deformers as children | C M | D | M | Bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta smooth, displace, shrink-wrap and formula, in one stack order with blend shapes, lattices, clusters and skins |
-| Node view of the dependency graph | M | M | L | |
+| Node view of the dependency graph | M | P | L | Scene Nodes (`scene_nodes_ui`) shows every object as a node with its parent link, so a deformer, field or clone modifier is seen feeding the object it sits under; links are made and cut from the keyboard or by dragging, each one undo step (`scene_nodes_ui_tests`). Targets, constraints and formula drivers are not drawn as links yet |
 | Connect any attribute to any other | M | P | M | A formula on any keyable number (`=@Lever.rotate.z`, typed into the field) or a driven key makes one attribute follow another, ordered and cycle-checked with the constraints; no wiring view and no vector or colour connections |
 | Utility nodes: math, conditions, remap, vector ops | C M | M | M | |
 | Expressions and driven keys | C M | P | M | Formulas over the frame, time and any attribute of any object (a small safe language: arithmetic, comparisons, 24 functions; property-tested against hostile text) and driven keys through a curve, both ordered with the constraints; typed as `=` into any keyable field in Properties, with errors and cycles shown in the field; parsed once, solved once per change and capped in work per frame; the driven curve has no editor yet, formulas give one number (no vectors or strings) |
@@ -192,7 +192,7 @@ Weight: 4
 |---|---|---|---|---|
 | Cube, plane, sphere, cylinder, cone, torus | C M Z | D | S | With UVs and segments |
 | Rounded cube / quad sphere (cube-mapped) | C M Z | D | S | The sculpting base |
-| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | P | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron and icosahedron are Create-menu primitives with editable parameters and UVs; the helix waits for splines |
+| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | P | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron and icosahedron are Create-menu primitives with editable parameters and UVs; a helix exists as a spline (Spline menu, sweepable), not as a mesh primitive |
 | Extruded 3D text | C M | M | M | |
 | Terrain / landscape generator | C | D | M | Seeded fractal-noise height field: size, height, segments, feature scale, octaves and seed in Properties; no erosion or sculpt-in-place yet |
 | Extrude, lathe, loft and sweep generators from splines | C M | D | L | Extrude (axis, steps, caps, holes from nested splines), revolve (any angle, caps, axis points shared), loft (aligned sections, smooth or straight, caps) and sweep (rotation-minimizing frame, end scale, twist, roll, caps) as live generators over spline children, with UVs, undo, commands, export and nesting inside other generators |
@@ -238,12 +238,12 @@ Weight: 9
 | Connect vertices / split polygons | C M | D | S | Connect Vertices step (Shift+J): two corners of a face split it, three or more are joined in order; neighbours and single vertices say why nothing happens |
 | Knife, slice and plane cut | C M | D | M | Slice by Plane (both halves kept, by numbers or limited to selected faces); Knife (C) drags a line, Knife by Numbers types its ends and view; visible-faces-only means faces turned away, not occlusion; a cut that ends inside a face leaves that face whole |
 | Merge vertices, weld by distance | C M | D | S | |
-| Collapse edges and faces to a point | C M | M | S | |
+| Collapse edges and faces to a point | C M | D | S | Collapse to Point (Mesh menu, palette): each connected run of selected edges, patch of selected faces or edge-joined group of selected vertices becomes one vertex at its centre; faces left with two corners go; a `CollapseToPoint` history step (`crates/ops/src/polyedit.rs`) |
 | Delete vertices, edges, faces | C M Z | D | S | |
 | Move, rotate, scale components | C M Z | D | S | Gizmo or numbers, recorded as a history step |
 | Triangulate and flip normals | C M | D | S | |
-| Quadrangulate (triangles to quads) | C M | M | S | |
-| Spin edges, poke faces | C M | M | S | |
+| Quadrangulate (triangles to quads) | C M | D | S | Triangles to Quads (Mesh menu, palette): flattest, squarest convex pairs join first, within 40° of each other; patches, UV and colour seams stay apart; selected faces or the whole mesh; a `Quadrangulate` history step |
+| Spin edges, poke faces | C M | D | S | Spin Edges turns each selected inner edge one corner on around its two faces (any polygons, corner counts kept; borders, seams and turns that already exist are skipped and reported); Poke Faces fans the selected faces (or all) to a centre vertex; both history steps with UVs and colours carried |
 | Bridge two faces, fill a hole | C M Z | D | M | Both as history steps |
 | Bridge edge loops, grid fill | C M Z | M | M | |
 | Separate, combine, detach and duplicate faces | C M Z | M | S | |
@@ -413,7 +413,7 @@ Weight: 8
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Real-time viewport PBR | C M Z | P | M | Rasterized studio lighting; no shadows or image lighting |
+| Real-time viewport PBR | C M Z | P | M | Rasterized studio lighting: a key, fill and rim set that turns with the view and a highlight sharpened by roughness; metalness, maps and scene lights are not shown, no shadows or image lighting |
 | Path tracing on the CPU | C M R | D | XL | `craft-render-core`: unidirectional, all cores, deterministic per seed; checked against analytic lights and a furnace test. Which surface, light and output features it carries is counted in their own rows |
 | Path tracing on the GPU | C R | D | XL | `craft-render-gpu`: everything the CPU path renders, as one wgpu compute pipeline (Vulkan, Metal, DX12): the full layered surface model, textures, normal and bump maps, cut-outs, absorbing glass, every light type, panorama lighting with importance sampling, the light tree and the feature images; 30–50× the 24-thread CPU on an RTX 4090 ([performance.md](performance.md)); software BVH traversal by default, with optional hardware ray queries (feature `hw-ray-query`, `--hardware-rays`; about 8× on a 2 M triangle scene, Vulkan only); a scene too large for the device's buffers falls back to the CPU |
 | One scene, matching CPU and GPU results | R | D | L | Same samples, same estimator: tests hold the two images to a relative MSE under 0.002 on the Cornell box, the layered-material showcase, a panorama-lit studio, a many-light street, an interior and a scene of cut-outs and maps (measured: 0.0001 or less), and the feature images to matching means |
@@ -422,7 +422,7 @@ Weight: 8
 | Adaptive sampling with a noise threshold | R | M | M | |
 | Progressive mode | R | D | M | Passes accumulate on one film; any number of passes equals one render of the same sample count |
 | Bucket mode | R | M | M | |
-| Interactive preview render with live edits | C M R | P | L | Render View (F9) restarts on scene, material and camera changes; not during a sculpt stroke, no region, no light or exposure controls |
+| Interactive preview render with live edits | C M R | P | L | Render View (F9) restarts on scene, material and camera changes and on its own lighting choice (studio, daylight with sun height and direction, or a panorama with its turn); not during a sculpt stroke, no region and no exposure control in the view |
 | Denoiser | C R | P | L | `craft-render-denoise`: the variance-guided filter for the Render View while passes arrive and a first-order regression filter on the two half renderings for finished pictures and `--denoise` (2.6 to 125× lower error from 4 spp on the benchmark scenes, [performance.md](performance.md)); CPU only, no firefly handling, history under camera motion blurs, no learned denoiser |
 | Path controls: bounces per type, clamping, sample limits | R | P | S | Total bounces, indirect clamp and sample count; not per lobe type |
 | Instanced geometry at render time | C M R | M | L | |
@@ -451,7 +451,7 @@ Weight: 6
 | Render-time displacement with adaptive subdivision | C M R | M | L | |
 | Motion blur: transform and deformation | C M R | M | L | |
 | Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop and focus distance (keyable) and renders use them, on CPU and GPU; no bokeh shapes, no focus picking |
-| Physical camera: exposure, white balance, lens distortion | C M R | M | S | |
+| Physical camera: exposure, white balance, lens distortion | C M R | P | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); no white balance or lens distortion |
 | Caustics and path guiding | R | P | L | Path guiding on the CPU: a hash grid over the scene learns, per cell, where light arrives from and a radiance cache; paths sample from it mixed with the BSDF, and are ended or split by their expected contribution (`--guiding --splitting`, "Learn where light comes from" in the Render View); same expected image, tested. Fixed 16×16 directions per cell, so sharp caustics from a small sun on a near-mirror are still noisy ([performance.md](performance.md)); no GPU port, no caustics-specific method (photon mapping, manifold walks) |
 | Render passes (AOVs) and ID mattes | C M R | P | M | First-hit albedo, world normal, depth, screen motion and per-pixel variance accumulate with the image on the CPU and the GPU path and are written into the `.exr`; the project chooses which layers an `.exr` holds (Render Settings, Passes, and `--passes`); no ID mattes, no per-light or per-lobe passes |
 | OpenEXR output: multi-layer, half and float | C M R | P | M | `modelcraft-cli render -o file.exr`: one part of 32-bit float channels, linear radiance plus the feature layers by name, through craft-exr, written by the frame queue (Render Settings, Save: EXR) and the CLI, cut to the project's region; no half floats, multi-part files or metadata, and the Render View's Save Image is PNG |
@@ -495,7 +495,7 @@ Weight: 8
 | Animation layers | C M | D | M | Adding and replacing layers with weight, mute, solo and lock; the weight can be keyed and fades the layer over time; layers move up and down the stack; keys go to the active layer and keying a pose solves for the layer's value; flatten to the base |
 | Motion paths and ghosting | C M | P | M | Paths of selected moving objects in the viewport with a tick per frame and a mark per key, following animated parents; ghosts three steps before and after the current frame (joints as bones, other objects as axis crosses, from the curves); no mesh ghosts, paths are not editable |
 | Viewport preview capture (playblast) | C M | M | S | |
-| Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; there are no simulations to bake |
+| Bake constraints and simulations to keys | C M | P | S | Bake Constraints to Keys samples the solved transforms over a range into curves (angles kept continuous) and switches the constraints off, in one undo step; simulations (rigid bodies, cloth, particles, hair) bake to per-frame caches, not to keys: there is no command that turns a rigid body's cached motion into transform keys |
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
 | Follow a spline | C M | M | S | |
 | Audio in the timeline | C M | M | S | |
@@ -513,8 +513,8 @@ Weight: 6
 |---|---|---|---|---|
 | Rigid bodies with collisions and constraints | C M | D | L | Active and passive bodies (a passive one follows its keyed animation) with box, sphere, hull and triangle-mesh colliders, gravity, friction, bounciness, damping, sleeping, continuous collision detection and 16 collision groups; fixed, hinge, ball, slider and spring joints to another body or the world, with angle or distance limits and a motor or a spring on hinges and sliders; baked together as one world (Rapier, deterministic) from the Simulation panel in the background or `sim bake`; the panel edits every body setting, the joint list (add, remove, kind, joined body, anchor, axis, limits, motor, spring) and the groups by name, and the viewport draws each joint; tests bound energy gain and penetration depth and cover motors, slider limits, springs and groups; joints are placed by typing, not by dragging in the viewport |
 | Soft bodies | C M | M | L | |
-| Cloth | C M | P | L | XPBD on any mesh: stretch, shear and dihedral bend with a stiffness each, pins by vertex list, by sculpt mask or following an object, collisions with every other mesh or a chosen list (moving, deformed and baked colliders included) with friction, self collision, wind with turbulence; baked through `sim bake` and played from the cache; tests cover hanging, draping on a sphere and a box without penetration, moving floors, friction carrying, pins, wind and determinism; no panel or viewport tools, no tearing, no cloth-sculpt brushes, cloth does not push its colliders |
-| Particles: emitters, birth and death, per-particle attributes | C M | P | L | Point, surface (along the normal) and volume emitters with rate, burst, lifetime, speed and cone spread with variations, inherited emitter speed, a pool of up to a million slots cached per frame, swept collisions with bounce and friction against any mesh, drawn as instances (sphere or any mesh inside the system) in the viewport, the export and the path-traced render; no per-particle attributes beyond position and a size fixed per slot (no age, colour or velocity channels), no particle-particle collision, no sprites or trails, no panel |
+| Cloth | C M | P | L | XPBD on any mesh: stretch, shear and dihedral bend with a stiffness each, pins by vertex list, by sculpt mask or following an object, collisions with every other mesh or a chosen list (moving, deformed and baked colliders included) with friction, self collision, wind with turbulence; baked through `sim bake` and played from the cache; edited in the Simulation panel (stiffnesses, damping, thickness, friction, iterations, collisions, wind, gravity, pins from the vertex selection or the sculpt mask); tests cover hanging, draping on a sphere and a box without penetration, moving floors, friction carrying, pins, wind and determinism; no viewport tools, no tearing, no cloth-sculpt brushes, cloth does not push its colliders |
+| Particles: emitters, birth and death, per-particle attributes | C M | P | L | Point, surface (along the normal) and volume emitters with rate, burst, lifetime, speed and cone spread with variations, inherited emitter speed, a pool of up to a million slots cached per frame, swept collisions with bounce and friction against any mesh, drawn as instances (sphere or any mesh inside the system) in the viewport, the export and the path-traced render; no per-particle attributes beyond position and a size fixed per slot (no age, colour or velocity channels), no particle-particle collision, no sprites or trails; emitter, rates, life, speed, forces, collisions and pool size are edited in the Simulation panel, attractors only by command |
 | Forces: gravity, wind, turbulence, vortex, attract | C M | P | M | Settings of each system, not objects in the scene: particles take gravity, drag, wind with turbulence, a noise acceleration field and any number of attractors and vortices with a falloff radius; cloth takes gravity and wind with turbulence; rigid bodies take gravity only |
 | Smoke and fire | C M | M | XL | |
 | Liquids | C M | M | XL | |
