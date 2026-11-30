@@ -70,6 +70,12 @@ fn with_colors(m: &PolyMesh, colors: &[[f32; 4]]) -> OpResult {
 /// Stamp the brush at each point in turn. `falloff` maps the distance from the point as a share
 /// of the radius (0 at the centre, 1 at the rim) to a weight (1 at the centre).
 pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32) -> f32) -> OpResult {
+    stroke_with_pressure(m, points, &[], brush, falloff)
+}
+
+/// [`stroke`] with the pen pressure (0 to 1) at each point scaling its strength; points past the
+/// end of `pressure` (or all of them, when it is empty) stamp at full strength.
+pub fn stroke_with_pressure(m: &PolyMesh, points: &[Vec3], pressure: &[f32], brush: &Brush, falloff: &dyn Fn(f32) -> f32) -> OpResult {
     let Some(color) = clean_color(brush.color) else { return Err(OpError::Invalid("the colour is not a number".into())) };
     if !(brush.radius.is_finite() && brush.radius > 1e-9) || !brush.strength.is_finite() {
         return Err(OpError::Invalid("the brush needs a positive radius and a strength".into()));
@@ -92,7 +98,8 @@ pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32
     let by_vertex = corners_by_vertex(m);
     let mut colors = start(m);
     let (mut updates, mut looked) = (0usize, 0usize);
-    for p in points.iter().filter(|p| p.is_finite()) {
+    for (i, p) in points.iter().enumerate().filter(|(_, p)| p.is_finite()) {
+        let press = pressure.get(i).copied().filter(|x| x.is_finite()).map_or(1.0, |x| x.clamp(0.0, 1.0));
         let (cx, cy, cz) = key(*p);
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -105,7 +112,7 @@ pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32
                         if d >= r {
                             continue;
                         }
-                        let w = (strength * falloff(d / r)).clamp(0.0, 1.0);
+                        let w = (strength * press * falloff(d / r)).clamp(0.0, 1.0);
                         if w <= 0.0 {
                             continue;
                         }
@@ -442,5 +449,20 @@ mod tests {
         let mut no_uv = g.clone();
         no_uv.clear_uvs();
         assert!(colors_from_picture(&no_uv, w, h, &pixels).is_err());
+    }
+
+    #[test]
+    fn pressure_scales_each_stamp_and_missing_or_bad_values_count_as_full() {
+        let g = crate::primitives::Primitive::Plane { width: 2.0, depth: 2.0, segments: 8 }.build().unwrap();
+        let red_at = |m: &PolyMesh| m.corner_colors().iter().map(|c| 1.0 - c[1]).fold(0.0f32, f32::max);
+        let full = stroke_with_pressure(&g, &[Vec3::ZERO], &[], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        let light = stroke_with_pressure(&g, &[Vec3::ZERO], &[0.25], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        let none = stroke_with_pressure(&g, &[Vec3::ZERO], &[0.0], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        assert!((red_at(&full) - 1.0).abs() < 1e-5);
+        assert!((red_at(&light) - 0.25).abs() < 1e-5, "{}", red_at(&light));
+        assert!(red_at(&none) < 1e-6);
+        let nan = stroke_with_pressure(&g, &[Vec3::ZERO], &[f32::NAN], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        assert_eq!(nan, full, "a pressure that is not a number counts as full");
+        assert_eq!(stroke(&g, &[Vec3::ZERO], &red(1.0, 1.0), &|_| 1.0).unwrap(), full);
     }
 }

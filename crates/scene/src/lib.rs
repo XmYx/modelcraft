@@ -413,6 +413,9 @@ pub enum StepOp {
         erase: bool,
         #[serde(default)]
         falloff: modelcraft_sculpt::brush::Falloff,
+        /// Pen pressure at each point, 0 to 1 (empty: full pressure everywhere).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pressure: Vec<f32>,
     },
     /// Give every corner its own colour: RGBA8 (sRGB colour) as eight hex digits a corner, in
     /// corner order (made by reading a picture through the UVs). A list that no longer fits the
@@ -837,7 +840,7 @@ impl StepOp {
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
-            StepOp::PaintStroke { points, .. } => points.len() * 12,
+            StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
