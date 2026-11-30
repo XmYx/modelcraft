@@ -1,0 +1,1 @@
+- Scene panel: each row has an in-renders switch, shows its tags, and has a material swatch you can drag onto another object to copy the material.

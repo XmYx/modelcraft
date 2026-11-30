@@ -85,12 +85,13 @@ pub(crate) fn world_ray(cam: &Camera, rect: Rect, p: Pos2) -> Ray {
 }
 
 /// Objects drawn as surfaces: meshes, cages, clone generators and particle systems, not cage inputs, groups or deformers.
-fn drawables(scene: &Scene) -> Vec<ObjectId> {
+fn drawables(app: &ModelApp) -> Vec<ObjectId> {
+    let scene = &app.doc.scene;
     scene
         .tree_order()
         .into_iter()
         .map(|(id, _)| id)
-        .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id))
+        .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id) && crate::view_extras::shown(app, *id))
         .filter(|id| {
             matches!(
                 scene.get(*id).map(|o| &o.kind),
@@ -104,7 +105,7 @@ fn drawables(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Cloner { .. }
                         | ObjectKind::Instance { .. }
                 )
-            ) || scene.is_particles(*id)
+            ) || scene.is_instancer(*id)
         })
         .collect()
 }
@@ -243,6 +244,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     }
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
+    crate::view_extras::overlay(app, ui, i, rect);
     crate::view_header::stats_overlay(app, ui, i, rect);
     crate::view_header::header(app, ui, i, rect);
 }
@@ -250,7 +252,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
 /// One accessible node per object, so screen readers can hear what the viewport shows and what
 /// is selected (the viewport itself is a drawn surface).
 fn publish_objects(app: &ModelApp, ui: &egui::Ui, parent: egui::Id) {
-    for o in app.doc.scene.objects().iter().take(500) {
+    for o in app.doc.scene.objects().iter().filter(|o| crate::view_extras::shown(app, o.id)).take(500) {
         let nid = parent.with(("object", o.id.0));
         let selected = app.selection.contains(&o.id);
         ui.ctx().accesskit_node_builder(nid, |n| {
@@ -664,7 +666,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     let mut best: Option<(f32, ObjectId)> = None;
-    for id in drawables(&app.doc.scene) {
+    for id in drawables(app) {
         if app.doc.scene.get(id).is_some_and(|o| o.template) {
             continue;
         }
@@ -730,7 +732,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
         if app.mode == SelectMode::Object { app.selection.clear() } else { app.components.clear() }
     }
     if app.mode == SelectMode::Object {
-        for id in drawables(&app.doc.scene) {
+        for id in drawables(app) {
             if app.doc.scene.get(id).is_some_and(|o| o.template) {
                 continue;
             }
@@ -874,7 +876,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     if i == app.active_view && aspect.is_finite() && aspect > 0.0 {
         app.uv.view_aspect = aspect;
     }
-    let ids = drawables(&app.doc.scene);
+    let ids = drawables(app);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
@@ -936,11 +938,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
 type Item = (ObjectId, Option<Arc<PolyMesh>>, Mat4, [f32; 4]);
 const WHITE: [f32; 4] = [1.0; 4];
 
-/// The object whose material colours `o`: a clone generator or particle system is coloured by its source.
+/// The object whose material colours `o`: a clone generator, particle system or instanced fur is
+/// coloured by its source.
 fn material_source<'a>(scene: &'a Scene, o: &'a Object) -> &'a Object {
     match &o.kind {
         ObjectKind::Cloner { .. } => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
-        ObjectKind::Sim { .. } if scene.is_particles(o.id) => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
+        ObjectKind::Sim { .. } | ObjectKind::Hair { .. } if scene.is_instancer(o.id) => {
+            scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c))
+        }
         _ => o,
     }
 }
@@ -962,6 +967,9 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
         out.extend(line(a.into(), b.into(), color));
     }
     for (a, b, color) in crate::hair_ui::guide_lines(app) {
+        out.extend(line(a.into(), b.into(), color));
+    }
+    for (a, b, color) in crate::sim_joints_ui::joint_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
     for (a, b, color) in crate::stage_ui::lines(app, i) {
