@@ -928,8 +928,9 @@ mod tests {
             Deformer::default_of(k).unwrap().apply(&mut m, Mat4::IDENTITY);
             m.validate().unwrap();
             assert_eq!(m.face_count(), base.face_count());
-            // Delta smoothing and shrink-wrapping need more than the mesh: see their own tests.
-            if !matches!(*k, "delta_smooth" | "shrink_wrap") {
+            // Delta smoothing and the deformers with a target object need more than the mesh:
+            // see their own tests.
+            if *k != "delta_smooth" && !Deformer::default_of(k).unwrap().needs_target() {
                 assert!(m.positions() != base.positions(), "{k} did nothing");
             }
         }
