@@ -54,10 +54,12 @@ impl SavedView {
 /// Put `view` in the list, replacing the one with its name; refused when the list is full.
 pub fn save(views: &mut Vec<SavedView>, view: &SavedView) -> Result<(), String> {
     let view = view.sanitized().ok_or_else(|| "a saved view needs a name".to_string())?;
-    match views.iter_mut().find(|v| v.name == view.name) {
-        Some(slot) => *slot = view,
-        None if views.len() >= MAX_VIEWS => return Err(format!("a project keeps at most {MAX_VIEWS} saved views")),
-        None => views.push(view),
+    if let Some(slot) = views.iter_mut().find(|v| v.name == view.name) {
+        *slot = view;
+    } else if views.len() >= MAX_VIEWS {
+        return Err(format!("a project keeps at most {MAX_VIEWS} saved views"));
+    } else {
+        views.push(view);
     }
     Ok(())
 }
