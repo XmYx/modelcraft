@@ -1,0 +1,1 @@
+- File ▸ Reference File… brings in a model or another project as a locked group that follows the file: Reload References (Ctrl+Alt+R) reads changed files again, and a reference can be shown as boxes, unloaded, pointed at another file or made local.

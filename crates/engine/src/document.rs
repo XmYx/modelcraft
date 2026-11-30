@@ -929,6 +929,7 @@ impl Document {
             | Command::EnableStep { id, .. }
             | Command::RemoveStep { id, .. }
             | Command::Collapse { id } => vec![*id],
+            Command::Link(l) => crate::links::targets(l),
             _ => return Ok(()),
         };
         for id in ids {
@@ -1336,6 +1337,7 @@ impl Document {
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
+            Command::Link(c) => crate::links::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
