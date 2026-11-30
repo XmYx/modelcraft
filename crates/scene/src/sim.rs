@@ -130,6 +130,8 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
     let mut errors = Vec::new();
     let mut points: Vec<Vec3> = Vec::new();
     let mut shown = false;
+    // The faces a tearing cloth has lost by this frame.
+    let mut torn: Option<Vec<bool>> = None;
     for (_, s) in sims {
         let Some(cache) = &s.cache else { continue };
         if cache.points() != mesh.vertex_count() {
@@ -138,6 +140,12 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
         }
         if cache.sample(scene.anim.frame, &mut points) {
             shown = true;
+            if let (SimKind::Cloth(c), Some(attrs)) = (&s.kind, &s.attributes) {
+                let mut mask: Vec<Vec3> = Vec::new();
+                if c.tear > 0.0 && attrs.points() == mesh.vertex_count() && attrs.sample(scene.anim.frame, &mut mask) {
+                    torn = Some(modelcraft_sim::cloth::torn_faces(&mask, mesh.face_count()));
+                }
+            }
         }
     }
     if !shown {
@@ -150,13 +158,19 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
             *p = mesh.positions().get(i).copied().unwrap_or(Vec3::ZERO);
         }
     }
-    match out.set_positions(&points) {
-        Ok(()) => (Some(out), errors),
-        Err(e) => {
-            errors.push(e.to_string());
-            (None, errors)
+    if let Err(e) = out.set_positions(&points) {
+        errors.push(e.to_string());
+        return (None, errors);
+    }
+    // Torn faces go; every vertex stays, so the cache still lines up with the mesh.
+    if let Some(torn) = torn.filter(|t| t.iter().any(|d| *d)) {
+        let kept = out.to_polygons().into_iter().zip(torn).filter(|(_, gone)| !gone).map(|(p, _)| p).collect();
+        match PolyMesh::build(out.positions().to_vec(), kept) {
+            Ok((m, _)) => out = m,
+            Err(e) => errors.push(e.to_string()),
         }
     }
+    (Some(out), errors)
 }
 
 /// The baked cache of the visible rope inside a spline object, if it has one.

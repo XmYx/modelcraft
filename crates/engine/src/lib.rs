@@ -117,6 +117,8 @@ mod sim_smoke_tests;
 #[cfg(test)]
 mod sim_soft_tests;
 #[cfg(test)]
+mod sim_tear_tests;
+#[cfg(test)]
 mod sim_tests;
 #[cfg(test)]
 mod spline_tests;

@@ -125,10 +125,15 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         let half = full.size() * 0.5;
         for i in 0..4 {
             let min = full.min + egui::vec2(if i % 2 == 1 { half.x } else { 0.0 }, if i >= 2 { half.y } else { 0.0 });
-            view_ui(app, ui, i, Rect::from_min_size(min, half).shrink(1.0));
+            let rect = Rect::from_min_size(min, half).shrink(1.0);
+            if i == app.active_view.min(3) {
+                crate::capture_ui::note_view(app, rect);
+            }
+            view_ui(app, ui, i, rect);
         }
     } else {
         let i = app.active_view.min(3);
+        crate::capture_ui::note_view(app, full);
         view_ui(app, ui, i, full);
     }
 }

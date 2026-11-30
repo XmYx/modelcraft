@@ -368,3 +368,92 @@ fn a_sheet_dropped_on_a_box_never_goes_into_it() {
     let centre = cache.frame(71).unwrap()[8 * 17 + 8];
     assert!((0.5..0.58).contains(&centre.y), "{centre:?}");
 }
+
+/// A soft sheet hanging from its top row under heavy gravity, tearing at `tear` (0: off).
+fn heavy_sheet(tear: f32) -> ClothSolver {
+    let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+    let settings = ClothSettings { stretch: 0.3, gravity: [0.0, -60.0, 0.0], collide: false, pinned: top_row(8), tear, ..ClothSettings::default() };
+    ClothSolver::new(desc(pts, quads, settings), None).unwrap()
+}
+
+fn bake_torn(s: &mut ClothSolver) -> (FrameCache, Option<FrameCache>) {
+    crate::bake_with_attributes(s, &cfg(48, 4), &mut Silent).unwrap()
+}
+
+fn lowest(c: &FrameCache, f: usize) -> f32 {
+    c.frame(f).unwrap().iter().map(|p| p.y).fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn an_overstretched_sheet_tears_from_its_pins_and_the_torn_part_falls() {
+    let mut torn = heavy_sheet(1.15);
+    let (points, mask) = bake_torn(&mut torn);
+    let mask = mask.expect("a tearing cloth bakes which faces are gone");
+    assert!(torn.torn_count() > 0, "the sheet tore");
+    // The baked mask of the last frame says the same as the solver.
+    let last = torn_faces(mask.frame(47).unwrap(), 64);
+    assert_eq!(last.iter().filter(|t| **t).count(), torn.torn_count());
+    // Once torn, a face stays torn.
+    let mut before = vec![false; 64];
+    for f in 0..48 {
+        let now = torn_faces(mask.frame(f).unwrap(), 64);
+        assert!(before.iter().zip(&now).all(|(b, n)| !*b || *n), "frame {f}: a torn face came back");
+        before = now;
+    }
+    assert!(!torn_faces(mask.frame(0).unwrap(), 64).iter().any(|t| *t), "nothing is torn at the start");
+    // The torn part falls away; without tearing the sheet stays on its pins.
+    let mut whole = heavy_sheet(0.0);
+    let (kept, none) = bake_torn(&mut whole);
+    assert!(none.is_none(), "a cloth that does not tear bakes no attributes");
+    assert_eq!(whole.torn_count(), 0);
+    assert!(lowest(&points, 47) < -10.0, "the torn part fell: lowest {}", lowest(&points, 47));
+    assert!(lowest(&kept, 47) > -10.0, "the whole sheet hangs: lowest {}", lowest(&kept, 47));
+}
+
+#[test]
+fn a_gently_hanging_cloth_with_tearing_on_does_not_tear_and_the_tear_bakes_the_same_bits() {
+    let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+    let settings = ClothSettings { collide: false, pinned: top_row(8), tear: 2.0, ..ClothSettings::default() };
+    let mut s = ClothSolver::new(desc(pts, quads, settings), None).unwrap();
+    let (_, mask) = bake_torn(&mut s);
+    assert_eq!(s.torn_count(), 0);
+    let mask = mask.unwrap();
+    assert!((0..48).all(|f| mask.frame(f).unwrap().iter().all(|a| *a == Vec3::ZERO)));
+    // The same tearing sheet bakes to the same bits twice.
+    let (a_pts, a_mask) = bake_torn(&mut heavy_sheet(1.15));
+    let (b_pts, b_mask) = bake_torn(&mut heavy_sheet(1.15));
+    let bits = |c: &FrameCache| {
+        (0..c.frames()).flat_map(|f| c.frame(f).unwrap().iter().flat_map(|p| p.to_array().map(f32::to_bits)).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&a_pts), bits(&b_pts));
+    assert_eq!(bits(&a_mask.unwrap()), bits(&b_mask.unwrap()));
+}
+
+#[test]
+fn hostile_tear_settings_are_repaired_and_soft_bodies_do_not_tear() {
+    let fix = |tear: f32| {
+        let mut s = ClothSettings { tear, ..ClothSettings::default() };
+        s.sanitize();
+        s.tear
+    };
+    assert_eq!(fix(f32::NAN), 0.0);
+    assert_eq!(fix(-3.0), 0.0);
+    assert_eq!(fix(0.5), MIN_TEAR);
+    assert_eq!(fix(1e9), MAX_TEAR);
+    assert_eq!(fix(f32::INFINITY), 0.0);
+    let mut soft = ClothSettings { tear: 2.0, ..ClothSettings::soft() };
+    soft.sanitize();
+    assert_eq!(soft.tear, 0.0, "a soft body keeps its volume whole");
+    // The torn faces ride three to a point: a cloth with more faces than that cannot tear.
+    let pts = vec![Vec3::ZERO, Vec3::X, Vec3::Z];
+    let many = vec![vec![0, 1, 2]; 10];
+    let tearing = ClothSettings { tear: 2.0, ..ClothSettings::default() };
+    assert!(matches!(ClothSolver::new(desc(pts.clone(), many.clone(), tearing), None), Err(SimError::Invalid(_))));
+    assert!(ClothSolver::new(desc(pts, many, ClothSettings::default()), None).is_ok(), "without tearing it still bakes");
+    // Decoding reads only what is there.
+    assert_eq!(torn_faces(&[Vec3::new(1.0, 0.0, 0.4)], 5), vec![true, false, false, false, false]);
+    // Old projects have no tear field and read as not tearing.
+    let old: ClothSettings = serde_json::from_str(&serde_json::to_string(&ClothSettings::default()).unwrap().replace(",\"tear\":0.0", "")).unwrap();
+    assert_eq!(old.tear, 0.0);
+    assert!(!serde_json::to_string(&ClothSettings::default()).unwrap().contains("tear"));
+}
