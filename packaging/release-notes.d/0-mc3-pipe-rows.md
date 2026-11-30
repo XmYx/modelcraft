@@ -1,0 +1,1 @@
+- OpenEXR panoramas (`.exr`) can now light the scene, like Radiance HDR ones, from a Dome light, the Render View and `modelcraft-cli render --env`.
