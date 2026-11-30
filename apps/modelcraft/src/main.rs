@@ -148,6 +148,8 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+#[cfg(test)]
+mod sculpt_curve_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
