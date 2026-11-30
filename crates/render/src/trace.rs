@@ -6,13 +6,13 @@
 //! rig when it has none. The camera is the scene's render camera object, else the viewport's.
 //! The path tracer itself lives in the UI-free `craft-render-*` crates.
 
-use craft_render_core::shapes::quad;
+use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
 use craft_render_core::{Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError};
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
-use modelcraft_scene::stage::{LightKind, Placement};
+use modelcraft_scene::stage::{AreaShape, LightKind, Placement};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene};
 use std::sync::Arc;
 
@@ -545,8 +545,12 @@ fn scaled(image: &Image, power: Vec3) -> Image {
     image.try_map(Kind::Color, &Limits::default(), |p| [p[0] * power.x, p[1] * power.y, p[2] * power.z, p[3]]).unwrap_or_else(|_| image.clone())
 }
 
+/// Segments around a disk or sphere area light: round enough that its light differs from a true
+/// circle by under a percent (the inscribed polygon's area is 0.25 % short at 64).
+const AREA_SEGMENTS: u32 = 64;
+
 /// The scene's light objects as engine lights: points, spots and suns as analytic lights, an area
-/// light as a glowing rectangle, a dome as the environment.
+/// light as a glowing rectangle, disk or sphere, a dome as the environment.
 fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], options: &ExportOptions) -> Result<(), SceneError> {
     for id in lights {
         let Some(ObjectKind::Light { light }) = scene.get(*id).map(|o| &o.kind) else { continue };
@@ -565,13 +569,21 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
             })?,
             LightKind::Sun => b.add_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() })?,
             LightKind::Area => {
-                if power.max_element() <= 0.0 || light.size <= 0.0 || light.height <= 0.0 {
+                let flat = light.shape == AreaShape::Rectangle;
+                if power.max_element() <= 0.0 || light.size <= 0.0 || (flat && light.height <= 0.0) {
                     continue;
                 }
-                // The rectangle faces -Z: `e1 × e2` is its front.
-                let (hw, hh) = (light.size * 0.5, light.height * 0.5);
                 let material = b.add_material(TraceMaterial::emitter(power))?;
-                b.add_mesh(&quad(Vec3::new(-hw, -hh, 0.0), Vec3::Y * (2.0 * hh), Vec3::X * (2.0 * hw)), world, material)?;
+                let mesh = match light.shape {
+                    // The rectangle faces -Z: `e1 × e2` is its front.
+                    AreaShape::Rectangle => {
+                        let (hw, hh) = (light.size * 0.5, light.height * 0.5);
+                        quad(Vec3::new(-hw, -hh, 0.0), Vec3::Y * (2.0 * hh), Vec3::X * (2.0 * hw))
+                    }
+                    AreaShape::Disk => disk(Vec3::ZERO, Vec3::NEG_Z, light.size * 0.5, AREA_SEGMENTS),
+                    AreaShape::Sphere => uv_sphere(Vec3::ZERO, light.size * 0.5, AREA_SEGMENTS, AREA_SEGMENTS / 2),
+                };
+                b.add_mesh(&mesh, world, material)?;
             }
             LightKind::Dome => {
                 let picture = light.image.as_deref().filter(|_| options.linked_materials).and_then(|path| match load_panorama(path) {
@@ -934,6 +946,49 @@ mod tests {
             Some(gpu) => assert!((gpu - cpu).abs() < 0.03 * cpu, "gpu {gpu} cpu {cpu}"),
             None => eprintln!("skipped the GPU half: no adapter on this machine; the CPU reference covers the formula"),
         }
+    }
+
+    #[test]
+    fn disk_and_sphere_area_lights_match_their_closed_forms() {
+        use modelcraft_scene::Transform;
+        use modelcraft_scene::stage::{AreaShape, CameraData, LightData, LightKind};
+        // A grey floor (albedo 0.5) lit only by one area light of radiance 8 whose centre is 2 m
+        // above the floor point the camera looks at. The floor sends back albedo/π · E, with E
+        // on the axis: a disk of radius r facing down, π·L·r²/(r² + h²); a sphere of radius R
+        // at distance d, π·L·(R/d)² (Lambert's results for those shapes).
+        let render = |shape: AreaShape, size: f32| -> f64 {
+            let mut s = Scene::new();
+            let plane = s
+                .add(
+                    "Floor",
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Plane { width: 20.0, depth: 20.0, segments: 1 } }, steps: vec![] },
+                    None,
+                )
+                .unwrap();
+            s.edit(plane).unwrap().material = Material { base_color: [0.5, 0.5, 0.5, 1.0], metallic: 0.0, roughness: 1.0, ..Material::default() };
+            let down = glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+            let lamp = s.add("Lamp", ObjectKind::Light { light: LightData { size, shape, ..LightData::of(LightKind::Area) } }, None).unwrap();
+            s.edit(lamp).unwrap().transform = Transform { translation: Vec3::new(0.0, 2.0, 0.0), rotation: down, scale: Vec3::ONE };
+            // From the side and low, so the camera's rays pass under the lamp.
+            let eye = Vec3::new(6.0, 0.6, 0.0);
+            let look = glam::Quat::from_rotation_arc(Vec3::NEG_Z, (Vec3::ZERO - eye).normalize());
+            let cam = s.add("Camera", ObjectKind::Camera { camera: CameraData { focal_length: 600.0, ..CameraData::default() } }, None).unwrap();
+            s.edit(cam).unwrap().transform = Transform { translation: eye, rotation: look, scale: Vec3::ONE };
+            s.render.camera = Some(cam);
+            let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+            let t = export_scene(&s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert!(t.lights.analytic.is_empty() && !t.lights.emissive.is_empty(), "{shape:?}: the area light is glowing geometry, no studio rig");
+            centre_value(&render_image(Arc::new(t), RenderSettings { width: 16, height: 16, ..RenderSettings::default() }, 256).unwrap())
+        };
+        let (l, h) = (8.0f64, 2.0f64);
+        let disk = render(AreaShape::Disk, 1.0);
+        let want_disk = 0.5 * l * 0.25 / (0.25 + h * h);
+        assert!((disk - want_disk).abs() < 0.1 * want_disk, "disk {disk} want {want_disk}");
+        let sphere = render(AreaShape::Sphere, 1.0);
+        let want_sphere = 0.5 * l * (0.5f64 / h).powi(2);
+        assert!((sphere - want_sphere).abs() < 0.1 * want_sphere, "sphere {sphere} want {want_sphere}");
+        // A sphere lights the floor more than a disk of the same size, as the formulas say.
+        assert!(sphere > disk);
     }
 
     #[test]

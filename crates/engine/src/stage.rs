@@ -149,7 +149,10 @@ pub fn check_unlocked(doc: &Document, cmd: &StageCommand) -> Result<(), EngineEr
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("add_light", "Add a light: kind (point, spot, area, sun, dome), name?, parent?, transform?; it shines along its own -Z"),
-    ("set_light", "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?}"),
+    (
+        "set_light",
+        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights)}",
+    ),
     ("add_camera", "Add a camera looking along its own -Z: name?, parent?, transform?"),
     (
         "set_camera",
