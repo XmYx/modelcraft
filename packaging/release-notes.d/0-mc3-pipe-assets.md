@@ -1,0 +1,1 @@
+- The Asset Library (File ▸ Asset Library, Ctrl+Shift+L) lists the models, scenes, materials and panoramas in your library folders with pictures; Enter imports, opens or applies them.

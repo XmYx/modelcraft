@@ -1,0 +1,1 @@
+- Particles: colour particles by age or speed and change their size over their life; the result shows in the viewport and in renders.

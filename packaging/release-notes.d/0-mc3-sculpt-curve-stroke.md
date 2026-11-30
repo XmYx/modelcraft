@@ -1,0 +1,1 @@
+- Sculpting: a Curve stroke. Draw the line first; when you let go, the brush follows it evenly, smoothed, along the surface.
