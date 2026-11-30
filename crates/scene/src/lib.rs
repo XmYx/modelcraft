@@ -24,6 +24,7 @@ pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
