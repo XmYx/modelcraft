@@ -61,6 +61,8 @@ const CORE: &[&str] = &[
     "craft-render-gpu",
     "craft-render-guide",
     "craft-render-denoise",
+    "craft-render-substances",
+    "craft-render-farm",
 ];
 
 fn layers() -> Result<(), String> {

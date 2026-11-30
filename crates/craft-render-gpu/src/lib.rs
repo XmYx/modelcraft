@@ -379,9 +379,11 @@ pub struct GpuRenderer {
     accum: wgpu::Buffer,
     params: Params,
     samples: u32,
+    /// Number of the first sample this renderer draws.
+    sample_offset: u32,
     hardware: bool,
     /// Keeps the acceleration structures of the hardware path alive.
-    _accel: Option<Box<dyn std::any::Any>>,
+    _accel: Option<Box<dyn std::any::Any + Send>>,
 }
 
 fn storage<T: Pod>(ctx: &GpuContext, label: &'static str, data: &[T], fallback: T) -> Result<wgpu::Buffer, GpuError> {
@@ -420,8 +422,8 @@ type HardwareAccel = hw::Accel;
 type HardwareAccel = ();
 
 /// What a renderer keeps so that the acceleration structures outlive its bind group.
-fn keep_alive(hardware: Option<HardwareAccel>) -> Option<Box<dyn std::any::Any>> {
-    hardware.map(|a| Box::new(a) as Box<dyn std::any::Any>)
+fn keep_alive(hardware: Option<HardwareAccel>) -> Option<Box<dyn std::any::Any + Send>> {
+    hardware.map(|a| Box::new(a) as Box<dyn std::any::Any + Send>)
 }
 
 fn scoped<T>(ctx: &GpuContext, f: impl FnOnce() -> T) -> Result<T, GpuError> {
@@ -446,6 +448,9 @@ impl GpuRenderer {
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
         if !scene.curves.is_empty() {
             return Err(GpuError::Unsupported("hair curves"));
+        }
+        if !scene.media.is_empty() {
+            return Err(GpuError::Unsupported("smoke, fog and fire"));
         }
         let (w, h) = (settings.width, settings.height);
         let restir = settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
@@ -711,7 +716,8 @@ impl GpuRenderer {
             let accum = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("accumulation"),
                 size: accum_size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                // Copied out for the film, and cleared by `restart`.
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
             let mut buffers = vec![&params_buf, &nodes_buf, &tris_buf, &attrs_buf, &mats_buf, &lights_buf, &blob_buf, &words_buf, &accum];
@@ -760,6 +766,7 @@ impl GpuRenderer {
                     accum,
                     params,
                     samples: 0,
+                    sample_offset: 0,
                     hardware: is_hardware,
                     _accel: keep_alive(hardware),
                 };
@@ -815,6 +822,7 @@ impl GpuRenderer {
                 accum,
                 params,
                 samples: 0,
+                sample_offset: 0,
                 hardware: is_hardware,
                 _accel: keep_alive(hardware),
             }
@@ -826,6 +834,27 @@ impl GpuRenderer {
         self.hardware
     }
 
+    /// Start at sample number `first` instead of zero, as [`craft_render_core::Renderer::set_first_sample`]
+    /// does on the CPU: the film then holds the samples `first..` of the render. Call it before
+    /// the first pass.
+    pub fn set_first_sample(&mut self, first: u32) {
+        self.sample_offset = first.min(MAX_SAMPLES);
+    }
+
+    /// Forget the samples accumulated so far and start again at sample number `first`, keeping
+    /// the uploaded scene and the compiled kernels: the next range of a render split across
+    /// machines costs no new set-up. (Resampled lighting in its viewport mode keeps its history.)
+    pub fn restart(&mut self, ctx: &GpuContext, first: u32) -> Result<(), GpuError> {
+        scoped(ctx, || {
+            let mut enc = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("film restart") });
+            enc.clear_buffer(&self.accum, 0, None);
+            ctx.queue.submit([enc.finish()]);
+        })?;
+        self.samples = 0;
+        self.sample_offset = first.min(MAX_SAMPLES);
+        Ok(())
+    }
+
     /// Samples accumulated in every pixel so far.
     pub fn samples(&self) -> u32 {
         self.samples
@@ -833,7 +862,7 @@ impl GpuRenderer {
 
     /// Add `samples` samples to every pixel and wait for the GPU to finish them.
     pub fn render(&mut self, ctx: &GpuContext, samples: u32) -> Result<(), GpuError> {
-        let mut left = samples.min(MAX_SAMPLES - self.samples);
+        let mut left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
         let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let (gx, gy) = (self.params.size[0].div_ceil(8), self.params.size[1].div_ceil(8));
         if let Kernels::Restir(k) = &self.kernels {
@@ -844,7 +873,7 @@ impl GpuRenderer {
                 let batch = left.min(16);
                 scoped(ctx, || {
                     for _ in 0..batch {
-                        self.params.first_sample = self.samples;
+                        self.params.first_sample = self.sample_offset + self.samples;
                         self.params.samples = 1;
                         ctx.queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
                         let mut enc = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft restir") });
@@ -869,7 +898,7 @@ impl GpuRenderer {
         let per_dispatch = (WORK_PER_DISPATCH / pixels.max(1)).clamp(1, 64) as u32;
         while left > 0 {
             let n = left.min(per_dispatch);
-            self.params.first_sample = self.samples;
+            self.params.first_sample = self.sample_offset + self.samples;
             self.params.samples = n;
             scoped(ctx, || {
                 ctx.queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
@@ -1188,5 +1217,38 @@ pub(crate) mod tests {
             let settings = RenderSettings { width: 16, height: 16, integrator, ..RenderSettings::default() };
             assert!(matches!(GpuRenderer::new(&ctx, &scene, settings), Err(GpuError::Unsupported(_))));
         }
+    }
+
+    #[test]
+    fn ranges_of_samples_add_up_to_the_whole_render() {
+        let Some(ctx) = gpu() else { return };
+        let scene = scenes::cornell_box().unwrap();
+        let settings = RenderSettings { width: 32, height: 32, seed: 9, ..RenderSettings::default() };
+        let mut all = GpuRenderer::new(&ctx, &scene, settings).unwrap();
+        all.render(&ctx, 12).unwrap();
+        let whole = all.film(&ctx).unwrap();
+        // Samples 0..5, then 5..12 after a restart, as a node of a render farm draws them.
+        let mut r = GpuRenderer::new(&ctx, &scene, settings).unwrap();
+        r.render(&ctx, 5).unwrap();
+        let mut sum = r.film(&ctx).unwrap();
+        r.restart(&ctx, 5).unwrap();
+        assert_eq!(r.samples(), 0);
+        r.render(&ctx, 7).unwrap();
+        let second = r.film(&ctx).unwrap();
+        sum.merge(&second).unwrap();
+        assert_eq!(sum.samples, 12);
+        let close = |a: &[[f32; 3]], b: &[[f32; 3]]| craft_render_core::relative_mse(a, b) < 1e-9;
+        assert!(close(&sum.mean(), &whole.mean()));
+        // The two half renderings a denoiser reads add up as well.
+        assert!(close(&sum.halves().unwrap().1, &whole.halves().unwrap().1));
+        // A new renderer told where to start draws the same samples as the restarted one.
+        let mut fresh = GpuRenderer::new(&ctx, &scene, settings).unwrap();
+        fresh.set_first_sample(5);
+        fresh.render(&ctx, 7).unwrap();
+        assert!(close(&fresh.film(&ctx).unwrap().mean(), &second.mean()));
+        // Past the last sample there is nothing to draw.
+        fresh.restart(&ctx, u32::MAX).unwrap();
+        fresh.render(&ctx, 3).unwrap();
+        assert_eq!(fresh.samples(), 0);
     }
 }

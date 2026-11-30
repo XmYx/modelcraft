@@ -5,6 +5,7 @@
 
 mod bake_cmd;
 mod bench_cmd;
+mod farm_cmd;
 mod hair_cmd;
 mod macro_cmd;
 mod render_cmd;
@@ -72,10 +73,11 @@ Commands:
 
 fn usage() -> String {
     format!(
-        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
+        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
         script_cmd::USAGE,
         macro_cmd::USAGE,
         render_cmd::USAGE,
+        farm_cmd::USAGE,
         bench_cmd::USAGE,
         bake_cmd::USAGE,
         hair_cmd::USAGE,
@@ -298,10 +300,16 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         "batch-script" => script_cmd::batch(a, load, save),
         "render" => {
             let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", render_cmd::USAGE))?;
-            let report = render_cmd::run(arg(a, 0, "file or builtin:NAME")?, &out, &render_cmd::parse(a)?, load)?;
+            let source = arg(a, 0, "file or builtin:NAME")?;
+            let report = if a.iter().any(|x| x == "--nodes") {
+                farm_cmd::run(source, &out, a, &render_cmd::parse(a)?)?
+            } else {
+                render_cmd::run(source, &out, &render_cmd::parse(a)?, load)?
+            };
             println!("{report}");
             Ok(())
         }
+        "render-node" => farm_cmd::node(a),
         "serve" => serve(positional(a), flag(a, "--port").map(|p| p.parse::<u16>().map_err(|e| format!("--port: {e}"))).transpose()?),
         "call" => {
             let method = arg(a, 0, "method")?;
