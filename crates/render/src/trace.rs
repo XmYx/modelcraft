@@ -346,6 +346,7 @@ pub fn trace_camera(c: &Camera) -> TraceCamera {
         ortho_height: (c.projection == Projection::Orthographic).then(|| 2.0 * c.distance * (c.fov_y * 0.5).tan()),
         aperture_radius: 0.0,
         focus_distance: c.distance,
+        ..TraceCamera::default()
     }
 }
 
@@ -360,6 +361,10 @@ pub fn trace_camera_object(scene: &Scene, id: ObjectId, aspect: f32) -> Option<T
         ortho_height: d.orthographic.then_some(d.ortho_height),
         aperture_radius: d.aperture_radius(),
         focus_distance: d.focus_distance,
+        blades: d.blades,
+        blade_rotation: d.blade_rotation.to_radians(),
+        distortion: d.distortion,
+        white_balance: Vec3::from_array(d.white_balance_gain()),
     })
 }
 
@@ -394,7 +399,7 @@ pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
         .into_iter()
         .map(|(id, _)| id)
         .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id))
-        .filter(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) || scene.is_particles(*id))
+        .filter(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) || scene.is_instancer(*id))
         .collect()
 }
 

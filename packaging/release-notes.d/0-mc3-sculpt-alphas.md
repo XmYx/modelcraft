@@ -1,0 +1,1 @@
+- Sculpting: import your own images as brush stamps (Sculpt ▸ Import Stamp Picture…, or the end of the Stamp list). They are kept with the project and can be turned like the built-in stamps.

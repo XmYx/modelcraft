@@ -872,11 +872,12 @@ dependencies = [
 [[package]]
 name = "craft-exr"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
 dependencies = [
  "exr",
  "flate2",
  "half",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]

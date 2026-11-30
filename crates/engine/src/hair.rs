@@ -11,11 +11,11 @@ use glam::Vec3;
 use std::path::Path;
 
 use modelcraft_hair::{
-    Amount, Brush, CurveExport, Dab, DynamicsSettings, GrowSpec, InterpSpec, Limits, Stroke, Surface, SurfaceMaps, Symmetry, apply_stroke, bake_guides,
-    grow_guides, paint_map, to_glb,
+    Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps, Symmetry,
+    apply_stroke, bake_guides, grow_guides, paint_map, strands_to_mesh, to_glb,
 };
 use modelcraft_scene::hair::HairData;
-use modelcraft_scene::{ObjectId, ObjectKind, SceneError};
+use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, StepOp};
 use modelcraft_sim::{Silent, SimTiming};
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,45 @@ pub enum HairCommand {
     ClearBake {
         id: ObjectId,
     },
+    /// Instanced fur: place copies of the hair object's first mesh child (a plain feather card
+    /// without one) at the guides or the hairs, instead of drawing strands. `fur: null` turns it off.
+    SetFur {
+        id: ObjectId,
+        #[serde(default)]
+        fur: Option<FurSpec>,
+    },
+    /// Turn the curves into polygons as they are at the current frame: a new mesh object beside
+    /// the emitter, made of cards (flat strips facing away from the surface) or tubes. `curves`
+    /// picks the guides or the render hairs (at most `max`, a prefix of the groom).
+    ToMesh {
+        id: ObjectId,
+        #[serde(default)]
+        curves: StrandSet,
+        #[serde(default)]
+        geometry: Option<GeometrySpec>,
+        #[serde(default)]
+        max: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Grow fibres out of a mesh as polygons in one step: guides grown where the mesh's sculpt
+    /// mask is (everywhere without a mask, or with `masked: false`), turned into tubes or cards,
+    /// in a new mesh object that can be sculpted like any other.
+    Fibres {
+        mesh: ObjectId,
+        #[serde(default)]
+        grow: Option<GrowSpec>,
+        #[serde(default)]
+        geometry: Option<GeometrySpec>,
+        #[serde(default = "yes")]
+        masked: bool,
+        #[serde(default)]
+        name: Option<String>,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl HairCommand {
@@ -141,6 +180,9 @@ impl HairCommand {
             HairCommand::SetDynamics { .. } => "Hair dynamics settings".into(),
             HairCommand::Bake { .. } => "Bake hair dynamics".into(),
             HairCommand::ClearBake { .. } => "Clear hair bake".into(),
+            HairCommand::SetFur { .. } => "Fur copies".into(),
+            HairCommand::ToMesh { .. } => "Hair to polygons".into(),
+            HairCommand::Fibres { .. } => "Grow fibres".into(),
             HairCommand::Map { map: MapKind::Mask, .. } => "Hair mask".into(),
             HairCommand::Map { map: MapKind::Density, .. } => "Hair density".into(),
         }
@@ -167,6 +209,18 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("bake", "Simulate the guides over the frames and cache them (the timeline then plays the cache): id"),
     ("clear_bake", "Throw the baked cache away: id"),
+    (
+        "set_fur",
+        "Copies of the hair's first mesh child (a feather card without one) at each strand: id, fur {source (guides, strands), align (strand, normal), size, scale_by_length, size_variation, random_roll, max_instances, seed} or null to turn it off",
+    ),
+    (
+        "to_mesh",
+        "The curves as polygons in a new mesh object: id, curves? (guides, strands), geometry? {shape {type: card | tube, sides}, root_width, tip_width}, max?, name?",
+    ),
+    (
+        "fibres",
+        "Grow fibres out of a mesh as polygons: mesh, grow? (amount, length, length_jitter, points_per_strand, seed, lean, bend), geometry?, masked? (default true: only where the sculpt mask is), name?",
+    ),
     (
         "map",
         "Edit the mask or the density on the emitter's vertices: id, map (mask, density), edit (fill + value | invert | clear | paint + center, radius, value, strength, falloff)",
@@ -348,6 +402,61 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             data.baked = Some(Arc::new(cache));
             store(doc, *id, data)?;
         }
+        HairCommand::SetFur { id, fur } => {
+            let (hair, _) = hair_data(doc, *id)?;
+            if let Some(f) = fur {
+                f.validate().map_err(err)?;
+            }
+            let mut data = (*hair).clone();
+            data.fur = *fur;
+            store(doc, *id, data)?;
+        }
+        HairCommand::ToMesh { id, curves, geometry, max, name } => {
+            let (hair, emitter) = hair_data(doc, *id)?;
+            let mesh = doc.eval.evaluate(&doc.scene, emitter).mesh;
+            let spec = geometry.unwrap_or_else(|| default_geometry(&hair, *curves));
+            spec.validate().map_err(err)?;
+            let limit = max.map_or(usize::MAX, |m| m as usize);
+            let (points, pps, normals) = modelcraft_scene::hair::curves_at(&hair, &mesh, doc.scene.anim.frame, *curves, limit).map_err(err)?;
+            let polys = strands_to_mesh(&points, pps, &normals, &spec).map_err(err)?;
+            let hair_name = doc.scene.get(*id).map_or_else(|| "Hair".to_string(), |o| o.name.clone());
+            let label = match spec.shape {
+                modelcraft_hair::StrandShape::Card => format!("{hair_name} cards"),
+                modelcraft_hair::StrandShape::Tube { .. } => format!("{hair_name} tubes"),
+            };
+            let material = doc.scene.get(*id).map(|o| o.material.clone()).unwrap_or_default();
+            add_beside(doc, emitter, name.as_deref().unwrap_or(&label), polys, material, out)?;
+        }
+        HairCommand::Fibres { mesh, grow, geometry, masked, name } => {
+            if !matches!(doc.scene.get(*mesh).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+                return invalid("fibres grow out of a mesh object");
+            }
+            let evaluated = doc.eval.evaluate(&doc.scene, *mesh).mesh;
+            if evaluated.face_count() == 0 {
+                return invalid("fibres need a mesh with faces to grow from");
+            }
+            let surface = Surface::from_mesh(&evaluated).map_err(err)?;
+            let (lo, hi) = evaluated.bounds();
+            let diag = (hi - lo).length().max(1e-4);
+            let grow = grow.clone().unwrap_or_else(|| GrowSpec { amount: Amount::Count(500), length: diag * 0.15, length_jitter: 0.2, ..GrowSpec::default() });
+            let mask = if *masked { sculpt_mask(doc, *mesh, evaluated.vertex_count()) } else { None };
+            let maps = SurfaceMaps { density: mask.as_deref(), length: None };
+            let guides = grow_guides(&surface, &grow, &maps, &Limits::default()).map_err(err)?;
+            if guides.is_empty() {
+                return invalid("no fibres grew: the sculpt mask is empty, so paint a mask where they should be or grow them everywhere");
+            }
+            let spec = geometry.unwrap_or(GeometrySpec {
+                shape: modelcraft_hair::StrandShape::Tube { sides: 6 },
+                root_width: grow.length * 0.06,
+                tip_width: grow.length * 0.02,
+            });
+            spec.validate().map_err(err)?;
+            let normals: Vec<Vec3> = guides.roots().iter().map(|r| surface.normal(r)).collect();
+            let polys = strands_to_mesh(guides.all_points(), guides.points_per_strand(), &normals, &spec).map_err(err)?;
+            let base = doc.scene.get(*mesh).map_or_else(|| "Mesh".to_string(), |o| o.name.clone());
+            let material = doc.scene.get(*mesh).map(|o| o.material.clone()).unwrap_or_default();
+            add_beside(doc, *mesh, name.as_deref().unwrap_or(&format!("{base} fibres")), polys, material, out)?;
+        }
         HairCommand::ClearBake { id } => {
             let (hair, _) = hair_data(doc, *id)?;
             if hair.baked.is_none() {
@@ -440,6 +549,61 @@ impl Document {
         craft_atomic::atomic_write(path, &bytes).map_err(|e| modelcraft_formats::FormatError::io(path, e))?;
         Ok(format!("{} {label} of {pps} points written to {}", points.len() / pps, path.display()))
     }
+}
+
+/// Card or tube sizes that suit a groom: cards as wide as the gap between guides, tubes as thick as
+/// the hairs are.
+fn default_geometry(hair: &HairData, curves: StrandSet) -> GeometrySpec {
+    match curves {
+        StrandSet::Guides => {
+            let length = hair.grow.length.max(1e-4);
+            GeometrySpec { shape: modelcraft_hair::StrandShape::Card, root_width: length * 0.25, tip_width: length * 0.08 }
+        }
+        StrandSet::Strands => GeometrySpec {
+            shape: modelcraft_hair::StrandShape::Tube { sides: 3 },
+            root_width: hair.interp.width.root.max(1e-5),
+            tip_width: hair.interp.width.tip.max(1e-6),
+        },
+    }
+}
+
+/// The sculpt mask on a mesh object's vertices, from its last sculpt step that fits the mesh.
+fn sculpt_mask(doc: &Document, mesh: ObjectId, vertices: usize) -> Option<Vec<f32>> {
+    let Some(ObjectKind::Mesh { steps, .. }) = doc.scene.get(mesh).map(|o| &o.kind) else { return None };
+    steps.iter().rev().find_map(|s| match &s.op {
+        StepOp::Sculpt { layer } if layer.mask.len() == vertices && layer.mask.iter().any(|m| *m > 0.0) => {
+            Some(layer.mask.iter().map(|m| if m.is_finite() { m.clamp(0.0, 1.0) } else { 0.0 }).collect())
+        }
+        _ => None,
+    })
+}
+
+/// Add `mesh` (made in `beside`'s own space) as a new top-level mesh object placed where `beside`
+/// is in the world (so it never becomes the input of a generator `beside` sits in).
+fn add_beside(
+    doc: &mut Document,
+    beside: ObjectId,
+    name: &str,
+    mesh: modelcraft_mesh::PolyMesh,
+    material: modelcraft_scene::Material,
+    out: &mut Outcome,
+) -> Result<(), EngineError> {
+    if doc.scene.get(beside).is_none() {
+        return Err(SceneError::NoObject(beside).into());
+    }
+    let (scale, rotation, translation) = doc.scene.world_matrix(beside).to_scale_rotation_translation();
+    let transform = if scale.is_finite() && rotation.is_finite() && translation.is_finite() {
+        modelcraft_scene::Transform { translation, rotation, scale }
+    } else {
+        modelcraft_scene::Transform::default()
+    };
+    let name = doc.scene.unique_name(name.trim());
+    let id = doc.scene.add(name, ObjectKind::Mesh { source: Source::Mesh { mesh: Arc::new(mesh) }, steps: Vec::new() }, None)?;
+    let o = doc.scene.edit(id)?;
+    o.transform = transform;
+    o.material = material;
+    out.created.push(id);
+    Ok(())
 }
 
 fn bounds(p: &[Vec3]) -> (Vec3, Vec3) {

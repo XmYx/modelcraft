@@ -233,6 +233,10 @@ pub struct SculptLayer {
     /// everything shows.
     #[serde(default, skip_serializing_if = "arc_vec_is_empty", with = "rle::hidden")]
     pub hidden: Arc<Vec<bool>>,
+    /// The morph target: positions the Restore brush brings vertices back to (empty: none).
+    /// One per vertex of the level it was stored at; dropped when the level changes.
+    #[serde(default, skip_serializing_if = "arc_is_empty")]
+    pub morph: Arc<Vec<Vec3>>,
 }
 
 fn arc_vec_is_empty<T>(v: &Arc<Vec<T>>) -> bool {
@@ -470,6 +474,12 @@ pub enum StepOp {
     /// and patches).
     EvenRemesh {
         cell: f32,
+    },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
     },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
@@ -725,6 +735,7 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
             StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
@@ -1071,6 +1082,14 @@ pub struct Scene {
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
+    /// history does not copy the pictures.
+    #[serde(default, skip_serializing_if = "stamps_empty")]
+    pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+}
+
+fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
+    s.is_empty()
 }
 
 #[allow(clippy::borrowed_box)]
@@ -1163,6 +1182,7 @@ impl Scene {
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        self.stamps = std::sync::Arc::new(modelcraft_sculpt::alpha::repaired(&self.stamps));
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));
@@ -1428,7 +1448,7 @@ impl Scene {
             Some(ObjectKind::SmoothCage { .. }) => true,
             Some(ObjectKind::Array { .. } | ObjectKind::Symmetry { .. } | ObjectKind::Cloner { .. }) => self.generator_input(parent) == Some(id),
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
-            Some(ObjectKind::Sim { .. }) => self.is_particles(parent) && self.generator_input(parent) == Some(id),
+            Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
         }
     }
