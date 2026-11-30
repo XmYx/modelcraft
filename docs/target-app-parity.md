@@ -286,12 +286,12 @@ Weight: 4
 | Bend, twist, taper | C M Z | D | S | In the deformer's own frame; each works limited (held beyond the box), unlimited (carries on) or within the box only, over the box that fits the mesh or one of its own size |
 | Ripple / wave, spherify | C M | D | S | Ripple, Round |
 | Lattice / free-form deformation | C M | P | M | A lattice of up to 8 cells per axis around a mesh, as one Bézier volume (the 1986 paper) or cell by cell, with a deformer stack order shared with clusters, blend shapes and skins (reorder by command); control points are moved by number and are keyable; the cage is drawn but its points are not picked in the viewport; clusters (weighted points following an object, with a soft radius) live in the same stack |
-| Wrap, shrink-wrap and surface deformers | C M | P | M | Shrink-wrap pulls the points onto a target object (nearest point, or along the deformer's Y axis) with an offset and the falloff fields as weights; no wrap to a cage and no surface deformer |
+| Wrap, shrink-wrap and surface deformers | C M | D | M | Shrink-wrap pulls the points onto a target object (nearest point, or along the deformer's Y axis) with an offset; Wrap binds each point to its nearest place on a target surface or cage (Bind Wrap, one undo step) and then follows that surface as it moves, turns, stretches or is deformed, by a keyable strength; both weighted by the falloff fields (`collide_wrap_tests`, `proc_ui_tests`) |
 | Noise and texture displacement deformer | C M | P | S | Displace along the normals by seeded fractal noise or by the falloff fields' weight; a formula deformer moves points by a formula of their place, index and the time along the normal, an axis or away from the Y axis (parsed once, capped at 67 108 864 steps, re-evaluated when the frame changes); no texture maps |
 | Smooth, relax and delta-smoothing deformers | C M | P | M | Smooth (passes and strength, weighted by the fields) and delta smoothing, which smooths only what the deformers before it did; no separate volume-keeping relax |
 | Spline-driven deformation (curve warp, spline wrap) | C M | M | M | |
 | Wire, wrinkle and sculpt-object deformers | M | M | M | |
-| Collision deformer | C | M | M | |
+| Collision deformer | C | D | M | Keeps the points outside (or inside) a target object, an offset away from its surface (inside found by the even-odd ray rule), then relaxes the points around the dent for up to 50 passes without letting them cross back; weighted by the falloff fields (`collide_wrap_tests`, `proc_ui_tests`) |
 | Explode / shatter deformer | C | M | S | |
 | Deformer weights painted per vertex | C M | M | M | |
 | Falloff fields: linear, spherical, radial, box, noise, shader | C | P | L | Sphere, box, linear, noise, radial, cylinder, cone, capsule, torus, random-cell and formula fields with a remap curve; they weight the deformers and clone modifiers they sit in; no shader field |

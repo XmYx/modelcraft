@@ -1014,6 +1014,7 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
             _ => 0,
         };
         256 + self.name.len()
