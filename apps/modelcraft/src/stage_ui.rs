@@ -505,7 +505,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
                 ui.label(tl!("Picture"));
                 ui.label(RichText::new(q.image.as_deref().unwrap_or(&tl!("none"))).color(theme::TEXT_DIM));
                 if ui.button(tl!("Choose Picture…")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("Radiance HDR"), &["hdr"]).pick_file()
+                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
                     q.image = Some(path.display().to_string());
                     discrete = true;
