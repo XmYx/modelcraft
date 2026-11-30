@@ -317,7 +317,7 @@ Weight: 4
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| UVs on primitives, kept through edits | C M Z | P | S | Interpolated through ops; extrude walls get simple UVs |
+| UVs on primitives, kept through edits | C M Z | P | S | Every primitive has UVs; subdivide, bevel, inset, loop cut, cut, connect, decimate, mirror, triangulate, array and trim interpolate them. Extrude walls and bridges get simple strips; Even remesh drops UVs; fill hole, trim caps and thicken rims get zero UVs; a boolean keeps them only when both inputs have them; sculpting with live detail drops them |
 | UV editor | C M | D | L | UV Editor window: select vertices, edges, faces and islands (click, box, keyboard), move, rotate, scale by dragging, keys or numbers, pin, weld, flip, undoable history steps |
 | Seams and conformal unwrap | C M Z | D | L | `modelcraft-uv`: seams by edge, angle and path, automatic cuts into discs, conformal (LSCM) unwrap with pins, as history steps, the UV menu and the UV Editor; seams show red in the viewport |
 | Angle-based unwrap (ABF) | C M Z | D | M | `modelcraft-uv`: ABF with the reduced Newton system of ABF++ (Sheffer et al. 2001, 2005) as a second solver beside LSCM; chosen with the Unwrap solver box in the UV Editor, `Unwrap UVs (Angle-Based)` in the UV menu and the palette, `method` on the Unwrap step, or `uv-bench --method abf`; an island that does not converge falls back to LSCM and the report says so. Compared with LSCM in `docs/performance.md` |
@@ -341,10 +341,10 @@ Weight: 7
 | Broader brush set: snake hook, layer, clay build-up, trim, scrape, fill, blob, nudge, rotate, elastic move | C M Z | D | L | Thirteen more, twenty-two in all: Pull, Plateau, Trim, Fill, Polish, Buildup, Surface grab, Gouge, Slide, Bulge, Rotate, Elastic move (a regularized Kelvinlet; keeps the volume), Scrape |
 | Mask brush; clear, invert, fill; mask by patch | C M Z | D | S | |
 | Masks by cavity, curvature, occlusion; blur, sharpen, grow mask | C Z | D | M | Mask hollows, mask ridges, mask occlusion (4 to 24 rays per vertex), blur, sharpen, grow, shrink |
-| Lasso and rectangle masks; clip, trim and slice brushes | Z | P | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path; clip to a plane and trim by a plane (a capped history step) across an object axis. No slice that keeps both halves, no plane at a free angle, no drawn clip outline |
+| Lasso and rectangle masks; clip, trim and slice brushes | Z | D | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path. Clip Line, Trim Line and Split Line tools: drag a line across the object and the plane through it and the view direction clips the side to its right (left with Ctrl), cuts it away, or splits the mesh there keeping both sides (joined, the far side in patches of its own, or apart as two shells, capped). Clip, Trim or Split by Plane is the keyboard path, with an object axis, the view direction or a typed normal. Trim and split are history steps (`trim_plane`, `split_plane`) and undo in one step while sculpting goes on |
 | X, Y, Z symmetry | C M Z | D | S | |
 | Radial and topological symmetry | C Z | P | M | Radial copies: 2 to 64 around an object axis, together with the mirrors. No topological symmetry |
-| Pen pressure to strength and size | C M Z | P | S | Through egui touch force; not verified on every tablet driver |
+| Pen pressure to strength and size | C M Z | P | S | Sculpt brushes: through egui touch force (1 when a device reports none); not verified on every tablet driver. The vertex colour brush ignores pressure |
 | Falloff curves and procedural stamps | C M Z | D | S | Seven curves and a hardness control; noise, rings, square stamps |
 | Image alphas and an alpha library | C M Z | P | M | Eight built-in pictures (drawn in code), with a turn angle; importing your own images is missing |
 | Stroke types: lazy / stabilized, dots, spray, rectangle drag, curve strokes | C M Z | P | M | Spaced (with a spacing control), Dots, Spray, Trail (stabilized) and Drag out; no curve strokes |
@@ -373,7 +373,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time |
+| Close holes and make watertight | Z | P | S | Fill one hole at a time (picked by an edge, one polygon of up to the corner limit, zero UVs) |
 
 ## Painting, texturing and baking
 
@@ -386,8 +386,8 @@ Weight: 5
 | Texture and PBR channel painting | C M Z | M | L | Hand-off to TextureCraft (GLB export) instead |
 | Projection painting from images and stencils | Z | M | M | |
 | Paint materials per region (material capture painting) | Z | M | M | |
-| Vertex colour to texture and back | Z | M | M | |
-| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake`: for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
+| Vertex colour to texture and back | Z | M | M | The colour bake takes each object's flat base colour, not its corner colours; nothing turns a texture into vertex colours |
+| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake` (which also bakes a colour map from each source object's base colour): for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
 | Bake displacement maps (scalar and vector) | M Z | P | M | The scalar height of the dense mesh above or below the target within the ray distance (0.5 is level), as a PNG or float EXR; tested on a dome over a plane; no vector displacement |
 | Bake occlusion, curvature and cavity maps | C M Z | P | M | Cosine-weighted occlusion rays up to a distance (checked in an open box against the closed-form form factor), mean curvature from the dense mesh's normals, and its concave part as a cavity map; one window, one worker thread; no thickness or edge-wear maps |
 
@@ -578,7 +578,7 @@ Weight: 6
 | File references and proxies | C M | M | L | |
 | Asset browser / content library | C M | M | M | |
 | Live link with other apps (send and receive meshes) | C M Z | M | M | Planned with TextureCraft |
-| EXR and HDR images as textures and lighting | C M R | M | M | |
+| EXR and HDR images as textures and lighting | C M R | D | M | Material graph image nodes and `.mcmat` maps read OpenEXR and Radiance HDR textures as linear float (through craft-image-codecs); an `.hdr` or `.exr` panorama lights the scene from a Dome light, the Render View and `modelcraft-cli render --env`; EXR reads are bounded before allocating (`exr_panorama_is_read_and_hostile_ones_are_refused`, `float_textures_are_read_linear`) |
 | 3MF export for printing | C Z | D | S | File ▸ Export 3MF and `convert`/`export` to .3mf: one object per mesh, world transform per build item, sRGB base colours, Z up and a named unit from Exchange Settings; round-tripped through craft-mesh's reader |
 | Up-axis and unit conversion on import and export | C M Z | D | S | FBX axes and unit read from the file; Y/Z up and metres/cm/mm/inches for any format (File ▸ Exchange Settings, `--up`, `--scale`) |
 | Native project, atomic saves | C M Z | D | S | `.modelcraft` ZIP |
@@ -625,20 +625,20 @@ Weight: 5
 
 How close ModelCraft's screens come to the reference modeller's layout, compared screen by screen
 with reference captures kept outside the repository. The rows follow its screens, in our own
-words; each status was checked in the code and a test on `staging` (2026-11-23, commit `79015d7`).
+words; each status was checked in the code and a test on `staging` (re-checked 2026-11-30, commit `b2b0cad`).
 `--screenshot-state` shows many of these states for a side-by-side comparison. `cargo xtask parity`
 reports this area's row parity as the UI parity.
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | Tree and Undo History on the left, Properties on the right; transport shows only with the Animation panel open (`dock.rs` `default_layout`) |
+| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | A time bar sits under the view in every workspace (start, keys, play, end, a frame slider with key ticks, the frame, Auto-Key, Key Transform, the Animation panel), hidden from View ▸ Time Bar and while the Animation panel is open (`time_bar_tests`); the tree and Undo History stay on the left and Properties on the right at full height (`dock.rs` `default_layout`), not the tree stacked over the attributes |
 | Layout switcher with a layout per task (nine in the reference) | C | P | L | Six workspaces (Model, Sculpt, Paint, UV, Animate, Groom; Ctrl+1..6); UV, Animate and Groom are the Model layout plus a window or panel and an action strip; no node or script layout |
 | Modelling layout with four views and a coordinate panel | C | P | S | Coordinate panel (position, rotation, size, world or local, components too, one undo step per apply) and four views exist, but both are off at start (`coord_ui_tests`) |
 | Sculpt layout: brush palette, sculpt-layer manager, statistics in the view | C Z | P | M | The in-view statistics overlay exists; brushes are text buttons, shape layers and detail levels a radio list at the bottom of the panel, not a manager with columns |
 | UV layout: 3D view and UV view side by side | C | P | M | The UV workspace opens the UV Editor as a floating window, not docked beside the view |
 | Paint layout: colour picker, brushes, swatches, paint tools | C Z | P | L | Paint panel with a vertex-colour brush, colour and hex fields, swatches and fills (`paint_ui_tests`); no visual colour picker, texture painting, brush presets or tool palette |
 | Groom layout with a hair tool palette | C | P | M | Groom workspace with an action strip (add, groom, regrow, bake); the hair tools stay in Properties |
-| Node layout with a node editor and console | C | M | XL | No node editor; the only console is the Scripts window's output |
+| Node layout with a node editor and console | C | P | XL | A node editor exists (the Scene Nodes and Material Nodes windows) and the Scripts window has an output console, but there is no node workspace that lays them out together |
 | Docking, floating windows and tabs | C | D | S | craft-ui docking: tab groups, splits, float, hide, a saved layout per workspace, keyboard paths (`panels_dock_tab_and_hide_without_dragging`) |
 | Top menu bar covering every area, with a menu listing every window | C | D | M | File, Edit, Select, Create, Mesh, Sculpt, Scripts, View, UV, Animate, Rig, Simulate, Rendering, Spline, Organize, Hair, Window and Help; Window lists every window (Scene Nodes, Material Nodes, Render View, Render Settings, Picture Viewer, UV Editor, Animation panel, Layers, Coordinates, Variants, Scripts, Plug-ins, Preferences, Keyboard Shortcuts, Command Palette) and ticks every dockable panel (`menus_tests`); volumes join when they exist |
 | Create menu grouped by kind | C | D | S | Submenus for primitives, generators, clones, deformers, fields, lights and cameras, rig, materials (material graph, copy to selection, Material Nodes), tags (display, render, protection, look at) and simulation (`create_menu_tests`, `menus_tests`) |
@@ -662,7 +662,7 @@ reports this area's row parity as the UI parity.
 | Key sheet docked under the view | C | P | M | Rows per curve with key diamonds, ruler and transport; no summary row, hierarchy folding or interpolation toolbar |
 | Curve editor | C | D | S | Coloured curves, value axis, zoom, curve list, tangent and interpolation editing by number (`curve_editor_edits_interpolation_and_tangents_by_number`); shares the bottom panel with the key sheet, which docks like any panel |
 | Key properties page | C | P | S | Key fields (frame, value, interpolation, tangents, extrapolation) inside the animation panel, not a page of their own |
-| Material editor with a channel list and preview | C | M | L | Material is a section of fields in Properties (base, coat, sheen, transmission, emission, linked file); no editor, channel list or preview |
+| Material editor with a channel list and preview | C | P | L | The Material Nodes window (Rendering menu): a strip of the scene's materials with their colours, and the active material's graph as node cards with a thumbnail each (`matgraph_ui_tests`); the flat material is still a Properties section, with no channel list or rendered preview ball |
 | Node editor for materials and scene nodes, with a node browser | C M | P | XL | A reusable node editor (`node_editor`): nodes and ports in the accessibility tree, links made and removed from the keyboard or by dragging, pan and zoom, a searchable node browser (Shift+A), node and link caps checked before an edit, every edit through the host's undo (`node_editor_tests`). Scene Nodes shows the objects with parent links, adds primitives and groups from the browser and removes objects (`scene_nodes_ui_tests`). Material graphs do not use the canvas yet, and there are no scene nodes beyond the hierarchy (no transform, math or effect nodes) |
 | Attribute node graph: driver and driven objects, math and remap nodes | M | M | L | A formula field and driven-key controls in Properties instead (`constraints_formulas_and_driven_keys_from_properties`) |
 | Render settings window with categories | C | D | S | Render Settings: Output, Save, Passes, Region, Quality, Frame Queue pages, each edit one undo step saved with the project (`render_ui_tests`); fewer pages than the reference and one setup per project |

@@ -130,6 +130,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::VariantsPanel,
                     Action::SceneNodes,
                     Action::IconPalettes,
+                    Action::TimeBar,
                     Action::RadialMenu,
                     Action::RenderView,
                 ] {
