@@ -14,7 +14,8 @@ fn ball(seg: u32) -> PolyMesh {
 }
 /// A view from +Z looking at the origin, orthographic over −2..2.
 fn front() -> Mat4 {
-    Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0) * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
+    glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0)
+        * glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
 }
 fn closed(m: &PolyMesh) -> bool {
     (0..m.edge_count() as u32).all(|e| !m.is_boundary_edge(e))
@@ -242,4 +243,29 @@ proptest! {
         for x in &p { seen[(*x - 1) as usize] = true; }
         prop_assert!(seen.iter().all(|s| *s), "no empty patch number");
     }
+}
+
+#[test]
+fn a_drawn_line_stands_for_the_plane_through_it_and_the_view() {
+    // Looking down −Z from z = 5, perspective and orthographic alike.
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
+    for proj in
+        [glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0), glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, -100.0, 100.0)]
+    {
+        let vp = proj * view;
+        // A vertical line in the middle going up: the plane x = 0, normal to the right (+X).
+        let (p, n) = line_plane(vp, Vec2::new(0.0, -0.5), Vec2::new(0.0, 0.5)).unwrap();
+        assert!(n.abs_diff_eq(Vec3::X, 1e-4), "{n}");
+        assert!(p.x.abs() < 1e-4, "{p}");
+        // Going down flips the side.
+        let (_, n) = line_plane(vp, Vec2::new(0.0, 0.5), Vec2::new(0.0, -0.5)).unwrap();
+        assert!(n.abs_diff_eq(-Vec3::X, 1e-4), "{n}");
+        // A slanted line gives a slanted plane holding the view direction.
+        let (p, n) = line_plane(vp, Vec2::new(-0.5, -0.5), Vec2::new(0.5, 0.5)).unwrap();
+        assert!(n.z.abs() < 1e-4 && (n.x - n.y.abs()).abs() < 1e-3 && n.x > 0.0, "{n}");
+        assert!((Vec3::ZERO - p).dot(n).abs() < 1e-3, "through the middle of the view");
+    }
+    assert!(line_plane(Mat4::IDENTITY, Vec2::ZERO, Vec2::ZERO).is_none(), "too short");
+    assert!(line_plane(Mat4::ZERO, Vec2::ZERO, Vec2::X).is_none(), "no inverse");
+    assert!(line_plane(Mat4::IDENTITY, Vec2::splat(f32::NAN), Vec2::X).is_none());
 }
