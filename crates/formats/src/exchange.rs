@@ -510,6 +510,27 @@ mod tests {
         s
     }
 
+    /// Whether `set` holds a key within one quantum of `c` in every component.
+    fn has_near(set: &std::collections::BTreeSet<[i64; 5]>, c: &[i64; 5]) -> bool {
+        (0..3usize.pow(5)).any(|k| {
+            let mut d = *c;
+            let mut k = k;
+            for x in &mut d {
+                *x += (k % 3) as i64 - 1;
+                k /= 3;
+            }
+            set.contains(&d)
+        })
+    }
+
+    #[test]
+    fn a_corner_on_a_rounding_boundary_still_matches() {
+        let set: std::collections::BTreeSet<[i64; 5]> = [[0, 0, 0, 0, 4312]].into_iter().collect();
+        assert!(has_near(&set, &[0, 0, 0, 0, 4313]));
+        assert!(has_near(&set, &[-1, 1, 0, 1, 4311]));
+        assert!(!has_near(&set, &[0, 0, 0, 0, 4314]), "two quanta apart is a different corner");
+    }
+
     /// Interior edges whose two sides carry different UVs.
     fn seam_edges(m: &PolyMesh) -> usize {
         (0..m.edge_count() as u32)
@@ -535,9 +556,12 @@ mod tests {
         let b = back.iter().find_map(|i| i.mesh.clone()).unwrap();
         assert!(b.has_uvs(), "{kind:?}: UVs lost");
         // The positions and UVs of every corner come back, and nothing else appears.
+        // A value on a rounding boundary of the quantisation can land on either side after a
+        // text round trip, so a corner counts as found when the other set has one within a
+        // quantum in every component.
         let (want, got) = (corner_set(m), corner_set(&b));
-        let missing: Vec<_> = want.difference(&got).take(3).collect();
-        let extra: Vec<_> = got.difference(&want).take(3).collect();
+        let missing: Vec<_> = want.iter().filter(|c| !has_near(&got, c)).take(3).collect();
+        let extra: Vec<_> = got.iter().filter(|c| !has_near(&want, c)).take(3).collect();
         assert!(missing.is_empty() && extra.is_empty(), "{kind:?}: missing {missing:?}, extra {extra:?}");
         // Seams (UV discontinuities) are neither created nor healed.
         assert_eq!(seam_edges(&b), seam_edges(m), "{kind:?}: seam count changed");
