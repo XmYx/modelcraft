@@ -148,6 +148,8 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+#[cfg(test)]
+mod sculpt_curve_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -160,9 +162,15 @@ mod sculpt_ui;
 mod sculpt_ui_tests;
 mod shelf;
 mod shot_state;
+#[cfg(test)]
+mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;
+#[cfg(test)]
+mod sim_kinds_ui_tests;
+#[cfg(test)]
+mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;

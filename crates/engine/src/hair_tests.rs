@@ -427,7 +427,7 @@ fn a_saved_project_keeps_the_dynamics_settings_and_bakes_again_on_request() {
     let mut back = Document::open(&path).unwrap();
     let h = data(&back, hair);
     assert_eq!((h.timing.end_frame, h.seed), (20.0, 3), "the settings are saved");
-    assert!(h.baked.is_none(), "the cache is derived data and is not in the project");
+    assert_eq!(h.baked.as_ref().map(|b| b.checksum()), Some(checksum), "the bake is saved with the project");
     // The same settings and seed bake the same cache.
     back.execute(Command::Hair(H::Bake { id: hair })).unwrap();
     assert_eq!(data(&back, hair).baked.as_ref().unwrap().checksum(), checksum);

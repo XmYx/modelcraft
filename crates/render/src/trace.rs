@@ -387,12 +387,15 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::SplineGenerator { .. }
                         | ObjectKind::Instance { .. }
                 )
-            )
+            ) || scene.is_particles(*id)
         })
         .collect()
 }
 
 /// The generators a render shows as instances of one mesh: clone generators and particle systems.
+/// Most tinted materials one instanced object adds to a render.
+const MAX_TINTS: usize = 64;
+
 pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
     scene
         .tree_order()
@@ -485,8 +488,28 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let material = b.add_material(trace_material(&owner.material))?;
         let data = trace_mesh(&inst.source);
         let world = scene.world_matrix(id);
+        // Tinted instances (particles coloured by age or speed): one material per tint, the tints
+        // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
+        let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
         for c in &inst.clones.instances {
-            b.add_mesh(&data, world * c.matrix, material)?;
+            let m = if c.color == [1.0; 4] || tints.len() >= MAX_TINTS {
+                material
+            } else {
+                let key = [0, 1, 2].map(|k| (c.color[k].clamp(0.0, 1.0) * 16.0).round() as u8);
+                match tints.get(&key) {
+                    Some(m) => *m,
+                    None => {
+                        let mut tinted = owner.material.clone();
+                        for k in 0..3 {
+                            tinted.base_color[k] *= f32::from(key[k]) / 16.0;
+                        }
+                        let m = b.add_material(trace_material(&tinted))?;
+                        tints.insert(key, m);
+                        m
+                    }
+                }
+            };
+            b.add_mesh(&data, world * c.matrix, m)?;
         }
     }
     crate::hair_trace::add_hair(&mut b, scene, eval)?;
