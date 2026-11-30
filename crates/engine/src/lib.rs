@@ -19,6 +19,7 @@ pub mod hair;
 mod layers;
 pub mod organize;
 pub mod path_follow;
+pub mod pose;
 pub mod procedural;
 pub mod record;
 #[cfg(test)]
@@ -38,6 +39,7 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use organize::OrganizeCommand;
+pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
 pub use rig::{BindMethod, RigCommand, WeightOp};
@@ -87,6 +89,8 @@ mod organize_tests;
 mod paint_tests;
 #[cfg(test)]
 mod path_follow_tests;
+#[cfg(test)]
+mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]

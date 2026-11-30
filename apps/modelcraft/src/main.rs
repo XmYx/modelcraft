@@ -74,6 +74,8 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+#[cfg(test)]
+mod material_mc3_ui_tests;
 mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
@@ -103,6 +105,9 @@ mod plugin_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
+mod pose_ui;
+#[cfg(test)]
+mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
 mod proc_ui;
