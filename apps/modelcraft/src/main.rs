@@ -116,6 +116,9 @@ mod rig_tools_tests;
 mod rig_ui;
 #[cfg(test)]
 mod rig_ui_tests;
+mod saved_views;
+#[cfg(test)]
+mod saved_views_tests;
 mod scene_nodes_ui;
 #[cfg(test)]
 mod scene_nodes_ui_tests;

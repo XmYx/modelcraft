@@ -45,6 +45,10 @@ pub enum StageCommand {
     },
     /// Change what renders of the project use: size, frames, format, passes, region, quality.
     SetRenderSettings { config: RenderConfig },
+    /// Keep a viewport camera under a name (replacing a saved view of that name).
+    SaveView { view: modelcraft_scene::views::SavedView },
+    /// Forget the saved view of this name.
+    RemoveView { name: String },
 }
 
 impl StageCommand {
@@ -56,6 +60,8 @@ impl StageCommand {
             StageCommand::SetCamera { .. } => "Camera settings",
             StageCommand::SetRenderCamera { .. } => "Render camera",
             StageCommand::SetRenderSettings { .. } => "Render settings",
+            StageCommand::SaveView { .. } => "Save view",
+            StageCommand::RemoveView { .. } => "Remove saved view",
         }
         .into()
     }
@@ -132,6 +138,14 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
             config.camera = config.camera.filter(|c| doc.scene.camera_data(*c).is_some());
             doc.scene.render = config;
         }
+        StageCommand::SaveView { view } => modelcraft_scene::views::save(&mut doc.scene.views, view).map_err(EngineError::Invalid)?,
+        StageCommand::RemoveView { name } => {
+            let before = doc.scene.views.len();
+            doc.scene.views.retain(|v| v.name != *name);
+            if doc.scene.views.len() == before {
+                return Err(EngineError::Invalid(format!("no saved view called {name:?}")));
+            }
+        }
     }
     Ok(())
 }
@@ -160,4 +174,6 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "set_render_settings",
         "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, output}",
     ),
+    ("save_view", "Keep a viewport camera under a name, replacing one of that name: view {name, target [x,y,z], yaw, pitch, distance, fov_y, orthographic}"),
+    ("remove_view", "Forget a saved view: name"),
 ];

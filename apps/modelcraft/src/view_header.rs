@@ -95,6 +95,7 @@ fn view_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         app.frame_selection();
         ui.close();
     }
+    crate::saved_views::menu(ui, app, i);
 }
 
 fn display_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {

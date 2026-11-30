@@ -373,6 +373,8 @@ lists the operations.
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_render_camera` | `id` (none: the viewport's view) |
 | `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
+| `remove_view` | `name` |
 
 A light or camera looks and shines along its own -Z axis. Intensity is a radiant intensity (W/sr)
 for point and spot lights, an irradiance on a surface that faces it for a sun, and a radiance for

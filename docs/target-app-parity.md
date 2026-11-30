@@ -127,7 +127,7 @@ Weight: 6
 | Vertex, edge, face and surface snapping | C M Z | D | M | View ▸ Snapping and Axes: snap a gizmo move onto vertices, edge points and surface points of the other objects (vertex over edge over surface, marker shown, axis handles keep their axis); work is capped by a sampling budget |
 | Gizmo orientation (world, local, normal, custom) and pivot editing | C M Z | P | M | World, local, parent and component-normal axes for move and rotate, and the gizmo sits on the object's pivot (typed or Pivot to Center in Properties); no custom orientation and no dragging of the pivot in the viewport |
 | Isolate selection, hide and unhide | C M Z | P | S | Per-object visibility only |
-| Camera bookmarks and saved views | C M | M | S | |
+| Camera bookmarks and saved views | C M | D | S | Each view's View menu: Save View keeps the view's camera in the project as View N (palette too, one undo step), each saved view is an entry that takes the view there, Remove Saved View forgets one; at most 64, checked on load; `stage` `save_view` / `remove_view` (`saved_views_tests`, `views::tests`) |
 | Reference images and image planes | C M Z | M | M | |
 | Viewport lighting: lights, image-based lighting, shadows | C M | P | L | Studio three-light rig with roughness; no image lighting, shadows or scene lights |
 | Screen-space ambient occlusion, reflections, antialiasing options | C M | M | M | |
