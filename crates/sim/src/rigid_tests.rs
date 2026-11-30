@@ -409,3 +409,103 @@ proptest::proptest! {
         proptest::prop_assert!(lowest > -0.3 * size.max(0.5), "lowest point {lowest}");
     }
 }
+
+#[test]
+fn a_hinge_motor_turns_a_body_at_its_speed_without_gravity() {
+    // A bar pinned at its centre about Z with a 90 degrees per second motor, in no gravity.
+    let mut b = active(1, Vec3::ZERO, Vec3::new(1.0, 0.1, 0.1), RigidSettings { can_sleep: false, angular_damping: 0.0, ..Default::default() });
+    b.settings.joints.push(JointSpec { axis: [0.0, 0.0, 1.0], motor: Some(Motor { speed: 90.0, max_force: 0.0 }), ..JointSpec::new(JointKind::Hinge, None, [0.0; 3]) });
+    let mut w = RigidWorld::new(WorldDesc { gravity: Vec3::ZERO, ground: None, bodies: vec![b] }).unwrap();
+    let c = run(&mut w, 25, 8);
+    // One second later the corner at (+X, -Y) has turned a quarter.
+    let start = c.frame(0).unwrap()[1];
+    let end = c.frame(24).unwrap()[1];
+    let angle = start.truncate().angle_to(end.truncate()).to_degrees();
+    assert!((angle - 90.0).abs() < 12.0, "turned {angle} degrees in a second");
+    // Without the motor it stays put.
+    let mut still = active(1, Vec3::ZERO, Vec3::new(1.0, 0.1, 0.1), RigidSettings { can_sleep: false, ..Default::default() });
+    still.settings.joints.push(JointSpec { axis: [0.0, 0.0, 1.0], ..JointSpec::new(JointKind::Hinge, None, [0.0; 3]) });
+    let mut w = RigidWorld::new(WorldDesc { gravity: Vec3::ZERO, ground: None, bodies: vec![still] }).unwrap();
+    let c = run(&mut w, 25, 8);
+    assert!((c.frame(24).unwrap()[1] - c.frame(0).unwrap()[1]).length() < 1e-3);
+}
+
+#[test]
+fn a_slider_moves_only_along_its_axis_and_stops_at_its_limit() {
+    // A box on a vertical slider falls under gravity but stops one metre down.
+    let mut b = active(1, Vec3::new(0.0, 5.0, 0.0), Vec3::splat(0.2), RigidSettings { can_sleep: false, ..Default::default() });
+    b.settings.joints.push(JointSpec { axis: [0.0, 1.0, 0.0], limit: Some([-1.0, 1.0]), ..JointSpec::new(JointKind::Slider, None, [0.0, 5.0, 0.0]) });
+    let mut w = world(vec![b], None);
+    let c = run(&mut w, 48, 8);
+    for f in 0..c.frames() {
+        let centre = extent(&c, f, 0..8).2;
+        assert!(centre.x.abs() < 0.02 && centre.z.abs() < 0.02, "frame {f}: it left its axis at {centre}");
+        assert!(centre.y > 3.9, "frame {f}: it passed the limit at {}", centre.y);
+    }
+    assert!((extent(&c, 47, 0..8).2.y - 4.0).abs() < 0.1, "it rests on the limit");
+    // A slider motor drives it along at a speed.
+    let mut m = active(1, Vec3::ZERO, Vec3::splat(0.2), RigidSettings { can_sleep: false, ..Default::default() });
+    m.settings.joints.push(JointSpec { axis: [1.0, 0.0, 0.0], motor: Some(Motor { speed: 2.0, max_force: 0.0 }), ..JointSpec::new(JointKind::Slider, None, [0.0; 3]) });
+    let mut w = world(vec![m], None);
+    let c = run(&mut w, 25, 8);
+    let moved = extent(&c, 24, 0..8).2;
+    assert!((moved.x - 2.0).abs() < 0.3 && moved.y.abs() < 0.05, "driven to {moved}");
+}
+
+#[test]
+fn a_spring_joint_holds_a_weight_near_its_rest_length() {
+    // A box hung on a 2 m spring from a point three metres above it: it bobs and settles about 1 m up.
+    let mut b = active(1, Vec3::ZERO, Vec3::splat(0.2), RigidSettings { can_sleep: false, linear_damping: 0.5, ..Default::default() });
+    b.settings.joints.push(JointSpec {
+        spring: Some(Spring { stiffness: 200.0, damping: 5.0, target: 2.0 }),
+        other_anchor: Some([0.0, 3.0, 0.0]),
+        ..JointSpec::new(JointKind::Spring, None, [0.0; 3])
+    });
+    let mut w = world(vec![b], None);
+    let c = run(&mut w, 96, 8);
+    let ys: Vec<f32> = (0..c.frames()).map(|f| extent(&c, f, 0..8).2.y).collect();
+    assert!(ys.iter().all(|y| *y > -1.5), "the spring caught it: {}", ys.iter().cloned().fold(f32::MAX, f32::min));
+    // At rest it stretches past 2 m by m·g/k ≈ 0.05 m.
+    assert!((ys[95] - 1.0).abs() < 0.2, "settled at {}", ys[95]);
+}
+
+#[test]
+fn collision_groups_let_bodies_pass_through_each_other() {
+    let drop = |groups: u16, collides_with: u16| {
+        let floor = active(1, Vec3::new(0.0, -0.5, 0.0), Vec3::new(3.0, 0.5, 3.0), RigidSettings::passive());
+        let s = RigidSettings { groups, collides_with, can_sleep: false, ..Default::default() };
+        let b = active(2, Vec3::new(0.0, 2.0, 0.0), Vec3::splat(0.25), s);
+        let mut w = world(vec![floor, b], None);
+        let c = run(&mut w, 48, 8);
+        extent(&c, 47, 0..8).0
+    };
+    assert!(drop(1, u16::MAX) > -0.05, "group 1 lands on the floor");
+    assert!(drop(2, !1) < -2.0, "a body that does not collide with group 1 falls through");
+    assert!(drop(2, u16::MAX) > -0.05, "a body in another group lands when both sides collide with it");
+}
+
+#[test]
+fn hostile_motor_spring_and_slider_settings_are_repaired() {
+    let mut s = RigidSettings::default();
+    s.joints.push(JointSpec {
+        motor: Some(Motor { speed: f32::NAN, max_force: -4.0 }),
+        spring: Some(Spring { stiffness: f32::INFINITY, damping: -1.0, target: f32::NAN }),
+        limit: Some([1e9, -1e9]),
+        other_anchor: Some([f32::NAN, 0.0, 0.0]),
+        ..JointSpec::new(JointKind::Slider, None, [0.0; 3])
+    });
+    s.sanitize();
+    let j = s.joints[0];
+    assert_eq!(j.motor, Some(Motor { speed: 0.0, max_force: 0.0 }));
+    let sp = j.spring.unwrap();
+    assert!(sp.stiffness.is_finite() && sp.damping == 0.0 && sp.target == 0.0);
+    assert_eq!(j.limit, Some([-1e5, 1e5]));
+    assert!(j.other_anchor.unwrap().iter().all(|v| v.is_finite()));
+    // Old files without the new fields read with the defaults.
+    let old: RigidSettings = serde_json::from_str(
+        r#"{"role":"active","shape":"auto","mass":1,"friction":0.5,"bounciness":0.2,"linear_damping":0,"angular_damping":0,"velocity":[0,0,0],"spin":[0,0,0],"can_sleep":true,"gravity":[0,-9.81,0],"ground":null,"joints":[{"kind":"hinge","anchor":[0,0,0]}]}"#,
+    )
+    .unwrap();
+    assert_eq!((old.groups, old.collides_with), (1, u16::MAX));
+    assert_eq!(old.joints[0].motor, None);
+}
