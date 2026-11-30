@@ -1,0 +1,1 @@
+| 2026-11-30 | Force objects: gravity, wind, turbulence, vortex, attractor and drag placed in the scene act on particles, cloth, hair and rigid bodies from where they are, with a falloff radius; Simulate menu, palette, Simulation panel, viewport display and `sim add_force`; caches go out of date when a force changes |

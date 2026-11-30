@@ -1,0 +1,1 @@
+| 2026-11-30 | Curve strokes: a Curve stroke mode that draws the line first and lays evenly spaced dabs along a Catmull–Rom spline through it on release, snapped to the surface, with pressure along the line; capped points and dabs; tests and kittest |
