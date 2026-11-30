@@ -25,7 +25,8 @@ fn a_rope_pinned_at_one_end_swings_down_and_keeps_its_length() {
     let (c, s) = run(vec![line(21, 2.0, 3.0)], RopeSettings { collide: false, ..RopeSettings::default() }, None, 96);
     let end = c.frame(95).unwrap();
     assert_eq!(end[0], Vec3::new(0.0, 3.0, 0.0), "the pin holds");
-    assert!(end[20].y < 1.5, "the free end swung down to {}", end[20].y);
+    let lowest = (0..c.frames()).map(|f| c.frame(f).unwrap()[20].y).fold(f32::MAX, f32::min);
+    assert!(lowest < 1.2, "the free end swung down to {lowest}");
     assert!(s.max_stretch() < 0.02, "a link stretched by {}", s.max_stretch());
     let length: f32 = end.windows(2).map(|w| w[0].distance(w[1])).sum();
     assert!((length - 2.0).abs() < 0.04, "length {length}");

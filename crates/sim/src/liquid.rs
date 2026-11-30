@@ -498,8 +498,12 @@ impl LiquidSolver {
         let rho0 = self.rest_density;
         // Relaxation ε (in the units of |∇C|²) keeps λ finite when a particle has few neighbours.
         let eps = 1e-6 * kern.spiky * kern.spiky / (rho0 * rho0) * kern.h.powi(4);
-        // s_corr: the artificial pressure, k = 0.1 and n = 4 at a fifth of the radius.
+        // s_corr: the artificial pressure (n = 4 at a fifth of the radius). It is added to the
+        // multipliers, so its strength must be small beside them: with these kernels a
+        // multiplier is around 1e-3, and the paper's k = 0.1 would swamp it and blow the
+        // liquid apart.
         let w_dq = kern.w((0.2 * kern.h) * (0.2 * kern.h));
+        let max_step = self.desc.settings.spacing * 0.25;
         let this = &*self;
         let p = &self.p;
         let lambda: Vec<f32> = (0..n)
@@ -531,10 +535,11 @@ impl LiquidSolver {
                 for j in this.neighbours(i) {
                     let r = pi - p[*j as usize];
                     let ratio = if w_dq > 0.0 { kern.w(r.length_squared()) / w_dq } else { 0.0 };
-                    let s_corr = -0.1 * ratio.powi(4);
+                    let s_corr = -1e-4 * ratio.powi(4);
                     d += kern.grad(r) * (lambda[i] + lambda[*j as usize] + s_corr);
                 }
-                let q = pi + d / rho0;
+                // One pass moves a particle at most a quarter of the spacing.
+                let q = pi + (d / rho0).clamp_length_max(max_step);
                 this.collide(x[i], if q.is_finite() { q } else { pi })
             })
             .collect();

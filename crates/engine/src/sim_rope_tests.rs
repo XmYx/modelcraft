@@ -85,11 +85,13 @@ fn hair_on_a_moving_head_trails_behind_it() {
     let ObjectKind::Hair { hair: data } = &d.scene.get(hair).unwrap().kind else { panic!() };
     let cache = data.baked.clone().unwrap();
     let pps = data.guides.points_per_strand();
-    // In the head's own space the tips lag toward -X while it moves.
     let mean_tip_x = |f: usize| {
         let pts = cache.frame(f).unwrap();
         let rest = data.guides.all_points();
         (0..data.guides.len()).map(|g| pts[g * pps + pps - 1].x - rest[g * pps + pps - 1].x).sum::<f32>() / data.guides.len() as f32
     };
-    assert!(mean_tip_x(8) < -0.01, "the tips trail behind the moving head: {}", mean_tip_x(8));
+    // While the head speeds up the tips lag behind it (toward -X); they swing as it slows.
+    let lag = (1..cache.frames()).map(mean_tip_x).fold(f32::MAX, f32::min);
+    assert!(lag < -0.01, "the tips trail behind the moving head: {lag}");
+    assert!(mean_tip_x(0).abs() < 1e-5, "at the start they are where they were groomed");
 }

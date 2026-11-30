@@ -48,7 +48,7 @@ fn a_block_of_water_is_baked_and_shows_as_a_surface_or_as_drops() {
     assert!(start > 20, "the block filled with {start} particles");
     d.set_frame(24.0);
     let e = d.eval.evaluate(&d.scene, sim);
-    assert!(e.mesh.face_count() > 20, "a surface around the water");
+    assert!(e.mesh.face_count() > 20, "a surface around the water: {} faces, errors {:?}", e.mesh.face_count(), e.errors);
     assert!(e.instances.is_none());
     let world = d.scene.world_matrix(sim);
     let lowest = e.mesh.positions().iter().map(|p| world.transform_point3(*p).y).fold(f32::MAX, f32::min);

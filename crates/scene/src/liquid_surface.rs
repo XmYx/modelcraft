@@ -128,7 +128,7 @@ pub fn surface(points: &[Vec3], spacing: f32) -> Result<PolyMesh, String> {
                 // The edge along X from corner (i, j, k).
                 let (a, b) = (inside(i, j, k), inside(i + 1, j, k));
                 if a != b {
-                    quad([(i, j - 1, k - 1), (i, j, k - 1), (i, j, k), (i, j - 1, k)], a);
+                    quad([(i, j - 1, k - 1), (i, j, k - 1), (i, j, k), (i, j - 1, k)], !a);
                 }
             }
         }
@@ -138,7 +138,7 @@ pub fn surface(points: &[Vec3], spacing: f32) -> Result<PolyMesh, String> {
             for i in 1..nx {
                 let (a, b) = (inside(i, j, k), inside(i, j + 1, k));
                 if a != b {
-                    quad([(i - 1, j, k - 1), (i - 1, j, k), (i, j, k), (i, j, k - 1)], a);
+                    quad([(i - 1, j, k - 1), (i - 1, j, k), (i, j, k), (i, j, k - 1)], !a);
                 }
             }
         }
@@ -148,7 +148,7 @@ pub fn surface(points: &[Vec3], spacing: f32) -> Result<PolyMesh, String> {
             for i in 1..nx {
                 let (a, b) = (inside(i, j, k), inside(i, j, k + 1));
                 if a != b {
-                    quad([(i - 1, j - 1, k), (i, j - 1, k), (i, j, k), (i - 1, j, k)], a);
+                    quad([(i - 1, j - 1, k), (i, j - 1, k), (i, j, k), (i - 1, j, k)], !a);
                 }
             }
         }
