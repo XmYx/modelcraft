@@ -1249,7 +1249,7 @@ impl Document {
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
             Command::Import { path, up, scale } => {
                 let p = Path::new(path);
-                let kind = Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file")))?;
+                let kind = Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX, 3MF or USD file")))?;
                 let meta = std::fs::metadata(p).map_err(|e| FormatError::io(p, e))?;
                 if meta.len() > MAX_IMPORT_BYTES {
                     return invalid(format!("{path} is too large"));
@@ -1257,12 +1257,12 @@ impl Document {
                 let bytes = std::fs::read(p).map_err(|e| FormatError::io(p, e))?;
                 let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
                 let mut resolve = |name: &str| -> Option<Vec<u8>> {
-                    // Only plain sibling file names: no directories, no escaping the folder.
-                    let file = Path::new(name).file_name()?;
-                    if file != std::ffi::OsStr::new(name) {
+                    // Only relative paths inside the file's folder: no root, no `..`.
+                    let rel = Path::new(name);
+                    if name.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
                         return None;
                     }
-                    let q = dir.join(file);
+                    let q = dir.join(rel);
                     (std::fs::metadata(&q).ok()?.len() <= MAX_IMPORT_BYTES).then(|| std::fs::read(q).ok()).flatten()
                 };
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Import").to_string();
@@ -1579,15 +1579,19 @@ impl Document {
     /// with skins, blend shapes, curves or constraints is written with them (joints, weights,
     /// morph targets and one clip of the playback range) instead of as the posed mesh.
     pub fn export_report(&mut self, path: &Path, convert: exchange::Convert) -> Result<Vec<String>, EngineError> {
-        let kind =
-            Kind::from_path(path).filter(|k| k.can_write()).ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf or .usda".into()))?;
+        let kind = Kind::from_path(path)
+            .filter(|k| k.can_write())
+            .ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf, .usda or .usdz".into()))?;
         if kind == Kind::Glb && convert == exchange::Convert::default() && modelcraft_formats::gltf_rig::scene_has_rig(&self.scene) {
             self.sync_sculpt();
             let (bytes, warnings) = modelcraft_formats::gltf_rig::export_glb(&self.scene)?;
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
         }
-        let bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        let mut bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
+            bytes = modelcraft_formats::usd::package(&bytes)?;
+        }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
     }

@@ -173,7 +173,7 @@ fn a_hand_written_scene_with_the_usual_syntax_is_read() {
     let p = world_points(&items, quad).into_iter().find(|p| p.z.abs() > 0.01 && (p.x - 0.1).abs() < 1e-3).expect("the image of (1, 0, 0)");
     assert!(p.y.abs() < 1e-4 && (p.z + 0.02).abs() < 1e-4, "{p:?}");
     assert!(warnings.iter().any(|w| w.contains("Unsupported") || w.contains("Cube")), "{warnings:?}");
-    assert!(warnings.iter().any(|w| w.contains("references")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("other.usda") && w.contains("not found")), "the reference is followed and reported missing: {warnings:?}");
     assert!(warnings.iter().any(|w| w.contains("first time sample")), "{warnings:?}");
     assert!(items.iter().all(|i| i.name != "Looks"), "the materials folder is not a scene object");
 }
@@ -303,4 +303,180 @@ mod properties {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------- composition
+
+/// A unit triangle mesh prim body.
+const TRI: &str = "int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]";
+
+/// Imports `root` with the other layers served from `files`, and the names each layer was asked by.
+fn compose(root: &str, files: &[(&str, &str)]) -> (Result<(Vec<Item>, Vec<String>)>, Vec<String>) {
+    let mut asked = Vec::new();
+    let r = exchange::import(root.as_bytes(), Kind::Usda, &mut |name: &str| {
+        asked.push(name.to_string());
+        files.iter().find(|(n, _)| *n == name).map(|(_, t)| t.as_bytes().to_vec())
+    });
+    (r, asked)
+}
+
+fn names(items: &[Item]) -> Vec<String> {
+    let mut n: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+    n.sort();
+    n
+}
+
+#[test]
+fn references_and_payloads_bring_in_other_layers_with_local_opinions_winning() {
+    let part = format!(
+        "#usda 1.0\n(\n defaultPrim = \"Wheel\"\n)\ndef Xform \"Wheel\"\n{{\n double3 xformOp:translate = (5, 0, 0)\n uniform token[] xformOpOrder = [\"xformOp:translate\"]\n def Mesh \"Tyre\"\n {{\n {TRI}\n rel material:binding = </Wheel/Looks/Black>\n }}\n def Scope \"Looks\"\n {{\n def Material \"Black\"\n {{\n def Shader \"S\"\n {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.1, 0.1, 0.1)\n }}\n }}\n }}\n}}\n"
+    );
+    let root = "#usda 1.0\ndef Xform \"Car\"\n{\n def \"Front\" (\n references = @parts/wheel.usda@\n )\n {\n double3 xformOp:translate = (1, 0, 0)\n uniform token[] xformOpOrder = [\"xformOp:translate\"]\n }\n def \"Back\" (\n payload = @./parts/wheel.usda@</Wheel>\n )\n {\n }\n}\n";
+    let (r, asked) = compose(root, &[("parts/wheel.usda", &part)]);
+    let (items, warnings) = r.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // The layer is read once, by its path relative to the first layer.
+    assert_eq!(asked, vec!["parts/wheel.usda"]);
+    assert_eq!(names(&items), vec!["Back", "Car", "Front", "Tyre", "Tyre"]);
+    let front = items.iter().position(|i| i.name == "Front").unwrap();
+    let back = items.iter().position(|i| i.name == "Back").unwrap();
+    // The local translate is stronger than the referenced one.
+    assert!((items[front].transform.translation - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+    assert!((items[back].transform.translation - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-5);
+    // The material binding inside the reference was moved to where it was referenced.
+    for i in items.iter().filter(|i| i.name == "Tyre") {
+        assert!((i.material.base_color[0] - 0.1).abs() < 1e-5, "{:?}", i.material.base_color);
+    }
+}
+
+#[test]
+fn sublayers_stack_and_overs_only_add_to_defined_prims() {
+    let base = format!("#usda 1.0\ndef Mesh \"A\"\n{{\n {TRI}\n}}\ndef Mesh \"B\"\n{{\n {TRI}\n}}\n");
+    let root = "#usda 1.0\n(\n subLayers = [@shots/top.usda@]\n)\nover \"A\"\n{\n double3 xformOp:translate = (0, 3, 0)\n uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}\nover \"Ghost\"\n{\n}\n";
+    let top = "#usda 1.0\n(\n subLayers = [@../base.usda@]\n)\nover \"B\"\n{\n double3 xformOp:translate = (0, 0, 7)\n uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}\n";
+    let (r, asked) = compose(root, &[("shots/top.usda", top), ("base.usda", &base)]);
+    let (items, warnings) = r.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(asked, vec!["shots/top.usda", "base.usda"]);
+    // `Ghost` is only an over: nothing defines it.
+    assert_eq!(names(&items), vec!["A", "B"]);
+    let t = |n: &str| items.iter().find(|i| i.name == n).unwrap().transform.translation;
+    assert!((t("A") - Vec3::new(0.0, 3.0, 0.0)).length() < 1e-5);
+    assert!((t("B") - Vec3::new(0.0, 0.0, 7.0)).length() < 1e-5);
+}
+
+#[test]
+fn the_selected_variant_is_composed_and_a_referencing_selection_wins() {
+    let shapes = format!(
+        "#usda 1.0\n(\n defaultPrim = \"Thing\"\n)\ndef Xform \"Thing\" (\n variants = {{\n string look = \"small\"\n }}\n prepend variantSets = \"look\"\n)\n{{\n variantSet \"look\" = {{\n \"small\" {{\n def Mesh \"Small\"\n {{\n {TRI}\n }}\n }}\n \"large\" (\n doc = \"bigger\"\n ) {{\n def Mesh \"Large\"\n {{\n {TRI}\n }}\n }}\n }}\n}}\n"
+    );
+    let (r, _) = compose(&shapes, &[]);
+    assert_eq!(names(&r.unwrap().0), vec!["Small", "Thing"]);
+    let root = "#usda 1.0\ndef \"Mine\" (\n references = @shapes.usda@\n variants = {\n string look = \"large\"\n }\n)\n{\n}\n";
+    let (r, _) = compose(root, &[("shapes.usda", &shapes)]);
+    assert_eq!(names(&r.unwrap().0), vec!["Large", "Mine"]);
+    let wrong = root.replace("\"large\"", "\"huge\"");
+    let (r, _) = compose(&wrong, &[("shapes.usda", &shapes)]);
+    let (items, warnings) = r.unwrap();
+    assert_eq!(names(&items), vec!["Mine"]);
+    assert!(warnings.iter().any(|w| w.contains("huge")), "{warnings:?}");
+}
+
+#[test]
+fn internal_references_copy_a_prim_of_the_same_layer() {
+    let root = format!(
+        "#usda 1.0\ndef Mesh \"Proto\"\n{{\n {TRI}\n}}\ndef \"Copy\" (\n references = </Proto>\n)\n{{\n double3 xformOp:translate = (2, 0, 0)\n uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}\n"
+    );
+    let (items, _) = import(&root).unwrap();
+    assert_eq!(items.iter().filter(|i| i.mesh.is_some()).count(), 2);
+}
+
+#[test]
+fn loops_missing_layers_and_escaping_paths_are_reported_and_never_followed() {
+    let a = "#usda 1.0\n(\n subLayers = [@b.usda@]\n)\ndef \"A\" (\n references = @a.usda@</A>\n)\n{\n}\n";
+    let b = "#usda 1.0\n(\n subLayers = [@root.usda@]\n)\n";
+    let (r, asked) = compose(a, &[("b.usda", b), ("a.usda", a)]);
+    let (_, warnings) = r.unwrap();
+    assert!(asked.len() <= 3, "{asked:?}");
+    assert!(warnings.iter().any(|w| w.contains("loop")), "{warnings:?}");
+    // A reference that points at itself.
+    let me = "#usda 1.0\ndef \"Me\" (\n references = </Me>\n)\n{\n}\n";
+    let (_, warnings) = import(me).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("loop")), "{warnings:?}");
+    // Absolute paths, URLs and paths above the folder are never asked for.
+    for bad in ["/etc/passwd", "../outside.usda", "C:/x.usda", "http://example.com/x.usda", "a/../../x.usda"] {
+        let text = format!("#usda 1.0\ndef \"P\" (\n references = @{bad}@\n)\n{{\n}}\n");
+        let (r, asked) = compose(&text, &[]);
+        assert!(asked.is_empty(), "{bad}: {asked:?}");
+        assert!(r.unwrap().1.iter().any(|w| w.contains("outside")), "{bad}");
+    }
+    let (r, asked) = compose("#usda 1.0\ndef \"P\" (\n references = @gone.usda@\n)\n{\n}\n", &[]);
+    assert_eq!(asked, vec!["gone.usda"]);
+    assert!(r.unwrap().1.iter().any(|w| w.contains("not found")));
+}
+
+#[test]
+fn reference_fan_out_is_stopped_by_the_composed_prim_budget() {
+    // Each level references the one below twice: 2^40 prims if nothing stopped it.
+    let mut files: Vec<(String, String)> = Vec::new();
+    for level in 0..40 {
+        let next = format!("l{}.usda", level + 1);
+        files.push((
+            format!("l{level}.usda"),
+            format!("#usda 1.0\ndef \"N\"\n{{\n def \"A\" (\n references = @{next}@\n )\n {{\n }}\n def \"B\" (\n references = @{next}@\n )\n {{\n }}\n}}\n"),
+        ));
+    }
+    files.push(("l40.usda".into(), "#usda 1.0\ndef \"N\"\n{\n}\n".into()));
+    let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let root = "#usda 1.0\ndef \"Top\" (\n references = @l0.usda@\n)\n{\n}\n";
+    let (r, asked) = compose(root, &refs);
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("prims") || e.contains("deeper"), "{e}");
+    // Each layer was read once, whatever the fan-out.
+    assert!(asked.len() <= 41, "{}", asked.len());
+}
+
+#[test]
+fn a_usdz_package_reads_its_first_layer_and_the_layers_inside() {
+    let part = format!("#usda 1.0\ndef Mesh \"Part\"\n{{\n {TRI}\n}}\n");
+    let root = "#usda 1.0\ndef \"Here\" (\n references = @inner/part.usda@\n)\n{\n}\n";
+    let mut w = craft_zip::Writer::new();
+    w.add_stored_aligned("scene.usda", root.as_bytes(), 64).unwrap();
+    w.add_stored_aligned("inner/part.usda", part.as_bytes(), 64).unwrap();
+    let bytes = w.finish().unwrap();
+    let (items, warnings) = exchange::import(&bytes, Kind::Usda, &mut |_| panic!("a package never asks outside itself")).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(names(&items), vec!["Here"]);
+    assert!(items[0].mesh.is_some());
+    // Every truncation of the package is an error or a smaller scene, never a panic.
+    for cut in (0..bytes.len()).step_by(13) {
+        let _ = exchange::import(&bytes[..cut], Kind::Usda, &mut |_| None);
+    }
+    // A package whose first file is not a layer.
+    let mut w = craft_zip::Writer::new();
+    w.add("readme.txt", b"hi", craft_zip::Compression::Stored).unwrap();
+    let e = exchange::import(&w.finish().unwrap(), Kind::Usda, &mut |_| None).unwrap_err().to_string();
+    assert!(e.contains("readme.txt"), "{e}");
+}
+
+#[test]
+fn join_resolves_relative_layer_paths_inside_the_first_folder() {
+    use super::compose::join;
+    assert_eq!(join("root.usda", "a.usda").as_deref(), Some("a.usda"));
+    assert_eq!(join("shots/s.usda", "../a.usda").as_deref(), Some("a.usda"));
+    assert_eq!(join("shots/s.usda", "./x/../b.usda").as_deref(), Some("shots/b.usda"));
+    assert_eq!(join("root.usda", "../a.usda"), None);
+    assert_eq!(join("root.usda", "/a.usda"), None);
+    assert_eq!(join("root.usda", "C:\\a.usda"), None);
+    assert_eq!(join("root.usda", ""), None);
+}
+
+#[test]
+fn a_written_package_reads_back() {
+    let bytes = exchange::export(&cube_items(), Kind::Usda).unwrap();
+    let package = super::package(&bytes).unwrap();
+    assert!(package.starts_with(b"PK\x03\x04"));
+    let (back, warnings) = exchange::import(&package, Kind::Usda, &mut |_| None).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(back.iter().filter(|i| i.mesh.is_some()).count(), 1);
 }
