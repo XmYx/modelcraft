@@ -317,7 +317,7 @@ Weight: 4
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| UVs on primitives, kept through edits | C M Z | P | S | Interpolated through ops; extrude walls get simple UVs |
+| UVs on primitives, kept through edits | C M Z | P | S | Every primitive has UVs; subdivide, bevel, inset, loop cut, cut, connect, decimate, mirror, triangulate, array and trim interpolate them. Extrude walls and bridges get simple strips; Even remesh drops UVs; fill hole, trim caps and thicken rims get zero UVs; a boolean keeps them only when both inputs have them; sculpting with live detail drops them |
 | UV editor | C M | D | L | UV Editor window: select vertices, edges, faces and islands (click, box, keyboard), move, rotate, scale by dragging, keys or numbers, pin, weld, flip, undoable history steps |
 | Seams and conformal unwrap | C M Z | D | L | `modelcraft-uv`: seams by edge, angle and path, automatic cuts into discs, conformal (LSCM) unwrap with pins, as history steps, the UV menu and the UV Editor; seams show red in the viewport |
 | Angle-based unwrap (ABF) | C M Z | D | M | `modelcraft-uv`: ABF with the reduced Newton system of ABF++ (Sheffer et al. 2001, 2005) as a second solver beside LSCM; chosen with the Unwrap solver box in the UV Editor, `Unwrap UVs (Angle-Based)` in the UV menu and the palette, `method` on the Unwrap step, or `uv-bench --method abf`; an island that does not converge falls back to LSCM and the report says so. Compared with LSCM in `docs/performance.md` |
@@ -344,7 +344,7 @@ Weight: 7
 | Lasso and rectangle masks; clip, trim and slice brushes | Z | D | M | Rectangle and lasso tools that mask or hide, with Region by Numbers as their keyboard path. Clip Line, Trim Line and Split Line tools: drag a line across the object and the plane through it and the view direction clips the side to its right (left with Ctrl), cuts it away, or splits the mesh there keeping both sides (joined, the far side in patches of its own, or apart as two shells, capped). Clip, Trim or Split by Plane is the keyboard path, with an object axis, the view direction or a typed normal. Trim and split are history steps (`trim_plane`, `split_plane`) and undo in one step while sculpting goes on |
 | X, Y, Z symmetry | C M Z | D | S | |
 | Radial and topological symmetry | C Z | P | M | Radial copies: 2 to 64 around an object axis, together with the mirrors. No topological symmetry |
-| Pen pressure to strength and size | C M Z | P | S | Through egui touch force; not verified on every tablet driver |
+| Pen pressure to strength and size | C M Z | P | S | Sculpt brushes: through egui touch force (1 when a device reports none); not verified on every tablet driver. The vertex colour brush ignores pressure |
 | Falloff curves and procedural stamps | C M Z | D | S | Seven curves and a hardness control; noise, rings, square stamps |
 | Image alphas and an alpha library | C M Z | P | M | Eight built-in pictures (drawn in code), with a turn angle; importing your own images is missing |
 | Stroke types: lazy / stabilized, dots, spray, rectangle drag, curve strokes | C M Z | P | M | Spaced (with a spacing control), Dots, Spray, Trail (stabilized) and Drag out; no curve strokes |
@@ -373,7 +373,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time |
+| Close holes and make watertight | Z | P | S | Fill one hole at a time (picked by an edge, one polygon of up to the corner limit, zero UVs) |
 
 ## Painting, texturing and baking
 
@@ -386,8 +386,8 @@ Weight: 5
 | Texture and PBR channel painting | C M Z | M | L | Hand-off to TextureCraft (GLB export) instead |
 | Projection painting from images and stencils | Z | M | M | |
 | Paint materials per region (material capture painting) | Z | M | M | |
-| Vertex colour to texture and back | Z | M | M | |
-| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake`: for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
+| Vertex colour to texture and back | Z | M | M | The colour bake takes each object's flat base colour, not its corner colours; nothing turns a texture into vertex colours |
+| Bake normal maps from high to low resolution | C M Z | P | L | `modelcraft-bake` (which also bakes a colour map from each source object's base colour): for every texel of the target's UV layout a ray from a cage distance above the surface finds the dense mesh in the render BVH, and its normal is written in the tangent frame the path tracer reads normal maps with (or the other green convention); Bake Maps window (UV menu), `modelcraft-cli bake-maps`, PNG or EXR, cancel, bounded memory; a sphere baked onto itself is flat in a test; the map is not yet attached to the target's material from the window |
 | Bake displacement maps (scalar and vector) | M Z | P | M | The scalar height of the dense mesh above or below the target within the ray distance (0.5 is level), as a PNG or float EXR; tested on a dome over a plane; no vector displacement |
 | Bake occlusion, curvature and cavity maps | C M Z | P | M | Cosine-weighted occlusion rays up to a distance (checked in an open box against the closed-form form factor), mean curvature from the dense mesh's normals, and its concave part as a cavity map; one window, one worker thread; no thickness or edge-wear maps |
 
