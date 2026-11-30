@@ -30,8 +30,9 @@ use crate::{MAX_POINTS, SimError, Solver, StepContext};
 pub const MAX_BODIES: usize = 4096;
 /// Most joints one body declares.
 pub const MAX_JOINTS: usize = 16;
-/// How hard a velocity motor works toward its speed.
-const MOTOR_FACTOR: f32 = 1.0;
+/// How fast a velocity motor reaches its speed: the inverse of its time constant in seconds
+/// (the motor is acceleration based, so this does not depend on the body's mass).
+const MOTOR_FACTOR: f32 = 20.0;
 
 /// Whether the dynamics move a body, or it only gets in their way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,15 +429,19 @@ impl RigidWorld {
                     None => (anchor_body, anchor),
                 };
                 let axis = Vec3::from_array(j.axis).normalize_or(Vec3::Y);
+                // The joint goes from the other end (body 1) to this body (body 2): motors, limits
+                // and spring targets then measure this body's own turn or slide, in the joint's
+                // positive direction.
+                let (b1, b2) = (h2, handles[i]);
                 match j.kind {
                     JointKind::Fixed => {
-                        world.insert_impulse_joint(handles[i], h2, FixedJointBuilder::new().local_anchor1(rv(a1)).local_anchor2(rv(a2)).build());
+                        world.insert_impulse_joint(b1, b2, FixedJointBuilder::new().local_anchor1(rv(a2)).local_anchor2(rv(a1)).build());
                     }
                     JointKind::Point => {
-                        world.insert_impulse_joint(handles[i], h2, SphericalJointBuilder::new().local_anchor1(rv(a1)).local_anchor2(rv(a2)).build());
+                        world.insert_impulse_joint(b1, b2, SphericalJointBuilder::new().local_anchor1(rv(a2)).local_anchor2(rv(a1)).build());
                     }
                     JointKind::Hinge => {
-                        let mut h = RevoluteJointBuilder::new(rv(axis)).local_anchor1(rv(a1)).local_anchor2(rv(a2));
+                        let mut h = RevoluteJointBuilder::new(rv(axis)).local_anchor1(rv(a2)).local_anchor2(rv(a1));
                         if let Some([lo, hi]) = j.limit {
                             h = h.limits([lo.to_radians(), hi.to_radians()]);
                         }
@@ -448,10 +453,10 @@ impl RigidWorld {
                                 h = h.motor_max_force(m.max_force);
                             }
                         }
-                        world.insert_impulse_joint(handles[i], h2, h.build());
+                        world.insert_impulse_joint(b1, b2, h.build());
                     }
                     JointKind::Slider => {
-                        let mut s = PrismaticJointBuilder::new(rv(axis)).local_anchor1(rv(a1)).local_anchor2(rv(a2));
+                        let mut s = PrismaticJointBuilder::new(rv(axis)).local_anchor1(rv(a2)).local_anchor2(rv(a1));
                         if let Some([lo, hi]) = j.limit {
                             s = s.limits([lo, hi]);
                         }
@@ -463,19 +468,19 @@ impl RigidWorld {
                                 s = s.motor_max_force(m.max_force);
                             }
                         }
-                        world.insert_impulse_joint(handles[i], h2, s.build());
+                        world.insert_impulse_joint(b1, b2, s.build());
                     }
                     JointKind::Spring => {
                         // The other end: its own anchor on the other body, or the same point.
                         let end = j.other_anchor.map_or(anchor, Vec3::from_array);
-                        let b2 = match other {
+                        let a2 = match other {
                             Some(k) => end - self.centres[k],
                             None => end,
                         };
                         let sp = j.spring.unwrap_or_default();
                         let rest = if j.spring.is_some() { sp.target.max(0.0) } else { (end - anchor).length() };
-                        let spring = SpringJointBuilder::new(rest, sp.stiffness, sp.damping).local_anchor1(rv(a1)).local_anchor2(rv(b2));
-                        world.insert_impulse_joint(handles[i], h2, spring.build());
+                        let spring = SpringJointBuilder::new(rest, sp.stiffness, sp.damping).local_anchor1(rv(a2)).local_anchor2(rv(a1));
+                        world.insert_impulse_joint(b1, b2, spring.build());
                     }
                 }
             }
