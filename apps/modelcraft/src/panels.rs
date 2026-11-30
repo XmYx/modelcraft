@@ -122,6 +122,8 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.separator();
                 for o in crate::slide_ui::ALL {
                     action_button(app, ui, Action::Slide(o));
+                }
+                ui.separator();
                 for o in crate::poly_ui::ALL {
                     action_button(app, ui, Action::Poly(o));
                 }
