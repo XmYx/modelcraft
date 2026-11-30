@@ -276,6 +276,8 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             let n = meshes.len();
             if app.run(Command::Rig(RigCommand::BakeSimulation { meshes, step: 1.0, keep: false })) {
                 app.status = crate::tlf!("{count} rigid bodies keyed; their simulations are switched off", count = n);
+            }
+        }
         RigAction::ImportMotion => {
             if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Motion capture (BVH)"), &["bvh"]).pick_file() {
                 import_motion(app, &path);
