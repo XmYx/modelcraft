@@ -84,6 +84,6 @@ fn collision_groups_are_check_boxes_by_name() {
     h.run();
     let r = rigid(&h, sim);
     assert_eq!(r.groups, 0b101);
-    assert_eq!(r.collides_with, u16::MAX & !1);
+    assert_eq!(r.collides_with, !1u16);
     h.get_by_role_and_label(Role::CheckBox, "In group 16");
 }
