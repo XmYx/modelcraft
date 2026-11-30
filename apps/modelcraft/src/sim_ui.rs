@@ -591,6 +591,23 @@ fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, owner: u
     discrete
 }
 
+/// Tearing: a check box, and the stretch an edge tears at while it is on.
+fn tear_fields(ui: &mut egui::Ui, c: &mut ClothSettings, drags: &mut Vec<egui::Response>) -> bool {
+    let mut on = c.tear > 0.0;
+    let changed = check(ui, &mut on, tl!("Tearing"));
+    if changed {
+        c.tear = if on { DEFAULT_TEAR } else { 0.0 };
+    }
+    if c.tear > 0.0 {
+        let range = modelcraft_engine::simulation::cloth::MIN_TEAR..=modelcraft_engine::simulation::cloth::MAX_TEAR;
+        ui.horizontal(|ui| drags.push(drag(ui, &mut c.tear, 0.01, range, tl!("Tears at stretch"))));
+    }
+    changed
+}
+
+/// The stretch a cloth tears at when tearing is switched on: twice its rest length.
+const DEFAULT_TEAR: f32 = 2.0;
+
 fn cloth_fields(ui: &mut egui::Ui, c: &mut ClothSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
     let mut discrete = false;
     ui.horizontal(|ui| drags.push(drag(ui, &mut c.mass, 0.01, 0.001..=100_000.0, tl!("Mass (kg)"))));
@@ -803,7 +820,10 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
             let owner = scene.get(id).and_then(|o| o.parent).map_or(0, |p| p.0);
             rigid_fields(ui, r, id, owner, &bodies, &mut drags)
         }
-        SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
+        SimKind::Cloth(c) => {
+            let shape = cloth_fields(ui, c, id, &mut drags);
+            tear_fields(ui, c, &mut drags) || shape
+        }
         SimKind::Liquid(l) => liquid_fields(ui, l, id, &mut drags),
         SimKind::Rope(r) => rope_fields(ui, r, &mut drags),
         SimKind::Smoke(s) => smoke_fields(ui, s, &mut drags),
