@@ -36,14 +36,14 @@ fn detach_faces_by_keyboard_is_one_undo_step() {
     h.run();
     h.state_mut().components = [0u32, 1].into_iter().collect();
     let objects = h.state().doc.scene.len();
-    let undo = h.state().doc.undo.len();
+    let undo_len = h.state().doc.undo.len();
     palette(&mut h, "Detach Faces");
     assert_eq!(h.state().doc.scene.len(), objects + 1);
     let part = h.state().selection[0];
     assert_ne!(part, id);
     assert_eq!(faces(&mut h, part), 2);
     assert_eq!(faces(&mut h, id), 4);
-    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    assert_eq!(h.state().doc.undo.len(), undo_len + 1);
     undo(&mut h);
     assert_eq!(h.state().doc.scene.len(), objects);
     assert_eq!(faces(&mut h, id), 6);
@@ -86,9 +86,9 @@ fn distribute_and_align_by_keyboard() {
     }
     // Too few objects: the status says so and nothing changes.
     h.state_mut().selection = vec![a];
-    let undo = h.state().doc.undo.len();
+    let undo_len = h.state().doc.undo.len();
     palette(&mut h, "Distribute on Y");
-    assert_eq!(h.state().doc.undo.len(), undo);
+    assert_eq!(h.state().doc.undo.len(), undo_len);
     assert!(h.state().status.contains("at least 3"), "{}", h.state().status);
 }
 
