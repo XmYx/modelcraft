@@ -54,14 +54,8 @@ fn the_honeycomb_layout_is_added_from_the_palette_and_set_by_name() {
     assert_eq!(heights(&mut h).len(), 36);
     h.get_by_role_and_label(Role::SpinButton, "Count across");
     h.get_by_role_and_label(Role::ComboBox, "Across axis");
-    // Type a new row count into the field.
-    h.get_by_role_and_label(Role::SpinButton, "Rows").focus();
-    h.run();
-    h.key_press(Key::Enter);
-    h.run();
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.event(egui::Event::Text("2".into()));
-    h.key_press(Key::Enter);
+    // Set the row count through the field's value (as assistive technology does).
+    h.get_by_role_and_label(Role::SpinButton, "Rows").set_value_accesskit(2.0);
     h.run();
     h.run();
     assert_eq!(heights(&mut h).len(), 12);
@@ -76,7 +70,11 @@ fn a_weight_map_is_typed_set_and_cleared_from_the_keyboard() {
     let m = h.state().selection[0];
     assert_eq!(heights(&mut h), vec![0.5; 5]);
     // Open the section and type the clone numbers.
-    press(&mut h, Role::Button, "Clone weights", Key::Enter);
+    h.get_by_label("Clone weights").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     h.get_by_label("Acts on every clone (5 now).");
     h.get_by_role_and_label(Role::TextInput, "Clone numbers").focus();
     h.run();
