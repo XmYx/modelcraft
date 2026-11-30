@@ -628,6 +628,36 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::CollapseToPoint { elements, ids } => {
+            use modelcraft_ops::polyedit::Elements;
+            let (len, what) = match elements {
+                Elements::Vertices => (nv, "vertex"),
+                Elements::Edges => (ne, "edge"),
+                Elements::Faces => (nf, "face"),
+            };
+            edit::check_selection(ids, len, what)?;
+            modelcraft_ops::polyedit::collapse(m, *elements, ids)
+        }
+        StepOp::Poke { faces, offset } => {
+            edit::check_selection(faces, nf, "face")?;
+            modelcraft_ops::polyedit::poke(m, faces, *offset)
+        }
+        StepOp::SpinEdges { edges } => {
+            edit::check_selection(edges, ne, "edge")?;
+            let (out, turned) = modelcraft_ops::polyedit::spin_edges(m, edges)?;
+            if turned < edges.len() {
+                warnings.push(format!(
+                    "{} of {} edges could not turn (border, seam or a face shared with another selected edge)",
+                    edges.len() - turned,
+                    edges.len()
+                ));
+            }
+            Ok(out)
+        }
+        StepOp::Quadrangulate { faces, angle } => {
+            edit::check_selection(faces, nf, "face")?;
+            modelcraft_ops::polyedit::quadrangulate(m, faces, *angle).map(|(out, _)| out)
+        }
         StepOp::LoopCut { edge, cuts, offset, symmetric, profile } => {
             edit::check_selection(&[*edge], ne, "edge")?;
             let o = modelcraft_ops::loopcut::LoopCutOptions { cuts: *cuts, offset: *offset, symmetric: *symmetric, profile: *profile };
