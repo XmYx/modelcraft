@@ -267,8 +267,9 @@ impl Cloner {
                 set.truncated = total > n;
                 let (u, v) = axis.plane();
                 let row = spacing * 3f32.sqrt() * 0.5;
-                // Centred: the shifted rows reach half a step further along `u`.
-                let shift = if nv > 1 { 0.25 * spacing } else { 0.0 };
+                // Centred: the shifted rows (every second one, `nv / 2` of them) move the
+                // middle by half a step times their share.
+                let shift = 0.5 * spacing * (nv / 2) as f32 / nv.max(1) as f32;
                 for idx in 0..n {
                     let (i, j) = (idx % nu, idx / nu);
                     let half = if j % 2 == 1 { 0.5 * spacing } else { 0.0 };
