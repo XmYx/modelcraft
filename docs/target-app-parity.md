@@ -631,7 +631,7 @@ reports this area's row parity as the UI parity.
 
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
-| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | Tree and Undo History on the left, Properties on the right; transport shows only with the Animation panel open (`dock.rs` `default_layout`) |
+| Default layout: view in the centre, object tree over attributes at the side, transport always under the view | C | P | M | A time bar sits under the view in every workspace (start, keys, play, end, a frame slider with key ticks, the frame, Auto-Key, Key Transform, the Animation panel), hidden from View ▸ Time Bar and while the Animation panel is open (`time_bar_tests`); the tree and Undo History stay on the left and Properties on the right at full height (`dock.rs` `default_layout`), not the tree stacked over the attributes |
 | Layout switcher with a layout per task (nine in the reference) | C | P | L | Six workspaces (Model, Sculpt, Paint, UV, Animate, Groom; Ctrl+1..6); UV, Animate and Groom are the Model layout plus a window or panel and an action strip; no node or script layout |
 | Modelling layout with four views and a coordinate panel | C | P | S | Coordinate panel (position, rotation, size, world or local, components too, one undo step per apply) and four views exist, but both are off at start (`coord_ui_tests`) |
 | Sculpt layout: brush palette, sculpt-layer manager, statistics in the view | C Z | P | M | The in-view statistics overlay exists; brushes are text buttons, shape layers and detail levels a radio list at the bottom of the panel, not a manager with columns |
