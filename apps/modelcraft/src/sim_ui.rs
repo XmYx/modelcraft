@@ -32,6 +32,7 @@ pub enum SimAction {
     AddRigidBody,
     AddCollider,
     AddCloth,
+    AddSoftBody,
     AddParticles,
     AddForce(ForceKind),
     Bake,
@@ -44,10 +45,11 @@ pub enum SimAction {
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 17] = [
+    pub const ALL: [SimAction; 18] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
+        SimAction::AddSoftBody,
         SimAction::AddParticles,
         SimAction::AddForce(ForceKind::Gravity),
         SimAction::AddForce(ForceKind::Wind),
@@ -69,6 +71,7 @@ impl SimAction {
             SimAction::AddRigidBody => tl!("Add Rigid Body"),
             SimAction::AddCollider => tl!("Add Collider"),
             SimAction::AddCloth => tl!("Add Cloth"),
+            SimAction::AddSoftBody => tl!("Add Soft Body"),
             SimAction::AddParticles => tl!("Add Particles"),
             SimAction::AddForce(ForceKind::Gravity) => tl!("Add Gravity Force"),
             SimAction::AddForce(ForceKind::Wind) => tl!("Add Wind Force"),
@@ -91,6 +94,7 @@ impl SimAction {
             SimAction::AddRigidBody => "sim.add_rigid_body",
             SimAction::AddCollider => "sim.add_collider",
             SimAction::AddCloth => "sim.add_cloth",
+            SimAction::AddSoftBody => "sim.add_soft_body",
             SimAction::AddParticles => "sim.add_particles",
             SimAction::AddForce(ForceKind::Gravity) => "sim.add_force.gravity",
             SimAction::AddForce(ForceKind::Wind) => "sim.add_force.wind",
@@ -266,6 +270,7 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::AddRigidBody => add(app, "rigid_active"),
         SimAction::AddCollider => add(app, "rigid_passive"),
         SimAction::AddCloth => add(app, "cloth"),
+        SimAction::AddSoftBody => add(app, "soft"),
         SimAction::AddParticles => add(app, "particles"),
         SimAction::AddForce(force) => {
             if app.run(Command::Sim(SimCommand::AddForce { force, parent: None, name: None })) {
@@ -425,6 +430,7 @@ fn kind_label(kind: &SimKind) -> String {
         SimKind::Rigid(r) if r.role == BodyRole::Passive => tl!("Collider"),
         SimKind::Rigid(_) => tl!("Rigid body"),
         SimKind::Cloth(_) => tl!("Cloth"),
+        SimKind::Soft(_) => tl!("Soft body"),
         SimKind::Particles(_) => tl!("Particles"),
         SimKind::Force(f) => force_label(f.kind),
     }
@@ -645,6 +651,14 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
         }
         SimKind::Rigid(r) => rigid_fields(ui, r, id, &mut drags),
         SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
+        SimKind::Soft(c) => {
+            ui.horizontal(|ui| {
+                drags.push(drag(ui, &mut c.volume, 0.01, 0.0..=1.0, tl!("Keep volume")));
+                drags.push(drag(ui, &mut c.shape, 0.01, 0.0..=1.0, tl!("Keep shape")));
+                drags.push(drag(ui, &mut c.inflate, 0.01, 0.1..=10.0, tl!("Inflate")));
+            });
+            cloth_fields(ui, c, id, &mut drags)
+        }
         SimKind::Particles(p) => particle_fields(ui, p, id, &mut drags),
         SimKind::Force(f) => force_fields(ui, f, id, &mut drags),
     };
@@ -755,7 +769,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddParticles] {
+                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddSoftBody, SimAction::AddParticles] {
                     let r = ui.button(a.label());
                     if r.clicked() {
                         act(app, a);
@@ -822,7 +836,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::TEXT_DIM).small());
     }
     egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| kind_fields(app, ui, sim_id, &sim));
-    if matches!(sim.kind, SimKind::Cloth(_)) {
+    if matches!(sim.kind, SimKind::Cloth(_) | SimKind::Soft(_)) {
         ui.horizontal_wrapped(|ui| {
             for a in [SimAction::PinVertices, SimAction::ReleaseVertices] {
                 if ui.button(a.label()).clicked() {

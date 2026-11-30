@@ -9,6 +9,7 @@
 //! - [`forces`]: force objects (gravity, wind, turbulence, vortex, attraction, drag) placed in
 //!   the scene that act on particles, cloth, hair and rigid bodies.
 //! - [`field`] and [`hash`]: wind and turbulence, and the spatial hash the solvers share.
+//! - [`softbody`]: volume and shape-matching constraints that make the cloth solver a soft body.
 //! - [`rigid`]: rigid bodies on Rapier (colliders, joints, sleeping, animated passive bodies).
 //! - [`bake`] runs a solver over a frame range: [`SimTiming`] gives the start and end frame, the
 //!   frame rate and the substeps per frame; frame `start` is the rest state and every later frame
@@ -34,6 +35,7 @@ pub mod hash;
 mod object;
 pub mod particles;
 pub mod rigid;
+pub mod softbody;
 mod rng;
 
 use std::sync::Arc;
@@ -315,6 +317,8 @@ pub fn bake<S: Solver + ?Sized>(solver: &mut S, config: &BakeConfig, observer: &
 mod cloth_tests;
 #[cfg(test)]
 mod forces_tests;
+#[cfg(test)]
+mod soft_tests;
 #[cfg(test)]
 mod particles_tests;
 #[cfg(test)]

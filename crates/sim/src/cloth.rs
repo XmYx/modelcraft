@@ -82,6 +82,25 @@ pub struct ClothSettings {
     pub pin_follow: Option<u64>,
     /// The scene object ids of the objects to collide with; every other visible mesh without any.
     pub collide_with: Vec<u64>,
+    /// Soft bodies: how strongly the enclosed volume is kept, 0 (not at all) to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume: f32,
+    /// Soft bodies: how strongly the rest shape is kept (shape matching), 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shape: f32,
+    /// Soft bodies: the volume kept, as a multiple of the rest volume (above 1 inflates).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub inflate: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+fn one() -> f32 {
+    1.0
 }
 
 impl Default for ClothSettings {
@@ -103,7 +122,17 @@ impl Default for ClothSettings {
             pin_mask: false,
             pin_follow: None,
             collide_with: Vec::new(),
+            volume: 0.0,
+            shape: 0.0,
+            inflate: 1.0,
         }
+    }
+}
+
+impl ClothSettings {
+    /// Settings for a soft body: a closed mesh that keeps its volume and springs back to shape.
+    pub fn soft() -> ClothSettings {
+        ClothSettings { stretch: 0.8, shear: 0.8, bend: 0.6, damping: 0.6, iterations: 4, volume: 1.0, shape: 0.15, ..ClothSettings::default() }
     }
 }
 
@@ -130,6 +159,9 @@ impl ClothSettings {
         self.collide_with.sort_unstable();
         self.collide_with.dedup();
         self.collide_with.truncate(1024);
+        self.volume = fin(self.volume, 0.0, 1.0, 0.0);
+        self.shape = fin(self.shape, 0.0, 1.0, 0.0);
+        self.inflate = fin(self.inflate, 0.1, 10.0, 1.0);
     }
 }
 
@@ -241,6 +273,11 @@ pub struct ClothSolver {
     self_hash: SpatialHash,
     /// Force objects of the scene that act on the cloth.
     forces: crate::forces::ForceSet,
+    /// Soft bodies: the enclosed volume at rest, the shape to match and scratch space.
+    rest_volume: f32,
+    shape: Option<crate::softbody::ShapeMatch>,
+    grad: Vec<Vec3>,
+    free_w: Vec<f32>,
 }
 
 fn tri_area_vec(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
@@ -369,6 +406,13 @@ impl ClothSolver {
         let bend_limit = 0.5 * stretch.iter().map(|l| l.rest).sum::<f32>() / stretch.len().max(1) as f32;
         let rest = desc.points.clone();
         let lambda = [vec![0.0; stretch.len()], vec![0.0; shear.len()], vec![0.0; bend.len()]];
+        // Soft bodies: what the volume and shape constraints hold (pinned vertices weigh nothing).
+        let rest_volume = crate::softbody::signed_volume(&rest, &tris) * desc.settings.inflate;
+        let free_w: Vec<f32> = w.iter().zip(&pinned).map(|(w, p)| if *p { 0.0 } else { *w }).collect();
+        let shape = (desc.settings.shape > 0.0).then(|| {
+            let masses: Vec<f32> = w.iter().map(|w| 1.0 / w.max(1e-9)).collect();
+            crate::softbody::ShapeMatch::new(&rest, &masses)
+        });
         let thickness = desc.settings.thickness;
         Ok(ClothSolver {
             x: rest.clone(),
@@ -398,6 +442,10 @@ impl ClothSolver {
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
             forces: crate::forces::ForceSet::default(),
+            rest_volume,
+            shape,
+            grad: Vec::new(),
+            free_w,
             desc,
         })
     }
@@ -801,6 +849,9 @@ impl Solver for ClothSolver {
         self.prev.clear();
         self.cur.clear();
         self.coll_built_static = false;
+        if let Some(shape) = self.shape.as_mut() {
+            shape.reset();
+        }
         let start = self.desc.start_frame;
         self.set_colliders(start);
     }
@@ -838,6 +889,19 @@ impl Solver for ClothSolver {
         }
         for _ in 0..s.iterations {
             self.solve_constraints(dt);
+            if s.volume > 0.0 {
+                // A partial strength scales the full correction.
+                let before = (s.volume < 1.0).then(|| self.p.clone());
+                crate::softbody::project_volume(&mut self.p, &self.free_w, &self.tris, self.rest_volume, 0.0, &mut self.grad);
+                if let Some(before) = before {
+                    for (p, b) in self.p.iter_mut().zip(&before) {
+                        *p = *b + (*p - *b) * s.volume;
+                    }
+                }
+            }
+        }
+        if let Some(shape) = self.shape.as_mut() {
+            shape.project(&mut self.p, &self.free_w, s.shape);
         }
         if s.self_collision {
             self.collide_self();

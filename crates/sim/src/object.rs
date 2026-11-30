@@ -27,6 +27,9 @@ pub enum SimKind {
     Rigid(RigidSettings),
     /// Cloth: stretch, shear and bend constraints with collisions, pins and wind ([`crate::cloth`]).
     Cloth(ClothSettings),
+    /// A soft body: the cloth solver on a closed mesh that also keeps its volume and springs back
+    /// toward its shape ([`crate::softbody`]).
+    Soft(ClothSettings),
     /// Particles born from the parent mesh and shown as instances ([`crate::particles`]).
     Particles(ParticleSettings),
     /// A force object: no solver of its own, it acts on the other simulations from where its
@@ -41,6 +44,7 @@ impl SimKind {
             SimKind::Cache => "Cache",
             SimKind::Rigid(_) => "Rigid body",
             SimKind::Cloth(_) => "Cloth",
+            SimKind::Soft(_) => "Soft body",
             SimKind::Particles(_) => "Particles",
             SimKind::Force(_) => "Force",
         }
@@ -116,7 +120,7 @@ impl SimObject {
         self.timing = self.timing.sanitized();
         match &mut self.kind {
             SimKind::Rigid(r) => r.sanitize(),
-            SimKind::Cloth(c) => c.sanitize(),
+            SimKind::Cloth(c) | SimKind::Soft(c) => c.sanitize(),
             SimKind::Particles(p) => p.sanitize(),
             SimKind::Force(f) => f.sanitize(),
             SimKind::Cache => {}

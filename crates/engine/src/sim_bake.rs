@@ -79,7 +79,7 @@ pub fn prepare(doc: &Document, target: ObjectId) -> Result<BakeJob, EngineError>
     match &sim.kind {
         SimKind::Cache => invalid("this cache came from a file: there is nothing to bake"),
         SimKind::Rigid(settings) => prepare_rigid(doc, target, &sim, settings),
-        SimKind::Cloth(settings) => prepare_cloth(doc, target, &sim, settings),
+        SimKind::Cloth(settings) | SimKind::Soft(settings) => prepare_cloth(doc, target, &sim, settings),
         SimKind::Particles(settings) => prepare_particles(doc, target, &sim, settings),
         SimKind::Force(_) => invalid("a force has nothing to bake: bake the particles, cloth, hair or rigid bodies it acts on"),
     }
@@ -161,7 +161,7 @@ pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
 /// What a cloth or particle cache is baked with: its own settings and the forces on it.
 pub fn solo_key(scene: &Scene, sim: &SimObject) -> u64 {
     let forces = match sim.kind {
-        SimKind::Cloth(_) => forces_key(scene, Takes::Cloth, sim.timing),
+        SimKind::Cloth(_) | SimKind::Soft(_) => forces_key(scene, Takes::Cloth, sim.timing),
         SimKind::Particles(_) => forces_key(scene, Takes::Particles, sim.timing),
         _ => 0,
     };
@@ -536,7 +536,7 @@ impl Document {
         match sim.kind {
             SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Particles(_) => sim.baked_with != solo_key(&self.scene, sim),
+            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) => sim.baked_with != solo_key(&self.scene, sim),
         }
     }
 }

@@ -86,7 +86,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("attach_cache", "Play a .mcpc point cache on a mesh: mesh, path, start_frame? (the scene frame of the file's first sample)"),
     ("set", "Change a simulation: id, start_frame?, end_frame?, fps?, substeps? (1 to 64), seed?, max_cache_mib?"),
     ("clear_cache", "Throw a baked cache away: id"),
-    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, particles)"),
+    ("add", "Give a mesh a simulation: mesh, kind (rigid_active, rigid_passive, cloth, soft, particles)"),
     (
         "set_kind",
         "Replace a simulation's settings: id, kind {type: rigid, role, shape, mass, friction, bounciness, velocity, spin, gravity, ground, joints, …}",
@@ -95,7 +95,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_force",
         "Add a force object: force (gravity, wind, turbulence, vortex, attract, drag), parent?, name?; set_kind edits it {type: force, kind, strength, radius, turbulence, scale, speed, affects {particles, cloth, hair, rigid}}",
     ),
-    ("pin_vertices", "Pin or release cloth vertices: id, vertices [index…], pin (default true)"),
+    ("pin_vertices", "Pin or release cloth or soft-body vertices: id, vertices [index…], pin (default true)"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),
 ];
 
@@ -223,6 +223,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 "rigid_active" => (SimKind::Rigid(RigidSettings::default()), "Rigid body"),
                 "rigid_passive" => (SimKind::Rigid(RigidSettings::passive()), "Collider"),
                 "cloth" => (SimKind::Cloth(ClothSettings::default()), "Cloth"),
+                "soft" => (SimKind::Soft(ClothSettings::soft()), "Soft body"),
                 "particles" => {
                     let mut p = ParticleSettings::default();
                     if !is_mesh {
@@ -230,7 +231,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                     }
                     (SimKind::Particles(p), "Particles")
                 }
-                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, particles)")),
+                other => return invalid(format!("unknown simulation {other:?} (rigid_active, rigid_passive, cloth, soft, particles)")),
             };
             let mut sim = SimObject::new(kind);
             let t = doc.scene.anim.time;
@@ -240,8 +241,11 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
         }
         SimCommand::PinVertices { id, vertices, pin } => {
             let sim = sim_object(doc, *id)?;
-            let SimKind::Cloth(c) = &sim.kind else { return invalid("only a cloth has pinned vertices") };
-            let mut c = c.clone();
+            let (soft, mut c) = match &sim.kind {
+                SimKind::Cloth(c) => (false, c.clone()),
+                SimKind::Soft(c) => (true, c.clone()),
+                _ => return invalid("only a cloth or a soft body has pinned vertices"),
+            };
             if *pin {
                 c.pinned.extend(vertices.iter().copied());
             } else {
@@ -249,7 +253,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
             }
             c.sanitize();
             let mut s = (*sim).clone();
-            s.kind = SimKind::Cloth(c);
+            s.kind = if soft { SimKind::Soft(c) } else { SimKind::Cloth(c) };
             if let ObjectKind::Sim { sim } = &mut doc.scene.edit(*id)?.kind {
                 *sim = Arc::new(s);
             }

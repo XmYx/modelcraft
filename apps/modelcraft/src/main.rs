@@ -137,6 +137,8 @@ mod sim_ui;
 mod sim_ui_tests;
 #[cfg(test)]
 mod sim_force_ui_tests;
+#[cfg(test)]
+mod sim_soft_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
