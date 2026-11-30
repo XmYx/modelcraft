@@ -324,6 +324,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
 | `follow_spline` | `target`, `spline` (a spline object), `position` (0 start … 1 end, by length; keyable as `constraint.<id>.position`), `follow` (default true: the `aim` axis, default z, points along the curve and `up`, default y, keeps up), `loops?` (positions past the ends wrap), `animate?` (key the position 0 → 1 from `start?` to `end?`, the playback range without them), `name?` |
 | `set_path` | `id`, `follow?`, `loops?`, `aim?`, `up?`, `spline?` |
+| `bake_simulation` | `meshes` (meshes with a baked rigid-body simulation), `step` (default 1), `keep?`: key each body's motion from its cache on its transform channels (base layer, in its parent's space), then switch the simulation off |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
 | `set_shape` | `mesh`, `target`, `weight?`, `name?` |

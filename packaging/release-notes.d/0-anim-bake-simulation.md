@@ -1,0 +1,1 @@
+- Keys from Simulation (Rig menu): a baked rigid body becomes ordinary keys you can edit in the Curve Editor.
