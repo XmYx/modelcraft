@@ -72,6 +72,8 @@ mod formula_modes_ui;
 mod formula_modes_ui_tests;
 mod generator_ui;
 #[cfg(test)]
+mod fracture_ui_tests;
+#[cfg(test)]
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
