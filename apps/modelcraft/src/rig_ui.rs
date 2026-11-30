@@ -37,10 +37,11 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    BakeSimulation,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 28] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +69,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::BakeSimulation,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +101,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::BakeSimulation => tl!("Bake Simulation to Keys"),
         }
     }
 
@@ -131,6 +134,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::BakeSimulation => "rig.bake_simulation",
         }
     }
 
@@ -245,6 +249,27 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::BakeSimulation => {
+            // The selected meshes, or the meshes of selected simulation objects.
+            let mut meshes: Vec<ObjectId> = Vec::new();
+            for id in app.selection.clone() {
+                let mesh = match app.doc.scene.get(id).map(|o| (&o.kind, o.parent)) {
+                    Some((ObjectKind::Sim { .. }, Some(parent))) => parent,
+                    _ => id,
+                };
+                if !meshes.contains(&mesh) {
+                    meshes.push(mesh);
+                }
+            }
+            if meshes.is_empty() {
+                app.status = tl!("Select the rigid bodies to bake to keys");
+                return;
+            }
+            let n = meshes.len();
+            if app.run(Command::Rig(RigCommand::BakeSimulation { meshes, step: 1.0, keep: false })) {
+                app.status = crate::tlf!("{count} rigid bodies keyed; their simulations are switched off", count = n);
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }

@@ -317,6 +317,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
+| `bake_simulation` | `meshes` (meshes with a baked rigid-body simulation), `step` (default 1), `keep?`: key each body's motion from its cache on its transform channels (base layer, in its parent's space), then switch the simulation off |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
 | `set_shape` | `mesh`, `target`, `weight?`, `name?` |

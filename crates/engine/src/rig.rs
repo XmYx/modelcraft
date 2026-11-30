@@ -311,6 +311,16 @@ pub enum RigCommand {
         id: ObjectId,
         delta: i32,
     },
+    /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
+    /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
+    /// then switched off (`keep` leaves them on).
+    BakeSimulation {
+        meshes: Vec<ObjectId>,
+        #[serde(default = "one_frame")]
+        step: f64,
+        #[serde(default)]
+        keep: bool,
+    },
 }
 
 fn one_weight() -> f32 {
@@ -361,6 +371,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_cluster", "Make a cluster of points that follows its own transform: mesh, points?, weights?, radius? (soft falloff), center?, name?"),
     ("set_cluster_weights", "Set the weight of points in a cluster: id, points, weight"),
     ("move_in_stack", "Reorder a deformer in its mesh's deformer stack: id, delta"),
+    ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
 ];
 
 impl RigCommand {
@@ -397,6 +408,7 @@ impl RigCommand {
             RigCommand::AddCluster { .. } => "Add cluster",
             RigCommand::SetClusterWeights { .. } => "Cluster weights",
             RigCommand::MoveInStack { .. } => "Reorder deformers",
+            RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
         }
         .into()
     }
@@ -453,6 +465,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddCluster { .. }
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
+        RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {
                 Some(p) => {
