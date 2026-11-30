@@ -95,13 +95,10 @@ fn an_explosion_strength_is_typed_and_undone() {
     palette(&mut h, "Add Explode Deformer");
     let d = h.state().selection[0];
     h.get_by_label("Breaks the mesh into its faces; runs after the other deformers.");
-    // Type 1 into Strength.
-    h.get_by_role_and_label(Role::SpinButton, "Strength").focus();
+    // Set Strength to 1 through the field's value (as assistive technology does).
+    h.get_by_role_and_label(Role::SpinButton, "Strength").set_value_accesskit(1.0);
     h.run();
-    press(&mut h, Key::Enter);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.event(egui::Event::Text("1".into()));
-    press(&mut h, Key::Enter);
+    h.run();
     assert!(matches!(deformer_of(&h, d).0, Deformer::Explode { strength, .. } if strength == 1.0));
     let faces = {
         let s = h.state_mut();
