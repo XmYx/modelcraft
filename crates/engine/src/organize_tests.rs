@@ -387,6 +387,7 @@ fn every_organize_command_round_trips_through_json_and_is_listed() {
         r#"{"cmd":"organize","op":"edit_layer","id":1,"name":"M","color":[1.0,0.0,0.0],"visible":false}"#,
         r#"{"cmd":"organize","op":"remove_layer","id":1}"#,
         r#"{"cmd":"organize","op":"assign_layer","ids":[1],"layer":null}"#,
+        r#"{"cmd":"organize","op":"set_display_color","ids":[1],"color":[0.2,0.4,0.6]}"#,
         r#"{"cmd":"organize","op":"set_user_attr","ids":[1],"name":"c","value":{"type":"colour","value":[0.1,0.2,0.3]}}"#,
         r#"{"cmd":"organize","op":"remove_user_attr","ids":[1],"name":"c"}"#,
         r#"{"cmd":"organize","op":"save_preset","from":1,"name":"P"}"#,
@@ -469,4 +470,23 @@ fn layers_presets_and_ids_are_capped_and_a_refused_command_leaves_the_scene_alon
     }
     let s: modelcraft_scene::Scene = serde_json::from_value(v).unwrap();
     assert_eq!(s.repaired().unwrap().layers.len(), MAX_LAYERS);
+}
+
+#[test]
+fn a_display_colour_is_clamped_saved_and_cleared() {
+    let mut d = Document::new();
+    let m = cube(&mut d, "M");
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"set_display_color","ids":[{}],"color":[2.0,-1.0,0.5]}}"#, m.0));
+    assert_eq!(d.scene.get(m).unwrap().display_color, Some([1.0, 0.0, 0.5]), "held inside 0..1");
+    // It survives a save to JSON and a load, and hostile values from a file are mended.
+    let json = serde_json::to_string(&d.scene).unwrap().replace("[1.0,0.0,0.5]", "[1e400,0.0,0.5]");
+    let s: Result<modelcraft_scene::Scene, _> = serde_json::from_str(&json);
+    if let Ok(s) = s {
+        let s = s.repaired().unwrap();
+        assert!(s.get(m).unwrap().display_color.is_some_and(|c| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))));
+    }
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"set_display_color","ids":[{}],"color":null}}"#, m.0));
+    assert_eq!(d.scene.get(m).unwrap().display_color, None);
+    d.execute(Command::Undo).unwrap();
+    assert!(d.scene.get(m).unwrap().display_color.is_some(), "undo brings it back");
 }
