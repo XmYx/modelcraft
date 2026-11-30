@@ -573,7 +573,7 @@ Weight: 6
 | OBJ import and export | C M Z | D | S | Quads kept |
 | STL export, STL and PLY import | C M Z | D | S | |
 | FBX import and export | C M Z | D | M | Import binary and ASCII 6.x/7.x through craft-mesh; export FBX 7.4 ASCII (meshes with quads, UVs, normals, material colour, hierarchy, TRS); round-trip tested |
-| USD: layers, references, variants, import and export | C M | P | XL | Text `.usda` read and written for the prim hierarchy, transforms, meshes with UVs and preview-surface materials (`convert`, File ▸ Export USD, Import); no layers, references, variants, binary `.usdc` or `.usdz` yet |
+| USD: layers, references, variants, import and export | C M | P | XL | Text `.usda` and `.usdz` packages read and written for the prim hierarchy, transforms, meshes with UVs and preview-surface materials (`convert`, File ▸ Export USD, Import); reading composes sublayers, references and payloads (other layers in the folder or package, and prims of the same layer) and selected variants, bounded and loop-safe (`usd_tests.rs`); not yet: binary `.usdc`, writing variant sets or references, inherits and specializes |
 | Alembic caches: import and export | C M | M | L | |
 | File references and proxies | C M | M | L | |
 | Asset browser / content library | C M | M | M | |

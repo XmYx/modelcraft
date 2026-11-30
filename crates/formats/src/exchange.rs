@@ -87,7 +87,7 @@ impl Kind {
             "ply" => Kind::Ply,
             "fbx" => Kind::Fbx,
             "3mf" => Kind::ThreeMf,
-            "usda" | "usd" => Kind::Usda,
+            "usda" | "usd" | "usdz" => Kind::Usda,
             _ => return None,
         })
     }
@@ -135,7 +135,7 @@ pub fn import_with(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Op
             (m.scene, Some(z_to_y()), Some(m.unit.metres() as f32))
         }
         Kind::Usda => {
-            let (scene, stage) = crate::usd::read(bytes, &limits)?;
+            let (scene, stage) = crate::usd::read_with(bytes, &limits, resolve)?;
             (scene, stage.z_up.then(z_to_y), stage.metres_per_unit.map(|m| m as f32))
         }
         other => (read_scene(bytes, other, resolve, &limits)?, None, None),
@@ -160,7 +160,7 @@ fn read_scene(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Option<
         Kind::Obj => cm::obj::read(bytes, &limits, resolve),
         Kind::Stl => cm::stl::read(bytes, &limits),
         Kind::Ply => cm::ply::read(bytes, &limits),
-        Kind::Usda => return crate::usd::read(bytes, &limits).map(|(s, _)| s),
+        Kind::Usda => return crate::usd::read_with(bytes, &limits, resolve).map(|(s, _)| s),
     }
     .map_err(mesh_err)
 }
