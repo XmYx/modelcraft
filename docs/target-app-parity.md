@@ -124,7 +124,7 @@ Weight: 6
 | Gizmo step snapping (grid, angle, scale) | C M | D | S | Shift+S; Ctrl inverts per drag |
 | Vertex, edge, face and surface snapping | C M Z | D | M | View ▸ Snapping and Axes: snap a gizmo move onto vertices, edge points and surface points of the other objects (vertex over edge over surface, marker shown, axis handles keep their axis); work is capped by a sampling budget |
 | Gizmo orientation (world, local, normal, custom) and pivot editing | C M Z | P | M | World, local, parent and component-normal axes for move and rotate, and the gizmo sits on the object's pivot (typed or Pivot to Center in Properties); no custom orientation and no dragging of the pivot in the viewport |
-| Isolate selection, hide and unhide | C M Z | D | S | View ▸ Isolate Selection (Alt+I) shows only the selection and what is under it in every view without changing the scene; Hide Selected (H), Hide Unselected (Shift+H) and Show All (Ctrl+Shift+H) are one undo step each (`view_extras_tests`) |
+| Isolate selection, hide and unhide | C M Z | D | S | View ▸ Isolate Selection (Alt+I) shows only the selection and what is under it in every view without changing the scene; Hide Selected (H), Hide Unselected (Shift+H) and Unhide All (Ctrl+Shift+H) are one undo step each (`view_extras_tests`) |
 | Camera bookmarks and saved views | C M | M | S | |
 | Reference images and image planes | C M Z | M | M | |
 | Viewport lighting: lights, image-based lighting, shadows | C M | P | L | Studio three-light rig with roughness; no image lighting, shadows or scene lights |

@@ -4,7 +4,7 @@
 //! - **Isolate Selection** shows only the selected objects and what is under them in every view
 //!   until it is turned off; the scene itself is not changed (nothing to undo), and objects that
 //!   are deleted meanwhile simply drop out.
-//! - **Hide Selected**, **Hide Unselected** and **Show All** change objects' visibility, as one
+//! - **Hide Selected**, **Hide Unselected** and **Unhide All** change objects' visibility, as one
 //!   undo step each.
 //! - **Safe Frames** draws the frame a render makes over a view, with the 90 % and 80 % inner
 //!   frames, and dims what falls outside. A view shows it while it looks through a camera, unless
@@ -35,7 +35,7 @@ impl ViewAction {
             ViewAction::Isolate => tl!("Isolate Selection"),
             ViewAction::HideSelected => tl!("Hide Selected"),
             ViewAction::HideUnselected => tl!("Hide Unselected"),
-            ViewAction::ShowAll => tl!("Show All"),
+            ViewAction::ShowAll => tl!("Unhide All"),
         }
     }
     pub fn id(self) -> &'static str {

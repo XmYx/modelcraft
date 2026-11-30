@@ -1,1 +1,1 @@
-| 2026-11-30 | Isolate Selection, Hide Selected, Hide Unselected and Show All; each view's Camera menu lists the camera objects to look through, and a view looking through a camera draws the render's safe frames |
+| 2026-11-30 | Isolate Selection, Hide Selected, Hide Unselected and Unhide All; each view's Camera menu lists the camera objects to look through, and a view looking through a camera draws the render's safe frames |

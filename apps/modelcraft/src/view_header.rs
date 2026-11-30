@@ -152,15 +152,8 @@ fn camera_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         }
         ui.close();
     }
-    let cameras: Vec<(ObjectId, String)> = app
-        .doc
-        .scene
-        .objects()
-        .iter()
-        .filter(|o| app.doc.scene.camera_data(o.id).is_some())
-        .take(MAX_CAMERAS_LISTED)
-        .map(|o| (o.id, o.name.clone()))
-        .collect();
+    let cameras: Vec<(ObjectId, String)> =
+        app.doc.scene.objects().iter().filter(|o| app.doc.scene.camera_data(o.id).is_some()).take(MAX_CAMERAS_LISTED).map(|o| (o.id, o.name.clone())).collect();
     for (id, name) in cameras {
         if ui.radio(looking == Some(id), name).clicked() {
             crate::stage_ui::look_through(app, i, id);

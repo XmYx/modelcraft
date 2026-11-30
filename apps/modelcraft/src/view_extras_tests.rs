@@ -84,7 +84,7 @@ fn hide_selected_hide_unselected_and_show_all_are_one_undo_step_each() {
     palette(&mut h, "Hide Selected");
     assert!(!visible(&h, ids[0]) && visible(&h, ids[1]) && visible(&h, ids[2]));
     assert_eq!(h.state().doc.undo.len(), steps + 1);
-    palette(&mut h, "Show All");
+    palette(&mut h, "Unhide All");
     assert!(ids.iter().all(|id| visible(&h, *id)));
     palette(&mut h, "Hide Unselected");
     assert!(visible(&h, ids[0]) && !visible(&h, ids[1]) && !visible(&h, ids[2]));
@@ -101,12 +101,17 @@ fn hide_selected_hide_unselected_and_show_all_are_one_undo_step_each() {
 #[test]
 fn the_camera_menu_lists_camera_objects_and_looks_through_one_by_keyboard() {
     let (mut h, _) = harness();
-    let cam = h.state_mut().doc.execute(Command::Stage(StageCommand::AddCamera { name: Some("Shot cam".into()), parent: None, transform: None })).unwrap().created[0];
+    let cam =
+        h.state_mut().doc.execute(Command::Stage(StageCommand::AddCamera { name: Some("Shot cam".into()), parent: None, transform: None })).unwrap().created[0];
     h.run();
     assert!(!crate::view_extras::safe_frames_of(h.state(), 0), "no safe frames in the editor camera");
     press(&mut h, "Camera menu of the Perspective view", Key::Enter);
     h.get_by_role_and_label(Role::RadioButton, "Editor Camera");
-    press(&mut h, "Shot cam", Key::Enter);
+    h.get_by_role_and_label(Role::RadioButton, "Shot cam").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     assert_eq!(h.state().stage.looking_through(0), Some(cam));
     assert!(crate::view_extras::safe_frames_of(h.state(), 0), "safe frames follow looking through");
     // Safe Frames can be turned off for the view from its Options menu.
@@ -117,7 +122,11 @@ fn the_camera_menu_lists_camera_objects_and_looks_through_one_by_keyboard() {
     h.run();
     // Back to the editor camera.
     press(&mut h, "Camera menu of the Perspective view", Key::Enter);
-    press(&mut h, "Editor Camera", Key::Enter);
+    h.get_by_role_and_label(Role::RadioButton, "Editor Camera").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     assert_eq!(h.state().stage.looking_through(0), None);
 }
 
