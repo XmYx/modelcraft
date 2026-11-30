@@ -231,7 +231,7 @@ pub fn fill_points(positions: &[Vec3], triangles: &[[u32; 3]], spacing: f32, cap
                 xs.push(a.x + (b.x - a.x) * u + (c.x - a.x) * v);
             }
             xs.sort_by(f32::total_cmp);
-            for pair in xs.chunks_exact(2) {
+            for pair in xs.as_chunks::<2>().0 {
                 let first = ((pair[0] - lo.x) / spacing - 0.5).ceil().max(0.0) as i64;
                 for k in first.. {
                     let px = lo.x + (k as f32 + 0.5) * spacing;
