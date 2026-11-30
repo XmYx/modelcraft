@@ -194,7 +194,8 @@ struct Params {
     restir_neighbors: u32,
     restir_radius: f32,
     restir_history: f32,
-    pad: [u32; 3],
+    /// Most bounces by kind of scattering: diffuse, glossy, transmission.
+    max_bounces_by_lobe: [u32; 3],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -687,7 +688,7 @@ impl GpuRenderer {
             restir_neighbors: restir_cfg.neighbors,
             restir_radius: restir_cfg.radius,
             restir_history: restir_cfg.history,
-            pad: [0; 3],
+            max_bounces_by_lobe: i.max_bounces_by_lobe.map(|n| n.min(MAX_DEPTH)),
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1006,6 +1007,18 @@ pub(crate) mod tests {
         let Some((g, c)) = both(scenes::water().unwrap(), 32, 32, IntegratorSettings::default()) else { return };
         let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
         assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
+    }
+
+    #[test]
+    fn gpu_bounce_limits_by_kind_match_the_cpu() {
+        // The showcase has diffuse, glossy and glass surfaces: each limit cuts its own paths the
+        // same way on both devices.
+        for limits in [[1, 64, 64], [64, 0, 64], [64, 64, 1]] {
+            let integrator = IntegratorSettings { max_bounces_by_lobe: limits, ..IntegratorSettings::default() };
+            let Some((g, c)) = both(scenes::showcase().unwrap(), 32, 32, integrator) else { return };
+            let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+            assert!(err < 2e-3, "{limits:?}: relative MSE between GPU and CPU: {err}");
+        }
     }
 
     #[test]

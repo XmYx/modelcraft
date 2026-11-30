@@ -22,6 +22,10 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
+      --diffuse-bounces N --glossy-bounces N --transmission-bounces N
+                                    most bounces of each kind within the total (default: no own limit;
+                                    0 keeps only the direct light of that kind)
+      --clamp X                     upper bound on one indirect sample's brightness (default 0: none)
       --device auto|cpu|gpu         auto uses a hardware GPU when there is one
       --yaw DEG --pitch DEG --fov DEG   camera around the framed scene; --ortho for no perspective
       --exposure EV                 brightness in stops (default 0)
@@ -42,7 +46,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     form (faster on the CPU, not on the GPU; see docs/performance.md)
       --sky R,G,B                   uniform sky light instead of the studio light; --no-ground
       --sun ELEVATION[,AZIMUTH]     daylight: a physical sky with the sun at these angles (degrees)
-      --env FILE.hdr [--env-rotation DEG]  light the scene with a Radiance HDR panorama
+      --env FILE.hdr [--env-rotation DEG]  light the scene with an HDR or EXR panorama
       --variant N                   render scene variant N (see `variant` in `modelcraft-cli commands`); the
                                     file is not changed
       --camera NAME|ID              look through this camera object (by default the project's render
@@ -66,6 +70,10 @@ pub struct RenderArgs {
     pub height: u32,
     pub samples: u32,
     pub depth: u32,
+    /// Most diffuse, glossy and transmitted bounces.
+    pub lobe_bounces: [u32; 3],
+    /// Upper bound on one indirect sample (0: none).
+    pub clamp: f32,
     pub seed: u32,
     pub device: Device,
     pub exposure: f32,
@@ -105,6 +113,8 @@ impl Default for RenderArgs {
             height: 540,
             samples: 64,
             depth: 12,
+            lobe_bounces: [IntegratorSettings::default().max_bounces_by_lobe[0]; 3],
+            clamp: 0.0,
             seed: 0,
             device: Device::Auto,
             exposure: 0.0,
@@ -172,6 +182,16 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         height: number(a, "--height")?.unwrap_or(d.height),
         samples: number::<u32>(a, "--samples")?.unwrap_or(d.samples).max(1),
         depth: number(a, "--depth")?.unwrap_or(d.depth),
+        lobe_bounces: [
+            number(a, "--diffuse-bounces")?.unwrap_or(d.lobe_bounces[0]),
+            number(a, "--glossy-bounces")?.unwrap_or(d.lobe_bounces[1]),
+            number(a, "--transmission-bounces")?.unwrap_or(d.lobe_bounces[2]),
+        ],
+        clamp: match number::<f32>(a, "--clamp")? {
+            Some(x) if !(x.is_finite() && x >= 0.0) => return Err(format!("--clamp: expected a number of 0 or more, found {x}")),
+            Some(x) => x,
+            None => d.clamp,
+        },
         seed: number(a, "--seed")?.unwrap_or(d.seed),
         device: match value(a, "--device") {
             None | Some("auto") => Device::Auto,
@@ -336,6 +356,8 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         height: args.height,
         samples: args.samples,
         bounces: args.depth,
+        lobe_bounces: args.lobe_bounces.map(|n| n.min(64)),
+        clamp: args.clamp,
         frame_start: first,
         frame_end: last,
         frame_step: step,
@@ -395,6 +417,8 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
         height: args.height,
         integrator: IntegratorSettings {
             max_depth: args.depth,
+            max_bounces_by_lobe: args.lobe_bounces,
+            clamp_indirect: args.clamp,
             guiding: args.guiding,
             adaptive_splitting: args.splitting,
             restir: args.restir,
@@ -508,6 +532,11 @@ mod tests {
             (64, 48, 1, Device::Cpu, Some([0.5; 3]), false, Some(30.0), true)
         );
         assert_eq!(parse(&[]).unwrap(), RenderArgs::default());
+        let kinds = parse(&args(&["--diffuse-bounces", "2", "--transmission-bounces", "0"])).unwrap();
+        assert_eq!(kinds.lobe_bounces, [2, RenderArgs::default().lobe_bounces[1], 0]);
+        assert!(parse(&args(&["--glossy-bounces", "-1"])).is_err());
+        assert_eq!(parse(&args(&["--clamp", "8"])).unwrap().clamp, 8.0);
+        assert!(parse(&args(&["--clamp", "-1"])).is_err() && parse(&args(&["--clamp", "NaN"])).is_err());
         assert!(parse(&args(&["--width", "wide"])).is_err());
         assert!(parse(&args(&["--device", "abacus"])).is_err());
         assert!(parse(&args(&["--sky", "1,2"])).is_err());
