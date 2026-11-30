@@ -261,6 +261,8 @@ pub struct ModelApp {
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Back, forward, lock and search of the Properties panel.
+    pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -277,6 +279,7 @@ pub struct ModelApp {
     pub recovery_dir: Option<PathBuf>,
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
+    pub poses: crate::pose_ui::State,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -441,6 +444,7 @@ impl ModelApp {
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
+            props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
@@ -454,6 +458,7 @@ impl ModelApp {
             autosave_at: None,
             recovery_dir: None,
             anim: Default::default(),
+            poses: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -1528,6 +1533,7 @@ impl ModelApp {
             || crate::scene_nodes_ui::escape(self, ctx)
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
+            || crate::pose_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
             || crate::script_ui::keys(self, ctx)

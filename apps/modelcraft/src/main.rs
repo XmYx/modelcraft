@@ -74,6 +74,8 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+#[cfg(test)]
+mod material_mc3_ui_tests;
 mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
@@ -103,6 +105,9 @@ mod plugin_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
+mod pose_ui;
+#[cfg(test)]
+mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
 mod proc_ui;
@@ -111,6 +116,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod properties_nav;
+#[cfg(test)]
+mod properties_nav_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;
@@ -145,6 +153,8 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+#[cfg(test)]
+mod sculpt_curve_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
