@@ -139,6 +139,10 @@ mod script_ui;
 mod script_undo_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
+mod sculpt_holes_ui_tests;
+#[cfg(test)]
+mod sculpt_morph_ui_tests;
+#[cfg(test)]
 mod sculpt_split_ui_tests;
 mod sculpt_ui;
 #[cfg(test)]
@@ -171,6 +175,8 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+#[cfg(test)]
+mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;

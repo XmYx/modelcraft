@@ -353,7 +353,7 @@ Weight: 7
 | Brush presets and saved brushes | C M Z | D | S | Ten built-in presets; save and remove your own (kept in the preferences) |
 | Polygon-group visibility: hide, show, isolate | Z | D | M | Patches by angle, UV island, part and from the mask while sculpting; hide, show and isolate a patch (under the pointer, in the middle of the view, or in the patch list), invert, hide masked. Hidden faces are skipped by picking and brushes and saved with the sculpt. Live detail waits until everything shows |
 | Sculpt layers with blend strength | C Z | D | L | "Shape layers": named offsets with a strength of −1..1; record, merge, remove. No per-layer mask; stepping down a detail level needs them merged |
-| Morph target and restore brush | C Z | M | M | |
+| Morph target and restore brush | C Z | D | M | Store Morph Target keeps the current shape (shared until it changes, saved with the project); the Restore brush brings the surface back to it, inverted pushes away from it; Switch with Morph Target swaps the two; Clear forgets it. Sculpt panel, palette and `sculpt_morph`; undoable; a detail level change drops the target (other vertices) |
 | Gizmo deformers in sculpt mode (bend, twist, stretch with a handle) | Z | M | M | |
 | Insert-mesh brushes and curve brushes | Z | M | L | |
 | Live booleans between sculpted parts | Z | M | L | |
@@ -375,7 +375,7 @@ Weight: 6
 | Decimation that keeps UVs and vertex colour | Z | P | L | "Decimate": a history step that keeps a share of the triangles by quadric error (Garland and Heckbert), holding open edges, UV seams and patch lines in place; every corner keeps a UV and a vertex colour the input had; edges collapse onto an end point only (no best-fit position); no density painting |
 | Project detail from one mesh to another | M Z | D | M | "Project Detail": the mesh being sculpted moves onto the surface of another object, along its normals first and to the closest point otherwise, within a reach; the mask protects, one undo step. Works at any detail level |
 | Extract a shell from a mask | Z | D | S | A new object from the fully masked faces, thickened along the normals with a closed rim; the rim is not smoothed |
-| Close holes and make watertight | Z | P | S | Fill one hole at a time (picked by an edge, one polygon of up to the corner limit, zero UVs) |
+| Close holes and make watertight | Z | D | S | Close Holes (Sculpt panel, palette, `close_holes` step) fills every hole at once, or those up to a number of edges: small holes as one polygon, others as a fan around their centre, continuing the neighbouring UVs and colours, in a patch of their own; the result is closed (a half-edge mesh has no non-manifold edges to repair). Fill Hole closes one hole by an edge |
 
 ## Painting, texturing and baking
 
@@ -452,8 +452,8 @@ Weight: 6
 | Volumes: homogeneous, heterogeneous, sparse grids | C M R | M | L | |
 | Render-time displacement with adaptive subdivision | C M R | M | L | |
 | Motion blur: transform and deformation | C M R | M | L | |
-| Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop and focus distance (keyable) and renders use them, on CPU and GPU; no bokeh shapes, no focus picking |
-| Physical camera: exposure, white balance, lens distortion | C M R | P | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); no white balance or lens distortion |
+| Depth of field and bokeh | C M R | P | M | Thin-lens camera in the engine (tested); camera objects set the f-stop, focus distance and the aperture's blades (3 to 16 sides, turned by an angle, so out-of-focus highlights are polygons; tested to sample the polygon evenly and to keep the focus plane) and renders use them, on CPU and GPU; no focus picking |
+| Physical camera: exposure, white balance, lens distortion | C M R | D | S | Exposure in stops for the project (Render Settings, the frame queue and `modelcraft-cli render --exposure`); camera objects set a white balance in kelvin (gains from black-body colours through the CIE 1931 matching functions, so light of the set temperature renders neutral; tested) and radial lens distortion (barrel or pincushion), both on the CPU and the GPU (tested to agree), in Properties by keyboard |
 | Caustics and path guiding | R | P | L | Path guiding on the CPU: a hash grid over the scene learns, per cell, where light arrives from and a radiance cache; paths sample from it mixed with the BSDF, and are ended or split by their expected contribution (`--guiding --splitting`, "Learn where light comes from" in the Render View); same expected image, tested. Fixed 16×16 directions per cell, so sharp caustics from a small sun on a near-mirror are still noisy ([performance.md](performance.md)); no GPU port, no caustics-specific method (photon mapping, manifold walks) |
 | Render passes (AOVs) and ID mattes | C M R | P | M | First-hit albedo, world normal, depth, screen motion and per-pixel variance accumulate with the image on the CPU and the GPU path and are written into the `.exr`; the project chooses which layers an `.exr` holds (Render Settings, Passes, and `--passes`); no ID mattes, no per-light or per-lobe passes |
 | OpenEXR output: multi-layer, half and float | C M R | P | M | `modelcraft-cli render -o file.exr`: one part of 32-bit float channels, linear radiance plus the feature layers by name, through craft-exr, written by the frame queue (Render Settings, Save: EXR) and the CLI, cut to the project's region; no half floats, multi-part files or metadata, and the Render View's Save Image is PNG |
@@ -652,7 +652,7 @@ reports this area's row parity as the UI parity.
 | Vertical create palette with fold-outs on the right | C | P | S | The same palette setting adds Create groups as fold-outs of icon buttons; off by default, most icons are a letter |
 | Searchable command palette | | D | S | Ctrl+K (`command_palette_adds_a_cube_and_the_tree_shows_it`) |
 | Tool options before applying, with live update and Apply | C | D | S | Extrude, bevel and loop cut open an options window that previews live; Apply or Enter is one undo step, Esc cancels (`modeling_ui_tests`); bevel shapes are Flat, Round and a tension, no drawn profile curve |
-| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only toggle, type badge and name; no render toggle, enabled tick or tag column |
+| Tree row: icon, name, view and render visibility, enabled tick, tag icons | C | P | M | Visibility, lock, reference-only and in-renders switches (the last sets or removes a Render tag, one undo step), type badge and name, then a mark per tag and a material swatch that copies the material when dragged onto another row (`tree_row_tests`); no enabled tick for generators and deformers |
 | Tree menu row, search and filters | C | P | M | Search with clear, a row menu and selection sets; no menu row, filters or bookmarks |
 | Attribute pages split into tabs | C | P | L | Properties is one scroll of collapsible sections |
 | Key marker beside each attribute | C | P | S | Markers (not animated, animated, keyed here) on transform, material, primitive, deformer and count fields, keyed by Enter or Space (`key_marker_tests`); not on falloff, clone-modifier or physics fields |

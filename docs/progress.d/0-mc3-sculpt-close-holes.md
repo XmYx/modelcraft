@@ -1,0 +1,1 @@
+| 2026-11-30 | Close Holes: a `close_holes` history step that fills every hole (or those up to a number of edges) so the mesh is closed, continuing UVs and colours into the fills, from the Sculpt panel and the palette; one undo step while sculpting; tests and kittest |

@@ -210,6 +210,36 @@ pub fn even_remesh(app: &mut ModelApp) {
     app.status = crate::tlf!("Even remesh: {count} quads", count = app.doc.eval.evaluate(&app.doc.scene, id).mesh.face_count());
 }
 
+/// Fill every hole of the object being sculpted (or the selected mesh) as a history step, and
+/// carry on sculpting on the result. Says so when there is nothing to fill.
+pub fn close_holes(app: &mut ModelApp) {
+    let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id).or_else(|| app.active_mesh()) else {
+        app.status = crate::tl!("Select a mesh first");
+        return;
+    };
+    let sculpting = app.doc.sculpt.is_some();
+    app.doc.sync_sculpt();
+    let mesh = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
+    match modelcraft_engine::ops::holes::close_holes(&mesh, 0) {
+        Err(e) => app.status = crate::tlf!("{action} failed: {error}", action = Action::CloseHoles.label(), error = e),
+        Ok((_, n)) if n.filled == 0 => app.status = crate::tl!("The mesh has no holes"),
+        Ok((_, n)) => {
+            // The step and the sculpt layer sculpting resumes on undo together.
+            let label = Action::CloseHoles.label();
+            app.doc.begin_group(&label);
+            if sculpting {
+                let _ = app.doc.execute(Command::EndSculpt);
+            }
+            app.run(Command::AddStep { id, op: modelcraft_engine::scene::StepOp::CloseHoles { max_edges: 0 } });
+            if sculpting {
+                app.begin_sculpt();
+            }
+            app.doc.end_group(false);
+            app.status = crate::tlf!("Close holes: {count} filled", count = n.filled);
+        }
+    }
+}
+
 /// Live detail, detail levels and shape layers of the object being sculpted (nothing outside
 /// a session).
 pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -244,6 +274,9 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     if ui.button(Action::EvenRemesh.label()).on_hover_text(crate::tl!("Rebuild the surface as even quads (closed meshes; keeps the volume)")).clicked() {
         app.act(&ctx, Action::EvenRemesh);
     }
+    if ui.button(Action::CloseHoles.label()).on_hover_text(crate::tl!("Fill every hole so the mesh is closed")).clicked() {
+        app.act(&ctx, Action::CloseHoles);
+    }
     let Some(layer) = app.doc.sculpt_layer(id).cloned() else { return };
     let triangles = app.doc.sculpt.as_ref().map(|s| s.mesh.triangle_count()).unwrap_or(0);
     ui.add_space(8.0);
@@ -256,6 +289,23 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
         for a in [Action::DetailDown, Action::DetailUp] {
             let tip = format!("{} ({})", a.label(), a.shortcut_text(app));
             if ui.button(a.label()).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+    });
+    ui.add_space(8.0);
+    ui.label(RichText::new(crate::tl!("Morph target")).strong());
+    let stored = layer.morph.len() == layer.positions.len() && !layer.morph.is_empty();
+    ui.label(
+        RichText::new(if stored { crate::tl!("Stored: the Restore brush brings the surface back to it") } else { crate::tl!("None stored") })
+            .color(theme::TEXT_DIM)
+            .small(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        use modelcraft_engine::MorphOp;
+        for (op, on) in [(MorphOp::Store, true), (MorphOp::Clear, stored), (MorphOp::Switch, stored)] {
+            let a = Action::Morph(op);
+            if ui.add_enabled(on, egui::Button::new(a.label())).clicked() {
                 app.act(&ctx, a);
             }
         }

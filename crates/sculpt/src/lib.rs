@@ -58,6 +58,8 @@ pub struct SculptMesh {
     stamp: Vec<u32>,
     stamp_gen: u32,
     stroke: Option<StrokeState>,
+    /// Where the Restore brush brings vertices back to: one position per vertex, or none.
+    pub(crate) morph: Option<std::sync::Arc<Vec<Vec3>>>,
 }
 
 /// Who is next to whom: packed lists while the triangles are fixed, growable ones once live
@@ -187,9 +189,20 @@ impl SculptMesh {
             stamp: vec![0; n],
             stamp_gen: 0,
             stroke: None,
+            morph: None,
         };
         s.recompute_all_normals();
         s
+    }
+
+    /// The morph target the Restore brush works towards. A target whose length is not the
+    /// vertex count (the mesh changed since it was stored) is dropped.
+    pub fn set_morph(&mut self, target: Option<std::sync::Arc<Vec<Vec3>>>) {
+        self.morph = target.filter(|t| t.len() == self.positions.len());
+    }
+
+    pub fn has_morph(&self) -> bool {
+        self.morph.is_some()
     }
 
     pub fn vertex_count(&self) -> usize {
