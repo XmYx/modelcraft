@@ -984,6 +984,9 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
     for (a, b, color) in crate::hair_ui::guide_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
+    for (a, b, color) in crate::sim_ui::force_lines(app) {
+        out.extend(line(a.into(), b.into(), color));
+    }
     for (a, b, color) in crate::sim_joints_ui::joint_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }

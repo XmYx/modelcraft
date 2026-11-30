@@ -50,7 +50,7 @@ mod geometry_tests;
 mod tests;
 
 pub use brush::{Brush, BrushKind, Dab, MAX_DABS, Stroke, StrokeReport, Symmetry, apply_dabs, apply_stroke, paint_map};
-pub use dynamics::{DynamicsSettings, MAX_ITERATIONS, StrandSolver, bake_guides, guides_from_points};
+pub use dynamics::{DynamicsSettings, MAX_ITERATIONS, StrandSolver, bake_guides, bake_guides_with, guides_from_points};
 pub use export::{CurveExport, MAX_EXPORT_POINTS, to_glb};
 pub use fur::{FurAlign, FurSpec, MAX_FUR_INSTANCES, StrandSet, fur_matrices};
 pub use geometry::{GeometrySpec, MAX_GEOMETRY_FACES, MAX_TUBE_SIDES, StrandShape, strands_to_mesh};

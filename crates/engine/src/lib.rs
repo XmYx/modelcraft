@@ -94,9 +94,21 @@ mod rig_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
 #[cfg(test)]
+mod sim_force_tests;
+#[cfg(test)]
+mod sim_liquid_tests;
+#[cfg(test)]
+mod sim_particle_attr_tests;
+#[cfg(test)]
 mod sim_particle_tests;
 #[cfg(test)]
 mod sim_rigid_tests;
+#[cfg(test)]
+mod sim_rope_tests;
+#[cfg(test)]
+mod sim_smoke_tests;
+#[cfg(test)]
+mod sim_soft_tests;
 #[cfg(test)]
 mod sim_tests;
 #[cfg(test)]
