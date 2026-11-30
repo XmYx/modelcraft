@@ -1,0 +1,1 @@
+| 2026-11-30 | Coil primitive: a capped tube wound into a helix (radius, tube radius, height, turns, segments per turn, sides, caps) with UVs, from the Create menu and the palette, editable in Properties; the tube is thinned so coils never intersect and the path is capped so the face count stays bounded |
