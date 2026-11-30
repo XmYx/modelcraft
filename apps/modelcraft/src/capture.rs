@@ -142,15 +142,6 @@ impl Movie {
         Ok(SampleEntry::avc(AvcConfig::parse(&enc.avcc()).map_err(err)?, w as u16, h as u16))
     }
 
-    pub fn size(&self) -> [usize; 2] {
-        self.size
-    }
-
-    /// Pictures added so far.
-    pub fn frames(&self) -> i64 {
-        self.index
-    }
-
     fn write(&mut self, packets: Vec<craft_video::h264::Packet>) -> Result<(), String> {
         use craft_media::isobmff::WriteSample;
         for pk in packets {

@@ -170,8 +170,8 @@ pub fn deliver(app: &mut ModelApp, img: Arc<ColorImage>, pixels_per_point: f32) 
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     let hand_in = app.capture.hand_in;
     let Some(job) = &mut app.capture.job else { return };
-    ctx.request_repaint();
     if job.waiting {
+        ctx.request_repaint();
         let img = job.slot.lock().ok().and_then(|mut s| s.take());
         if let Some(img) = img {
             deliver(app, img, ctx.pixels_per_point());
@@ -180,11 +180,14 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     }
     if job.settle > 0 {
         job.settle -= 1;
+        ctx.request_repaint();
         return;
     }
     if hand_in {
+        // The picture is handed in by [`deliver`]; nothing to draw until then.
         return;
     }
+    ctx.request_repaint();
     job.waiting = true;
     let slot = job.slot.clone();
     ctx.request_screenshot(move |img| {
