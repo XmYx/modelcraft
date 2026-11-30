@@ -1,0 +1,1 @@
+- Materials: water, sea water and clear glass presets (Rendering menu, command palette), and a tint colour and distance for transmissive materials, so water and tinted glass darken with depth in renders.
