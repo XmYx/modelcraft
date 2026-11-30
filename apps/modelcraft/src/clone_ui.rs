@@ -17,6 +17,7 @@ pub fn layout_label(kind: &str) -> String {
         "linear" => tl!("Linear"),
         "radial" => tl!("Radial"),
         "grid" => tl!("Grid"),
+        "honeycomb" => tl!("Honeycomb"),
         "scatter" => tl!("Scatter"),
         "surface" => tl!("Surface"),
         "vertices" => tl!("Vertices"),
@@ -106,6 +107,29 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
                 }
             });
             drags.extend(vec3_row_k(ui, &tl!("Spacing"), KeyPaths::Index("cloner.spacing"), spacing, 0.01));
+        }
+        Layout::Honeycomb { count: n, spacing, axis } => {
+            ui.horizontal(|ui| {
+                drags.push(count(ui, &mut n[0], tl!("Count across")));
+                drags.push(count(ui, &mut n[1], tl!("Rows")));
+            });
+            ui.horizontal(|ui| drags.push(drag_k(ui, "cloner.spacing", spacing, 0.01, -100_000.0..=100_000.0, tl!("Spacing"))));
+            ui.horizontal(|ui| {
+                ui.label(tl!("Across axis"));
+                let picked_before = discrete;
+                let r = egui::ComboBox::from_id_salt(("clone-honey-axis", id.0)).selected_text(axis_label(*axis)).show_ui(ui, |ui| {
+                    for a in [Axis::X, Axis::Y, Axis::Z] {
+                        if ui.selectable_label(*axis == a, axis_label(a)).clicked() && *axis != a {
+                            *axis = a;
+                            discrete = true;
+                        }
+                    }
+                });
+                set_name(ui, &r.response, tl!("Across axis"));
+                if discrete && !picked_before {
+                    r.response.request_focus();
+                }
+            });
         }
         Layout::Scatter { count: n, extent } => {
             ui.horizontal(|ui| drags.push(count(ui, n, tl!("Clone count"))));

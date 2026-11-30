@@ -1,0 +1,1 @@
+| 2026-11-30 | Smoke and fire: a gas on a grid (stable fluids with buoyancy, burning fuel and swirl) rising from a mesh, shown and rendered as tinted cells, from the Simulation panel, menu, palette or `sim add kind=smoke|fire` |

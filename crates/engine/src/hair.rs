@@ -12,7 +12,7 @@ use std::path::Path;
 
 use modelcraft_hair::{
     Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps, Symmetry,
-    apply_stroke, bake_guides, grow_guides, paint_map, strands_to_mesh, to_glb,
+    apply_stroke, grow_guides, paint_map, strands_to_mesh, to_glb,
 };
 use modelcraft_scene::hair::HairData;
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, StepOp};
@@ -397,7 +397,28 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             let mut local = data.dynamics;
             local.gravity = to_local.transform_vector3(local.gravity);
             local.wind = to_local.transform_vector3(local.wind);
-            let cache = bake_guides(&data.guides, &surface, &local, data.timing, data.seed, modelcraft_sim::DEFAULT_CACHE_BYTES, &mut Silent).map_err(err)?;
+            // Force objects act in the world, where the emitter is placed.
+            let forces = crate::sim_bake::force_set(&doc.scene, crate::sim_bake::Takes::Hair, data.timing);
+            let to_world = doc.scene.world_matrix(emitter);
+            // A keyed emitter moves through the bake: the strands trail it.
+            let motion = if doc.scene.moves(emitter) {
+                (0..data.timing.frame_count()).map(|i| doc.scene.world_matrix_at(emitter, data.timing.frame_of(i))).collect()
+            } else {
+                Vec::new()
+            };
+            let cache = modelcraft_hair::bake_guides_with(
+                &data.guides,
+                &surface,
+                &local,
+                data.timing,
+                data.seed,
+                modelcraft_sim::DEFAULT_CACHE_BYTES,
+                forces,
+                to_world,
+                motion,
+                &mut Silent,
+            )
+            .map_err(err)?;
             out.warnings.push(format!("{} frames of {} guides baked", cache.frames(), data.guides.len()));
             data.baked = Some(Arc::new(cache));
             store(doc, *id, data)?;
