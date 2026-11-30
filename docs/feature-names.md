@@ -13,7 +13,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Scene (panel) | the object manager / outliner | Generic | Use |
 | Properties (panel) | the attribute manager / channel box | Generic | Use |
 | Patches | polygon groups / face sets | Generic geometry term in this sense; product terms avoided | Use |
-| Stamp | brush alpha | Generic | Use |
+| Stamp; Stamp picture, Import Stamp Picture | brush alpha; an imported alpha image | Generic | Use |
 | Detail levels | multiresolution / subdivision levels in sculpting | Generic words | Use |
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
@@ -76,8 +76,10 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
+| Joint, Hinge, Ball, Slider, Spring, Motor, Rest length, Collision groups | rigid-body connectors, motors, springs and collision layers | Generic mechanical terms; the references' connector and dynamics-tag names are not used | Use |
 | Simulation, Cache, Bake, Clear Cache, Start Frame, Substeps, Seed | simulation caches and bake commands | Generic words; the references' dynamics and cache product names are not used as labels | Use |
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
+| Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula; Move, Turn, Grow, Tint, Strength | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is, and "Time" is covered by Delay | Use |
 
 Names deliberately **not** used as labels: the reference products' names and their branded features
@@ -104,3 +106,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
 | View transform: Standard, Film curve | a filmic or display view transform and its named looks | Plain words; the references' and other 3D tools' view-transform names are not used as labels (internal id `film`) | Use |
+| Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |

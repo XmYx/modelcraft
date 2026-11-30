@@ -180,6 +180,91 @@ fn radial_symmetry_repeats_a_dab_around_the_axis() {
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"x":true,"y":false,"z":false}"#);
 }
 
+// ---------------------------------------------------------------- imported stamp pictures
+
+use crate::alpha::{MAX_PICTURE_SIDE, StampPicture};
+use crate::{Falloff, Stamp};
+
+#[test]
+fn a_picture_fits_its_image_keeps_proportions_and_has_a_stable_id() {
+    // A white 40 × 20 image: the middle half of the square rows is white, the rest black.
+    let p = StampPicture::from_gray("wide", 40, 20, &[1.0; 800], 16).unwrap();
+    assert_eq!((p.side, p.pixels.len()), (16, 256));
+    let row = |y: usize| p.pixels[y * 16 + 8];
+    assert_eq!(row(0), 0);
+    assert_eq!(row(15), 0);
+    assert_eq!(row(8), 255);
+    assert_eq!(p.pixels.iter().filter(|v| **v == 255).count(), 16 * 8);
+    // A small image is spread out, not left with holes.
+    let tiny = StampPicture::from_gray("tiny", 2, 2, &[1.0, 0.0, 0.0, 1.0], 16).unwrap();
+    assert_eq!(tiny.pixels[0], 255);
+    assert_eq!(tiny.pixels[15], 0);
+    assert_eq!(tiny.pixels[255], 255);
+    // Same values, same id; the name does not count; other values, other id.
+    let again = StampPicture::from_gray("other name", 40, 20, &[1.0; 800], 16).unwrap();
+    assert_eq!(again.id, p.id);
+    assert_ne!(StampPicture::from_gray("x", 40, 20, &[0.5; 800], 16).unwrap().id, p.id);
+    // Hostile input.
+    assert!(StampPicture::from_gray("x", 0, 5, &[], 16).is_err());
+    assert!(StampPicture::from_gray("x", 4, 4, &[1.0; 3], 16).is_err());
+    let nan = StampPicture::from_gray("x", 4, 4, &[f32::NAN; 16], 9999).unwrap();
+    assert_eq!(nan.side, MAX_PICTURE_SIDE, "the side is clamped");
+    assert!(nan.pixels.iter().all(|v| *v == 0));
+    assert!(StampPicture::new("x", 3, vec![0; 9]).is_err());
+    assert!(StampPicture::new("x", 8, vec![0; 63]).is_err());
+    let long = StampPicture::new(&"n\u{7}".repeat(500), 8, vec![0; 64]).unwrap();
+    assert_eq!(long.name.chars().count(), crate::alpha::MAX_PICTURE_NAME);
+    assert!(!long.name.contains('\u{7}'));
+}
+
+#[test]
+fn an_imported_picture_shapes_the_dab_and_replays_the_same() {
+    // Left half white, right half black.
+    let values: Vec<f32> = (0..64 * 64).map(|i| if i % 64 < 32 { 1.0 } else { 0.0 }).collect();
+    let pic = StampPicture::from_gray("half", 64, 64, &values, 64).unwrap();
+    let mut b = BrushSettings::new(BrushKind::Draw, 0.6);
+    b.falloff = Falloff::Constant;
+    b.stamp = Stamp::Picture { id: pic.id, turn: 0.0 };
+    let mut s = ball(32);
+    s.set_pictures(std::slice::from_ref(&pic));
+    let before = s.positions.clone();
+    let (_, recorded) = stroke(&mut s, b.clone(), Vec3::Z, -Vec3::Z, Vec3::ZERO, 3, false);
+    let moved = |s: &SculptMesh, side: f32| s.positions.iter().zip(&before).filter(|(p, q)| p.distance(**q) > 1e-5 && q.x * side > 0.1).count();
+    // Looking down −Z, one side of the brush moved and the other did not.
+    let (a, c) = (moved(&s, 1.0), moved(&s, -1.0));
+    assert!((a == 0) != (c == 0), "{a} vs {c}");
+    // Replaying the recorded stroke on a fresh mesh with the same picture gives the same shape.
+    let mut t = ball(32);
+    t.set_pictures(std::slice::from_ref(&pic));
+    t.replay(&recorded);
+    assert_eq!(t.positions, s.positions);
+    // Without the picture the stroke works as if it had no stamp: both sides move.
+    let mut u = ball(32);
+    u.replay(&recorded);
+    assert!(moved(&u, 1.0) > 0 && moved(&u, -1.0) > 0);
+}
+
+#[test]
+fn hostile_picture_lists_are_dropped_not_trusted() {
+    // A side whose square overflows 32 bits panicked in debug builds before the area was taken
+    // in 64 bits.
+    let huge = StampPicture { id: 1, name: "huge".into(), side: 65_536, pixels: Vec::new() };
+    let wrong = StampPicture { id: 2, name: "short".into(), side: 8, pixels: vec![0; 10] };
+    let good = StampPicture::new("ok", 4, vec![255; 16]).unwrap();
+    let forged = StampPicture { id: good.id.wrapping_add(1), ..good.clone() };
+    let mut s = ball(8);
+    s.set_pictures(&[huge.clone(), wrong.clone(), good.clone()]);
+    assert!(s.pictures.get(1).is_none() && s.pictures.get(2).is_none());
+    assert!(s.pictures.get(good.id).is_some());
+    // Repairing a list read from a file: bad ones go, a forged id is replaced by the real one,
+    // a repeat keeps the first, the count is capped.
+    let fixed = crate::alpha::repaired(&[huge, wrong, forged, good.clone()]);
+    assert_eq!(fixed, vec![good.clone()]);
+    let many: Vec<StampPicture> = (0..200u32).map(|k| StampPicture::new("p", 4, k.to_le_bytes().repeat(4)).unwrap()).collect();
+    assert_eq!(crate::alpha::repaired(&many).len(), crate::alpha::MAX_PICTURES);
+    assert_eq!(crate::alpha::sample(&[], usize::MAX, 0.0, 0.0), 0.0, "a side whose square overflows samples as empty");
+}
+
 // ---------------------------------------------------------------- Restore and the morph target
 
 #[test]

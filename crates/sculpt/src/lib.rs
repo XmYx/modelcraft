@@ -22,7 +22,7 @@ pub mod stroke;
 use glam::Vec3;
 use modelcraft_mesh::PolyMesh;
 
-pub use alpha::Alpha;
+pub use alpha::{Alpha, StampPicture};
 pub use brush::{BrushKind, BrushSettings, Dab, Falloff, Stamp, Stroke, Symmetry};
 pub use bvh::Bvh;
 pub use groups::ScreenRegion;
@@ -58,6 +58,8 @@ pub struct SculptMesh {
     stamp: Vec<u32>,
     stamp_gen: u32,
     stroke: Option<StrokeState>,
+    /// Imported stamp pictures strokes may name ([`SculptMesh::set_pictures`]).
+    pictures: alpha::Pictures,
     /// Where the Restore brush brings vertices back to: one position per vertex, or none.
     pub(crate) morph: Option<std::sync::Arc<Vec<Vec3>>>,
 }
@@ -189,10 +191,17 @@ impl SculptMesh {
             stamp: vec![0; n],
             stamp_gen: 0,
             stroke: None,
+            pictures: alpha::Pictures::default(),
             morph: None,
         };
         s.recompute_all_normals();
         s
+    }
+
+    /// The imported stamp pictures strokes may name (the document's list); cheap when it has not
+    /// changed.
+    pub fn set_pictures(&mut self, pictures: &[alpha::StampPicture]) {
+        self.pictures.set(pictures);
     }
 
     /// The morph target the Restore brush works towards. A target whose length is not the

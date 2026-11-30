@@ -15,6 +15,9 @@ mod anim_ui;
 mod anim_ui_tests;
 mod app;
 mod args;
+mod assets_ui;
+#[cfg(test)]
+mod assets_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
@@ -61,6 +64,9 @@ mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
 mod gpu;
+mod hair_geo_ui;
+#[cfg(test)]
+mod hair_geo_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
@@ -136,6 +142,9 @@ mod script_run_ui_tests;
 mod script_ui;
 #[cfg(test)]
 mod script_undo_ui_tests;
+mod sculpt_alpha_ui;
+#[cfg(test)]
+mod sculpt_alpha_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -148,6 +157,9 @@ mod sculpt_ui;
 mod sculpt_ui_tests;
 mod shelf;
 mod shot_state;
+mod sim_joints_ui;
+#[cfg(test)]
+mod sim_joints_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
