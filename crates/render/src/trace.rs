@@ -101,7 +101,7 @@ fn linked_v3_maps(path: &str, size: u64, material: &craft_mcmat::Material) -> Re
     let stamp =
         std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     let key = (path.to_string(), size, stamp);
-    let mut cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    let cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((_, maps)) = cache.iter().find(|(k, _)| *k == key) {
         return Ok(maps.clone());
     }
