@@ -192,7 +192,7 @@ Weight: 4
 |---|---|---|---|---|
 | Cube, plane, sphere, cylinder, cone, torus | C M Z | D | S | With UVs and segments |
 | Rounded cube / quad sphere (cube-mapped) | C M Z | D | S | The sculpting base |
-| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | P | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron and icosahedron are Create-menu primitives with editable parameters and UVs; the helix waits for splines |
+| Capsule, disc, tube, pyramid, platonic solids, helix | C M Z | P | S | Disc (with a hole), polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron and icosahedron are Create-menu primitives with editable parameters and UVs; a helix exists as a spline (Spline menu, sweepable), not as a mesh primitive |
 | Extruded 3D text | C M | M | M | |
 | Terrain / landscape generator | C | D | M | Seeded fractal-noise height field: size, height, segments, feature scale, octaves and seed in Properties; no erosion or sculpt-in-place yet |
 | Extrude, lathe, loft and sweep generators from splines | C M | D | L | Extrude (axis, steps, caps, holes from nested splines), revolve (any angle, caps, axis points shared), loft (aligned sections, smooth or straight, caps) and sweep (rotation-minimizing frame, end scale, twist, roll, caps) as live generators over spline children, with UVs, undo, commands, export and nesting inside other generators |
@@ -238,12 +238,12 @@ Weight: 9
 | Connect vertices / split polygons | C M | D | S | Connect Vertices step (Shift+J): two corners of a face split it, three or more are joined in order; neighbours and single vertices say why nothing happens |
 | Knife, slice and plane cut | C M | D | M | Slice by Plane (both halves kept, by numbers or limited to selected faces); Knife (C) drags a line, Knife by Numbers types its ends and view; visible-faces-only means faces turned away, not occlusion; a cut that ends inside a face leaves that face whole |
 | Merge vertices, weld by distance | C M | D | S | |
-| Collapse edges and faces to a point | C M | M | S | |
+| Collapse edges and faces to a point | C M | D | S | Collapse to Point (Mesh menu, palette): each connected run of selected edges, patch of selected faces or edge-joined group of selected vertices becomes one vertex at its centre; faces left with two corners go; a `CollapseToPoint` history step (`crates/ops/src/polyedit.rs`) |
 | Delete vertices, edges, faces | C M Z | D | S | |
 | Move, rotate, scale components | C M Z | D | S | Gizmo or numbers, recorded as a history step |
 | Triangulate and flip normals | C M | D | S | |
-| Quadrangulate (triangles to quads) | C M | M | S | |
-| Spin edges, poke faces | C M | M | S | |
+| Quadrangulate (triangles to quads) | C M | D | S | Triangles to Quads (Mesh menu, palette): flattest, squarest convex pairs join first, within 40° of each other; patches, UV and colour seams stay apart; selected faces or the whole mesh; a `Quadrangulate` history step |
+| Spin edges, poke faces | C M | D | S | Spin Edges turns each selected inner edge one corner on around its two faces (any polygons, corner counts kept; borders, seams and turns that already exist are skipped and reported); Poke Faces fans the selected faces (or all) to a centre vertex; both history steps with UVs and colours carried |
 | Bridge two faces, fill a hole | C M Z | D | M | Both as history steps |
 | Bridge edge loops, grid fill | C M Z | M | M | |
 | Separate, combine, detach and duplicate faces | C M Z | M | S | |
