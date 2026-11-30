@@ -110,7 +110,8 @@ fn shape_matching_pulls_a_dented_shape_back_to_a_turned_copy_of_itself() {
     let mut sm = ShapeMatch::new(&pts, &mass);
     let turn = Quat::from_rotation_y(0.6);
     let mut p: Vec<Vec3> = pts.iter().map(|q| turn * *q + Vec3::X * 2.0).collect();
-    p[3] = Vec3::X * 2.0 + (p[3] - Vec3::X * 2.0) * 0.5;
+    let dented = Vec3::X * 2.0 + (p[3] - Vec3::X * 2.0) * 0.5;
+    p[3] = dented;
     sm.project(&mut p, &vec![1.0; p.len()], 1.0);
     for (k, q) in pts.iter().enumerate() {
         let goal = turn * *q + Vec3::X * 2.0;

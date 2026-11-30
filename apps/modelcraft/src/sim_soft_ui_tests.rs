@@ -2,7 +2,7 @@
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use modelcraft_engine::scene::ObjectKind;
 use modelcraft_engine::simulation::SimKind;
 
