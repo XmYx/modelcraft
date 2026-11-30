@@ -80,7 +80,16 @@ pub fn shows(app: &ModelApp, p: Page) -> bool {
 
 /// The tab row.
 pub fn tabs(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
+    // One line that scrolls sideways when the panel is narrow (a focused tab scrolls into view).
+    egui::ScrollArea::horizontal()
+        .id_salt("properties-pages")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| tab_row(app, ui));
+    ui.separator();
+}
+
+fn tab_row(app: &mut ModelApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let all = app.props_pages.all();
         let r = ui.add(egui::Button::selectable(all, tl!("All"))).on_hover_text(tl!("Show every section"));
@@ -98,7 +107,6 @@ pub fn tabs(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.separator();
 }
 
 /// Colours offered for drawing an object in the viewport.
