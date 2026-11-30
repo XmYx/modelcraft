@@ -470,7 +470,7 @@ size, sources, texels covered and missed, seconds). The target needs UVs.
 | Option | Meaning |
 |---|---|
 | `--source NAME\|ID[,…]` | The dense meshes; by default every other surface a render shows |
-| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`; default `normal` |
+| `--maps LIST` | `normal`, `displacement`, `occlusion` (`ao`), `curvature`, `cavity`, `colour`, `thickness`, `edges`; default `normal` |
 | `--size N`, `--width N --height N` | Map size in texels, default 1024 (at most 8192, and the memory a bake takes is bounded) |
 | `--cage D --distance D` | Rays start `D` above the target (default 0.05) and reach `D` further down (default 0.1, world units); occlusion rays are `distance` long |
 | `--rays N --seed N` | Occlusion rays per texel (default 64); the same seed gives the same map |

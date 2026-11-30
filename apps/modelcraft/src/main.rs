@@ -18,6 +18,8 @@ mod args;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+#[cfg(test)]
+mod bake_attach_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
