@@ -1,0 +1,1 @@
+- Rigid bodies: add hinge, ball, slider and spring joints from the Simulation panel, drive hinges and sliders with a motor or a spring, and put bodies in collision groups so some pass through others.
