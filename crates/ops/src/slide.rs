@@ -288,9 +288,17 @@ mod tests {
         assert!((hi - lo).max_element() < 1.0 - 1e-3, "it shrinks");
         assert_eq!(work, smooth_work(&m, &[], 3), "the work counted is the work planned");
         assert_eq!(work, 3 * m.half_edge_count() as u64);
-        let (relaxed, _) = smooth(&m, &[], &SmoothOptions { iterations: 3, relax: true, ..SmoothOptions::default() }).unwrap();
+        // An even grid is already relaxed: push one vertex along its side first.
+        let normals = m.vertex_normals();
+        let v = (0..m.vertex_count()).find(|v| normals[*v].x.abs() > 0.999).unwrap();
+        let mut pos = m.positions().to_vec();
+        pos[v].y += 0.05;
+        let mut uneven = m.clone();
+        uneven.set_positions(&pos).unwrap();
+        let (relaxed, _) = smooth(&uneven, &[], &SmoothOptions { iterations: 3, relax: true, ..SmoothOptions::default() }).unwrap();
         let (rlo, rhi) = relaxed.bounds();
-        assert!(m.positions().iter().zip(relaxed.positions()).any(|(a, b)| a.distance(*b) > 1e-4), "relaxing moves vertices");
+        assert!(relaxed.position(v as u32).distance(pos[v]) > 1e-3, "relaxing evens the pushed vertex out");
+        assert!((relaxed.position(v as u32).x - pos[v].x).abs() < 1e-5, "along its side, not off it");
         assert!((rhi - rlo).max_element() > (hi - lo).max_element(), "but shrinks less than smoothing");
     }
 
@@ -313,7 +321,8 @@ mod tests {
     fn work_over_the_limit_is_refused_before_it_starts() {
         let m = cube(2);
         assert_eq!(smooth_work(&m, &[], 10_000), smooth_work(&m, &[], MAX_ITERATIONS), "iterations are clamped");
-        let big = Primitive::Cube { size: Vec3::ONE, segments: 300 }.build().unwrap();
+        // A cube stops at 256 segments, too few for the limit; a plane goes to 1024.
+        let big = Primitive::Plane { width: 1.0, depth: 1.0, segments: 1024 }.build().unwrap();
         assert!(smooth_work(&big, &[], MAX_ITERATIONS) > MAX_SMOOTH_WORK);
         let err = smooth(&big, &[], &SmoothOptions { iterations: MAX_ITERATIONS, ..SmoothOptions::default() });
         assert!(matches!(err, Err(OpError::Invalid(_))));
