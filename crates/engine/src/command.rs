@@ -179,6 +179,11 @@ pub enum Command {
         #[serde(default)]
         clear_target: bool,
     },
+    /// Bind a wrap deformer to its target as both are now: each point of the mesh keeps where it
+    /// sits from the target surface from then on.
+    BindWrap {
+        id: ObjectId,
+    },
     SetArray {
         id: ObjectId,
         array: Array,
@@ -405,7 +410,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_symmetry", "Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z)"),
     (
         "add_deformer",
-        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, formula) under target",
+        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target",
     ),
     ("add_cloner", "Add a clone generator (linear, radial, grid, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
@@ -424,8 +429,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cage_levels", "Change a smooth cage's levels: id, levels"),
     (
         "set_deformer",
-        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or shrink-wrap target: id, deformer, limits?, target?, clear_target?",
+        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
     ),
+    ("bind_wrap", "Bind a wrap deformer to its target as both are now: id"),
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
@@ -433,7 +439,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
-        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, trim_plane {point, normal, cap}, decimate {ratio}): id, op",
+        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio}): id, op",
     ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
@@ -500,6 +506,7 @@ impl Command {
             Command::SetPrimitive { .. } => "Primitive settings".into(),
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
+            Command::BindWrap { .. } => "Bind wrap".into(),
             Command::SetArray { .. } => "Array settings".into(),
             Command::SetSymmetry { .. } => "Symmetry settings".into(),
             Command::SetField { .. } => "Field settings".into(),
