@@ -62,7 +62,8 @@ fn the_tint_distance_is_named_and_set_by_keyboard() {
     h.key_press(Key::Enter);
     h.run();
     h.run();
-    h.get_by_label("Tint colour");
+    let roles: Vec<Role> = h.get_all_by_label("Tint colour").map(|n| n.accesskit_node().role()).collect();
+    assert!(roles.contains(&Role::ColorWell), "the tint colour picker is named Tint colour: {roles:?}");
     let field = h.get_by_role_and_label(Role::SpinButton, "Tint distance");
     assert_eq!(field.accesskit_node().numeric_value(), Some(0.0));
     field.focus();
