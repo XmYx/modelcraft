@@ -103,6 +103,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod properties_pages;
+#[cfg(test)]
+mod properties_pages_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;

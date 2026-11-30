@@ -964,6 +964,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The colour the viewport draws the object in instead of its material's (renders keep the
+    /// material); `None` draws the material colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_color: Option<[f32; 3]>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1163,6 +1167,11 @@ impl Scene {
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        for o in &mut self.objects {
+            if let Some(c) = &mut o.display_color {
+                *c = c.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 });
+            }
+        }
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));
@@ -1254,6 +1263,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            display_color: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.

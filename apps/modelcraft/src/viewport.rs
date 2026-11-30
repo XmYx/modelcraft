@@ -914,7 +914,10 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             continue;
         }
         let key = if mode == DisplayMode::Flat { m.as_ref().map(|m| g.mesh_flat(m)) } else { m.as_ref().map(|m| g.mesh(m)) };
-        let base = material_source(&app.doc.scene, o).material.base_color;
+        let base = match o.display_color {
+            Some([r, g, b]) => [r, g, b, 1.0],
+            None => material_source(&app.doc.scene, o).material.base_color,
+        };
         specs.push(crate::gpu::DrawSpec {
             key,
             model: *w,

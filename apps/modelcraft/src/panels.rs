@@ -753,100 +753,109 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(&obj.name).strong());
         ui.label(RichText::new(tl!(obj.kind.type_name())).color(theme::TEXT_DIM).small());
     });
-    // Transform.
-    egui::CollapsingHeader::new(tl!("Transform")).default_open(true).show(ui, |ui| {
-        let mut t = obj.transform;
-        let mut euler = t.euler_degrees();
-        let per = app.unit.per_metre();
-        let mut shown = t.translation * per;
-        let pos = vec3_row_k(ui, &tl!("Position"), KeyPaths::Axes("translate"), &mut shown, 0.01);
-        if pos.iter().any(|r| r.changed()) {
-            t.translation = shown / per;
-        }
-        let rot = vec3_row_k(ui, &tl!("Rotation"), KeyPaths::Axes("rotate"), &mut euler, 0.5);
-        let scl = vec3_row_k(ui, &tl!("Scale"), KeyPaths::Axes("scale"), &mut t.scale, 0.01);
-        t.set_euler_degrees(euler);
-        let t = t.sanitized();
-        for r in pos.iter().chain(&rot).chain(&scl) {
-            if r.changed() || r.drag_stopped() {
-                let batch = crate::object_manager::transform_batch(app, id, obj.transform, t);
-                commit_edit(app, r, |o| o.transform = t, || batch, id);
-                break;
-            }
-        }
-    });
-    match &obj.kind {
-        ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => {
-            egui::CollapsingHeader::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
-        }
-        ObjectKind::SmoothCage { levels } => {
-            egui::CollapsingHeader::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
-                let mut l = *levels;
-                ui.horizontal(|ui| {
-                    ui.label(tl!("Levels"));
-                    let r = ui.add(egui::DragValue::new(&mut l).range(0..=6));
-                    set_name(ui, &r, tl!("Smooth cage levels"));
-                    commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l }, || Command::SetCageLevels { id, levels: l }, id);
-                });
-                ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::TEXT_DIM).small());
-            });
-        }
-        ObjectKind::Array { array } => {
-            egui::CollapsingHeader::new(tl!("Array")).default_open(true).show(ui, |ui| crate::generator_ui::array_fields(app, ui, id, *array));
-        }
-        ObjectKind::Symmetry { axis, weld } => {
-            egui::CollapsingHeader::new(tl!("Symmetry")).default_open(true).show(ui, |ui| crate::generator_ui::symmetry_fields(app, ui, id, *axis, *weld));
-        }
-        ObjectKind::Generator { generator } => {
-            egui::CollapsingHeader::new(crate::procedural_ui::generator_label(generator.kind()))
-                .default_open(true)
-                .show(ui, |ui| crate::procedural_ui::fields(app, ui, id, generator));
-        }
-        ObjectKind::SplineGenerator { generator } => {
-            egui::CollapsingHeader::new(crate::spline_gen_ui::kind_label(generator.kind()))
-                .default_open(true)
-                .show(ui, |ui| crate::spline_gen_ui::fields(app, ui, id, generator));
-        }
-        ObjectKind::Spline { source, tess } => {
-            egui::CollapsingHeader::new(tl!("Spline")).default_open(true).show(ui, |ui| crate::spline_ui::fields(app, ui, id, source, *tess));
-        }
-        ObjectKind::Field { field } => {
-            egui::CollapsingHeader::new(tl!("Falloff Field")).default_open(true).show(ui, |ui| crate::field_ui::fields(app, ui, id, field));
-        }
-        ObjectKind::CloneModifier { modifier, target } => {
-            egui::CollapsingHeader::new(tl!("Clone Modifier"))
-                .default_open(true)
-                .show(ui, |ui| crate::modifier_ui::fields(app, ui, id, modifier.clone(), *target));
-            crate::field_layers_ui::list(app, ui, id);
-        }
-        ObjectKind::Cloner { cloner, target } => {
-            egui::CollapsingHeader::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
-        }
-        ObjectKind::Deformer { deformer, limits, target } => {
-            egui::CollapsingHeader::new(actions::deformer_label(deformer.kind()))
-                .default_open(true)
-                .show(ui, |ui| crate::deformer_params_ui::fields(app, ui, id, deformer.clone(), *limits, *target));
-            crate::field_layers_ui::list(app, ui, id);
-        }
-        ObjectKind::Light { light } => {
-            egui::CollapsingHeader::new(tl!("Light")).default_open(true).show(ui, |ui| crate::stage_ui::light_fields(app, ui, id, light));
-        }
-        ObjectKind::Camera { camera } => {
-            egui::CollapsingHeader::new(tl!("Camera")).default_open(true).show(ui, |ui| crate::stage_ui::camera_fields(app, ui, id, camera));
-        }
-        _ => {}
+    crate::properties_pages::tabs(app, ui);
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Basic) {
+        crate::properties_pages::basic(app, ui, id, &obj);
     }
-    if matches!(
-        obj.kind,
-        ObjectKind::Mesh { .. }
-            | ObjectKind::SmoothCage { .. }
-            | ObjectKind::Array { .. }
-            | ObjectKind::Symmetry { .. }
-            | ObjectKind::Generator { .. }
-            | ObjectKind::SplineGenerator { .. }
-            | ObjectKind::Instance { .. }
-    ) {
-        egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Coordinates) {
+        // Transform.
+        egui::CollapsingHeader::new(tl!("Transform")).default_open(true).show(ui, |ui| {
+            let mut t = obj.transform;
+            let mut euler = t.euler_degrees();
+            let per = app.unit.per_metre();
+            let mut shown = t.translation * per;
+            let pos = vec3_row_k(ui, &tl!("Position"), KeyPaths::Axes("translate"), &mut shown, 0.01);
+            if pos.iter().any(|r| r.changed()) {
+                t.translation = shown / per;
+            }
+            let rot = vec3_row_k(ui, &tl!("Rotation"), KeyPaths::Axes("rotate"), &mut euler, 0.5);
+            let scl = vec3_row_k(ui, &tl!("Scale"), KeyPaths::Axes("scale"), &mut t.scale, 0.01);
+            t.set_euler_degrees(euler);
+            let t = t.sanitized();
+            for r in pos.iter().chain(&rot).chain(&scl) {
+                if r.changed() || r.drag_stopped() {
+                    let batch = crate::object_manager::transform_batch(app, id, obj.transform, t);
+                    commit_edit(app, r, |o| o.transform = t, || batch, id);
+                    break;
+                }
+            }
+        });
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
+        match &obj.kind {
+            ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => {
+                egui::CollapsingHeader::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
+            }
+            ObjectKind::SmoothCage { levels } => {
+                egui::CollapsingHeader::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
+                    let mut l = *levels;
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Levels"));
+                        let r = ui.add(egui::DragValue::new(&mut l).range(0..=6));
+                        set_name(ui, &r, tl!("Smooth cage levels"));
+                        commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l }, || Command::SetCageLevels { id, levels: l }, id);
+                    });
+                    ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::TEXT_DIM).small());
+                });
+            }
+            ObjectKind::Array { array } => {
+                egui::CollapsingHeader::new(tl!("Array")).default_open(true).show(ui, |ui| crate::generator_ui::array_fields(app, ui, id, *array));
+            }
+            ObjectKind::Symmetry { axis, weld } => {
+                egui::CollapsingHeader::new(tl!("Symmetry")).default_open(true).show(ui, |ui| crate::generator_ui::symmetry_fields(app, ui, id, *axis, *weld));
+            }
+            ObjectKind::Generator { generator } => {
+                egui::CollapsingHeader::new(crate::procedural_ui::generator_label(generator.kind()))
+                    .default_open(true)
+                    .show(ui, |ui| crate::procedural_ui::fields(app, ui, id, generator));
+            }
+            ObjectKind::SplineGenerator { generator } => {
+                egui::CollapsingHeader::new(crate::spline_gen_ui::kind_label(generator.kind()))
+                    .default_open(true)
+                    .show(ui, |ui| crate::spline_gen_ui::fields(app, ui, id, generator));
+            }
+            ObjectKind::Spline { source, tess } => {
+                egui::CollapsingHeader::new(tl!("Spline")).default_open(true).show(ui, |ui| crate::spline_ui::fields(app, ui, id, source, *tess));
+            }
+            ObjectKind::Field { field } => {
+                egui::CollapsingHeader::new(tl!("Falloff Field")).default_open(true).show(ui, |ui| crate::field_ui::fields(app, ui, id, field));
+            }
+            ObjectKind::CloneModifier { modifier, target } => {
+                egui::CollapsingHeader::new(tl!("Clone Modifier"))
+                    .default_open(true)
+                    .show(ui, |ui| crate::modifier_ui::fields(app, ui, id, modifier.clone(), *target));
+                crate::field_layers_ui::list(app, ui, id);
+            }
+            ObjectKind::Cloner { cloner, target } => {
+                egui::CollapsingHeader::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
+            }
+            ObjectKind::Deformer { deformer, limits, target } => {
+                egui::CollapsingHeader::new(actions::deformer_label(deformer.kind()))
+                    .default_open(true)
+                    .show(ui, |ui| crate::deformer_params_ui::fields(app, ui, id, deformer.clone(), *limits, *target));
+                crate::field_layers_ui::list(app, ui, id);
+            }
+            ObjectKind::Light { light } => {
+                egui::CollapsingHeader::new(tl!("Light")).default_open(true).show(ui, |ui| crate::stage_ui::light_fields(app, ui, id, light));
+            }
+            ObjectKind::Camera { camera } => {
+                egui::CollapsingHeader::new(tl!("Camera")).default_open(true).show(ui, |ui| crate::stage_ui::camera_fields(app, ui, id, camera));
+            }
+            _ => {}
+        }
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Material) {
+        if matches!(
+            obj.kind,
+            ObjectKind::Mesh { .. }
+                | ObjectKind::SmoothCage { .. }
+                | ObjectKind::Array { .. }
+                | ObjectKind::Symmetry { .. }
+                | ObjectKind::Generator { .. }
+                | ObjectKind::SplineGenerator { .. }
+                | ObjectKind::Instance { .. }
+        ) {
+            egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
             if obj.material.graph.is_some() {
                 // The graph's surface node decides these where it renders; say so where they are.
                 ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::TEXT_DIM));
@@ -889,28 +898,41 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
         });
+        }
     }
-    crate::deform_ui::properties(app, ui, id);
-    crate::constraint_ui::properties(app, ui, id);
-    crate::organize_ui::properties(app, ui, id);
-    crate::hair_ui::properties(app, ui, id);
-    if let Some(target) = app.edit_target() {
-        history(app, ui, target);
-        crate::mesh_tools::section(app, ui);
-        crate::soft_ui::section(app, ui);
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
+        crate::deform_ui::properties(app, ui, id);
     }
-    if let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count())) {
-        egui::CollapsingHeader::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
-            ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));
-            ui.label(crate::tlf!("{count} triangles", count = group_digits(tris)));
-            ui.horizontal_wrapped(|ui| {
-                for a in [Action::MaskClear, Action::MaskInvert, Action::MaskFill] {
-                    if ui.button(a.label()).clicked() {
-                        app.act(&ctx, a);
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Rig) {
+        crate::constraint_ui::properties(app, ui, id);
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Tags) {
+        crate::organize_ui::properties(app, ui, id);
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
+        crate::hair_ui::properties(app, ui, id);
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::History) {
+        if let Some(target) = app.edit_target() {
+            history(app, ui, target);
+            crate::mesh_tools::section(app, ui);
+            crate::soft_ui::section(app, ui);
+        }
+    }
+    if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
+        if let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count())) {
+            egui::CollapsingHeader::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
+                ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));
+                ui.label(crate::tlf!("{count} triangles", count = group_digits(tris)));
+                ui.horizontal_wrapped(|ui| {
+                    for a in [Action::MaskClear, Action::MaskInvert, Action::MaskFill] {
+                        if ui.button(a.label()).clicked() {
+                            app.act(&ctx, a);
+                        }
                     }
-                }
+                });
             });
-        });
+        }
     }
 }
 

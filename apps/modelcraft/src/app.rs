@@ -247,6 +247,8 @@ pub struct ModelApp {
     pub icon_palettes: bool,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Which pages Properties shows.
+    pub props_pages: crate::properties_pages::Pages,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -425,6 +427,7 @@ impl ModelApp {
             scene_nodes: Default::default(),
             icon_palettes: false,
             time_bar: Default::default(),
+            props_pages: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
