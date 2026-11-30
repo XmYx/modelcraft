@@ -6,11 +6,11 @@
 //! straight edges (holes stay holes). Reusing the mesh boolean gives its exact decisions for
 //! touching and overlapping outlines.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
-use modelcraft_mesh::{NONE, PolyMesh};
+use glam::{Mat4, Vec2, Vec3};
+use modelcraft_mesh::PolyMesh;
 use modelcraft_ops::boolean::{self, BoolOp};
 use modelcraft_scene::splines::SplineSource;
 use modelcraft_scene::{ObjectId, ObjectKind, Polyline, SceneError, Spline, Tessellation};
@@ -42,48 +42,110 @@ fn world_lines(doc: &mut Document, id: ObjectId) -> Result<Vec<Polyline>, Engine
     Ok(lines)
 }
 
-/// The loops around the faces of `m` that face +Z and lie on its top (z = `top`).
-fn top_loops(m: &PolyMesh, top: f32) -> Vec<Vec<Vec3>> {
-    let eps = 1e-4 * top.abs().max(1.0);
-    let is_top = |f: u32| f != NONE && m.face_normal(f).z > 0.999 && (m.face_center(f).z - top).abs() < eps;
-    let mut used: HashSet<u32> = HashSet::new();
-    let mut out = Vec::new();
+/// Most edges the top of a result may have; the outline is found by comparing every edge with
+/// every corner, so this bounds that work.
+pub const MAX_TOP_EDGES: usize = 8192;
+
+type Key = (i64, i64);
+
+/// The outline loops of the faces of `m` that face +Z and lie on its top (z = `top`).
+///
+/// Found from geometry, not from the mesh's connectivity: a boolean may leave a seam between two
+/// top faces whose corners do not match (a T-junction). Every top edge is split at the corners
+/// that lie on it, pieces met in both directions are inner and cancel, and what is left is
+/// chained into loops. Corners in the middle of a straight run are dropped.
+fn top_loops(m: &PolyMesh, top: f32) -> Result<Vec<Vec<Vec3>>, EngineError> {
+    let scale = m.positions().iter().fold(1.0f32, |a, p| a.max(p.x.abs()).max(p.y.abs()));
+    let eps = 1e-5 * scale;
+    let is_top = |f: u32| m.face_normal(f).z > 0.999 && (m.face_center(f).z - top).abs() < 1e-4 * top.abs().max(1.0);
+    let key = |p: Vec2| -> Key { ((p.x / eps).round() as i64, (p.y / eps).round() as i64) };
+    // Directed top edges and the distinct corners.
+    let mut edges: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut corners: Vec<Vec2> = Vec::new();
+    let mut seen: HashSet<Key> = HashSet::new();
     for f in 0..m.face_count() as u32 {
         if !is_top(f) {
             continue;
         }
-        for h in m.face_half_edges(f) {
-            if is_top(m.face_of(m.twin(h))) || used.contains(&h) {
-                continue;
-            }
-            // Walk the border of the top region: from the end of this half-edge, turn round its
-            // end vertex through top faces until a border half-edge leaves it. Every half-edge is
-            // used once, so the walk is bounded by the mesh size.
-            let mut lp = Vec::new();
-            let mut cur = h;
-            for _ in 0..m.half_edge_count() {
-                if !used.insert(cur) {
-                    break;
-                }
-                lp.push(m.position(m.origin(cur)));
-                let mut nxt = m.next(cur);
-                for _ in 0..m.half_edge_count() {
-                    if !is_top(m.face_of(m.twin(nxt))) {
-                        break;
-                    }
-                    nxt = m.next(m.twin(nxt));
-                }
-                cur = nxt;
-                if cur == h {
-                    break;
-                }
-            }
-            if lp.len() >= 3 {
-                out.push(lp);
+        let pts: Vec<Vec2> = m.face_half_edges(f).map(|h| m.position(m.origin(h)).truncate()).collect();
+        for (i, a) in pts.iter().enumerate() {
+            let b = pts.get((i + 1) % pts.len()).copied().unwrap_or(*a);
+            edges.push((*a, b));
+            if seen.insert(key(*a)) {
+                corners.push(*a);
             }
         }
+        if edges.len() > MAX_TOP_EDGES {
+            return invalid(format!("the result has more than {MAX_TOP_EDGES} edges on top"));
+        }
     }
-    out
+    // Split every edge at the corners on it, then cancel the pieces met both ways.
+    let mut pieces: HashMap<(Key, Key), (Vec2, Vec2, i32)> = HashMap::new();
+    for (a, b) in edges {
+        let d = b - a;
+        let len2 = d.length_squared();
+        if len2 <= eps * eps {
+            continue;
+        }
+        let mut cuts: Vec<(f32, Vec2)> = corners
+            .iter()
+            .filter_map(|c| {
+                let t = (*c - a).dot(d) / len2;
+                let off = (a + d * t).distance(*c);
+                (t > 0.0 && t < 1.0 && off < eps && c.distance(a) > eps && c.distance(b) > eps).then_some((t, *c))
+            })
+            .collect();
+        cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut prev = a;
+        for p in cuts.into_iter().map(|c| c.1).chain(std::iter::once(b)) {
+            let (kp, kq) = (key(prev), key(p));
+            if kp != kq {
+                match pieces.get_mut(&(kq, kp)) {
+                    Some(e) if e.2 > 0 => e.2 -= 1,
+                    _ => pieces.entry((kp, kq)).or_insert((prev, p, 0)).2 += 1,
+                }
+            }
+            prev = p;
+        }
+    }
+    // Chain what is left; every piece is used once, so the walk is bounded.
+    let mut from: HashMap<Key, Vec<(Vec2, Vec2)>> = HashMap::new();
+    let mut left = 0usize;
+    for (a, b, n) in pieces.into_values() {
+        for _ in 0..n.max(0) {
+            from.entry(key(a)).or_default().push((a, b));
+            left += 1;
+        }
+    }
+    let mut out = Vec::new();
+    while left > 0 {
+        let Some(start) = from.iter().find(|(_, v)| !v.is_empty()).map(|(k, _)| *k) else { break };
+        let mut lp: Vec<Vec2> = Vec::new();
+        let mut at = start;
+        for _ in 0..=left {
+            let Some((a, b)) = from.get_mut(&at).and_then(|v| v.pop()) else { break };
+            left -= 1;
+            lp.push(a);
+            at = key(b);
+            if at == start {
+                break;
+            }
+        }
+        // Drop corners in the middle of a straight run.
+        let n = lp.len();
+        let at_i = |i: usize| lp.get(i % n.max(1)).copied().unwrap_or(Vec2::ZERO);
+        let kept: Vec<Vec3> = (0..n)
+            .filter(|i| {
+                let (p, c, q) = (at_i(i + n - 1), at_i(*i), at_i(i + 1));
+                (c - p).perp_dot(q - c).abs() > eps * (q - p).length().max(eps)
+            })
+            .map(|i| at_i(i).extend(top))
+            .collect();
+        if kept.len() >= 3 {
+            out.push(kept);
+        }
+    }
+    Ok(out)
 }
 
 /// Combine the closed curves of `ids` (the first, then each of the others in turn) into a new
@@ -134,7 +196,7 @@ pub fn boolean(doc: &mut Document, ids: &[ObjectId], op: BoolOp, out: &mut Outco
         acc = boolean::combine_with(&acc, b, op, &boolean::Limits::interactive()).map_err(err)?.0;
     }
     let top = acc.positions().iter().map(|p| p.z).fold(f32::MIN, f32::max);
-    let loops = top_loops(&acc, top);
+    let loops = top_loops(&acc, top)?;
     if loops.is_empty() {
         return invalid("the result is empty: the outlines do not overlap that way");
     }

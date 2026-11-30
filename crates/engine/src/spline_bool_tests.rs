@@ -50,6 +50,19 @@ fn union_difference_and_intersection_of_two_overlapping_rectangles() {
 }
 
 #[test]
+fn the_order_of_the_inputs_does_not_change_a_union() {
+    let mut d = Document::new();
+    let a = rect(&mut d, 0.0);
+    let b = rect(&mut d, 1.0);
+    for ids in [vec![a, b], vec![b, a]] {
+        let out = d.execute(Command::Spline(S::Boolean { ids: ids.clone(), mode: BoolOp::Union })).unwrap().created[0];
+        let got = area(&mut d, out).abs();
+        assert!((got - 4.5).abs() < 1e-3, "{ids:?}: {got}");
+        assert_eq!(d.eval.spline(&d.scene, out).unwrap().lines.len(), 1, "{ids:?} is one outline");
+    }
+}
+
+#[test]
 fn a_rectangle_inside_another_cuts_a_hole_and_far_apart_ones_have_no_intersection() {
     let mut d = Document::new();
     let big = rect(&mut d, 0.0);
