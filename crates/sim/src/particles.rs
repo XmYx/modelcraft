@@ -137,6 +137,59 @@ pub struct ParticleSettings {
     pub size: f32,
     /// Random share of the size, 0 to 1.
     pub size_variation: f32,
+    /// What colours a particle (from its baked attributes).
+    #[serde(default, skip_serializing_if = "ColorBy::is_none")]
+    pub color_by: ColorBy,
+    /// The colour at birth (or at rest), linear RGBA.
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub color_start: [f32; 4],
+    /// The colour at death (or at `speed_full`).
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub color_end: [f32; 4],
+    /// The speed that maps to `color_end`, metres per second.
+    #[serde(default = "five", skip_serializing_if = "is_five")]
+    pub speed_full: f32,
+    /// The size at death, as a share of the size at birth (1: it keeps its size).
+    #[serde(default = "one_f", skip_serializing_if = "is_one")]
+    pub size_end: f32,
+}
+
+/// What colours a particle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorBy {
+    /// One colour: the material's.
+    #[default]
+    None,
+    /// From `color_start` at birth to `color_end` at death.
+    Age,
+    /// From `color_start` standing still to `color_end` at `speed_full`.
+    Speed,
+}
+
+impl ColorBy {
+    fn is_none(&self) -> bool {
+        *self == ColorBy::None
+    }
+}
+
+fn white() -> [f32; 4] {
+    [1.0; 4]
+}
+fn is_white(c: &[f32; 4]) -> bool {
+    *c == [1.0; 4]
+}
+fn five() -> f32 {
+    5.0
+}
+fn is_five(v: &f32) -> bool {
+    *v == 5.0
+}
+fn one_f() -> f32 {
+    1.0
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 impl Default for ParticleSettings {
@@ -167,6 +220,11 @@ impl Default for ParticleSettings {
             capacity: 5000,
             size: 0.03,
             size_variation: 0.3,
+            color_by: ColorBy::None,
+            color_start: white(),
+            color_end: white(),
+            speed_full: five(),
+            size_end: one_f(),
         }
     }
 }
@@ -214,6 +272,33 @@ impl ParticleSettings {
         self.capacity = self.capacity.clamp(1, MAX_CAPACITY);
         self.size = fin(self.size, 1e-4, 1e3, 0.03);
         self.size_variation = fin(self.size_variation, 0.0, 1.0, 0.0);
+        for c in [&mut self.color_start, &mut self.color_end] {
+            *c = c.map(|v| fin(v, 0.0, 100.0, 1.0));
+        }
+        self.speed_full = fin(self.speed_full, 1e-3, 1e5, 5.0);
+        self.size_end = fin(self.size_end, 0.0, 100.0, 1.0);
+    }
+
+    /// Whether drawing needs the baked attributes (age, life, speed).
+    pub fn uses_attributes(&self) -> bool {
+        self.color_by != ColorBy::None || self.size_end != 1.0
+    }
+
+    /// The colour and size factor of a particle with attributes `(age, life, speed)`.
+    pub fn look(&self, attributes: Vec3) -> ([f32; 4], f32) {
+        let (age, life, speed) = (attributes.x, attributes.y.max(1e-6), attributes.z);
+        let life_t = (age / life).clamp(0.0, 1.0);
+        let t = match self.color_by {
+            ColorBy::None => None,
+            ColorBy::Age => Some(life_t),
+            ColorBy::Speed => Some((speed / self.speed_full).clamp(0.0, 1.0)),
+        };
+        let color = match t {
+            Some(t) if t.is_finite() => std::array::from_fn(|k| self.color_start[k] + (self.color_end[k] - self.color_start[k]) * t),
+            _ => [1.0; 4],
+        };
+        let size = if life_t.is_finite() { 1.0 + (self.size_end - 1.0) * life_t } else { 1.0 };
+        (color, size)
     }
 
     /// The display radius of the particle in `slot`: the size varied by a hash of the slot, so a
@@ -706,6 +791,12 @@ impl Solver for ParticleSolver {
     }
 
     fn allows_dead(&self) -> bool {
+        true
+    }
+
+    fn write_attributes(&self, out: &mut Vec<Vec3>) -> bool {
+        out.clear();
+        out.extend(self.pos.iter().enumerate().map(|(i, p)| if p.is_finite() { Vec3::new(self.age[i], self.life[i], self.vel[i].length()) } else { DEAD }));
         true
     }
 }

@@ -88,6 +88,13 @@ pub fn particle_instances(
 ) -> Instances {
     let mut points: Vec<Vec3> = Vec::new();
     let mut set = CloneSet::default();
+    // Age, life and speed for colour and size over life, when the settings use them.
+    let mut attrs: Vec<Vec3> = Vec::new();
+    let sim_attrs = match scene.get(id).map(|o| &o.kind) {
+        Some(ObjectKind::Sim { sim }) if settings.uses_attributes() => sim.attributes.clone(),
+        _ => None,
+    };
+    let have_attrs = sim_attrs.is_some_and(|a| a.points() == cache.points() && a.sample(scene.anim.frame, &mut attrs));
     if cache.sample(scene.anim.frame, &mut points) {
         let to_local = scene.world_matrix(id).inverse();
         let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
@@ -100,12 +107,13 @@ pub fn particle_instances(
                 set.truncated = true;
                 break;
             }
-            let size = settings.size_of(i);
+            let (color, grow) = if have_attrs { attrs.get(i).filter(|a| a.is_finite()).map_or(([1.0; 4], 1.0), |a| settings.look(*a)) } else { ([1.0; 4], 1.0) };
+            let size = settings.size_of(i) * grow;
             let m = match local {
                 Some(l) => to_local * glam::Mat4::from_translation(*p) * glam::Mat4::from_scale(Vec3::splat(size / settings.size.max(1e-6))) * l,
                 None => to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(size), glam::Quat::IDENTITY, *p),
             };
-            set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color: [1.0; 4], index: i as u32 });
+            set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color, index: i as u32 });
         }
     }
     Instances { source, source_object, clones: set }

@@ -90,6 +90,10 @@ pub struct SimObject {
     /// The baked points. Saved as a blob, not in the project JSON.
     #[serde(skip)]
     pub cache: Option<Arc<FrameCache>>,
+    /// Per-point attributes baked beside the cache (particles: age, life and speed). Saved as a
+    /// blob like the cache.
+    #[serde(skip)]
+    pub attributes: Option<Arc<FrameCache>>,
 }
 
 fn one() -> u64 {
@@ -101,7 +105,7 @@ fn default_cache_mib() -> u32 {
 
 impl SimObject {
     pub fn new(kind: SimKind) -> SimObject {
-        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None }
+        SimObject { kind, timing: SimTiming::default(), seed: 1, max_cache_mib: default_cache_mib(), baked_with: 0, cache: None, attributes: None }
     }
 
     /// A hash of everything that changes what a bake produces: the kind with its settings, the
@@ -121,7 +125,7 @@ impl SimObject {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        256 + self.cache.as_ref().map_or(0, |c| c.bytes())
+        256 + self.cache.as_ref().map_or(0, |c| c.bytes()) + self.attributes.as_ref().map_or(0, |c| c.bytes())
     }
 
     /// Repair settings read from a file.

@@ -20,7 +20,7 @@ use modelcraft_engine::simulation::cloth::ClothSettings;
 use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
 use modelcraft_engine::simulation::rope::RopeSettings;
 use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
-use modelcraft_engine::simulation::particles::{Direction, EmitterKind, ParticleSettings};
+use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
@@ -651,6 +651,32 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
     });
     ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::TEXT_DIM).small());
+    discrete |= combo(
+        ui,
+        ("sim-color-by", id.0),
+        tl!("Colour by"),
+        &mut p.color_by,
+        &[(ColorBy::None, tl!("One colour")), (ColorBy::Age, tl!("Age")), (ColorBy::Speed, tl!("Speed"))],
+    );
+    if p.color_by != ColorBy::None {
+        ui.horizontal(|ui| {
+            for (c, name) in [(&mut p.color_start, tl!("Start colour")), (&mut p.color_end, tl!("End colour"))] {
+                ui.label(name.clone());
+                let mut rgba = egui::Rgba::from_rgba_premultiplied(c[0], c[1], c[2], c[3]);
+                let r = egui::color_picker::color_edit_button_rgba(ui, &mut rgba, egui::color_picker::Alpha::Opaque);
+                set_name(ui, &r, name);
+                if r.changed() {
+                    *c = [rgba.r(), rgba.g(), rgba.b(), rgba.a()];
+                    discrete = true;
+                }
+            }
+        });
+        if p.color_by == ColorBy::Speed {
+            ui.horizontal(|ui| drags.push(drag(ui, &mut p.speed_full, 0.1, 0.001..=100_000.0, tl!("Speed for the end colour"))));
+        }
+    }
+    ui.horizontal(|ui| drags.push(drag(ui, &mut p.size_end, 0.01, 0.0..=100.0, tl!("Size at death"))));
+    ui.label(RichText::new(tl!("Colour and size over life need a bake")).color(theme::TEXT_DIM).small());
     discrete
 }
 

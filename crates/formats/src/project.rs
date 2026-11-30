@@ -67,6 +67,9 @@ fn topology_key(id: ObjectId, step: u64) -> String {
 fn cache_key(id: ObjectId) -> String {
     format!("{}/cache", id.0)
 }
+fn attributes_key(id: ObjectId) -> String {
+    format!("{}/attributes", id.0)
+}
 fn hair_bake_key(id: ObjectId) -> String {
     format!("{}/hair-bake", id.0)
 }
@@ -129,6 +132,11 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
             let entry = format!("blobs/{}-cache.{}", id.0, crate::pointcache::EXTENSION);
             data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(cache).to_bytes()?));
             blobs.insert(cache_key(id), entry);
+            if let Some(attrs) = &sim.attributes {
+                let entry = format!("blobs/{}-attributes.{}", id.0, crate::pointcache::EXTENSION);
+                data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(attrs).to_bytes()?));
+                blobs.insert(attributes_key(id), entry);
+            }
         }
         if let ObjectKind::Hair { hair } = &o.kind
             && let Some(cache) = &hair.baked
@@ -224,7 +232,19 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
             && let Some(entry) = env.blobs.get(&cache_key(id))
         {
             let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
-            Arc::make_mut(sim).cache = Some(Arc::new(crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?));
+            let cache = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+            // Attributes that do not match the cache's shape are dropped.
+            let attributes = match env.blobs.get(&attributes_key(id)) {
+                Some(entry) => {
+                    let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+                    let a = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+                    (a.points() == cache.points() && a.frames() == cache.frames()).then(|| Arc::new(a))
+                }
+                None => None,
+            };
+            let s = Arc::make_mut(sim);
+            s.cache = Some(Arc::new(cache));
+            s.attributes = attributes;
             continue;
         }
         if let ObjectKind::Hair { hair } = &mut o.kind

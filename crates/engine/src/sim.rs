@@ -315,6 +315,7 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
             if let ObjectKind::Sim { sim } = &mut doc.scene.edit(*id)?.kind {
                 let s = Arc::make_mut(sim);
                 s.cache = None;
+                s.attributes = None;
                 s.baked_with = 0;
             }
         }

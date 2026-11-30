@@ -24,7 +24,8 @@ use crate::command::{Command, Outcome};
 use crate::document::{Document, EngineError};
 use crate::sim::SimCommand;
 
-type Work = Box<dyn FnOnce(&mut dyn Observer) -> Result<Vec<FrameCache>, SimError> + Send>;
+/// A bake's work: the caches, one per simulated object, and the attributes of the first one.
+type Work = Box<dyn FnOnce(&mut dyn Observer) -> Result<(Vec<FrameCache>, Option<FrameCache>), SimError> + Send>;
 
 /// Everything a bake needs, read from the scene. Holds no reference to it.
 pub struct BakeJob {
@@ -46,6 +47,8 @@ pub struct BakeResult {
     pub seed: u64,
     sims: Vec<ObjectId>,
     caches: Vec<FrameCache>,
+    /// Per-point attributes of the first object (particles).
+    attributes: Option<FrameCache>,
     world: Option<([f32; 3], Option<f32>)>,
 }
 
@@ -57,8 +60,8 @@ impl BakeJob {
 
     /// Simulate. Safe to call on another thread.
     pub fn run(self, observer: &mut dyn Observer) -> Result<BakeResult, SimError> {
-        let caches = (self.work)(observer)?;
-        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, world: self.world })
+        let (caches, attributes) = (self.work)(observer)?;
+        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, attributes, world: self.world })
     }
 }
 
@@ -274,7 +277,7 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
             }
             caches.push(cache);
         }
-        Ok(caches)
+        Ok((caches, None))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: sim_ids, work, world: Some((world_settings.gravity, ground)) })
 }
@@ -406,7 +409,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
             local.extend(whole.frame(f).unwrap_or_default().iter().map(|p| inv.transform_point3(*p)));
             cache.push(&local, usize::MAX)?;
         }
-        Ok(vec![cache])
+        Ok((vec![cache], None))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
 }
@@ -462,7 +465,8 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
         };
         let mut solver = ParticleSolver::new(desc, provider)?;
         solver.set_forces(forces);
-        Ok(vec![bake(&mut solver, &cfg, observer)?])
+        let (points, attributes) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
+        Ok((vec![points], attributes))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
 }
@@ -507,7 +511,7 @@ fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &
         };
         let mut solver = LiquidSolver::new(desc, provider)?;
         solver.set_forces(forces);
-        Ok(vec![bake(&mut solver, &cfg, observer)?])
+        Ok((vec![bake(&mut solver, &cfg, observer)?], None))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
 }
@@ -560,7 +564,7 @@ fn prepare_rope(doc: &Document, target: ObjectId, sim: &SimObject, settings: &Ro
         };
         let mut solver = RopeSolver::new(desc, provider)?;
         solver.set_forces(forces);
-        Ok(vec![bake(&mut solver, &cfg, observer)?])
+        Ok((vec![bake(&mut solver, &cfg, observer)?], None))
     });
     Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
 }
@@ -584,6 +588,7 @@ pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(),
     let key = rigid_world_key(doc);
     let rigid_bake = r.world.is_some();
     let n = r.sims.len();
+    let mut attributes = r.attributes.map(Arc::new);
     for (id, cache) in r.sims.into_iter().zip(r.caches) {
         // A cloth or particle cache records its settings and the forces on it.
         let baked_with = match doc.scene.get(id).map(|o| &o.kind) {
@@ -599,6 +604,7 @@ pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(),
         if let ObjectKind::Sim { sim } = &mut doc.scene.edit(id)?.kind {
             let s = Arc::make_mut(sim);
             s.cache = Some(Arc::new(cache));
+            s.attributes = attributes.take();
             s.baked_with = baked_with;
         }
     }

@@ -195,6 +195,12 @@ pub trait Solver {
     fn allows_dead(&self) -> bool {
         false
     }
+    /// Write per-point attributes beside the points (one `Vec3` each, [`DEAD`] where a point is),
+    /// and return `true`; solvers without attributes write nothing and return `false`. Particles
+    /// write their age, life and speed.
+    fn write_attributes(&self, _out: &mut Vec<Vec3>) -> bool {
+        false
+    }
 }
 
 /// Progress of a bake, reported after every frame.
@@ -270,6 +276,16 @@ impl Default for BakeConfig {
 /// before the first step, so a run that cannot fit fails at once. `observer` sees the progress
 /// after each frame and may cancel between frames ([`SimError::Cancelled`]).
 pub fn bake<S: Solver + ?Sized>(solver: &mut S, config: &BakeConfig, observer: &mut dyn Observer) -> Result<FrameCache, SimError> {
+    bake_with_attributes(solver, config, observer).map(|(points, _)| points)
+}
+
+/// [`bake`], also caching what [`Solver::write_attributes`] writes each frame (the second cache;
+/// `None` for a solver without attributes). Both count against the cache's byte limit.
+pub fn bake_with_attributes<S: Solver + ?Sized>(
+    solver: &mut S,
+    config: &BakeConfig,
+    observer: &mut dyn Observer,
+) -> Result<(FrameCache, Option<FrameCache>), SimError> {
     let timing = config.timing;
     timing.validate()?;
     solver.reset(config.seed);
@@ -279,10 +295,14 @@ pub fn bake<S: Solver + ?Sized>(solver: &mut S, config: &BakeConfig, observer: &
     }
     let frames = timing.frame_count();
     let limit = config.max_cache_bytes.min(MAX_CACHE_BYTES);
-    if frames.saturating_mul(points).saturating_mul(12) > limit {
+    let mut attr_buf: Vec<Vec3> = Vec::new();
+    let has_attributes = solver.write_attributes(&mut attr_buf);
+    let per_point = if has_attributes { 24 } else { 12 };
+    if frames.saturating_mul(points).saturating_mul(per_point) > limit {
         return Err(SimError::CacheFull { limit });
     }
     let mut cache = FrameCache::new(timing.fps, timing.start_frame, 1.0, points);
+    let mut attributes = has_attributes.then(|| FrameCache::new(timing.fps, timing.start_frame, 1.0, points));
     let dt = timing.dt();
     let mut buf: Vec<Vec3> = Vec::with_capacity(points);
     let mut steps = 0u64;
@@ -311,9 +331,14 @@ pub fn bake<S: Solver + ?Sized>(solver: &mut S, config: &BakeConfig, observer: &
             return Err(SimError::Diverged { frame });
         }
         cache.push(&buf, limit)?;
+        if let Some(a) = attributes.as_mut() {
+            solver.write_attributes(&mut attr_buf);
+            attr_buf.resize(points, DEAD);
+            a.push(&attr_buf, limit)?;
+        }
         observer.progress(Progress { done: i + 1, total: frames, steps });
     }
-    Ok(cache)
+    Ok((cache, attributes))
 }
 
 #[cfg(test)]
