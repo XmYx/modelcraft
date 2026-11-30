@@ -1,0 +1,1 @@
+- A Coil primitive (a spring-like tube wound around an axis) is in the Create menu.
