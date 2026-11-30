@@ -71,23 +71,23 @@ pub fn attach(material: &Material, maps: &Attach) -> Result<Material, GraphError
             // An earlier occlusion map: this one takes its place.
             g.link(mix, 2, Some(img))?;
         } else {
-        // Base colour × occlusion: whatever drives the base colour now (or its flat colour).
-        let base = match input(&g, BASE) {
-            Some(n) if n != img => n,
-            _ => {
-                let flat = match g.surface().map(|n| &n.kind) {
-                    Some(NodeKind::Surface { base_color, .. }) => *base_color,
-                    _ => [0.8; 3],
-                };
-                g.add(NodeKind::Colour { color: flat })?
-            }
-        };
-        let full = g.add(NodeKind::Value { value: 1.0 })?;
-        let mix = g.add(NodeKind::Mix { blend: Blend::Multiply })?;
-        g.link(mix, 0, Some(full))?;
-        g.link(mix, 1, Some(base))?;
-        g.link(mix, 2, Some(img))?;
-        g.link(surface, BASE, Some(mix))?;
+            // Base colour × occlusion: whatever drives the base colour now (or its flat colour).
+            let base = match input(&g, BASE) {
+                Some(n) if n != img => n,
+                _ => {
+                    let flat = match g.surface().map(|n| &n.kind) {
+                        Some(NodeKind::Surface { base_color, .. }) => *base_color,
+                        _ => [0.8; 3],
+                    };
+                    g.add(NodeKind::Colour { color: flat })?
+                }
+            };
+            let full = g.add(NodeKind::Value { value: 1.0 })?;
+            let mix = g.add(NodeKind::Mix { blend: Blend::Multiply })?;
+            g.link(mix, 0, Some(full))?;
+            g.link(mix, 1, Some(base))?;
+            g.link(mix, 2, Some(img))?;
+            g.link(surface, BASE, Some(mix))?;
         }
     }
     if let Some(path) = &maps.normal {

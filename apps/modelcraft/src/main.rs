@@ -18,11 +18,11 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+#[cfg(test)]
+mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
-#[cfg(test)]
-mod bake_attach_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;

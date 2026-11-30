@@ -66,16 +66,8 @@ pub enum MapKind {
 }
 
 impl MapKind {
-    pub const ALL: [MapKind; 8] = [
-        MapKind::Normal,
-        MapKind::Displacement,
-        MapKind::Occlusion,
-        MapKind::Curvature,
-        MapKind::Cavity,
-        MapKind::Colour,
-        MapKind::Thickness,
-        MapKind::Edges,
-    ];
+    pub const ALL: [MapKind; 8] =
+        [MapKind::Normal, MapKind::Displacement, MapKind::Occlusion, MapKind::Curvature, MapKind::Cavity, MapKind::Colour, MapKind::Thickness, MapKind::Edges];
 
     /// The name in commands and file names.
     pub fn id(self) -> &'static str {
@@ -433,7 +425,8 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
         || want(MapKind::Cavity)
         || want(MapKind::Thickness)
         || want(MapKind::Edges);
-    let curvature = if want(MapKind::Curvature) || want(MapKind::Cavity) || want(MapKind::Edges) { curvature::corner_curvature(&scene.positions) } else { Vec::new() };
+    let curvature =
+        if want(MapKind::Curvature) || want(MapKind::Cavity) || want(MapKind::Edges) { curvature::corner_curvature(&scene.positions) } else { Vec::new() };
     let size = (scene.bounds.max - scene.bounds.min).length().max(1e-6);
     let radius = opt.curvature_radius.unwrap_or(size * 0.05);
 
@@ -934,7 +927,7 @@ mod tests {
 
     /// A box of `height` whose top is at y = 0, centred, 2 × 2 across.
     fn slab(height: f32) -> PolyMesh {
-        let b = Primitive::Cube { size: Vec3::new(2.0, height, 2.0), segments: 1 }.build().unwrap();
+        let b = Primitive::Cube { size: Vec3::new(2.0, height, 2.0), segments: 12 }.build().unwrap();
         let pos: Vec<Vec3> = b.positions().iter().map(|p| *p - Vec3::Y * height * 0.5).collect();
         let mut m = b.clone();
         m.set_positions(&pos).unwrap();
@@ -977,5 +970,4 @@ mod tests {
         assert_eq!(MapKind::from_id("thickness"), Some(MapKind::Thickness));
         assert_eq!(MapKind::from_id("edges"), Some(MapKind::Edges));
     }
-
 }

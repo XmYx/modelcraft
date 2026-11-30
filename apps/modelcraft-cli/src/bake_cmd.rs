@@ -41,7 +41,10 @@ pub fn parse_maps(a: &[String]) -> Result<Vec<MapKind>, String> {
         None => Ok(vec![MapKind::Normal]),
         Some(v) => v
             .split(',')
-            .map(|m| MapKind::from_id(m.trim()).ok_or_else(|| format!("--maps: no map {m:?} (normal, displacement, occlusion, curvature, cavity, colour, thickness, edges)")))
+            .map(|m| {
+                MapKind::from_id(m.trim())
+                    .ok_or_else(|| format!("--maps: no map {m:?} (normal, displacement, occlusion, curvature, cavity, colour, thickness, edges)"))
+            })
             .collect(),
     }
 }
