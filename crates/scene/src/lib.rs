@@ -28,6 +28,7 @@ pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
+pub mod pose;
 pub mod rig;
 mod rle;
 pub mod sim;
@@ -1076,6 +1077,9 @@ pub struct Scene {
     /// Saved attribute sets ([`organize::AttributePreset`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<AttributePreset>,
+    /// The pose library ([`pose`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<pose::Pose>,
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
@@ -1190,6 +1194,7 @@ impl Scene {
             s.name = s.name.chars().take(256).collect();
         }
         self.repair_organization();
+        pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
         Ok(self)
     }
