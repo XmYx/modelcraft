@@ -353,6 +353,17 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Give the listed edges a subdivision crease (0 smooth; 1 sharp for one level; 10 or more
+    /// sharp at every level).
+    SetCrease {
+        edges: Vec<u32>,
+        crease: f32,
+    },
+    /// Mark the listed edges hard (shading breaks across them) or soft again.
+    SetHard {
+        edges: Vec<u32>,
+        hard: bool,
+    },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
         points: Vec<modelcraft_ops::cut::PenPoint>,
@@ -657,6 +668,9 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::SetCrease { .. } => "Edge crease",
+            StepOp::SetHard { hard: true, .. } => "Hard edges",
+            StepOp::SetHard { .. } => "Soft edges",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::AddPolygon { .. } => "Add polygon",
@@ -702,6 +716,7 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
             StepOp::ProjectUvs { faces, .. } => faces.len() * 4,
             StepOp::Seams { edges } => edges.len() * 8,

@@ -119,6 +119,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for o in crate::cut_ui::ALL {
                     action_button(app, ui, Action::Cut(o));
                 }
+                ui.separator();
+                for o in crate::crease_ui::ALL {
+                    action_button(app, ui, Action::Crease(o));
+                }
                 ui.menu_button(tl!("Patches and Cleanup"), |ui| {
                     for t in crate::mesh_tools::ALL {
                         action_button(app, ui, Action::MeshTool(*t));

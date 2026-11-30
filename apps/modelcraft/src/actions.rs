@@ -114,6 +114,7 @@ pub enum Action {
     Snap(crate::snap_ui::Op),
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
+    Crease(crate::crease_ui::Op),
     Soft(crate::soft_ui::Op),
     Paint(crate::paint_ui::Op),
 }
@@ -181,6 +182,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
+    v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
@@ -431,6 +433,7 @@ impl Action {
             Snap(o) => o.label(),
             Organize(o) => o.label(),
             Cut(o) => o.label(),
+            Crease(o) => o.label(),
             Soft(o) => o.label(),
             Paint(o) => o.label(),
             Palette => tl!("Command Palette…"),
@@ -571,6 +574,7 @@ impl Action {
             Snap(o) => o.id(),
             Organize(o) => o.id(),
             Cut(o) => o.id(),
+            Crease(o) => o.id(),
             Soft(o) => o.id(),
             Paint(o) => o.id(),
             Palette => "help.palette",
@@ -712,9 +716,8 @@ impl Action {
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_) => {
-                "Mesh"
-            }
+            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
+            | Crease(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | Sculpt(_) => "Sculpt",

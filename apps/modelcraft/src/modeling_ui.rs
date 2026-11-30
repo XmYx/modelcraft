@@ -41,6 +41,7 @@ pub struct State {
     pub bevel_tension: f32,
     pub extrude_rows: u32,
     pub extrude_caps: bool,
+    pub crease: f32,
 }
 
 impl Default for State {
@@ -55,6 +56,7 @@ impl Default for State {
             bevel_tension: 0.5,
             extrude_rows: 1,
             extrude_caps: true,
+            crease: 10.0,
         }
     }
 }
@@ -66,7 +68,7 @@ impl State {
 }
 
 /// Add `op` as a step and open its options window.
-fn begin(app: &mut ModelApp, op: StepOp) {
+pub(crate) fn begin(app: &mut ModelApp, op: StepOp) {
     // A window that is still open is applied before the next tool starts.
     apply(app);
     let Some(id) = app.edit_target() else {
@@ -129,6 +131,7 @@ fn title(op: &StepOp) -> String {
         StepOp::Bevel { .. } => tl!("Bevel Options"),
         StepOp::BevelVertices { .. } => tl!("Bevel Vertices Options"),
         StepOp::LoopCut { .. } => tl!("Loop Cut Options"),
+        StepOp::SetCrease { .. } => tl!("Crease Options"),
         _ => tl!("Options"),
     }
 }
@@ -150,6 +153,7 @@ fn remember(app: &mut ModelApp, op: &StepOp) {
         }
         StepOp::BevelVertices { width, .. } => app.ops.bevel = *width,
         StepOp::LoopCut { cuts, .. } => app.ops.cuts = *cuts,
+        StepOp::SetCrease { crease, .. } => app.modeling.crease = *crease,
         _ => {}
     }
 }
@@ -240,6 +244,10 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
             rs.push(num(ui, place, offset, 0.01, -1.0..=1.0, tl!("Slide")));
             rs.push(check(ui, place, symmetric, tl!("Symmetric")));
             rs.push(num(ui, place, profile, 0.01, -1.0..=1.0, tl!("Spacing curve")));
+        }
+        StepOp::SetCrease { crease, .. } => {
+            rs.push(num(ui, place, crease, 0.05, 0.0..=10.0, tl!("Crease")));
+            ui.label(tl!("0 smooth, 1 sharp for one subdivision level, 10 sharp at every level."));
         }
         _ => {}
     }

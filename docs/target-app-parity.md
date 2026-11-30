@@ -253,7 +253,7 @@ Weight: 9
 | Live symmetric component editing | C M Z | D | M | Mirrors move, rotate and scale across X, Y or Z (Shift+Y cycles), matching vertices by position within a tolerance; recorded in the Move step; works with soft selection. Meshes that are not symmetric keep the unmatched vertices as they are |
 | Mesh booleans | C M Z | P | L | As a live Boolean object (Create menu, command `procedural add_generator boolean`); a generator cannot be baked into a mesh yet (Collapse and the component tools refuse it); no per-face-selection booleans, no booleans of open meshes |
 | Manual retopology: draw quads snapped to a surface | C M Z | M | L | |
-| Edge creases and hard edges | C M Z | M | M | Auto-smoothing angle only |
+| Edge creases and hard edges | C M Z | D | M | Set Crease… (live, 0–10), Clear Crease, Mark Hard / Soft Edges on the selected edges (Mesh menu, palette), each a history step; tags live on the mesh's edges, survive flips, mirrors, arrays and saving, and carry through subdivision; hard edges split the shading normals on top of the auto-smoothing angle |
 | Custom normals: harden, average, weighted by face area | C M | M | M | |
 | Polygon groups (patches) and grouping tools | C M Z | D | S | Group by crease angle or by shell, new patch from selection, select patch; history steps (`crates/ops/src/patches.rs`) |
 | Mesh cleanup: non-manifold, lamina faces, n-gon finder | C M | D | S | `PolyMesh::build` repairs non-manifold and lamina faces on every result; Mesh ▸ Patches and Cleanup finds n-gons, triangles, open borders, faces with no area and poles, and Clean Up Mesh welds and removes no-area faces |
@@ -271,7 +271,7 @@ Weight: 2
 | Live subdivision generator on a cage | C M | D | M | Smooth cage, 0–6 levels |
 | Subdivide as a destructive history step | C M Z | D | S | |
 | Boundary rules | C M Z | D | S | Border kept as a curve |
-| Creases and semi-sharp edges | C M Z | M | M | |
+| Creases and semi-sharp edges | C M Z | D | M | Creased edges stay sharp for as many levels as their sharpness and fractional values blend the rules (semi-sharp creases after DeRose, Kass and Truong 1998), in the Subdivide step and the Smooth Cage; darts, creases and corners follow the crease count at each vertex |
 | Separate viewport and render levels | C M | M | S | |
 | GPU subdivision | M | M | L | |
 
