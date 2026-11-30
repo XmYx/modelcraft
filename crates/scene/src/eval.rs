@@ -336,8 +336,30 @@ impl Evaluator {
             | ObjectKind::PointDeformer { .. }
             | ObjectKind::Light { .. }
             | ObjectKind::Camera { .. }
-            | ObjectKind::Spline { .. }
-            | ObjectKind::Hair { .. } => Evaluated::default(),
+            | ObjectKind::Spline { .. } => Evaluated::default(),
+            // Hair draws its strands itself; with instanced fur it is a generator of copies.
+            ObjectKind::Hair { hair } => {
+                let mut out = Evaluated::default();
+                if hair.fur.is_some()
+                    && let Some(emitter) = obj.parent
+                {
+                    let mesh = self.evaluate_depth(scene, emitter, depth + 1).mesh;
+                    let (source, source_object) = match scene.generator_input(id) {
+                        Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None => (crate::hair::feather_card(), None),
+                    };
+                    match crate::hair::fur_instances(scene, id, hair, &mesh, source, source_object) {
+                        Ok(inst) => {
+                            if inst.clones.truncated {
+                                out.errors.push(StepError { step: usize::MAX, message: format!("more than {} fur copies; the rest are not drawn", crate::MAX_CLONES) });
+                            }
+                            out.instances = Some(Arc::new(inst));
+                        }
+                        Err(e) => out.errors.push(StepError { step: usize::MAX, message: e.to_string() }),
+                    }
+                }
+                out
+            }
         };
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
@@ -449,6 +471,18 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
     {
         key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
         key = (key ^ scene.anim.time.fps.to_bits()).wrapping_mul(0x0100_0000_01b3);
+    }
+    // Instanced fur follows its emitter, and its bake plays by frame.
+    if let Some(ObjectKind::Hair { hair }) = scene.get(id).map(|o| &o.kind)
+        && hair.fur.is_some()
+    {
+        if let Some(emitter) = scene.get(id).and_then(|o| o.parent) {
+            key = (key ^ generator_key(scene, emitter).rotate_left(17)).wrapping_mul(0x0100_0000_01b3);
+            key ^= crate::rig::pose_key(scene, emitter) ^ crate::sim::sim_key(scene, emitter);
+        }
+        if hair.baked.is_some() {
+            key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
+        }
     }
     if matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) {
         // A clone modifier also depends on its target object, and on the time when it is animated.

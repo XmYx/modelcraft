@@ -212,6 +212,8 @@ pub fn cancel(app: &mut ModelApp) {
 /// Collect a finished bake and store it. Called every frame; cheap when nothing runs. Escape
 /// cancels a running bake.
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
+    // The hair windows share this per-frame hook.
+    crate::hair_geo_ui::window(app, ctx);
     let Some(r) = &app.sim.running else { return };
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         r.cancel.cancel();
@@ -325,7 +327,7 @@ fn kind_label(kind: &SimKind) -> String {
 }
 
 /// A combo box over `options`; returns whether the choice changed.
-fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
+pub(crate) fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(name.clone());
@@ -346,7 +348,7 @@ fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: 
     changed
 }
 
-fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
+pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
     let r = ui.checkbox(value, name.clone());
     set_name(ui, &r, name);
     r.changed()
