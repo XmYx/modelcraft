@@ -55,6 +55,7 @@ impl BrushSettings {
             Stamp::Noise { scale } => Stamp::Noise { scale: fix(scale, 0.1, 64.0, 6.0) },
             Stamp::Rings { count } => Stamp::Rings { count: fix(count, 1.0, 32.0, 4.0) },
             Stamp::Image { alpha, turn } => Stamp::Image { alpha, turn: fix(turn, -100.0, 100.0, 0.0) },
+            Stamp::Picture { id, turn } => Stamp::Picture { id, turn: fix(turn, -100.0, 100.0, 0.0) },
             s => s,
         };
         self.stroke = match self.stroke {
