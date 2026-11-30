@@ -353,6 +353,16 @@ pub enum RigCommand {
         #[serde(default)]
         spline: Option<ObjectId>,
     },
+    /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
+    /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
+    /// then switched off (`keep` leaves them on).
+    BakeSimulation {
+        meshes: Vec<ObjectId>,
+        #[serde(default = "one_frame")]
+        step: f64,
+        #[serde(default)]
+        keep: bool,
+    },
     /// Read a BVH motion-capture file into joints with keyed curves: positions times `scale`
     /// (BVH files are often in centimetres: 0.01), the first frame at scene frame `start` (the
     /// playback start without it), the root under `parent`.
@@ -424,6 +434,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Put an object on a spline (a path constraint): target, spline, position (0..1 by length), follow (default true), aim (default z), up (default y), loops?, animate? (key 0..1 over start?..end?), name?",
     ),
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
+    ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
 ];
 
@@ -463,6 +474,7 @@ impl RigCommand {
             RigCommand::MoveInStack { .. } => "Reorder deformers",
             RigCommand::FollowSpline { .. } => "Follow spline",
             RigCommand::SetPath { .. } => "Path settings",
+            RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
             RigCommand::ImportMotion { .. } => "Import motion capture",
         }
         .into()
@@ -521,6 +533,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {

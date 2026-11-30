@@ -31,9 +31,10 @@ impl Scene {
             .collect()
     }
 
-    /// Whether the object is a particle system (a simulation shown as instances).
+    /// Whether the object is a simulation shown by itself: a particle system (as instances) or a
+    /// liquid (as drops or a surface).
     pub fn is_particles(&self, id: ObjectId) -> bool {
-        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_)))
+        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_)))
     }
 
     /// Every simulation object under (or at) `id`'s children, with or without a cache.
@@ -52,9 +53,15 @@ impl Scene {
 /// A number that changes with the current frame while the mesh has a visible simulation with a
 /// cache; zero otherwise.
 pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
-    let particles =
-        matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_)) && sim.cache.is_some());
-    if !particles && scene.sims_of(mesh).is_empty() {
+    let particles = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_)) && sim.cache.is_some());
+    // A spline generator follows the ropes of the splines inside it.
+    let generator = matches!(scene.get(mesh).map(|o| &o.kind), Some(ObjectKind::SplineGenerator { .. }));
+    let rope = generator
+        && scene
+            .subtree(mesh)
+            .into_iter()
+            .any(|c| matches!(scene.get(c).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(sim.kind, SimKind::Rope(_)) && sim.cache.is_some()));
+    if !particles && !rope && scene.sims_of(mesh).is_empty() {
         return 0;
     }
     (scene.anim.frame.to_bits().wrapping_mul(0x0100_0000_01b3) ^ 0x6a09_e667_f3bc_c908) | 1
@@ -81,6 +88,13 @@ pub fn particle_instances(
 ) -> Instances {
     let mut points: Vec<Vec3> = Vec::new();
     let mut set = CloneSet::default();
+    // Age, life and speed for colour and size over life, when the settings use them.
+    let mut attrs: Vec<Vec3> = Vec::new();
+    let sim_attrs = match scene.get(id).map(|o| &o.kind) {
+        Some(ObjectKind::Sim { sim }) if settings.uses_attributes() => sim.attributes.clone(),
+        _ => None,
+    };
+    let have_attrs = sim_attrs.is_some_and(|a| a.points() == cache.points() && a.sample(scene.anim.frame, &mut attrs));
     if cache.sample(scene.anim.frame, &mut points) {
         let to_local = scene.world_matrix(id).inverse();
         let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
@@ -93,12 +107,14 @@ pub fn particle_instances(
                 set.truncated = true;
                 break;
             }
-            let size = settings.size_of(i);
+            let (color, grow) =
+                if have_attrs { attrs.get(i).filter(|a| a.is_finite()).map_or(([1.0; 4], 1.0), |a| settings.look(*a)) } else { ([1.0; 4], 1.0) };
+            let size = settings.size_of(i) * grow;
             let m = match local {
                 Some(l) => to_local * glam::Mat4::from_translation(*p) * glam::Mat4::from_scale(Vec3::splat(size / settings.size.max(1e-6))) * l,
                 None => to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(size), glam::Quat::IDENTITY, *p),
             };
-            set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color: [1.0; 4], index: i as u32 });
+            set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color, index: i as u32 });
         }
     }
     Instances { source, source_object, clones: set }
@@ -114,6 +130,8 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
     let mut errors = Vec::new();
     let mut points: Vec<Vec3> = Vec::new();
     let mut shown = false;
+    // The faces a tearing cloth has lost by this frame.
+    let mut torn: Option<Vec<bool>> = None;
     for (_, s) in sims {
         let Some(cache) = &s.cache else { continue };
         if cache.points() != mesh.vertex_count() {
@@ -122,6 +140,12 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
         }
         if cache.sample(scene.anim.frame, &mut points) {
             shown = true;
+            if let (SimKind::Cloth(c), Some(attrs)) = (&s.kind, &s.attributes) {
+                let mut mask: Vec<Vec3> = Vec::new();
+                if c.tear > 0.0 && attrs.points() == mesh.vertex_count() && attrs.sample(scene.anim.frame, &mut mask) {
+                    torn = Some(modelcraft_sim::cloth::torn_faces(&mask, mesh.face_count()));
+                }
+            }
         }
     }
     if !shown {
@@ -134,13 +158,151 @@ pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<
             *p = mesh.positions().get(i).copied().unwrap_or(Vec3::ZERO);
         }
     }
-    match out.set_positions(&points) {
-        Ok(()) => (Some(out), errors),
-        Err(e) => {
-            errors.push(e.to_string());
-            (None, errors)
+    if let Err(e) = out.set_positions(&points) {
+        errors.push(e.to_string());
+        return (None, errors);
+    }
+    // Torn faces go; every vertex stays, so the cache still lines up with the mesh.
+    if let Some(torn) = torn.filter(|t| t.iter().any(|d| *d)) {
+        let kept = out.to_polygons().into_iter().zip(torn).filter(|(_, gone)| !gone).map(|(p, _)| p).collect();
+        match PolyMesh::build(out.positions().to_vec(), kept) {
+            Ok((m, _)) => out = m,
+            Err(e) => errors.push(e.to_string()),
         }
     }
+    (Some(out), errors)
+}
+
+/// The baked cache of the visible rope inside a spline object, if it has one.
+pub fn rope_of(scene: &Scene, spline: ObjectId) -> Option<Arc<modelcraft_sim::FrameCache>> {
+    scene.objects().iter().filter(|o| o.parent == Some(spline) && o.visible).find_map(|o| match &o.kind {
+        ObjectKind::Sim { sim } if matches!(sim.kind, SimKind::Rope(_)) => sim.cache.clone(),
+        _ => None,
+    })
+}
+
+/// Move a spline's drawn points to where its rope's cache has them at the scene frame (the cache
+/// is in world space, chain after chain). A cache that no longer fits the points is left alone.
+pub fn apply_rope(scene: &Scene, spline: ObjectId, cache: &modelcraft_sim::FrameCache, lines: &mut [modelcraft_spline::Polyline]) {
+    let total: usize = lines.iter().map(|l| l.points.len()).sum();
+    if cache.points() != total {
+        return;
+    }
+    let mut points: Vec<Vec3> = Vec::new();
+    if !cache.sample(scene.anim.frame, &mut points) {
+        return;
+    }
+    let to_local = scene.world_matrix(spline).inverse();
+    if !to_local.is_finite() {
+        return;
+    }
+    let mut k = 0;
+    for line in lines.iter_mut() {
+        for p in &mut line.points {
+            if let Some(q) = points.get(k).filter(|q| q.is_finite()) {
+                *p = to_local.transform_point3(*q);
+            }
+            k += 1;
+        }
+    }
+}
+
+/// Most cells a smoke draws.
+pub const MAX_SMOKE_CELLS: usize = 200_000;
+/// Cells with less smoke and flame than this are not drawn.
+const SMOKE_SHOWN: f32 = 0.05;
+
+/// A unit cube (side 1, centred), the shape a smoke cell is drawn as.
+pub fn smoke_cube() -> Arc<PolyMesh> {
+    static CUBE: std::sync::OnceLock<Arc<PolyMesh>> = std::sync::OnceLock::new();
+    CUBE.get_or_init(|| Arc::new(crate::Primitive::Cube { size: Vec3::ONE, segments: 1 }.build().unwrap_or_default())).clone()
+}
+
+/// A smoke at the scene's current frame as tinted cubes in its object's space: smoke grey and
+/// growing with its density, fire from orange to yellow with its flame.
+pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke::Grid, cache: &modelcraft_sim::FrameCache) -> Instances {
+    let mut set = CloneSet::default();
+    let mut cells: Vec<Vec3> = Vec::new();
+    let [nx, ny, nz] = grid.size;
+    if cache.points() == nx * ny * nz && cache.sample(scene.anim.frame, &mut cells) {
+        let to_local = scene.world_matrix(id).inverse();
+        let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
+        'outer: for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let v = cells[grid.index(i, j, k)];
+                    let (smoke, flame) = (v.x, v.z);
+                    let shown = smoke.max(flame);
+                    if shown.is_nan() || shown <= SMOKE_SHOWN {
+                        continue;
+                    }
+                    if set.instances.len() >= MAX_SMOKE_CELLS {
+                        set.truncated = true;
+                        break 'outer;
+                    }
+                    let fill = smoke.max(flame).clamp(0.0, 1.0).cbrt();
+                    let color = if flame > SMOKE_SHOWN {
+                        let f = flame.clamp(0.0, 1.0);
+                        [1.0, 0.35 + 0.6 * f, 0.08 + 0.3 * f, 1.0]
+                    } else {
+                        let g = (0.85 - 0.35 * smoke.clamp(0.0, 1.0)).clamp(0.2, 1.0);
+                        [g, g, g, 1.0]
+                    };
+                    let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(grid.cell * fill), glam::Quat::IDENTITY, grid.centre(i, j, k));
+                    set.instances.push(CloneInstance {
+                        matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY },
+                        color,
+                        index: grid.index(i, j, k) as u32,
+                    });
+                }
+            }
+        }
+    }
+    Instances { source: smoke_cube(), source_object: None, clones: set }
+}
+
+/// Most drops a liquid draws as instances.
+pub const MAX_DROPS: usize = 200_000;
+
+/// A liquid at the scene's current frame, in the space of its own object: drops (small spheres
+/// `spacing` across) or, with `surface`, one mesh around them ([`crate::liquid_surface`]).
+pub fn liquid_display(
+    scene: &Scene,
+    id: ObjectId,
+    settings: &modelcraft_sim::liquid::LiquidSettings,
+    cache: &modelcraft_sim::FrameCache,
+) -> (Option<PolyMesh>, Option<Instances>, Option<String>) {
+    let mut points: Vec<Vec3> = Vec::new();
+    if !cache.sample(scene.anim.frame, &mut points) {
+        return (None, None, None);
+    }
+    points.retain(|p| p.is_finite());
+    let to_local = scene.world_matrix(id).inverse();
+    let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
+    if settings.surface {
+        return match crate::liquid_surface::surface(&points, settings.spacing) {
+            Ok(mut m) => {
+                let moved: Vec<Vec3> = m.positions().iter().map(|p| to_local.transform_point3(*p)).collect();
+                if m.set_positions(&moved).is_err() {
+                    return (None, None, Some("the liquid surface could not be placed".into()));
+                }
+                (Some(m), None, None)
+            }
+            Err(e) => (None, None, Some(e)),
+        };
+    }
+    let mut set = CloneSet::default();
+    let r = settings.spacing * 0.5;
+    for (i, p) in points.iter().enumerate() {
+        if set.instances.len() >= MAX_DROPS {
+            set.truncated = true;
+            break;
+        }
+        let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(r), glam::Quat::IDENTITY, *p);
+        set.instances.push(CloneInstance { matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY }, color: [1.0; 4], index: i as u32 });
+    }
+    let note = set.truncated.then(|| format!("more than {MAX_DROPS} drops; the rest are not drawn"));
+    (None, Some(Instances { source: particle_sphere(), source_object: None, clones: set }), note)
 }
 
 /// Repair the simulation objects of a scene read from a file.

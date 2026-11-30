@@ -409,6 +409,9 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
+    /// ([`crate::pose::PoseCommand`]).
+    Pose(crate::pose::PoseCommand),
 }
 
 fn default_axis() -> u32 {
@@ -441,7 +444,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_deformer",
         "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target",
     ),
-    ("add_cloner", "Add a clone generator (linear, radial, grid, scatter, surface, vertices) around input?; clones are instances of the input"),
+    ("add_cloner", "Add a clone generator (linear, radial, grid, honeycomb, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
     (
         "add_field",
@@ -464,7 +467,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
-    ("set_clone_modifier", "Change a clone modifier (mode, strength, position, rotation, scale, tint) and its target object: id, modifier, target?"),
+    (
+        "set_clone_modifier",
+        "Change a clone modifier (mode, strength, position, rotation, scale, tint, weights per clone) and its target object: id, modifier, target?",
+    ),
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
@@ -623,6 +629,7 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::Pose(c) => c.label(),
         }
     }
 }

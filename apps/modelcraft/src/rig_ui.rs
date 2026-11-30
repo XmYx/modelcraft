@@ -38,11 +38,12 @@ pub enum RigAction {
     PlaceJoints,
     PaintWeights,
     FollowSpline,
+    BakeSimulation,
     ImportMotion,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 29] = [
+    pub const ALL: [RigAction; 30] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -71,6 +72,7 @@ impl RigAction {
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
         RigAction::FollowSpline,
+        RigAction::BakeSimulation,
         RigAction::ImportMotion,
     ];
 
@@ -104,6 +106,7 @@ impl RigAction {
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
+            RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
         }
     }
@@ -138,6 +141,7 @@ impl RigAction {
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
             RigAction::FollowSpline => "rig.follow_spline",
+            RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::ImportMotion => "rig.import_motion",
         }
     }
@@ -253,6 +257,25 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::BakeSimulation => {
+            // The selected meshes, or the meshes of selected simulation objects.
+            let mut meshes: Vec<ObjectId> = Vec::new();
+            for id in app.selection.clone() {
+                let mesh = match app.doc.scene.get(id).map(|o| (&o.kind, o.parent)) {
+                    Some((ObjectKind::Sim { .. }, Some(parent))) => parent,
+                    _ => id,
+                };
+                if !meshes.contains(&mesh) {
+                    meshes.push(mesh);
+                }
+            }
+            if meshes.is_empty() {
+                app.status = tl!("Select the rigid bodies to bake to keys");
+                return;
+            }
+            let n = meshes.len();
+            if app.run(Command::Rig(RigCommand::BakeSimulation { meshes, step: 1.0, keep: false })) {
+                app.status = crate::tlf!("{count} rigid bodies keyed; their simulations are switched off", count = n);
         RigAction::ImportMotion => {
             if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Motion capture (BVH)"), &["bvh"]).pick_file() {
                 import_motion(app, &path);

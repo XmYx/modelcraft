@@ -13,15 +13,19 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene, StepOp};
 use modelcraft_sim::cloth::{ClothDesc, ClothSettings, ClothSolver, ColliderMesh, ColliderProvider};
+use modelcraft_sim::forces::{Affects, ForceSet, ForceSettings, ForceTrack, MAX_FORCES};
+use modelcraft_sim::liquid::{LiquidDesc, LiquidSettings, LiquidSolver};
 use modelcraft_sim::particles::{EmitterGeometry, EmitterKind, ParticleDesc, ParticleSettings, ParticleSolver};
 use modelcraft_sim::rigid::{BodyDesc, BodyRole, RigidSettings, RigidWorld, WorldDesc};
+use modelcraft_sim::rope::{RopeDesc, RopeSettings, RopeSolver};
 use modelcraft_sim::{BakeConfig, FrameCache, Observer, SimError, SimKind, SimObject, SimTiming, bake};
 
 use crate::command::{Command, Outcome};
 use crate::document::{Document, EngineError};
 use crate::sim::SimCommand;
 
-type Work = Box<dyn FnOnce(&mut dyn Observer) -> Result<Vec<FrameCache>, SimError> + Send>;
+/// A bake's work: the caches, one per simulated object, and the attributes of the first one.
+type Work = Box<dyn FnOnce(&mut dyn Observer) -> Result<(Vec<FrameCache>, Option<FrameCache>), SimError> + Send>;
 
 /// Everything a bake needs, read from the scene. Holds no reference to it.
 pub struct BakeJob {
@@ -34,6 +38,8 @@ pub struct BakeJob {
     work: Work,
     /// Settings shared by every body of a rigid world: gravity and ground.
     world: Option<([f32; 3], Option<f32>)>,
+    /// A smoke's grid.
+    grid: Option<modelcraft_sim::smoke::Grid>,
 }
 
 /// A finished bake, waiting to be stored.
@@ -43,7 +49,10 @@ pub struct BakeResult {
     pub seed: u64,
     sims: Vec<ObjectId>,
     caches: Vec<FrameCache>,
+    /// Per-point attributes of the first object (particles).
+    attributes: Option<FrameCache>,
     world: Option<([f32; 3], Option<f32>)>,
+    grid: Option<modelcraft_sim::smoke::Grid>,
 }
 
 impl BakeJob {
@@ -54,8 +63,8 @@ impl BakeJob {
 
     /// Simulate. Safe to call on another thread.
     pub fn run(self, observer: &mut dyn Observer) -> Result<BakeResult, SimError> {
-        let caches = (self.work)(observer)?;
-        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, world: self.world })
+        let (caches, attributes) = (self.work)(observer)?;
+        Ok(BakeResult { target: self.target, timing: self.timing, seed: self.seed, sims: self.sims, caches, attributes, world: self.world, grid: self.grid })
     }
 }
 
@@ -78,9 +87,96 @@ pub fn prepare(doc: &Document, target: ObjectId) -> Result<BakeJob, EngineError>
     match &sim.kind {
         SimKind::Cache => invalid("this cache came from a file: there is nothing to bake"),
         SimKind::Rigid(settings) => prepare_rigid(doc, target, &sim, settings),
-        SimKind::Cloth(settings) => prepare_cloth(doc, target, &sim, settings),
+        SimKind::Cloth(settings) | SimKind::Soft(settings) => prepare_cloth(doc, target, &sim, settings),
         SimKind::Particles(settings) => prepare_particles(doc, target, &sim, settings),
+        SimKind::Liquid(settings) => prepare_liquid(doc, target, &sim, settings),
+        SimKind::Rope(settings) => prepare_rope(doc, target, &sim, settings),
+        SimKind::Smoke(settings) => prepare_smoke(doc, target, &sim, settings),
+        SimKind::Force(_) => invalid("a force has nothing to bake: bake the particles, cloth, hair or rigid bodies it acts on"),
     }
+}
+
+/// Which simulations a force acts on, for picking the forces of a bake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    Particles,
+    Cloth,
+    Hair,
+    Rigid,
+}
+
+impl Takes {
+    fn wants(self, a: &Affects) -> bool {
+        match self {
+            Takes::Particles => a.particles,
+            Takes::Cloth => a.cloth,
+            Takes::Hair => a.hair,
+            Takes::Rigid => a.rigid,
+        }
+    }
+}
+
+/// The visible force objects that act on `takes`, at most [`MAX_FORCES`], in scene order.
+fn force_objects(scene: &Scene, takes: Takes) -> Vec<(ObjectId, ForceSettings)> {
+    scene
+        .objects()
+        .iter()
+        .filter(|o| scene.visible(o.id))
+        .filter_map(|o| match &o.kind {
+            ObjectKind::Sim { sim } => match &sim.kind {
+                SimKind::Force(f) if takes.wants(&f.affects) => Some((o.id, *f)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .take(MAX_FORCES)
+        .collect()
+}
+
+/// The force objects acting on `takes` over `timing`: each one's world matrix sampled at every
+/// frame of the run (once for a force that does not move).
+pub fn force_set(scene: &Scene, takes: Takes, timing: SimTiming) -> ForceSet {
+    let tracks = force_objects(scene, takes)
+        .into_iter()
+        .map(|(id, settings)| {
+            let motion = if scene.moves(id) {
+                (0..timing.frame_count()).map(|i| scene.world_matrix_at(id, timing.frame_of(i))).collect()
+            } else {
+                vec![scene.world_matrix_at(id, timing.start_frame)]
+            };
+            ForceTrack { settings, motion }
+        })
+        .collect();
+    ForceSet { tracks }
+}
+
+/// A hash of the force objects acting on `takes`: their settings and where they are at the start
+/// and the end of `timing`. A cache baked under another hash is stale.
+pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |x: u64| h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
+    for (id, f) in force_objects(scene, takes) {
+        mix(id.0);
+        for b in serde_json::to_string(&f).unwrap_or_default().bytes() {
+            mix(u64::from(b));
+        }
+        for frame in [timing.start_frame, timing.end_frame] {
+            for v in scene.world_matrix_at(id, frame).to_cols_array() {
+                mix(u64::from(v.to_bits()));
+            }
+        }
+    }
+    h
+}
+
+/// What a cloth or particle cache is baked with: its own settings and the forces on it.
+pub fn solo_key(scene: &Scene, sim: &SimObject) -> u64 {
+    let forces = match sim.kind {
+        SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Rope(_) => forces_key(scene, Takes::Cloth, sim.timing),
+        SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Smoke(_) => forces_key(scene, Takes::Particles, sim.timing),
+        _ => 0,
+    };
+    (sim.settings_key() ^ forces.rotate_left(7)) | 1
 }
 
 /// The rigid simulations of the scene whose mesh is visible: (simulation object, mesh, settings).
@@ -100,10 +196,15 @@ fn rigid_sims(doc: &Document) -> Vec<(ObjectId, ObjectId, Arc<SimObject>)> {
 /// the timing and seed. A cache baked under another hash is stale.
 pub fn rigid_world_key(doc: &Document) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut timing = None;
     for (id, mesh, s) in rigid_sims(doc) {
+        timing.get_or_insert(s.timing);
         for x in [id.0, mesh.0, s.settings_key()] {
             h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
         }
+    }
+    if let Some(t) = timing {
+        h ^= forces_key(&doc.scene, Takes::Rigid, t).rotate_left(11);
     }
     h | 1
 }
@@ -159,9 +260,11 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
     let ground = world_settings.ground;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = WorldDesc { gravity, ground, bodies };
+    let forces = force_set(&doc.scene, Takes::Rigid, timing);
     let sim_ids: Vec<ObjectId> = outputs.iter().map(|(_, _, s)| *s).collect();
     let work: Work = Box::new(move |observer| {
         let mut world = RigidWorld::new(desc)?;
+        world.set_forces(forces);
         let ranges = world.outputs();
         let whole = bake(&mut world, &cfg, observer)?;
         // Split the world's points into one cache per body, back in each mesh's own space.
@@ -178,9 +281,9 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
             }
             caches.push(cache);
         }
-        Ok(caches)
+        Ok((caches, None))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: sim_ids, work, world: Some((world_settings.gravity, ground)) })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: sim_ids, work, world: Some((world_settings.gravity, ground)), grid: None })
 }
 
 /// The scene at `frame` with the given simulations switched off, for reading rest shapes.
@@ -291,6 +394,7 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
     let provider_scene = scene;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = ClothDesc { points, polygons, settings: s.clone(), pin_motion, start_frame: timing.start_frame };
+    let forces = force_set(&doc.scene, Takes::Cloth, timing);
     let collide = s.collide;
     let work: Work = Box::new(move |observer| {
         let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
@@ -300,7 +404,9 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
             None
         };
         let mut solver = ClothSolver::new(desc, provider)?;
-        let whole = bake(&mut solver, &cfg, observer)?;
+        solver.set_forces(forces);
+        // A tearing cloth bakes which faces are gone beside its points.
+        let (whole, torn) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
         let mut cache = FrameCache::new(whole.fps, whole.start, whole.step, whole.points());
         let mut local: Vec<Vec3> = Vec::with_capacity(whole.points());
         for f in 0..whole.frames() {
@@ -308,9 +414,9 @@ fn prepare_cloth(doc: &Document, target: ObjectId, sim: &SimObject, settings: &C
             local.extend(whole.frame(f).unwrap_or_default().iter().map(|p| inv.transform_point3(*p)));
             cache.push(&local, usize::MAX)?;
         }
-        Ok(vec![cache])
+        Ok((vec![cache], torn))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
 }
 
 fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings: &ParticleSettings) -> Result<BakeJob, EngineError> {
@@ -353,6 +459,7 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
     let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
     let desc = ParticleDesc { settings: s.clone(), emitter: geometry, start_frame: timing.start_frame, fps: timing.fps };
+    let forces = force_set(&doc.scene, Takes::Particles, timing);
     let collide = s.collide;
     let work: Work = Box::new(move |observer| {
         let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
@@ -362,9 +469,134 @@ fn prepare_particles(doc: &Document, target: ObjectId, sim: &SimObject, settings
             None
         };
         let mut solver = ParticleSolver::new(desc, provider)?;
-        Ok(vec![bake(&mut solver, &cfg, observer)?])
+        solver.set_forces(forces);
+        let (points, attributes) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
+        Ok((vec![points], attributes))
     });
-    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None })
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
+}
+
+fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &LiquidSettings) -> Result<BakeJob, EngineError> {
+    let timing = sim.timing;
+    let source_id = doc.scene.get(target).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the liquid has no mesh to come from".into()))?;
+    if !matches!(doc.scene.get(source_id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+        return invalid("a liquid fills or pours from a mesh object");
+    }
+    let scene = rest_scene(doc, timing.start_frame, |_| true)?;
+    let mut ev = Evaluator::new();
+    let mesh = ev.evaluate(&scene, source_id).mesh;
+    let m0 = scene.world_matrix(source_id);
+    if mesh.face_count() == 0 || !m0.is_finite() {
+        return invalid("the liquid's mesh has no faces, or a transform that is not finite");
+    }
+    let mut s = settings.clone();
+    s.sanitize();
+    let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
+    let triangles = mesh.triangulate().0;
+    // Colliders: the listed meshes, or every other visible mesh (the source is where the liquid is).
+    let ids: Vec<ObjectId> = doc
+        .scene
+        .objects()
+        .iter()
+        .filter(|o| o.id != source_id && matches!(o.kind, ObjectKind::Mesh { .. }) && doc.scene.visible(o.id) && !doc.scene.is_cage_input(o.id))
+        .filter(|o| s.collide_with.is_empty() || s.collide_with.contains(&o.id.0))
+        .map(|o| o.id)
+        .collect();
+    let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
+    let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    let desc = LiquidDesc { settings: s.clone(), positions, triangles, start_frame: timing.start_frame };
+    let forces = force_set(&doc.scene, Takes::Particles, timing);
+    let collide = s.collide;
+    let work: Work = Box::new(move |observer| {
+        let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
+            let mut c = Colliders { scene: provider_scene, ev: Evaluator::new(), ids, cache: HashMap::new() };
+            Some(Box::new(move |frame| c.at(frame)))
+        } else {
+            None
+        };
+        let mut solver = LiquidSolver::new(desc, provider)?;
+        solver.set_forces(forces);
+        Ok((vec![bake(&mut solver, &cfg, observer)?], None))
+    });
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
+}
+
+fn prepare_rope(doc: &Document, target: ObjectId, sim: &SimObject, settings: &RopeSettings) -> Result<BakeJob, EngineError> {
+    let timing = sim.timing;
+    let spline_id = doc.scene.get(target).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the rope has no spline".into()))?;
+    if !doc.scene.is_spline(spline_id) {
+        return invalid("a rope hangs from a spline object");
+    }
+    let scene = rest_scene(doc, timing.start_frame, |_| true)?;
+    let mut ev = Evaluator::new();
+    let eval = ev.spline(&scene, spline_id).ok_or_else(|| EngineError::Invalid("not a spline".into()))?;
+    if let Some(e) = &eval.error {
+        return invalid(format!("the spline cannot be drawn: {e}"));
+    }
+    let m0 = scene.world_matrix(spline_id);
+    if !m0.is_finite() {
+        return invalid("the spline's transform is not finite");
+    }
+    let chains: Vec<Vec<Vec3>> = eval.lines.iter().map(|l| l.points.iter().map(|p| m0.transform_point3(*p)).collect()).collect();
+    let mut s = settings.clone();
+    s.sanitize();
+    let mut pin_motion = Vec::new();
+    if let Some(follow) = s.pin_follow.map(ObjectId).filter(|f| doc.scene.get(*f).is_some()) {
+        let back = scene.world_matrix_at(follow, timing.start_frame).inverse();
+        if back.is_finite() {
+            pin_motion = (0..timing.frame_count()).map(|i| scene.world_matrix_at(follow, timing.frame_of(i)) * back).collect();
+        }
+    }
+    let ids: Vec<ObjectId> = doc
+        .scene
+        .objects()
+        .iter()
+        .filter(|o| matches!(o.kind, ObjectKind::Mesh { .. }) && doc.scene.visible(o.id) && !doc.scene.is_cage_input(o.id))
+        .filter(|o| s.collide_with.is_empty() || s.collide_with.contains(&o.id.0))
+        .map(|o| o.id)
+        .collect();
+    let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
+    let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    let desc = RopeDesc { chains, settings: s.clone(), pin_motion, start_frame: timing.start_frame };
+    let forces = force_set(&doc.scene, Takes::Cloth, timing);
+    let collide = s.collide;
+    let work: Work = Box::new(move |observer| {
+        let provider: Option<ColliderProvider> = if collide && !ids.is_empty() {
+            let mut c = Colliders { scene: provider_scene, ev: Evaluator::new(), ids, cache: HashMap::new() };
+            Some(Box::new(move |frame| c.at(frame)))
+        } else {
+            None
+        };
+        let mut solver = RopeSolver::new(desc, provider)?;
+        solver.set_forces(forces);
+        Ok((vec![bake(&mut solver, &cfg, observer)?], None))
+    });
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None })
+}
+
+fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &modelcraft_sim::smoke::SmokeSettings) -> Result<BakeJob, EngineError> {
+    let timing = sim.timing;
+    let source_id = doc.scene.get(target).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the smoke has no source".into()))?;
+    if !matches!(doc.scene.get(source_id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+        return invalid("smoke rises from a mesh object");
+    }
+    let scene = rest_scene(doc, timing.start_frame, |_| true)?;
+    let mut ev = Evaluator::new();
+    let mesh = ev.evaluate(&scene, source_id).mesh;
+    let m0 = scene.world_matrix(source_id);
+    if mesh.vertex_count() == 0 || !m0.is_finite() {
+        return invalid("the smoke's source has no points, or a transform that is not finite");
+    }
+    let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
+    let mut s = settings.clone();
+    s.sanitize();
+    // Built here so a grid that is too large is an error before the bake starts.
+    let mut solver = modelcraft_sim::smoke::SmokeSolver::new(modelcraft_sim::smoke::SmokeDesc { settings: s, positions }).map_err(sim_error)?;
+    let grid = solver.grid();
+    let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    solver.set_forces(force_set(&doc.scene, Takes::Particles, timing));
+    let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], None)));
+    Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: Some(grid) })
 }
 
 /// Store a finished bake: every simulated object gets its cache, and the rigid world's shared
@@ -386,15 +618,27 @@ pub fn store(doc: &mut Document, r: BakeResult, out: &mut Outcome) -> Result<(),
     let key = rigid_world_key(doc);
     let rigid_bake = r.world.is_some();
     let n = r.sims.len();
+    let mut attributes = r.attributes.map(Arc::new);
     for (id, cache) in r.sims.into_iter().zip(r.caches) {
-        match doc.scene.get(id).map(|o| &o.kind) {
-            Some(ObjectKind::Sim { .. }) => {}
+        // A cloth or particle cache records its settings and the forces on it.
+        let baked_with = match doc.scene.get(id).map(|o| &o.kind) {
+            Some(ObjectKind::Sim { sim }) => {
+                if rigid_bake {
+                    key
+                } else {
+                    solo_key(&doc.scene, sim)
+                }
+            }
             _ => return invalid("a simulation was deleted while it was baking"),
-        }
+        };
         if let ObjectKind::Sim { sim } = &mut doc.scene.edit(id)?.kind {
             let s = Arc::make_mut(sim);
             s.cache = Some(Arc::new(cache));
-            s.baked_with = if rigid_bake { key } else { s.settings_key() };
+            s.attributes = attributes.take();
+            if r.grid.is_some() {
+                s.grid = r.grid;
+            }
+            s.baked_with = baked_with;
         }
     }
     out.warnings.push(format!("{n} object{} baked", if n == 1 { "" } else { "s" }));
@@ -431,9 +675,11 @@ impl Document {
             return false;
         }
         match sim.kind {
-            SimKind::Cache => false,
+            SimKind::Cache | SimKind::Force(_) => false,
             SimKind::Rigid(_) => sim.baked_with != rigid_world_key(self),
-            SimKind::Cloth(_) | SimKind::Particles(_) => sim.baked_with != sim.settings_key(),
+            SimKind::Cloth(_) | SimKind::Soft(_) | SimKind::Particles(_) | SimKind::Liquid(_) | SimKind::Rope(_) | SimKind::Smoke(_) => {
+                sim.baked_with != solo_key(&self.scene, sim)
+            }
         }
     }
 }

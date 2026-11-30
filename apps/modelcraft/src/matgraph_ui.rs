@@ -15,7 +15,7 @@ use std::sync::Arc;
 use egui::{Key, RichText};
 use modelcraft_engine::Command;
 use modelcraft_engine::scene::matgraph::{Blend, Graph, GraphError, MathOp, NodeId, NodeKind};
-use modelcraft_engine::scene::{Material, ObjectId, ObjectKind};
+use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
@@ -32,10 +32,20 @@ pub enum MatAction {
     RemoveGraph,
     /// Copy the active object's material, graph included, onto the other selected objects.
     CopyToSelection,
+    /// Give every selected object a ready-made material, in one undo step.
+    Preset(MaterialPreset),
 }
 
 impl MatAction {
-    pub const ALL: [MatAction; 4] = [MatAction::Window, MatAction::AddGraph, MatAction::RemoveGraph, MatAction::CopyToSelection];
+    pub const ALL: [MatAction; 7] = [
+        MatAction::Window,
+        MatAction::AddGraph,
+        MatAction::RemoveGraph,
+        MatAction::CopyToSelection,
+        MatAction::Preset(MaterialPreset::Water),
+        MatAction::Preset(MaterialPreset::SeaWater),
+        MatAction::Preset(MaterialPreset::ClearGlass),
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -43,6 +53,7 @@ impl MatAction {
             MatAction::AddGraph => tl!("Add Material Graph"),
             MatAction::RemoveGraph => tl!("Remove Material Graph"),
             MatAction::CopyToSelection => tl!("Copy Material to Selection"),
+            MatAction::Preset(p) => crate::tlf!("Material Preset: {name}", name = preset_name(p)),
         }
     }
 
@@ -52,6 +63,9 @@ impl MatAction {
             MatAction::AddGraph => "render.add_material_graph",
             MatAction::RemoveGraph => "render.remove_material_graph",
             MatAction::CopyToSelection => "render.copy_material",
+            MatAction::Preset(MaterialPreset::Water) => "render.preset_water",
+            MatAction::Preset(MaterialPreset::SeaWater) => "render.preset_sea_water",
+            MatAction::Preset(MaterialPreset::ClearGlass) => "render.preset_clear_glass",
         }
     }
 }
@@ -71,7 +85,28 @@ pub fn act(app: &mut ModelApp, a: MatAction) {
             None => app.status = tl!("Select an object first"),
         },
         MatAction::CopyToSelection => copy_to_selection(app),
+        MatAction::Preset(p) => apply_preset(app, p),
     }
+}
+
+/// A preset's name in the interface language.
+pub fn preset_name(p: MaterialPreset) -> String {
+    match p {
+        MaterialPreset::Water => tl!("Water"),
+        MaterialPreset::SeaWater => tl!("Sea water"),
+        MaterialPreset::ClearGlass => tl!("Clear glass"),
+    }
+}
+
+fn apply_preset(app: &mut ModelApp, preset: MaterialPreset) {
+    let targets: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
+    if targets.is_empty() {
+        app.status = tl!("Select an object first");
+        return;
+    }
+    let material = preset.material();
+    let commands: Vec<Command> = targets.into_iter().map(|id| Command::SetMaterial { id, material: material.clone() }).collect();
+    app.run(Command::Batch { label: Some(format!("Material preset: {}", preset.name())), commands });
 }
 
 /// The window's state.

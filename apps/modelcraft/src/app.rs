@@ -257,8 +257,12 @@ pub struct ModelApp {
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
     /// The icon columns (tools on the left, create on the right) are shown; off by default.
     pub icon_palettes: bool,
+    /// Isolation of the views.
+    pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Back, forward, lock and search of the Properties panel.
+    pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
     pub screenshot_sent: bool,
     /// The `--screenshot-state` window to open on the first frame.
@@ -275,6 +279,8 @@ pub struct ModelApp {
     pub recovery_dir: Option<PathBuf>,
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
+    pub poses: crate::pose_ui::State,
+    pub capture: crate::capture_ui::State,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -437,7 +443,9 @@ impl ModelApp {
             variants: Default::default(),
             scene_nodes: Default::default(),
             icon_palettes: false,
+            view_extras: Default::default(),
             time_bar: Default::default(),
+            props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
             start_state: cli.screenshot_state,
@@ -451,6 +459,8 @@ impl ModelApp {
             autosave_at: None,
             recovery_dir: None,
             anim: Default::default(),
+            poses: Default::default(),
+            capture: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -872,6 +882,7 @@ impl ModelApp {
             Hair(a) => crate::hair_ui::act(self, a),
             Sculpt(a) => crate::sculpt_groups_ui::act(self, ctx, a),
             Uv(a) => crate::uv_ui::act(self, a),
+            ViewExtra(a) => crate::view_extras::act(self, a),
             Delete => {
                 // Selected spline points go first; with none selected it deletes objects as before.
                 if crate::spline_pen::delete_points(self) {
@@ -1511,6 +1522,7 @@ impl ModelApp {
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);
+        crate::capture_ui::tick(self, &ctx);
         crate::keys::end_frame(&ctx);
         if self.stroke.is_some() || self.drag.is_some() || self.bench.is_some() || self.anim.playback.playing {
             ctx.request_repaint();
@@ -1524,6 +1536,8 @@ impl ModelApp {
             || crate::scene_nodes_ui::escape(self, ctx)
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
+            || crate::pose_ui::escape(self, ctx)
+            || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
             || crate::script_ui::keys(self, ctx)

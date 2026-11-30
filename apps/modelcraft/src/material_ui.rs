@@ -1,5 +1,5 @@
 //! The rendered layers of a material in the Properties panel: emission, coat, sheen,
-//! transmission and index of refraction. The Render View and `modelcraft-cli render` show them;
+//! transmission, index of refraction, and the tint light takes inside (colour and distance). The Render View and `modelcraft-cli render` show them;
 //! the viewport shows the base colour, metallic and roughness only.
 
 use modelcraft_engine::Command;
@@ -11,12 +11,13 @@ use crate::panels::{commit_edit, drag_k};
 type Field = fn(&mut Material) -> &mut f32;
 
 pub fn rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    let sliders: [(&str, String, Field, std::ops::RangeInclusive<f32>); 6] = [
+    let sliders: [(&str, String, Field, std::ops::RangeInclusive<f32>); 7] = [
         ("material.coat", tl!("Coat"), |m| &mut m.coat, 0.0..=1.0),
         ("material.coat_roughness", tl!("Coat roughness"), |m| &mut m.coat_roughness, 0.0..=1.0),
         ("material.sheen", tl!("Sheen"), |m| &mut m.sheen, 0.0..=1.0),
         ("material.transmission", tl!("Transmission"), |m| &mut m.transmission, 0.0..=1.0),
         ("material.ior", tl!("Index of refraction"), |m| &mut m.ior, 1.0..=3.0),
+        ("material.transmission_depth", tl!("Tint distance"), |m| &mut m.transmission_depth, 0.0..=1000.0),
         ("material.emission_strength", tl!("Emission strength"), |m| &mut m.emission_strength, 0.0..=1000.0),
     ];
     for (path, label, field, range) in sliders {
@@ -27,6 +28,14 @@ pub fn rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
             commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
         });
     }
+    let mut m = obj.material.clone();
+    ui.horizontal(|ui| {
+        ui.label(tl!("Tint colour"));
+        let r = ui.color_edit_button_rgb(&mut m.transmission_color);
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(tl!("Tint colour")));
+        let mm = m.clone();
+        commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
+    });
     let mut m = obj.material.clone();
     ui.horizontal(|ui| {
         ui.label(tl!("Emission colour"));

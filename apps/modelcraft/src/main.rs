@@ -18,12 +18,21 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+#[cfg(test)]
+mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod capture;
+mod capture_ui;
+#[cfg(test)]
+mod capture_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
+mod clone_weights_ui;
+#[cfg(test)]
+mod clone_weights_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -74,6 +83,8 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+#[cfg(test)]
+mod material_mc3_ui_tests;
 mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
@@ -105,6 +116,9 @@ mod plugin_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
+mod pose_ui;
+#[cfg(test)]
+mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
 mod proc_ui;
@@ -113,6 +127,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod properties_nav;
+#[cfg(test)]
+mod properties_nav_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;
@@ -147,6 +164,10 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+#[cfg(test)]
+mod sculpt_cloth_ui_tests;
+#[cfg(test)]
+mod sculpt_curve_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -159,9 +180,17 @@ mod sculpt_ui;
 mod sculpt_ui_tests;
 mod shelf;
 mod shot_state;
+#[cfg(test)]
+mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;
+#[cfg(test)]
+mod sim_keys_ui_tests;
+#[cfg(test)]
+mod sim_kinds_ui_tests;
+#[cfg(test)]
+mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
@@ -200,6 +229,9 @@ mod ux_ui_tests;
 mod variants_ui;
 #[cfg(test)]
 mod variants_ui_tests;
+mod view_extras;
+#[cfg(test)]
+mod view_extras_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;

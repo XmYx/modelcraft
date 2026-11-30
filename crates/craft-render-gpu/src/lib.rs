@@ -1009,6 +1009,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn gpu_renders_the_water_scene_like_the_cpu() {
+        let Some((g, c)) = both(scenes::water().unwrap(), 32, 32, IntegratorSettings::default()) else { return };
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
+    }
+
+    #[test]
     fn gpu_bounce_limits_by_kind_match_the_cpu() {
         // The showcase has diffuse, glossy and glass surfaces: each limit cuts its own paths the
         // same way on both devices.
