@@ -1,0 +1,1 @@
+| 2026-11-30 | Soft bodies: a closed mesh keeps its volume and springs back to its shape (XPBD volume constraint and shape matching on the cloth solver), with inflate, from the Simulate menu, palette and Simulation panel or `sim add kind=soft` |
