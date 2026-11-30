@@ -1,0 +1,1 @@
+- Copy Skin Weights to Selected (Rig menu): a second mesh, such as clothing, takes the weights of the bound body at its closest points and follows the same joints.

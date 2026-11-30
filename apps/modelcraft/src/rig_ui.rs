@@ -39,10 +39,11 @@ pub enum RigAction {
     PaintWeights,
     FollowSpline,
     BakeSimulation,
+    CopyWeights,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 29] = [
+    pub const ALL: [RigAction; 30] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -72,6 +73,7 @@ impl RigAction {
         RigAction::PaintWeights,
         RigAction::FollowSpline,
         RigAction::BakeSimulation,
+        RigAction::CopyWeights,
     ];
 
     pub fn label(self) -> String {
@@ -105,6 +107,7 @@ impl RigAction {
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
+            RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
         }
     }
 
@@ -139,6 +142,7 @@ impl RigAction {
             RigAction::PaintWeights => "rig.paint_weights",
             RigAction::FollowSpline => "rig.follow_spline",
             RigAction::BakeSimulation => "rig.bake_simulation",
+            RigAction::CopyWeights => "rig.copy_weights",
         }
     }
 
@@ -272,6 +276,18 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             let n = meshes.len();
             if app.run(Command::Rig(RigCommand::BakeSimulation { meshes, step: 1.0, keep: false })) {
                 app.status = crate::tlf!("{count} rigid bodies keyed; their simulations are switched off", count = n);
+            }
+        }
+        RigAction::CopyWeights => {
+            // From the bound mesh selected first to the active mesh.
+            let to = app.active().filter(|id| is_mesh(app, *id));
+            let from = app.selection.iter().copied().find(|id| Some(*id) != to && is_mesh(app, *id) && !app.doc.scene.skins_of(*id).is_empty());
+            let (Some(from), Some(to)) = (from, to) else {
+                app.status = tl!("Select the bound mesh, then the mesh to copy its weights to");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::CopyWeights { from, to, influences: 4 })) {
+                app.status = tl!("Weights copied by closest point; pose a joint to check them");
             }
         }
         _ => crate::constraint_ui::act(app, a),
