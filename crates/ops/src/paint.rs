@@ -203,7 +203,7 @@ pub fn encode_rgba(rgba: &[[u8; 4]]) -> String {
 /// [`MAX_CORNER_COLORS`].
 pub fn decode_rgba(text: &str) -> Option<Vec<[u8; 4]>> {
     let b = text.as_bytes();
-    if b.len() % 8 != 0 || b.len() / 8 > MAX_CORNER_COLORS {
+    if !b.len().is_multiple_of(8) || b.len() / 8 > MAX_CORNER_COLORS {
         return None;
     }
     let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
