@@ -65,6 +65,8 @@ mod anim_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
+mod spline_explode_tests;
+#[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
 mod formats_tests;

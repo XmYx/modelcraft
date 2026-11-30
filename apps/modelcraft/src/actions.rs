@@ -276,6 +276,8 @@ pub fn deformer_label(d: &str) -> String {
         "delta_smooth" => tl!("Delta Smooth"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
+        "along_spline" => tl!("Along Spline"),
+        "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }

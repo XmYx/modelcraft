@@ -39,7 +39,8 @@ Object ids are numbers (`info` prints them).
 | `add_primitive` | `kind` (cube, plane, sphere, round_cube, cylinder, cone, torus, disc, polygon, tube, capsule, pyramid, tetrahedron, octahedron, dodecahedron, icosahedron, landscape), `name?`, `parent?` |
 | `add_group` | `name?` |
 | `add_smooth_cage` | `input?`, `levels` (default 2) |
-| `add_deformer` | `kind` (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, formula), `target` |
+| `add_deformer` | `kind` (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, along_spline, explode, formula), `target` |
+| | An along-spline deformer is `{"kind":"along_spline","axis":"y","offset":0,"stretch":true,"roll":0}` with a spline object as its `target`: the mesh's `axis` (x, y or z of the deformer's frame) is laid along the spline's first segment from `offset` (0 to 1), fitted to its length with `stretch`, the cross-section turned by `roll` degrees. An explosion is `{"kind":"explode","strength":0.5,"distance":1,"spin":90,"gravity":0,"seed":1}`: the faces move apart from the deformer's origin; it runs after the rest of the stack and caps the copied corners at 8,000,000. |
 | `delete` | `ids` |
 | `duplicate`, `collapse`, `begin_sculpt` | `id` |
 | `rename` | `id`, `name` |

@@ -1084,6 +1084,12 @@ impl Document {
                 {
                     return invalid("the target must be another object, not the mesh being deformed or anything inside it");
                 }
+                if let Some(t) = target
+                    && deformer.needs_curve()
+                    && !self.scene.is_spline(*t)
+                {
+                    return invalid("an along-spline deformer follows a spline object");
+                }
                 if let (Some(t), Some(m)) = (target, mesh)
                     && modelcraft_scene::rig::target_reaches(&self.scene, *t, m)
                 {

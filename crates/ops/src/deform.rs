@@ -26,6 +26,10 @@ pub const MAX_OCTAVES: u32 = 6;
 /// Most steps one formula deformer takes in one evaluation: the points times the nodes of its
 /// formula. A deformer over it leaves the mesh alone and says so ([`Deformer::problem`]).
 pub const MAX_FORMULA_WORK: usize = 1 << 26;
+/// Most corners an exploded mesh holds: every face gets its own corners, so this caps the copy.
+pub const MAX_EXPLODE_CORNERS: usize = 8_000_000;
+/// Most polyline points an along-spline deformer reads.
+pub const MAX_CURVE_POINTS: usize = 1_000_000;
 
 /// The direction a formula deformer moves points along.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +74,12 @@ fn default_formula() -> String {
 }
 fn one() -> f32 {
     1.0
+}
+fn half() -> f32 {
+    0.5
+}
+fn y_axis() -> Along {
+    Along::Y
 }
 
 /// How far the deformation reaches along the deformer's box.
@@ -188,6 +198,36 @@ pub enum Deformer {
     Displace { amplitude: f32, scale: f32, octaves: u32, seed: u32, source: DisplaceSource },
     /// Pull points onto the surface of the target object, keeping `offset` away from it.
     ShrinkWrap { mode: WrapMode, offset: f32 },
+    /// Bend the mesh along a spline: the deformer's `axis` is laid along the curve from `offset`
+    /// (0 its start, 1 its end), and the two other axes follow the curve's turning frame, rolled
+    /// by `roll` degrees. With `stretch` the mesh's length fits the whole curve. The target
+    /// object is a spline.
+    AlongSpline {
+        #[serde(default = "y_axis")]
+        axis: Along,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default)]
+        stretch: bool,
+        #[serde(default)]
+        roll: f32,
+    },
+    /// Break the mesh into its faces and send them away from the deformer's origin: by
+    /// `distance` at full `strength` (keyable, 0 to 1), falling by `gravity` along the deformer's
+    /// -Y, each face turned by up to `spin` degrees about a seeded random axis. It changes the
+    /// mesh's points, so it runs after the rest of the stack.
+    Explode {
+        #[serde(default = "half")]
+        strength: f32,
+        #[serde(default = "one")]
+        distance: f32,
+        #[serde(default)]
+        spin: f32,
+        #[serde(default)]
+        gravity: f32,
+        #[serde(default)]
+        seed: u32,
+    },
     /// Move each point `amount` times the value of `expr` along `along`. The formula reads `x`,
     /// `y`, `z` (the point in the deformer's frame), `r` (its distance from the deformer's
     /// origin), `t` (its height through the box, 0 at the bottom and 1 at the top), `i` and `n`
@@ -203,7 +243,7 @@ pub enum Deformer {
 }
 
 pub const KINDS: &[&str] =
-    &["bend", "twist", "taper", "ripple", "round", "shear", "bulge", "squash", "smooth", "delta_smooth", "displace", "shrink_wrap", "formula"];
+    &["bend", "twist", "taper", "ripple", "round", "shear", "bulge", "squash", "smooth", "delta_smooth", "displace", "shrink_wrap", "along_spline", "explode", "formula"];
 
 impl Deformer {
     pub fn default_of(kind: &str) -> Option<Deformer> {
@@ -220,6 +260,8 @@ impl Deformer {
             "delta_smooth" => Deformer::DeltaSmooth { iterations: 5, strength: 0.5 },
             "displace" => Deformer::Displace { amplitude: 0.1, scale: 2.0, octaves: 3, seed: 1, source: DisplaceSource::Noise },
             "shrink_wrap" => Deformer::ShrinkWrap { mode: WrapMode::Closest, offset: 0.0 },
+            "along_spline" => Deformer::AlongSpline { axis: Along::Y, offset: 0.0, stretch: true, roll: 0.0 },
+            "explode" => Deformer::Explode { strength: 0.5, distance: 1.0, spin: 90.0, gravity: 0.0, seed: 1 },
             "formula" => Deformer::Formula { expr: default_formula(), along: Along::Normal, amount: 1.0 },
             _ => return None,
         })
@@ -239,6 +281,8 @@ impl Deformer {
             Deformer::DeltaSmooth { .. } => "delta_smooth",
             Deformer::Displace { .. } => "displace",
             Deformer::ShrinkWrap { .. } => "shrink_wrap",
+            Deformer::AlongSpline { .. } => "along_spline",
+            Deformer::Explode { .. } => "explode",
             Deformer::Formula { .. } => "formula",
         }
     }
@@ -280,7 +324,18 @@ impl Deformer {
 
     /// Whether the deformer needs a target object to do anything.
     pub fn needs_target(&self) -> bool {
-        matches!(self, Deformer::ShrinkWrap { .. })
+        matches!(self, Deformer::ShrinkWrap { .. } | Deformer::AlongSpline { .. })
+    }
+
+    /// Whether the target is a spline object (not a mesh).
+    pub fn needs_curve(&self) -> bool {
+        matches!(self, Deformer::AlongSpline { .. })
+    }
+
+    /// Whether the deformer changes the mesh's points (it runs after the rest of the stack,
+    /// through [`explode`]).
+    pub fn changes_topology(&self) -> bool {
+        matches!(self, Deformer::Explode { .. })
     }
 
     /// Deform `m` in place. `to_local` maps mesh space into the deformer's frame.
@@ -293,7 +348,7 @@ impl Deformer {
     /// and values between blend. Falloff fields supply the weight.
     pub fn apply_weighted(&self, m: &mut PolyMesh, to_local: Mat4, weight: &dyn Fn(Vec3) -> f32) {
         let mut pts = m.positions().to_vec();
-        let cx = Context { to_local, limits: Limits::default(), weight, topology: Some(m), rest: None, target: None, time: Time::default() };
+        let cx = Context { to_local, limits: Limits::default(), weight, topology: Some(m), rest: None, target: None, time: Time::default(), curve: None };
         self.apply_points(&mut pts, &cx);
         let _ = m.set_positions(&pts);
     }
@@ -308,6 +363,9 @@ impl Deformer {
             Deformer::DeltaSmooth { iterations, strength } => smooth(pts, cx, *iterations, *strength, true),
             Deformer::Displace { amplitude, scale, octaves, seed, source } => displace(pts, cx, *amplitude, *scale, *octaves, *seed, *source),
             Deformer::ShrinkWrap { mode, offset } => shrink_wrap(pts, cx, *mode, *offset),
+            Deformer::AlongSpline { axis, offset, stretch, roll } => along_spline(pts, cx, *axis, *offset, *stretch, *roll),
+            // Runs on the whole mesh after the stack ([`explode`]).
+            Deformer::Explode { .. } => {}
             Deformer::Formula { expr, along, amount } => formula(pts, cx, expr, *along, *amount),
             _ => self.pointwise(pts, cx),
         }
@@ -413,6 +471,8 @@ pub struct Context<'a> {
     pub target: Option<&'a TriBvh>,
     /// The time, for formulas.
     pub time: Time,
+    /// The curve an along-spline deformer follows, as points in the deformed mesh's space.
+    pub curve: Option<&'a [Vec3]>,
 }
 
 fn clean_weight(w: f32) -> f32 {
@@ -669,6 +729,167 @@ fn shrink_wrap(pts: &mut [Vec3], cx: &Context, mode: WrapMode, offset: f32) {
     }
 }
 
+/// A curve measured for walking along it: its points, the length up to each, and a turning frame
+/// (normal, binormal) at each point carried along by parallel transport, so the frame never flips
+/// where the curve straightens.
+struct Walk {
+    pts: Vec<Vec3>,
+    len: Vec<f32>,
+    tangent: Vec<Vec3>,
+    normal: Vec<Vec3>,
+}
+
+impl Walk {
+    fn new(curve: &[Vec3]) -> Option<Walk> {
+        let mut pts: Vec<Vec3> = Vec::with_capacity(curve.len().min(MAX_CURVE_POINTS));
+        for p in curve.iter().take(MAX_CURVE_POINTS) {
+            if p.is_finite() && pts.last().is_none_or(|q| (*q - *p).length_squared() > 1e-16) {
+                pts.push(*p);
+            }
+        }
+        if pts.len() < 2 {
+            return None;
+        }
+        let n = pts.len();
+        let mut len = Vec::with_capacity(n);
+        let mut total = 0.0;
+        len.push(0.0);
+        for w in pts.windows(2) {
+            total += (w[1] - w[0]).length();
+            len.push(total);
+        }
+        let tangent: Vec<Vec3> = (0..n)
+            .map(|i| {
+                let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]);
+                (b - a).normalize_or(Vec3::Y)
+            })
+            .collect();
+        // A first normal across the first tangent, then carried by the smallest turn.
+        let t0 = tangent[0];
+        let seed = if t0.x.abs() < 0.9 { Vec3::X } else { Vec3::Z };
+        let mut normal = Vec::with_capacity(n);
+        normal.push(t0.cross(seed).normalize_or(Vec3::Z));
+        for i in 1..n {
+            let turn = glam::Quat::from_rotation_arc(tangent[i - 1], tangent[i]);
+            let carried = turn * normal[i - 1];
+            // Keep it square to the tangent against rounding.
+            normal.push((carried - tangent[i] * carried.dot(tangent[i])).normalize_or(normal[i - 1]));
+        }
+        Some(Walk { pts, len, tangent, normal })
+    }
+
+    fn length(&self) -> f32 {
+        self.len.last().copied().unwrap_or(0.0)
+    }
+
+    /// The point, tangent and normal at arc length `s`; past either end the curve carries on
+    /// straight along its end tangent.
+    fn at(&self, s: f32) -> (Vec3, Vec3, Vec3) {
+        let n = self.pts.len();
+        if s <= 0.0 {
+            return (self.pts[0] + self.tangent[0] * s, self.tangent[0], self.normal[0]);
+        }
+        if s >= self.length() {
+            return (self.pts[n - 1] + self.tangent[n - 1] * (s - self.length()), self.tangent[n - 1], self.normal[n - 1]);
+        }
+        let i = self.len.partition_point(|l| *l <= s).clamp(1, n - 1);
+        let (l0, l1) = (self.len[i - 1], self.len[i]);
+        let f = if l1 > l0 { (s - l0) / (l1 - l0) } else { 0.0 };
+        let p = self.pts[i - 1].lerp(self.pts[i], f);
+        let t = self.tangent[i - 1].lerp(self.tangent[i], f).normalize_or(self.tangent[i]);
+        let nn = self.normal[i - 1].lerp(self.normal[i], f);
+        let nn = (nn - t * nn.dot(t)).normalize_or(self.normal[i]);
+        (p, t, nn)
+    }
+}
+
+fn along_spline(pts: &mut [Vec3], cx: &Context, axis: Along, offset: f32, stretch: bool, roll: f32) {
+    let Some(walk) = cx.curve.and_then(Walk::new) else { return };
+    let limits = cx.limits.sanitized();
+    let local: Vec<Vec3> = pts.iter().map(|p| cx.to_local.transform_point3(*p)).collect();
+    let (lo, hi) = if limits.fit_to_parent {
+        local.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)))
+    } else {
+        (-limits.size * 0.5, limits.size * 0.5)
+    };
+    // The axis along the curve and the two across it, in the deformer's frame.
+    let (k, u, v) = match axis {
+        Along::X => (0, 1, 2),
+        Along::Z => (2, 0, 1),
+        _ => (1, 2, 0),
+    };
+    let span = (hi[k] - lo[k]).max(1e-6);
+    let total = walk.length();
+    let start = finite(offset).clamp(-10.0, 10.0) * total;
+    let (rs, rc) = finite(roll).to_radians().sin_cos();
+    let w = weights(pts, cx);
+    for (i, p) in pts.iter_mut().enumerate() {
+        if w[i] <= 0.0 {
+            continue;
+        }
+        let q = local[i];
+        let along = if stretch { (q[k] - lo[k]) / span * total } else { q[k] - lo[k] };
+        let (at, t, n) = walk.at(start + along);
+        let b = t.cross(n);
+        let (a, c) = (q[u], q[v]);
+        let (a, c) = (a * rc - c * rs, a * rs + c * rc);
+        let goal = at + n * a + b * c;
+        if goal.is_finite() {
+            *p = p.lerp(goal, w[i]);
+        }
+    }
+}
+
+/// A seeded unit vector and a number in -1..1 for face `f` (SplitMix64).
+fn face_random(seed: u32, f: u32) -> (Vec3, f32) {
+    let mut z = (u64::from(seed) << 32 | u64::from(f)).wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut next = || {
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut x = z;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+    };
+    let axis = Vec3::new(next(), next(), next()).normalize_or(Vec3::Y);
+    (axis, next())
+}
+
+/// Break `m` into its faces and move them as an [`Deformer::Explode`] says, in the deformer's
+/// frame (`to_local` maps mesh space into it). Each face keeps its UVs, colours and patch. `None`
+/// when the deformer is not an explosion or the mesh has more than [`MAX_EXPLODE_CORNERS`]
+/// corners (checked before anything is copied).
+pub fn explode(d: &Deformer, m: &PolyMesh, to_local: Mat4, weight: &dyn Fn(Vec3) -> f32) -> Option<PolyMesh> {
+    let Deformer::Explode { strength, distance, spin, gravity, seed } = d else { return None };
+    if m.half_edge_count() > MAX_EXPLODE_CORNERS || !to_local.is_finite() || to_local.determinant().abs() < 1e-12 {
+        return None;
+    }
+    let strength = finite(*strength).clamp(0.0, 1.0);
+    let distance = finite(*distance).clamp(-100_000.0, 100_000.0);
+    let spin = finite(*spin).clamp(-36_000.0, 36_000.0);
+    let gravity = finite(*gravity).clamp(-100_000.0, 100_000.0);
+    let back = to_local.inverse();
+    let polys = m.to_polygons();
+    let corners: usize = polys.iter().map(|p| p.verts.len()).sum();
+    let mut positions = Vec::with_capacity(corners);
+    let mut out = Vec::with_capacity(polys.len());
+    for (f, poly) in polys.into_iter().enumerate() {
+        let local: Vec<Vec3> = poly.verts.iter().map(|v| to_local.transform_point3(m.position(*v))).collect();
+        let c = local.iter().copied().sum::<Vec3>() / local.len().max(1) as f32;
+        let s = strength * clean_weight(weight(c));
+        let (axis, r) = face_random(*seed, f as u32);
+        let turn = glam::Quat::from_axis_angle(axis, (spin * s * r).to_radians());
+        let away = c.normalize_or(Vec3::Y) * (distance * s) - Vec3::Y * (gravity * s * s);
+        let first = positions.len() as u32;
+        for p in local {
+            let q = c + turn * (p - c) + away;
+            positions.push(back.transform_point3(if q.is_finite() { q } else { p }));
+        }
+        let verts = (first..first + poly.verts.len() as u32).collect();
+        out.push(crate::Polygon { verts, ..poly });
+    }
+    PolyMesh::build(positions, out).ok().map(|(mesh, _)| mesh)
+}
+
 fn finite(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1000.0, 1000.0) } else { 0.0 }
 }
@@ -745,7 +966,7 @@ mod tests {
         let one = |_: Vec3| 1.0;
         d.apply_points(
             &mut pts,
-            &Context { to_local: Mat4::IDENTITY, limits, weight: &one, topology: Some(m), rest: None, target: None, time: Time::default() },
+            &Context { to_local: Mat4::IDENTITY, limits, weight: &one, topology: Some(m), rest: None, target: None, time: Time::default(), curve: None },
         );
         pts
     }
@@ -985,7 +1206,7 @@ mod tests {
         let at = Time { frame: 48.0, seconds: 2.0 };
         wave.apply_points(
             &mut pts,
-            &Context { to_local: Mat4::IDENTITY, limits: Limits::default(), weight: &one, topology: Some(&m), rest: None, target: None, time: at },
+            &Context { to_local: Mat4::IDENTITY, limits: Limits::default(), weight: &one, topology: Some(&m), rest: None, target: None, time: at, curve: None },
         );
         assert!((pts[0].x - (m.position(0).x + 2.0)).abs() < 1e-5);
         let odd = Deformer::Formula { expr: "1 / (i - 3)".into(), along: Along::Y, amount: 1.0 };
@@ -1004,7 +1225,7 @@ mod tests {
         assert!(d.problem(points - 1).is_none(), "one point fewer fits");
         let mut pts = vec![Vec3::ZERO; points];
         let one = |_: Vec3| 1.0;
-        let cx = Context { to_local: Mat4::IDENTITY, limits: Limits::default(), weight: &one, topology: None, rest: None, target: None, time: Time::default() };
+        let cx = Context { to_local: Mat4::IDENTITY, limits: Limits::default(), weight: &one, topology: None, rest: None, target: None, time: Time::default(), curve: None };
         d.apply_points(&mut pts, &cx);
         assert!(pts.iter().all(|p| *p == Vec3::ZERO), "nothing ran");
         for bad in ["@1.translate.x", "self.translate.x", "1 +"] {
@@ -1047,7 +1268,7 @@ mod tests {
             let weight = move |_: Vec3| w;
             let mut pts = m.positions().to_vec();
             let rest = pts.clone();
-            d.apply_points(&mut pts, &Context { to_local: Mat4::IDENTITY, limits, weight: &weight, topology: Some(&m), rest: Some(&rest), target: Some(&target), time: Time::default() });
+            d.apply_points(&mut pts, &Context { to_local: Mat4::IDENTITY, limits, weight: &weight, topology: Some(&m), rest: Some(&rest), target: Some(&target), time: Time::default(), curve: None });
             prop_assert!(pts.iter().all(|p| p.is_finite()), "{d:?}");
             let mut out = m.clone();
             prop_assert!(out.set_positions(&pts).is_ok());
