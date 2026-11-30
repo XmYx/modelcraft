@@ -44,9 +44,9 @@ struct Params {
     restir_neighbors: u32,
     restir_radius: f32,
     restir_history: f32,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    max_diffuse: u32,       // most bounces by kind of scattering
+    max_glossy: u32,
+    max_transmission: u32,
 }
 
 struct Tri {
@@ -865,10 +865,11 @@ struct BsdfSample {
     wi: vec3<f32>,
     pdf: f32, // 0 when no direction was produced
     weight: vec3<f32>,
+    lobe: u32, // 0 diffuse, 1 glossy, 2 transmission
 }
 
 fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
-    var none = BsdfSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0));
+    var none = BsdfSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0u);
     var p = b.p;
     var acc = 0.0;
     var pick = DIFFUSE;
@@ -901,9 +902,15 @@ fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
     } else {
         wi = cosine_hemisphere(u);
     }
+    var kind = 0u;
+    if pick == COAT || pick == SPEC {
+        kind = 1u;
+    } else if pick == TRANSMIT {
+        kind = 2u;
+    }
     let fe = bsdf_eval(b, wi);
     if fe.w > 0.0 && finite3(fe.rgb) {
-        return BsdfSample(wi, fe.w, fe.rgb / fe.w);
+        return BsdfSample(wi, fe.w, fe.rgb / fe.w, kind);
     }
     return none;
 }
@@ -1401,6 +1408,10 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     // Cut-outs passed without spending a bounce (bounded, so a stack of them cannot loop forever).
     var passes = 0u;
     var depth = 0u;
+    // Bounces taken by kind (diffuse, glossy, transmission); `last` ends the path at this vertex
+    // when the bounce that led here went over its kind's limit.
+    var bounces = vec3<u32>(0u);
+    var last = false;
     loop {
         if depth > params.max_depth {
             break;
@@ -1499,7 +1510,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             }
         }
         var frame = frame_new(ns);
-        if depth == params.max_depth {
+        if depth == params.max_depth || last {
             if first {
                 f_albedo = m.base_color;
                 f_normal = frame.n;
@@ -1569,6 +1580,9 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             in_medium = front && max3(m.absorption) > 0.0;
             medium = m.absorption;
         }
+        bounces[bs.lobe] += 1u;
+        let limits = vec3<u32>(params.max_diffuse, params.max_glossy, params.max_transmission);
+        last = bounces[bs.lobe] > limits[bs.lobe];
         throughput *= bs.weight;
         prev_pdf = bs.pdf;
         if depth >= params.roulette_start {

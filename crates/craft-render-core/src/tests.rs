@@ -629,3 +629,38 @@ fn a_sun_in_a_mirror_is_found_by_the_path_and_weighted_against_aiming_at_it() {
     let expected = f64::from(2.0 / (std::f32::consts::PI * 0.05f32.tan().powi(2)));
     assert!((centre - expected).abs() < 0.01 * expected, "{centre} against {expected}");
 }
+
+#[test]
+fn a_diffuse_bounce_limit_equals_the_total_limit_in_a_diffuse_scene() {
+    // Every surface of the Cornell box is diffuse, so k diffuse bounces end each path exactly
+    // where a total of k + 1 bounces does: the light the last direction finds is kept, nothing
+    // after it. Same samples, so the images are identical.
+    for k in [0u32, 1, 3] {
+        let by_kind = IntegratorSettings { max_bounces_by_lobe: [k, 64, 64], ..IntegratorSettings::default() };
+        let total = IntegratorSettings { max_depth: k + 1, ..IntegratorSettings::default() };
+        let a = render(scenes::cornell_box().unwrap(), 24, 24, 8, by_kind);
+        let b = render(scenes::cornell_box().unwrap(), 24, 24, 8, total);
+        assert_eq!(a.sum, b.sum, "{k} diffuse bounces");
+    }
+    // Limits on the kinds the box does not have change nothing.
+    let none = IntegratorSettings { max_bounces_by_lobe: [crate::integrator::MAX_DEPTH, 0, 0], ..IntegratorSettings::default() };
+    let a = render(scenes::cornell_box().unwrap(), 24, 24, 8, none);
+    let b = render(scenes::cornell_box().unwrap(), 24, 24, 8, IntegratorSettings::default());
+    assert_eq!(a.sum, b.sum);
+}
+
+#[test]
+fn glossy_and_transmission_limits_darken_only_what_they_limit() {
+    // The showcase has metal, coated and glass objects: no glossy or transmitted bounces loses
+    // the light they carried, so the picture gets darker, and never brighter.
+    let full = render(scenes::showcase().unwrap(), 32, 24, 16, IntegratorSettings::default());
+    let lum = |f: &Film| {
+        let m = mean_rgb(&f.mean());
+        m[0] + m[1] + m[2]
+    };
+    for limits in [[64, 0, 64], [64, 64, 0], [0, 0, 0]] {
+        let cut = render(scenes::showcase().unwrap(), 32, 24, 16, IntegratorSettings { max_bounces_by_lobe: limits, ..IntegratorSettings::default() });
+        assert!(cut.sum != full.sum, "{limits:?} changed nothing");
+        assert!(lum(&cut) < lum(&full) * 1.001, "{limits:?}: {} vs {}", lum(&cut), lum(&full));
+    }
+}
