@@ -284,6 +284,7 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         |p| p.permissions(),
         |ui, pane| match pane.panel() {
             None => {
+                crate::time_bar::show(app, ui);
                 egui::Frame::NONE.fill(crate::theme::PANEL_DEEP).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     crate::viewport::show(app, ui)

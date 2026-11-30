@@ -70,6 +70,9 @@ pub const MAX_OBJECTS: usize = 100_000;
 #[serde(transparent)]
 pub struct ObjectId(pub u64);
 
+/// How far a rotation's squared length may be from 1 and still count as unit (a few f32 ulps).
+const ROTATION_UNIT_TOLERANCE: f32 = 8.0 * f32::EPSILON;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transform {
     pub translation: Vec3,
@@ -95,7 +98,12 @@ impl Transform {
         if !self.rotation.is_finite() || self.rotation.length() < 1e-6 {
             self.rotation = Quat::IDENTITY;
         }
-        self.rotation = self.rotation.normalize();
+        // Normalize only a rotation that is off unit length by more than rounding: in f32 a
+        // normalized quaternion can measure a few ulps from 1, and normalizing it again moves it,
+        // so a load or a re-solve would change a pose that was saved as it is.
+        if (self.rotation.length_squared() - 1.0).abs() > ROTATION_UNIT_TOLERANCE {
+            self.rotation = self.rotation.normalize();
+        }
         if !self.scale.is_finite() {
             self.scale = Vec3::ONE;
         }
@@ -463,10 +471,26 @@ pub enum StepOp {
     EvenRemesh {
         cell: f32,
     },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
+    },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
         point: Vec3,
         normal: Vec3,
+        cap: bool,
+    },
+    /// Cut with a plane and keep both sides: joined along the cut with the side the normal points
+    /// to in patches of its own, or (`apart`) as two shells, each closed when `cap` is set.
+    SplitPlane {
+        point: Vec3,
+        normal: Vec3,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        apart: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
         cap: bool,
     },
     /// Reduce the mesh to about `ratio` of its triangles (0..1), keeping the shape, the UVs and
@@ -707,7 +731,9 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
+            StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
             StepOp::Unwrap { .. } => "Unwrap UVs",
             StepOp::PackUvs { .. } => "Pack UV islands",
@@ -995,6 +1021,7 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
             _ => 0,
         };
         256 + self.name.len()
