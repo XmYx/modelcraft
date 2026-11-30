@@ -47,6 +47,7 @@ fn every_new_primitive_is_in_the_palette_and_names_its_controls() {
         ("Add Dodecahedron", "dodecahedron", &["Radius"]),
         ("Add Icosahedron", "icosahedron", &["Radius"]),
         ("Add Landscape", "landscape", &["Width", "Depth", "Height", "Segments", "Seed", "Feature scale", "Octaves"]),
+        ("Add Coil", "coil", &["Radius", "Tube radius", "Height", "Turns", "Segments per turn", "Sides"]),
     ];
     for (command, kind, controls) in cases {
         let mut h = harness();

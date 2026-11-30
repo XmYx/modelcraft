@@ -70,6 +70,9 @@ pub const MAX_OBJECTS: usize = 100_000;
 #[serde(transparent)]
 pub struct ObjectId(pub u64);
 
+/// How far a rotation's squared length may be from 1 and still count as unit (a few f32 ulps).
+const ROTATION_UNIT_TOLERANCE: f32 = 8.0 * f32::EPSILON;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transform {
     pub translation: Vec3,
@@ -95,7 +98,12 @@ impl Transform {
         if !self.rotation.is_finite() || self.rotation.length() < 1e-6 {
             self.rotation = Quat::IDENTITY;
         }
-        self.rotation = self.rotation.normalize();
+        // Normalize only a rotation that is off unit length by more than rounding: in f32 a
+        // normalized quaternion can measure a few ulps from 1, and normalizing it again moves it,
+        // so a load or a re-solve would change a pose that was saved as it is.
+        if (self.rotation.length_squared() - 1.0).abs() > ROTATION_UNIT_TOLERANCE {
+            self.rotation = self.rotation.normalize();
+        }
         if !self.scale.is_finite() {
             self.scale = Vec3::ONE;
         }
@@ -353,6 +361,30 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
+    CollapseToPoint {
+        elements: modelcraft_ops::polyedit::Elements,
+        ids: Vec<u32>,
+    },
+    /// A centre vertex and a fan of triangles in each listed face (all faces when empty),
+    /// the centre moved along the face normal by `offset`.
+    Poke {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<u32>,
+        #[serde(default, skip_serializing_if = "f32_is_zero")]
+        offset: f32,
+    },
+    /// Turn each listed inner edge one step around the faces beside it.
+    SpinEdges {
+        edges: Vec<u32>,
+    },
+    /// Join flat pairs of triangles into quads (within `faces`, all when empty) when their
+    /// normals differ by at most `angle` degrees.
+    Quadrangulate {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<u32>,
+        angle: f32,
+    },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
         points: Vec<modelcraft_ops::cut::PenPoint>,
@@ -443,6 +475,16 @@ pub enum StepOp {
     TrimPlane {
         point: Vec3,
         normal: Vec3,
+        cap: bool,
+    },
+    /// Cut with a plane and keep both sides: joined along the cut with the side the normal points
+    /// to in patches of its own, or (`apart`) as two shells, each closed when `cap` is set.
+    SplitPlane {
+        point: Vec3,
+        normal: Vec3,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        apart: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
         cap: bool,
     },
     /// Reduce the mesh to about `ratio` of its triangles (0..1), keeping the shape, the UVs and
@@ -657,6 +699,10 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::CollapseToPoint { .. } => "Collapse to point",
+            StepOp::Poke { .. } => "Poke faces",
+            StepOp::SpinEdges { .. } => "Spin edges",
+            StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::AddPolygon { .. } => "Add polygon",
@@ -680,6 +726,7 @@ impl StepOp {
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
             StepOp::TrimPlane { .. } => "Trim by plane",
+            StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
             StepOp::Unwrap { .. } => "Unwrap UVs",
             StepOp::PackUvs { .. } => "Pack UV islands",
@@ -702,6 +749,9 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
+            StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
+            StepOp::SpinEdges { edges } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
             StepOp::ProjectUvs { faces, .. } => faces.len() * 4,
             StepOp::Seams { edges } => edges.len() * 8,

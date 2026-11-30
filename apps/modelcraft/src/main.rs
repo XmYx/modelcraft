@@ -92,6 +92,9 @@ mod picture_viewer;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
+mod poly_ui;
+#[cfg(test)]
+mod poly_ui_tests;
 mod prefs;
 mod prefs_ui;
 mod procedural_ui;
@@ -127,6 +130,8 @@ mod script_ui;
 #[cfg(test)]
 mod script_undo_ui_tests;
 mod sculpt_groups_ui;
+#[cfg(test)]
+mod sculpt_split_ui_tests;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
@@ -155,6 +160,9 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 mod theme;
+mod time_bar;
+#[cfg(test)]
+mod time_bar_tests;
 #[cfg(test)]
 mod ui_tests;
 mod uv_ui;
