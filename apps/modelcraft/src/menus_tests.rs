@@ -42,10 +42,10 @@ fn the_mesh_menu_keeps_every_tool_in_a_submenu() {
         assert!(all.contains(&a), "{a:?} is in a submenu");
     }
     for o in crate::cut_ui::ALL {
-        assert!(all.contains(&Action::Cut(*o)));
+        assert!(all.contains(&Action::Cut(o)));
     }
     for o in crate::poly_ui::ALL {
-        assert!(all.contains(&Action::Poly(*o)));
+        assert!(all.contains(&Action::Poly(o)));
     }
     let mut names: Vec<_> = groups.iter().map(|g| g.name.clone()).collect();
     names.sort();
