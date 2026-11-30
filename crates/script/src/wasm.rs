@@ -151,7 +151,7 @@ impl WasmModule {
         }
         memory.read(&self.store, start, &mut buf).map_err(|e| e.to_string())?;
         let mut out = Vec::with_capacity(positions.len());
-        for c in buf.chunks_exact(12) {
+        for c in buf.as_chunks::<12>().0 {
             let f = |i: usize| c.get(i..i + 4).and_then(|b| b.try_into().ok()).map_or(f32::NAN, f32::from_le_bytes);
             let p = Vec3::new(f(0), f(4), f(8));
             if !p.is_finite() {
