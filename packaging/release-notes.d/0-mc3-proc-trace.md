@@ -1,0 +1,1 @@
+- Trace Clone Paths: draw a spline along the path each clone takes over the animation; Connect Clones joins the clones with one spline.
