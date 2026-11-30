@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_NODES: usize = 256;
 /// Longest chain of links from the surface node.
 pub const MAX_DEPTH: usize = 64;
-/// Largest side of a compiled map.
-pub const MAX_SIZE: u32 = 4096;
+/// Largest side of a compiled map (five maps of it stay under [`MAX_LIVE_TEXELS`]).
+pub const MAX_SIZE: u32 = 1024;
 /// Most colour stops in a ramp.
 pub const MAX_STOPS: usize = 32;
 
@@ -493,6 +493,10 @@ impl Graph {
         self.validate()?;
         let size = size.max(1) as usize;
         let texels = size * size;
+        // Every target comes back as a whole map, so the results alone must fit the cap too.
+        if targets.len().saturating_mul(texels) > MAX_LIVE_TEXELS {
+            return Err(GraphError::TooMuchWork);
+        }
         let order = self.order(targets);
         let index: HashMap<NodeId, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         let link = |node: &Node, port: usize| node.inputs.get(port).copied().flatten().and_then(|id| index.get(&id).copied());
@@ -587,7 +591,20 @@ impl Graph {
                 }
             }
         }
-        let out = targets.iter().map(|t| index.get(t).and_then(|&i| values[i].clone())).collect();
+        // Hand each result over without copying it; only a node named twice as a target is copied,
+        // which the check above already counted.
+        let mut out = Vec::with_capacity(targets.len());
+        let mut given: HashMap<usize, usize> = HashMap::new();
+        for t in targets {
+            let v = index.get(t).and_then(|&i| match given.get(&i) {
+                Some(&first) => out.get(first).cloned().flatten(),
+                None => {
+                    given.insert(i, out.len());
+                    values[i].take()
+                }
+            });
+            out.push(v);
+        }
         Ok((out, stats))
     }
 
@@ -1022,21 +1039,41 @@ mod tests {
 
     #[test]
     fn working_memory_is_capped_before_it_is_taken() {
-        // Five noise maps alive at once at 2048 a side is 20M texels, over the 16M cap: the fifth
-        // is refused before its buffer is made.
-        let mut g = Graph::with_surface();
-        let surface = g.surface().map(|n| n.id).unwrap();
-        let noise: Vec<NodeId> = (0..5).map(|s| g.add(NodeKind::Noise { scale: 2.0, detail: 1, roughness: 0.5, seed: s }).unwrap()).collect();
-        let inner = g.add(NodeKind::Mix { blend: Blend::Add }).unwrap();
-        let outer = g.add(NodeKind::Mix { blend: Blend::Add }).unwrap();
-        for (p, n) in noise[2..].iter().enumerate() {
-            g.link(inner, p, Some(*n)).unwrap();
+        // A right-leaning tree of mixes keeps one noise map per level alive until the deepest
+        // mix is worked out: 20 maps of 1024 a side is 20M texels, over the 16M cap, so a buffer
+        // is refused before it is made.
+        let deep_tree = |levels: u32| {
+            let mut g = Graph::with_surface();
+            let surface = g.surface().map(|n| n.id).unwrap();
+            let mut below = g.add(NodeKind::Noise { scale: 2.0, detail: 1, roughness: 0.5, seed: 99 }).unwrap();
+            for k in 0..levels {
+                let noise = g.add(NodeKind::Noise { scale: 2.0, detail: 1, roughness: 0.5, seed: k }).unwrap();
+                let mix = g.add(NodeKind::Mix { blend: Blend::Add }).unwrap();
+                g.link(mix, 1, Some(noise)).unwrap();
+                g.link(mix, 2, Some(below)).unwrap();
+                below = mix;
+            }
+            g.link(surface, 0, Some(below)).unwrap();
+            g
+        };
+        assert_eq!(deep_tree(20).compile(MAX_SIZE, &NoImages), Err(GraphError::TooMuchWork));
+        let (_, stats) = deep_tree(20).compile_counted(32, &NoImages).unwrap();
+        assert!(stats.peak_live_texels > 19 * 32 * 32, "the tree does keep a map per level alive");
+        let g = deep_tree(2);
+        assert_eq!(g.compile(MAX_SIZE, &NoImages).map(|_| ()), Ok(()), "a small tree at the largest size fits");
+        let mut wide = Graph::with_surface();
+        let s = wide.surface().map(|n| n.id).unwrap();
+        let n = wide.add(NodeKind::Noise { scale: 2.0, detail: 1, roughness: 0.5, seed: 0 }).unwrap();
+        for p in 0..5 {
+            wide.link(s, p, Some(n)).unwrap();
         }
-        g.link(outer, 0, Some(noise[0])).unwrap();
-        g.link(outer, 1, Some(noise[1])).unwrap();
-        g.link(outer, 2, Some(inner)).unwrap();
-        g.link(surface, 0, Some(outer)).unwrap();
-        assert_eq!(g.compile(2048, &NoImages), Err(GraphError::TooMuchWork));
+        // The same node feeding all five inputs is worked out once and copied for the others.
+        let (c, stats) = wide.compile_counted(64, &NoImages).unwrap();
+        assert_eq!(stats.evaluations, 64 * 64);
+        assert_eq!(c.base_color, c.normal);
+        // Results that would not fit are refused before any work.
+        let ids: Vec<NodeId> = (0..20).map(|_| wide.add(NodeKind::Value { value: 1.0 }).unwrap()).collect();
+        assert_eq!(wide.run(&ids, MAX_SIZE, &NoImages).map(|_| ()), Err(GraphError::TooMuchWork));
         assert!(g.compile(64, &NoImages).is_ok());
     }
 
