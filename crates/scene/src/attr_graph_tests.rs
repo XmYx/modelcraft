@@ -188,11 +188,9 @@ proptest! {
             }
         }
         prop_assert!(g.links.len() <= MAX_LINKS);
-        for r in g.compile(&has).values() {
-            if let Ok(c) = r {
-                prop_assert!(c.expr.len() <= MAX_SOURCE);
-                prop_assert!(Expr::parse(&c.expr).is_ok(), "{}", c.expr);
-            }
+        for c in g.compile(&has).values().flatten() {
+            prop_assert!(c.expr.len() <= MAX_SOURCE);
+            prop_assert!(Expr::parse(&c.expr).is_ok(), "{}", c.expr);
         }
     }
 }
@@ -232,8 +230,8 @@ fn utility_nodes_compute_what_they_say() {
     assert_eq!(drive(cond.clone(), &[time.clone(), half.clone()], &|n| (n == "time").then_some(1.0)), 3.0);
     assert_eq!(drive(cond, &[time.clone(), half], &|n| (n == "time").then_some(0.1)), 4.0);
     // Clamp keeps its ends in order even when they are given the wrong way round.
-    assert_eq!(drive(NodeKind::Clamp { min: 2.0, max: -1.0 }, &[time.clone()], &|_| Some(5.0)), 2.0);
-    assert_eq!(drive(NodeKind::Clamp { min: 0.0, max: 1.0 }, &[time.clone()], &|_| Some(-5.0)), 0.0);
+    assert_eq!(drive(NodeKind::Clamp { min: 2.0, max: -1.0 }, std::slice::from_ref(&time), &|_| Some(5.0)), 2.0);
+    assert_eq!(drive(NodeKind::Clamp { min: 0.0, max: 1.0 }, std::slice::from_ref(&time), &|_| Some(-5.0)), 0.0);
     // Functions.
     for (func, x, want) in [
         (Func::Negate, 2.0, -2.0),
@@ -247,7 +245,7 @@ fn utility_nodes_compute_what_they_say() {
         (Func::Degrees, std::f64::consts::PI, 180.0),
         (Func::Radians, 180.0, std::f64::consts::PI),
     ] {
-        let v = drive(NodeKind::Function { func }, &[time.clone()], &|_| Some(x));
+        let v = drive(NodeKind::Function { func }, std::slice::from_ref(&time), &|_| Some(x));
         assert!((v - want).abs() < 1e-9, "{func:?}({x}) = {v}");
     }
     // Distance between two objects' positions.

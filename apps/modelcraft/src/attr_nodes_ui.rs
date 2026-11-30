@@ -4,7 +4,7 @@
 //! Drivers read an attribute of an object, utility nodes (math, function, clamp, remap,
 //! condition, distance, number, time) combine values, and driven nodes write an attribute. Every
 //! edit (add, remove, link, unlink, a node's settings) is one `attr_graph` command, so one undo
-//! step and journaled. The selected node's settings are under the canvas: combo boxes and number
+//! step and journaled. The selected node's settings are above the canvas: combo boxes and number
 //! fields with names, so they work from the keyboard. Where a node sits is the window's view only.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -211,9 +211,9 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         for (id, p) in placed {
             s.positions.entry(id).or_insert(p);
         }
-        egui::TopBottomPanel::bottom(egui::Id::unique("attr-node-settings")).resizable(false).show_inside(ui, |ui| {
-            settings = node_settings(&app.doc.scene, ui, s.editor.selected);
-        });
+        // The selected node's settings, above the canvas.
+        settings = node_settings(&app.doc.scene, ui, s.editor.selected);
+        ui.separator();
         let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
         edits = s.editor.show(ui, SALT, &src, Limits { max_nodes: MAX_NODES, max_links: MAX_LINKS });
         let layer = ui.layer_id();
@@ -324,7 +324,7 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
         NodeKind::Number { value } => number(ui, value, tl!("Value"), &mut done),
         NodeKind::Time { frame } => done |= ui.checkbox(frame, tl!("In frames")).changed(),
     });
-    (done && k != node.kind).then(|| Command::AttrGraph(GraphCommand::Set { id, node: k }))
+    (done && k != node.kind).then_some(Command::AttrGraph(GraphCommand::Set { id, node: k }))
 }
 
 /// Apply one editor edit as an `attr_graph` command.
