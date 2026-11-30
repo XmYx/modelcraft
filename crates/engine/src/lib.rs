@@ -18,6 +18,7 @@ mod groups;
 pub mod hair;
 mod layers;
 pub mod organize;
+pub mod path_follow;
 pub mod procedural;
 pub mod record;
 #[cfg(test)]
@@ -78,6 +79,8 @@ mod hair_tests;
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod path_follow_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]

@@ -88,6 +88,8 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+#[cfg(test)]
+mod path_follow_ui_tests;
 mod picture_viewer;
 mod plugin_ui;
 #[cfg(test)]
