@@ -326,6 +326,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_cluster` | `mesh`, `points?`, `weights?`, `radius?` (every point within it of the centre, with a smooth falloff), `center?` [x, y, z] in the mesh's space, `name?` |
 | `set_cluster_weights` | `id`, `points`, `weight` (0 takes them out) |
 | `move_in_stack` | `id`, `delta` (negative: earlier) |
+| `retarget` | `from`, `to` (the top joints of the two skeletons), `map?` (`[[source name, target name], …]`; by name without it, ignoring case, namespaces and punctuation), `start?`, `end?` (the playback range), `step` (default 1), `rest_frame?` (the frame both stand in the same rest pose; the current frame), `translate` (default true: the top joint moves too, scaled by the roots' heights) |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute

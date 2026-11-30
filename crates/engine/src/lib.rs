@@ -22,6 +22,7 @@ pub mod procedural;
 pub mod record;
 #[cfg(test)]
 mod record_tests;
+pub mod retarget;
 pub mod rig;
 pub mod sim;
 pub mod sim_bake;
@@ -80,6 +81,8 @@ mod organize_tests;
 mod paint_tests;
 #[cfg(test)]
 mod procedural_tests;
+#[cfg(test)]
+mod retarget_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]

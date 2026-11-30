@@ -311,6 +311,26 @@ pub enum RigCommand {
         id: ObjectId,
         delta: i32,
     },
+    /// Move the skeleton under `to` the way the skeleton under `from` moves, joints paired by
+    /// name (or by `map`, `[source name, target name]` pairs), both standing in the same rest pose
+    /// at `rest_frame` (the current frame without it); keys over `start`..`end` (the playback
+    /// range) every `step` frames; `translate` (the default) moves the top joint too.
+    Retarget {
+        from: ObjectId,
+        to: ObjectId,
+        #[serde(default)]
+        map: Vec<[String; 2]>,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+        #[serde(default = "one_frame")]
+        step: f64,
+        #[serde(default)]
+        rest_frame: Option<f64>,
+        #[serde(default = "yes")]
+        translate: bool,
+    },
 }
 
 fn one_weight() -> f32 {
@@ -361,6 +381,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_cluster", "Make a cluster of points that follows its own transform: mesh, points?, weights?, radius? (soft falloff), center?, name?"),
     ("set_cluster_weights", "Set the weight of points in a cluster: id, points, weight"),
     ("move_in_stack", "Reorder a deformer in its mesh's deformer stack: id, delta"),
+    (
+        "retarget",
+        "Move one skeleton the way another moves, joints paired by name: from, to (root joints), map? [[source, target]], start?, end?, step (default 1), rest_frame?, translate (default true)",
+    ),
 ];
 
 impl RigCommand {
@@ -397,6 +421,7 @@ impl RigCommand {
             RigCommand::AddCluster { .. } => "Add cluster",
             RigCommand::SetClusterWeights { .. } => "Cluster weights",
             RigCommand::MoveInStack { .. } => "Reorder deformers",
+            RigCommand::Retarget { .. } => "Retarget motion",
         }
         .into()
     }
@@ -453,6 +478,9 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddCluster { .. }
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
+        RigCommand::Retarget { from, to, map, start, end, step, rest_frame, translate } => {
+            return crate::retarget::retarget(doc, *from, *to, map, *start, *end, *step, *rest_frame, *translate, out);
+        }
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {
                 Some(p) => {

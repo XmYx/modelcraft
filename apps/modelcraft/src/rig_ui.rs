@@ -37,10 +37,11 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    Retarget,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 28] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +69,7 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::Retarget,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +101,7 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
         }
     }
 
@@ -131,6 +134,7 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::Retarget => "rig.retarget",
         }
     }
 
@@ -245,6 +249,30 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::Retarget => {
+            // From the skeleton selected first to the active one; their top joints are the roots.
+            let root = |app: &ModelApp, id: ObjectId| {
+                let mut r = id;
+                while let Some(p) = app.doc.scene.get(r).and_then(|o| o.parent).filter(|p| is_joint(app, *p)) {
+                    r = p;
+                    if r == id {
+                        break;
+                    }
+                }
+                r
+            };
+            let to = app.active().filter(|id| is_joint(app, *id)).map(|id| root(app, id));
+            let from = app.selection.iter().copied().filter(|id| is_joint(app, *id)).map(|id| root(app, id)).find(|r| Some(*r) != to);
+            let (Some(from), Some(to)) = (from, to) else {
+                app.status = tl!("Select a joint of the moving skeleton, then a joint of the skeleton to move");
+                return;
+            };
+            let cmd = RigCommand::Retarget { from, to, map: Vec::new(), start: None, end: None, step: 1.0, rest_frame: None, translate: true };
+            if app.run(Command::Rig(cmd)) {
+                app.status =
+                    crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }
