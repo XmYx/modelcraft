@@ -142,6 +142,7 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
                     layer.mask = Arc::default();
                     layer.finer.clear();
                     layer.anchor = Arc::default();
+                    layer.morph = Arc::default();
                     for sh in &mut layer.shapes {
                         sh.delta = Arc::default();
                     }
@@ -237,6 +238,7 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
                     sh.delta = Arc::new(delta);
                 }
                 layer.anchor = Arc::new(bulk.anchor);
+                layer.morph = Arc::new(bulk.morph);
                 if layer.topology.is_some()
                     && let Some(entry) = env.blobs.get(&topology_key(id, s.id))
                 {
@@ -349,6 +351,7 @@ mod tests {
                                 shapes: vec![modelcraft_scene::ShapeLayer { name: "Brow".into(), strength: 0.5, delta: Arc::new(vec![Vec3::Y; n]) }],
                                 active_shape: Some(0),
                                 anchor: Arc::new(vec![Vec3::ONE; n]),
+                                morph: Arc::new(vec![Vec3::NEG_ONE; n]),
                                 level: 0,
                                 topology: Some(Arc::new(Primitive::Cube { size: Vec3::ONE, segments: 1 }.build().unwrap())),
                                 patches: Arc::new(vec![3, 3, 1, 1, 1, 2]),

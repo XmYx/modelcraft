@@ -517,3 +517,23 @@ fn a_rotation_a_few_ulps_off_unit_length_is_kept() {
     let t = Transform { rotation: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 2.0), ..Transform::default() };
     assert_eq!(t.sanitized().rotation, glam::Quat::IDENTITY);
 }
+
+#[test]
+fn hostile_stamp_pictures_are_repaired_on_load() {
+    let good = modelcraft_sculpt::StampPicture::new("ok", 4, vec![200; 16]).unwrap();
+    let px: Vec<String> = good.pixels.iter().map(|v| v.to_string()).collect();
+    let json = format!(
+        r#"{{"objects":[],"stamps":[
+            {{"id":1,"name":"huge","side":65536,"pixels":[]}},
+            {{"id":2,"name":"short","side":8,"pixels":[1,2,3]}},
+            {{"id":3,"name":"forged","side":4,"pixels":[{px}]}},
+            {{"id":{id},"name":"again","side":4,"pixels":[{px}]}}
+        ]}}"#,
+        px = px.join(","),
+        id = good.id
+    );
+    let s: Scene = serde_json::from_str::<Scene>(&json).unwrap().repaired().unwrap();
+    assert_eq!(s.stamps.len(), 1, "bad pictures dropped, the repeat merged");
+    assert_eq!(s.stamps[0].id, good.id, "the forged id is replaced by the one the values give");
+    assert_eq!(s.stamps[0].name, "forged");
+}

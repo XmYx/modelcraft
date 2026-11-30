@@ -151,6 +151,8 @@ pub struct LayerBlob {
     /// Offsets of the shape layers, in their order.
     pub shapes: Vec<Vec<Vec3>>,
     pub anchor: Vec<Vec3>,
+    /// The morph target (empty: none).
+    pub morph: Vec<Vec3>,
 }
 
 /// Most point arrays one layer blob may list (detail levels plus shape layers).
@@ -186,11 +188,11 @@ fn read_point_arrays(r: &mut Rd) -> Result<Vec<Vec<Vec3>>> {
 }
 
 /// Version 2 adds the detail-level displacements, the shape-layer offsets and the anchor after
-/// the version 1 body (positions, mask).
+/// the version 1 body (positions, mask); version 3 adds the morph target after those.
 pub fn write_layer(l: &modelcraft_scene::SculptLayer) -> Vec<u8> {
     let mut out = Vec::with_capacity(32 + l.positions.len() * 12 + l.mask.len() * 4);
     out.extend_from_slice(b"MCSL");
-    put(&mut out, 2);
+    put(&mut out, 3);
     put_points(&mut out, &l.positions);
     put(&mut out, l.mask.len() as u32);
     for m in l.mask.iter() {
@@ -205,6 +207,7 @@ pub fn write_layer(l: &modelcraft_scene::SculptLayer) -> Vec<u8> {
         put_points(&mut out, &sh.delta);
     }
     put_points(&mut out, &l.anchor);
+    put_points(&mut out, &l.morph);
     out
 }
 
@@ -214,7 +217,7 @@ pub fn read_layer(b: &[u8]) -> Result<LayerBlob> {
         return Err(FormatError::Malformed("not a sculpt layer blob".into()));
     }
     let version = r.u32()?;
-    if !(1..=2).contains(&version) {
+    if !(1..=3).contains(&version) {
         return Err(FormatError::Malformed("not a sculpt layer blob".into()));
     }
     let positions = read_points(&mut r)?;
@@ -231,6 +234,9 @@ pub fn read_layer(b: &[u8]) -> Result<LayerBlob> {
         out.shapes = read_point_arrays(&mut r)?;
         out.anchor = read_points(&mut r)?;
     }
+    if version >= 3 {
+        out.morph = read_points(&mut r)?;
+    }
     Ok(out)
 }
 
@@ -245,7 +251,14 @@ mod tests {
         let m = Primitive::Torus { radius: 1.0, tube: 0.3, segments: 12, sides: 8 }.build().unwrap();
         assert_eq!(read_mesh(&write_mesh(&m)).unwrap(), m);
         let p = vec![Vec3::X, Vec3::Y];
-        let l = LayerBlob { positions: p.clone(), mask: vec![0.5], finer: vec![vec![Vec3::Z; 3], vec![]], shapes: vec![p.clone()], anchor: p.clone() };
+        let l = LayerBlob {
+            positions: p.clone(),
+            mask: vec![0.5],
+            finer: vec![vec![Vec3::Z; 3], vec![]],
+            shapes: vec![p.clone()],
+            anchor: p.clone(),
+            morph: vec![Vec3::Z, Vec3::NEG_Z],
+        };
         let layer = modelcraft_scene::SculptLayer {
             positions: p.clone().into(),
             mask: vec![0.5].into(),
@@ -254,6 +267,7 @@ mod tests {
             shapes: vec![modelcraft_scene::ShapeLayer { name: "A".into(), strength: 1.0, delta: p.clone().into() }],
             active_shape: None,
             anchor: p.clone().into(),
+            morph: vec![Vec3::Z, Vec3::NEG_Z].into(),
             topology: None,
             ..Default::default()
         };
