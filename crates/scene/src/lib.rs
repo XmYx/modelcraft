@@ -368,6 +368,23 @@ pub enum StepOp {
         verts: Vec<u32>,
         #[serde(flatten)]
         options: modelcraft_ops::slide::SmoothOptions,
+    /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
+    CollapseToPoint {
+        elements: modelcraft_ops::polyedit::Elements,
+    /// A centre vertex and a fan of triangles in each listed face (all faces when empty),
+    /// the centre moved along the face normal by `offset`.
+    Poke {
+        faces: Vec<u32>,
+        #[serde(default, skip_serializing_if = "f32_is_zero")]
+        offset: f32,
+    /// Turn each listed inner edge one step around the faces beside it.
+    SpinEdges {
+        edges: Vec<u32>,
+    /// Join flat pairs of triangles into quads (within `faces`, all when empty) when their
+    /// normals differ by at most `angle` degrees.
+    Quadrangulate {
+        faces: Vec<u32>,
+        angle: f32,
     },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
@@ -676,6 +693,10 @@ impl StepOp {
             StepOp::Slide { .. } => "Slide",
             StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
             StepOp::SmoothVertices { .. } => "Smooth vertices",
+            StepOp::CollapseToPoint { .. } => "Collapse to point",
+            StepOp::Poke { .. } => "Poke faces",
+            StepOp::SpinEdges { .. } => "Spin edges",
+            StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::AddPolygon { .. } => "Add polygon",
@@ -723,6 +744,9 @@ impl StepOp {
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
             StepOp::Slide { ids, .. } => ids.len() * 4,
             StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
+            StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
+            StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
+            StepOp::SpinEdges { edges } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
             StepOp::ProjectUvs { faces, .. } => faces.len() * 4,
             StepOp::Seams { edges } => edges.len() * 8,
