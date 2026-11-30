@@ -79,6 +79,7 @@ pub enum Action {
     VariantsPanel,
     SceneNodes,
     IconPalettes,
+    TimeBar,
     About,
     SaveIncremental,
     SelectLoop,
@@ -222,6 +223,7 @@ pub fn all() -> Vec<Action> {
         VariantsPanel,
         SceneNodes,
         IconPalettes,
+        TimeBar,
         Palette,
         KeyboardShortcuts,
         NextPanel,
@@ -443,6 +445,7 @@ impl Action {
             VariantsPanel => tl!("Variants Panel"),
             SceneNodes => tl!("Scene Nodes…"),
             IconPalettes => tl!("Icon Palettes"),
+            TimeBar => tl!("Time Bar"),
             About => tl!("About ModelCraft"),
             SaveIncremental => tl!("Save Incremental"),
             SelectLoop => tl!("Select Edge Loop"),
@@ -596,6 +599,7 @@ impl Action {
             VariantsPanel => "view.variants",
             SceneNodes => "view.scene_nodes",
             IconPalettes => "view.icon_palettes",
+            TimeBar => "view.time_bar",
             About => "help.about",
         };
         s.to_string()
