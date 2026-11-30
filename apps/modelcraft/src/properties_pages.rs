@@ -1,6 +1,6 @@
 //! Properties as pages: a row of tabs (All, Basic, Coordinates, Object, Material, Rig, Tags,
 //! History) chooses which sections the panel shows. A click shows one page, Shift+click adds or
-//! removes a page, All shows every section as one scroll (the default).
+//! removes a page, All shows every section but Basic as one scroll (the default).
 //!
 //! The Basic page gathers what every object has: its name, layer, visibility, whether renders
 //! include it, see-through drawing and a display colour for the viewport.
@@ -130,14 +130,13 @@ fn org(app: &mut ModelApp, c: OrganizeCommand) {
     app.run(Command::Organize(c));
 }
 
-/// The Basic page of object `id`.
+/// The Basic page of object `id`. It shows when its tab is chosen, not under All: everything on
+/// it is also in the tree, the header and Organization, and All keeps the long scroll short.
 pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    let only = !app.props_pages.all() && app.props_pages.shows(Page::Basic);
-    let mut header = egui::CollapsingHeader::new(tl!("Basic")).default_open(false);
-    if only {
-        header = header.open(Some(true));
+    if app.props_pages.all() {
+        return;
     }
-    header.show(ui, |ui| {
+    egui::CollapsingHeader::new(tl!("Basic")).open(Some(true)).show(ui, |ui| {
         // Name: typed into a draft, renamed when the field is left.
         ui.horizontal(|ui| {
             ui.label(tl!("Name"));
