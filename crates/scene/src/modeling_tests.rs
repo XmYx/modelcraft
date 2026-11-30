@@ -151,6 +151,7 @@ fn the_paint_steps_round_trip_and_default_cleanly() {
             color: [1.0, 0.5, 0.0, 1.0],
             erase: true,
             falloff: modelcraft_sculpt::brush::Falloff::Sharp,
+            pressure: vec![1.0, 0.25],
         },
         StepOp::FillColor { color: [0.2, 0.3, 0.4, 1.0], verts: vec![1, 2] },
         StepOp::FillColor { color: [0.2, 0.3, 0.4, 1.0], verts: vec![] },
@@ -173,6 +174,7 @@ fn the_paint_steps_round_trip_and_default_cleanly() {
         color: [1.0, 0.0, 0.0, 1.0],
         erase: false,
         falloff: modelcraft_sculpt::brush::Falloff::Constant,
+        pressure: Vec::new(),
     });
     let e = ev.evaluate(&sc, id);
     assert!(e.errors.is_empty() && e.mesh.has_colors());

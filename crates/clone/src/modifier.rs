@@ -19,15 +19,22 @@
 //! times formula nodes); over the cap, or when it does not parse, the modifier changes nothing and
 //! [`Modifier::problem`] says why.
 //!
+//! A modifier may carry a **weight map**: a weight from 0 to 1 per clone, by its place in the
+//! layout. It multiplies the change, so a clone with weight 0 is left out (a clone selection is a
+//! map of ones and zeros). Clones past the end of the map have weight 0. [`parse_indices`] reads
+//! the clone numbers a person types ("0-4, 7, 10-20:2") and [`set_weights`] writes them into a map.
+//!
 //! Several modifiers apply one after the other, in order. Everything is total and bounded: every
 //! parameter is sanitized first, so hostile numbers give finite transforms, and the number of
 //! clones never changes.
+
+use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use modelcraft_anim::expr::Expr;
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, CloneSet, MAX_DEG, MAX_LEN, MIN_SCALE};
+use crate::{Axis, CloneSet, MAX_CLONES, MAX_DEG, MAX_LEN, MIN_SCALE};
 
 /// Most steps one formula modifier takes in one run: the clones times the nodes of its formula.
 pub const MAX_FORMULA_WORK: usize = 1 << 21;
@@ -247,6 +254,60 @@ pub struct Modifier {
     /// How far toward `tint` (0 to 1) a clone with factor 1 goes.
     #[serde(default)]
     pub tint_mix: f32,
+    /// A weight per clone (see the module notes); `None` weighs every clone 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<Arc<Vec<f32>>>,
+}
+
+/// Longest text [`parse_indices`] reads.
+pub const MAX_INDEX_TEXT: usize = 4096;
+
+/// The clone numbers in `text`: numbers and ranges (`3`, `0-4`, `10-20:2` for every second one)
+/// separated by commas or spaces, sorted and without repeats. Numbers at or past `count` are
+/// left out. Bounded: the text is at most [`MAX_INDEX_TEXT`] long and every range is cut to
+/// `count`, so the work is at most the text length times `count`.
+pub fn parse_indices(text: &str, count: usize) -> Result<Vec<u32>, String> {
+    if text.len() > MAX_INDEX_TEXT {
+        return Err(format!("the list is longer than {MAX_INDEX_TEXT} characters"));
+    }
+    let count = count.min(MAX_CLONES);
+    let mut keep = vec![false; count];
+    let number = |s: &str| s.trim().parse::<u64>().map_err(|_| format!("{:?} is not a clone number", s.trim()));
+    for part in text.split([',', ' ', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        let (range, step) = match part.split_once(':') {
+            Some((r, s)) => (r, number(s)?.max(1)),
+            None => (part, 1),
+        };
+        let (a, b) = match range.split_once('-') {
+            Some((a, b)) => (number(a)?, number(b)?),
+            None => {
+                let a = number(range)?;
+                (a, a)
+            }
+        };
+        let (lo, hi) = (a.min(b), a.max(b).min(count as u64));
+        let mut i = lo;
+        while i <= hi && i < count as u64 {
+            keep[i as usize] = true;
+            i = i.saturating_add(step);
+        }
+    }
+    Ok(keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i as u32).collect())
+}
+
+/// A weight map for `count` clones: `current` (or, with none, every clone at 0), with `indices`
+/// set to `weight`.
+pub fn set_weights(current: Option<&[f32]>, indices: &[u32], weight: f32, count: usize) -> Vec<f32> {
+    let count = count.min(MAX_CLONES);
+    let mut w: Vec<f32> = current.map(|c| c.iter().take(count).copied().collect()).unwrap_or_default();
+    w.resize(count, 0.0);
+    let weight = finite_or(weight, 0.0).clamp(0.0, 1.0);
+    for i in indices {
+        if let Some(v) = w.get_mut(*i as usize) {
+            *v = weight;
+        }
+    }
+    w
 }
 
 /// What a modifier needs to know about the world when it runs.
@@ -280,6 +341,7 @@ impl Modifier {
             uniform_scale: true,
             tint: [1.0, 0.4, 0.2],
             tint_mix: 0.0,
+            weights: None,
         })
     }
 
@@ -343,6 +405,21 @@ impl Modifier {
             uniform_scale: self.uniform_scale,
             tint: self.tint.map(|c| finite_or(c, 0.0).clamp(0.0, 1.0)),
             tint_mix: finite_or(self.tint_mix, 0.0).clamp(0.0, 1.0),
+            weights: self.weights.map(|w| {
+                if w.len() <= MAX_CLONES && w.iter().all(|v| (0.0..=1.0).contains(v)) {
+                    w
+                } else {
+                    Arc::new(w.iter().take(MAX_CLONES).map(|v| finite_or(*v, 0.0).clamp(0.0, 1.0)).collect())
+                }
+            }),
+        }
+    }
+
+    /// The weight map's weight for clone `index` (1 without a map).
+    pub fn clone_weight(&self, index: u32) -> f32 {
+        match &self.weights {
+            None => 1.0,
+            Some(w) => w.get(index as usize).copied().filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
         }
     }
 
@@ -367,7 +444,7 @@ impl Modifier {
             if !(s.is_finite() && q.is_finite() && t.is_finite()) {
                 continue;
             }
-            let w = finite_or((ctx.weight)(t), 0.0).clamp(0.0, 1.0);
+            let w = finite_or((ctx.weight)(t), 0.0).clamp(0.0, 1.0) * m.clone_weight(inst.index);
             let k = m.strength * w;
             if k == 0.0 {
                 continue;

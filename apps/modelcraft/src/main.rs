@@ -18,12 +18,21 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+#[cfg(test)]
+mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod capture;
+mod capture_ui;
+#[cfg(test)]
+mod capture_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
+mod clone_weights_ui;
+#[cfg(test)]
+mod clone_weights_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -154,6 +163,8 @@ mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
 #[cfg(test)]
+mod sculpt_cloth_ui_tests;
+#[cfg(test)]
 mod sculpt_curve_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
@@ -172,6 +183,8 @@ mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;
+#[cfg(test)]
+mod sim_keys_ui_tests;
 #[cfg(test)]
 mod sim_kinds_ui_tests;
 #[cfg(test)]
