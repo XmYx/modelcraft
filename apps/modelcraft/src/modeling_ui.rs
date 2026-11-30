@@ -66,7 +66,7 @@ impl State {
 }
 
 /// Add `op` as a step and open its options window.
-fn begin(app: &mut ModelApp, op: StepOp) {
+pub(crate) fn begin(app: &mut ModelApp, op: StepOp) {
     // A window that is still open is applied before the next tool starts.
     apply(app);
     let Some(id) = app.edit_target() else {
@@ -129,6 +129,8 @@ fn title(op: &StepOp) -> String {
         StepOp::Bevel { .. } => tl!("Bevel Options"),
         StepOp::BevelVertices { .. } => tl!("Bevel Vertices Options"),
         StepOp::LoopCut { .. } => tl!("Loop Cut Options"),
+        StepOp::BridgeLoops { .. } => tl!("Bridge Options"),
+        StepOp::GridFill { .. } => tl!("Grid Fill Options"),
         _ => tl!("Options"),
     }
 }
@@ -241,6 +243,8 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
             rs.push(check(ui, place, symmetric, tl!("Symmetric")));
             rs.push(num(ui, place, profile, 0.01, -1.0..=1.0, tl!("Spacing curve")));
         }
+        StepOp::BridgeLoops { segments, .. } => rs.push(int(ui, place, segments, 1..=modelcraft_engine::ops::bridge::MAX_SEGMENTS, tl!("Rows"))),
+        StepOp::GridFill { offset, .. } => rs.push(int(ui, place, offset, 0..=4096, tl!("Corner offset"))),
         _ => {}
     }
     rs

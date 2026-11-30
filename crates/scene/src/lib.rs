@@ -353,6 +353,19 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Join two runs of border edges with `segments` rows of quads (a lone edge stands for its
+    /// whole border loop).
+    BridgeLoops {
+        edges: Vec<u32>,
+        #[serde(default = "one", skip_serializing_if = "u32_is_one")]
+        segments: u32,
+    },
+    /// Close the hole bordered by the edges with a grid of quads; `offset` turns the corners.
+    GridFill {
+        edges: Vec<u32>,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        offset: u32,
+    },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
         points: Vec<modelcraft_ops::cut::PenPoint>,
@@ -657,6 +670,8 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::BridgeLoops { .. } => "Bridge edge loops",
+            StepOp::GridFill { .. } => "Grid fill",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::AddPolygon { .. } => "Add polygon",
@@ -702,6 +717,7 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
             StepOp::ProjectUvs { faces, .. } => faces.len() * 4,
             StepOp::Seams { edges } => edges.len() * 8,

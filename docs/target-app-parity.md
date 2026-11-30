@@ -245,7 +245,7 @@ Weight: 9
 | Quadrangulate (triangles to quads) | C M | M | S | |
 | Spin edges, poke faces | C M | M | S | |
 | Bridge two faces, fill a hole | C M Z | D | M | Both as history steps |
-| Bridge edge loops, grid fill | C M Z | M | M | |
+| Bridge edge loops, grid fill | C M Z | D | M | Bridge Edge Loops… joins two border runs (whole holes or open runs of the same length; one edge picks a whole hole) with rows of quads, matched for the least twist; Grid Fill… closes a hole with an even border with a Coons-patch grid of quads, the corners turnable; both live options windows, history steps, one undo step (`crates/ops/src/bridge.rs`) |
 | Separate, combine, detach and duplicate faces | C M Z | M | S | |
 | Shell / solidify (give thickness) | C M Z | D | S | A Thicken object: both sides, outward or inward, an open sheet closing with a rim into a solid, a closed mesh becoming a hollow shell; live |
 | Smooth and relax vertices | C M Z | M | S | Sculpt smooth brush only |

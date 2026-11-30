@@ -11,6 +11,7 @@
 pub mod array;
 pub mod bevel;
 pub mod boolean;
+pub mod bridge;
 pub mod bvh;
 pub mod connect;
 pub mod cut;
