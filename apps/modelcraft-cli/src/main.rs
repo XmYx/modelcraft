@@ -5,6 +5,7 @@
 
 mod bake_cmd;
 mod bench_cmd;
+mod fonts;
 mod hair_cmd;
 mod macro_cmd;
 mod render_cmd;
@@ -87,6 +88,8 @@ fn usage() -> String {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Text generators need the app's fonts (scripts, renders and projects made in the window).
+    fonts::register();
     let r = match args.first().map(String::as_str) {
         None | Some("-h" | "--help") => {
             print!("{}", usage());
