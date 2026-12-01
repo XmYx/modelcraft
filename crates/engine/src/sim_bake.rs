@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use modelcraft_scene::attr::FORCE_STRENGTH;
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene, StepOp};
 use modelcraft_sim::cloth::{ClothDesc, ClothSettings, ClothSolver, ColliderMesh, ColliderProvider};
 use modelcraft_sim::coupled::{CoupledWorld, PushingCloth};
@@ -154,10 +155,21 @@ pub fn force_set(scene: &Scene, takes: Takes, timing: SimTiming) -> ForceSet {
             } else {
                 vec![scene.world_matrix_at(id, timing.start_frame)]
             };
-            ForceTrack { settings, motion }
+            // A keyed strength is sampled at every frame, like the motion.
+            let strengths = if scene.anim.curve(id, FORCE_STRENGTH).is_some() {
+                (0..timing.frame_count()).map(|i| strength_at(scene, id, settings, timing.frame_of(i))).collect()
+            } else {
+                Vec::new()
+            };
+            ForceTrack { settings, motion, strengths }
         })
         .collect();
     ForceSet { tracks }
+}
+
+/// A force's strength at `frame`: its key curve there, or its setting.
+fn strength_at(scene: &Scene, id: ObjectId, settings: ForceSettings, frame: f64) -> f32 {
+    scene.anim.value_at(id, FORCE_STRENGTH, frame).map_or(settings.strength, |v| v as f32)
 }
 
 /// A hash of the force objects acting on `takes`: their settings and where they are at the start
@@ -169,6 +181,11 @@ pub fn forces_key(scene: &Scene, takes: Takes, timing: SimTiming) -> u64 {
         mix(id.0);
         for b in serde_json::to_string(&f).unwrap_or_default().bytes() {
             mix(u64::from(b));
+        }
+        if scene.anim.curve(id, FORCE_STRENGTH).is_some() {
+            for k in 0..timing.frame_count() {
+                mix(u64::from(strength_at(scene, id, f, timing.frame_of(k)).to_bits()));
+            }
         }
         for frame in [timing.start_frame, timing.end_frame] {
             for v in scene.world_matrix_at(id, frame).to_cols_array() {
