@@ -1,0 +1,1 @@
+- Mesh ▸ Bake to Mesh turns a generator (a boolean, text, extrude, array, symmetry, smooth cage or clones) into an ordinary mesh you can edit point by point.

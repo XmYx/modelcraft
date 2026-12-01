@@ -1,0 +1,1 @@
+| 2026-12-01 | Bake to Mesh: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes an editable mesh of exactly what it shows, its inputs removed, in one undo step (Mesh menu, palette, `bake_to_mesh`); refused with a reason for a generator with an error or instanced clones; engine tests and kittest |

@@ -23,6 +23,8 @@ mod attr_nodes_ui;
 mod attr_nodes_ui_tests;
 #[cfg(test)]
 mod bake_attach_ui_tests;
+#[cfg(test)]
+mod bake_mesh_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;

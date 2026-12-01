@@ -263,6 +263,12 @@ pub enum Command {
     Collapse {
         id: ObjectId,
     },
+    /// Replace a generator (generator, spline generator, array, symmetry, smooth cage or clone
+    /// generator) with a mesh object of what it shows. The inputs it used are removed; its
+    /// other children, name, transform and material stay.
+    BakeToMesh {
+        id: ObjectId,
+    },
     /// Protect objects from edits (or allow them again).
     SetLocked {
         ids: Vec<ObjectId>,
@@ -529,6 +535,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
     ("remove_step", "Remove a history step: id, index"),
     ("collapse", "Bake an object's history into its mesh: id"),
+    ("bake_to_mesh", "Replace a generator, array, symmetry, smooth cage or clone generator with a mesh of what it shows (its inputs are removed): id"),
     ("set_locked", "Protect objects from edits or allow them again: ids, locked"),
     ("set_template", "Show objects for reference only (not picked in the viewport): ids, template"),
     ("add_selection_set", "Remember a selection: name, ids"),
@@ -610,6 +617,7 @@ impl Command {
             Command::EnableStep { .. } => "Toggle step".into(),
             Command::RemoveStep { .. } => "Remove step".into(),
             Command::Collapse { .. } => "Collapse history".into(),
+            Command::BakeToMesh { .. } => "Bake to mesh".into(),
             Command::SetLocked { locked: true, .. } => "Lock".into(),
             Command::SetLocked { .. } => "Unlock".into(),
             Command::SetTemplate { .. } => "Reference only".into(),

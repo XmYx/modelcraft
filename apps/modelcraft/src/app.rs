@@ -1038,6 +1038,13 @@ impl ModelApp {
                     self.components.clear();
                 }
             }
+            BakeToMesh => match self.selection.first().copied() {
+                // The engine says why when the object is not a generator or cannot be baked.
+                Some(id) => {
+                    self.run(Command::BakeToMesh { id });
+                }
+                None => self.status = tl!("Select a generator to bake it into a mesh"),
+            },
             SelectAll => {
                 if self.mode == SelectMode::Object {
                     self.selection = self.doc.scene.objects().iter().map(|o| o.id).collect();
