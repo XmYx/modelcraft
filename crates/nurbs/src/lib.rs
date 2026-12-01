@@ -631,6 +631,8 @@ mod loft;
 pub use loft::{MAX_SECTIONS, make_compatible};
 mod sheet;
 pub use sheet::{MAX_BIRAIL_SECTIONS, polygon};
+mod project;
+pub use project::{CurveOnSurface, MAX_INTERPOLATION_POINTS, MAX_PROJECT_SAMPLES, interpolate, project_curve};
 
 #[cfg(test)]
 mod tests;
