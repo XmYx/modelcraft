@@ -157,8 +157,15 @@ impl Composer<'_> {
 
     /// Parses one layer's text, `id` naming it for the layers it refers to.
     fn parse(&mut self, bytes: &[u8], id: &str) -> Result<(Layer, Stage)> {
-        if bytes.starts_with(b"PXR-USDC") {
-            return Err(FormatError::Unsupported(format!("USD: `{id}` is a binary crate file (.usdc); save it as .usda from the application that made it")));
+        if bytes.starts_with(super::crate_file::MAGIC) {
+            let (mut roots, stage, mut warnings) = super::crate_file::read(bytes, id, self.limits.max_data_bytes, &mut self.prims)?;
+            for r in roots.iter_mut() {
+                anchor(r, id, &mut warnings);
+            }
+            for w in warnings {
+                self.warn(w);
+            }
+            return Ok((Layer { roots, sublayers: Vec::new(), default_prim: None }, stage));
         }
         let head = String::from_utf8_lossy(bytes.get(..bytes.len().min(32)).unwrap_or_default()).to_ascii_lowercase();
         if !head.starts_with("#usda") {
@@ -211,11 +218,6 @@ impl Composer<'_> {
         let parsed = self.parse(&bytes, id);
         let layer = match parsed {
             Ok((layer, _)) => Some(Rc::new(layer)),
-            // A binary layer among text ones is skipped, not fatal.
-            Err(FormatError::Unsupported(m)) if m.contains("binary crate") => {
-                self.warn(m.trim_start_matches("USD: ").to_string());
-                None
-            }
             Err(e) => {
                 self.loading.pop();
                 return Err(e);
