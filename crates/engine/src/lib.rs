@@ -84,8 +84,6 @@ mod attr_graph_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
-mod picture_effector_tests;
-#[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod copy_weights_tests;
@@ -117,6 +115,8 @@ mod paint_tests;
 mod parts_tests;
 #[cfg(test)]
 mod path_follow_tests;
+#[cfg(test)]
+mod picture_effector_tests;
 #[cfg(test)]
 mod pose_tests;
 #[cfg(test)]

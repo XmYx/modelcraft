@@ -22,8 +22,7 @@ fn a_picture_field_drives_a_clone_modifier_per_clone() {
     let Some(ObjectKind::Field { field }) = d.scene.get(f).map(|o| o.kind.clone()) else { panic!("not a field") };
     let field = Field { shape: crate::field::Shape::Image { side: 8, pixels: Arc::new(pixels), size: 5.0, tile: false }, ..field };
     d.execute(Command::SetField { id: f, field }).unwrap();
-    d.execute(Command::SetTransform { id: f, transform: modelcraft_scene::Transform { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() } })
-        .unwrap();
+    d.execute(Command::SetTransform { id: f, transform: modelcraft_scene::Transform { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() } }).unwrap();
     let e = d.eval.evaluate(&d.scene, g);
     let heights: Vec<f32> = e.instances.unwrap().clones.instances.iter().map(|c| c.matrix.w_axis.y).collect();
     // The two clones on the black side stay down, the two on the white side are lifted.
