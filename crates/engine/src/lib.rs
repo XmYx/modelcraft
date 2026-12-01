@@ -100,6 +100,8 @@ mod formats_tests;
 #[cfg(test)]
 mod gltf_tests;
 #[cfg(test)]
+mod group_deformer_tests;
+#[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
 mod hair_geo_tests;

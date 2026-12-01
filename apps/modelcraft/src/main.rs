@@ -97,6 +97,8 @@ mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
 mod gpu;
+#[cfg(test)]
+mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
