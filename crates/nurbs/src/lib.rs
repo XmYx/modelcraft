@@ -629,6 +629,8 @@ impl Surface {
 
 mod loft;
 pub use loft::{MAX_SECTIONS, make_compatible};
+mod sheet;
+pub use sheet::{MAX_BIRAIL_SECTIONS, polygon};
 
 #[cfg(test)]
 mod tests;
