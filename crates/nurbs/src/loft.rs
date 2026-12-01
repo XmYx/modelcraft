@@ -168,7 +168,7 @@ pub fn make_compatible(curves: &[Curve]) -> Result<Vec<Curve>, NurbsError> {
 /// Solve `a · x = b` for several right-hand sides (the rows of `b` hold one row of every
 /// right-hand side), `a` being n × n, by Gaussian elimination with partial pivoting; `None` when
 /// `a` is singular.
-fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<Vec<[f64; 4]>>) -> Option<Vec<Vec<[f64; 4]>>> {
+pub(crate) fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<Vec<[f64; 4]>>) -> Option<Vec<Vec<[f64; 4]>>> {
     let n = a.len();
     if b.len() != n || a.iter().any(|r| r.len() != n) {
         return None;
