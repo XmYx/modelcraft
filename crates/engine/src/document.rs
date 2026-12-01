@@ -917,6 +917,7 @@ impl Document {
             | Command::SetMaterial { id, .. }
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
+            | Command::SetCageRenderLevels { id, .. }
             | Command::SetDeformer { id, .. }
             | Command::BindWrap { id }
             | Command::DeformerWeights { id, .. }
@@ -960,7 +961,7 @@ impl Document {
             Command::AddSmoothCage { input, levels } => {
                 let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Smooth cage");
-                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6) }, parent)?;
+                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6), render_levels: None }, parent)?;
                 if let Some(i) = input {
                     self.scene.reparent(*i, Some(cage))?;
                 }
@@ -1080,7 +1081,11 @@ impl Document {
                 _ => return invalid("not a primitive"),
             },
             Command::SetCageLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
-                ObjectKind::SmoothCage { levels: l } => *l = (*levels).min(6),
+                ObjectKind::SmoothCage { levels: l, .. } => *l = (*levels).min(6),
+                _ => return invalid("not a smooth cage"),
+            },
+            Command::SetCageRenderLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
+                ObjectKind::SmoothCage { render_levels, .. } => *render_levels = levels.map(|l| l.min(6)),
                 _ => return invalid("not a smooth cage"),
             },
             Command::SetArray { id, array } => match &mut self.scene.edit(*id)?.kind {

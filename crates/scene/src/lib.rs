@@ -887,6 +887,9 @@ pub enum ObjectKind {
     /// Shows its first mesh child subdivided `levels` times.
     SmoothCage {
         levels: u32,
+        /// Levels for final renders when they differ from the viewport's (none: the same).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_levels: Option<u32>,
     },
     Deformer {
         deformer: Deformer,
@@ -1564,6 +1567,12 @@ impl Scene {
 
     /// The inputs of a [`generator::Generator`]: every child that makes geometry for a generator
     /// that joins them, the first one for the others.
+    /// Whether a final render evaluates differently from the viewport (a smooth cage with its
+    /// own render levels).
+    pub fn has_render_levels(&self) -> bool {
+        self.objects.iter().any(|o| matches!(o.kind, ObjectKind::SmoothCage { levels, render_levels: Some(r) } if r != levels))
+    }
+
     pub fn generator_inputs(&self, id: ObjectId, generator: &generator::Generator) -> Vec<ObjectId> {
         let all = self.children(id).into_iter().filter(|c| self.get(*c).is_some_and(|o| o.kind.makes_geometry()));
         if generator.takes_many() { all.take(MAX_GENERATOR_INPUTS).collect() } else { all.take(1).collect() }

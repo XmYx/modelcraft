@@ -804,15 +804,37 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => {
             egui::CollapsingHeader::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
         }
-        ObjectKind::SmoothCage { levels } => {
+        ObjectKind::SmoothCage { levels, render_levels } => {
+            let render_levels = *render_levels;
             egui::CollapsingHeader::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
                 let mut l = *levels;
                 ui.horizontal(|ui| {
                     ui.label(tl!("Levels"));
                     let r = ui.add(egui::DragValue::new(&mut l).range(0..=6));
                     set_name(ui, &r, tl!("Smooth cage levels"));
-                    commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l }, || Command::SetCageLevels { id, levels: l }, id);
+                    commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l, render_levels }, || Command::SetCageLevels { id, levels: l }, id);
                 });
+                // Final renders may subdivide further (or less) than the viewport.
+                let mut own = render_levels.is_some();
+                let r = ui.checkbox(&mut own, tl!("Own render levels"));
+                set_name(ui, &r, tl!("Own render levels"));
+                if r.changed() {
+                    app.run(Command::SetCageRenderLevels { id, levels: own.then_some(l) });
+                }
+                if let Some(mut rl) = render_levels {
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Render levels"));
+                        let r = ui.add(egui::DragValue::new(&mut rl).range(0..=6));
+                        set_name(ui, &r, tl!("Smooth cage render levels"));
+                        commit_edit(
+                            app,
+                            &r,
+                            |o| o.kind = ObjectKind::SmoothCage { levels: l, render_levels: Some(rl) },
+                            || Command::SetCageRenderLevels { id, levels: Some(rl) },
+                            id,
+                        );
+                    });
+                }
                 ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::TEXT_DIM).small());
             });
         }
