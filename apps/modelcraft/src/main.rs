@@ -26,6 +26,9 @@ mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod bridge_ui;
+#[cfg(test)]
+mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
 mod capture;

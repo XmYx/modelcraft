@@ -1,0 +1,1 @@
+- Bridge Edge Loops joins two holes with rows of quads, and Grid Fill closes a hole with an even grid of quads.
