@@ -147,7 +147,7 @@ pub fn stitch(parts: &[(&PolyMesh, Mat4)], gap: f32) -> Result<PolyMesh, OpError
         inserts.push((*f, *c, along.into_iter().map(|(_, v)| v).collect()));
     }
     // Apply the inserts face by face, last corner first so earlier corners keep their places.
-    inserts.sort_by(|x, y| (x.0, std::cmp::Reverse(x.1)).cmp(&(y.0, std::cmp::Reverse(y.1))));
+    inserts.sort_by_key(|x| (x.0, std::cmp::Reverse(x.1)));
     for (f, c, vs) in inserts {
         if let Some(face) = faces.get_mut(f) {
             let at = (c + 1).min(face.len());
