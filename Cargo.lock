@@ -852,6 +852,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-codepage"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+
+[[package]]
 name = "craft-control"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -975,11 +980,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-material-graph"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "libm",
+ "rayon",
+]
+
+[[package]]
 name = "craft-mcmat"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
- "craft-zip",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-mcmat"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1007,8 +1032,8 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
  "craft-opc",
- "craft-xml",
- "craft-zip",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "miniz_oxide 0.9.1",
  "serde_json",
 ]
@@ -1026,12 +1051,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-mime"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "chrono",
+ "craft-codepage",
+ "encoding_rs",
+]
+
+[[package]]
 name = "craft-opc"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
- "craft-xml",
- "craft-zip",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "log",
  "thiserror 2.0.21",
 ]
@@ -1091,6 +1126,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-sbs"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "base64",
+ "craft-mime",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
+ "flate2",
+ "roxmltree",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-sbs-eval"
+version = "0.1.0"
+dependencies = [
+ "craft-material-graph",
+ "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
+ "craft-sbs",
+ "roxmltree",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-settings"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -1107,7 +1166,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
  "craft-image-codecs",
- "craft-xml",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "data-url",
  "flate2",
  "kurbo",
@@ -1178,9 +1237,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-xml"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "quick-xml",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-zip"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+dependencies = [
+ "flate2",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "craft-zip"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
 dependencies = [
  "flate2",
  "thiserror 2.0.21",
@@ -1475,6 +1554,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eabffdaee24bd1bf95c5ef7cec31260444317e72ea56c4c91750e8b7ee58d5f1"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
 ]
 
 [[package]]
@@ -2808,7 +2901,7 @@ dependencies = [
  "craft-gltf-anim",
  "craft-image-codecs",
  "craft-mesh",
- "craft-zip",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "glam 0.33.12",
  "modelcraft-anim",
  "modelcraft-mesh",
@@ -2880,9 +2973,11 @@ dependencies = [
  "craft-exr",
  "craft-hdr",
  "craft-image-codecs",
- "craft-mcmat",
+ "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
  "craft-render-core",
  "craft-render-gpu",
+ "craft-sbs-eval",
  "glam 0.33.12",
  "log",
  "modelcraft-hair",
@@ -3029,6 +3124,12 @@ dependencies = [
  "syn 2.0.119",
  "target-features",
 ]
+
+[[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "naga"
