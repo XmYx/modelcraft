@@ -19,7 +19,7 @@ pub const MAX_INPUTS: usize = 1_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ProceduralCommand {
-    /// Make a generator (`kind`: connect, thicken, reduce, boolean) around `inputs`, which move inside it;
+    /// Make a generator (`kind`: connect, thicken, reduce, boolean, fracture) around `inputs`, which move inside it;
     /// without any it makes small meshes of its own to work on, so a first click shows something.
     AddGenerator {
         kind: String,
@@ -32,8 +32,11 @@ pub enum ProceduralCommand {
 
 /// The `op` names of the `procedural` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add_generator", "Add a generator (connect, thicken, reduce, boolean) around inputs? (meshes or generators; none makes its own): kind, inputs?"),
-    ("set_generator", "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op}"),
+    ("add_generator", "Add a generator (connect, thicken, reduce, boolean, fracture) around inputs? (meshes or generators; none makes its own): kind, inputs?"),
+    (
+        "set_generator",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap}",
+    ),
 ];
 
 impl ProceduralCommand {
@@ -131,6 +134,7 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
             add(doc, "Sphere", Primitive::Sphere { radius: 0.35, segments: 24, rings: 12 }, Vec3::new(0.35, 0.35, 0.35))?;
         }
         "thicken" => add(doc, "Plane", Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }, Vec3::ZERO)?,
+        "fracture" => add(doc, "Cube", Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }, Vec3::ZERO)?,
         _ => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }, Vec3::ZERO)?,
     }
     Ok(())
