@@ -1,0 +1,1 @@
+- Spline ▸ Add Text Spline: the outlines of a text's letters as a spline, ready to extrude, sweep or edit point by point.
