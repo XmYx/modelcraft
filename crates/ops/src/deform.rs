@@ -1019,11 +1019,7 @@ impl Walk {
         let tangent: Vec<Vec3> = (0..n)
             .map(|i| {
                 // On a closed curve the seam's neighbours are across it.
-                let (a, b) = if closed && (i == 0 || i == n - 1) {
-                    (pts[n - 2], pts[1])
-                } else {
-                    (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)])
-                };
+                let (a, b) = if closed && (i == 0 || i == n - 1) { (pts[n - 2], pts[1]) } else { (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]) };
                 (b - a).normalize_or(Vec3::Y)
             })
             .collect();
