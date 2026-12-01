@@ -40,6 +40,7 @@ pub mod subdivide;
 pub mod thicken;
 pub mod triangulate2d;
 pub mod trim;
+pub mod wireframe;
 
 pub use modelcraft_mesh::{MeshError, PolyMesh, Polygon};
 

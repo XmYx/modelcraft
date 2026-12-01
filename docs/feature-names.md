@@ -129,6 +129,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
+| Wireframe (generator); Atoms, Atom radius, Bonds, Bond radius, Sides | balls on the points and tubes along the edges of a mesh | Generic geometry words; no reference product's generator name | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |

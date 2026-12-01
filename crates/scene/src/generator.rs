@@ -1,12 +1,12 @@
 //! Procedural generators: objects that make one mesh from the meshes inside them (connect,
-//! thicken, reduce, boolean, fracture), or from settings alone (text). Each is data with a [`Generator::run`] that turns the evaluated
+//! thicken, reduce, boolean, fracture, metaballs, volume, wireframe), or from settings alone (text). Each is data with a [`Generator::run`] that turns the evaluated
 //! inputs (in the generator's space) into one mesh; the evaluator re-runs it whenever an input or
 //! a setting changes, so the result stays live.
 
 use glam::Mat4;
 use modelcraft_ops::boolean::{self, BoolOp};
 use modelcraft_ops::thicken::{self, Direction};
-use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture, implicit};
+use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture, implicit, wireframe};
 use serde::{Deserialize, Serialize};
 
 /// Most characters in a text object (the text crate's own limit).
@@ -106,13 +106,28 @@ pub enum Generator {
         #[serde(default)]
         cell: f32,
     },
+    /// A ball on every point of the first mesh child ("atoms", `atom_radius`) and a tube along
+    /// every edge ("bonds", `bond_radius`), each with `sides` sides; balls are patch 0, tubes 1.
+    Wireframe {
+        atom_radius: f32,
+        bond_radius: f32,
+        sides: u32,
+        #[serde(default = "yes")]
+        atoms: bool,
+        #[serde(default = "yes")]
+        bonds: bool,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Most meshes one boolean folds together (each fold is a whole boolean).
 pub const MAX_BOOLEAN_INPUTS: usize = 16;
 
 /// The generator names, in menu order.
-pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture", "text", "metaballs", "volume"];
+pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture", "text", "metaballs", "volume", "wireframe"];
 
 impl Generator {
     pub fn default_of(kind: &str) -> Option<Generator> {
@@ -133,6 +148,7 @@ impl Generator {
             },
             "metaballs" => Generator::Metaballs { threshold: 0.3, cell: 0.0 },
             "volume" => Generator::Volume { blend: modelcraft_ops::implicit::Blend::Union, smooth: 0.2, cell: 0.0 },
+            "wireframe" => Generator::Wireframe { atom_radius: 0.05, bond_radius: 0.02, sides: 8, atoms: true, bonds: true },
             _ => return None,
         })
     }
@@ -147,6 +163,7 @@ impl Generator {
             Generator::Text { .. } => "text",
             Generator::Metaballs { .. } => "metaballs",
             Generator::Volume { .. } => "volume",
+            Generator::Wireframe { .. } => "wireframe",
         }
     }
 
@@ -161,6 +178,7 @@ impl Generator {
             Generator::Text { .. } => "Text",
             Generator::Metaballs { .. } => "Metaballs",
             Generator::Volume { .. } => "Volume",
+            Generator::Wireframe { .. } => "Wireframe",
         }
     }
 
@@ -202,6 +220,13 @@ impl Generator {
             Generator::Volume { blend, smooth, cell } => {
                 Generator::Volume { blend: *blend, smooth: finite(*smooth, 0.0).clamp(0.0, 1e4), cell: finite(*cell, 0.0).clamp(0.0, 1e4) }
             }
+            Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => Generator::Wireframe {
+                atom_radius: finite(*atom_radius, 0.05).abs().clamp(0.0, 1e4),
+                bond_radius: finite(*bond_radius, 0.02).abs().clamp(0.0, 1e4),
+                sides: (*sides).clamp(wireframe::MIN_SIDES, wireframe::MAX_SIDES),
+                atoms: *atoms,
+                bonds: *bonds,
+            },
         }
     }
 
@@ -271,6 +296,9 @@ impl Generator {
                 let cell = auto_cell(cell, inputs);
                 let (mesh, used) = implicit::volume(&parts, smooth, cell)?;
                 Ok((mesh, coarsened(cell, used)))
+            }
+            Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => {
+                wireframe::wireframe(first()?, &wireframe::Wireframe { atom_radius, bond_radius, sides, atoms, bonds }).map(|m| (m, Vec::new()))
             }
         }
     }

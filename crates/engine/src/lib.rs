@@ -181,3 +181,5 @@ mod trace_tests;
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod wireframe_tests;
