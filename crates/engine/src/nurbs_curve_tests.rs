@@ -110,3 +110,38 @@ fn a_nurbs_spline_round_trips_as_json_with_its_own_tag() {
     assert_ne!(broken, text);
     assert!(serde_json::from_str::<SplineSource>(&broken).is_err());
 }
+
+#[test]
+fn a_nurbs_loft_goes_exactly_through_its_nurbs_splines_and_follows_them() {
+    use modelcraft_scene::SplineGen;
+    let mut d = Document::new();
+    let loft = d.execute(Command::Spline(SplineCommand::AddGenerator { kind: "nurbs_loft".into(), inputs: vec![] })).unwrap().created[0];
+    assert_eq!(d.scene.get(loft).unwrap().name, "NURBS Loft");
+    let rings = d.scene.spline_children(loft);
+    assert_eq!(rings.len(), 3);
+    let e = d.eval.evaluate(&d.scene, loft);
+    assert!(e.errors.is_empty(), "{:?}", e.errors);
+    // The end rings sit at y = 0 and 2; the surface swells through the middle ring (radius 1.6 at
+    // y = 1; the kernel's tests check that it passes through it exactly).
+    let (lo, hi) = e.mesh.bounds();
+    assert!(lo.y.abs() < 1e-4 && (hi.y - 2.0).abs() < 1e-4, "{lo} {hi}");
+    let widest = e.mesh.positions().iter().map(|p| glam::Vec2::new(p.x, p.z).length()).fold(0.0f32, f32::max);
+    assert!((1.59..1.75).contains(&widest), "widest {widest}");
+    // Moving a control point of a section changes the surface.
+    let before = e.mesh.bounds();
+    d.execute(Command::Spline(SplineCommand::SetNurbsPoint { id: rings[1], index: 0, position: [2.0, 0.0, 0.0], weight: 1.0 })).unwrap();
+    let after = d.eval.evaluate(&d.scene, loft).mesh.bounds();
+    assert!(after.1.x > before.1.x + 0.5, "{before:?} {after:?}");
+    // The options are one undo step each.
+    let undo = d.undo.len();
+    let generator = SplineGen::NurbsLoft(modelcraft_scene::spline_gen::NurbsLoftOptions { degree: 1, tolerance: 0.01 });
+    d.execute(Command::Spline(SplineCommand::SetGenerator { id: loft, generator })).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(d.eval.evaluate(&d.scene, loft).errors.is_empty());
+    // An ordinary spline inside it is named in the error.
+    let plain = add(&mut d, "circle");
+    d.scene.reparent(plain, Some(loft)).unwrap();
+    let e = d.eval.evaluate(&d.scene, loft);
+    assert!(e.errors.iter().any(|m| m.message.contains("Circle") && m.message.contains("not a NURBS spline")), "{:?}", e.errors);
+    assert_eq!(e.mesh.face_count(), 0);
+}
