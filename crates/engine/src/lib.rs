@@ -115,6 +115,8 @@ mod sim_cloth_tests;
 #[cfg(test)]
 mod sim_force_tests;
 #[cfg(test)]
+mod sim_grab_tests;
+#[cfg(test)]
 mod sim_keys_tests;
 #[cfg(test)]
 mod sim_liquid_tests;

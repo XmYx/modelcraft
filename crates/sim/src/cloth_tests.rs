@@ -457,3 +457,96 @@ fn hostile_tear_settings_are_repaired_and_soft_bodies_do_not_tear() {
     assert_eq!(old.tear, 0.0);
     assert!(!serde_json::to_string(&ClothSettings::default()).unwrap().contains("tear"));
 }
+
+/// A 1 m sheet of 8 × 8 quads hanging from its top row, without collisions, with `grabs`.
+fn hung(grabs: Vec<ClothGrab>) -> ClothSolver {
+    let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+    let settings = ClothSettings { collide: false, pinned: top_row(8), grabs, ..ClothSettings::default() };
+    ClothSolver::new(desc(pts, quads, settings), None).unwrap()
+}
+
+/// The middle of the bottom edge of [`hung`].
+const TIP: usize = 76;
+
+#[test]
+fn a_grab_pulls_the_cloth_along_its_path_and_then_lets_go_or_holds() {
+    // The sheet hangs for 24 frames; then the middle of its bottom edge is pulled 0.6 m out of
+    // its plane over 12 frames.
+    let pull = ClothGrab::linear(vec![TIP as u32], 0.0, 25.0, [0.0, 0.0, 0.6], 12, false);
+    let mut s = hung(vec![pull.clone()]);
+    let c = run(&mut s, 72, 4);
+    let at = |c: &FrameCache, f: usize| c.frame(f).unwrap()[TIP];
+    // Before the grab it is the same cloth as one without it.
+    let mut plain = hung(Vec::new());
+    let p = run(&mut plain, 72, 4);
+    assert_eq!(p.frame(24).unwrap(), c.frame(24).unwrap());
+    // At the end of the path the vertex is where the path put it.
+    let pulled = at(&c, 36).z - at(&c, 24).z;
+    assert!((pulled - 0.6).abs() < 0.01, "pulled {pulled} m");
+    // Let go, it swings back toward the plane it hangs in.
+    let back = (37..72).map(|f| at(&c, f).z).fold(f32::MAX, f32::min);
+    assert!(back < 0.3, "it swung back to {back} m");
+    // Held, it stays where the path ended.
+    let mut held = hung(vec![ClothGrab { hold: true, ..pull }]);
+    let h = run(&mut held, 72, 4);
+    let stays = at(&h, 71).z - at(&h, 24).z;
+    assert!((stays - 0.6).abs() < 0.01, "held at {stays} m");
+}
+
+#[test]
+fn neighbours_within_the_radius_follow_less_the_farther_they_are() {
+    // A slack sheet without weight, so only the grab moves what it holds.
+    let reach = |radius: f32| {
+        let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+        let grabs = vec![ClothGrab::linear(vec![TIP as u32], radius, 1.0, [0.0, 0.0, 0.5], 6, true)];
+        let settings =
+            ClothSettings { stretch: 0.0, shear: 0.0, bend: 0.0, gravity: [0.0; 3], collide: false, pinned: top_row(8), grabs, ..ClothSettings::default() };
+        let mut s = ClothSolver::new(desc(pts, quads, settings), None).unwrap();
+        let c = run(&mut s, 8, 4);
+        let f = c.frame(7).unwrap();
+        // The grabbed vertex, its neighbours 0.125 m and 0.25 m away along the edge, and one 0.5 m up.
+        (f[TIP].z, f[TIP + 1].z, f[TIP + 2].z, f[TIP - 36].z)
+    };
+    let (tip, near, next, far) = reach(0.3);
+    let (_, near0, next0, far0) = reach(0.0);
+    assert!((tip - 0.5).abs() < 0.01, "the grabbed vertex is at {tip}");
+    // Weights (1 - d²/r²)²: 0.68 at 0.125 m, 0.09 at 0.25 m, none at 0.5 m.
+    // Against the same pull without a radius (the slack cloth still tugs a little).
+    assert!((near - near0 - 0.5 * 0.68).abs() < 0.08, "the near neighbour follows about two thirds: {near} against {near0}");
+    assert!(next - next0 > 0.0 && next - next0 < 0.1, "the next one a little: {next} against {next0}");
+    assert!((far - far0).abs() < 0.02, "beyond the radius the grab does not reach: {far} against {far0}");
+}
+
+#[test]
+fn a_grab_is_followed_at_a_bounded_speed_and_hostile_grabs_are_repaired() {
+    // A path that jumps 100 m in one frame is followed at the most speed a grab has.
+    let jump = ClothGrab { vertices: vec![TIP as u32], radius: 0.0, start: 1.0, path: vec![[0.0; 3], [0.0, 0.0, 100.0]], hold: true };
+    let mut s = hung(vec![jump]);
+    let c = run(&mut s, 3, 4);
+    let moved = c.frame(1).unwrap()[TIP].distance(c.frame(0).unwrap()[TIP]);
+    assert!(moved > 1.0 && moved <= MAX_GRAB_SPEED / FPS as f32 + 1e-3, "moved {moved} m in a frame");
+    // Hostile grabs: a start that is not a number, an empty vertex list, and wild numbers.
+    let mut bad = ClothSettings {
+        grabs: vec![
+            ClothGrab { vertices: vec![9999, TIP as u32, TIP as u32], radius: f32::NAN, start: f64::NAN, path: vec![[1.0; 3]], hold: false },
+            ClothGrab { vertices: vec![1], radius: 1e9, start: 3.0, path: vec![[f32::INFINITY, f32::NAN, 1e9]], hold: true },
+            ClothGrab { vertices: Vec::new(), radius: 0.0, start: 1.0, path: vec![[0.0; 3]], hold: false },
+        ],
+        ..ClothSettings::default()
+    };
+    bad.sanitize();
+    assert_eq!(bad.grabs.len(), 1);
+    assert_eq!(bad.grabs[0].radius, MAX_GRAB_RADIUS);
+    assert_eq!(bad.grabs[0].path, vec![[0.0, 0.0, MAX_GRAB_OFFSET]]);
+    let mut many = ClothSettings { grabs: vec![ClothGrab::linear(vec![1], 0.0, 1.0, [0.0, 1.0, 0.0], 4, false); MAX_GRABS + 10], ..ClothSettings::default() };
+    many.sanitize();
+    assert_eq!(many.grabs.len(), MAX_GRABS);
+    // A vertex past the end is ignored; the run stays finite and repeats exactly.
+    let odd = || {
+        let mut s = hung(vec![ClothGrab { vertices: vec![TIP as u32, 9999], radius: 0.5, start: 1.0, path: vec![[0.0; 3], [0.0, 1.0, 0.0]], hold: false }]);
+        run(&mut s, 12, 4)
+    };
+    let (a, b) = (odd(), odd());
+    assert!(a.frame(11).unwrap().iter().all(|p| p.is_finite()));
+    assert_eq!(a.checksum(), b.checksum());
+}
