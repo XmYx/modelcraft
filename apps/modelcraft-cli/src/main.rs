@@ -10,6 +10,8 @@ mod macro_cmd;
 mod render_cmd;
 mod script_cmd;
 #[cfg(test)]
+mod history_tests;
+#[cfg(test)]
 mod script_library_tests;
 #[cfg(test)]
 mod script_run_mcp_tests;
@@ -19,6 +21,7 @@ mod viewport_cmd;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use glam::Vec3;
@@ -69,6 +72,10 @@ Commands:
   uv-bench [--segments N] [--shape S] [--method lscm|abf|both] [--cut auto|meridian] [--relax N]
                                     unwrap a sphere (or tube, cone, torus, roundcube): time and distortion
   -h, --help | -V, --version
+
+Every command opens a project as it was saved, without replaying the undo history stored in it,
+and saves projects without one. --keep-history (anywhere on the line) replays the stored history
+on open and stores it again on save, as the app does.
 ";
 
 fn usage() -> String {
@@ -85,8 +92,19 @@ fn usage() -> String {
     )
 }
 
+/// `--keep-history`: open and save projects with their undo history (see [`load_with`]).
+static KEEP_HISTORY: AtomicBool = AtomicBool::new(false);
+
+fn keep_history() -> bool {
+    KEEP_HISTORY.load(Ordering::Relaxed)
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|x| x == "--keep-history") {
+        KEEP_HISTORY.store(true, Ordering::Relaxed);
+        args.retain(|x| x != "--keep-history");
+    }
     let r = match args.first().map(String::as_str) {
         None | Some("-h" | "--help") => {
             print!("{}", usage());
@@ -121,9 +139,17 @@ fn is_project(p: &Path) -> bool {
 
 /// Open a project, or import any other readable file into a new document.
 pub(crate) fn load(path: &str) -> Result<Document, String> {
+    load_with(path, keep_history())
+}
+
+/// [`load`], choosing whether a project's stored undo history is rebuilt. Rebuilding replays
+/// every stored command (bakes and simulations included), which a script-made project with
+/// thousands of steps spends most of its open time on; batch commands do not need it.
+pub(crate) fn load_with(path: &str, keep_history: bool) -> Result<Document, String> {
     let p = Path::new(path);
     if is_project(p) {
-        let mut d = Document::open(p).map_err(|e| e.to_string())?;
+        let mut d = if keep_history { Document::open(p) } else { Document::open_without_history(p) }.map_err(|e| e.to_string())?;
+        d.keep_history = keep_history;
         if let Some(n) = d.history_note.take() {
             eprintln!("note: {n}");
         }
@@ -134,6 +160,7 @@ pub(crate) fn load(path: &str) -> Result<Document, String> {
         Ok(d)
     } else {
         let mut d = Document::new();
+        d.keep_history = keep_history;
         let out = d.execute(Command::Import { path: path.to_string(), up: Default::default(), scale: None }).map_err(|e| e.to_string())?;
         for w in out.warnings {
             eprintln!("warning: {w}");
@@ -165,6 +192,8 @@ fn save(d: &mut Document, out: &str) -> Result<(), String> {
 fn save_with(d: &mut Document, out: &str, convert: modelcraft_engine::formats::exchange::Convert) -> Result<(), String> {
     let p = Path::new(out);
     if is_project(p) {
+        // A saved history is replayed by every later open; batch output stores none unless asked.
+        d.keep_history = keep_history();
         d.save_as(p).map_err(|e| e.to_string())?;
     } else {
         // What the format could not keep (a rigged .glb says so) goes to stderr.

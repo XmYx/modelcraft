@@ -1,0 +1,1 @@
+| 2026-12-01 | `modelcraft-cli` opens projects as saved without replaying their stored undo history (`Document::open_without_history`) and saves without one; `--keep-history` restores both. Measured on a 8.4 MB showcase project with 742 stored steps (release build): open, one edit and save take 0.28 s instead of 17 s |

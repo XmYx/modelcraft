@@ -31,6 +31,12 @@ modelcraft-cli hair-bench --strands 1000000 [--gpu]   # grow guides, interpolate
 modelcraft-cli uv-pack-bench --islands 200    # pack random islands: time and utilisation
 ```
 
+Every command opens a `.modelcraft` project as it was saved and does not replay the undo history
+stored in it, so a script-made project with thousands of steps (bakes included) opens as fast as one
+without. Projects the CLI saves store no undo history. `--keep-history`, anywhere on the command
+line, opens and saves with the history as the app does (for example `convert --keep-history` to
+copy a project and its history). `recover` always keeps it.
+
 ## Commands
 
 Every command is JSON with a `cmd` tag; the same values drive the app, the journal and the tests.

@@ -134,7 +134,18 @@ impl Document {
     /// stored base scene; if the replay does not reproduce the saved scene exactly, the history is
     /// dropped, the saved scene opens as it is, and `history_note` says why.
     pub fn open(path: &Path) -> Result<Document, EngineError> {
-        let (scene, history) = project::open_with_history::<Command>(path)?;
+        Self::open_with(path, true)
+    }
+
+    /// Open a project as it was saved, without rebuilding its stored undo history: the history
+    /// is not read or replayed, so a file with thousands of steps opens as fast as one without.
+    /// Undo starts at the open. Batch tools that only read or render use this.
+    pub fn open_without_history(path: &Path) -> Result<Document, EngineError> {
+        Self::open_with(path, false)
+    }
+
+    fn open_with(path: &Path, with_history: bool) -> Result<Document, EngineError> {
+        let (scene, history) = if with_history { project::open_with_history::<Command>(path)? } else { (project::open(path)?, project::HistoryRead::None) };
         let mut d = match history {
             project::HistoryRead::None => Document::from_scene(scene),
             project::HistoryRead::Dropped(why) => {

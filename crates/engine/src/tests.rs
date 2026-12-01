@@ -680,6 +680,27 @@ fn a_history_that_no_longer_replays_is_dropped_not_fatal() {
 }
 
 #[test]
+fn a_project_opens_without_rebuilding_its_stored_history() {
+    let dir = tmp("history-skip");
+    let p = dir.join("h.modelcraft");
+    let mut d = Document::new();
+    for _ in 0..3 {
+        add(&mut d, "cube");
+    }
+    d.save_as(&p).unwrap();
+    assert_eq!(Document::open(&p).unwrap().undo.len(), 3);
+    // The saved scene opens as it is; undo starts at the open and nothing is replayed.
+    let mut r = Document::open_without_history(&p).unwrap();
+    assert!(r.undo.is_empty());
+    assert!(r.history_note.is_none());
+    assert!(same_content(&r.scene, &d.scene));
+    add(&mut r, "sphere");
+    assert_eq!(r.undo.len(), 1);
+    r.undo_once();
+    assert_eq!(r.scene.len(), 3);
+}
+
+#[test]
 fn history_storage_is_optional_and_bounded() {
     let dir = tmp("history-opt");
     let p = dir.join("h.modelcraft");
