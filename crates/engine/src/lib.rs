@@ -32,6 +32,7 @@ pub mod sim_bake;
 mod sim_keys;
 pub mod spline;
 pub mod stage;
+pub mod trace;
 mod undo;
 pub mod variants;
 
@@ -139,6 +140,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
