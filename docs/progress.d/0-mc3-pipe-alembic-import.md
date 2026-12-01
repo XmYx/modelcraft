@@ -1,0 +1,1 @@
+| 2026-12-02 | Alembic import: `.abc` files (Ogawa) come in through craft-mesh's reader, moved alone to craft-libs 83fa9a5: the transform hierarchy and poly meshes with normals, UVs and face sets at their first sample, from File ▸ Import, the Asset Library, the `import` command and file references |
