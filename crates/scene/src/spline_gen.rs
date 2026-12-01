@@ -5,6 +5,9 @@
 //! - **Sweep** moves the first spline (the profile) along the second (the path).
 //! - **NURBS Loft** is the exact surface through NURBS splines inside it, in order
 //!   ([`modelcraft_nurbs::Surface::loft`]), meshed within a tolerance.
+//! - **NURBS Extrude**, **NURBS Revolve** and **NURBS Planar** make the exact surface of each
+//!   NURBS spline inside them; **NURBS Birail** carries the first (the profile) along the second
+//!   and third (the rails).
 //!
 //! The splines stay editable children; the generator re-evaluates whenever one of them changes
 //! (its cache key covers its children), and it can itself be the input of an array, a symmetry
@@ -27,10 +30,64 @@ pub enum SplineGen {
     Loft(LoftOptions),
     Sweep(SweepOptions),
     NurbsLoft(NurbsLoftOptions),
+    NurbsExtrude(NurbsSurfaceOptions),
+    NurbsRevolve(NurbsSurfaceOptions),
+    NurbsPlanar(NurbsSurfaceOptions),
+    NurbsBirail(NurbsSurfaceOptions),
 }
 
 /// The generator kinds, in menu order.
-pub const KINDS: &[&str] = &["extrude", "revolve", "loft", "sweep", "nurbs_loft"];
+pub const KINDS: &[&str] = &["extrude", "revolve", "loft", "sweep", "nurbs_loft", "nurbs_extrude", "nurbs_revolve", "nurbs_planar", "nurbs_birail"];
+
+/// Options of the NURBS extrude, revolve, planar and birail generators (each uses its own):
+/// how closely the exact surface is meshed, the extrusion's `distance` and `axis` (`Auto`: the
+/// curve's plane normal), the revolution's `angle` in degrees and `axis` (`Auto`: Y), and the
+/// birail's number of `sections`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NurbsSurfaceOptions {
+    #[serde(default = "loft_tolerance")]
+    pub tolerance: f32,
+    #[serde(default = "two")]
+    pub distance: f32,
+    #[serde(default)]
+    pub axis: Axis,
+    #[serde(default = "full_turn")]
+    pub angle: f32,
+    #[serde(default = "eight")]
+    pub sections: u32,
+}
+
+fn two() -> f32 {
+    2.0
+}
+
+fn full_turn() -> f32 {
+    360.0
+}
+
+fn eight() -> u32 {
+    8
+}
+
+impl Default for NurbsSurfaceOptions {
+    fn default() -> Self {
+        NurbsSurfaceOptions { tolerance: loft_tolerance(), distance: two(), axis: Axis::Auto, angle: full_turn(), sections: eight() }
+    }
+}
+
+impl NurbsSurfaceOptions {
+    pub fn sanitized(&self) -> NurbsSurfaceOptions {
+        let (lo, hi) = crate::nurbs_object::TOLERANCE_RANGE;
+        let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        NurbsSurfaceOptions {
+            tolerance: fin(self.tolerance, loft_tolerance()).abs().clamp(lo, hi),
+            distance: fin(self.distance, two()).clamp(-1.0e6, 1.0e6),
+            axis: self.axis,
+            angle: fin(self.angle, full_turn()).clamp(-360.0, 360.0),
+            sections: self.sections.clamp(2, modelcraft_nurbs::MAX_BIRAIL_SECTIONS as u32),
+        }
+    }
+}
 
 /// A NURBS loft: the degree across the sections (at most one less than their count) and how
 /// closely the exact surface is meshed, in scene units.
@@ -75,6 +132,10 @@ impl SplineGen {
             "loft" => SplineGen::Loft(LoftOptions::default()),
             "sweep" => SplineGen::Sweep(SweepOptions::default()),
             "nurbs_loft" => SplineGen::NurbsLoft(NurbsLoftOptions::default()),
+            "nurbs_extrude" => SplineGen::NurbsExtrude(NurbsSurfaceOptions::default()),
+            "nurbs_revolve" => SplineGen::NurbsRevolve(NurbsSurfaceOptions::default()),
+            "nurbs_planar" => SplineGen::NurbsPlanar(NurbsSurfaceOptions::default()),
+            "nurbs_birail" => SplineGen::NurbsBirail(NurbsSurfaceOptions::default()),
             _ => return None,
         })
     }
@@ -86,6 +147,10 @@ impl SplineGen {
             SplineGen::Loft(_) => "loft",
             SplineGen::Sweep(_) => "sweep",
             SplineGen::NurbsLoft(_) => "nurbs_loft",
+            SplineGen::NurbsExtrude(_) => "nurbs_extrude",
+            SplineGen::NurbsRevolve(_) => "nurbs_revolve",
+            SplineGen::NurbsPlanar(_) => "nurbs_planar",
+            SplineGen::NurbsBirail(_) => "nurbs_birail",
         }
     }
 
@@ -96,6 +161,10 @@ impl SplineGen {
             SplineGen::Loft(o) => SplineGen::Loft(o.sanitized()),
             SplineGen::Sweep(o) => SplineGen::Sweep(o.sanitized()),
             SplineGen::NurbsLoft(o) => SplineGen::NurbsLoft(o.sanitized()),
+            SplineGen::NurbsExtrude(o) => SplineGen::NurbsExtrude(o.sanitized()),
+            SplineGen::NurbsRevolve(o) => SplineGen::NurbsRevolve(o.sanitized()),
+            SplineGen::NurbsPlanar(o) => SplineGen::NurbsPlanar(o.sanitized()),
+            SplineGen::NurbsBirail(o) => SplineGen::NurbsBirail(o.sanitized()),
         }
     }
 }
@@ -141,12 +210,16 @@ impl Evaluator {
             }
         }
         let need = match generator {
-            SplineGen::Extrude(_) | SplineGen::Revolve(_) => 1,
+            SplineGen::Extrude(_) | SplineGen::Revolve(_) | SplineGen::NurbsExtrude(_) | SplineGen::NurbsRevolve(_) | SplineGen::NurbsPlanar(_) => 1,
             SplineGen::Loft(_) | SplineGen::Sweep(_) | SplineGen::NurbsLoft(_) => 2,
+            SplineGen::NurbsBirail(_) => 3,
         };
         if inputs.len() < need {
             let what = match generator {
-                SplineGen::Extrude(_) | SplineGen::Revolve(_) => "needs a spline inside it",
+                SplineGen::Extrude(_) | SplineGen::Revolve(_) | SplineGen::NurbsExtrude(_) | SplineGen::NurbsRevolve(_) | SplineGen::NurbsPlanar(_) => {
+                    "needs a spline inside it"
+                }
+                SplineGen::NurbsBirail(_) => "needs three NURBS splines inside it: the profile, then the two rails",
                 SplineGen::Loft(_) | SplineGen::NurbsLoft(_) => "needs at least two splines inside it",
                 SplineGen::Sweep(_) => "needs two splines inside it: the profile, then the path",
             };
@@ -154,16 +227,10 @@ impl Evaluator {
             return Evaluated { errors, ..Evaluated::default() };
         }
         self.runs += 1;
-        if let SplineGen::NurbsLoft(o) = generator {
-            let o = o.sanitized();
-            let mut warnings = Vec::new();
-            let result = nurbs_sections(scene, id).and_then(|sections| {
-                let surface = modelcraft_nurbs::Surface::loft(&sections, o.degree as usize).map_err(crate::nurbs_object::op_error)?;
-                crate::nurbs_object::tessellate(&surface, o.tolerance)
-            });
+        if let Some(result) = nurbs_surfaces(scene, id, generator) {
             return match result {
                 Ok((mesh, notes)) => {
-                    warnings.extend(notes.into_iter().map(|message| StepError { step: usize::MAX, message }));
+                    let warnings = notes.into_iter().map(|message| StepError { step: usize::MAX, message }).collect();
                     Evaluated { mesh: Arc::new(mesh), errors, warnings, ..Evaluated::default() }
                 }
                 Err(e) => {
@@ -186,7 +253,9 @@ impl Evaluator {
                 spline_gen::loft(&sections, o)
             }
             // Handled above, from the exact curves.
-            SplineGen::NurbsLoft(_) => Err(modelcraft_ops::OpError::Invalid("a NURBS loft is made from its NURBS splines".into())),
+            SplineGen::NurbsLoft(_) | SplineGen::NurbsExtrude(_) | SplineGen::NurbsRevolve(_) | SplineGen::NurbsPlanar(_) | SplineGen::NurbsBirail(_) => {
+                Err(modelcraft_ops::OpError::Invalid("a NURBS generator is made from its NURBS splines".into()))
+            }
             SplineGen::Sweep(o) => match inputs[1].lines.first() {
                 Some(path) => spline_gen::sweep(&inputs[0].lines, path, o),
                 None => Err(modelcraft_ops::OpError::Invalid(format!("{} has no points", inputs[1].name))),
@@ -202,6 +271,72 @@ impl Evaluator {
     }
 }
 
+type Meshed = Result<(modelcraft_ops::PolyMesh, Vec<String>), modelcraft_ops::OpError>;
+
+/// The mesh of a NURBS generator from the exact curves of its NURBS splines; `None` for the
+/// other kinds.
+fn nurbs_surfaces(scene: &Scene, id: ObjectId, generator: &SplineGen) -> Option<Meshed> {
+    use glam::DVec3;
+    use modelcraft_nurbs::Surface;
+    let op = crate::nurbs_object::op_error;
+    let axis_of = |a: Axis, auto: DVec3| match a {
+        Axis::Auto => auto,
+        Axis::X => DVec3::X,
+        Axis::Y => DVec3::Y,
+        Axis::Z => DVec3::Z,
+    };
+    // Each curve's own surface, meshed and joined into one mesh.
+    let each = |make: &dyn Fn(&modelcraft_nurbs::Curve) -> Result<Surface, modelcraft_nurbs::NurbsError>, tolerance: f32| -> Meshed {
+        let curves = nurbs_sections(scene, id)?;
+        let mut meshes = Vec::with_capacity(curves.len());
+        let mut notes = Vec::new();
+        for c in &curves {
+            let (m, n) = crate::nurbs_object::tessellate(&make(c).map_err(op)?, tolerance)?;
+            meshes.push(m);
+            notes.extend(n);
+        }
+        let parts: Vec<(&modelcraft_ops::PolyMesh, Mat4)> = meshes.iter().map(|m| (m, Mat4::IDENTITY)).collect();
+        Ok((modelcraft_ops::connect::connect(&parts, 0.0)?, notes))
+    };
+    Some(match generator {
+        SplineGen::NurbsLoft(o) => {
+            let o = o.sanitized();
+            nurbs_sections(scene, id)
+                .and_then(|sections| crate::nurbs_object::tessellate(&Surface::loft(&sections, o.degree as usize).map_err(op)?, o.tolerance))
+        }
+        SplineGen::NurbsExtrude(o) => {
+            let o = o.sanitized();
+            each(&|c| Surface::extrude(c, axis_of(o.axis, plane_normal(c)) * f64::from(o.distance)), o.tolerance)
+        }
+        SplineGen::NurbsRevolve(o) => {
+            let o = o.sanitized();
+            // A negative angle turns the other way: about the reversed axis.
+            let axis = axis_of(o.axis, DVec3::Y) * f64::from(o.angle.signum());
+            each(&|c| Surface::revolve(c, DVec3::ZERO, axis, f64::from(o.angle.abs()).to_radians()), o.tolerance)
+        }
+        SplineGen::NurbsPlanar(o) => each(&Surface::planar, o.sanitized().tolerance),
+        SplineGen::NurbsBirail(o) => {
+            let o = o.sanitized();
+            nurbs_sections(scene, id).and_then(|c| match c.as_slice() {
+                [profile, a, b, ..] => crate::nurbs_object::tessellate(&Surface::birail(profile, a, b, o.sections as usize).map_err(op)?, o.tolerance),
+                _ => Err(modelcraft_ops::OpError::Invalid("a NURBS birail needs three NURBS splines inside it: the profile, then the two rails".into())),
+            })
+        }
+        _ => return None,
+    })
+}
+
+/// The normal of a curve's control polygon (Newell's method), or Z when it has none.
+fn plane_normal(c: &modelcraft_nurbs::Curve) -> glam::DVec3 {
+    let p = c.points();
+    let mut n = glam::DVec3::ZERO;
+    for (i, a) in p.iter().enumerate() {
+        let b = p[(i + 1) % p.len()];
+        n += glam::DVec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
+    }
+    n.try_normalize().unwrap_or(glam::DVec3::Z)
+}
+
 /// The NURBS curves of a generator's spline children, in order and in the generator's space (a
 /// rational curve's control points move with an affine map exactly). Every child must be a NURBS
 /// spline.
@@ -211,7 +346,7 @@ fn nurbs_sections(scene: &Scene, id: ObjectId) -> Result<Vec<modelcraft_nurbs::C
         let Some(o) = scene.get(c) else { continue };
         let ObjectKind::Spline { source: crate::splines::SplineSource::Nurbs { curve, .. }, .. } = &o.kind else {
             return Err(modelcraft_ops::OpError::Invalid(format!(
-                "{} is not a NURBS spline: a NURBS loft goes through NURBS splines only (Loft takes any spline)",
+                "{} is not a NURBS spline: the NURBS generators take NURBS splines only (Extrude, Revolve, Loft and Sweep take any spline)",
                 o.name
             )));
         };

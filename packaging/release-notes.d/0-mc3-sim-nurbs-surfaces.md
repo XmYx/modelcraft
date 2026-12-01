@@ -1,0 +1,1 @@
+- New NURBS Extrude, NURBS Revolve, NURBS Planar and NURBS Birail: exact surfaces from NURBS splines. Push a curve along an axis, turn it about one, fill a closed flat outline, or carry a profile along two rails. Edit the splines and the surface follows.
