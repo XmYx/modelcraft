@@ -79,6 +79,21 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
         let direction = if along_v { KnotDirection::V } else { KnotDirection::U };
         app.run(Command::Procedural(ProceduralCommand::InsertNurbsKnot { id, direction, at: f64::from(at) }));
     }
+    // Rebuild: a plain B-spline surface of the chosen degree and point count through its points.
+    let rebuild_key = egui::Id::unique(("nurbs-rebuild", id.0));
+    let mut r = ui.data(|d| d.get_temp::<[u32; 4]>(rebuild_key)).unwrap_or([pu as u32, pv as u32, nu as u32, nv as u32]);
+    let most = modelcraft_engine::scene::nurbs_object::MAX_REBUILD_POINTS as u32;
+    let top = modelcraft_engine::scene::nurbs_object::MAX_DEGREE as u32;
+    ui.horizontal(|ui| crate::sim_ui::count(ui, &mut r[0], 1..=top, tl!("Rebuild degree U")));
+    ui.horizontal(|ui| crate::sim_ui::count(ui, &mut r[1], 1..=top, tl!("Rebuild degree V")));
+    ui.horizontal(|ui| crate::sim_ui::count(ui, &mut r[2], 2..=most, tl!("Rebuild points U")));
+    ui.horizontal(|ui| crate::sim_ui::count(ui, &mut r[3], 2..=most, tl!("Rebuild points V")));
+    ui.data_mut(|d| d.insert_temp(rebuild_key, r));
+    if ui.button(tl!("Rebuild Surface")).clicked() {
+        let [degree_u, degree_v, count_u, count_v] = r.map(|x| x as usize);
+        app.run(Command::Procedural(ProceduralCommand::RebuildNurbs { id, degree_u, degree_v, count_u, count_v }));
+        ui.data_mut(|d| d.remove::<[u32; 4]>(rebuild_key));
+    }
     // Trims: each one listed, with a button that removes it.
     if !trims.is_empty() {
         let mut remove = None;

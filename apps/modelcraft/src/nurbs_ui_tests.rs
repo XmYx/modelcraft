@@ -226,6 +226,27 @@ fn a_hole_is_cut_with_a_curve_and_removed_from_properties() {
 }
 
 #[test]
+fn a_nurbs_object_is_rebuilt_from_properties_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Patch");
+    let id = h.state().selection[0];
+    h.run();
+    for f in ["Rebuild degree U", "Rebuild degree V", "Rebuild points U", "Rebuild points V"] {
+        h.get_by_role_and_label(Role::SpinButton, f);
+    }
+    h.get_by_role_and_label(Role::SpinButton, "Rebuild points U").set_value_accesskit(6.0);
+    h.run();
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Rebuild Surface").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(surface(&h, id).counts(), (6, 4), "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+}
+
+#[test]
 fn selected_surfaces_are_stitched_from_properties_by_keyboard() {
     let mut h = harness();
     h.run();

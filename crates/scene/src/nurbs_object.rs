@@ -6,7 +6,7 @@
 
 use glam::DVec3;
 use modelcraft_nurbs::Curve;
-pub use modelcraft_nurbs::{Curve as NurbsCurve, MAX_BIRAIL_SECTIONS, MAX_DEGREE, NurbsError, Surface, project_curve};
+pub use modelcraft_nurbs::{Curve as NurbsCurve, MAX_BIRAIL_SECTIONS, MAX_DEGREE, MAX_REBUILD_POINTS, NurbsError, Surface, project_curve};
 use modelcraft_ops::{OpError, PolyMesh};
 use serde::{Deserialize, Serialize};
 
