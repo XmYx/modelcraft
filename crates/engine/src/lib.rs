@@ -82,6 +82,8 @@ mod attr_graph_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
+mod picture_effector_tests;
+#[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod copy_weights_tests;
