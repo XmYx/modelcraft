@@ -20,13 +20,17 @@
 
 pub mod anim;
 pub mod attr;
+pub mod attr_graph;
 pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod links;
+pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
+pub mod pose;
 pub mod rig;
 mod rle;
 pub mod sim;
@@ -35,6 +39,7 @@ pub mod spline_gen;
 pub mod splines;
 pub mod stage;
 pub mod variants;
+pub mod views;
 
 use std::sync::Arc;
 
@@ -149,6 +154,14 @@ pub struct Material {
     pub transmission: f32,
     #[serde(default = "default_ior", skip_serializing_if = "is_default_ior")]
     pub ior: f32,
+    /// The colour light inside a transmissive object takes after travelling
+    /// `transmission_depth` (water, tinted glass); white keeps it clear.
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub transmission_color: [f32; 3],
+    /// Distance in scene units at which light inside reaches `transmission_color`; 0 means no
+    /// absorption by distance.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub transmission_depth: f32,
     /// A node graph that makes the surface's maps (noise, ramps, mixes, pictures); where it links
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +198,56 @@ impl Default for Material {
             sheen: 0.0,
             transmission: 0.0,
             ior: default_ior(),
+            transmission_color: white(),
+            transmission_depth: 0.0,
             graph: None,
+        }
+    }
+}
+
+/// Ready-made materials. Values are physical where a measurement exists: water's index of
+/// refraction is 1.333 and pure water absorbs red light most (it loses about a third of the red
+/// over a metre and very little blue); sea water also absorbs and scatters towards green.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialPreset {
+    Water,
+    SeaWater,
+    ClearGlass,
+}
+
+impl MaterialPreset {
+    pub const ALL: [MaterialPreset; 3] = [MaterialPreset::Water, MaterialPreset::SeaWater, MaterialPreset::ClearGlass];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "water",
+            MaterialPreset::SeaWater => "sea_water",
+            MaterialPreset::ClearGlass => "clear_glass",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<MaterialPreset> {
+        MaterialPreset::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// English name (the interface translates it).
+    pub fn name(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "Water",
+            MaterialPreset::SeaWater => "Sea water",
+            MaterialPreset::ClearGlass => "Clear glass",
+        }
+    }
+
+    /// The preset as a whole material: every optical setting is replaced, and a linked file or
+    /// a material graph is dropped (it would override the preset's numbers).
+    pub fn material(self) -> Material {
+        let clear = Material { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.0, transmission: 1.0, ..Material::default() };
+        match self {
+            MaterialPreset::Water => Material { ior: 1.333, transmission_color: [0.65, 0.94, 0.97], transmission_depth: 1.0, ..clear },
+            MaterialPreset::SeaWater => Material { ior: 1.34, roughness: 0.02, transmission_color: [0.32, 0.78, 0.74], transmission_depth: 1.0, ..clear },
+            MaterialPreset::ClearGlass => Material { ior: 1.5, ..clear },
         }
     }
 }
@@ -233,6 +295,10 @@ pub struct SculptLayer {
     /// everything shows.
     #[serde(default, skip_serializing_if = "arc_vec_is_empty", with = "rle::hidden")]
     pub hidden: Arc<Vec<bool>>,
+    /// The morph target: positions the Restore brush brings vertices back to (empty: none).
+    /// One per vertex of the level it was stored at; dropped when the level changes.
+    #[serde(default, skip_serializing_if = "arc_is_empty")]
+    pub morph: Arc<Vec<Vec3>>,
 }
 
 fn arc_vec_is_empty<T>(v: &Arc<Vec<T>>) -> bool {
@@ -350,6 +416,15 @@ pub enum StepOp {
         erase: bool,
         #[serde(default)]
         falloff: modelcraft_sculpt::brush::Falloff,
+        /// Pen pressure at each point, 0 to 1 (empty: full pressure everywhere).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pressure: Vec<f32>,
+    },
+    /// Give every corner its own colour: RGBA8 (sRGB colour) as eight hex digits a corner, in
+    /// corner order (made by reading a picture through the UVs). A list that no longer fits the
+    /// mesh is a step error.
+    CornerColors {
+        rgba: String,
     },
     /// Set the colour of the corners at the listed vertices (all when empty).
     FillColor {
@@ -471,6 +546,12 @@ pub enum StepOp {
     EvenRemesh {
         cell: f32,
     },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
+    },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
         point: Vec3,
@@ -491,6 +572,11 @@ pub enum StepOp {
     /// the patches. The result is triangles.
     Decimate {
         ratio: f32,
+        /// How much detail to keep at each vertex of the step's input, two hex digits (0..255)
+        /// a vertex (made from the sculpt mask): collapses near high values cost more. Empty, or
+        /// a list for another vertex count: even everywhere.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keep: String,
     },
     /// Flatten the surface into UVs: cut along `seams` (and along every edge sharper than
     /// `angle` degrees), solve a least-squares conformal map per island and lay the islands out
@@ -705,6 +791,7 @@ impl StepOp {
             StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
+            StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::LoopCut { .. } => "Loop cut",
@@ -725,6 +812,7 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
             StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
@@ -760,7 +848,8 @@ impl StepOp {
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
-            StepOp::PaintStroke { points, .. } => points.len() * 12,
+            StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
+            StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
@@ -964,6 +1053,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The file this object's contents come from: set on the group of a file reference
+    /// ([`links`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Box<links::FileLink>>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1014,6 +1107,7 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
             _ => 0,
         };
         256 + self.name.len()
@@ -1063,13 +1157,30 @@ pub struct Scene {
     /// Saved attribute sets ([`organize::AttributePreset`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<AttributePreset>,
+    /// The pose library ([`pose`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<pose::Pose>,
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
+    /// The attribute graph: drivers, math, remap and driven attributes ([`attr_graph`]).
+    #[serde(default, skip_serializing_if = "attr_graph::AttrGraph::is_empty")]
+    pub attr_graph: attr_graph::AttrGraph,
     /// What renders of the project use: the camera object, and (with the render settings) the rest
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Saved viewport cameras ([`views`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<views::SavedView>,
+    /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
+    /// history does not copy the pictures.
+    #[serde(default, skip_serializing_if = "stamps_empty")]
+    pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+}
+
+fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
+    s.is_empty()
 }
 
 #[allow(clippy::borrowed_box)]
@@ -1158,17 +1269,21 @@ impl Scene {
         self.reindex();
         self.anim.repair(|id| ids.contains(&id));
         self.constraints.repair(|id| ids.contains(&id));
+        self.attr_graph.repair(|id| ids.contains(&id));
         rig::repair(&mut self);
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        self.stamps = std::sync::Arc::new(modelcraft_sculpt::alpha::repaired(&self.stamps));
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
         self.repair_organization();
+        pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
+        views::repair(&mut self.views);
         Ok(self)
     }
 
@@ -1253,6 +1368,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            link: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
@@ -1309,6 +1425,7 @@ impl Scene {
         for (_, o) in &out {
             self.anim.remove_object(o.id);
             self.constraints.remove_object(o.id);
+            self.attr_graph.remove_object(o.id);
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
@@ -1427,7 +1544,7 @@ impl Scene {
             Some(ObjectKind::SmoothCage { .. }) => true,
             Some(ObjectKind::Array { .. } | ObjectKind::Symmetry { .. } | ObjectKind::Cloner { .. }) => self.generator_input(parent) == Some(id),
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
-            Some(ObjectKind::Sim { .. }) => self.is_particles(parent) && self.generator_input(parent) == Some(id),
+            Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
         }
     }

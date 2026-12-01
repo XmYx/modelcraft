@@ -171,6 +171,9 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
                 .iter()
                 .find(|c| c.target == *target && matches!(&c.kind, ConstraintKind::Expression { path: p, .. } if p == path))
                 .map(|c| c.id);
+            if existing.and_then(|id| doc.scene.constraints.get(id)).is_some_and(|c| c.name.starts_with(modelcraft_scene::attr_graph::CONSTRAINT_PREFIX)) {
+                return invalid(format!("{path:?} is driven by the attribute graph: change it there"));
+            }
             if expr.trim().is_empty() {
                 let id = existing.ok_or_else(|| EngineError::Invalid(format!("{path:?} has no expression")))?;
                 doc.scene.constraints.remove(id);

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
@@ -17,7 +18,10 @@ mod document;
 mod groups;
 pub mod hair;
 mod layers;
+pub mod links;
 pub mod organize;
+pub mod path_follow;
+pub mod pose;
 pub mod procedural;
 pub mod record;
 #[cfg(test)]
@@ -25,18 +29,22 @@ mod record_tests;
 pub mod rig;
 pub mod sim;
 pub mod sim_bake;
+mod sim_keys;
 pub mod spline;
 pub mod stage;
+pub mod trace;
 mod undo;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
-pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome, ShapeOp};
+pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, MorphOp, Outcome, ShapeOp};
 pub use document::{DEFAULT_HISTORY_MAX_BYTES, Document, EngineError, SculptSession};
 pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
+pub use links::LinkCommand;
 pub use organize::OrganizeCommand;
+pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
 pub use rig::{BindMethod, RigCommand, WeightOp};
@@ -63,7 +71,13 @@ pub use modelcraft_uvpack as uvpack;
 #[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
+mod attr_graph_tests;
+#[cfg(test)]
+mod collide_wrap_tests;
+#[cfg(test)]
 mod constraint_tests;
+#[cfg(test)]
+mod copy_weights_tests;
 #[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
@@ -73,11 +87,21 @@ mod gltf_tests;
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
+mod hair_geo_tests;
+#[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod links_tests;
+#[cfg(test)]
+mod morph_tests;
 #[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod path_follow_tests;
+#[cfg(test)]
+mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]
@@ -85,15 +109,39 @@ mod rig_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
 #[cfg(test)]
+mod sim_force_tests;
+#[cfg(test)]
+mod sim_keys_tests;
+#[cfg(test)]
+mod sim_liquid_tests;
+#[cfg(test)]
+mod sim_particle_attr_tests;
+#[cfg(test)]
 mod sim_particle_tests;
+#[cfg(test)]
+mod sim_push_tests;
 #[cfg(test)]
 mod sim_rigid_tests;
 #[cfg(test)]
+mod sim_rope_tests;
+#[cfg(test)]
+mod sim_smoke_tests;
+#[cfg(test)]
+mod sim_soft_tests;
+#[cfg(test)]
+mod sim_tear_tests;
+#[cfg(test)]
 mod sim_tests;
+#[cfg(test)]
+mod spline_explode_tests;
 #[cfg(test)]
 mod spline_tests;
 #[cfg(test)]
 mod stage_tests;
+#[cfg(test)]
+mod stamp_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]

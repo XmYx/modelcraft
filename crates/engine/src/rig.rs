@@ -311,6 +311,67 @@ pub enum RigCommand {
         id: ObjectId,
         delta: i32,
     },
+    /// Put `target` on `spline` at `position` (0 its start, 1 its end, by length; keyable as
+    /// `constraint.<id>.position`). With `follow` (the default) its `aim` axis points along the
+    /// curve and its `up` axis keeps up; with `loops`, positions past the ends wrap around. With
+    /// `animate`, the position is keyed from 0 at `start` to 1 at `end` (the playback range
+    /// without them), in straight lines.
+    FollowSpline {
+        target: ObjectId,
+        spline: ObjectId,
+        #[serde(default)]
+        position: f32,
+        #[serde(default = "yes")]
+        follow: bool,
+        #[serde(default = "axis_z")]
+        aim: String,
+        #[serde(default = "axis_y")]
+        up: String,
+        #[serde(default)]
+        loops: bool,
+        #[serde(default)]
+        animate: bool,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change a path constraint: follow the curve's direction or not, wrap around, the aim and
+    /// up axes, another spline.
+    SetPath {
+        id: u32,
+        #[serde(default)]
+        follow: Option<bool>,
+        #[serde(default)]
+        loops: Option<bool>,
+        #[serde(default)]
+        aim: Option<String>,
+        #[serde(default)]
+        up: Option<String>,
+        #[serde(default)]
+        spline: Option<ObjectId>,
+    },
+    /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
+    /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
+    /// then switched off (`keep` leaves them on).
+    BakeSimulation {
+        meshes: Vec<ObjectId>,
+        #[serde(default = "one_frame")]
+        step: f64,
+        #[serde(default)]
+        keep: bool,
+    },
+    /// Give `to` the weights of the bound mesh `from` at the closest points of its surface (both
+    /// in their rest shapes, in world space). `to` is bound to the same joints when it has no skin;
+    /// joints its skin lacks are added to it.
+    CopyWeights {
+        from: ObjectId,
+        to: ObjectId,
+        #[serde(default = "four")]
+        influences: usize,
+    },
 }
 
 fn one_weight() -> f32 {
@@ -361,6 +422,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_cluster", "Make a cluster of points that follows its own transform: mesh, points?, weights?, radius? (soft falloff), center?, name?"),
     ("set_cluster_weights", "Set the weight of points in a cluster: id, points, weight"),
     ("move_in_stack", "Reorder a deformer in its mesh's deformer stack: id, delta"),
+    (
+        "follow_spline",
+        "Put an object on a spline (a path constraint): target, spline, position (0..1 by length), follow (default true), aim (default z), up (default y), loops?, animate? (key 0..1 over start?..end?), name?",
+    ),
+    ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
+    ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
+    ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
 ];
 
 impl RigCommand {
@@ -397,6 +465,10 @@ impl RigCommand {
             RigCommand::AddCluster { .. } => "Add cluster",
             RigCommand::SetClusterWeights { .. } => "Cluster weights",
             RigCommand::MoveInStack { .. } => "Reorder deformers",
+            RigCommand::FollowSpline { .. } => "Follow spline",
+            RigCommand::SetPath { .. } => "Path settings",
+            RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
+            RigCommand::CopyWeights { .. } => "Copy weights",
         }
         .into()
     }
@@ -453,6 +525,8 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddCluster { .. }
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
+        RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {
                 Some(p) => {
@@ -603,6 +677,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
             let name = doc.scene.unique_name("Skin");
             out.created.push(doc.scene.add(name, ObjectKind::Skin { skin: Arc::new(skin) }, Some(*mesh))?);
         }
+        RigCommand::CopyWeights { from, to, influences } => copy_weights(doc, *from, *to, *influences, out)?,
         RigCommand::UnbindSkin { mesh } => {
             let (id, _) = skin_of(doc, *mesh)?;
             doc.scene.remove(id);
@@ -753,4 +828,80 @@ pub fn paint_weights(weights: &mut SkinWeights, j: u16, rest: &[Vec3], center: V
 /// World rotation of an object (for tools that aim things).
 pub fn world_rotation(doc: &Document, id: ObjectId) -> Quat {
     doc.scene.world_matrix(id).to_scale_rotation_translation().1
+}
+
+/// The world positions of a mesh in its rest shape: history and deformers, without `skin`.
+fn rest_world(doc: &mut Document, mesh: ObjectId, skin: Option<ObjectId>) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let mut scene = doc.scene.clone();
+    if let Some(s) = skin
+        && let Ok(o) = scene.edit(s)
+    {
+        o.visible = false;
+    }
+    let m = doc.eval.evaluate(&scene, mesh).mesh;
+    let world = scene.world_matrix(mesh);
+    (m.positions().iter().map(|p| world.transform_point3(*p)).collect(), m.triangulate().0)
+}
+
+fn copy_weights(doc: &mut Document, from: ObjectId, to: ObjectId, influences: usize, out: &mut Outcome) -> Result<(), EngineError> {
+    if from == to {
+        return invalid("copy weights from one mesh to another");
+    }
+    if !matches!(doc.scene.get(to).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+        return invalid("weights can be copied only to a mesh object");
+    }
+    let (src_id, src) = skin_of(doc, from)?;
+    let target = skin_of(doc, to).ok();
+    let (src_points, triangles) = rest_world(doc, from, Some(src_id));
+    let (dst_points, _) = rest_world(doc, to, target.as_ref().map(|(id, _)| *id));
+    if dst_points.is_empty() {
+        return invalid("the target mesh has no points");
+    }
+    let from_world = doc.scene.world_matrix(from);
+    let to_world = doc.scene.world_matrix(to);
+    // The joints' bind-time world matrices, as the source skin keeps them.
+    let bind_world = |i: usize| -> Mat4 { src.inverse_bind.get(i).map_or(Mat4::IDENTITY, |ib| from_world * ib.inverse()) };
+    let mut skin = match &target {
+        Some((_, s)) => (**s).clone(),
+        None => Skin { joints: Vec::new(), inverse_bind: Vec::new(), weights: SkinWeights::new(0, 1), dual_quaternion: src.dual_quaternion },
+    };
+    let mut joint_map: Vec<Option<u16>> = Vec::with_capacity(src.joints.len());
+    let mut added = 0usize;
+    for (i, j) in src.joints.iter().enumerate() {
+        let index = match skin.joints.iter().position(|x| x == j) {
+            Some(k) => k,
+            None => {
+                if skin.joints.len() >= MAX_JOINTS {
+                    return invalid(format!("a skin holds at most {MAX_JOINTS} joints"));
+                }
+                let ib = bind_world(i).inverse() * to_world;
+                skin.joints.push(*j);
+                skin.inverse_bind.push(if ib.is_finite() { ib } else { Mat4::IDENTITY });
+                added += 1;
+                skin.joints.len() - 1
+            }
+        };
+        joint_map.push(Some(index as u16));
+    }
+    let k = influences.clamp(1, MAX_INFLUENCES);
+    let (weights, stats) = modelcraft_anim::transfer::transfer_weights(&src_points, &triangles, &src.weights, &joint_map, &dst_points, k);
+    skin.weights = weights;
+    if stats.matched < dst_points.len() {
+        out.warnings.push(format!("{} points found no source point and have no weights", dst_points.len() - stats.matched));
+    }
+    match target {
+        Some((id, _)) => {
+            if let ObjectKind::Skin { skin: slot } = &mut doc.scene.edit(id)?.kind {
+                *slot = Arc::new(skin);
+            }
+            if added > 0 {
+                out.warnings.push(format!("{added} joints added to the target's skin"));
+            }
+        }
+        None => {
+            let name = doc.scene.unique_name("Skin");
+            out.created.push(doc.scene.add(name, ObjectKind::Skin { skin: Arc::new(skin) }, Some(to))?);
+        }
+    }
+    Ok(())
 }

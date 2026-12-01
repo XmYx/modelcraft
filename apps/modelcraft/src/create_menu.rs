@@ -13,6 +13,7 @@ use egui::{Align2, Color32, FontId, Painter, Rect, Sense, Stroke, vec2};
 use crate::actions::{ARRAYS, Action, CLONERS, DEFORMERS, FIELDS, MODIFIERS, PRIMITIVES};
 use crate::app::{ModelApp, SelectMode, Tool, Workspace};
 use crate::theme;
+use modelcraft_engine::scene::TagKind;
 
 /// One group of create commands.
 pub struct Group {
@@ -31,16 +32,32 @@ pub fn groups() -> Vec<Group> {
     generators.push(Action::AddGroup);
     let mut clones: Vec<Action> = CLONERS.iter().map(|c| Action::AddCloner(c)).collect();
     clones.extend(MODIFIERS.iter().map(|m| Action::AddCloneModifier(m)));
+    clones.extend([crate::proc_ui::ProcAction::TracePaths, crate::proc_ui::ProcAction::ConnectClones].map(Action::Proc));
     vec![
         Group { name: tl!("Primitives"), items: PRIMITIVES.iter().map(|p| Action::AddPrimitive(p)).collect() },
         Group { name: tl!("Generators"), items: generators },
         Group { name: tl!("Clones"), items: clones },
-        Group { name: tl!("Deformers"), items: DEFORMERS.iter().map(|d| Action::AddDeformer(d)).collect() },
+        Group {
+            name: tl!("Deformers"),
+            items: DEFORMERS.iter().map(|d| Action::AddDeformer(d)).chain([Action::Proc(crate::proc_ui::ProcAction::BindWrap)]).collect(),
+        },
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
         Group { name: tl!("Lights and cameras"), items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).collect() },
         Group {
             name: tl!("Rig"),
             items: [RigAction::AddJoint, RigAction::AddIk, RigAction::AddBlendShape, RigAction::AddLattice, RigAction::AddCluster].map(Action::Rig).to_vec(),
+        },
+        Group { name: tl!("Materials"), items: crate::matgraph_ui::MatAction::ALL.map(Action::Material).to_vec() },
+        Group {
+            name: tl!("Tags"),
+            items: [
+                crate::organize_ui::Op::AddTag(TagKind::Display),
+                crate::organize_ui::Op::AddTag(TagKind::Render),
+                crate::organize_ui::Op::ToggleProtection,
+                crate::organize_ui::Op::AddTag(TagKind::LookAt),
+            ]
+            .map(Action::Organize)
+            .to_vec(),
         },
         Group {
             name: tl!("Simulation"),

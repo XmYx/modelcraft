@@ -37,10 +37,13 @@ pub enum RigAction {
     StackLater,
     PlaceJoints,
     PaintWeights,
+    FollowSpline,
+    BakeSimulation,
+    CopyWeights,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 27] = [
+    pub const ALL: [RigAction; 30] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -68,6 +71,9 @@ impl RigAction {
         RigAction::StackLater,
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
+        RigAction::FollowSpline,
+        RigAction::BakeSimulation,
+        RigAction::CopyWeights,
     ];
 
     pub fn label(self) -> String {
@@ -99,6 +105,9 @@ impl RigAction {
             RigAction::StackLater => tl!("Move Deformer Later"),
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
+            RigAction::FollowSpline => tl!("Follow Spline"),
+            RigAction::BakeSimulation => tl!("Keys from Simulation"),
+            RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
         }
     }
 
@@ -131,6 +140,9 @@ impl RigAction {
             RigAction::StackLater => "rig.stack_later",
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
+            RigAction::FollowSpline => "rig.follow_spline",
+            RigAction::BakeSimulation => "rig.bake_simulation",
+            RigAction::CopyWeights => "rig.copy_weights",
         }
     }
 
@@ -245,6 +257,39 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::BakeSimulation => {
+            // The selected meshes, or the meshes of selected simulation objects.
+            let mut meshes: Vec<ObjectId> = Vec::new();
+            for id in app.selection.clone() {
+                let mesh = match app.doc.scene.get(id).map(|o| (&o.kind, o.parent)) {
+                    Some((ObjectKind::Sim { .. }, Some(parent))) => parent,
+                    _ => id,
+                };
+                if !meshes.contains(&mesh) {
+                    meshes.push(mesh);
+                }
+            }
+            if meshes.is_empty() {
+                app.status = tl!("Select the rigid bodies to bake to keys");
+                return;
+            }
+            let n = meshes.len();
+            if app.run(Command::Rig(RigCommand::BakeSimulation { meshes, step: 1.0, keep: false })) {
+                app.status = crate::tlf!("{count} rigid bodies keyed; their simulations are switched off", count = n);
+            }
+        }
+        RigAction::CopyWeights => {
+            // From the bound mesh selected first to the active mesh.
+            let to = app.active().filter(|id| is_mesh(app, *id));
+            let from = app.selection.iter().copied().find(|id| Some(*id) != to && is_mesh(app, *id) && !app.doc.scene.skins_of(*id).is_empty());
+            let (Some(from), Some(to)) = (from, to) else {
+                app.status = tl!("Select the bound mesh, then the mesh to copy its weights to");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::CopyWeights { from, to, influences: 4 })) {
+                app.status = tl!("Weights copied by closest point; pose a joint to check them");
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }

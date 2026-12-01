@@ -70,6 +70,9 @@ struct Shared {
     seconds: f64,
     done: bool,
     error: Option<String>,
+    /// The finished film (kept only once the render is done: copying it every pass would cost
+    /// as much as the pass), for saving as EXR.
+    film: Option<Arc<modelcraft_render::pathtrace::Film>>,
 }
 
 struct Job {
@@ -163,6 +166,7 @@ fn worker(
     target: u32,
     device: Device,
     denoise: bool,
+    view: modelcraft_engine::scene::stage::ViewTransform,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -178,8 +182,8 @@ fn worker(
             (true, true) => DenoiseMode::Nfor,
         };
         let pixels = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::pathtrace::Film::image_to_srgb8(&image, 0.0),
-            _ => film.to_srgb8(0.0),
+            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
+            _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
         let mut s = lock(&shared);
         s.pixels = pixels;
@@ -188,6 +192,7 @@ fn worker(
         s.device = label.to_string();
         s.seconds = start.elapsed().as_secs_f64();
         s.done = done;
+        s.film = done.then(|| Arc::new(film.clone()));
         drop(s);
         ctx.request_repaint();
     };
@@ -267,6 +272,12 @@ impl RenderView {
         }
     }
 
+    /// The finished film, once the render is done.
+    pub fn film(&self) -> Option<Arc<modelcraft_render::pathtrace::Film>> {
+        let j = self.job.as_ref()?;
+        lock(&j.shared).film.clone()
+    }
+
     /// The latest image as sRGB bytes with its size, if a pass has finished.
     pub fn image(&self) -> Option<(Vec<u8>, [u32; 2])> {
         let j = self.job.as_ref()?;
@@ -303,6 +314,8 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
+    // The view transform is drawn into the picture, so changing it redraws.
+    h = mix(h, app.doc.scene.render.view as u64);
     h
 }
 
@@ -336,8 +349,10 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let target = v.samples.clamp(1, 1 << 20);
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let view = app.doc.scene.render.view;
+    let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, c, s, repaint));
+    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, view, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -373,7 +388,22 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     false
 }
 
-fn save_image(app: &mut ModelApp, path: &Path) {
+/// Save the picture: an `.exr` name writes the finished film's linear radiance and every
+/// feature layer, any other name the picture as shown, as PNG.
+pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exr")) {
+        let Some(film) = app.render_view.film() else {
+            app.status = tl!("An EXR can be saved once the render has finished");
+            return;
+        };
+        let passes: Vec<modelcraft_engine::scene::stage::Pass> =
+            modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, false) {
+            Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
+            Err(e) => crate::tlf!("Save failed: {error}", error = e),
+        };
+        return;
+    }
     let Some((pixels, [w, h])) = app.render_view.image() else { return };
     let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
     app.status = match crate::viewport::save_png(path, &img) {
@@ -453,7 +483,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 app.render_view.stop();
             }
             if ui.add_enabled(app.render_view.image().is_some(), egui::Button::new(tl!("Save Image…"))).clicked() {
-                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("render.png").save_file();
+                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).add_filter("OpenEXR", &["exr"]).set_file_name("render.png").save_file();
             }
             if ui.button(tl!("Settings…")).clicked() {
                 let ctx = ui.ctx().clone();
@@ -718,13 +748,19 @@ mod tests {
         wait_until_done(&mut h);
         let red = centre(&h);
         assert!(red[0] > red[1].saturating_add(40) && grey[0].abs_diff(grey[1]) < 30, "grey {grey:?} then red {red:?}");
-        // With live update off the image stays until Render is pressed.
+        // With live update off the image stays until Render is pressed. A render still finishing
+        // from before the switch is waited out first (on a busy machine it can take more than a
+        // frame or two); then an edit starts nothing and leaves the picture as it was.
         h.state_mut().render_view.live = false;
+        wait_until_done(&mut h);
+        let before = centre(&h);
         recolour(&mut h, 0.05);
-        h.step();
-        h.step();
-        assert!(!h.state().render_view.rendering());
-        assert_eq!(centre(&h), red);
+        for _ in 0..5 {
+            h.step();
+            assert!(!h.state().render_view.rendering(), "an edit with live update off starts no render");
+        }
+        assert_eq!(centre(&h), before);
+        assert_eq!(before, red, "the picture is still the red one");
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use craft_render_core::Film;
-use modelcraft_scene::stage::{OutputFormat, Pass, RenderConfig};
+use modelcraft_scene::stage::{OutputFormat, Pass, RenderConfig, ViewTransform};
 
 /// The part of a `width × height` picture a region (fractions: left, top, right, bottom) keeps, as
 /// `(x, y, width, height)` in pixels; the whole picture without a region, and always at least one
@@ -38,19 +38,52 @@ fn crop_plane<T: Copy>(src: &[T], width: u32, rect: (u32, u32, u32, u32)) -> Vec
     out
 }
 
-/// The film as 8-bit sRGB (opaque RGBA), or the filtered image when there is one.
-pub fn display_pixels(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32) -> Vec<u8> {
+/// The film as 8-bit sRGB (opaque RGBA), or the filtered image when there is one, scaled by
+/// `2^exposure` and turned into colours by `view`.
+pub fn display_pixels(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform) -> Vec<u8> {
     match filtered {
-        Some(image) => Film::image_to_srgb8(image, exposure),
-        None => film.to_srgb8(exposure),
+        Some(image) => image_to_display(image, exposure, view),
+        None => image_to_display(&film.mean(), exposure, view),
     }
 }
 
+/// Linear light to 8-bit sRGB through a view transform.
+pub fn image_to_display(image: &[[f32; 3]], exposure: f32, view: ViewTransform) -> Vec<u8> {
+    match view {
+        ViewTransform::Standard => Film::image_to_srgb8(image, exposure),
+        ViewTransform::FilmCurve => {
+            let gain = if exposure.is_finite() { 2f32.powf(exposure.clamp(-32.0, 32.0)) } else { 1.0 };
+            let mut out = Vec::with_capacity(image.len() * 4);
+            for p in image {
+                for c in p {
+                    let v = craft_render_core::render::linear_to_srgb(film_curve(c * gain));
+                    out.push((v * 255.0 + 0.5) as u8);
+                }
+                out.push(255);
+            }
+            out
+        }
+    }
+}
+
+/// The film curve: Narkowicz's rational fit of the ACES reference rendering and display
+/// transform for sRGB ("ACES Filmic Tone Mapping Curve", 2016), with his 0.6 pre-scale so mid
+/// grey lands where the full transform puts it. Rises from 0 and reaches white near twelve times
+/// white (the fit tends to about 1.03 and is held at 1); not a number is black.
+pub fn film_curve(x: f32) -> f32 {
+    if !x.is_finite() {
+        return if x == f32::INFINITY { 1.0 } else { 0.0 };
+    }
+    let x = (x * 0.6).max(0.0);
+    let (a, b, c, d, e) = (2.51, 0.03, 2.43, 0.59, 0.14);
+    ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
+}
+
 /// Save a PNG: the picture (or the filtered one) cut to `region`.
-pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, region: Option<[f32; 4]>) -> Result<(), String> {
+pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform, region: Option<[f32; 4]>) -> Result<(), String> {
     use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
     let rect = crop_rect(film.width, film.height, region);
-    let pixels = display_pixels(film, filtered, exposure);
+    let pixels = display_pixels(film, filtered, exposure, view);
     let rgba: Vec<[u8; 4]> = pixels.as_chunks::<4>().0.to_vec();
     let cut: Vec<u8> = crop_plane(&rgba, film.width, rect).into_iter().flatten().collect();
     let image = Image::from_raw(rect.2, rect.3, ChannelLayout::Rgba, SampleType::U8, cut).map_err(|e| e.to_string())?;
@@ -58,14 +91,33 @@ pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposu
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Save an OpenEXR of 32-bit float channels: `R G B` (linear radiance, neither exposed nor tone
-/// mapped), then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`,
-/// `motion.X/Y`, `variance`). A filtered picture is `R G B` and the original `noisy.R/G/B`.
-pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>) -> Result<(), String> {
-    use craft_exr::decode::{Channel, Compression, Samples};
+/// Largest finite half float.
+const HALF_MAX: f32 = 65_504.0;
+
+/// Save an OpenEXR of float channels: `R G B` (linear radiance, neither exposed nor tone mapped),
+/// then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`,
+/// `variance`). A filtered picture is `R G B` and the original `noisy.R/G/B`. With `half`, every
+/// channel but the depth `Z` is a 16-bit float (values beyond the half range are held at its
+/// largest finite number, so nothing becomes infinite); otherwise all are 32-bit.
+pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>, half: bool) -> Result<(), String> {
+    let bytes = exr_bytes(film, filtered, passes, region, half)?;
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The bytes [`write_exr`] writes.
+pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], region: Option<[f32; 4]>, half: bool) -> Result<Vec<u8>, String> {
+    use craft_exr::decode::{Channel, Compression, Samples, f16};
     let rect = crop_rect(film.width, film.height, region);
     let k = if film.samples > 0 { 1.0 / film.samples as f32 } else { 0.0 };
-    let plane = |name: &str, values: Vec<f32>| Channel { name: name.to_string(), samples: Samples::F32(crop_plane(&values, film.width, rect)) };
+    let plane = |name: &str, values: Vec<f32>| {
+        let cut = crop_plane(&values, film.width, rect);
+        let samples = if half && name != "Z" {
+            Samples::F16(cut.into_iter().map(|v| f16::from_f32(if v.is_nan() { 0.0 } else { v.clamp(-HALF_MAX, HALF_MAX) })).collect())
+        } else {
+            Samples::F32(cut)
+        };
+        Channel { name: name.to_string(), samples }
+    };
     let of3 = |src: &[[f32; 3]], c: usize| src.iter().map(|p| p[c] * k).collect::<Vec<f32>>();
     let mut channels = Vec::new();
     for (c, name) in ["R", "G", "B"].into_iter().enumerate() {
@@ -95,16 +147,15 @@ pub fn write_exr(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, passes
     if passes.contains(&Pass::Variance) {
         channels.push(plane("variance", film.variance()));
     }
-    let bytes = craft_exr::decode::write(rect.2, rect.3, &channels, Compression::Zip16).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    craft_exr::decode::write(rect.2, rect.3, &channels, Compression::Zip16).map_err(|e| e.to_string())
 }
 
 /// Save a film as the project's settings say: format, passes, region and exposure.
 pub fn write_picture(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, config: &RenderConfig) -> Result<(), String> {
     let c = config.sanitized();
     match c.format {
-        OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.region),
-        OutputFormat::Exr => write_exr(path, film, filtered, &c.passes, c.region),
+        OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.view, c.region),
+        OutputFormat::Exr => write_exr(path, film, filtered, &c.passes, c.region, c.exr_half),
     }
 }
 
@@ -395,18 +446,67 @@ mod tests {
     }
 
     #[test]
+    fn the_film_curve_rolls_highlights_off_and_keeps_order() {
+        assert_eq!((film_curve(0.0), film_curve(-3.0), film_curve(f32::NAN), film_curve(f32::INFINITY)), (0.0, 0.0, 0.0, 1.0));
+        // Strictly rising up to ten times white, never falling beyond (the fit tends to about
+        // 1.03, so it reaches white near twelve times white and holds there), below 1 well past
+        // white, and reaching it.
+        let mut last = 0.0;
+        for i in 1..4000 {
+            let x = i as f32 * 0.01;
+            let y = film_curve(x);
+            if x <= 10.0 {
+                assert!(y > last, "rising at {x}");
+            } else {
+                assert!(y >= last, "never falling, at {x}");
+            }
+            last = y;
+        }
+        assert!(film_curve(1.0) < 0.9 && film_curve(4.0) < 1.0 && film_curve(1e4) > 0.999);
+        // Mid grey stays a mid tone.
+        assert!((0.1..0.25).contains(&film_curve(0.18)), "{}", film_curve(0.18));
+        // Through the output: standard clips a bright patch that the film curve still separates.
+        let image = [[1.5, 1.5, 1.5], [3.0, 3.0, 3.0]];
+        let std8 = image_to_display(&image, 0.0, ViewTransform::Standard);
+        let film8 = image_to_display(&image, 0.0, ViewTransform::FilmCurve);
+        assert_eq!((std8[0], std8[4]), (255, 255), "both clip");
+        assert!(film8[0] < film8[4] && film8[4] < 255, "{film8:?}");
+        assert_eq!((film8[3], film8.len()), (255, 8));
+    }
+
+    #[test]
+    fn half_float_exr_keeps_depth_full_and_never_writes_infinity() {
+        use craft_exr::decode::{Limits, Samples, decode_part};
+        let mut f = film(8, 4);
+        // A sun glint far past the half range, and a value half rounds.
+        f.sum[0] = [1.0e7 * f.samples as f32, 0.25 * f.samples as f32, f32::NAN];
+        let read = |half: bool| decode_part(&exr_bytes(&f, None, &[Pass::Depth, Pass::Albedo], None, half).unwrap(), 0, &|_| true, &Limits::default()).unwrap();
+        let (h, full) = (read(true), read(false));
+        let get = |p: &craft_exr::decode::Part, name: &str| p.channels.iter().find(|c| c.name == name).map(|c| c.samples.clone()).unwrap();
+        assert!(matches!(get(&h, "R"), Samples::F16(_)) && matches!(get(&h, "albedo.G"), Samples::F16(_)));
+        assert!(matches!(get(&h, "Z"), Samples::F32(_)), "depth keeps 32 bits");
+        assert!(matches!(get(&full, "R"), Samples::F32(_)));
+        let (r, g, b) = (get(&h, "R").to_f32(), get(&h, "G").to_f32(), get(&h, "B").to_f32());
+        assert_eq!((r[0], g[0], b[0]), (65_504.0, 0.25, 0.0), "held at the largest half, exact, and NaN written as 0");
+        // Elsewhere half agrees with the float file to half's precision, and the file is smaller.
+        let rf = get(&full, "R").to_f32();
+        assert!(r.iter().zip(&rf).skip(1).all(|(a, b)| (a - b).abs() <= 1e-3 * b.abs().max(1.0)));
+        assert!(exr_bytes(&f, None, &Pass::ALL, None, true).unwrap().len() < exr_bytes(&f, None, &Pass::ALL, None, false).unwrap().len());
+    }
+
+    #[test]
     fn pictures_are_written_cut_and_with_the_chosen_passes() {
         let dir = std::env::temp_dir().join(format!("mc-output-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = film(8, 4);
         let png = dir.join("a.png");
-        write_png(&png, &f, None, 0.0, Some([0.0, 0.0, 0.5, 1.0])).unwrap();
+        write_png(&png, &f, None, 0.0, ViewTransform::Standard, Some([0.0, 0.0, 0.5, 1.0])).unwrap();
         let back = craft_image_codecs::decode(&std::fs::read(&png).unwrap()).unwrap();
         assert_eq!((back.width(), back.height()), (4, 4));
         // The EXR holds exactly the layers asked for.
         let names = |passes: &[Pass]| {
             let path = dir.join("a.exr");
-            write_exr(&path, &f, None, passes, None).unwrap();
+            write_exr(&path, &f, None, passes, None, false).unwrap();
             let bytes = std::fs::read(&path).unwrap();
             let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
             let mut n: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();

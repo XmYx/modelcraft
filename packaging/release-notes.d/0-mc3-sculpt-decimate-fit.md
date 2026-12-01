@@ -1,0 +1,1 @@
+- Decimate keeps shapes closer (merged points move to the best place on each collapsed edge) and keeps more detail where you mask (Sculpt panel: Keep detail where masked).

@@ -150,6 +150,11 @@ impl GpuState {
         key
     }
 
+    /// The look the next views are shaded with.
+    pub fn set_look(&mut self, look: modelcraft_render::gpu::Look) {
+        self.renderer.set_look(look);
+    }
+
     /// Render a view into its target; returns the texture to show.
     pub fn draw(
         &mut self,

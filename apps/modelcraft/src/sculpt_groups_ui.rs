@@ -33,6 +33,7 @@ pub enum SculptAction {
     ExtractShell,
     Decimate,
     ProjectDetail,
+    ImportStamp,
 }
 
 /// What a primary-button drag in the viewport does while sculpting.
@@ -107,7 +108,7 @@ impl RegionTool {
 }
 
 impl SculptAction {
-    pub const ALL: [SculptAction; 23] = [
+    pub const ALL: [SculptAction; 24] = [
         SculptAction::PatchesByAngle,
         SculptAction::PatchesByUv,
         SculptAction::PatchesByPart,
@@ -131,6 +132,7 @@ impl SculptAction {
         SculptAction::ExtractShell,
         SculptAction::Decimate,
         SculptAction::ProjectDetail,
+        SculptAction::ImportStamp,
     ];
 
     pub fn label(self) -> String {
@@ -151,6 +153,7 @@ impl SculptAction {
             SculptAction::ExtractShell => tl!("Extract Shell from Mask"),
             SculptAction::Decimate => tl!("Decimate"),
             SculptAction::ProjectDetail => tl!("Project Detail"),
+            SculptAction::ImportStamp => tl!("Import Stamp Picture…"),
         }
     }
 
@@ -179,6 +182,7 @@ impl SculptAction {
             SculptAction::ExtractShell => "sculpt.extract_shell",
             SculptAction::Decimate => "sculpt.decimate",
             SculptAction::ProjectDetail => "sculpt.project_detail",
+            SculptAction::ImportStamp => "sculpt.import_stamp",
         }
     }
 
@@ -278,6 +282,8 @@ pub struct State {
     pub thickness: f32,
     /// Share of the triangles Decimate keeps, in percent.
     pub decimate_percent: f32,
+    /// Decimate keeps more triangles where the mask is.
+    pub decimate_keep_masked: bool,
     /// The object Project Detail takes the shape from (none: the first other mesh), and how far
     /// a vertex may move as a share of the object's size, in percent.
     pub project_source: Option<modelcraft_engine::scene::ObjectId>,
@@ -303,6 +309,7 @@ impl Default for State {
             angle: 30.0,
             thickness: 0.05,
             decimate_percent: 25.0,
+            decimate_keep_masked: true,
             project_source: None,
             project_reach: 10.0,
             region: None,
@@ -356,6 +363,11 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
             }
             _ => crate::tlf!("{tool}: drag to hide, with Ctrl to keep only the inside", tool = t.label()),
         };
+        return;
+    }
+    // Importing a picture needs no sculpt session: the picture goes to the document.
+    if a == SculptAction::ImportStamp {
+        crate::sculpt_alpha_ui::import_dialog(app);
         return;
     }
     let Some(id) = session(app) else { return };
@@ -419,6 +431,7 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         }
         SculptAction::Decimate => decimate(app),
         SculptAction::ProjectDetail => project(app),
+        SculptAction::ImportStamp => {}
         SculptAction::Tool(_) => {}
     }
 }
@@ -428,9 +441,17 @@ fn decimate(app: &mut ModelApp) {
     let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id) else { return };
     let ratio = (app.sculpt_groups.decimate_percent / 100.0).clamp(0.001, 1.0);
     app.doc.sync_sculpt();
-    let before = app.doc.eval.evaluate(&app.doc.scene, id).mesh.triangle_count();
+    let input = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
+    let before = input.triangle_count();
+    // The mask as keep weights, when there is one and it fits the mesh.
+    let keep = match app.doc.sculpt.as_ref().map(|s| &s.mesh.mask) {
+        Some(mask) if app.sculpt_groups.decimate_keep_masked && mask.len() == input.vertex_count() && mask.iter().any(|m| *m > 0.0) => {
+            modelcraft_engine::ops::decimate::encode_keep(mask)
+        }
+        _ => String::new(),
+    };
     let _ = app.doc.execute(Command::EndSculpt);
-    app.run(Command::AddStep { id, op: StepOp::Decimate { ratio } });
+    app.run(Command::AddStep { id, op: StepOp::Decimate { ratio, keep } });
     app.begin_sculpt();
     let after = app.doc.eval.evaluate(&app.doc.scene, id).mesh.triangle_count();
     app.status = crate::tlf!("Decimate: {after} of {before} triangles", after = after, before = before);
@@ -624,6 +645,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         let r = ui.add(egui::DragValue::new(&mut app.sculpt_groups.decimate_percent).speed(0.5).range(0.1..=100.0).suffix(" %").max_decimals(1));
         name(ui, &r, tl!("Triangles to keep"));
     });
+    ui.checkbox(&mut app.sculpt_groups.decimate_keep_masked, tl!("Keep detail where masked")).on_hover_text(tl!("Masked areas keep more of their triangles"));
     ui.add_space(8.0);
     ui.label(RichText::new(tl!("Detail from another mesh")).strong());
     let sources = project_sources(app);

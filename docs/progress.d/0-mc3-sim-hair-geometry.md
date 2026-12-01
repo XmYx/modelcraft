@@ -1,0 +1,1 @@
+| 2026-11-30 | Hair as geometry: instanced fur copies an object (or a feather card) to every guide or hair, hair turns into cards or tubes as a new mesh, and fibres grow out of a mesh where its sculpt mask is, as sculptable polygons; Hair menu, palette, Properties and `hair` commands, one undo step each |

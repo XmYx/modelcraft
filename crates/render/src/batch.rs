@@ -125,7 +125,12 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let mut eval = Evaluator::new();
         let built = export_builder(&scene, &mut eval, &job.viewport, &options).map_err(|e| format!("frame {frame}: {e}"))?.build();
         let mut settings = RenderSettings { width: config.width, height: config.height, ..RenderSettings::default() };
-        settings.integrator = IntegratorSettings { max_depth: config.bounces, ..IntegratorSettings::default() };
+        settings.integrator = IntegratorSettings {
+            max_depth: config.bounces,
+            max_bounces_by_lobe: config.lobe_bounces,
+            clamp_indirect: config.clamp,
+            ..IntegratorSettings::default()
+        };
         let (film, label) = match render_film(built, settings, config.samples, job.device, cancel) {
             Ok(done) => done,
             Err(e) if e == "cancelled" => break,
@@ -141,7 +146,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             None
         };
         let rect = output::crop_rect(film.width, film.height, config.region);
-        let pixels = output::display_pixels(&film, filtered.as_deref(), config.exposure);
+        let pixels = output::display_pixels(&film, filtered.as_deref(), config.exposure, config.view);
         let picture = Picture {
             label: format!("Frame {frame} ({label})"),
             size: [rect.2, rect.3],

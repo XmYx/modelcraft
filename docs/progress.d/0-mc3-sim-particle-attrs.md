@@ -1,0 +1,1 @@
+| 2026-11-30 | Particle attributes: age, life and speed are baked beside the positions and saved with the project; particles can be coloured by age or speed and shrink or grow over their life, in the viewport and the render |

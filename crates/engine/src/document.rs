@@ -355,6 +355,7 @@ impl Document {
             return invalid("the sculpt layer no longer matches the mesh (an earlier step changed the vertex count)");
         }
         let mut mesh = SculptMesh::new(&input, Some(&layer.positions), Some(&layer.mask));
+        mesh.set_morph((!layer.morph.is_empty()).then(|| Arc::clone(&layer.morph)));
         if layer.patches.len() == mesh.face_count() {
             mesh.set_face_patches(&layer.patches);
         }
@@ -368,10 +369,11 @@ impl Document {
     /// After the scene's sculpt layer changed under the session: reuse the session when only
     /// positions moved, rebuild it when the detail level (the topology) changed.
     fn refresh_session(&mut self, id: ObjectId) -> Result<(), EngineError> {
-        let positions = self.sculpt_layer(id).map(|l| Arc::clone(&l.positions));
+        let positions = self.sculpt_layer(id).map(|l| (Arc::clone(&l.positions), Arc::clone(&l.morph)));
         let same = match (&mut self.sculpt, positions) {
-            (Some(s), Some(p)) if s.id == id => {
+            (Some(s), Some((p, morph))) if s.id == id => {
                 s.unsynced = false;
+                s.mesh.set_morph((!morph.is_empty()).then_some(morph));
                 s.mesh.set_positions(&p)
             }
             _ => false,
@@ -408,6 +410,7 @@ impl Document {
         }
         match &mut self.sculpt {
             Some(s) => {
+                s.mesh.set_pictures(&self.scene.stamps);
                 s.mesh.begin_stroke(brush);
                 true
             }
@@ -594,6 +597,7 @@ impl Document {
                     return invalid(why);
                 }
                 let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                s.mesh.set_pictures(&self.scene.stamps);
                 let change = s.mesh.replay(stroke);
                 s.unsynced = true;
                 if !change.is_empty() {
@@ -706,7 +710,7 @@ impl Document {
                 self.sync_session_view(id)?;
                 out
             }
-            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } => {
+            Command::SculptDetail { id, .. } | Command::SculptShape { id, .. } | Command::SculptMorph { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
                 if self.sculpt.as_ref().is_some_and(|s| s.mesh.in_stroke()) {
@@ -716,6 +720,7 @@ impl Document {
                 self.scene_change(&cmd, move |doc| match &c {
                     Command::SculptDetail { op, .. } => doc.apply_detail(id, *op).map(|()| Outcome::default()),
                     Command::SculptShape { op, .. } => doc.apply_shape(id, op).map(|()| Outcome::default()),
+                    Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
                 self.refresh_session(id)?;
@@ -743,10 +748,14 @@ impl Document {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
                     modelcraft_scene::anim::auto_key(&before, &mut self.scene);
                 }
+                // A graph's formulas follow objects and attributes that came or went.
+                if !self.scene.attr_graph.is_empty() {
+                    crate::attr_graph::sync(self);
+                }
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes();
+                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -908,6 +917,7 @@ impl Document {
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
             | Command::SetDeformer { id, .. }
+            | Command::BindWrap { id }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -919,6 +929,7 @@ impl Document {
             | Command::EnableStep { id, .. }
             | Command::RemoveStep { id, .. }
             | Command::Collapse { id } => vec![*id],
+            Command::Link(l) => crate::links::targets(l),
             _ => return Ok(()),
         };
         for id in ids {
@@ -1084,6 +1095,12 @@ impl Document {
                 {
                     return invalid("the target must be another object, not the mesh being deformed or anything inside it");
                 }
+                if let Some(t) = target
+                    && deformer.needs_curve()
+                    && !self.scene.is_spline(*t)
+                {
+                    return invalid("an along-spline deformer follows a spline object");
+                }
                 if let (Some(t), Some(m)) = (target, mesh)
                     && modelcraft_scene::rig::target_reaches(&self.scene, *t, m)
                 {
@@ -1091,17 +1108,54 @@ impl Document {
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                        let old_bind = match d {
+                            Deformer::Wrap { bind, .. } => bind.take(),
+                            _ => None,
+                        };
                         *d = deformer.sanitized();
                         if let Some(new) = limits {
                             *l = new.sanitized();
                         }
+                        let before = *tg;
                         if *clear_target {
                             *tg = None;
                         } else if target.is_some() {
                             *tg = *target;
                         }
+                        // A wrap set without a binding keeps its old one, which belongs to the
+                        // target it was made with: a new target leaves it unbound.
+                        if let Deformer::Wrap { bind, .. } = d
+                            && bind.is_none()
+                            && *tg == before
+                        {
+                            *bind = old_bind;
+                        }
                     }
                     _ => return invalid("not a deformer"),
+                }
+            }
+            Command::BindWrap { id } => {
+                let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
+                    Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
+                    _ => return invalid("not a wrap deformer under a mesh"),
+                };
+                let Some(target) = target.filter(|t| self.scene.get(*t).is_some()) else {
+                    return invalid("choose the object to wrap to first");
+                };
+                // The mesh as it enters its deformers, and the target as it is shown, both in the
+                // mesh's space.
+                let points = self.eval.steps_output(&self.scene, mesh, usize::MAX).mesh;
+                let surface = self.eval.evaluate(&self.scene, target).mesh;
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                if points.vertex_count() > modelcraft_ops::deform::MAX_WRAP_POINTS {
+                    return invalid(format!("a wrap binds at most {} points", modelcraft_ops::deform::MAX_WRAP_POINTS));
+                }
+                let bvh = modelcraft_ops::bvh::TriBvh::from_mesh(&surface, to_mesh);
+                let Some(bind) = modelcraft_ops::deform::bind_wrap(points.positions(), &bvh) else {
+                    return invalid("the target has no surface to wrap to");
+                };
+                if let ObjectKind::Deformer { deformer: Deformer::Wrap { bind: b, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *b = Some(Arc::new(bind));
                 }
             }
             Command::SetField { id, field } => match &mut self.scene.edit(*id)?.kind {
@@ -1202,7 +1256,7 @@ impl Document {
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
             Command::Import { path, up, scale } => {
                 let p = Path::new(path);
-                let kind = Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file")))?;
+                let kind = Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX, 3MF or USD file")))?;
                 let meta = std::fs::metadata(p).map_err(|e| FormatError::io(p, e))?;
                 if meta.len() > MAX_IMPORT_BYTES {
                     return invalid(format!("{path} is too large"));
@@ -1210,12 +1264,12 @@ impl Document {
                 let bytes = std::fs::read(p).map_err(|e| FormatError::io(p, e))?;
                 let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
                 let mut resolve = |name: &str| -> Option<Vec<u8>> {
-                    // Only plain sibling file names: no directories, no escaping the folder.
-                    let file = Path::new(name).file_name()?;
-                    if file != std::ffi::OsStr::new(name) {
+                    // Only relative paths inside the file's folder: no root, no `..`.
+                    let rel = Path::new(name);
+                    if name.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
                         return None;
                     }
-                    let q = dir.join(file);
+                    let q = dir.join(rel);
                     (std::fs::metadata(&q).ok()?.len() <= MAX_IMPORT_BYTES).then(|| std::fs::read(q).ok()).flatten()
                 };
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Import").to_string();
@@ -1287,6 +1341,10 @@ impl Document {
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
+            Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
+            Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
+            Command::Link(c) => crate::links::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1318,6 +1376,23 @@ impl Document {
                 }
                 self.scene.sets.remove(*index);
             }
+            Command::AddStampPicture { name, side, pixels } => {
+                let picture = modelcraft_sculpt::StampPicture::new(name, *side, pixels.clone()).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                if let Some(old) = stamps.iter_mut().find(|p| p.id == picture.id) {
+                    old.name = picture.name;
+                } else {
+                    if stamps.len() >= modelcraft_sculpt::alpha::MAX_PICTURES {
+                        return invalid(format!("a document keeps at most {} stamp pictures; remove one first", modelcraft_sculpt::alpha::MAX_PICTURES));
+                    }
+                    stamps.push(picture);
+                }
+            }
+            Command::RemoveStampPicture { id } => {
+                let stamps = std::sync::Arc::make_mut(&mut self.scene.stamps);
+                let Some(at) = stamps.iter().position(|p| p.id == *id) else { return invalid(format!("no stamp picture {id}")) };
+                stamps.remove(at);
+            }
             Command::Undo
             | Command::Redo
             | Command::BeginSculpt { .. }
@@ -1331,7 +1406,8 @@ impl Document {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
-            | Command::SculptShape { .. } => {
+            | Command::SculptShape { .. }
+            | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
             }
         }
@@ -1476,7 +1552,13 @@ impl Document {
             let here = items.len();
             items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
             if let Some(inst) = instances {
-                let material = inst.source_object.and_then(|s| self.scene.get(s)).map(|s| s.material.clone()).unwrap_or_default();
+                // Instanced fur without a mesh of its own takes the hair's colour.
+                let material = inst
+                    .source_object
+                    .and_then(|s| self.scene.get(s))
+                    .map(|s| s.material.clone())
+                    .or_else(|| matches!(o.kind, ObjectKind::Hair { .. }).then(|| o.material.clone()))
+                    .unwrap_or_default();
                 let mut baked_vertices = 0usize;
                 for c in &inst.clones.instances {
                     let (transform, mesh) = clone_node(c.matrix, &inst.source, &mut baked_vertices);
@@ -1506,15 +1588,19 @@ impl Document {
     /// with skins, blend shapes, curves or constraints is written with them (joints, weights,
     /// morph targets and one clip of the playback range) instead of as the posed mesh.
     pub fn export_report(&mut self, path: &Path, convert: exchange::Convert) -> Result<Vec<String>, EngineError> {
-        let kind =
-            Kind::from_path(path).filter(|k| k.can_write()).ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf or .usda".into()))?;
+        let kind = Kind::from_path(path)
+            .filter(|k| k.can_write())
+            .ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf, .usda or .usdz".into()))?;
         if kind == Kind::Glb && convert == exchange::Convert::default() && modelcraft_formats::gltf_rig::scene_has_rig(&self.scene) {
             self.sync_sculpt();
             let (bytes, warnings) = modelcraft_formats::gltf_rig::export_glb(&self.scene)?;
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
         }
-        let bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        let mut bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
+            bytes = modelcraft_formats::usd::package(&bytes)?;
+        }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
     }

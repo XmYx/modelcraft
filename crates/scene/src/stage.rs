@@ -67,6 +67,31 @@ impl LightKind {
     }
 }
 
+/// The shape of an area light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaShape {
+    /// `size` wide and `height` tall, facing along -Z.
+    #[default]
+    Rectangle,
+    /// A round panel `size` across, facing along -Z.
+    Disk,
+    /// A ball `size` across, shining every way.
+    Sphere,
+}
+
+impl AreaShape {
+    pub const ALL: [AreaShape; 3] = [AreaShape::Rectangle, AreaShape::Disk, AreaShape::Sphere];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AreaShape::Rectangle => "rectangle",
+            AreaShape::Disk => "disk",
+            AreaShape::Sphere => "sphere",
+        }
+    }
+}
+
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -87,6 +112,8 @@ pub struct LightData {
     pub softness: f32,
     /// Dome: an HDR or EXR panorama to light the scene with, instead of the flat colour.
     pub image: Option<String>,
+    /// Area: the shape that glows (a disk or sphere is `size` across and ignores `height`).
+    pub shape: AreaShape,
 }
 
 impl Default for LightData {
@@ -105,7 +132,7 @@ impl LightData {
             LightKind::Sun => (3.0, 0.5, 0.0),
             LightKind::Dome => (1.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None }
+        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -121,6 +148,7 @@ impl LightData {
             spread: num(self.spread, 1.0, 179.0, d.spread),
             softness: num(self.softness, 0.0, 1.0, d.softness),
             image: self.image.clone().filter(|p| p.len() <= 4096),
+            shape: self.shape,
         }
     }
 
@@ -129,6 +157,33 @@ impl LightData {
         let s = self.sanitized();
         Vec3::from_array(s.color) * s.intensity
     }
+}
+
+/// The colour of a black body at `kelvin`, as linear sRGB scaled so its luminance is 1.
+///
+/// Planck's law integrated against the CIE 1931 colour matching functions, which are taken from
+/// the multi-lobe analytic fit of Wyman, Sloan and Shirley ("Simple Analytic Approximations to
+/// the CIE XYZ Color Matching Functions", JCGT 2013), every 5 nm from 380 to 780 nm, then the
+/// XYZ to linear sRGB matrix of IEC 61966-2-1. Negative channels (very hot or cold colours are
+/// outside sRGB) are clipped to zero.
+pub fn blackbody_rgb(kelvin: f32) -> [f32; 3] {
+    let t = if kelvin.is_finite() { f64::from(kelvin).clamp(500.0, 100_000.0) } else { f64::from(NEUTRAL_KELVIN) };
+    let lobe = |x: f64, mu: f64, s1: f64, s2: f64| {
+        let s = if x < mu { s1 } else { s2 };
+        (-0.5 * ((x - mu) / s).powi(2)).exp()
+    };
+    let (mut x, mut y, mut z) = (0.0f64, 0.0f64, 0.0f64);
+    for i in 0..=80 {
+        let nm = 380.0 + 5.0 * f64::from(i);
+        let m = nm * 1e-9;
+        let planck = m.powi(-5) / ((1.438_776_877e-2 / (m * t)).exp() - 1.0);
+        x += planck * (1.056 * lobe(nm, 599.8, 37.9, 31.0) + 0.362 * lobe(nm, 442.0, 16.0, 26.7) - 0.065 * lobe(nm, 501.1, 20.4, 26.2));
+        y += planck * (0.821 * lobe(nm, 568.8, 46.9, 40.5) + 0.286 * lobe(nm, 530.9, 16.3, 31.1));
+        z += planck * (1.217 * lobe(nm, 437.0, 11.8, 36.0) + 0.681 * lobe(nm, 459.0, 26.0, 13.8));
+    }
+    let rgb = [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.2040 * y + 1.0570 * z].map(|c| c.max(0.0));
+    let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    if lum.is_finite() && lum > 0.0 { rgb.map(|c| (c / lum) as f32) } else { [1.0; 3] }
 }
 
 /// The settings of a camera object.
@@ -151,7 +206,21 @@ pub struct CameraData {
     /// A flat (parallel) view that sees `ortho_height` metres vertically.
     pub orthographic: bool,
     pub ortho_height: f32,
+    /// Straight blades of the aperture (3 to 16): out-of-focus highlights take that many sides;
+    /// 0 is a round opening.
+    pub blades: u32,
+    /// Turn of the blade polygon, degrees.
+    pub blade_rotation: f32,
+    /// Radial lens distortion, -0.5 to 0.5: positive bows straight lines outwards (barrel),
+    /// negative inwards (pincushion).
+    pub distortion: f32,
+    /// The colour temperature (kelvin) that pictures show as white: light of a lower
+    /// temperature looks neutral when this is set to it. 6500 changes nothing.
+    pub white_balance: f32,
 }
+
+/// The neutral white balance, kelvin.
+pub const NEUTRAL_KELVIN: f32 = 6500.0;
 
 impl Default for CameraData {
     fn default() -> Self {
@@ -165,6 +234,10 @@ impl Default for CameraData {
             f_stop: 0.0,
             orthographic: false,
             ortho_height: 5.0,
+            blades: 0,
+            blade_rotation: 0.0,
+            distortion: 0.0,
+            white_balance: NEUTRAL_KELVIN,
         }
     }
 }
@@ -185,7 +258,21 @@ impl CameraData {
             f_stop: if self.f_stop.is_finite() && self.f_stop > 0.0 { self.f_stop.clamp(0.5, 64.0) } else { 0.0 },
             orthographic: self.orthographic,
             ortho_height: num(self.ortho_height, 1e-3, 1e6, d.ortho_height),
+            blades: if self.blades >= 3 { self.blades.min(16) } else { 0 },
+            blade_rotation: if self.blade_rotation.is_finite() { self.blade_rotation.rem_euclid(360.0) } else { 0.0 },
+            distortion: num(self.distortion, -0.5, 0.5, 0.0),
+            white_balance: num(self.white_balance, 1000.0, 40_000.0, NEUTRAL_KELVIN),
         }
+    }
+
+    /// The gain on each colour channel that makes light of the white balance temperature
+    /// neutral, relative to [`NEUTRAL_KELVIN`], with its luminance kept at 1.
+    pub fn white_balance_gain(&self) -> [f32; 3] {
+        let s = self.sanitized();
+        let (t, n) = (blackbody_rgb(s.white_balance), blackbody_rgb(NEUTRAL_KELVIN));
+        let g = [0, 1, 2].map(|k| if t[k] > 1e-6 { (n[k] / t[k]).clamp(1.0 / 64.0, 64.0) } else { 64.0 });
+        let lum = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
+        if lum.is_finite() && lum > 0.0 { g.map(|v| v / lum) } else { [1.0; 3] }
     }
 
     /// Width over height of the film.
@@ -278,6 +365,33 @@ impl OutputFormat {
     }
 }
 
+/// How linear light becomes the colours of an 8-bit picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewTransform {
+    /// The sRGB curve on the light as it is: anything brighter than white clips.
+    #[default]
+    Standard,
+    /// A film-like curve that rolls bright light off into white instead of clipping and adds
+    /// contrast in the mid-tones (the ACES filmic shape).
+    FilmCurve,
+}
+
+impl ViewTransform {
+    pub const ALL: [ViewTransform; 2] = [ViewTransform::Standard, ViewTransform::FilmCurve];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ViewTransform::Standard => "standard",
+            ViewTransform::FilmCurve => "film",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ViewTransform> {
+        ViewTransform::ALL.into_iter().find(|v| v.id() == id)
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
 /// Most frames one render queue holds.
@@ -294,6 +408,12 @@ pub struct RenderConfig {
     pub samples: u32,
     /// How many times light may bounce.
     pub bounces: u32,
+    /// How many of those bounces may be diffuse, glossy and transmitted (each 0 to 64; 0 keeps
+    /// only direct light of that kind).
+    pub lobe_bounces: [u32; 3],
+    /// Upper bound on the brightness one indirect sample adds (0: none); removes rare bright
+    /// specks at the cost of a little energy.
+    pub clamp: f32,
     /// The frames a queue renders: first, last (both included) and the step between them.
     pub frame_start: i32,
     pub frame_end: i32,
@@ -301,12 +421,16 @@ pub struct RenderConfig {
     pub format: OutputFormat,
     /// What an EXR holds besides the picture.
     pub passes: Vec<Pass>,
+    /// Write an EXR's colour layers as 16-bit (half) floats, half the size; depth stays 32-bit.
+    pub exr_half: bool,
     /// The part of the picture to keep, as fractions of its size: left, top, right, bottom.
     pub region: Option<[f32; 4]>,
     /// Filter the noise out of finished pictures.
     pub denoise: bool,
     /// Brightness of 8-bit pictures, in stops.
     pub exposure: f32,
+    /// How 8-bit pictures turn light into colours (EXR files keep the light as it is).
+    pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
 }
@@ -319,14 +443,18 @@ impl Default for RenderConfig {
             height: 540,
             samples: 256,
             bounces: 12,
+            lobe_bounces: [64; 3],
+            clamp: 0.0,
             frame_start: 0,
             frame_end: 0,
             frame_step: 1,
             format: OutputFormat::Png,
             passes: Vec::new(),
+            exr_half: false,
             region: None,
             denoise: false,
             exposure: 0.0,
+            view: ViewTransform::Standard,
             output: String::new(),
         }
     }
@@ -357,14 +485,18 @@ impl RenderConfig {
             height: self.height.clamp(16, MAX_SIDE),
             samples: self.samples.clamp(1, 1 << 20),
             bounces: self.bounces.clamp(1, 64),
+            lobe_bounces: self.lobe_bounces.map(|n| n.min(64)),
+            clamp: if self.clamp.is_finite() { self.clamp.clamp(0.0, 1.0e6) } else { 0.0 },
             frame_start: a,
             frame_end: b.max(a),
             frame_step: self.frame_step.clamp(1, 10_000),
             format: self.format,
             passes,
+            exr_half: self.exr_half,
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
+            view: self.view,
             output: self.output.chars().take(4096).collect(),
         }
     }
@@ -455,6 +587,7 @@ mod tests {
             spread: 0.0,
             softness: 9.0,
             image: None,
+            shape: AreaShape::Disk,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
@@ -489,6 +622,42 @@ mod tests {
     }
 
     #[test]
+    fn black_bodies_go_from_red_to_blue_and_white_balance_neutralizes_them() {
+        let warm = blackbody_rgb(2700.0);
+        let cool = blackbody_rgb(12_000.0);
+        assert!(warm[0] > warm[1] && warm[1] > warm[2], "a candle-warm light is red-orange: {warm:?}");
+        assert!(cool[2] > cool[0], "a hot one is blue: {cool:?}");
+        // The neutral setting changes nothing.
+        let n = CameraData::default().white_balance_gain();
+        assert!(n.iter().all(|g| (g - 1.0).abs() < 1e-5), "{n:?}");
+        // Balanced for 3000 K, light of 3000 K comes out the colour of the neutral white.
+        let g = CameraData { white_balance: 3000.0, ..Default::default() }.white_balance_gain();
+        let (t, w) = (blackbody_rgb(3000.0), blackbody_rgb(NEUTRAL_KELVIN));
+        let seen = [t[0] * g[0], t[1] * g[1], t[2] * g[2]];
+        for k in 0..3 {
+            assert!((seen[k] / seen[1] - w[k] / w[1]).abs() < 1e-3, "{seen:?} vs {w:?}");
+        }
+        assert!(g[2] > g[0], "a warm balance adds blue: {g:?}");
+        // Hostile settings are held in range.
+        let h = CameraData { blades: 2, blade_rotation: f32::NAN, distortion: 9.0, white_balance: f32::INFINITY, ..Default::default() }.sanitized();
+        assert_eq!((h.blades, h.blade_rotation, h.distortion, h.white_balance), (0, 0.0, 0.5, NEUTRAL_KELVIN));
+        assert_eq!(CameraData { blades: 99, blade_rotation: -30.0, ..Default::default() }.sanitized().blades, 16);
+        assert!(blackbody_rgb(f32::NAN).iter().chain(blackbody_rgb(1e9).iter()).all(|c| c.is_finite()));
+        // A camera saved before these settings reads with neutral ones.
+        let old: CameraData = serde_json::from_str(r#"{"focal_length":35}"#).unwrap();
+        assert_eq!((old.blades, old.distortion, old.white_balance), (0, 0.0, NEUTRAL_KELVIN));
+    }
+
+    #[test]
+    fn area_light_shapes_save_and_old_lights_are_rectangles() {
+        let json = serde_json::to_string(&LightData { shape: AreaShape::Sphere, ..LightData::of(LightKind::Area) }).unwrap();
+        assert_eq!(serde_json::from_str::<LightData>(&json).unwrap().shape, AreaShape::Sphere);
+        assert_eq!(serde_json::from_str::<LightData>(r#"{"kind":"area"}"#).unwrap().shape, AreaShape::Rectangle);
+        assert_eq!(LightData { shape: AreaShape::Disk, ..LightData::of(LightKind::Area) }.sanitized().shape, AreaShape::Disk);
+        assert_eq!(AreaShape::ALL.map(AreaShape::id), ["rectangle", "disk", "sphere"]);
+    }
+
+    #[test]
     fn render_settings_are_clamped_and_list_their_frames() {
         let c = RenderConfig {
             width: 5,
@@ -499,11 +668,18 @@ mod tests {
             frame_end: 2,
             frame_step: 0,
             exposure: f32::NAN,
+            lobe_bounces: [3, 900, 0],
+            clamp: f32::NAN,
             region: Some([0.5, 0.5, 0.4, 0.9]),
             ..Default::default()
         }
         .sanitized();
         assert_eq!((c.width, c.height, c.samples, c.bounces, c.frame_step, c.exposure), (16, MAX_SIDE, 1, 64, 1, 0.0));
+        assert_eq!((c.lobe_bounces, c.clamp), ([3, 64, 0], 0.0));
+        let old: RenderConfig = serde_json::from_str(r#"{"width":640}"#).unwrap();
+        assert_eq!(old.view, ViewTransform::Standard, "projects from before view transforms stay standard");
+        assert_eq!(ViewTransform::from_id("film"), Some(ViewTransform::FilmCurve));
+        assert_eq!(ViewTransform::from_id("log"), None);
         assert_eq!((c.frame_start, c.frame_end, c.region), (5, 5, None), "an empty range is one frame and an upside-down region is none");
         let q = RenderConfig { frame_start: 1, frame_end: 10, frame_step: 3, ..Default::default() };
         assert_eq!(q.frames(), vec![1, 4, 7, 10]);

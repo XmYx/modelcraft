@@ -179,3 +179,214 @@ fn radial_symmetry_repeats_a_dab_around_the_axis() {
     assert_eq!(old, Symmetry { x: true, ..Symmetry::default() });
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"x":true,"y":false,"z":false}"#);
 }
+
+// ---------------------------------------------------------------- curve strokes
+
+#[test]
+fn a_curve_stroke_draws_first_and_dabs_evenly_along_the_smoothed_line_on_finish() {
+    use crate::stroke::{DabMaker, MAX_CURVE_POINTS, StrokeMode};
+    let mut b = BrushSettings::new(BrushKind::Draw, 0.1);
+    b.stroke = StrokeMode::Curve;
+    b.spacing = 0.2;
+    let mut m = DabMaker::new(&b);
+    // A quarter circle of radius 1 drawn with 40 shaky samples: nothing dabs while drawing.
+    for i in 0..=40 {
+        let a = i as f32 / 40.0 * std::f32::consts::FRAC_PI_2;
+        let wobble = if i % 2 == 0 { 0.003 } else { -0.003 };
+        let out = m.push(Vec3::new(a.cos() * (1.0 + wobble), a.sin() * (1.0 + wobble), 0.0), -Vec3::Z, 0.5 + i as f32 / 80.0);
+        assert!(out.dabs.is_empty() && !out.rewind);
+    }
+    assert_eq!(m.curve_points().count(), 41);
+    let dabs = m.finish().dabs;
+    // Arc length π/2 at 0.02 steps: about 79 dabs, evenly spaced, on the arc.
+    let n = dabs.len();
+    assert!((75..=82).contains(&n), "{n}");
+    for w in dabs.windows(2) {
+        let d = w[0].center.distance(w[1].center);
+        assert!((d - 0.02).abs() < 0.004, "step {d}");
+    }
+    for d in &dabs {
+        assert!((d.center.length() - 1.0).abs() < 0.01, "off the arc: {}", d.center);
+        assert!(d.pressure >= 0.5 && d.pressure <= 1.0);
+    }
+    assert!(dabs.last().unwrap().pressure > dabs[0].pressure, "pressure follows the drawing");
+    assert!(m.finish().dabs.is_empty(), "finishing twice adds nothing");
+    // A click is one dab; hostile samples are ignored; the point count is capped.
+    let mut click = DabMaker::new(&b);
+    click.push(Vec3::X, -Vec3::Z, 1.0);
+    click.push(Vec3::splat(f32::NAN), -Vec3::Z, 1.0);
+    assert_eq!(click.finish().dabs.len(), 1);
+    let mut long = DabMaker::new(&b);
+    for i in 0..(MAX_CURVE_POINTS + 100) {
+        long.push(Vec3::new(i as f32, 0.0, 0.0), -Vec3::Z, 1.0);
+    }
+    assert_eq!(long.curve_points().count(), MAX_CURVE_POINTS);
+    assert!(long.finish().dabs.len() <= crate::stroke::MAX_CURVE_DABS);
+    // Other modes have nothing to add when they finish.
+    let mut spaced = DabMaker::new(&BrushSettings::new(BrushKind::Draw, 0.1));
+    spaced.push(Vec3::X, -Vec3::Z, 1.0);
+    assert!(spaced.finish().dabs.is_empty());
+}
+
+// ---------------------------------------------------------------- imported stamp pictures
+
+use crate::alpha::{MAX_PICTURE_SIDE, StampPicture};
+use crate::{Falloff, Stamp};
+
+#[test]
+fn a_picture_fits_its_image_keeps_proportions_and_has_a_stable_id() {
+    // A white 40 × 20 image: the middle half of the square rows is white, the rest black.
+    let p = StampPicture::from_gray("wide", 40, 20, &[1.0; 800], 16).unwrap();
+    assert_eq!((p.side, p.pixels.len()), (16, 256));
+    let row = |y: usize| p.pixels[y * 16 + 8];
+    assert_eq!(row(0), 0);
+    assert_eq!(row(15), 0);
+    assert_eq!(row(8), 255);
+    assert_eq!(p.pixels.iter().filter(|v| **v == 255).count(), 16 * 8);
+    // A small image is spread out, not left with holes.
+    let tiny = StampPicture::from_gray("tiny", 2, 2, &[1.0, 0.0, 0.0, 1.0], 16).unwrap();
+    assert_eq!(tiny.pixels[0], 255);
+    assert_eq!(tiny.pixels[15], 0);
+    assert_eq!(tiny.pixels[255], 255);
+    // Same values, same id; the name does not count; other values, other id.
+    let again = StampPicture::from_gray("other name", 40, 20, &[1.0; 800], 16).unwrap();
+    assert_eq!(again.id, p.id);
+    assert_ne!(StampPicture::from_gray("x", 40, 20, &[0.5; 800], 16).unwrap().id, p.id);
+    // Hostile input.
+    assert!(StampPicture::from_gray("x", 0, 5, &[], 16).is_err());
+    assert!(StampPicture::from_gray("x", 4, 4, &[1.0; 3], 16).is_err());
+    let nan = StampPicture::from_gray("x", 4, 4, &[f32::NAN; 16], 9999).unwrap();
+    assert_eq!(nan.side, MAX_PICTURE_SIDE, "the side is clamped");
+    assert!(nan.pixels.iter().all(|v| *v == 0));
+    assert!(StampPicture::new("x", 3, vec![0; 9]).is_err());
+    assert!(StampPicture::new("x", 8, vec![0; 63]).is_err());
+    let long = StampPicture::new(&"n\u{7}".repeat(500), 8, vec![0; 64]).unwrap();
+    assert_eq!(long.name.chars().count(), crate::alpha::MAX_PICTURE_NAME);
+    assert!(!long.name.contains('\u{7}'));
+}
+
+#[test]
+fn an_imported_picture_shapes_the_dab_and_replays_the_same() {
+    // Left half white, right half black.
+    let values: Vec<f32> = (0..64 * 64).map(|i| if i % 64 < 32 { 1.0 } else { 0.0 }).collect();
+    let pic = StampPicture::from_gray("half", 64, 64, &values, 64).unwrap();
+    let mut b = BrushSettings::new(BrushKind::Draw, 0.6);
+    b.falloff = Falloff::Constant;
+    b.stamp = Stamp::Picture { id: pic.id, turn: 0.0 };
+    let mut s = ball(32);
+    s.set_pictures(std::slice::from_ref(&pic));
+    let before = s.positions.clone();
+    let (_, recorded) = stroke(&mut s, b.clone(), Vec3::Z, -Vec3::Z, Vec3::ZERO, 3, false);
+    let moved = |s: &SculptMesh, side: f32| s.positions.iter().zip(&before).filter(|(p, q)| p.distance(**q) > 1e-5 && q.x * side > 0.1).count();
+    // Looking down −Z, one side of the brush moved and the other did not.
+    let (a, c) = (moved(&s, 1.0), moved(&s, -1.0));
+    assert!((a == 0) != (c == 0), "{a} vs {c}");
+    // Replaying the recorded stroke on a fresh mesh with the same picture gives the same shape.
+    let mut t = ball(32);
+    t.set_pictures(std::slice::from_ref(&pic));
+    t.replay(&recorded);
+    assert_eq!(t.positions, s.positions);
+    // Without the picture the stroke works as if it had no stamp: both sides move.
+    let mut u = ball(32);
+    u.replay(&recorded);
+    assert!(moved(&u, 1.0) > 0 && moved(&u, -1.0) > 0);
+}
+
+#[test]
+fn hostile_picture_lists_are_dropped_not_trusted() {
+    // A side whose square overflows 32 bits panicked in debug builds before the area was taken
+    // in 64 bits.
+    let huge = StampPicture { id: 1, name: "huge".into(), side: 65_536, pixels: Vec::new() };
+    let wrong = StampPicture { id: 2, name: "short".into(), side: 8, pixels: vec![0; 10] };
+    let good = StampPicture::new("ok", 4, vec![255; 16]).unwrap();
+    let forged = StampPicture { id: good.id.wrapping_add(1), ..good.clone() };
+    let mut s = ball(8);
+    s.set_pictures(&[huge.clone(), wrong.clone(), good.clone()]);
+    assert!(s.pictures.get(1).is_none() && s.pictures.get(2).is_none());
+    assert!(s.pictures.get(good.id).is_some());
+    // Repairing a list read from a file: bad ones go, a forged id is replaced by the real one,
+    // a repeat keeps the first, the count is capped.
+    let fixed = crate::alpha::repaired(&[huge, wrong, forged, good.clone()]);
+    assert_eq!(fixed, vec![good.clone()]);
+    let many: Vec<StampPicture> = (0..200u32).map(|k| StampPicture::new("p", 4, k.to_le_bytes().repeat(4)).unwrap()).collect();
+    assert_eq!(crate::alpha::repaired(&many).len(), crate::alpha::MAX_PICTURES);
+    assert_eq!(crate::alpha::sample(&[], usize::MAX, 0.0, 0.0), 0.0, "a side whose square overflows samples as empty");
+}
+
+// ---------------------------------------------------------------- Restore and the morph target
+
+#[test]
+fn restore_brings_the_surface_back_to_the_morph_target_and_inverted_away() {
+    let mut s = ball(24);
+    let target = std::sync::Arc::new(s.positions.clone());
+    // Sculpt a bump, then restore over it.
+    stroke(&mut s, BrushSettings::new(BrushKind::Draw, 0.5), Vec3::Y, -Vec3::Y, Vec3::ZERO, 8, false);
+    let far = |s: &SculptMesh| s.positions.iter().zip(target.iter()).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let bumped = far(&s);
+    assert!(bumped > 1e-3);
+    // Without a target the brush changes nothing.
+    let before = s.positions.clone();
+    stroke(&mut s, BrushSettings::new(BrushKind::Restore, 0.6), Vec3::Y, -Vec3::Y, Vec3::ZERO, 4, false);
+    assert_eq!(s.positions, before);
+    // A target of the wrong length is not taken.
+    s.set_morph(Some(std::sync::Arc::new(vec![Vec3::ZERO; 3])));
+    assert!(!s.has_morph());
+    s.set_morph(Some(target.clone()));
+    assert!(s.has_morph());
+    let mut b = BrushSettings::new(BrushKind::Restore, 0.6);
+    b.strength = 1.0;
+    stroke(&mut s, b.clone(), Vec3::Y, -Vec3::Y, Vec3::ZERO, 12, false);
+    let restored = far(&s);
+    assert!(restored < bumped * 0.2, "{restored} vs {bumped}");
+    // Inverted, it pushes the difference further.
+    stroke(&mut s, BrushSettings::new(BrushKind::Draw, 0.5), Vec3::Y, -Vec3::Y, Vec3::ZERO, 8, false);
+    let again = far(&s);
+    b.invert = true;
+    stroke(&mut s, b, Vec3::Y, -Vec3::Y, Vec3::ZERO, 4, false);
+    assert!(far(&s) > again);
+    assert!(s.positions.iter().all(|p| p.is_finite()));
+}
+
+// ---------------------------------------------------------------- the Cloth brush
+
+#[test]
+fn cloth_folds_a_sheet_keeps_its_edges_pins_the_rim_and_replays() {
+    let plane = Primitive::Plane { width: 2.0, depth: 2.0, segments: 40 }.build().unwrap();
+    let mut s = SculptMesh::new(&plane, None, None);
+    let before = s.positions.clone();
+    let edge_len = |s: &SculptMesh| -> Vec<f32> {
+        let mut out = Vec::new();
+        for v in 0..s.vertex_count() as u32 {
+            for w in s.neighbors(v) {
+                if *w > v {
+                    out.push(s.positions[v as usize].distance(s.positions[*w as usize]));
+                }
+            }
+        }
+        out
+    };
+    let rest = edge_len(&s);
+    // Push along +X across the middle of the sheet.
+    let (u, recorded) = stroke(&mut s, BrushSettings::new(BrushKind::Cloth, 0.3), Vec3::new(-0.3, 0.0, 0.0), -Vec3::Y, Vec3::new(0.02, 0.0, 0.0), 15, true);
+    assert!(!u.is_empty());
+    // The sheet left its plane: it folded.
+    let rise = s.positions.iter().map(|p| p.y.abs()).fold(0.0f32, f32::max);
+    assert!(rise > 0.01, "the pushed cloth rose into a fold: {rise}");
+    // Edges kept their lengths far better than a plain push would.
+    let worst = edge_len(&s).iter().zip(&rest).map(|(a, b)| (a - b).abs() / b).fold(0.0f32, f32::max);
+    assert!(worst < 0.25, "edges stretched by {worst}");
+    // Far from the stroke nothing moved.
+    for (p, q) in s.positions.iter().zip(&before) {
+        if q.x < -0.9 || q.x > 0.9 || q.z.abs() > 0.8 {
+            assert!(p.distance(*q) < 1e-6, "{q} moved");
+        }
+    }
+    // A replay gives the same bits; a fully masked sheet does not move.
+    let mut t = SculptMesh::new(&plane, None, None);
+    t.replay(&recorded);
+    assert_eq!(t.positions, s.positions);
+    let mut masked = SculptMesh::new(&plane, None, Some(&vec![1.0; plane.vertex_count()]));
+    masked.replay(&recorded);
+    assert_eq!(masked.positions, before);
+    assert!(s.positions.iter().all(|p| p.is_finite()));
+}

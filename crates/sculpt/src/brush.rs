@@ -57,6 +57,12 @@ pub enum BrushKind {
     ElasticMove,
     /// Plane away what stands proud of the surface, a little deeper with every pass.
     Scrape,
+    /// Bring the surface back towards the stored morph target (inverted: push it further away
+    /// from it). Does nothing where there is no target.
+    Restore,
+    /// The surface acts like cloth: pushed along the stroke (or gathered on a still dab), it
+    /// keeps its edge lengths and so folds and wrinkles ([`crate::cloth`]).
+    Cloth,
 }
 
 pub const KINDS: &[BrushKind] = &[
@@ -82,6 +88,8 @@ pub const KINDS: &[BrushKind] = &[
     BrushKind::Rotate,
     BrushKind::ElasticMove,
     BrushKind::Scrape,
+    BrushKind::Restore,
+    BrushKind::Cloth,
 ];
 
 impl BrushKind {
@@ -109,6 +117,8 @@ impl BrushKind {
             BrushKind::Rotate => "Rotate",
             BrushKind::ElasticMove => "Elastic move",
             BrushKind::Scrape => "Scrape",
+            BrushKind::Restore => "Restore",
+            BrushKind::Cloth => "Cloth",
         }
     }
 
@@ -177,9 +187,30 @@ pub enum Stamp {
         #[serde(default)]
         turn: f32,
     },
+    /// An imported picture ([`crate::alpha::StampPicture`]) named by its id, turned by `turn`
+    /// radians. A stroke whose picture the mesh does not have works as if it had no stamp.
+    Picture {
+        id: u32,
+        #[serde(default)]
+        turn: f32,
+    },
+}
+
+/// (`u`, `v`) turned by `turn` radians.
+fn turned(u: f32, v: f32, turn: f32) -> (f32, f32) {
+    let (s, c) = if turn.is_finite() { turn.sin_cos() } else { (0.0, 1.0) };
+    (u * c + v * s, v * c - u * s)
 }
 
 impl Stamp {
+    /// The turn of a picture stamp (built in or imported).
+    pub fn turn_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            Stamp::Image { turn, .. } | Stamp::Picture { turn, .. } => Some(turn),
+            _ => None,
+        }
+    }
+
     fn sample(&self, u: f32, v: f32) -> f32 {
         match *self {
             Stamp::None => 1.0,
@@ -195,9 +226,11 @@ impl Stamp {
             }
             Stamp::Rings { count } => 0.5 + 0.5 * ((u * u + v * v).sqrt() * count.clamp(1.0, 32.0) * std::f32::consts::TAU).cos(),
             Stamp::Image { alpha, turn } => {
-                let (s, c) = if turn.is_finite() { turn.sin_cos() } else { (0.0, 1.0) };
-                alpha.sample(u * c + v * s, v * c - u * s)
+                let (u, v) = turned(u, v, turn);
+                alpha.sample(u, v)
             }
+            // Sampled through the mesh's pictures in `apply`.
+            Stamp::Picture { .. } => 1.0,
             Stamp::Square => {
                 if u.abs().max(v.abs()) < 0.7 {
                     1.0
@@ -404,6 +437,11 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
         {
             m.refine_sphere(st, center, radius, edge);
         }
+        if b.kind == BrushKind::Cloth {
+            let moved = crate::cloth::dab(m, &b, center, mirror * dab.grab_delta, radius, strength, sign);
+            commit(m, st, &moved);
+            continue;
+        }
         if b.kind == BrushKind::ElasticMove {
             elastic_move(m, st, center, mirror * dab.grab_delta, radius, strength.max(if b.pressure_strength { 0.0 } else { 1.0 }));
             continue;
@@ -451,12 +489,21 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
         }
         // Weights and the area normal.
         let (tu, tv) = tangent_basis(view);
+        // An imported picture is looked up once per dab.
+        let picture = match b.stamp {
+            Stamp::Picture { id, turn } => m.pictures.get(id).map(|(px, side)| (px, side, turn)),
+            _ => None,
+        };
         let weigh = |v: &u32| {
             let p = m.positions.get(*v as usize).copied().unwrap_or_default();
             let d = p - center;
             let mut w = b.weight(d.length() / radius);
-            if b.stamp != Stamp::None {
-                w *= b.stamp.sample(d.dot(tu) / radius, d.dot(tv) / radius);
+            let (su, sv) = (d.dot(tu) / radius, d.dot(tv) / radius);
+            if let Some((px, side, turn)) = picture {
+                let (su, sv) = turned(su, sv, turn);
+                w *= crate::alpha::sample(px, side, su, sv);
+            } else if b.stamp != Stamp::None {
+                w *= b.stamp.sample(su, sv);
             }
             if b.kind != crate::BrushKind::Mask {
                 w *= 1.0 - m.mask.get(*v as usize).copied().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -521,6 +568,17 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
                         ns.iter().map(|k| m.positions.get(*k as usize).copied().unwrap_or(p)).sum::<Vec3>() / ns.len() as f32
                     };
                     targets.push((*v, flat.lerp(avg, (0.35 * strength * w).clamp(0.0, 1.0))));
+                }
+            }
+            BrushKind::Restore => {
+                // Towards the morph target, by the weight and strength of the dab; inverted, away
+                // from it by the same amount. Vertices without a target (made by live detail
+                // after it was stored) stay.
+                let Some(target) = m.morph.as_ref() else { continue };
+                let amount = (strength * 0.5).clamp(0.0, 1.0);
+                for (v, w) in verts.iter().zip(&weights) {
+                    let (Some(p), Some(t)) = (m.positions.get(*v as usize).copied(), target.get(*v as usize).copied()) else { continue };
+                    targets.push((*v, p + (t - p) * (amount * w).clamp(0.0, 1.0) * sign));
                 }
             }
             BrushKind::Plateau => {

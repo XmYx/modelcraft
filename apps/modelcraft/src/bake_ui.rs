@@ -27,16 +27,23 @@ pub enum BakeAction {
     /// Bake the selected object now, with the window's settings.
     Run,
     Cancel,
+    /// Lay the selected mesh's vertex colours out on its UVs as a picture.
+    VertexColoursToTexture,
+    /// Read a picture through the selected mesh's UVs into its vertex colours.
+    TextureToVertexColours,
 }
 
 impl BakeAction {
-    pub const ALL: [BakeAction; 3] = [BakeAction::Window, BakeAction::Run, BakeAction::Cancel];
+    pub const ALL: [BakeAction; 5] =
+        [BakeAction::Window, BakeAction::Run, BakeAction::Cancel, BakeAction::VertexColoursToTexture, BakeAction::TextureToVertexColours];
 
     pub fn label(self) -> String {
         match self {
             BakeAction::Window => tl!("Bake Maps…"),
             BakeAction::Run => tl!("Bake Maps Now"),
             BakeAction::Cancel => tl!("Cancel Bake"),
+            BakeAction::VertexColoursToTexture => tl!("Vertex Colours to Texture"),
+            BakeAction::TextureToVertexColours => tl!("Texture to Vertex Colours…"),
         }
     }
 
@@ -45,6 +52,8 @@ impl BakeAction {
             BakeAction::Window => "uv.bake_maps",
             BakeAction::Run => "uv.bake_maps_now",
             BakeAction::Cancel => "uv.cancel_bake",
+            BakeAction::VertexColoursToTexture => "uv.vertex_colours_to_texture",
+            BakeAction::TextureToVertexColours => "uv.texture_to_vertex_colours",
         }
     }
 }
@@ -57,7 +66,88 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: BakeAction) {
         }
         BakeAction::Run => start(app, ctx),
         BakeAction::Cancel => cancel(app),
+        BakeAction::VertexColoursToTexture => {
+            app.bake.state = match vertex_colours_to_texture(app) {
+                Ok(path) => crate::tlf!("Vertex colours written to {path}", path = path.display()),
+                Err(e) => crate::tlf!("Vertex colours to texture failed: {error}", error = e),
+            };
+            app.status = app.bake.state.clone();
+        }
+        BakeAction::TextureToVertexColours => {
+            if let Some(p) = rfd::FileDialog::new().add_filter(tl!("Images"), &["png", "jpg", "jpeg", "exr", "tif", "tiff", "bmp", "tga", "webp"]).pick_file() {
+                texture_to_vertex_colours(app, &p);
+            }
+        }
     }
+}
+
+/// Write the selected mesh's vertex colours, laid out on its UVs, as `<prefix>_vertex_colour.png`
+/// (the window's size and padding).
+pub fn vertex_colours_to_texture(app: &mut ModelApp) -> Result<PathBuf, String> {
+    let id = target_of(app).ok_or_else(|| tl!("select the mesh first"))?;
+    if app.bake.prefix.trim().is_empty() {
+        app.bake.open = true;
+        return Err(tl!("choose where the maps are written first"));
+    }
+    app.doc.sync_sculpt();
+    let mesh = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
+    if !mesh.has_colors() {
+        return Err(tl!("the mesh has no vertex colours"));
+    }
+    let o = app.bake.options.sanitized();
+    let map = modelcraft_bake::vertex_colour_map(&mesh, o.width, o.height, o.padding).map_err(|e| e.to_string())?;
+    let path = PathBuf::from(format!("{}_vertex_colour.png", app.bake.prefix));
+    map.write_png(&path).map_err(|e| e.to_string())?;
+    let name = app.doc.scene.get(id).map_or_else(String::new, |o| o.name.clone());
+    app.pictures.add(modelcraft_render::output::Picture {
+        label: crate::tlf!("Vertex colours of {name}", name = name),
+        size: [map.width, map.height],
+        pixels: map.to_rgba8(),
+        samples: 0,
+        seconds: 0.0,
+    });
+    app.bake.files.push(path.clone());
+    Ok(path)
+}
+
+/// Read the picture at `path` through the selected mesh's UVs into its vertex colours: one
+/// history step (`corner_colors`), so it undoes in one go and replays without the file.
+pub fn texture_to_vertex_colours(app: &mut ModelApp, path: &std::path::Path) -> bool {
+    let result = (|| -> Result<usize, String> {
+        let id = target_of(app).ok_or_else(|| tl!("select the mesh first"))?;
+        let (w, h, pixels) = read_linear_rgba(path)?;
+        app.doc.sync_sculpt();
+        let mesh = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
+        let rgba = modelcraft_engine::ops::paint::colors_from_picture(&mesh, w, h, &pixels).map_err(|e| e.to_string())?;
+        let corners = rgba.len();
+        let op = modelcraft_engine::scene::StepOp::CornerColors { rgba: modelcraft_engine::ops::paint::encode_rgba(&rgba) };
+        app.doc.execute(modelcraft_engine::Command::AddStep { id, op }).map_err(|e| e.to_string())?;
+        Ok(corners)
+    })();
+    app.bake.state = match &result {
+        Ok(n) => crate::tlf!("Vertex colours read from the picture: {count} corners", count = n),
+        Err(e) => crate::tlf!("Texture to vertex colours failed: {error}", error = e),
+    };
+    app.status = app.bake.state.clone();
+    result.is_ok()
+}
+
+/// Largest picture file read into vertex colours.
+const MAX_PICTURE_BYTES: u64 = 256 << 20;
+
+/// A picture file as linear RGBA (8- and 16-bit pictures are taken as sRGB colour).
+fn read_linear_rgba(path: &std::path::Path) -> Result<(u32, u32, Vec<[f32; 4]>), String> {
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > MAX_PICTURE_BYTES {
+        return Err(tl!("the picture file is too large"));
+    }
+    let image = craft_image_codecs::decode(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let integer = matches!(image.sample_type(), craft_image_codecs::SampleType::U8 | craft_image_codecs::SampleType::U16);
+    let rgba = image.convert(craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::F32);
+    let values = rgba.to_f32_samples().ok_or_else(|| tl!("the picture has no samples"))?;
+    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let px: Vec<[f32; 4]> = values.as_chunks::<4>().0.iter().map(|p| if integer { [lin(p[0]), lin(p[1]), lin(p[2]), p[3]] } else { *p }).collect();
+    Ok((rgba.width(), rgba.height(), px))
 }
 
 enum Message {
@@ -70,6 +160,7 @@ struct Running {
     rx: Mutex<Receiver<Message>>,
     handle: Option<JoinHandle<()>>,
     name: String,
+    target: ObjectId,
 }
 
 impl Drop for Running {
@@ -90,6 +181,9 @@ pub struct BakeUi {
     pub from_all: bool,
     /// Write EXR files instead of PNG.
     pub exr: bool,
+    /// Put the colour, occlusion and normal maps on the target's material when the bake ends
+    /// (the occlusion and normal maps are then written as EXR, so their values stay as baked).
+    pub attach: bool,
     /// Where the files go: this plus `_<map>.png`.
     pub prefix: String,
     job: Option<Running>,
@@ -107,6 +201,7 @@ impl Default for BakeUi {
             options: Options { width: 1024, height: 1024, maps: vec![MapKind::Normal, MapKind::Occlusion], ..Options::default() },
             from_all: true,
             exr: false,
+            attach: false,
             prefix: String::new(),
             job: None,
             state: String::new(),
@@ -178,7 +273,7 @@ fn start(app: &mut ModelApp, ctx: &egui::Context) {
     });
     match spawned {
         Ok(handle) => {
-            app.bake.job = Some(Running { cancel, progress, rx: Mutex::new(rx), handle: Some(handle), name });
+            app.bake.job = Some(Running { cancel, progress, rx: Mutex::new(rx), handle: Some(handle), name, target });
             app.bake.files.clear();
             app.bake.state = tl!("Baking…");
         }
@@ -212,14 +307,27 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     };
     let job = app.bake.job.take();
     let (name, exr) = (job.as_ref().map(|j| j.name.clone()).unwrap_or_default(), app.bake.exr);
+    let target = job.as_ref().map(|j| j.target);
+    let attach = app.bake.attach;
+    let mut maps = modelcraft_bake::attach::Attach::default();
     app.bake.state = match result {
         Err(BakeError::Cancelled) => tl!("Bake cancelled"),
         Err(e) => crate::tlf!("Bake failed: {error}", error = e),
         Ok(out) => {
             let mut failed = None;
             for map in &out.maps {
+                // A map the material reads as data keeps its values in an EXR.
+                let data = attach && matches!(map.kind, MapKind::Normal | MapKind::Occlusion);
+                let exr = exr || data;
                 let path = PathBuf::from(format!("{}_{}.{}", app.bake.prefix, map.kind.id(), if exr { "exr" } else { "png" }));
                 let written = if exr { map.write_exr(&path) } else { map.write_png(&path) };
+                let file = Some(path.display().to_string());
+                match map.kind {
+                    MapKind::Colour => maps.colour = file,
+                    MapKind::Occlusion => maps.occlusion = file,
+                    MapKind::Normal => maps.normal = file,
+                    _ => {}
+                }
                 match written {
                     Ok(()) => app.bake.files.push(path),
                     Err(e) => {
@@ -237,11 +345,32 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
             }
             match failed {
                 Some(e) => crate::tlf!("Bake failed: {error}", error = e),
-                None => crate::tlf!("Bake finished: {count} maps, {missed} texels found no surface", count = out.maps.len(), missed = out.missed),
+                None => {
+                    let finished = crate::tlf!("Bake finished: {count} maps, {missed} texels found no surface", count = out.maps.len(), missed = out.missed);
+                    match target.filter(|_| attach) {
+                        Some(id) => match attach_to(app, id, &maps) {
+                            Ok(true) => crate::tlf!("{finished}; the maps are on the target's material", finished = finished),
+                            Ok(false) => finished,
+                            Err(e) => crate::tlf!("{finished}; attaching them failed: {error}", finished = finished, error = e),
+                        },
+                        None => finished,
+                    }
+                }
             }
         }
     };
     app.status = app.bake.state.clone();
+}
+
+/// Link the baked files into the material of `id` (one undo step). False when there was nothing
+/// to attach.
+pub fn attach_to(app: &mut ModelApp, id: ObjectId, maps: &modelcraft_bake::attach::Attach) -> Result<bool, String> {
+    let Some(material) = app.doc.scene.get(id).map(|o| o.material.clone()) else { return Err(tl!("the target is gone")) };
+    let out = modelcraft_bake::attach::attach(&material, maps).map_err(|e| e.to_string())?;
+    if out == material {
+        return Ok(false);
+    }
+    app.doc.execute(modelcraft_engine::Command::SetMaterial { id, material: out }).map(|_| true).map_err(|e| e.to_string())
 }
 
 /// Esc cancels a running bake, or closes the window when focus is inside it.
@@ -314,6 +443,9 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         ui.checkbox(&mut b.options.flip_green, tl!("Flip the normal map's green channel"));
         ui.checkbox(&mut b.exr, tl!("Write EXR files"));
+        ui.checkbox(&mut b.attach, tl!("Attach the maps to the target's material")).on_hover_text(tl!(
+            "Colour drives the base colour, occlusion darkens it and the normal map shapes the surface; the occlusion and normal maps are written as EXR"
+        ));
         ui.horizontal(|ui| {
             ui.label(tl!("Write to"));
             let r = ui.add(egui::TextEdit::singleline(&mut b.prefix).hint_text(tl!("a path such as /folder/rock (then _normal.png …)")).desired_width(240.0));
@@ -333,6 +465,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             }
             if ui.add_enabled(busy, egui::Button::new(tl!("Cancel"))).clicked() {
                 cancel(app);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for a in [BakeAction::VertexColoursToTexture, BakeAction::TextureToVertexColours] {
+                if ui.add_enabled(!busy, egui::Button::new(a.label())).clicked() {
+                    let ctx = ui.ctx().clone();
+                    act(app, &ctx, a);
+                }
             }
         });
         if let Some((done, total)) = app.bake.progress() {

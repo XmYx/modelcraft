@@ -496,6 +496,29 @@ fn objects_are_found_by_id_through_every_kind_of_change() {
     assert!(big.get(ObjectId(123_456)).is_none());
 }
 
+#[test]
+fn material_presets_are_named_physical_and_old_materials_read_clear() {
+    for p in MaterialPreset::ALL {
+        assert_eq!(MaterialPreset::from_id(p.id()), Some(p));
+        let m = p.material();
+        assert_eq!((m.transmission, m.metallic, m.graph.is_none(), m.linked.is_none()), (1.0, 0.0, true, true), "{p:?}");
+    }
+    assert_eq!(MaterialPreset::from_id("lava"), None);
+    let water = MaterialPreset::Water.material();
+    assert_eq!(water.ior, 1.333);
+    // Water absorbs red most and blue least.
+    let [r, g, b] = water.transmission_color;
+    assert!(r < g && g < b && water.transmission_depth > 0.0);
+    assert_eq!(MaterialPreset::ClearGlass.material().transmission_depth, 0.0);
+    // A material saved before the tint existed has none, and a clear one writes no tint fields.
+    let old: Material = serde_json::from_str(r#"{"base_color":[1,1,1,1],"metallic":0,"roughness":0.5,"transmission":1}"#).unwrap();
+    assert_eq!((old.transmission_color, old.transmission_depth), ([1.0; 3], 0.0));
+    let json = serde_json::to_string(&Material::default()).unwrap();
+    assert!(!json.contains("transmission_color") && !json.contains("transmission_depth"), "{json}");
+    let back: Material = serde_json::from_str(&serde_json::to_string(&water).unwrap()).unwrap();
+    assert_eq!(back, water);
+}
+
 proptest::proptest! {
     /// Sanitizing twice gives the same transform bit for bit, so a saved, loaded or re-solved
     /// pose never moves by rounding (normalizing an already unit quaternion again can move it).
@@ -516,4 +539,24 @@ fn a_rotation_a_few_ulps_off_unit_length_is_kept() {
     // Far from unit length is still normalized.
     let t = Transform { rotation: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 2.0), ..Transform::default() };
     assert_eq!(t.sanitized().rotation, glam::Quat::IDENTITY);
+}
+
+#[test]
+fn hostile_stamp_pictures_are_repaired_on_load() {
+    let good = modelcraft_sculpt::StampPicture::new("ok", 4, vec![200; 16]).unwrap();
+    let px: Vec<String> = good.pixels.iter().map(|v| v.to_string()).collect();
+    let json = format!(
+        r#"{{"objects":[],"stamps":[
+            {{"id":1,"name":"huge","side":65536,"pixels":[]}},
+            {{"id":2,"name":"short","side":8,"pixels":[1,2,3]}},
+            {{"id":3,"name":"forged","side":4,"pixels":[{px}]}},
+            {{"id":{id},"name":"again","side":4,"pixels":[{px}]}}
+        ]}}"#,
+        px = px.join(","),
+        id = good.id
+    );
+    let s: Scene = serde_json::from_str::<Scene>(&json).unwrap().repaired().unwrap();
+    assert_eq!(s.stamps.len(), 1, "bad pictures dropped, the repeat merged");
+    assert_eq!(s.stamps[0].id, good.id, "the forged id is replaced by the one the values give");
+    assert_eq!(s.stamps[0].name, "forged");
 }

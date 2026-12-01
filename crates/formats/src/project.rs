@@ -67,6 +67,12 @@ fn topology_key(id: ObjectId, step: u64) -> String {
 fn cache_key(id: ObjectId) -> String {
     format!("{}/cache", id.0)
 }
+fn attributes_key(id: ObjectId) -> String {
+    format!("{}/attributes", id.0)
+}
+fn hair_bake_key(id: ObjectId) -> String {
+    format!("{}/hair-bake", id.0)
+}
 
 fn zip_err(e: craft_zip::Error) -> FormatError {
     FormatError::Malformed(e.to_string())
@@ -126,6 +132,18 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
             let entry = format!("blobs/{}-cache.{}", id.0, crate::pointcache::EXTENSION);
             data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(cache).to_bytes()?));
             blobs.insert(cache_key(id), entry);
+            if let Some(attrs) = &sim.attributes {
+                let entry = format!("blobs/{}-attributes.{}", id.0, crate::pointcache::EXTENSION);
+                data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(attrs).to_bytes()?));
+                blobs.insert(attributes_key(id), entry);
+            }
+        }
+        if let ObjectKind::Hair { hair } = &o.kind
+            && let Some(cache) = &hair.baked
+        {
+            let entry = format!("blobs/{}-hair.{}", id.0, crate::pointcache::EXTENSION);
+            data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(cache).to_bytes()?));
+            blobs.insert(hair_bake_key(id), entry);
         }
         if let ObjectKind::Mesh { source, steps } = &mut o.kind {
             if let Source::Mesh { mesh } = source {
@@ -142,6 +160,7 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
                     layer.mask = Arc::default();
                     layer.finer.clear();
                     layer.anchor = Arc::default();
+                    layer.morph = Arc::default();
                     for sh in &mut layer.shapes {
                         sh.delta = Arc::default();
                     }
@@ -214,7 +233,30 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
             && let Some(entry) = env.blobs.get(&cache_key(id))
         {
             let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
-            Arc::make_mut(sim).cache = Some(Arc::new(crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?));
+            let cache = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+            // Attributes that do not match the cache's shape are dropped.
+            let attributes = match env.blobs.get(&attributes_key(id)) {
+                Some(entry) => {
+                    let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+                    let a = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+                    (a.points() == cache.points() && a.frames() == cache.frames()).then(|| Arc::new(a))
+                }
+                None => None,
+            };
+            let s = Arc::make_mut(sim);
+            s.cache = Some(Arc::new(cache));
+            s.attributes = attributes;
+            continue;
+        }
+        if let ObjectKind::Hair { hair } = &mut o.kind
+            && let Some(entry) = env.blobs.get(&hair_bake_key(id))
+        {
+            let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+            let cache = crate::pointcache::PointCache::from_bytes(&b)?.to_frame_cache()?;
+            // A bake that no longer fits the guides is dropped (the hair shows its groomed shape).
+            if cache.points() == hair.guides.len() * hair.guides.points_per_strand() {
+                Arc::make_mut(hair).baked = Some(Arc::new(cache));
+            }
             continue;
         }
         let ObjectKind::Mesh { source, steps } = &mut o.kind else { continue };
@@ -237,6 +279,7 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
                     sh.delta = Arc::new(delta);
                 }
                 layer.anchor = Arc::new(bulk.anchor);
+                layer.morph = Arc::new(bulk.morph);
                 if layer.topology.is_some()
                     && let Some(entry) = env.blobs.get(&topology_key(id, s.id))
                 {
@@ -349,6 +392,7 @@ mod tests {
                                 shapes: vec![modelcraft_scene::ShapeLayer { name: "Brow".into(), strength: 0.5, delta: Arc::new(vec![Vec3::Y; n]) }],
                                 active_shape: Some(0),
                                 anchor: Arc::new(vec![Vec3::ONE; n]),
+                                morph: Arc::new(vec![Vec3::NEG_ONE; n]),
                                 level: 0,
                                 topology: Some(Arc::new(Primitive::Cube { size: Vec3::ONE, segments: 1 }.build().unwrap())),
                                 patches: Arc::new(vec![3, 3, 1, 1, 1, 2]),

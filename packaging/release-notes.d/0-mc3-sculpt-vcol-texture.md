@@ -1,0 +1,1 @@
+- Vertex colours can now be written out as a texture on the UVs, and a picture can be read back into vertex colours (Bake Maps window, or the command palette).

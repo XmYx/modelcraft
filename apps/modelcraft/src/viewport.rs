@@ -85,12 +85,16 @@ pub(crate) fn world_ray(cam: &Camera, rect: Rect, p: Pos2) -> Ray {
 }
 
 /// Objects drawn as surfaces: meshes, cages, clone generators and particle systems, not cage inputs, groups or deformers.
-fn drawables(scene: &Scene) -> Vec<ObjectId> {
+fn drawables(app: &ModelApp, i: usize) -> Vec<ObjectId> {
+    if !crate::view_header::shows(app, i, crate::view_header::Part::Geometry) {
+        return Vec::new();
+    }
+    let scene = &app.doc.scene;
     scene
         .tree_order()
         .into_iter()
         .map(|(id, _)| id)
-        .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id))
+        .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id) && crate::view_extras::shown(app, *id))
         .filter(|id| {
             matches!(
                 scene.get(*id).map(|o| &o.kind),
@@ -104,7 +108,7 @@ fn drawables(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Cloner { .. }
                         | ObjectKind::Instance { .. }
                 )
-            ) || scene.is_particles(*id)
+            ) || scene.is_instancer(*id)
         })
         .collect()
 }
@@ -124,10 +128,15 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         let half = full.size() * 0.5;
         for i in 0..4 {
             let min = full.min + egui::vec2(if i % 2 == 1 { half.x } else { 0.0 }, if i >= 2 { half.y } else { 0.0 });
-            view_ui(app, ui, i, Rect::from_min_size(min, half).shrink(1.0));
+            let rect = Rect::from_min_size(min, half).shrink(1.0);
+            if i == app.active_view.min(3) {
+                crate::capture_ui::note_view(app, rect);
+            }
+            view_ui(app, ui, i, rect);
         }
     } else {
         let i = app.active_view.min(3);
+        crate::capture_ui::note_view(app, full);
         view_ui(app, ui, i, full);
     }
 }
@@ -243,6 +252,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     }
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
+    crate::view_extras::overlay(app, ui, i, rect);
     crate::view_header::stats_overlay(app, ui, i, rect);
     crate::view_header::header(app, ui, i, rect);
 }
@@ -250,7 +260,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
 /// One accessible node per object, so screen readers can hear what the viewport shows and what
 /// is selected (the viewport itself is a drawn surface).
 fn publish_objects(app: &ModelApp, ui: &egui::Ui, parent: egui::Id) {
-    for o in app.doc.scene.objects().iter().take(500) {
+    for o in app.doc.scene.objects().iter().filter(|o| crate::view_extras::shown(app, o.id)).take(500) {
         let nid = parent.with(("object", o.id.0));
         let selected = app.selection.contains(&o.id);
         ui.ctx().accesskit_node_builder(nid, |n| {
@@ -636,7 +646,9 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     // A curve under the pointer is picked before the surfaces: splines have no surface to hit.
-    if let Some(spline) = crate::spline_ui::pick_curve(app, i, rect, at) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::Splines)
+        && let Some(spline) = crate::spline_ui::pick_curve(app, i, rect, at)
+    {
         if add {
             match app.selection.iter().position(|s| *s == spline) {
                 Some(p) => {
@@ -650,7 +662,9 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     // Lights and cameras are picked by their drawings, like joints.
-    if let Some(stage) = crate::stage_ui::pick(app, i, rect, at) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::LightsAndCameras)
+        && let Some(stage) = crate::stage_ui::pick(app, i, rect, at)
+    {
         if add {
             match app.selection.iter().position(|s| *s == stage) {
                 Some(p) => {
@@ -664,7 +678,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     let mut best: Option<(f32, ObjectId)> = None;
-    for id in drawables(&app.doc.scene) {
+    for id in drawables(app, i) {
         if app.doc.scene.get(id).is_some_and(|o| o.template) {
             continue;
         }
@@ -730,7 +744,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
         if app.mode == SelectMode::Object { app.selection.clear() } else { app.components.clear() }
     }
     if app.mode == SelectMode::Object {
-        for id in drawables(&app.doc.scene) {
+        for id in drawables(app, i) {
             if app.doc.scene.get(id).is_some_and(|o| o.template) {
                 continue;
             }
@@ -767,7 +781,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
 
 // ---------------------------------------------------------------- sculpt input
 
-fn pressure(ui: &egui::Ui) -> f32 {
+pub(crate) fn pressure(ui: &egui::Ui) -> f32 {
     ui.input(|i| {
         i.raw.events.iter().rev().find_map(|e| match e {
             egui::Event::Touch { force: Some(f), .. } => Some(*f),
@@ -861,6 +875,21 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         }
     }
     if active && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
+        // A curve stroke lays its dabs now, each put back on the surface along its view
+        // direction (the smoothed line can cut a little under or over it).
+        let curve = if app.brush.kind.drags() { Vec::new() } else { app.stroke.as_mut().map(|st| st.maker.finish().dabs).unwrap_or_default() };
+        let reach = app.brush.radius * 4.0;
+        for mut d in curve {
+            if let Some(s) = &app.doc.sculpt
+                && let Some((t, _, _)) = s.mesh.raycast(d.center - d.view_dir * reach, d.view_dir)
+                && t <= reach * 2.0
+            {
+                let c = d.center - d.view_dir * reach + d.view_dir * t;
+                d.grab_delta += c - d.center;
+                d.center = c;
+            }
+            app.doc.stroke_dab(d);
+        }
         app.doc.stroke_end();
         app.stroke = None;
     }
@@ -874,7 +903,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     if i == app.active_view && aspect.is_finite() && aspect > 0.0 {
         app.uv.view_aspect = aspect;
     }
-    let ids = drawables(&app.doc.scene);
+    let ids = drawables(app, i);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
@@ -900,6 +929,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     lines.extend(extras.lines);
     overlay.extend(extras.overlay);
     let modes = extras.modes;
+    let look = app.views[i].options.look;
     let Some(g) = &mut app.gpu else {
         cpu_view(app, ui, i, rect, &items, &lines);
         return;
@@ -927,6 +957,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         });
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
+    g.set_look(look);
     if let Some(tex) = g.draw(i, size, cam.view_proj(aspect), cam.eye(), theme::VIEWPORT_BG, &specs, &lines, &overlay, &hair) {
         ui.painter_at(rect).image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
@@ -936,11 +967,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
 type Item = (ObjectId, Option<Arc<PolyMesh>>, Mat4, [f32; 4]);
 const WHITE: [f32; 4] = [1.0; 4];
 
-/// The object whose material colours `o`: a clone generator or particle system is coloured by its source.
+/// The object whose material colours `o`: a clone generator, particle system or instanced fur is
+/// coloured by its source.
 fn material_source<'a>(scene: &'a Scene, o: &'a Object) -> &'a Object {
     match &o.kind {
         ObjectKind::Cloner { .. } => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
-        ObjectKind::Sim { .. } if scene.is_particles(o.id) => scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c)),
+        ObjectKind::Sim { .. } | ObjectKind::Hair { .. } if scene.is_instancer(o.id) => {
+            scene.generator_input(o.id).and_then(|c| scene.get(c)).map_or(o, |c| material_source(scene, c))
+        }
         _ => o,
     }
 }
@@ -955,22 +989,38 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
     if app.views[i].preset == ViewPreset::Front || app.views[i].preset == ViewPreset::Right || !crate::view_header::grid_of(app, i) {
         out.clear();
     }
-    for (a, b, color) in crate::rig_ui::bone_lines(app) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::Bones) {
+        for (a, b, color) in crate::rig_ui::bone_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
+    }
+    if crate::view_header::shows(app, i, crate::view_header::Part::MotionPaths) {
+        for (a, b, color) in crate::anim_ui::path_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
+    }
+    if crate::view_header::shows(app, i, crate::view_header::Part::HairGuides) {
+        for (a, b, color) in crate::hair_ui::guide_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
+    }
+    for (a, b, color) in crate::sim_ui::force_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
-    for (a, b, color) in crate::anim_ui::path_lines(app) {
+    for (a, b, color) in crate::sim_joints_ui::joint_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
-    for (a, b, color) in crate::hair_ui::guide_lines(app) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::LightsAndCameras) {
+        for (a, b, color) in crate::stage_ui::lines(app, i) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    for (a, b, color) in crate::stage_ui::lines(app, i) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::Splines) {
+        for (a, b, color) in crate::spline_ui::curve_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    for (a, b, color) in crate::spline_ui::curve_lines(app) {
-        out.extend(line(a.into(), b.into(), color));
-    }
-    if app.workspace == Workspace::Sculpt {
+    if app.workspace == Workspace::Sculpt || !crate::view_header::shows(app, i, crate::view_header::Part::Wireframes) {
         return out;
     }
     let wire = [0.55, 0.58, 0.62, 0.55];
@@ -1147,6 +1197,14 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         gizmo(app, &painter, i, rect);
     }
     crate::sculpt_groups_ui::overlay(app, &painter, i);
+    // A curve stroke being drawn: the line so far.
+    if let Some(st) = app.stroke.as_ref().filter(|st| st.view == i) {
+        let w = app.doc.scene.world_matrix(st.object);
+        let pts: Vec<Pos2> = st.maker.curve_points().filter_map(|p| to_screen(&cam, rect, w.transform_point3(p))).collect();
+        if pts.len() > 1 {
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, theme::ACCENT)));
+        }
+    }
     if app.workspace == Workspace::Sculpt
         && app.sculpt_groups.tool == crate::sculpt_groups_ui::RegionTool::Brush
         && let Some(at) = resp.hover_pos()

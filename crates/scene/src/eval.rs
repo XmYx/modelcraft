@@ -210,8 +210,14 @@ impl Evaluator {
                 // The shrink-wrap targets of the deformer stack, evaluated first. A target that
                 // is being evaluated already (a loop of wraps) is read undeformed.
                 let mut targets = crate::rig::Targets::new();
+                let mut curves = crate::rig::Curves::new();
                 self.active.push(id);
                 for t in crate::rig::stack_targets(scene, id) {
+                    if scene.is_spline(t) {
+                        let first = self.spline(scene, t).and_then(|s| s.lines.first().map(|l| l.points.clone())).unwrap_or_default();
+                        curves.insert(t, Arc::new(first));
+                        continue;
+                    }
                     if self.active.contains(&t) {
                         self.cycle_hits += 1;
                         targets.insert(t, self.steps_output(scene, t, usize::MAX).mesh);
@@ -226,7 +232,7 @@ impl Evaluator {
                         message: "shrink-wrap targets form a loop; where it closes, the target is used as it is before its own deformers".into(),
                     });
                 }
-                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets);
+                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets, &curves);
                 if let Some(m) = skinned {
                     e.mesh = Arc::new(m);
                 }
@@ -324,6 +330,26 @@ impl Evaluator {
                     }
                     out.instances = Some(Arc::new(inst));
                 }
+                if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
+                    let inst = crate::sim::smoke_instances(scene, id, grid, cache);
+                    if inst.clones.truncated {
+                        out.errors.push(StepError {
+                            step: usize::MAX,
+                            message: format!("more than {} smoke cells; the rest are not drawn", crate::sim::MAX_SMOKE_CELLS),
+                        });
+                    }
+                    out.instances = Some(Arc::new(inst));
+                }
+                if let (modelcraft_sim::SimKind::Liquid(l), Some(cache)) = (&sim.kind, &sim.cache) {
+                    let (mesh, inst, note) = crate::sim::liquid_display(scene, id, l, cache);
+                    if let Some(m) = mesh {
+                        out.mesh = Arc::new(m);
+                    }
+                    out.instances = inst.map(Arc::new);
+                    if let Some(message) = note {
+                        out.errors.push(StepError { step: usize::MAX, message });
+                    }
+                }
                 out
             }
             ObjectKind::Instance { .. }
@@ -336,8 +362,33 @@ impl Evaluator {
             | ObjectKind::PointDeformer { .. }
             | ObjectKind::Light { .. }
             | ObjectKind::Camera { .. }
-            | ObjectKind::Spline { .. }
-            | ObjectKind::Hair { .. } => Evaluated::default(),
+            | ObjectKind::Spline { .. } => Evaluated::default(),
+            // Hair draws its strands itself; with instanced fur it is a generator of copies.
+            ObjectKind::Hair { hair } => {
+                let mut out = Evaluated::default();
+                if hair.fur.is_some()
+                    && let Some(emitter) = obj.parent
+                {
+                    let mesh = self.evaluate_depth(scene, emitter, depth + 1).mesh;
+                    let (source, source_object) = match scene.generator_input(id) {
+                        Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None => (crate::hair::feather_card(), None),
+                    };
+                    match crate::hair::fur_instances(scene, id, hair, &mesh, source, source_object) {
+                        Ok(inst) => {
+                            if inst.clones.truncated {
+                                out.errors.push(StepError {
+                                    step: usize::MAX,
+                                    message: format!("more than {} fur copies; the rest are not drawn", crate::MAX_CLONES),
+                                });
+                            }
+                            out.instances = Some(Arc::new(inst));
+                        }
+                        Err(e) => out.errors.push(StepError { step: usize::MAX, message: e.to_string() }),
+                    }
+                }
+                out
+            }
         };
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
@@ -449,6 +500,18 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
     {
         key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
         key = (key ^ scene.anim.time.fps.to_bits()).wrapping_mul(0x0100_0000_01b3);
+    }
+    // Instanced fur follows its emitter, and its bake plays by frame.
+    if let Some(ObjectKind::Hair { hair }) = scene.get(id).map(|o| &o.kind)
+        && hair.fur.is_some()
+    {
+        if let Some(emitter) = scene.get(id).and_then(|o| o.parent) {
+            key = (key ^ generator_key(scene, emitter).rotate_left(17)).wrapping_mul(0x0100_0000_01b3);
+            key ^= crate::rig::pose_key(scene, emitter) ^ crate::sim::sim_key(scene, emitter);
+        }
+        if hair.baked.is_some() {
+            key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
+        }
     }
     if matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) {
         // A clone modifier also depends on its target object, and on the time when it is animated.
@@ -590,15 +653,19 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::slice(m, &modelcraft_ops::cut::Slice { point: *point, normal: *normal, limits: Vec::new(), faces: faces.clone() })
         }
         StepOp::CutLine { a, b, view, front_only } => modelcraft_ops::cut::cut_line(m, *a, *b, *view, *front_only),
-        StepOp::PaintStroke { points, radius, strength, color, erase, falloff } => {
+        StepOp::PaintStroke { points, radius, strength, color, erase, falloff, pressure } => {
             let brush = modelcraft_ops::paint::Brush {
                 radius: *radius,
                 strength: *strength,
                 color: *color,
                 mode: if *erase { modelcraft_ops::paint::Mode::Erase } else { modelcraft_ops::paint::Mode::Paint },
             };
-            modelcraft_ops::paint::stroke(m, points, &brush, &|x| falloff.weight(x))
+            modelcraft_ops::paint::stroke_with_pressure(m, points, pressure, &brush, &|x| falloff.weight(x))
         }
+        StepOp::CornerColors { rgba } => match modelcraft_ops::paint::decode_rgba(rgba) {
+            Some(list) => modelcraft_ops::paint::set_corner_colors(m, &list),
+            None => Err(modelcraft_ops::OpError::Invalid("the colour list is not eight hex digits a corner".into())),
+        },
         StepOp::FillColor { color, verts } => {
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::paint::fill(m, verts, *color)
@@ -768,8 +835,12 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             Ok(out)
         }
         StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
+        StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
-        StepOp::Decimate { ratio } => modelcraft_ops::decimate::decimate(m, *ratio),
+        StepOp::Decimate { ratio, keep } => {
+            let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();
+            modelcraft_ops::decimate::decimate_keeping(m, *ratio, &weights)
+        }
     }
 }
