@@ -283,6 +283,10 @@ pub enum Deformer {
     /// Smooth only what the deformers before this one did: the offset of each point from where it
     /// started is smoothed, so the mesh's own fine detail stays.
     DeltaSmooth { iterations: u32, strength: f32 },
+    /// Smooth the surface while keeping its volume: each pass draws the points towards their
+    /// neighbours and then pushes them back out a little further (Taubin's two-step smoothing), so
+    /// bumps fade but the shape does not shrink as with Smooth.
+    Relax { iterations: u32, strength: f32 },
     /// Push points along their normals by noise (or by the fields' weight) of up to `amplitude`.
     Displace { amplitude: f32, scale: f32, octaves: u32, seed: u32, source: DisplaceSource },
     /// Pull points onto the surface of the target object, keeping `offset` away from it.
@@ -362,6 +366,7 @@ pub const KINDS: &[&str] = &[
     "squash",
     "smooth",
     "delta_smooth",
+    "relax",
     "displace",
     "shrink_wrap",
     "collide",
@@ -384,6 +389,7 @@ impl Deformer {
             "squash" => Deformer::Squash { amount: 0.5 },
             "smooth" => Deformer::Smooth { iterations: 5, strength: 0.5 },
             "delta_smooth" => Deformer::DeltaSmooth { iterations: 5, strength: 0.5 },
+            "relax" => Deformer::Relax { iterations: 10, strength: 1.0 },
             "displace" => Deformer::Displace { amplitude: 0.1, scale: 2.0, octaves: 3, seed: 1, source: DisplaceSource::Noise },
             "shrink_wrap" => Deformer::ShrinkWrap { mode: WrapMode::Closest, offset: 0.0 },
             "collide" => Deformer::Collide { side: CollideSide::Outside, offset: 0.0, passes: 3 },
@@ -407,6 +413,7 @@ impl Deformer {
             Deformer::Squash { .. } => "squash",
             Deformer::Smooth { .. } => "smooth",
             Deformer::DeltaSmooth { .. } => "delta_smooth",
+            Deformer::Relax { .. } => "relax",
             Deformer::Displace { .. } => "displace",
             Deformer::ShrinkWrap { .. } => "shrink_wrap",
             Deformer::Collide { .. } => "collide",
@@ -506,6 +513,7 @@ impl Deformer {
         match self {
             Deformer::Smooth { iterations, strength } => smooth(pts, cx, *iterations, *strength, false),
             Deformer::DeltaSmooth { iterations, strength } => smooth(pts, cx, *iterations, *strength, true),
+            Deformer::Relax { iterations, strength } => relax(pts, cx, *iterations, *strength),
             Deformer::Displace { amplitude, scale, octaves, seed, source } => displace(pts, cx, *amplitude, *scale, *octaves, *seed, *source),
             Deformer::ShrinkWrap { mode, offset } => shrink_wrap(pts, cx, *mode, *offset),
             Deformer::Collide { side, offset, passes } => collide(pts, cx, *side, *offset, *passes),
@@ -659,14 +667,31 @@ fn neighbours(m: &PolyMesh, n: usize) -> (Vec<u32>, Vec<u32>) {
     (offsets, list)
 }
 
+/// Taubin's two factors for one relaxing pass: a shrinking step `LAMBDA` towards the neighbours,
+/// then an inflating step `MU` (negative and a little larger) away from them, so the surface
+/// smooths without shrinking ("A signal processing approach to fair surface design", SIGGRAPH 1995).
+const RELAX_LAMBDA: f32 = 0.5;
+const RELAX_MU: f32 = -0.53;
+
 fn smooth(pts: &mut [Vec3], cx: &Context, iterations: u32, strength: f32, delta: bool) {
+    let strength = finite(strength).clamp(0.0, 1.0);
+    smooth_steps(pts, cx, iterations, &[strength], delta);
+}
+
+fn relax(pts: &mut [Vec3], cx: &Context, iterations: u32, strength: f32) {
+    let strength = finite(strength).clamp(0.0, 1.0);
+    smooth_steps(pts, cx, iterations, &[RELAX_LAMBDA * strength, RELAX_MU * strength], false);
+}
+
+/// `iterations` passes, each moving every point towards the average of its neighbours by each of
+/// `factors` in turn (a negative factor moves it away).
+fn smooth_steps(pts: &mut [Vec3], cx: &Context, iterations: u32, factors: &[f32], delta: bool) {
     let Some(m) = cx.topology else { return };
     if m.vertex_count() != pts.len() {
         return;
     }
     let iterations = iterations.min(MAX_SMOOTH_ITERATIONS);
-    let strength = finite(strength).clamp(0.0, 1.0);
-    if iterations == 0 || strength == 0.0 {
+    if iterations == 0 || factors.iter().all(|f| *f == 0.0) {
         return;
     }
     let rest = match (delta, cx.rest) {
@@ -683,15 +708,18 @@ fn smooth(pts: &mut [Vec3], cx: &Context, iterations: u32, strength: f32, delta:
     };
     let mut next = cur.clone();
     for _ in 0..iterations {
-        for i in 0..cur.len() {
-            let n = &nb[offsets[i] as usize..offsets[i + 1] as usize];
-            if n.is_empty() {
-                continue;
+        for factor in factors {
+            for i in 0..cur.len() {
+                let n = &nb[offsets[i] as usize..offsets[i + 1] as usize];
+                if n.is_empty() {
+                    next[i] = cur[i];
+                    continue;
+                }
+                let avg = n.iter().filter_map(|j| cur.get(*j as usize)).copied().sum::<Vec3>() / n.len() as f32;
+                next[i] = cur[i] + (avg - cur[i]) * (factor * w[i]);
             }
-            let avg = n.iter().filter_map(|j| cur.get(*j as usize)).copied().sum::<Vec3>() / n.len() as f32;
-            next[i] = cur[i] + (avg - cur[i]) * (strength * w[i]);
+            std::mem::swap(&mut cur, &mut next);
         }
-        std::mem::swap(&mut cur, &mut next);
     }
     for (i, p) in pts.iter_mut().enumerate() {
         *p = match rest {
@@ -1142,6 +1170,35 @@ fn finite(v: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::primitives::Primitive;
+
+    #[test]
+    fn relax_smooths_without_shrinking_as_smooth_does() {
+        // A bumpy sphere.
+        let mut m = Primitive::Sphere { radius: 1.0, segments: 32, rings: 16 }.build().unwrap();
+        Deformer::Displace { amplitude: 0.08, scale: 6.0, octaves: 2, seed: 3, source: DisplaceSource::Noise }.apply(&mut m, Mat4::IDENTITY);
+        let volume = |m: &PolyMesh| -> f32 {
+            let (tris, _) = m.triangulate();
+            tris.iter().map(|t| m.position(t[0]).dot(m.position(t[1]).cross(m.position(t[2]))) / 6.0).sum()
+        };
+        // How bumpy: the spread of the distances from the centre.
+        let bumpy = |m: &PolyMesh| -> f32 {
+            let r: Vec<f32> = m.positions().iter().map(|p| p.length()).collect();
+            let mean = r.iter().sum::<f32>() / r.len() as f32;
+            (r.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / r.len() as f32).sqrt()
+        };
+        let (v0, b0) = (volume(&m), bumpy(&m));
+        let mut relaxed = m.clone();
+        Deformer::Relax { iterations: 20, strength: 1.0 }.apply(&mut relaxed, Mat4::IDENTITY);
+        let mut smoothed = m.clone();
+        Deformer::Smooth { iterations: 20, strength: 1.0 }.apply(&mut smoothed, Mat4::IDENTITY);
+        assert!(bumpy(&relaxed) < b0 * 0.6, "relax takes the bumps away: {} of {b0}", bumpy(&relaxed));
+        assert!((volume(&relaxed) - v0).abs() < v0 * 0.05, "relax keeps the volume: {} of {v0}", volume(&relaxed));
+        assert!(volume(&smoothed) < v0 * 0.9, "smooth shrinks the shape: {} of {v0}", volume(&smoothed));
+        // Bounded and hostile-safe.
+        let mut capped = m.clone();
+        Deformer::Relax { iterations: u32::MAX, strength: f32::NAN }.apply(&mut capped, Mat4::IDENTITY);
+        assert!(capped.positions().iter().all(|p| p.is_finite()));
+    }
 
     #[test]
     fn deformers_move_points_and_keep_topology() {
