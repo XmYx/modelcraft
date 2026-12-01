@@ -446,8 +446,8 @@ impl Evaluator {
     /// space, and the generator turns them into one mesh. When it fails the first input is shown
     /// unchanged with the reason.
     fn generate_many(&mut self, scene: &Scene, id: ObjectId, depth: usize, generator: &crate::generator::Generator) -> Evaluated {
-        let inputs = scene.generator_inputs(id, generator);
-        if inputs.is_empty() {
+        let inputs = if generator.needs_mesh() { scene.generator_inputs(id, generator) } else { Vec::new() };
+        if inputs.is_empty() && generator.needs_mesh() {
             return Evaluated { errors: vec![StepError { step: usize::MAX, message: "needs a mesh inside it".into() }], ..Evaluated::default() };
         }
         let mut errors = Vec::new();

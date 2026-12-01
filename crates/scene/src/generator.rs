@@ -1,5 +1,5 @@
 //! Procedural generators: objects that make one mesh from the meshes inside them (connect,
-//! thicken, reduce, boolean, fracture). Each is data with a [`Generator::run`] that turns the evaluated
+//! thicken, reduce, boolean, fracture), or from settings alone (text). Each is data with a [`Generator::run`] that turns the evaluated
 //! inputs (in the generator's space) into one mesh; the evaluator re-runs it whenever an input or
 //! a setting changes, so the result stays live.
 
@@ -8,6 +8,41 @@ use modelcraft_ops::boolean::{self, BoolOp};
 use modelcraft_ops::thicken::{self, Direction};
 use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture};
 use serde::{Deserialize, Serialize};
+
+/// Most characters in a text object (the text crate's own limit).
+pub const MAX_TEXT: usize = modelcraft_text::MAX_CHARS;
+
+/// How lines of text sit against each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl TextAlign {
+    pub const ALL: [TextAlign; 3] = [TextAlign::Left, TextAlign::Center, TextAlign::Right];
+    pub fn name(self) -> &'static str {
+        match self {
+            TextAlign::Left => "left",
+            TextAlign::Center => "center",
+            TextAlign::Right => "right",
+        }
+    }
+    fn layout(self) -> modelcraft_text::Align {
+        match self {
+            TextAlign::Left => modelcraft_text::Align::Left,
+            TextAlign::Center => modelcraft_text::Align::Center,
+            TextAlign::Right => modelcraft_text::Align::Right,
+        }
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
 
 /// What a generator makes and how.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,13 +72,29 @@ pub enum Generator {
         #[serde(default)]
         gap: f32,
     },
+    /// Solid letters in a registered font (empty: the default face), `depth` thick, one patch
+    /// per letter, on the XY plane. Sizes are in scene units; the spacing numbers add to the
+    /// font's own.
+    Text {
+        text: String,
+        #[serde(default)]
+        font: String,
+        size: f32,
+        depth: f32,
+        #[serde(default)]
+        letter_spacing: f32,
+        #[serde(default = "one")]
+        line_spacing: f32,
+        #[serde(default)]
+        align: TextAlign,
+    },
 }
 
 /// Most meshes one boolean folds together (each fold is a whole boolean).
 pub const MAX_BOOLEAN_INPUTS: usize = 16;
 
 /// The generator names, in menu order.
-pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture"];
+pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture", "text"];
 
 impl Generator {
     pub fn default_of(kind: &str) -> Option<Generator> {
@@ -53,6 +104,15 @@ impl Generator {
             "reduce" => Generator::Reduce { ratio: 0.5 },
             "boolean" => Generator::Boolean { op: BoolOp::Subtract },
             "fracture" => Generator::Fracture { pieces: 12, seed: 1, gap: 0.0 },
+            "text" => Generator::Text {
+                text: "Text".into(),
+                font: String::new(),
+                size: 1.0,
+                depth: 0.25,
+                letter_spacing: 0.0,
+                line_spacing: 1.0,
+                align: TextAlign::Center,
+            },
             _ => return None,
         })
     }
@@ -64,6 +124,7 @@ impl Generator {
             Generator::Reduce { .. } => "reduce",
             Generator::Boolean { .. } => "boolean",
             Generator::Fracture { .. } => "fracture",
+            Generator::Text { .. } => "text",
         }
     }
 
@@ -75,12 +136,18 @@ impl Generator {
             Generator::Reduce { .. } => "Reduce",
             Generator::Boolean { .. } => "Boolean",
             Generator::Fracture { .. } => "Fracture",
+            Generator::Text { .. } => "Text",
         }
     }
 
     /// Whether every mesh child is an input (rather than only the first).
     pub fn takes_many(&self) -> bool {
         matches!(self, Generator::Connect { .. } | Generator::Boolean { .. })
+    }
+
+    /// Whether the generator works on meshes inside it (text makes its own).
+    pub fn needs_mesh(&self) -> bool {
+        !matches!(self, Generator::Text { .. })
     }
 
     /// Clamp every number into its safe range (a number that is not finite becomes the neutral one).
@@ -96,6 +163,15 @@ impl Generator {
             Generator::Fracture { pieces, seed, gap } => {
                 Generator::Fracture { pieces: (*pieces).clamp(1, fracture::MAX_PIECES), seed: *seed, gap: finite(*gap, 0.0).clamp(0.0, 1_000.0) }
             }
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => Generator::Text {
+                text: text.chars().take(MAX_TEXT).collect(),
+                font: font.chars().take(256).collect(),
+                size: finite(*size, 1.0).abs().clamp(1e-3, 10_000.0),
+                depth: finite(*depth, 0.25).abs().clamp(1e-4, 10_000.0),
+                letter_spacing: finite(*letter_spacing, 0.0).clamp(-10_000.0, 10_000.0),
+                line_spacing: finite(*line_spacing, 1.0).clamp(0.0, 100.0),
+                align: *align,
+            },
         }
     }
 
@@ -138,6 +214,9 @@ impl Generator {
                 }
                 Ok((acc, notes))
             }
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
+                text_mesh(&text, &font, size, depth, letter_spacing, line_spacing, align)
+            }
         }
     }
 
@@ -145,4 +224,34 @@ impl Generator {
     pub fn run(&self, inputs: &[PolyMesh]) -> OpResult {
         self.run_noted(inputs).map(|(m, _)| m)
     }
+}
+
+/// The solid letters of a text generator, with a note naming the characters the font lacks.
+fn text_mesh(
+    text: &str,
+    font: &str,
+    size: f32,
+    depth: f32,
+    letter_spacing: f32,
+    line_spacing: f32,
+    align: TextAlign,
+) -> Result<(PolyMesh, Vec<String>), OpError> {
+    let err = |e: modelcraft_text::TextError| OpError::Invalid(e.to_string());
+    let name = if font.is_empty() {
+        modelcraft_text::fonts::default_name().ok_or_else(|| OpError::Invalid("no font is available for text".into()))?
+    } else {
+        font.to_string()
+    };
+    if text.trim().is_empty() {
+        return Ok((PolyMesh::default(), vec!["the text is empty".to_string()]));
+    }
+    let style = modelcraft_text::TextStyle { size, letter_spacing, line_spacing, align: align.layout() };
+    let layout = modelcraft_text::layout(&name, text, &style).map_err(err)?;
+    let mesh = modelcraft_text::extrude(&layout, size, &modelcraft_text::ExtrudeStyle { depth, ..Default::default() }).map_err(err)?;
+    let mut notes = Vec::new();
+    if !layout.missing.is_empty() {
+        let shown: String = layout.missing.iter().take(16).collect();
+        notes.push(format!("the font {name:?} has no letter for {shown:?}; those are left out"));
+    }
+    Ok((mesh, notes))
 }
