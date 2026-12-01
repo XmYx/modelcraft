@@ -53,7 +53,8 @@ fn barycentric(p: Vec3, [a, b, c]: [Vec3; 3]) -> [f32; 3] {
     let (v0, v1, v2) = (b - a, c - a, p - a);
     let (d00, d01, d11, d20, d21) = (v0.dot(v0), v0.dot(v1), v1.dot(v1), v2.dot(v0), v2.dot(v1));
     let den = d00 * d11 - d01 * d01;
-    if !(den.abs() > f32::EPSILON) {
+    // A flat triangle (or a not-a-number determinant) has no weights of its own.
+    if den.is_nan() || den.abs() <= f32::EPSILON {
         return [1.0 / 3.0; 3];
     }
     let v = ((d11 * d20 - d01 * d21) / den).clamp(0.0, 1.0);
