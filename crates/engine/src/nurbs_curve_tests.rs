@@ -1,0 +1,112 @@
+//! NURBS splines through commands: the starting curves sample exactly and close where they
+//! should, spline generators take them, every edit is one undo step, edits that would break the
+//! curve are refused, and the source round-trips as JSON with its own tag.
+
+use modelcraft_scene::nurbs_object::NurbsCurve;
+use modelcraft_scene::splines::SplineSource;
+use modelcraft_scene::{ObjectId, ObjectKind};
+
+use crate::{Command, Document, SplineCommand};
+
+fn add(d: &mut Document, kind: &str) -> ObjectId {
+    d.execute(Command::Spline(SplineCommand::Add { kind: kind.into(), parent: None, name: None })).unwrap().created[0]
+}
+
+fn curve(d: &Document, id: ObjectId) -> NurbsCurve {
+    match &d.scene.get(id).unwrap().kind {
+        ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } => curve.clone(),
+        other => panic!("not a NURBS spline: {other:?}"),
+    }
+}
+
+#[test]
+fn nurbs_splines_draw_exactly_and_feed_spline_generators() {
+    let mut d = Document::new();
+    let circle = add(&mut d, "nurbs_circle");
+    assert_eq!(d.scene.get(circle).unwrap().name, "NURBS Circle");
+    let e = d.eval.spline(&d.scene, circle).unwrap();
+    assert!(e.error.is_none(), "{:?}", e.error);
+    assert_eq!(e.lines.len(), 1);
+    assert!(e.lines[0].closed, "a circle is a closed curve");
+    assert!(e.lines[0].points.iter().all(|p| (p.length() - 1.0).abs() < 1e-5), "every point on the unit circle");
+    let free = add(&mut d, "nurbs_curve");
+    let e = d.eval.spline(&d.scene, free).unwrap();
+    assert!(!e.lines[0].closed && e.lines[0].points.len() > 16);
+    // The existing generators read it like any spline: an extruded circle is a tube.
+    let tube = d.execute(Command::Spline(SplineCommand::AddGenerator { kind: "extrude".into(), inputs: vec![circle] })).unwrap().created[0];
+    let mesh = d.eval.evaluate(&d.scene, tube).mesh;
+    assert!(mesh.face_count() > 16, "{} faces", mesh.face_count());
+}
+
+#[test]
+fn every_nurbs_spline_edit_is_one_undo_step() {
+    let mut d = Document::new();
+    let id = add(&mut d, "nurbs_curve");
+    let start = curve(&d, id);
+    let undo = d.undo.len();
+    let edits = [
+        SplineCommand::SetNurbsPoint { id, index: 2, position: [0.0, 1.0, 1.0], weight: 2.0 },
+        SplineCommand::InsertNurbsKnot { id, at: 0.5 },
+        SplineCommand::SetNurbsDegree { id, degree: 2 },
+        SplineCommand::SetNurbsTolerance { id, tolerance: 0.05 },
+    ];
+    for (i, cmd) in edits.into_iter().enumerate() {
+        d.execute(Command::Spline(cmd)).unwrap();
+        assert_eq!(d.undo.len(), undo + i + 1);
+    }
+    let c = curve(&d, id);
+    assert_eq!((c.points().len(), c.degree()), (6, 2));
+    match &d.scene.get(id).unwrap().kind {
+        ObjectKind::Spline { source: SplineSource::Nurbs { tolerance, .. }, .. } => assert_eq!(*tolerance, 0.05),
+        _ => panic!("not a NURBS spline"),
+    }
+    for _ in 0..4 {
+        d.execute(Command::Undo).unwrap();
+    }
+    assert_eq!(curve(&d, id), start);
+    // Make Editable turns it into ordinary points that follow the curve.
+    d.execute(Command::Spline(SplineCommand::MakeEditable { id })).unwrap();
+    assert!(matches!(&d.scene.get(id).unwrap().kind, ObjectKind::Spline { source: SplineSource::Curve { .. }, .. }));
+}
+
+#[test]
+fn nurbs_spline_edits_that_would_break_it_are_refused() {
+    let mut d = Document::new();
+    let id = add(&mut d, "nurbs_circle");
+    let before = curve(&d, id);
+    let bad = [
+        SplineCommand::SetNurbsPoint { id, index: 9, position: [0.0; 3], weight: 1.0 },
+        SplineCommand::SetNurbsPoint { id, index: 0, position: [f64::INFINITY, 0.0, 0.0], weight: 1.0 },
+        SplineCommand::SetNurbsPoint { id, index: 0, position: [0.0; 3], weight: 0.0 },
+        SplineCommand::InsertNurbsKnot { id, at: 0.0 },
+        SplineCommand::SetNurbsDegree { id, degree: 9 },
+        SplineCommand::SetNurbsDegree { id, degree: 0 },
+    ];
+    for cmd in bad {
+        assert!(d.execute(Command::Spline(cmd.clone())).is_err(), "{cmd:?}");
+        assert_eq!(curve(&d, id), before);
+    }
+    let plain = add(&mut d, "circle");
+    assert!(d.execute(Command::Spline(SplineCommand::InsertNurbsKnot { id: plain, at: 0.5 })).is_err());
+    assert!(d.execute(Command::Spline(SplineCommand::SetNurbsTolerance { id: plain, tolerance: 0.1 })).is_err());
+}
+
+#[test]
+fn a_nurbs_spline_round_trips_as_json_with_its_own_tag() {
+    let mut d = Document::new();
+    let id = add(&mut d, "nurbs_curve");
+    let j = format!(r#"{{"cmd":"spline","op":"set_nurbs_point","id":{},"index":0,"position":[-3.0,0.0,0.0],"weight":1.0}}"#, id.0);
+    d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap();
+    assert_eq!(curve(&d, id).points()[0], glam::DVec3::new(-3.0, 0.0, 0.0));
+    let ObjectKind::Spline { source, .. } = d.scene.get(id).unwrap().kind.clone() else { panic!("not a spline") };
+    let text = serde_json::to_string(&source).unwrap();
+    assert!(text.starts_with(r#"{"type":"nurbs""#), "{text}");
+    let back: SplineSource = serde_json::from_str(&text).unwrap();
+    let (SplineSource::Nurbs { curve: a, .. }, SplineSource::Nurbs { curve: b, .. }) = (&source, &back) else { panic!("not NURBS") };
+    assert_eq!((a.degree(), a.knots()), (b.degree(), b.knots()));
+    assert!(a.points().iter().zip(b.points()).all(|(p, q)| p.distance(*q) < 1e-12));
+    // A stored curve with too high a degree for its points is refused when read.
+    let broken = text.replacen(r#""degree":3"#, r#""degree":7"#, 1);
+    assert_ne!(broken, text);
+    assert!(serde_json::from_str::<SplineSource>(&broken).is_err());
+}

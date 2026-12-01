@@ -53,3 +53,49 @@ fn a_nurbs_patch_from_the_palette_edits_by_keyboard() {
     assert_eq!(surface(&h, id).counts(), (5, 4), "{}", h.state().status);
     assert_eq!(h.state().doc.undo.len(), undo + 2);
 }
+
+fn curve(
+    h: &egui_kittest::Harness<'static, crate::app::ModelApp>,
+    id: modelcraft_engine::scene::ObjectId,
+) -> modelcraft_engine::scene::nurbs_object::NurbsCurve {
+    match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::Spline { source: modelcraft_engine::scene::splines::SplineSource::Nurbs { curve, .. }, .. } => curve.clone(),
+        other => panic!("not a NURBS spline: {other:?}"),
+    }
+}
+
+#[test]
+fn a_nurbs_curve_from_the_palette_edits_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Curve Spline");
+    let id = h.state().selection[0];
+    h.run();
+    for f in ["Degree", "Tolerance", "Control point", "Point X", "Point Y", "Point Z", "Point weight", "Knot position"] {
+        h.get_by_role_and_label(Role::SpinButton, f);
+    }
+    assert!(h.query_by_label("Knot direction").is_none(), "a curve has one direction");
+    assert_eq!((curve(&h, id).degree(), curve(&h, id).points().len()), (3, 5));
+    assert_eq!(crate::nurbs_ui::net_lines(h.state()).len(), 4, "the control polygon of five points");
+
+    // Point 3 up by one, then degree 2, then a knot: one undo step each.
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::SpinButton, "Control point").set_value_accesskit(3.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Point Y").set_value_accesskit(1.0);
+    h.run();
+    h.run();
+    assert_eq!(curve(&h, id).points()[2].y, 1.0, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    h.get_by_role_and_label(Role::SpinButton, "Degree").set_value_accesskit(2.0);
+    h.run();
+    h.run();
+    assert_eq!(curve(&h, id).degree(), 2, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 2);
+    h.get_by_role_and_label(Role::Button, "Insert Knot").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(curve(&h, id).points().len(), 6, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 3);
+}

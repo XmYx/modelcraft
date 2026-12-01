@@ -6,7 +6,7 @@
 
 use glam::DVec3;
 use modelcraft_nurbs::Curve;
-pub use modelcraft_nurbs::{NurbsError, Surface};
+pub use modelcraft_nurbs::{Curve as NurbsCurve, MAX_DEGREE, NurbsError, Surface};
 use modelcraft_ops::{OpError, PolyMesh};
 use serde::{Deserialize, Serialize};
 
@@ -182,6 +182,89 @@ pub fn tessellate(surface: &Surface, tolerance: f32) -> Result<(PolyMesh, Vec<St
     Ok((mesh, notes))
 }
 
+// ---------------------------------------------------------------- curves
+
+/// The spline kinds that make a NURBS curve: an exact circle of radius 1 on the XZ plane, and a
+/// free cubic through five control points.
+pub const CURVE_KINDS: [&str; 2] = ["nurbs_circle", "nurbs_curve"];
+
+/// The tolerance a new NURBS curve is sampled to.
+pub const CURVE_TOLERANCE: f32 = 0.002;
+
+/// Fewest samples per degree in each knot span of a curve (see [`MIN_SEGMENTS_PER_DEGREE`]).
+pub const MIN_SAMPLES_PER_DEGREE: usize = 8;
+
+/// The starting curve of a NURBS spline kind.
+pub fn curve_of(kind: &str) -> Option<Curve> {
+    match kind {
+        "nurbs_circle" => Curve::circle(DVec3::ZERO, DVec3::X, DVec3::NEG_Z, 1.0).ok(),
+        "nurbs_curve" => {
+            let points =
+                vec![DVec3::new(-2.0, 0.0, 0.0), DVec3::new(-1.0, 0.0, -1.0), DVec3::new(0.0, 0.0, 1.0), DVec3::new(1.0, 0.0, -1.0), DVec3::new(2.0, 0.0, 0.0)];
+            Curve::from_points(points, 3).ok()
+        }
+        _ => None,
+    }
+}
+
+/// `curve` with control point `index` at `position` with `weight`.
+pub fn curve_set_point(curve: &Curve, index: usize, position: DVec3, weight: f64) -> Result<Curve, NurbsError> {
+    let count = curve.points().len();
+    if index >= count {
+        return Err(NurbsError::Invalid(format!("the curve has {count} control points; there is no point {index}")));
+    }
+    let mut points = curve.points().to_vec();
+    let mut weights = curve.weights().to_vec();
+    points[index] = position;
+    weights[index] = weight;
+    Curve::new(curve.degree(), curve.knots().to_vec(), points, weights)
+}
+
+/// `curve` with one more knot at `at` (0 to 1 across its range): the same shape, one more point.
+pub fn curve_insert_knot(curve: &Curve, at: f64) -> Result<Curve, NurbsError> {
+    if !(at.is_finite() && at > 0.0 && at < 1.0) {
+        return Err(NurbsError::Invalid("a knot goes strictly inside the curve (between 0 and 1)".into()));
+    }
+    let (lo, hi) = curve.domain();
+    let more = curve.insert_knot(lo + (hi - lo) * at, 1)?;
+    if more.points().len() == curve.points().len() {
+        return Err(NurbsError::Invalid(format!("that knot is already there {} times, as often as the degree allows", curve.degree())));
+    }
+    Ok(more)
+}
+
+/// The same control points and weights at another degree, with evenly spaced knots (1 to one
+/// less than the point count): a higher degree is smoother and further from the points.
+pub fn curve_with_degree(curve: &Curve, degree: usize) -> Result<Curve, NurbsError> {
+    let n = curve.points().len();
+    if degree == 0 || degree >= n || degree > modelcraft_nurbs::MAX_DEGREE {
+        return Err(NurbsError::Invalid(format!("{n} control points take a degree from 1 to {}", (n - 1).min(modelcraft_nurbs::MAX_DEGREE))));
+    }
+    Curve::new(degree, modelcraft_nurbs::clamped_knots(n, degree), curve.points().to_vec(), curve.weights().to_vec())
+}
+
+/// Points along `curve` within `tolerance` of it (no finer than [`MIN_RELATIVE_TOLERANCE`] of its
+/// size, at least [`MIN_SAMPLES_PER_DEGREE`] per degree in each knot span, at most the kernel's
+/// [`modelcraft_nurbs::MAX_SEGMENTS`] pieces), and whether it closes on itself (the last point,
+/// then dropped, is the first).
+pub fn curve_samples(curve: &Curve, tolerance: f32) -> (Vec<DVec3>, bool) {
+    let size = curve.points().iter().fold(0.0f64, |m, p| m.max(p.abs().max_element())).max(1e-9);
+    let tol = f64::from(tolerance).max(size * MIN_RELATIVE_TOLERANCE);
+    let mut points = curve.polyline(tol);
+    let mut spans = curve.knots().to_vec();
+    spans.dedup();
+    let floor = (spans.len().saturating_sub(1).max(1) * curve.degree() * MIN_SAMPLES_PER_DEGREE).min(modelcraft_nurbs::MAX_SEGMENTS);
+    if points.len() < floor + 1 {
+        let (lo, hi) = curve.domain();
+        points = (0..=floor).map(|i| curve.point(lo + (hi - lo) * i as f64 / floor as f64)).collect();
+    }
+    let closed = points.len() > 2 && points.first().zip(points.last()).is_some_and(|(a, b)| a.distance(*b) <= size * 1e-9);
+    if closed {
+        points.pop();
+    }
+    (points, closed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +334,34 @@ mod tests {
         assert!(fine.face_count() <= MAX_FACES);
         let (coarse, _) = tessellate(&sphere, 0.5).unwrap();
         assert!(coarse.face_count() < fine.face_count());
+    }
+
+    #[test]
+    fn curves_sample_close_and_edit_without_breaking() {
+        let circle = curve_of("nurbs_circle").unwrap();
+        let (pts, closed) = curve_samples(&circle, 0.001);
+        assert!(closed, "a circle closes");
+        assert!(pts.iter().all(|p| (p.length() - 1.0).abs() < 1e-9 && p.y.abs() < 1e-12), "on the unit circle");
+        assert!(pts.len() >= 2 * 4 * MIN_SAMPLES_PER_DEGREE);
+        let free = curve_of("nurbs_curve").unwrap();
+        let (open, closed) = curve_samples(&free, 0.001);
+        assert!(!closed);
+        assert_eq!(open.first().copied(), Some(DVec3::new(-2.0, 0.0, 0.0)));
+        assert!(open.len() <= modelcraft_nurbs::MAX_SEGMENTS + 1);
+        // A point, a knot and a degree.
+        let up = curve_set_point(&free, 2, DVec3::new(0.0, 1.0, 1.0), 3.0).unwrap();
+        assert!(up.point(0.5).y > 0.3);
+        assert!(curve_set_point(&free, 5, DVec3::ZERO, 1.0).is_err());
+        assert!(curve_set_point(&free, 0, DVec3::ZERO, f64::NAN).is_err());
+        let more = curve_insert_knot(&up, 0.3).unwrap();
+        assert_eq!(more.points().len(), 6);
+        for u in [0.1, 0.42, 0.77] {
+            assert!(more.point(u).distance(up.point(u)) < 1e-9);
+        }
+        assert!(curve_insert_knot(&up, 1.0).is_err());
+        let linear = curve_with_degree(&free, 1).unwrap();
+        assert!(linear.point(0.25).distance(DVec3::new(-1.0, 0.0, -1.0)) < 1e-9, "degree 1 passes through the points");
+        assert!(curve_with_degree(&free, 5).is_err() && curve_with_degree(&free, 0).is_err());
+        assert!(curve_of("nope").is_none());
     }
 }
