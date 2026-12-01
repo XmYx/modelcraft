@@ -1,0 +1,1 @@
+- Hair grooms can be imported: select the mesh, then Hair > Import Hair Curves and pick a USD file (.usda or .usdz). Its curves become the guides of new hair rooted on the mesh, in the file's axes and units, with its widths.

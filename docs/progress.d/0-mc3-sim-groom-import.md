@@ -1,0 +1,1 @@
+| 2026-12-01 | Groom import: Import Hair Curves reads the BasisCurves of a USD groom (.usda, .usdz, composed; linear and cubic bases; up axis, units and widths) as the guides of new hair rooted on the selected mesh; `hair import_curves`; Import and export of curve grooms P → D |

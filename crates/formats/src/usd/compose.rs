@@ -386,6 +386,18 @@ impl Composer<'_> {
 
 /// Reads the layer `bytes` (named `id`) with everything it composes.
 pub fn read_root(bytes: &[u8], id: &str, limits: &cm::Limits, resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<(cm::Scene, Stage)> {
+    let (roots, stage, warnings) = composed_roots(bytes, id, limits, resolve)?;
+    build(&roots, stage, warnings, limits)
+}
+
+/// The composed root prims of the layer `bytes` (named `id`), the stage and the warnings of
+/// composing it: what [`read_root`] builds its scene from, for readers of other prim types.
+pub(crate) fn composed_roots(
+    bytes: &[u8],
+    id: &str,
+    limits: &cm::Limits,
+    resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Result<(Vec<Prim>, Stage, Vec<String>)> {
     let mut c = Composer {
         resolve,
         limits,
@@ -419,12 +431,23 @@ pub fn read_root(bytes: &[u8], id: &str, limits: &cm::Limits, resolve: &mut dyn 
         roots.push(c.compose(&specs, &format!("/{name}"), &[], 0)?);
     }
     let warnings = std::mem::take(&mut c.warnings);
-    build(&roots, stage, warnings, limits)
+    Ok((roots, stage, warnings))
 }
 
 /// Reads a `.usdz` package: its first file is the stage's layer, and the layers it refers to
 /// come from the package.
 pub fn read_package(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
+    open_package(bytes, limits, &mut |root, id, resolve| read_root(root, id, limits, resolve))
+}
+
+/// The composed root prims of a `.usdz` package (see [`composed_roots`]).
+pub(crate) fn package_roots(bytes: &[u8], limits: &cm::Limits) -> Result<(Vec<Prim>, Stage, Vec<String>)> {
+    open_package(bytes, limits, &mut |root, id, resolve| composed_roots(root, id, limits, resolve))
+}
+
+/// Open a `.usdz` package and hand its first layer, that layer's name and a reader of the
+/// package's other files to `read`.
+fn open_package<T>(bytes: &[u8], limits: &cm::Limits, read: &mut dyn FnMut(&[u8], &str, &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<T>) -> Result<T> {
     let zip_err = |e: craft_zip::Error| FormatError::Malformed(format!("USD package (.usdz): {e}"));
     let max = limits.max_data_bytes as u64;
     let mut zip = craft_zip::Archive::open(bytes, craft_zip::Limits { max_entries: MAX_PACKAGE_ENTRIES, max_total_bytes: max }).map_err(zip_err)?;
@@ -442,5 +465,5 @@ pub fn read_package(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Sta
         return bad("the package's first file cannot be read");
     };
     let mut resolve = |name: &str| zip.read(name, max).ok().flatten();
-    read_root(&root_bytes, &root, limits, &mut resolve)
+    read(&root_bytes, &root, &mut resolve)
 }
