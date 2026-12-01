@@ -22,6 +22,9 @@
 
 pub mod attach;
 mod curvature;
+pub mod vector;
+
+pub use vector::{VectorSpace, vector_displacement_map};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -209,6 +212,8 @@ pub enum BakeError {
     Scene(String),
     #[error("the bake was cancelled")]
     Cancelled,
+    #[error("the detailed shape has {0} points but the mesh has {1}")]
+    Mismatch(usize, usize),
     #[error("{0}")]
     Write(String),
 }

@@ -1,0 +1,1 @@
+- Bake Vector Displacement (Bake Maps window, command palette) writes what you sculpted on a detail level as 3D offsets in a float EXR, so overhangs and undercuts carry over to other apps, in tangent or object space.
