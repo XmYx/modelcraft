@@ -125,3 +125,35 @@ fn a_nurbs_loft_from_the_palette_has_named_fields_and_edits_by_keyboard() {
     assert_eq!(degree(&h), 1, "{}", h.state().status);
     assert_eq!(h.state().doc.undo.len(), undo + 1);
 }
+
+#[test]
+fn nurbs_surface_generators_have_named_fields_that_edit_by_keyboard() {
+    use modelcraft_engine::scene::SplineGen;
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Birail");
+    let id = h.state().selection[0];
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Tolerance");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::SpinButton, "Sections").set_value_accesskit(4.0);
+    h.run();
+    h.run();
+    match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::SplineGenerator { generator: SplineGen::NurbsBirail(o) } => assert_eq!(o.sections, 4),
+        other => panic!("not a NURBS birail: {other:?}"),
+    }
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // Revolve: an Angle field and an Axis box; Extrude: Distance; Planar: Tolerance only.
+    palette(&mut h, "Add NURBS Revolve");
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Angle");
+    h.get_by_role_and_label(Role::ComboBox, "Axis");
+    palette(&mut h, "Add NURBS Extrude");
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Distance");
+    palette(&mut h, "Add NURBS Planar");
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Tolerance");
+    assert!(h.query_by_label("Distance").is_none());
+}
