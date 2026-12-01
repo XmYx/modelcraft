@@ -211,7 +211,12 @@ impl Generator {
             Generator::Metaballs { .. } => "Metaballs",
             Generator::Volume { .. } => "Volume",
             Generator::Wireframe { .. } => "Wireframe",
-            Generator::Nurbs { .. } => "NURBS Surface",
+            Generator::Nurbs { shape, .. } => match shape {
+                NurbsShape::Sphere => "NURBS Sphere",
+                NurbsShape::Cylinder => "NURBS Cylinder",
+                NurbsShape::Torus => "NURBS Torus",
+                NurbsShape::Patch => "NURBS Patch",
+            },
         }
     }
 
