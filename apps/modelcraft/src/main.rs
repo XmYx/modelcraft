@@ -278,6 +278,8 @@ mod spline_ui_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+#[cfg(test)]
+mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
 mod text_ui_tests;

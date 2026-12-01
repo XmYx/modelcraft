@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use modelcraft_scene::splines::SplineSource;
+use modelcraft_scene::splines::{SplineSource, TextOutline};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Spline, SplineGen, SplinePrimitive, Tessellation};
 use modelcraft_spline::SplineEdit;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,8 @@ use crate::document::{Document, EngineError, invalid};
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SplineCommand {
     /// Add a spline object: a primitive (`circle`, `rectangle`, `star`, `n_side`, `arc`,
-    /// `helix`), or `empty` for a curve with no points yet (to draw into).
+    /// `helix`), `text` for the outlines of a text's letters, or `empty` for a curve with no
+    /// points yet (to draw into).
     Add {
         kind: String,
         #[serde(default)]
@@ -29,6 +30,8 @@ pub enum SplineCommand {
     },
     /// Change a primitive spline's numbers.
     SetPrimitive { id: ObjectId, primitive: SplinePrimitive },
+    /// Change a text outline's text, font and numbers.
+    SetText { id: ObjectId, outline: TextOutline },
     /// Change how finely the curve is tessellated (fixed steps, uniform length or adaptive).
     SetTessellation { id: ObjectId, tess: Tessellation },
     /// Turn a primitive into points and handles that can be edited (the shape does not change).
@@ -57,8 +60,9 @@ pub enum SplineCommand {
 
 /// The `op` names of the `spline` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add", "Add a spline: kind (circle, rectangle, star, n_side, arc, helix, empty), parent?, name?"),
+    ("add", "Add a spline: kind (circle, rectangle, star, n_side, arc, helix, text, empty), parent?, name?"),
     ("set_primitive", "Change a primitive spline's numbers: id, primitive {kind, …}"),
+    ("set_text", "Change a text outline: id, outline {text, font, size, letter_spacing, line_spacing, align: left|center|right}"),
     ("set_tessellation", "Change the curve's tessellation: id, tess {mode: fixed {steps} | uniform {length} | adaptive {tolerance, angle_deg}}"),
     ("make_editable", "Turn a primitive spline into editable points and handles: id"),
     ("set_curve", "Replace the curve: id, spline {segments [{kind (linear, bezier, b_spline), closed, knots [{pos, tan_in, tan_out, mode}]}]}"),
@@ -99,6 +103,7 @@ impl SplineCommand {
         match self {
             SplineCommand::Add { kind, .. } => format!("Add {kind} spline"),
             SplineCommand::SetPrimitive { .. } => "Spline shape".into(),
+            SplineCommand::SetText { .. } => "Text outline".into(),
             SplineCommand::SetTessellation { .. } => "Spline tessellation".into(),
             SplineCommand::MakeEditable { .. } => "Make spline editable".into(),
             SplineCommand::SetCurve { .. } => "Edit spline".into(),
@@ -115,6 +120,7 @@ impl SplineCommand {
         match self {
             SplineCommand::Add { .. } | SplineCommand::AddGenerator { .. } | SplineCommand::Boolean { .. } => None,
             SplineCommand::SetPrimitive { id, .. }
+            | SplineCommand::SetText { id, .. }
             | SplineCommand::SetTessellation { id, .. }
             | SplineCommand::MakeEditable { id }
             | SplineCommand::SetCurve { id, .. }
@@ -141,6 +147,7 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
         SplineCommand::Add { kind, parent, name } => {
             let source = match kind.as_str() {
                 "empty" => SplineSource::Curve { spline: Arc::new(Spline::default()) },
+                "text" => SplineSource::Text { outline: TextOutline::default() },
                 k => SplineSource::Primitive {
                     primitive: SplinePrimitive::default_of(k).ok_or_else(|| EngineError::Invalid(format!("unknown spline {kind:?}")))?,
                 },
@@ -153,6 +160,11 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
         SplineCommand::SetPrimitive { id, primitive } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Spline { source: SplineSource::Primitive { primitive: p }, .. } => *p = primitive.sanitized(),
             ObjectKind::Spline { .. } => return invalid("this spline has its own points; its shape is not a primitive any more"),
+            _ => return invalid("not a spline"),
+        },
+        SplineCommand::SetText { id, outline } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Spline { source: SplineSource::Text { outline: o }, .. } => *o = outline.sanitized(),
+            ObjectKind::Spline { .. } => return invalid("this spline is not a text outline"),
             _ => return invalid("not a spline"),
         },
         SplineCommand::SetTessellation { id, tess } => match &mut doc.scene.edit(*id)?.kind {

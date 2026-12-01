@@ -9,7 +9,7 @@ use egui::{Pos2, Rect, RichText};
 use glam::Vec3;
 use modelcraft_engine::curves::primitives::{KINDS, MAX_CORNERS};
 use modelcraft_engine::curves::{ArcClose, Plane, SplinePrimitive, Tessellation};
-use modelcraft_engine::scene::splines::SplineSource;
+use modelcraft_engine::scene::splines::{SplineSource, TextOutline};
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::{Command, SplineCommand};
 
@@ -52,6 +52,7 @@ pub fn kind_label(kind: &str) -> String {
         "n_side" => tl!("N-Side"),
         "arc" => tl!("Arc"),
         "helix" => tl!("Helix"),
+        "text" => tl!("Text"),
         "empty" => tl!("Empty"),
         _ => kind.to_string(),
     }
@@ -60,6 +61,7 @@ pub fn kind_label(kind: &str) -> String {
 impl SplineAction {
     pub fn all() -> Vec<SplineAction> {
         let mut v: Vec<SplineAction> = KINDS.iter().map(|k| SplineAction::Add(k)).collect();
+        v.push(SplineAction::Add("text"));
         v.push(SplineAction::Add("empty"));
         v.push(SplineAction::MakeEditable);
         v.push(SplineAction::Pen);
@@ -313,6 +315,7 @@ fn plane_field(ui: &mut egui::Ui, id: ObjectId, plane: &mut Plane) -> bool {
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, source: &SplineSource, tess: Tessellation) {
     match source {
         SplineSource::Primitive { primitive } => primitive_fields(app, ui, id, *primitive, tess),
+        SplineSource::Text { outline } => text_fields(app, ui, id, outline, tess),
         SplineSource::Curve { spline } => {
             ui.label(crate::tlf!("{segments} segments, {points} points", segments = spline.segments.len(), points = spline.knot_count()));
             crate::spline_points_ui::section(app, ui, id);
@@ -381,6 +384,57 @@ fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Spli
             || Command::Spline(SplineCommand::SetPrimitive { id, primitive: q }),
             id,
         );
+    }
+}
+
+/// A text outline's fields: the text (previewed while typing, one undo step when the box loses
+/// focus), the font and alignment pickers and the numbers.
+fn text_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, outline: &TextOutline, tess: Tessellation) {
+    let mut q = outline.clone();
+    let mut drags: Vec<egui::Response> = Vec::new();
+    let mut discrete = false;
+    ui.label(tl!("Text"));
+    let r =
+        ui.add(egui::TextEdit::multiline(&mut q.text).desired_rows(2).desired_width(f32::INFINITY).char_limit(modelcraft_engine::scene::generator::MAX_TEXT));
+    set_name(ui, &r, tl!("Text"));
+    if let Some(f) = crate::text_ui::pick_font(ui, id, &q.font) {
+        q.font = f;
+        discrete = true;
+    }
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.01, 0.001..=10_000.0, tl!("Size"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.letter_spacing, 0.005, -10_000.0..=10_000.0, tl!("Letter spacing"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.line_spacing, 0.01, 0.0..=100.0, tl!("Line spacing"))));
+    let labels = [tl!("Left"), tl!("Centre"), tl!("Right")];
+    let all = modelcraft_engine::scene::generator::TextAlign::ALL;
+    let cur = all.iter().position(|a| *a == q.align).unwrap_or(0);
+    if let Some(i) = pick(ui, ("text-outline-align", id.0), tl!("Align"), cur, &labels)
+        && let Some(a) = all.get(i)
+    {
+        q.align = *a;
+        discrete = true;
+    }
+    ui.label(
+        RichText::new(tl!("The letters' outlines as curves, holes included. Make the spline editable to move their points.")).color(theme::TEXT_DIM).small(),
+    );
+    let source = |o: &TextOutline| ObjectKind::Spline { source: SplineSource::Text { outline: o.clone() }, tess };
+    if r.changed() || r.lost_focus() {
+        // The text previews while typing and becomes one undo step when the box loses focus.
+        if r.changed() {
+            if app.prop_snapshot.is_none() {
+                app.prop_snapshot = Some(Box::new(app.doc.scene.clone()));
+            }
+            if let Ok(o) = app.doc.scene.edit(id) {
+                o.kind = source(&q);
+            }
+        } else if let Some(snapshot) = app.prop_snapshot.take() {
+            app.doc.scene = *snapshot;
+            app.run(Command::Spline(SplineCommand::SetText { id, outline: q }));
+        }
+    } else if q != *outline && discrete {
+        app.run(Command::Spline(SplineCommand::SetText { id, outline: q }));
+    } else if let Some(r) = drags.iter().find(|r| r.changed() || r.drag_stopped()) {
+        let kind = source(&q);
+        commit_edit(app, r, |o| o.kind = kind.clone(), || Command::Spline(SplineCommand::SetText { id, outline: q.clone() }), id);
     }
 }
 
