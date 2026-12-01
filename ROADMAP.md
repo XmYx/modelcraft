@@ -8,13 +8,13 @@
 
 | | Value | Kind |
 |---|---|---|
-| Weighted parity with the full products (goal: 90 %) | 62.6 % | counted (`cargo xtask parity`) |
-| Row parity, 380 in-scope rows of the full-product map | 69.9 % | counted |
+| Weighted parity with the full products (goal: 90 %) | 68.5 % | counted (`cargo xtask parity`) |
+| Row parity, 380 in-scope rows of the full-product map | 75.4 % | counted |
 | UI parity, 46 rows of the reference layout | 64.1 % | counted |
 | Effort to 90 % weighted parity | ≈ 2,760 agent hours | estimated from row sizes ([gaps.md](docs/gaps.md)) |
 | Viewport, 2.0 M triangles (RTX 4090) | 296 fps orbit, 283 fps sculpting | measured |
 | Sculpt dab, 1.0 M quads | 0.2–0.4 ms engine, 1.2 ms in app | measured |
-| Tests | 1,887 unit, property and UI tests (3 ignored benchmarks) at 4c2503f | counted (`cargo xtask ci`) |
+| Tests | 2,018 unit, property and UI tests (3 ignored benchmarks) at f9e6258 | counted (`cargo xtask ci`) |
 
 ### Readiness by audience
 
@@ -48,6 +48,7 @@ planned. See [docs/cli.md](docs/cli.md).
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | Headline refreshed after pass 3, wave 3: 380 rows, weighted 68.5 %, row 75.4 %, UI 64.1 % |
 | 2026-12-01 | minor | Headline refreshed after pass 3, wave 2: 380 rows, weighted 62.6 %, row 69.9 %, UI 64.1 % |
 | 2026-11-30 | minor | Headline refreshed after pass 3, wave 1: 379 rows, weighted 53.3 %, row 60.6 %, UI 55.4 % |
 | 2026-11-17 | minor | Headline numbers from the full-product parity map (330 rows, area weights, row sizes) |
