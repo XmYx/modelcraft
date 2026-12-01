@@ -26,6 +26,8 @@ mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+#[cfg(test)]
+mod bake_vector_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
@@ -99,6 +101,8 @@ mod generator_ui_tests;
 mod generators_ui_tests;
 mod gpu;
 mod gpu_cage;
+#[cfg(test)]
+mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;

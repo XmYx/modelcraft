@@ -1,0 +1,1 @@
+- A deformer can go on a group and deform every mesh inside it as one (Deform every mesh in the group), for example several parts bent along one spline.
