@@ -1,0 +1,1 @@
+- USD export keeps scene variants: other applications can switch between them through the file's variant set.

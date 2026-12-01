@@ -1590,12 +1590,33 @@ impl Document {
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
         }
-        let mut bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
+            self.usd_with_variants(convert)?
+        } else {
+            exchange::export_with(&self.export_items(), kind, convert)?
+        };
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
             bytes = modelcraft_formats::usd::package(&bytes)?;
         }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
+    }
+
+    /// USD text with the scene variants as a variant set: the main scene and each variant applied
+    /// to a copy of the scene, exported the same way ([`exchange::export_usd_variants`]).
+    fn usd_with_variants(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+        self.sync_sculpt();
+        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<Vec<Item>, EngineError> {
+            let mut s = scene.clone();
+            s.switch_variant(which)?;
+            Ok(Document::from_scene(s).export_items())
+        };
+        let main = items_with(&self.scene, None)?;
+        let mut variants = Vec::new();
+        for v in self.scene.variants.list.clone() {
+            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
+        }
+        Ok(exchange::export_usd_variants(&main, &variants, convert)?)
     }
 
     /// Bake the vertices of one object over a run of frames: its final mesh (history, deformers,
