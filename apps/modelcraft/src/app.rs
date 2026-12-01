@@ -278,6 +278,8 @@ pub struct ModelApp {
     pub rig_tool: crate::rig_tools::RigTool,
     /// The deformer weight brush while it is on ([`crate::deformer_weights_ui`]).
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
+    /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
+    pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -464,6 +466,7 @@ impl ModelApp {
             bench: None,
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
+            clone_pick: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -1331,7 +1334,7 @@ impl ModelApp {
     pub fn open_dialog(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("ModelCraft", &["modelcraft"])
-            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"])
+            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz", "abc"])
             .pick_file()
         {
             self.open_path(p);
@@ -1340,7 +1343,7 @@ impl ModelApp {
 
     fn import_dialog(&mut self) {
         if let Some(p) =
-            rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"]).pick_file()
+            rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz", "abc"]).pick_file()
         {
             self.run(Command::Import { path: p.display().to_string(), up: self.exchange.up, scale: self.exchange.scale });
         }

@@ -1,0 +1,1 @@
+| 2026-12-01 | Deform while sculpting: the Deform tool (sideways drag with a live preview, Esc cancels) and Deform by Numbers bend, twist, taper, shear, bulge or squash the mesh being sculpted along an axis, held by the mask, as one undo step (`sculpt_deform`); tests and kittest |

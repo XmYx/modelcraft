@@ -1108,11 +1108,11 @@ dependencies = [
 [[package]]
 name = "craft-mesh"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
 dependencies = [
  "craft-opc",
- "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
- "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
  "miniz_oxide 0.9.1",
  "serde_json",
 ]
@@ -1142,10 +1142,10 @@ dependencies = [
 [[package]]
 name = "craft-opc"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
 dependencies = [
- "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
- "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
+ "craft-xml 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
+ "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9)",
  "log",
  "thiserror 2.0.21",
 ]
