@@ -23,6 +23,20 @@ pub struct GpuMesh {
 
 impl GpuMesh {
     pub fn new(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::empty())
+    }
+
+    /// A mesh whose vertices a compute pass may write and read back (GPU subdivision).
+    pub fn new_writable(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC)
+    }
+
+    /// The vertex buffer (`MeshVertex` after `MeshVertex`).
+    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
+        &self.vbuf
+    }
+
+    fn with_usage(device: &wgpu::Device, data: &MeshData, extra: wgpu::BufferUsages) -> GpuMesh {
         let verts: &[MeshVertex] = if data.vertices.is_empty() {
             &[MeshVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], mask: 0.0, patch: 0.0, uv: [0.0; 2], color: crate::buffers::WHITE }]
         } else {
@@ -32,7 +46,7 @@ impl GpuMesh {
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh vertices"),
             contents: bytemuck::cast_slice(verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | extra,
         });
         let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh indices"),

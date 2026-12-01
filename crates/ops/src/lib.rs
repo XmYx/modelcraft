@@ -37,6 +37,7 @@ pub mod soft;
 pub mod spline_gen;
 pub mod split;
 pub mod subdivide;
+pub mod subdivide_stencil;
 pub mod thicken;
 pub mod triangulate2d;
 pub mod trim;

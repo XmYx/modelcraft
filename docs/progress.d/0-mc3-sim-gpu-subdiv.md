@@ -1,0 +1,1 @@
+| 2026-12-01 | GPU subdivision, engine and kernel: subdivision stencils (each refined point a fixed weighted sum of cage points, creases included, matched against the CPU subdivision) and a two-pass compute kernel that evaluates points and normals into a vertex buffer; GPU subdivision M → P |
