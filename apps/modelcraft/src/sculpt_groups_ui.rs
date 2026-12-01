@@ -30,6 +30,7 @@ pub enum SculptAction {
     Tool(RegionTool),
     RegionDialog,
     PlaneDialog,
+    DeformDialog,
     ExtractShell,
     Decimate,
     ProjectDetail,
@@ -49,6 +50,8 @@ pub enum RegionTool {
     ClipLine,
     TrimLine,
     SplitLine,
+    /// Drag sideways: bend, twist and the other deforms of the whole mesh (`sculpt_deform_ui`).
+    Deform,
 }
 
 /// What a plane does to the mesh being sculpted.
@@ -63,7 +66,7 @@ pub enum PlaneKind {
 }
 
 impl RegionTool {
-    pub const ALL: [RegionTool; 8] = [
+    pub const ALL: [RegionTool; 9] = [
         RegionTool::Brush,
         RegionTool::RectMask,
         RegionTool::LassoMask,
@@ -72,6 +75,7 @@ impl RegionTool {
         RegionTool::ClipLine,
         RegionTool::TrimLine,
         RegionTool::SplitLine,
+        RegionTool::Deform,
     ];
 
     pub fn label(self) -> String {
@@ -84,6 +88,7 @@ impl RegionTool {
             RegionTool::ClipLine => tl!("Clip Line"),
             RegionTool::TrimLine => tl!("Trim Line"),
             RegionTool::SplitLine => tl!("Split Line"),
+            RegionTool::Deform => tl!("Deform"),
         }
     }
     fn lasso(self) -> bool {
@@ -108,7 +113,7 @@ impl RegionTool {
 }
 
 impl SculptAction {
-    pub const ALL: [SculptAction; 24] = [
+    pub const ALL: [SculptAction; 26] = [
         SculptAction::PatchesByAngle,
         SculptAction::PatchesByUv,
         SculptAction::PatchesByPart,
@@ -127,8 +132,10 @@ impl SculptAction {
         SculptAction::Tool(RegionTool::ClipLine),
         SculptAction::Tool(RegionTool::TrimLine),
         SculptAction::Tool(RegionTool::SplitLine),
+        SculptAction::Tool(RegionTool::Deform),
         SculptAction::RegionDialog,
         SculptAction::PlaneDialog,
+        SculptAction::DeformDialog,
         SculptAction::ExtractShell,
         SculptAction::Decimate,
         SculptAction::ProjectDetail,
@@ -150,6 +157,7 @@ impl SculptAction {
             SculptAction::Tool(t) => crate::tlf!("{tool} Tool", tool = t.label()),
             SculptAction::RegionDialog => tl!("Region by Numbers…"),
             SculptAction::PlaneDialog => tl!("Clip, Trim or Split by Plane…"),
+            SculptAction::DeformDialog => tl!("Deform by Numbers…"),
             SculptAction::ExtractShell => tl!("Extract Shell from Mask"),
             SculptAction::Decimate => tl!("Decimate"),
             SculptAction::ProjectDetail => tl!("Project Detail"),
@@ -177,8 +185,10 @@ impl SculptAction {
             SculptAction::Tool(RegionTool::ClipLine) => "sculpt.tool_clip_line",
             SculptAction::Tool(RegionTool::TrimLine) => "sculpt.tool_trim_line",
             SculptAction::Tool(RegionTool::SplitLine) => "sculpt.tool_split_line",
+            SculptAction::Tool(RegionTool::Deform) => "sculpt.tool_deform",
             SculptAction::RegionDialog => "sculpt.region_numbers",
             SculptAction::PlaneDialog => "sculpt.plane",
+            SculptAction::DeformDialog => "sculpt.deform",
             SculptAction::ExtractShell => "sculpt.extract_shell",
             SculptAction::Decimate => "sculpt.decimate",
             SculptAction::ProjectDetail => "sculpt.project_detail",
@@ -298,6 +308,8 @@ pub struct State {
     /// The triangle under the pointer, and the view it is in.
     hover: Option<(usize, u32)>,
     return_focus: Option<egui::Id>,
+    /// The Deform tool and Deform by Numbers.
+    pub deform: crate::sculpt_deform_ui::State,
     rows: (Option<(u64, u64, u64, u64)>, Vec<PatchRow>, usize),
 }
 
@@ -320,6 +332,7 @@ impl Default for State {
             rects: [None; 4],
             hover: None,
             return_focus: None,
+            deform: crate::sculpt_deform_ui::State::default(),
             rows: (None, Vec::new(), 0),
         }
     }
@@ -361,6 +374,7 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
             RegionTool::ClipLine | RegionTool::TrimLine | RegionTool::SplitLine => {
                 crate::tlf!("{tool}: drag a line; the side to its right is affected, with Ctrl the left", tool = t.label())
             }
+            RegionTool::Deform => tl!("Deform tool: drag sideways to deform the whole mesh; the mask holds vertices"),
             _ => crate::tlf!("{tool}: drag to hide, with Ctrl to keep only the inside", tool = t.label()),
         };
         return;
@@ -414,12 +428,20 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         SculptAction::RegionDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.plane = None;
+            app.sculpt_groups.deform.dialog = None;
             app.sculpt_groups.region = Some(RegionDialog { action: app.sculpt_groups.tool.actions().0, ..RegionDialog::default() });
         }
         SculptAction::PlaneDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.region = None;
+            app.sculpt_groups.deform.dialog = None;
             app.sculpt_groups.plane = Some(PlaneDialog::default());
+        }
+        SculptAction::DeformDialog => {
+            app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
+            app.sculpt_groups.region = None;
+            app.sculpt_groups.plane = None;
+            app.sculpt_groups.deform.dialog = Some(crate::sculpt_deform_ui::Dialog::default());
         }
         SculptAction::ExtractShell => {
             let thickness = app.sculpt_groups.thickness;
@@ -578,6 +600,8 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         if kind == PlaneKind::Split {
             ui.checkbox(&mut app.sculpt_groups.line_apart, tl!("Keep the sides apart"));
         }
+    } else if app.sculpt_groups.tool == RegionTool::Deform {
+        crate::sculpt_deform_ui::panel(app, ui);
     } else if app.sculpt_groups.tool != RegionTool::Brush {
         let hint = if app.sculpt_groups.tool.actions().0 == RegionAction::Mask {
             tl!("Drag to mask, with Ctrl to clear the mask inside.")
@@ -588,6 +612,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     action_button(app, ui, SculptAction::RegionDialog, tl!("Type the rectangle or the outline instead of dragging it"));
     action_button(app, ui, SculptAction::PlaneDialog, tl!("Flatten one side onto a plane, cut it away, or cut along the plane and keep both sides"));
+    action_button(app, ui, SculptAction::DeformDialog, tl!("Bend, twist, taper, shear, bulge or squash the whole mesh by a typed amount"));
 
     ui.add_space(8.0);
     ui.label(RichText::new(tl!("Patches")).strong());
@@ -710,6 +735,9 @@ pub fn viewport_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, 
     if tool == RegionTool::Brush || app.stroke.is_some() {
         return false;
     }
+    if tool == RegionTool::Deform {
+        return crate::sculpt_deform_ui::viewport_input(app, ui, resp, i, rect);
+    }
     let pointer = resp.interact_pointer_pos();
     if resp.drag_started_by(egui::PointerButton::Primary)
         && !crate::viewport::is_nav(app, ui)
@@ -817,9 +845,15 @@ fn percent_to_ndc(x: f32, y: f32) -> Vec2 {
     Vec2::new(x / 50.0 - 1.0, 1.0 - y / 50.0)
 }
 
+/// Close this module's dialogs and give focus back to where it was.
+pub fn close_dialogs(app: &mut ModelApp, ctx: &egui::Context) {
+    close(app, ctx);
+}
+
 fn close(app: &mut ModelApp, ctx: &egui::Context) {
     app.sculpt_groups.region = None;
     app.sculpt_groups.plane = None;
+    app.sculpt_groups.deform.dialog = None;
     if let Some(id) = app.sculpt_groups.return_focus.take() {
         ctx.memory_mut(|m| m.request_focus(id));
     }
@@ -827,7 +861,12 @@ fn close(app: &mut ModelApp, ctx: &egui::Context) {
 
 /// Esc closes this module's dialogs. Returns true when it did.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
-    if (app.sculpt_groups.region.is_some() || app.sculpt_groups.plane.is_some()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if app.sculpt_groups.deform.dragging() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return crate::sculpt_deform_ui::cancel(app);
+    }
+    if (app.sculpt_groups.region.is_some() || app.sculpt_groups.plane.is_some() || app.sculpt_groups.deform.dialog.is_some())
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
         close(app, ctx);
         return true;
     }
@@ -847,10 +886,13 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     if app.doc.sculpt.is_none() {
         app.sculpt_groups.region = None;
         app.sculpt_groups.plane = None;
+        app.sculpt_groups.deform.dialog = None;
+        crate::sculpt_deform_ui::cancel(app);
         return;
     }
     region_dialog(app, ctx);
     plane_dialog(app, ctx);
+    crate::sculpt_deform_ui::dialog(app, ctx);
 }
 
 fn region_dialog(app: &mut ModelApp, ctx: &egui::Context) {
