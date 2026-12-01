@@ -108,6 +108,8 @@ mod hair_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
+#[cfg(test)]
+mod implicit_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;

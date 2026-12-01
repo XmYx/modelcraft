@@ -1,0 +1,1 @@
+| 2026-11-30 | Metaballs and Volume generators: an implicit-surface mesher (marching tetrahedra over the conforming six-tetrahedron split, quads joined after), metaball fields from the meshes inside, and signed-distance solids added, cut or intersected with a smooth join; sample grid capped and coarsened with a note; engine tests and kittest |
