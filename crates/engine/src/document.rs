@@ -953,7 +953,8 @@ impl Document {
             | Command::SetStep { id, .. }
             | Command::EnableStep { id, .. }
             | Command::RemoveStep { id, .. }
-            | Command::Collapse { id } => vec![*id],
+            | Command::Collapse { id }
+            | Command::BakeToMesh { id } => vec![*id],
             Command::Link(l) => crate::links::targets(l),
             _ => return Ok(()),
         };
@@ -1288,6 +1289,7 @@ impl Document {
                 steps.remove(*index);
             }
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
+            Command::BakeToMesh { id } => self.bake_to_mesh(*id)?,
             Command::Import { path, up, scale } => {
                 let p = Path::new(path);
                 let kind =
@@ -1661,6 +1663,46 @@ impl Document {
             variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
         }
         Ok(exchange::export_usd_variants(&main, &variants, convert)?)
+    }
+
+    /// Replace a generator with a mesh object of what it shows ([`Command::BakeToMesh`]). Refused
+    /// for anything that is not a generator, for a generator with errors (what it shows is not
+    /// what it would make) and for instanced clones (they are not part of its mesh).
+    fn bake_to_mesh(&mut self, id: ObjectId) -> Result<(), EngineError> {
+        let o = self.scene.get(id).ok_or(SceneError::NoObject(id))?;
+        let name = o.name.clone();
+        let spline_gen = matches!(o.kind, ObjectKind::SplineGenerator { .. });
+        match o.kind {
+            ObjectKind::Generator { .. }
+            | ObjectKind::SplineGenerator { .. }
+            | ObjectKind::Array { .. }
+            | ObjectKind::Symmetry { .. }
+            | ObjectKind::SmoothCage { .. }
+            | ObjectKind::Cloner { .. } => {}
+            ObjectKind::Mesh { .. } => return invalid(format!("{name} is a mesh already: Collapse History bakes its steps")),
+            _ => return invalid(format!("{name} is not a generator: only a generator, array, symmetry, smooth cage or clone generator bakes into a mesh")),
+        }
+        let e = self.eval.evaluate(&self.scene, id);
+        if let Some(err) = e.errors.first() {
+            return invalid(format!("{name} cannot be baked while it has an error: {}", err.message));
+        }
+        if e.instances.is_some() {
+            return invalid(format!("{name}'s clones are instances: turn instancing off to bake them into one mesh"));
+        }
+        if e.mesh.face_count() == 0 {
+            return invalid(format!("{name} shows no mesh to bake"));
+        }
+        // The inputs it used: those shown through it, and a spline generator's splines.
+        let mut inputs: Vec<ObjectId> = self.scene.children(id).into_iter().filter(|c| self.scene.is_cage_input(*c)).collect();
+        if spline_gen {
+            inputs.extend(self.scene.spline_children(id));
+        }
+        crate::organize::realize_instances_of(self, &inputs);
+        for c in &inputs {
+            self.scene.remove(*c);
+        }
+        self.scene.edit(id)?.kind = ObjectKind::Mesh { source: Source::Mesh { mesh: e.mesh.clone() }, steps: Vec::new() };
+        Ok(())
     }
 
     /// Bake the vertices of one object over a run of frames: its final mesh (history, deformers,
