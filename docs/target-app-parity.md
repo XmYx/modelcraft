@@ -248,7 +248,7 @@ Weight: 9
 | Spin edges, poke faces | C M | D | S | Spin Edges turns each selected inner edge one corner on around its two faces (any polygons, corner counts kept; borders, seams and turns that already exist are skipped and reported); Poke Faces fans the selected faces (or all) to a centre vertex; both history steps with UVs and colours carried |
 | Bridge two faces, fill a hole | C M Z | D | M | Both as history steps |
 | Bridge edge loops, grid fill | C M Z | M | M | |
-| Separate, combine, detach and duplicate faces | C M Z | M | S | |
+| Separate, combine, detach and duplicate faces | C M Z | D | S | Mesh ▸ Parts and Arrangement (and the palette): Detach Faces and Duplicate Faces make an object of the selected faces in place (UVs, colours, patches kept; detach adds a Delete Faces step), Separate Shells makes one object per connected shell, Combine Objects joins meshes in the active one's place; each one `parts` command and one undo step |
 | Shell / solidify (give thickness) | C M Z | D | S | A Thicken object: both sides, outward or inward, an open sheet closing with a rim into a solid, a closed mesh becoming a hollow shell; live |
 | Smooth and relax vertices | C M Z | M | S | Sculpt smooth brush only |
 | Mirror modeling with a welded seam | C M Z | D | S | Mirror X/Y/Z step, keeps UVs |
@@ -260,7 +260,7 @@ Weight: 9
 | Polygon groups (patches) and grouping tools | C M Z | D | S | Group by crease angle or by shell, new patch from selection, select patch; history steps (`crates/ops/src/patches.rs`) |
 | Mesh cleanup: non-manifold, lamina faces, n-gon finder | C M | D | S | `PolyMesh::build` repairs non-manifold and lamina faces on every result; Mesh ▸ Patches and Cleanup finds n-gons, triangles, open borders, faces with no area and poles, and Clean Up Mesh welds and removes no-area faces |
 | Transfer attributes between meshes (positions, UVs, normals) | M | M | M | |
-| Align, distribute and snap objects together | C M | M | S | |
+| Align, distribute and snap objects together | C M | D | S | Align low sides, centres or high sides on X, Y or Z to the active object by world bounds, and Distribute (even centres between the outermost two) from Mesh ▸ Parts and Arrangement and the palette, one undo step each, correct under scaled parents; snapping to vertices, edges and surfaces while moving was already in |
 | Polygon pen: draw polygons point by point | C M | P | M | Polygon Pen (P) clicks points snapped to vertices, edges (splitting both faces) and the surface, Enter makes one polygon; Polygon by Numbers types them. Single polygons only: no quad strips, no snapping to other objects |
 | Topology validated after every operation | | X | S | Every result rebuilds through `PolyMesh::build`; property-tested |
 

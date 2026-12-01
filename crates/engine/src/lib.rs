@@ -26,6 +26,7 @@ pub mod links;
 pub mod live_link;
 pub mod motion;
 pub mod organize;
+pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
@@ -51,6 +52,7 @@ pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use links::LinkCommand;
 pub use organize::OrganizeCommand;
+pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
@@ -109,6 +111,8 @@ mod motion_tests;
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod path_follow_tests;
 #[cfg(test)]
