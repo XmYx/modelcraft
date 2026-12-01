@@ -295,6 +295,41 @@ fn demo_inputs(doc: &mut Document, generator: ObjectId, kind: &str) -> Result<()
             }
             Ok(())
         }
+        // A ring to extrude or fill, a profile to turn about Y, and an arc carried by two rails.
+        "nurbs_extrude" | "nurbs_planar" | "nurbs_revolve" | "nurbs_birail" => {
+            use glam::DVec3;
+            let mut add_nurbs = |name: &str, curve: NurbsCurve| -> Result<(), EngineError> {
+                let n = doc.scene.unique_name(name);
+                let source = SplineSource::Nurbs { curve, tolerance: nurbs_object::CURVE_TOLERANCE };
+                doc.scene.add(n, ObjectKind::Spline { source, tess: Tessellation::default() }, Some(generator))?;
+                Ok(())
+            };
+            let fail = |e: NurbsError| EngineError::Invalid(e.to_string());
+            match kind {
+                "nurbs_revolve" => {
+                    let points = vec![DVec3::new(1.0, 0.0, 0.0), DVec3::new(1.6, 0.6, 0.0), DVec3::new(0.7, 1.3, 0.0), DVec3::new(1.1, 2.0, 0.0)];
+                    add_nurbs("Profile", NurbsCurve::from_points(points, 3).map_err(fail)?)
+                }
+                "nurbs_birail" => {
+                    let s = std::f64::consts::FRAC_1_SQRT_2;
+                    let arc = NurbsCurve::new(
+                        2,
+                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                        vec![DVec3::ZERO, DVec3::new(1.0, 1.0, 0.0), DVec3::new(2.0, 0.0, 0.0)],
+                        vec![1.0, s, 1.0],
+                    );
+                    add_nurbs("Profile", arc.map_err(fail)?)?;
+                    let rail =
+                        |x: f64, bend: f64| NurbsCurve::from_points(vec![DVec3::new(x, 0.0, 0.0), DVec3::new(x + bend, 0.0, 2.0), DVec3::new(x, 0.0, 4.0)], 2);
+                    add_nurbs("Rail", rail(0.0, -0.5).map_err(fail)?)?;
+                    add_nurbs("Rail", rail(2.0, 1.0).map_err(fail)?)
+                }
+                _ => add_nurbs(
+                    "NURBS Circle",
+                    nurbs_object::curve_of("nurbs_circle").ok_or_else(|| EngineError::Invalid("the NURBS circle could not be made".into()))?,
+                ),
+            }
+        }
         _ => {
             add(doc, "Profile", circle, glam::Vec3::ZERO, 0.25)?;
             add(
@@ -327,6 +362,10 @@ fn add_generator(doc: &mut Document, kind: &str, inputs: &[ObjectId], out: &mut 
         "revolve" => "Revolve",
         "loft" => "Loft",
         "nurbs_loft" => "NURBS Loft",
+        "nurbs_extrude" => "NURBS Extrude",
+        "nurbs_revolve" => "NURBS Revolve",
+        "nurbs_planar" => "NURBS Planar",
+        "nurbs_birail" => "NURBS Birail",
         _ => "Sweep",
     };
     let name = doc.scene.unique_name(base);
