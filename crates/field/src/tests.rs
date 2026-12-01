@@ -349,3 +349,38 @@ fn old_fields_without_opacity_or_switch_read_as_full_and_on() {
     let f: Field = serde_json::from_str(r#"{"shape":"formula","expr":"x"}"#).expect("formula");
     assert_eq!(f.kind(), "formula");
 }
+
+#[test]
+fn an_image_field_reads_its_picture_across_the_xy_plane() {
+    // Black on the left half, white on the right: 4 × 4.
+    let pixels: Vec<u8> = (0..16).map(|i| if i % 4 >= 2 { 255 } else { 0 }).collect();
+    let shape = Shape::Image { side: 4, pixels: std::sync::Arc::new(pixels), size: 2.0, tile: false };
+    assert!(shape.value(Vec3::new(-0.9, 0.0, 0.0)) < 0.01, "black at the left");
+    assert!(shape.value(Vec3::new(0.9, 0.3, 5.0)) > 0.99, "white at the right, whatever the depth");
+    let mid = shape.value(Vec3::new(0.0, 0.0, 0.0));
+    assert!(mid > 0.2 && mid < 0.8, "smooth between pixels: {mid}");
+    // Outside the picture: 0, or the picture again when tiled.
+    assert_eq!(shape.value(Vec3::new(3.1, 0.0, 0.0)), 0.0);
+    let tiled = Shape::Image { side: 4, pixels: std::sync::Arc::new((0..16).map(|i| if i % 4 >= 2 { 255 } else { 0 }).collect()), size: 2.0, tile: true };
+    assert!(tiled.value(Vec3::new(2.9, 0.0, 0.0)) > 0.99);
+    assert!(tiled.value(Vec3::new(f32::NAN, 0.0, 0.0)).is_finite());
+    // A picture that does not match its size, or is too large, is dropped: it weighs 0.
+    let bad = Shape::Image { side: 4, pixels: std::sync::Arc::new(vec![255; 3]), size: f32::NAN, tile: false };
+    assert_eq!(bad.value(Vec3::ZERO), 0.0);
+    assert!(matches!(bad.sanitized(), Shape::Image { side: 0, .. }));
+    let huge = Shape::Image {
+        side: MAX_IMAGE_SIDE + 1,
+        pixels: std::sync::Arc::new(vec![255; ((MAX_IMAGE_SIDE + 1) * (MAX_IMAGE_SIDE + 1)) as usize]),
+        size: 1.0,
+        tile: false,
+    };
+    assert_eq!(huge.value(Vec3::ZERO), 0.0);
+    // The default is a checker, and it round-trips through JSON in a stack.
+    let d = Shape::default_of("image").unwrap();
+    assert_eq!(d.kind(), "image");
+    let back: Shape = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+    assert_eq!(back, d);
+    let mut stack = FieldStack::new();
+    stack.push(Mat4::IDENTITY, Field { shape: d, ..Field::default_of("sphere").unwrap() });
+    assert!(stack.weight(Vec3::new(-0.5, 0.5, 0.0)) > 0.99, "top-left of the checker is white");
+}

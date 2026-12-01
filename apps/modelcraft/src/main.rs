@@ -89,6 +89,9 @@ mod hair_geo_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+mod image_field_ui;
+#[cfg(test)]
+mod image_field_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
