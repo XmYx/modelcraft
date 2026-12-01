@@ -49,3 +49,4 @@ craft-fonts-build = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }
+wat = { workspace = true }
