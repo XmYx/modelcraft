@@ -1,0 +1,1 @@
+- Splines can be offset, outlined, and combined: Spline ▸ Offset, Outline, Union, Difference and Intersection.

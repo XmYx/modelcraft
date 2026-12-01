@@ -249,6 +249,8 @@ mod sound_ui;
 #[cfg(test)]
 mod sound_ui_tests;
 #[cfg(test)]
+mod spline_bool_ui_tests;
+#[cfg(test)]
 mod spline_explode_ui_tests;
 mod spline_gen_ui;
 #[cfg(test)]
