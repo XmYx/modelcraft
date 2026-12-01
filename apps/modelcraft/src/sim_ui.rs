@@ -532,7 +532,7 @@ fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &
     ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
     ui.horizontal(|ui| {
         let name = if f.kind == ForceKind::Wind { tl!("Wind speed") } else { tl!("Strength") };
-        drags.push(drag(ui, &mut f.strength, 0.05, -10_000.0..=10_000.0, name));
+        drags.push(crate::panels::drag_k(ui, modelcraft_engine::scene::attr::FORCE_STRENGTH, &mut f.strength, 0.05, -10_000.0..=10_000.0, name));
         drags.push(drag(ui, &mut f.radius, 0.05, 0.0..=1_000_000.0, tl!("Falloff radius (0: everywhere)")));
     });
     if matches!(f.kind, ForceKind::Wind | ForceKind::Turbulence) {
@@ -1066,7 +1066,12 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     } else if matches!(sim.kind, SimKind::Force(_)) {
         ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::TEXT_DIM).small());
     }
-    egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| kind_fields(app, ui, sim_id, &sim));
+    // A key scope as in Properties: a keyable setting (a force's strength) gets its key marker.
+    egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| {
+        crate::key_marker::begin(app, ui, sim_id);
+        kind_fields(app, ui, sim_id, &sim);
+        crate::key_marker::end(app, ui);
+    });
     if matches!(sim.kind, SimKind::Cloth(_) | SimKind::Soft(_)) {
         ui.horizontal_wrapped(|ui| {
             for a in [SimAction::PinVertices, SimAction::ReleaseVertices] {
