@@ -372,6 +372,22 @@ pub enum RigCommand {
         #[serde(default = "four")]
         influences: usize,
     },
+    /// Read a BVH motion-capture file into joints with keyed curves: positions times `scale`
+    /// (BVH files are often in centimetres: 0.01), the first frame at scene frame `start` (the
+    /// playback start without it), the root under `parent`.
+    ImportMotion {
+        path: String,
+        #[serde(default = "unit_scale")]
+        scale: f32,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        parent: Option<ObjectId>,
+    },
+}
+
+fn unit_scale() -> f32 {
+    1.0
 }
 
 fn one_weight() -> f32 {
@@ -429,6 +445,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
     ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
+    ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
 ];
 
 impl RigCommand {
@@ -469,6 +486,7 @@ impl RigCommand {
             RigCommand::SetPath { .. } => "Path settings",
             RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
             RigCommand::CopyWeights { .. } => "Copy weights",
+            RigCommand::ImportMotion { .. } => "Import motion capture",
         }
         .into()
     }
@@ -527,6 +545,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
+        RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::AddJoint { parent, position, name } => {
             let parent_world = match parent {
                 Some(p) => {

@@ -502,7 +502,7 @@ Weight: 8
 | Curve cleanup: Euler filter, simplify | C M | D | S | Smooth Rotation Keys removes whole-turn and flip jumps (property test: every rotation kept); simplify within a tolerance; bake to linear keys |
 | Follow a spline | C M | D | S | Follow Spline (Rig menu, palette): a path constraint puts an object at a point along a spline measured by length, turned along the curve (chosen aim and up axes) or not, looping or stopping at the ends, with a keyable position and weight; the action keys the position from start to end over the playback range in straight lines, and Bake Constraints to Keys turns it into transform keys (`rig follow_spline`, `set_path`; tests); no banking |
 | Audio in the timeline | C M | M | S | |
-| Motion-capture import (BVH) and mapping | C M | M | M | |
+| Motion-capture import (BVH) and mapping | C M | P | M | Import Motion Capture (Rig menu, `rig import_motion`): a BVH file becomes joints (with a joint at each end site) keyed every frame on rotation (any channel order, Euler kept continuous) and on the position of joints with position channels, scaled (centimetres by default in the app) and placed from the playback start at the scene's frame rate; hostile files are bounded (joints, depth, frames, values, keys); no mapping onto another skeleton yet |
 | Cached playback | M | M | M | |
 | Camera sequencer / shot list | C M | M | M | |
 | Point cache of deformed meshes | C M | P | M | `modelcraft-cli bake` writes an object's vertices per frame to a documented `.mcpc` file (local or world space); `sim attach_cache` plays such a file on a mesh through the timeline (see Simulation); no Alembic |
