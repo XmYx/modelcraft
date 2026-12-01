@@ -35,11 +35,11 @@ pub enum ProceduralCommand {
 pub const COMMANDS: &[(&str, &str)] = &[
     (
         "add_generator",
-        "Add a generator (connect, thicken, reduce, boolean, fracture, text) around inputs? (meshes or generators; none makes its own; text takes none): kind, inputs?",
+        "Add a generator (connect, thicken, reduce, boolean, fracture, text, metaballs, volume) around inputs? (meshes or generators; none makes its own; text takes none): kind, inputs?",
     ),
     (
         "set_generator",
-        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right}",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell}",
     ),
 ];
 
@@ -144,6 +144,16 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
         "fracture" => add(doc, "Cube", Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }, Vec3::ZERO)?,
         // Text makes its own letters.
         "text" => {}
+        "metaballs" => {
+            let ball = |r: f32| Primitive::Sphere { radius: r, segments: 16, rings: 8 };
+            add(doc, "Ball", ball(0.6), Vec3::new(-0.5, 0.0, 0.0))?;
+            add(doc, "Ball", ball(0.5), Vec3::new(0.5, 0.2, 0.0))?;
+            add(doc, "Ball", ball(0.4), Vec3::new(0.1, 0.7, 0.2))?;
+        }
+        "volume" => {
+            add(doc, "Cube", Primitive::Cube { size: Vec3::splat(1.2), segments: 1 }, Vec3::ZERO)?;
+            add(doc, "Sphere", Primitive::Sphere { radius: 0.5, segments: 24, rings: 12 }, Vec3::new(0.6, 0.6, 0.0))?;
+        }
         _ => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }, Vec3::ZERO)?,
     }
     Ok(())

@@ -22,6 +22,7 @@ pub mod edit;
 pub mod extrude;
 pub mod fracture;
 pub mod holes;
+pub mod implicit;
 pub mod loopcut;
 pub mod paint;
 pub mod parts;

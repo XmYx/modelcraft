@@ -106,6 +106,8 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod implicit_tests;
+#[cfg(test)]
 mod links_tests;
 #[cfg(test)]
 mod morph_tests;
