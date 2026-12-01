@@ -8,6 +8,9 @@
 
 #[macro_use]
 mod i18n;
+mod image_field_ui;
+#[cfg(test)]
+mod image_field_ui_tests;
 mod actions;
 mod agents;
 mod anim_ui;

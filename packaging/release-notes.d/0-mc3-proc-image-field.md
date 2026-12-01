@@ -1,0 +1,1 @@
+- Picture field: weight deformers and clone modifiers by an image, and displace a mesh by a texture map.
