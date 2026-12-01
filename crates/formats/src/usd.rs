@@ -1366,7 +1366,11 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
 }
 
 mod compose;
+pub mod curves;
 
+#[cfg(test)]
+#[path = "usd_curves_tests.rs"]
+mod curves_tests;
 #[cfg(test)]
 #[path = "usd_tests.rs"]
 mod tests;
