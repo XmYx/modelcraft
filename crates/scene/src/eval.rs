@@ -862,6 +862,22 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             out.set_uvs(&uvs.iter().map(|u| glam::Vec2::from(*u)).collect::<Vec<_>>())?;
             Ok(out)
         }
+        StepOp::SetPositions { positions } => {
+            if positions.len() != m.vertex_count() {
+                return Err(OpError::Invalid(format!("these positions are for a mesh of {} points, this one has {}", positions.len(), m.vertex_count())));
+            }
+            let mut out = m.clone();
+            out.set_positions(&positions.iter().map(|p| glam::Vec3::from(*p)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetCornerNormals { normals } => {
+            if normals.len() != m.corner_count() {
+                return Err(OpError::Invalid(format!("these normals are for a mesh of {} corners, this one has {}", normals.len(), m.corner_count())));
+            }
+            let mut out = m.clone();
+            out.set_custom_normals(&normals.iter().map(|n| glam::Vec3::from(*n)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
         StepOp::RelaxUvs { corners, iterations, mode } => {
             let opts = modelcraft_uv::RelaxOptions { iterations: *iterations, mode: *mode };
             let (mesh, report) = modelcraft_uv::relax_corners(m, corners, &opts).map_err(|e| OpError::Invalid(e.to_string()))?;

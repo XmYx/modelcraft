@@ -1,0 +1,1 @@
+| 2026-12-01 | Render View: a pass that ends just after Stop no longer marks the render running again (the worker stores a pass only while the render is not cancelled, checked under the lock Stop takes); `render_view` tests now pass 300 of 300 single-threaded runs, from 15 failures in 300 |
