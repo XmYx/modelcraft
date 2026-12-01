@@ -193,9 +193,10 @@ fn the_axis_and_unit_settings_override_what_the_stage_says() {
 }
 
 #[test]
-fn binary_packages_and_other_files_are_named_not_misread() {
+fn broken_binaries_packages_and_other_files_are_named_not_misread() {
+    // A binary layer is read now (usdc_tests.rs); a broken one is an error naming USD.
     let e = exchange::import(b"PXR-USDC\0\0\0\0", Kind::Usda, &mut |_| None).unwrap_err().to_string();
-    assert!(e.contains("usdc"), "{e}");
+    assert!(e.contains("USD"), "{e}");
     let e = exchange::import(b"PK\x03\x04junk", Kind::Usda, &mut |_| None).unwrap_err().to_string();
     assert!(e.contains("usdz"), "{e}");
     assert!(import("hello").is_err());
