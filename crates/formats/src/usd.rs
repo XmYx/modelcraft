@@ -13,8 +13,8 @@
 //! sets ([`compose`]); `.usdz` packages are read with the layers inside them, and written with
 //! [`package`]. Inherits and specializes, time samples beyond the first, instancing, USD's other
 //! geometry types, skeletons, lights and cameras are left out and each is reported as a warning.
-//! Binary crate files (`.usdc`) are not read: they are named in the error so the user can save a
-//! `.usda` from the other application.
+//! Binary layers (`.usdc`) are read through `craft-usd` and compose like text ones
+//! ([`crate_file`]); they are not written.
 //!
 //! The reader is bounded: the input size, the number of values read, the prim count and depth and
 //! every face and index are checked, so a hostile file is an error, not an allocation.
@@ -1366,6 +1366,7 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
 }
 
 mod compose;
+mod crate_file;
 pub mod curves;
 
 #[cfg(test)]
@@ -1374,3 +1375,6 @@ mod curves_tests;
 #[cfg(test)]
 #[path = "usd_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "usdc_tests.rs"]
+mod usdc_tests;

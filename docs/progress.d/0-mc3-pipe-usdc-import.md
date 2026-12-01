@@ -1,0 +1,1 @@
+| 2026-12-01 | Binary USD (`.usdc`) is read through craft-usd (craft-libs 83fa9a5) and composes like text: as the imported file, a sublayer, a referenced layer or a `.usdz` package's first file; decoding is bounded by the import's data limit and the reader's prim, depth and number caps, and truncated or damaged files are errors; `.usdc` is import-only |
