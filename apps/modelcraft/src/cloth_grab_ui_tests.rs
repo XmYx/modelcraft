@@ -75,7 +75,22 @@ fn a_drag_with_grab_cloth_records_one_grab_and_bakes_it() {
     drag(&mut h, 80.0, Modifiers::NONE);
     let g = grabs(&h, sim);
     assert_eq!(g.len(), 1, "{}", h.state().status);
-    assert_eq!(h.state().doc.undo.len(), undo + 1, "the grab is one undo step");
+    // The grab is one undo step and the bake it starts another. The bake runs on its own thread
+    // and may already be stored by now, so wait for it before counting: two steps, and undoing
+    // the bake leaves the grab.
+    settle(&mut h);
+    assert_eq!(h.state().doc.undo.len(), undo + 2, "the grab and its bake are one undo step each");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(grabs(&h, sim).len(), 1, "undoing the bake keeps the grab");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(grabs(&h, sim).is_empty(), "the next undo removes the grab");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.run();
+    assert_eq!(grabs(&h, sim).len(), 1, "redo brings the grab and its bake back");
     // Stopped timeline: the pull is spread over the tool's frames from the current frame.
     assert_eq!(g[0].path.len(), crate::cloth_grab_ui::DRAG_FRAMES as usize + 1);
     assert_eq!(g[0].start, h.state().doc.scene.anim.frame);
