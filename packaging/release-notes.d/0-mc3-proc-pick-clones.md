@@ -1,0 +1,1 @@
+- Pick Clones: click clones in the viewport to choose which ones a clone modifier changes.

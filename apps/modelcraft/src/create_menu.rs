@@ -32,7 +32,7 @@ pub fn groups() -> Vec<Group> {
     generators.push(Action::AddGroup);
     let mut clones: Vec<Action> = CLONERS.iter().map(|c| Action::AddCloner(c)).collect();
     clones.extend(MODIFIERS.iter().map(|m| Action::AddCloneModifier(m)));
-    clones.extend([crate::proc_ui::ProcAction::TracePaths, crate::proc_ui::ProcAction::ConnectClones].map(Action::Proc));
+    clones.extend([crate::proc_ui::ProcAction::TracePaths, crate::proc_ui::ProcAction::ConnectClones, crate::proc_ui::ProcAction::PickClones].map(Action::Proc));
     vec![
         Group { name: tl!("Primitives"), items: PRIMITIVES.iter().map(|p| Action::AddPrimitive(p)).collect() },
         Group { name: tl!("Generators"), items: generators },

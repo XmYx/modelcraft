@@ -39,6 +39,7 @@ mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
 mod clone_weights_ui;
+mod clone_pick_ui;
 #[cfg(test)]
 mod clone_weights_ui_tests;
 mod cloth_grab_ui;

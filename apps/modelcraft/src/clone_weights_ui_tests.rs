@@ -103,3 +103,35 @@ fn a_weight_map_is_typed_set_and_cleared_from_the_keyboard() {
     h.run();
     assert_eq!(heights(&mut h), vec![0.5, 0.0, 0.5, 0.5, 0.0]);
 }
+
+#[test]
+fn clones_are_picked_in_and_out_of_a_modifier_by_a_ray() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Linear Clones");
+    let g = generator(&h);
+    palette(&mut h, "Add Plain Clone Modifier");
+    let m = h.state().selection[0];
+    // The tool: on from the palette with the modifier selected, off again.
+    palette(&mut h, "Pick Clones");
+    assert_eq!(h.state().clone_pick, Some(m));
+    // A ray straight down onto the third clone (x = 2) finds it.
+    let ray = modelcraft_engine::scene::pick::Ray { origin: glam::Vec3::new(2.0, 10.0, 0.0), dir: glam::Vec3::NEG_Y };
+    let i = crate::clone_pick_ui::clone_at(h.state_mut(), g, &ray).expect("a clone under the ray");
+    assert_eq!(i, 2);
+    let miss = modelcraft_engine::scene::pick::Ray { origin: glam::Vec3::new(2.0, 10.0, 9.0), dir: glam::Vec3::NEG_Y };
+    assert!(crate::clone_pick_ui::clone_at(h.state_mut(), g, &miss).is_none());
+    // Picking it makes a map with only that clone: only it moves. One undo step.
+    let steps = h.state().doc.undo.len();
+    assert!(crate::clone_pick_ui::flip(h.state_mut(), m, i));
+    assert_eq!(h.state().doc.undo.len(), steps + 1);
+    assert_eq!(heights(&mut h), vec![0.0, 0.0, 0.5, 0.0, 0.0]);
+    // Picking another adds it; picking the first again takes it out.
+    assert!(crate::clone_pick_ui::flip(h.state_mut(), m, 4));
+    assert!(crate::clone_pick_ui::flip(h.state_mut(), m, 2));
+    assert_eq!(heights(&mut h), vec![0.0, 0.0, 0.0, 0.0, 0.5]);
+    // A clone past the end is refused.
+    assert!(!crate::clone_pick_ui::flip(h.state_mut(), m, 99));
+    palette(&mut h, "Pick Clones");
+    assert!(h.state().clone_pick.is_none());
+}
