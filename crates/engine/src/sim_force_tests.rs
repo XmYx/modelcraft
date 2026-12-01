@@ -146,3 +146,22 @@ fn a_wind_force_blows_baked_hair() {
     d.execute(Command::Hair(H::Bake { id: hair })).unwrap();
     assert!(mean_x(&d) > still + 0.01, "the hair leans with the wind: {} vs {still}", mean_x(&d));
 }
+
+#[test]
+fn bake_all_bakes_every_simulation_and_passes_over_forces() {
+    let mut d = Document::new();
+    assert!(d.execute(serde_json::from_str::<Command>(r#"{"cmd":"sim","op":"bake_all"}"#).unwrap()).is_err(), "nothing to bake");
+    let sim = puff(&mut d);
+    let wind = d.execute(Command::Sim(S::AddForce { force: ForceKind::Wind, parent: None, name: None })).unwrap().created[0];
+    let cache = |d: &Document, id: ObjectId| match &d.scene.get(id).unwrap().kind {
+        ObjectKind::Sim { sim } => sim.cache.is_some(),
+        _ => false,
+    };
+    assert!(!cache(&d, sim));
+    let undo = d.undo.len();
+    // The force object, earlier in a script's loop, used to stop it; bake_all passes over it.
+    d.execute(serde_json::from_str::<Command>(r#"{"cmd":"sim","op":"bake_all"}"#).unwrap()).unwrap();
+    assert!(cache(&d, sim), "the particles are baked");
+    assert!(!cache(&d, wind), "a force has nothing to bake");
+    assert_eq!(d.undo.len(), undo + 1, "one undo step for the lot");
+}
