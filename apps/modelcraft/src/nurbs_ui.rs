@@ -31,7 +31,7 @@ fn note(ui: &mut egui::Ui, text: String) {
 }
 
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &Generator) {
-    let Generator::Nurbs { shape, surface, tolerance } = generator else { return };
+    let Generator::Nurbs { shape, surface, tolerance, trims } = generator else { return };
     let ((pu, pv), (nu, nv)) = (surface.degrees(), surface.counts());
     note(ui, crate::tlf!("Degree {u} by {v}, {nu} by {nv} control points", u = pu, v = pv, nu = nu, nv = nv));
 
@@ -40,7 +40,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
     let (lo, hi) = nurbs_object::TOLERANCE_RANGE;
     let r = ui.horizontal(|ui| drag(ui, &mut tol, 0.0005, lo..=hi, tl!("Tolerance"))).inner;
     if r.changed() || r.drag_stopped() {
-        let g = Generator::Nurbs { shape: *shape, surface: surface.clone(), tolerance: tol };
+        let g = Generator::Nurbs { shape: *shape, surface: surface.clone(), tolerance: tol, trims: trims.clone() };
         let preview = g.clone();
         commit_edit(
             app,
@@ -53,13 +53,13 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
 
     if let Some((index, v, r)) = point_fields(ui, id, surface.points(), surface.weights()) {
         let preview = nurbs_object::set_point(surface, index, glam::DVec3::new(v[0], v[1], v[2]), v[3]).ok();
-        let (shape, tolerance) = (*shape, *tolerance);
+        let (shape, tolerance, trims) = (*shape, *tolerance, trims.clone());
         commit_edit(
             app,
             &r,
             |o| {
                 if let Some(surface) = preview {
-                    o.kind = ObjectKind::Generator { generator: Generator::Nurbs { shape, surface, tolerance } };
+                    o.kind = ObjectKind::Generator { generator: Generator::Nurbs { shape, surface, tolerance, trims } };
                 }
             },
             || Command::Procedural(ProceduralCommand::SetNurbsPoint { id, index, position: [v[0], v[1], v[2]], weight: v[3] }),
@@ -78,6 +78,22 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
     if ui.button(tl!("Insert Knot")).clicked() {
         let direction = if along_v { KnotDirection::V } else { KnotDirection::U };
         app.run(Command::Procedural(ProceduralCommand::InsertNurbsKnot { id, direction, at: f64::from(at) }));
+    }
+    // Trims: each one listed, with a button that removes it.
+    if !trims.is_empty() {
+        let mut remove = None;
+        for (k, t) in trims.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let n = k + 1;
+                ui.label(if t.hole { crate::tlf!("Trim {n}: a hole", n = n) } else { crate::tlf!("Trim {n}: the outline kept", n = n) });
+                if ui.button(crate::tlf!("Remove Trim {n}", n = n)).clicked() {
+                    remove = Some(k);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            app.run(Command::Procedural(ProceduralCommand::RemoveTrim { id, index }));
+        }
     }
     note(
         ui,
