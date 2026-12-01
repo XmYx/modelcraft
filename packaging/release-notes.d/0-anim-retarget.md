@@ -1,0 +1,1 @@
+- Retarget Motion to Selected Skeleton (Rig menu): one skeleton copies the motion of another of different proportions, with joints paired by name.
