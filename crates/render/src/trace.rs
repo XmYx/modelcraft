@@ -639,9 +639,15 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         }
     }
     add_scene_lights(&mut b, scene, &scene_lights, options)?;
-    let from_object = options.scene_camera.then(|| scene.render_camera()).flatten().and_then(|id| trace_camera_object(scene, id, options.aspect));
-    b.set_camera(from_object.unwrap_or_else(|| trace_camera(camera)));
+    b.set_camera(export_camera(scene, camera, options));
     Ok(b)
+}
+
+/// The camera an export with `options` looks through: the scene's render camera when the options
+/// allow it and it has one, otherwise `camera`. Cheap: nothing is evaluated.
+pub fn export_camera(scene: &Scene, camera: &Camera, options: &ExportOptions) -> TraceCamera {
+    let from_object = options.scene_camera.then(|| scene.render_camera()).flatten().and_then(|id| trace_camera_object(scene, id, options.aspect));
+    from_object.unwrap_or_else(|| trace_camera(camera))
 }
 
 /// Scale an environment picture by `power`.

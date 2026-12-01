@@ -531,6 +531,9 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
 or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the
 camera), `motion.X/Y` and `variance`, all 32-bit float. The feature images come from the CPU path.
+With `--frames` (and in the app's render queue), `motion.X/Y` is how far each pixel moved in the
+picture since the frame before, in pixels, from the render camera's movement; objects that move on
+their own do not add to it. A single still has no frame before and its motion is zero.
 
 `modelcraft-cli render-bench [--scenes a,b] [--size N] [--spp 1,4,16] [--seeds N] [--reference N]
 [--device cpu|gpu] [--order z|independent] [--guiding] [--splitting]` measures error against samples and time on the
