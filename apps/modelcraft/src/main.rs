@@ -312,6 +312,8 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wireframe_ui_tests;
 
 use args::{Cli, Launch};
 

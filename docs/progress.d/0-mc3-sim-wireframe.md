@@ -1,0 +1,1 @@
+| 2026-12-01 | Wireframe generator: balls on the points and tubes along the edges of its input mesh, live (atom and bond radius, sides, atoms and bonds on or off; separate patches); `add_generator` kind `wireframe`; Wireframe-to-geometry M → D |

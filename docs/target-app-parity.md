@@ -203,7 +203,7 @@ Weight: 4
 | Live polygon reduction generator | C | D | M | A Reduce object keeps a share of its input's triangles (quadric error metric, UV seams and patch lines held) and follows it when it changes |
 | Volume mesher: combine shapes as distance fields, then mesh | C | D | L | A live Volume generator (Create menu, palette, `procedural add_generator volume`): the closed meshes inside it become signed-distance solids (nearest point plus ray-crossing parity), the first with the others added, subtracted or intersected, joined with a smooth (rounded) seam, and meshed by marching tetrahedra on a grid (cell automatic or set; capped at 2 million samples and coarsened with a note); the result is closed, triangles joined into quads (`crates/ops/src/implicit.rs`) |
 | Metaballs | C M | D | M | A live Metaballs generator: every mesh inside is a ball of its bounding size, influences add with a soft-object falloff and flow together below a threshold; grid cell automatic or set; move a ball and the surface follows |
-| Wireframe-to-geometry generator (atoms and bonds) | C | M | S | |
+| Wireframe-to-geometry generator (atoms and bonds) | C | D | S | A Wireframe object (Create menu, palette, `add_generator` with `kind: wireframe`) puts a ball on every point of the mesh inside it and a tube along every edge, live: atom and bond radius, sides, atoms and bonds each on or off (tubes are capped without balls); balls and tubes are separate patches for their own materials; the face count is checked before anything is built; one undo step per setting |
 
 ## Splines, curves and NURBS
 

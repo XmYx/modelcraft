@@ -24,6 +24,7 @@ pub fn generator_label(kind: &str) -> String {
         "text" => tl!("Text"),
         "metaballs" => tl!("Metaballs"),
         "volume" => tl!("Volume"),
+        "wireframe" => tl!("Wireframe"),
         _ => kind.to_string(),
     }
 }
@@ -161,6 +162,21 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 ui,
                 tl!(
                     "The meshes inside as solids: the first, with the others added, cut away or kept where they overlap, joined with a rounded seam. The meshes must be closed."
+                ),
+            );
+        }
+        Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => {
+            discrete |= ui.checkbox(atoms, tl!("Atoms")).changed();
+            ui.horizontal(|ui| drags.push(drag(ui, atom_radius, 0.002, 0.0..=1e4, tl!("Atom radius"))));
+            discrete |= ui.checkbox(bonds, tl!("Bonds")).changed();
+            ui.horizontal(|ui| drags.push(drag(ui, bond_radius, 0.001, 0.0..=1e4, tl!("Bond radius"))));
+            let max = modelcraft_engine::ops::wireframe::MAX_SIDES;
+            let min = modelcraft_engine::ops::wireframe::MIN_SIDES;
+            ui.horizontal(|ui| drags.push(crate::sim_ui::count(ui, sides, min..=max, tl!("Sides"))));
+            note(
+                ui,
+                tl!(
+                    "A ball on every point of the first mesh inside and a tube along every edge. Balls and tubes are separate patches, so each can have its own material."
                 ),
             );
         }
