@@ -10,7 +10,6 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use egui::{Pos2, Rect, RichText, Sense, Stroke};
-use modelcraft_engine::scene::sound::SoundTrack;
 use modelcraft_engine::{AnimCommand, Command};
 
 use crate::app::ModelApp;
@@ -32,6 +31,7 @@ pub struct Decoded {
 }
 
 impl Decoded {
+    #[cfg(test)]
     pub fn seconds(&self) -> f64 {
         if self.rate == 0 { 0.0 } else { self.mono.len() as f64 / f64::from(self.rate) }
     }
@@ -174,6 +174,7 @@ fn load(s: &mut SoundUi, path: &str) {
 }
 
 /// Wait for a decode in progress (tests).
+#[cfg(test)]
 pub fn finish_loading(app: &mut ModelApp) {
     if let Some((_, rx)) = app.sound.pending.take()
         && let Ok(loaded) = rx.recv()
@@ -336,7 +337,7 @@ pub fn waveform(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64
         tl!("on")
     };
     let label = crate::tlf!("Sound {file} from frame {frame}, {state}", file = track.file_name(), frame = track.start, state = state);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     let p = ui.painter_at(rect);
     p.text(Pos2::new(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, track.file_name(), egui::FontId::proportional(11.0), theme::TEXT_DIM);
     let strip = Rect::from_min_max(Pos2::new(x0, rect.top() + 2.0), Pos2::new(x1.max(x0 + 1.0), rect.bottom() - 2.0));
