@@ -120,6 +120,18 @@ frame, so moving objects, deformed meshes and baked rigid bodies all work; a clo
 its colliders back. A cloth is baked on its own (`bake` on it), and a cloth baked earlier is a
 collider for the next. Edits to the colliders do not mark a cloth's cache stale.
 
+A cloth or soft body can be grabbed: `sim grab` (`id`, `grab`) adds a hand on it that every later
+bake replays. `grab` has `vertices` (held at full strength), `radius` (vertices that close to a held
+one, where they are when the grab takes hold, are pulled part of the way and held less firmly; 0 to
+100 m, default 0), `start` (the frame it takes hold at), `path` (one `[x, y, z]` offset per frame
+from `start`, from where the held vertices were then; at most 10 000) and `hold` (after the path,
+keep them at its last offset; otherwise let go). What a grab holds moves at most 50 m/s, however
+fast the path goes. A cloth holds at most 256 grabs, stored in its `grabs`; `sim clear_grabs`
+(`id`) removes them all. In the app, Grab Cloth records a drag on the cloth as a grab (one offset
+per frame while the timeline plays; otherwise spread over 12 frames), Shift at release holds it,
+and Move Cloth Vertices does the same for the selected vertices from typed numbers; both bake the
+cloth again.
+
 `particles` (`add` with `kind: "particles"`, under the emitter object) is a particle system shown as
 instances. Its settings (`kind` with `type: "particles"`): `emitter` (`point` at the object's
 origin, `surface` of the parent mesh, `volume` inside it), `rate` per second and `burst` at the start

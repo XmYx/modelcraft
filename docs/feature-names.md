@@ -83,6 +83,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
+| Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
 | Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
 | Liquid, Fills the mesh, Pours from the surface, Particle spacing, Viscosity, Swirl, Show as a surface | liquid simulation | Generic words; the references' fluid product and module names are not used | Use |

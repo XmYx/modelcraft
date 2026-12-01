@@ -82,6 +82,10 @@ pub struct ClothSettings {
     pub pin_follow: Option<u64>,
     /// The scene object ids of the objects to collide with; every other visible mesh without any.
     pub collide_with: Vec<u64>,
+    /// Grabs recorded from viewport drags or typed moves, replayed by every bake (at most
+    /// [`MAX_GRABS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grabs: Vec<ClothGrab>,
     /// Soft bodies: how strongly the enclosed volume is kept, 0 (not at all) to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub volume: f32,
@@ -126,6 +130,7 @@ impl Default for ClothSettings {
             pin_mask: false,
             pin_follow: None,
             collide_with: Vec::new(),
+            grabs: Vec::new(),
             volume: 0.0,
             shape: 0.0,
             inflate: 1.0,
@@ -164,11 +169,90 @@ impl ClothSettings {
         self.collide_with.sort_unstable();
         self.collide_with.dedup();
         self.collide_with.truncate(1024);
+        self.grabs.truncate(MAX_GRABS);
+        self.grabs.iter_mut().for_each(ClothGrab::sanitize);
+        self.grabs.retain(|g| !g.vertices.is_empty() && !g.path.is_empty());
         self.volume = fin(self.volume, 0.0, 1.0, 0.0);
         self.shape = fin(self.shape, 0.0, 1.0, 0.0);
         self.inflate = fin(self.inflate, 0.1, 10.0, 1.0);
         self.tear = if self.tear.is_finite() && self.tear > 0.0 && self.volume == 0.0 && self.shape == 0.0 { self.tear.clamp(MIN_TEAR, MAX_TEAR) } else { 0.0 };
     }
+}
+
+/// Most grabs on one cloth.
+pub const MAX_GRABS: usize = 256;
+/// Most frames one grab's path may span.
+pub const MAX_GRAB_FRAMES: usize = 10_000;
+/// Largest falloff radius of a grab, metres.
+pub const MAX_GRAB_RADIUS: f32 = 100.0;
+/// Farthest a grab may pull, metres from where it took hold.
+pub const MAX_GRAB_OFFSET: f32 = 10_000.0;
+/// Fastest a grab moves what it holds, metres per second: a faster drag is followed at this
+/// speed, which bounds the force a grab can put into the cloth.
+pub const MAX_GRAB_SPEED: f32 = 50.0;
+/// The grabbed vertices the falloff is measured from (the first ones listed).
+const GRAB_CENTRES: usize = 64;
+
+/// A hand on the cloth: vertices pulled along a path over a run of frames, recorded from a drag
+/// in the viewport or typed, and replayed by every bake.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClothGrab {
+    /// The vertices held at full strength.
+    pub vertices: Vec<u32>,
+    /// Vertices within this distance of a held one (where they are when the grab takes hold)
+    /// follow too, less the farther they are. 0: only the listed ones.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub radius: f32,
+    /// The scene frame the grab takes hold at.
+    pub start: f64,
+    /// Where the held vertices are pulled, as offsets from where they were at `start`: one per
+    /// frame from `start` (the first is normally zero).
+    pub path: Vec<[f32; 3]>,
+    /// After the path ends, keep holding them at its last offset (pinned there); otherwise let go
+    /// and the cloth falls freely again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hold: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+impl ClothGrab {
+    /// A straight move of `vertices` by `offset` over `frames` frames from `start`.
+    pub fn linear(vertices: Vec<u32>, radius: f32, start: f64, offset: [f32; 3], frames: u32, hold: bool) -> ClothGrab {
+        let frames = frames.clamp(1, (MAX_GRAB_FRAMES - 1) as u32);
+        let to = Vec3::from_array(offset);
+        let path = (0..=frames).map(|k| (to * (k as f32 / frames as f32)).to_array()).collect();
+        let mut g = ClothGrab { vertices, radius, start, path, hold };
+        g.sanitize();
+        g
+    }
+
+    fn sanitize(&mut self) {
+        self.vertices.sort_unstable();
+        self.vertices.dedup();
+        self.vertices.truncate(MAX_POINTS);
+        self.radius = fin(self.radius, 0.0, MAX_GRAB_RADIUS, 0.0);
+        if !self.start.is_finite() || self.start.abs() > 1e7 {
+            self.path.clear();
+        }
+        self.path.truncate(MAX_GRAB_FRAMES);
+        for o in &mut self.path {
+            *o = o.map(|v| fin(v, -MAX_GRAB_OFFSET, MAX_GRAB_OFFSET, 0.0));
+        }
+    }
+}
+
+/// A grab while a bake runs: who it holds, how strongly, from where, and how far it has pulled.
+#[derive(Clone, Debug, Default)]
+struct GrabRun {
+    /// The frame index (from the start of the run) it takes hold at.
+    k0: i64,
+    started: bool,
+    held: Vec<(u32, f32)>,
+    anchors: Vec<Vec3>,
+    offset: Vec3,
 }
 
 /// The smallest stretch an edge can tear at, as a multiple of its rest length.
@@ -302,6 +386,8 @@ pub struct ClothSolver {
     stamp: Vec<u32>,
     stamp_now: u32,
     self_hash: SpatialHash,
+    /// The grabs of the settings, as they run.
+    grab_runs: Vec<GrabRun>,
     /// Force objects of the scene that act on the cloth.
     forces: crate::forces::ForceSet,
     /// Soft bodies: the enclosed volume at rest, the shape to match and scratch space.
@@ -498,6 +584,7 @@ impl ClothSolver {
             stamp: Vec::new(),
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
+            grab_runs: Vec::new(),
             forces: crate::forces::ForceSet::default(),
             rest_volume,
             shape,
@@ -666,6 +753,68 @@ impl ClothSolver {
         self.stamp.clear();
         self.stamp.resize(self.coll_tris.len(), 0);
         self.stamp_now = 0;
+    }
+
+    /// Pull the grabbed vertices toward where their grabs have them this substep (`alpha` of the
+    /// way through the frame). A grab takes hold of the cloth as it is when its frame begins.
+    fn apply_grabs(&mut self, dt: f32, alpha: f32) {
+        let grabs = &self.desc.settings.grabs;
+        if grabs.is_empty() {
+            return;
+        }
+        if self.grab_runs.len() != grabs.len() {
+            let start = self.desc.start_frame;
+            self.grab_runs = grabs.iter().map(|g| GrabRun { k0: (g.start - start).round() as i64, ..GrabRun::default() }).collect();
+        }
+        let frame = self.frame as i64;
+        let n = self.x.len();
+        for (g, run) in grabs.iter().zip(self.grab_runs.iter_mut()) {
+            // Frames into the grab, counting the one being stepped toward.
+            let j = frame - run.k0;
+            if j < 1 {
+                continue;
+            }
+            let last = g.path.len() - 1;
+            if !run.started {
+                run.started = true;
+                let centres: Vec<u32> = g.vertices.iter().copied().filter(|v| (*v as usize) < n).collect();
+                let near: Vec<Vec3> = centres.iter().take(GRAB_CENTRES).map(|c| self.x[*c as usize]).collect();
+                run.held = centres.iter().map(|c| (*c, 1.0)).collect();
+                if g.radius > 0.0 && !near.is_empty() {
+                    let r2 = g.radius * g.radius;
+                    for i in 0..n {
+                        if centres.binary_search(&(i as u32)).is_ok() {
+                            continue;
+                        }
+                        let d2 = near.iter().map(|c| c.distance_squared(self.x[i])).fold(f32::MAX, f32::min);
+                        if d2 < r2 {
+                            let f = 1.0 - d2 / r2;
+                            run.held.push((i as u32, f * f));
+                        }
+                    }
+                }
+                run.anchors = run.held.iter().map(|(i, _)| self.x[*i as usize]).collect();
+                run.offset = g.path.first().map_or(Vec3::ZERO, |o| Vec3::from_array(*o));
+            }
+            let desired = match usize::try_from(j).ok().filter(|j| *j <= last) {
+                Some(j) => Vec3::from_array(g.path[j - 1]).lerp(Vec3::from_array(g.path[j]), alpha),
+                None if g.hold => Vec3::from_array(g.path[last]),
+                None => continue,
+            };
+            run.offset += (desired - run.offset).clamp_length_max(MAX_GRAB_SPEED * dt);
+            for ((i, w), a) in run.held.iter().zip(&run.anchors) {
+                let i = *i as usize;
+                if self.pinned[i] {
+                    continue;
+                }
+                // A neighbour is pulled part of the way, and held less firmly, so the cloth
+                // around the hand takes the shape of the falloff.
+                let target = *a + run.offset * *w;
+                if target.is_finite() {
+                    self.p[i] = self.p[i].lerp(target, *w);
+                }
+            }
+        }
     }
 
     /// The pin target of vertex `i` this substep.
@@ -976,6 +1125,7 @@ impl Solver for ClothSolver {
         if let Some(shape) = self.shape.as_mut() {
             shape.reset();
         }
+        self.grab_runs.clear();
         self.face_alive.iter_mut().for_each(|a| *a = true);
         for v in [&mut self.stretch_alive, &mut self.shear_alive, &mut self.bend_alive] {
             v.iter_mut().for_each(|a| *a = true);
@@ -1034,6 +1184,7 @@ impl Solver for ClothSolver {
         if s.self_collision {
             self.collide_self();
         }
+        self.apply_grabs(dt, alpha1);
         // Two passes: resolving one triangle can push a vertex into the next one.
         let touched = self.collide_colliders(alpha0, alpha1, None);
         if !touched.is_empty() {

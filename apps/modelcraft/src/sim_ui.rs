@@ -48,11 +48,14 @@ pub enum SimAction {
     PlayCache,
     PinVertices,
     ReleaseVertices,
+    GrabCloth,
+    MoveClothVertices,
+    ClearGrabs,
     TogglePanel,
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 22] = [
+    pub const ALL: [SimAction; 25] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
@@ -74,6 +77,9 @@ impl SimAction {
         SimAction::PlayCache,
         SimAction::PinVertices,
         SimAction::ReleaseVertices,
+        SimAction::GrabCloth,
+        SimAction::MoveClothVertices,
+        SimAction::ClearGrabs,
         SimAction::TogglePanel,
     ];
 
@@ -100,6 +106,9 @@ impl SimAction {
             SimAction::PlayCache => tl!("Play Simulation Cache"),
             SimAction::PinVertices => tl!("Pin Selected Cloth Vertices"),
             SimAction::ReleaseVertices => tl!("Release Selected Cloth Vertices"),
+            SimAction::GrabCloth => tl!("Grab Cloth"),
+            SimAction::MoveClothVertices => tl!("Move Cloth Vertices"),
+            SimAction::ClearGrabs => tl!("Clear Cloth Grabs"),
             SimAction::TogglePanel => tl!("Simulation Panel"),
         }
     }
@@ -127,6 +136,9 @@ impl SimAction {
             SimAction::PlayCache => "sim.play_cache",
             SimAction::PinVertices => "sim.pin_vertices",
             SimAction::ReleaseVertices => "sim.release_vertices",
+            SimAction::GrabCloth => "sim.grab_cloth",
+            SimAction::MoveClothVertices => "sim.move_cloth_vertices",
+            SimAction::ClearGrabs => "sim.clear_grabs",
             SimAction::TogglePanel => "sim.toggle_panel",
         }
     }
@@ -170,6 +182,8 @@ impl Observer for Watch {
 #[derive(Default)]
 pub struct SimUi {
     running: Option<Running>,
+    /// The Grab Cloth tool and the Move Cloth Vertices window.
+    pub grab: crate::cloth_grab_ui::GrabUi,
 }
 
 impl SimUi {
@@ -257,6 +271,7 @@ pub fn cancel(app: &mut ModelApp) {
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     // The hair windows share this per-frame hook.
     crate::hair_geo_ui::window(app, ctx);
+    crate::cloth_grab_ui::window(app, ctx);
     let Some(r) = &app.sim.running else { return };
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         r.cancel.cancel();
@@ -343,6 +358,9 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
             let vertices: Vec<u32> = app.components.iter().copied().collect();
             app.run(Command::Sim(SimCommand::PinVertices { id, vertices, pin: a == SimAction::PinVertices }));
         }
+        SimAction::GrabCloth => crate::cloth_grab_ui::toggle(app),
+        SimAction::MoveClothVertices => crate::cloth_grab_ui::open_window(app),
+        SimAction::ClearGrabs => crate::cloth_grab_ui::clear(app),
         SimAction::TogglePanel => {
             let shown = app.layouts.shown(app.workspace, crate::app::PanelId::Simulation);
             let m = if shown { crate::dock::Move::Hide } else { crate::dock::Move::Show };
@@ -542,7 +560,7 @@ pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
 }
 
 /// An integer field with an accessible name.
-fn count(ui: &mut egui::Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, name: String) -> egui::Response {
+pub(crate) fn count(ui: &mut egui::Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, name: String) -> egui::Response {
     ui.label(name.clone());
     let r = ui.add(egui::DragValue::new(v).speed(0.2).range(range));
     set_name(ui, &r, name);
