@@ -1559,7 +1559,12 @@ impl ModelApp {
         {
             return;
         }
-        if crate::uv_ui::keys(self, ctx) || crate::modeling_ui::escape(self, ctx) || crate::cut_ui::escape(self, ctx) || crate::paint_ui::escape(self, ctx) {
+        if crate::uv_ui::keys(self, ctx)
+            || crate::modeling_ui::escape(self, ctx)
+            || crate::cut_ui::escape(self, ctx)
+            || crate::paint_ui::escape(self, ctx)
+            || crate::cloth_grab_ui::escape(self, ctx)
+        {
             return;
         }
         if crate::sculpt_groups_ui::escape(self, ctx) {
