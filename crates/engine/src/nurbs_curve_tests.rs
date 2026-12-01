@@ -145,3 +145,63 @@ fn a_nurbs_loft_goes_exactly_through_its_nurbs_splines_and_follows_them() {
     assert!(e.errors.iter().any(|m| m.message.contains("Circle") && m.message.contains("not a NURBS spline")), "{:?}", e.errors);
     assert_eq!(e.mesh.face_count(), 0);
 }
+
+fn area(m: &modelcraft_ops::PolyMesh) -> f32 {
+    let mut a = 0.0;
+    for f in 0..m.face_count() as u32 {
+        let p: Vec<glam::Vec3> = m.face_vertices(f).map(|i| m.position(i)).collect();
+        for k in 1..p.len().saturating_sub(1) {
+            a += (p[k] - p[0]).cross(p[k + 1] - p[0]).length() * 0.5;
+        }
+    }
+    a
+}
+
+#[test]
+fn nurbs_extrude_revolve_planar_and_birail_make_exact_surfaces() {
+    use modelcraft_scene::SplineGen;
+    let mut d = Document::new();
+    let mut make = |kind: &str| -> (ObjectId, modelcraft_scene::Evaluated) {
+        let id = d.execute(Command::Spline(SplineCommand::AddGenerator { kind: kind.into(), inputs: vec![] })).unwrap().created[0];
+        let e = d.eval.evaluate(&d.scene, id);
+        assert!(e.errors.is_empty(), "{kind}: {:?}", e.errors);
+        assert!(e.mesh.face_count() > 0, "{kind}");
+        (id, e)
+    };
+    // A unit ring pushed 2 along its plane's normal: a tube of radius 1 and height 2.
+    let (extrude, e) = make("nurbs_extrude");
+    let (lo, hi) = e.mesh.bounds();
+    assert!(((hi.y - lo.y) - 2.0).abs() < 1e-4 && (hi.x - 1.0).abs() < 1e-3, "{lo} {hi}");
+    // The same ring filled: a flat disc of area π.
+    let (_, e) = make("nurbs_planar");
+    assert!((area(&e.mesh) - std::f32::consts::PI).abs() < 0.01, "area {}", area(&e.mesh));
+    assert!(e.mesh.bounds().1.y.abs() < 1e-5);
+    // The profile turned a full circle about Y.
+    let (_, e) = make("nurbs_revolve");
+    let (lo, hi) = e.mesh.bounds();
+    assert!((lo.x + hi.x).abs() < 0.05 && (lo.z + hi.z).abs() < 0.05 && hi.x > 1.2, "{lo} {hi}");
+    // The arc carried along both rails, from z = 0 to 4.
+    let (birail, e) = make("nurbs_birail");
+    let (lo, hi) = e.mesh.bounds();
+    assert!(lo.z.abs() < 1e-4 && (hi.z - 4.0).abs() < 1e-4, "{lo} {hi}");
+    // A birail without its second rail says what it needs.
+    let rails = d.scene.spline_children(birail);
+    d.scene.reparent(rails[2], None).unwrap();
+    let e = d.eval.evaluate(&d.scene, birail);
+    assert!(e.errors.iter().any(|m| m.message.contains("three NURBS splines")), "{:?}", e.errors);
+    // An open curve cannot be filled.
+    let planar = d.execute(Command::Spline(SplineCommand::AddGenerator { kind: "nurbs_planar".into(), inputs: vec![] })).unwrap().created[0];
+    let ring = d.scene.spline_children(planar)[0];
+    d.execute(Command::Spline(SplineCommand::SetNurbsDegree { id: ring, degree: 1 })).unwrap();
+    let open = add(&mut d, "nurbs_curve");
+    d.scene.reparent(open, Some(planar)).unwrap();
+    let e = d.eval.evaluate(&d.scene, planar);
+    assert!(e.errors.iter().any(|m| m.message.contains("closed")), "{:?}", e.errors);
+    // An option is one undo step.
+    let undo = d.undo.len();
+    let o = modelcraft_scene::spline_gen::NurbsSurfaceOptions { distance: -3.0, ..Default::default() };
+    d.execute(Command::Spline(SplineCommand::SetGenerator { id: extrude, generator: SplineGen::NurbsExtrude(o) })).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
+    let (lo, hi) = d.eval.evaluate(&d.scene, extrude).mesh.bounds();
+    assert!(((hi.y - lo.y) - 3.0).abs() < 1e-4, "{lo} {hi}");
+}
