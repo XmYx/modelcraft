@@ -10,7 +10,7 @@ use std::sync::Arc;
 use modelcraft_formats::FormatError;
 use modelcraft_formats::pointcache::PointCache;
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError};
-use modelcraft_sim::cloth::ClothSettings;
+use modelcraft_sim::cloth::{ClothGrab, ClothSettings, MAX_GRABS};
 use modelcraft_sim::forces::{ForceKind, ForceSettings};
 use modelcraft_sim::particles::{EmitterKind, ParticleSettings};
 use modelcraft_sim::rigid::RigidSettings;
@@ -65,6 +65,12 @@ pub enum SimCommand {
         #[serde(default = "yes")]
         pin: bool,
     },
+    /// Grab a cloth or soft body: pull `grab.vertices` (and, within `grab.radius`, their
+    /// neighbours) along `grab.path`, one offset per frame from `grab.start`; every later bake
+    /// replays it. A drag on the cloth in the viewport records one.
+    Grab { id: ObjectId, grab: ClothGrab },
+    /// Remove every grab of a cloth or soft body.
+    ClearGrabs { id: ObjectId },
     /// Add a force object: gravity, wind, turbulence, vortex, attract or drag. It acts from where
     /// it is (its transform, which may be keyed) on every particle system, cloth, hair and rigid
     /// body it `affects`. Without a `parent` it is a top-level object.
@@ -96,6 +102,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Add a force object: force (gravity, wind, turbulence, vortex, attract, drag), parent?, name?; set_kind edits it {type: force, kind, strength, radius, turbulence, scale, speed, affects {particles, cloth, hair, rigid}}",
     ),
     ("pin_vertices", "Pin or release cloth or soft-body vertices: id, vertices [index…], pin (default true)"),
+    (
+        "grab",
+        "Pull cloth or soft-body vertices along a path that later bakes replay: id, grab {vertices [index…], radius, start (frame), path [[x, y, z] offset per frame…], hold}",
+    ),
+    ("clear_grabs", "Remove every grab of a cloth or soft body: id"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),
 ];
 
@@ -109,6 +120,8 @@ impl SimCommand {
             SimCommand::SetKind { .. } => "Simulation settings",
             SimCommand::PinVertices { pin: true, .. } => "Pin vertices",
             SimCommand::PinVertices { .. } => "Release vertices",
+            SimCommand::Grab { .. } => "Grab cloth",
+            SimCommand::ClearGrabs { .. } => "Clear grabs",
             SimCommand::AddForce { .. } => "Add force",
             SimCommand::Bake { .. } => "Bake simulation",
         }
@@ -269,6 +282,31 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 *sim = Arc::new(s);
             }
         }
+        SimCommand::Grab { id, grab } => {
+            edit_cloth(doc, *id, |c| {
+                if c.grabs.len() >= MAX_GRABS {
+                    return invalid(format!("a cloth holds at most {MAX_GRABS} grabs: clear them first"));
+                }
+                let mut g = grab.clone();
+                let mut check = ClothSettings { grabs: vec![g.clone()], ..ClothSettings::default() };
+                check.sanitize();
+                match check.grabs.pop() {
+                    Some(ok) => g = ok,
+                    None => return invalid("the grab holds no vertex, or its path or start frame is not usable"),
+                }
+                c.grabs.push(g);
+                Ok(())
+            })?;
+        }
+        SimCommand::ClearGrabs { id } => {
+            edit_cloth(doc, *id, |c| {
+                if c.grabs.is_empty() {
+                    return invalid("the cloth has no grabs");
+                }
+                c.grabs.clear();
+                Ok(())
+            })?;
+        }
         SimCommand::SetKind { id, kind } => {
             let sim = sim_object(doc, *id)?;
             if sim.kind == SimKind::Cache || *kind == SimKind::Cache {
@@ -335,4 +373,22 @@ impl Document {
         let cache = sim.cache.as_ref().ok_or_else(|| EngineError::Invalid("the simulation has no cache: bake it first".into()))?;
         Ok(PointCache::from_frame_cache(cache))
     }
+}
+
+/// Change the settings of the cloth or soft body `id` with `f`, then sanitize them.
+fn edit_cloth(doc: &mut Document, id: ObjectId, f: impl FnOnce(&mut ClothSettings) -> Result<(), EngineError>) -> Result<(), EngineError> {
+    let sim = sim_object(doc, id)?;
+    let (soft, mut c) = match &sim.kind {
+        SimKind::Cloth(c) => (false, c.clone()),
+        SimKind::Soft(c) => (true, c.clone()),
+        _ => return invalid("only a cloth or a soft body can be grabbed"),
+    };
+    f(&mut c)?;
+    c.sanitize();
+    let mut s = (*sim).clone();
+    s.kind = if soft { SimKind::Soft(c) } else { SimKind::Cloth(c) };
+    if let ObjectKind::Sim { sim } = &mut doc.scene.edit(id)?.kind {
+        *sim = Arc::new(s);
+    }
+    Ok(())
 }

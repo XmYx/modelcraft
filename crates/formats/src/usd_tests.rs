@@ -480,3 +480,39 @@ fn a_written_package_reads_back() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(back.iter().filter(|i| i.mesh.is_some()).count(), 1);
 }
+
+#[test]
+fn scene_variants_are_written_as_a_variant_set_and_read_back_selected() {
+    let main = cube_items();
+    // Variant "Moved": the box elsewhere, red. Variant "Hidden": the box left out.
+    let mut moved = main.clone();
+    moved[1].transform.translation = Vec3::new(5.0, 0.0, 0.0);
+    moved[1].material.base_color = [1.0, 0.0, 0.0, 1.0];
+    let hidden = vec![main[0].clone()];
+    let bytes = exchange::export_usd_variants(&main, &[("Moved".into(), moved), ("Hidden".into(), hidden)], Convert::default()).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.contains("variantSet \"modelcraft_variant\""), "{text}");
+    // As written, Main is selected: the scene reads back unchanged.
+    let (back, warnings) = exchange::import(&bytes, Kind::Usda, &mut |_| None).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mesh = |items: &[Item]| items.iter().position(|i| i.mesh.is_some());
+    // The transform is on the box's Xform; its mesh is a child prim.
+    let boxed = |items: &[Item]| items.iter().position(|i| i.name == "Box");
+    let i = boxed(&back).unwrap();
+    assert!((back[i].transform.translation - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-4);
+    // Selecting a variant from a stronger layer, through a reference.
+    let select = |v: &str| {
+        let root = format!("#usda 1.0\ndef \"Pick\" (\n references = @scene.usda@\n variants = {{\n string modelcraft_variant = \"{v}\"\n }}\n)\n{{\n}}\n");
+        let mut r = |name: &str| (name == "scene.usda").then(|| bytes.clone());
+        exchange::import(root.as_bytes(), Kind::Usda, &mut r).unwrap().0
+    };
+    let m = select("Moved");
+    let i = boxed(&m).unwrap();
+    assert!((m[i].transform.translation - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-4, "{:?}", m[i].transform.translation);
+    let k = mesh(&m).unwrap();
+    assert!((m[k].material.base_color[0] - 1.0).abs() < 1e-5 && m[k].material.base_color[1].abs() < 1e-5, "{:?}", m[k].material.base_color);
+    assert!(mesh(&select("Hidden")).is_none(), "the hidden box is not read");
+    // Too many variants is an error, not a giant file.
+    let many: Vec<(String, Vec<Item>)> = (0..=super::MAX_VARIANTS).map(|n| (format!("v{n}"), main.clone())).collect();
+    assert!(exchange::export_usd_variants(&main, &many, Convert::default()).is_err());
+}

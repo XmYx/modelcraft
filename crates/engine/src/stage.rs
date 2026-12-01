@@ -175,7 +175,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_render_camera", "Choose the camera renders look through: id? (none: the viewport's view)"),
     (
         "set_render_settings",
-        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output}",
+        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output}",
     ),
     ("save_view", "Keep a viewport camera under a name, replacing one of that name: view {name, target [x,y,z], yaw, pitch, distance, fov_y, orthographic}"),
     ("remove_view", "Forget a saved view: name"),
