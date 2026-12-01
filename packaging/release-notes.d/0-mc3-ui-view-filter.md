@@ -1,0 +1,1 @@
+- Viewport: each view's Filter menu hides kinds of things in that view only, and its Panel menu switches between one view and four.
