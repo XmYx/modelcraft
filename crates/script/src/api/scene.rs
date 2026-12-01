@@ -96,7 +96,7 @@ fn get_attr(d: &Document, id: ObjectId, name: &str) -> R<Dynamic> {
         ("scale", _) => to_array(o.transform.scale),
         ("material", _) => from_json(&json_of(&o.material)?)?,
         ("primitive", ObjectKind::Mesh { source: Source::Primitive { primitive }, .. }) => from_json(&json_of(primitive)?)?,
-        ("levels", ObjectKind::SmoothCage { levels }) => Dynamic::from_int(*levels as INT),
+        ("levels", ObjectKind::SmoothCage { levels, .. }) => Dynamic::from_int(*levels as INT),
         ("deformer", ObjectKind::Deformer { deformer, .. }) => from_json(&json_of(deformer)?)?,
         _ => return Err(rt(format!("{} has no attribute {name:?} (it has: {})", o.name, attribute_names(o).join(", ")))),
     })

@@ -82,11 +82,22 @@ pub struct Evaluator {
     pub runs: u64,
     /// Count of objects evaluated from scratch (not answered from a cache), for tests of bounds.
     pub evaluations: u64,
+    /// Evaluate for a final render: smooth cages use their render levels.
+    render: bool,
 }
 
 impl Evaluator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An evaluator for final renders: smooth cages use their render levels.
+    pub fn for_render() -> Self {
+        Evaluator { render: true, ..Self::default() }
+    }
+
+    pub fn is_render(&self) -> bool {
+        self.render
     }
 
     pub fn clear(&mut self) {
@@ -244,7 +255,8 @@ impl Evaluator {
                 e.errors.extend(problems.into_iter().map(|message| StepError { step: usize::MAX, message }));
                 e
             }
-            ObjectKind::SmoothCage { levels } => {
+            ObjectKind::SmoothCage { levels, render_levels } => {
+                let levels = if self.render { render_levels.unwrap_or(*levels) } else { *levels }.min(6);
                 let child = scene.children(id).into_iter().find(|c| scene.get(*c).is_some_and(|o| matches!(o.kind, ObjectKind::Mesh { .. })));
                 match child {
                     None => Evaluated::default(),
@@ -254,7 +266,7 @@ impl Evaluator {
                         let mut m = (*inner.mesh).clone();
                         m.map_positions(|_, p| local.transform_point3(p));
                         self.runs += 1;
-                        match subdivide::catmull_clark(&m, *levels) {
+                        match subdivide::catmull_clark(&m, levels) {
                             Ok(s) => Evaluated { mesh: Arc::new(s), errors: inner.errors, warnings: inner.warnings, instances: None },
                             Err(e) => {
                                 let mut errors = inner.errors;
@@ -675,6 +687,14 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::BridgeLoops { edges, segments } => {
+            edit::check_selection(edges, ne, "edge")?;
+            modelcraft_ops::bridge::bridge_loops(m, edges, *segments)
+        }
+        StepOp::GridFill { edges, offset } => {
+            edit::check_selection(edges, ne, "edge")?;
+            modelcraft_ops::bridge::grid_fill(m, edges, *offset)
+        }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;
             let (len, what) = match elements {

@@ -178,6 +178,12 @@ pub enum Command {
         id: ObjectId,
         levels: u32,
     },
+    /// Give a smooth cage its own subdivision levels for final renders (none: the viewport's).
+    SetCageRenderLevels {
+        id: ObjectId,
+        #[serde(default)]
+        levels: Option<u32>,
+    },
     SetDeformer {
         id: ObjectId,
         deformer: Deformer,
@@ -485,6 +491,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_material", "Set base_color, metallic, roughness: id, material"),
     ("set_primitive", "Change a primitive's parameters: id, primitive"),
     ("set_cage_levels", "Change a smooth cage's levels: id, levels"),
+    ("set_cage_render_levels", "Give a smooth cage its own levels for final renders (none or null: the viewport's): id, levels?"),
     (
         "set_deformer",
         "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
@@ -576,6 +583,7 @@ impl Command {
             Command::SetMaterial { .. } => "Material".into(),
             Command::SetPrimitive { .. } => "Primitive settings".into(),
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
+            Command::SetCageRenderLevels { .. } => "Smooth cage render levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
             Command::BindWrap { .. } => "Bind wrap".into(),
             Command::DeformerWeights { .. } => "Deformer weights".into(),

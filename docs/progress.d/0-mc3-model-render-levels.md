@@ -1,0 +1,1 @@
+| 2026-11-30 | Smooth cages take their own render levels: final renders (render view, CLI render) subdivide with them while the viewport keeps its levels; `set_cage_render_levels`, a Properties checkbox and number, one undo step each |
