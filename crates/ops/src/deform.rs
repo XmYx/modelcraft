@@ -126,10 +126,18 @@ pub struct Limits {
     /// The box's full size, centred on the deformer's origin, when it does not fit the mesh.
     #[serde(default = "two")]
     pub size: Vec3,
+    /// On a deformer inside a group: act on every mesh in the group, each in the deformer's
+    /// frame and over its box (`size`, the same for every mesh), so the group deforms as one.
+    /// Off, a deformer in a group does nothing, as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub whole_group: bool,
 }
 
 fn yes() -> bool {
     true
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 fn two() -> Vec3 {
     Vec3::splat(2.0)
@@ -137,7 +145,7 @@ fn two() -> Vec3 {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { mode: LimitMode::Limited, fit_to_parent: true, size: two() }
+        Limits { mode: LimitMode::Limited, fit_to_parent: true, size: two(), whole_group: false }
     }
 }
 
@@ -1517,7 +1525,7 @@ mod tests {
         let twist = Deformer::Twist { angle: 90.0 };
         let angle_of = |p: Vec3| p.z.atan2(p.x);
         // Points above the box when it is smaller than the mesh.
-        let small = Limits { mode: LimitMode::Limited, fit_to_parent: false, size: Vec3::new(2.0, 2.0, 2.0) };
+        let small = Limits { mode: LimitMode::Limited, fit_to_parent: false, size: Vec3::new(2.0, 2.0, 2.0), whole_group: false };
         let top = m.positions().iter().position(|p| (p.y - 2.0).abs() < 1e-6 && p.x > 0.4).unwrap();
         let limited = run(twist.clone(), &m, small);
         let unlimited = run(twist.clone(), &m, Limits { mode: LimitMode::Unlimited, ..small });
@@ -1541,7 +1549,7 @@ mod tests {
     fn limits_serialise_with_defaults_for_old_files() {
         let l: Limits = serde_json::from_str("{}").unwrap();
         assert_eq!(l, Limits::default());
-        let json = serde_json::to_string(&Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: Vec3::ONE }).unwrap();
+        let json = serde_json::to_string(&Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: Vec3::ONE, whole_group: false }).unwrap();
         assert!(json.contains("within_box"));
         for k in KINDS {
             let d = Deformer::default_of(k).unwrap();
@@ -1650,7 +1658,7 @@ mod tests {
                 11 => Deformer::ShrinkWrap { mode: if n % 2 == 0 { WrapMode::Closest } else { WrapMode::Project }, offset: a },
                 _ => Deformer::Formula { expr: format!("x / (y - {b}) * {a} + i / n"), along: Along::ALL[n as usize % 5], amount: a },
             };
-            let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size) };
+            let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size), whole_group: false };
             let target = TriBvh::from_mesh(&Primitive::Cube { size: Vec3::splat(1.5), segments: 1 }.build().unwrap(), Mat4::IDENTITY);
             let weight = move |_: Vec3| w;
             let mut pts = m.positions().to_vec();
