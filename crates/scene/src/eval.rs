@@ -707,6 +707,17 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             out.update_edge_tags(edges, |t| t.hard = *hard);
             Ok(out)
         }
+        StepOp::Slide { of, ids, amount, rail } => {
+            match of {
+                modelcraft_ops::slide::SlideOf::Edges => edit::check_selection(ids, ne, "edge")?,
+                modelcraft_ops::slide::SlideOf::Vertices => edit::check_selection(ids, nv, "vertex")?,
+            }
+            modelcraft_ops::slide::slide(m, *of, ids, *amount, *rail)
+        }
+        StepOp::SmoothVertices { verts, options } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::slide::smooth(m, verts, options).map(|(out, _)| out)
+        }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;
             let (len, what) = match elements {

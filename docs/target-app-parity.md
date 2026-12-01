@@ -236,7 +236,7 @@ Weight: 9
 | Bevel edges with segments and profile | C M Z | D | M | 1–16 segments; flat, round (circular) or custom (tension) profile; options page with live preview; skips border edges |
 | Bevel / chamfer vertices | C M | D | S | Bevel Vertices step cuts the corner at interior vertices (flat); skips border vertices |
 | Loop cut (edge ring) | C M | D | M | N cuts; slide, symmetric placement and a spacing curve on an options page with live preview; stops at non-quads, keeps neighbours conforming |
-| Slide edges and vertices | C M | M | S | |
+| Slide edges and vertices | C M | D | S | Slide… (Mesh menu, palette): selected edges run across the face on either side (−1 to 1), selected vertices along an edge chosen by number; positions stay on the surface and UVs follow; live options window, one undo step, editable in the history (`crates/ops/src/slide.rs`) |
 | Connect vertices / split polygons | C M | D | S | Connect Vertices step (Shift+J): two corners of a face split it, three or more are joined in order; neighbours and single vertices say why nothing happens |
 | Knife, slice and plane cut | C M | D | M | Slice by Plane (both halves kept, by numbers or limited to selected faces); Knife (C) drags a line, Knife by Numbers types its ends and view; visible-faces-only means faces turned away, not occlusion; a cut that ends inside a face leaves that face whole |
 | Merge vertices, weld by distance | C M | D | S | |
@@ -250,7 +250,7 @@ Weight: 9
 | Bridge edge loops, grid fill | C M Z | D | M | Bridge Edge Loops… joins two border runs (whole holes or open runs of the same length; one edge picks a whole hole) with rows of quads, matched for the least twist; Grid Fill… closes a hole with an even border with a Coons-patch grid of quads, the corners turnable; both live options windows, history steps, one undo step (`crates/ops/src/bridge.rs`) |
 | Separate, combine, detach and duplicate faces | C M Z | D | S | Mesh ▸ Parts and Arrangement (and the palette): Detach Faces and Duplicate Faces make an object of the selected faces in place (UVs, colours, patches kept; detach adds a Delete Faces step), Separate Shells makes one object per connected shell, Combine Objects joins meshes in the active one's place; each one `parts` command and one undo step |
 | Shell / solidify (give thickness) | C M Z | D | S | A Thicken object: both sides, outward or inward, an open sheet closing with a rim into a solid, a closed mesh becoming a hollow shell; live |
-| Smooth and relax vertices | C M Z | M | S | Sculpt smooth brush only |
+| Smooth and relax vertices | C M Z | D | S | Smooth Vertices… and Relax Vertices… (Mesh menu, palette) on the selected vertices or the whole mesh: iterations, strength, borders kept or not; relax moves only along the surface; live options window, one undo step; the work is planned, capped and counted in tests. The sculpt smooth brush stays |
 | Mirror modeling with a welded seam | C M Z | D | S | Mirror X/Y/Z step, keeps UVs |
 | Live symmetric component editing | C M Z | D | M | Mirrors move, rotate and scale across X, Y or Z (Shift+Y cycles), matching vertices by position within a tolerance; recorded in the Move step; works with soft selection. Meshes that are not symmetric keep the unmatched vertices as they are |
 | Mesh booleans | C M Z | P | L | As a live Boolean object (Create menu, command `procedural add_generator boolean`); a generator cannot be baked into a mesh yet (Collapse and the component tools refuse it); no per-face-selection booleans, no booleans of open meshes |
