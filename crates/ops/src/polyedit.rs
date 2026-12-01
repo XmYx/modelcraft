@@ -204,6 +204,7 @@ fn polygon(cs: &[Corner], patch: u32, uvs: bool, cols: bool) -> Polygon {
         uvs: uvs.then(|| cs.iter().map(|c| c.uv.unwrap_or_default()).collect()),
         colors: cols.then(|| cs.iter().map(|c| c.col.unwrap_or(modelcraft_mesh::WHITE)).collect()),
         edges: cs.iter().any(|c| c.tag != EdgeTag::default()).then(|| cs.iter().map(|c| c.tag).collect()),
+        normals: None,
         patch,
     }
 }

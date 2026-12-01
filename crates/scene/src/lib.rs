@@ -477,6 +477,15 @@ pub enum StepOp {
         #[serde(flatten)]
         options: modelcraft_ops::slide::SmoothOptions,
     },
+    /// Set the custom shading normals of the corners at a selection (vertices, edges or faces;
+    /// the whole mesh when `ids` is empty): harden, average, average by face area or reset (see
+    /// `modelcraft_ops::normals::set_normals`).
+    SetNormals {
+        mode: modelcraft_ops::normals::NormalMode,
+        elements: modelcraft_ops::polyedit::Elements,
+        #[serde(default)]
+        ids: Vec<u32>,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -835,6 +844,12 @@ impl StepOp {
             StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
             StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
+            StepOp::SetNormals { mode, .. } => match mode {
+                modelcraft_ops::normals::NormalMode::Harden => "Harden normals",
+                modelcraft_ops::normals::NormalMode::Average => "Average normals",
+                modelcraft_ops::normals::NormalMode::AreaWeighted => "Average normals by face area",
+                modelcraft_ops::normals::NormalMode::Reset => "Reset normals",
+            },
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
             StepOp::Quadrangulate { .. } => "Quadrangulate",
@@ -890,7 +905,7 @@ impl StepOp {
             StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
             StepOp::Slide { ids, .. } => ids.len() * 4,
             StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
-            StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
+            StepOp::CollapseToPoint { ids, .. } | StepOp::SetNormals { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
