@@ -368,7 +368,12 @@ fn an_image_field_reads_its_picture_across_the_xy_plane() {
     let bad = Shape::Image { side: 4, pixels: std::sync::Arc::new(vec![255; 3]), size: f32::NAN, tile: false };
     assert_eq!(bad.value(Vec3::ZERO), 0.0);
     assert!(matches!(bad.sanitized(), Shape::Image { side: 0, .. }));
-    let huge = Shape::Image { side: MAX_IMAGE_SIDE + 1, pixels: std::sync::Arc::new(vec![255; ((MAX_IMAGE_SIDE + 1) * (MAX_IMAGE_SIDE + 1)) as usize]), size: 1.0, tile: false };
+    let huge = Shape::Image {
+        side: MAX_IMAGE_SIDE + 1,
+        pixels: std::sync::Arc::new(vec![255; ((MAX_IMAGE_SIDE + 1) * (MAX_IMAGE_SIDE + 1)) as usize]),
+        size: 1.0,
+        tile: false,
+    };
     assert_eq!(huge.value(Vec3::ZERO), 0.0);
     // The default is a checker, and it round-trips through JSON in a stack.
     let d = Shape::default_of("image").unwrap();

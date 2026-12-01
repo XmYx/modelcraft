@@ -65,7 +65,7 @@ fn a_picture_field_loads_an_image_and_drives_a_displacement() {
         *source = modelcraft_engine::ops::deform::DisplaceSource::Field;
     }
     h.state_mut().run(modelcraft_engine::Command::SetDeformer { id: displace, deformer: d, limits: None, target: None, clear_target: false });
-    palette(&mut h, "Add Picture Field");
+    palette(&mut h, "Add Picture Falloff Field");
     let field = h.state().selection[0];
     assert!(matches!(shape(&h, field), Shape::Image { side: 2, .. }), "a checker until a picture is loaded");
     h.get_by_role_and_label(Role::Button, "Load Picture…");
@@ -114,9 +114,11 @@ fn a_picture_field_loads_an_image_and_drives_a_displacement() {
     std::fs::write(&bad, b"not an image").unwrap();
     assert!(!crate::image_field_ui::load_file(h.state_mut(), field, &bad));
     assert!(h.state().status.contains("Load picture failed"), "{}", h.state().status);
-    // Undo returns the checker.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-    h.run();
+    // Two undo steps (the turn, then the load) return the checker.
+    for _ in 0..2 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+    }
     assert!(matches!(shape(&h, field), Shape::Image { side: 2, .. }));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
