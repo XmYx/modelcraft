@@ -39,7 +39,11 @@ pub fn groups() -> Vec<Group> {
         Group { name: tl!("Clones"), items: clones },
         Group {
             name: tl!("Deformers"),
-            items: DEFORMERS.iter().map(|d| Action::AddDeformer(d)).chain([Action::Proc(crate::proc_ui::ProcAction::BindWrap)]).collect(),
+            items: DEFORMERS
+                .iter()
+                .map(|d| Action::AddDeformer(d))
+                .chain([crate::proc_ui::ProcAction::BindWrap, crate::proc_ui::ProcAction::PaintDeformerWeights].map(Action::Proc))
+                .collect(),
         },
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
         Group { name: tl!("Lights and cameras"), items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).collect() },

@@ -35,6 +35,7 @@ pub mod rig;
 mod rle;
 pub mod sim;
 pub mod snap;
+pub mod sound;
 pub mod spline_gen;
 pub mod splines;
 pub mod stage;
@@ -436,6 +437,46 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Join two runs of border edges with `segments` rows of quads (a lone edge stands for its
+    /// whole border loop).
+    BridgeLoops {
+        edges: Vec<u32>,
+        #[serde(default = "one", skip_serializing_if = "u32_is_one")]
+        segments: u32,
+    },
+    /// Close the hole bordered by the edges with a grid of quads; `offset` turns the corners.
+    GridFill {
+        edges: Vec<u32>,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        offset: u32,
+    },
+    /// Give the listed edges a subdivision crease (0 smooth; 1 sharp for one level; 10 or more
+    /// sharp at every level).
+    SetCrease {
+        edges: Vec<u32>,
+        crease: f32,
+    },
+    /// Mark the listed edges hard (shading breaks across them) or soft again.
+    SetHard {
+        edges: Vec<u32>,
+        hard: bool,
+    },
+    /// Slide edges across their faces, or vertices along edge number `rail` (see
+    /// `modelcraft_ops::slide::slide`).
+    Slide {
+        of: modelcraft_ops::slide::SlideOf,
+        ids: Vec<u32>,
+        amount: f32,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        rail: u32,
+    },
+    /// Smooth or relax the listed vertices (all when empty).
+    SmoothVertices {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        verts: Vec<u32>,
+        #[serde(flatten)]
+        options: modelcraft_ops::slide::SmoothOptions,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -785,6 +826,14 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::BridgeLoops { .. } => "Bridge edge loops",
+            StepOp::GridFill { .. } => "Grid fill",
+            StepOp::SetCrease { .. } => "Edge crease",
+            StepOp::SetHard { hard: true, .. } => "Hard edges",
+            StepOp::SetHard { .. } => "Soft edges",
+            StepOp::Slide { .. } => "Slide",
+            StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
+            StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
@@ -837,6 +886,10 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
+            StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
+            StepOp::Slide { ids, .. } => ids.len() * 4,
+            StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
             StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
@@ -886,6 +939,9 @@ pub enum ObjectKind {
     /// Shows its first mesh child subdivided `levels` times.
     SmoothCage {
         levels: u32,
+        /// Levels for final renders when they differ from the viewport's (none: the same).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_levels: Option<u32>,
     },
     Deformer {
         deformer: Deformer,
@@ -895,6 +951,10 @@ pub enum ObjectKind {
         /// The object a shrink-wrap pulls onto.
         #[serde(default)]
         target: Option<ObjectId>,
+        /// How much of the deformer's move each point of the mesh takes (0..1, by point index):
+        /// painted or set per point. `None` is full strength everywhere ([`rig::apply_stack`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weights: Option<Arc<Vec<f32>>>,
     },
     /// Shows real copies of its first mesh child joined into one mesh, in a row or a ring.
     Array {
@@ -1107,7 +1167,9 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
-            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
+            ObjectKind::Deformer { deformer, weights, .. } => {
+                weights.as_ref().map_or(0, |w| w.len() * 4) + if let Deformer::Wrap { bind: Some(b), .. } = deformer { b.heap_bytes() } else { 0 }
+            }
             _ => 0,
         };
         256 + self.name.len()
@@ -1557,6 +1619,12 @@ impl Scene {
 
     /// The inputs of a [`generator::Generator`]: every child that makes geometry for a generator
     /// that joins them, the first one for the others.
+    /// Whether a final render evaluates differently from the viewport (a smooth cage with its
+    /// own render levels).
+    pub fn has_render_levels(&self) -> bool {
+        self.objects.iter().any(|o| matches!(o.kind, ObjectKind::SmoothCage { levels, render_levels: Some(r) } if r != levels))
+    }
+
     pub fn generator_inputs(&self, id: ObjectId, generator: &generator::Generator) -> Vec<ObjectId> {
         let all = self.children(id).into_iter().filter(|c| self.get(*c).is_some_and(|o| o.kind.makes_geometry()));
         if generator.takes_many() { all.take(MAX_GENERATOR_INPUTS).collect() } else { all.take(1).collect() }

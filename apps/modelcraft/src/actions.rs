@@ -120,6 +120,10 @@ pub enum Action {
     Snap(crate::snap_ui::Op),
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
+    Parts(crate::parts_ui::Op),
+    BridgeOp(crate::bridge_ui::Op),
+    Crease(crate::crease_ui::Op),
+    Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
@@ -193,6 +197,10 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
+    v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
+    v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
+    v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
+    v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
@@ -299,6 +307,7 @@ pub fn deformer_label(d: &str) -> String {
         "squash" => tl!("Squash"),
         "smooth" => tl!("Smooth"),
         "delta_smooth" => tl!("Delta Smooth"),
+        "relax" => tl!("Relax"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
         "collide" => tl!("Collision"),
@@ -470,6 +479,10 @@ impl Action {
             Snap(o) => o.label(),
             Organize(o) => o.label(),
             Cut(o) => o.label(),
+            Parts(o) => o.label(),
+            BridgeOp(o) => o.label(),
+            Crease(o) => o.label(),
+            Slide(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
@@ -624,6 +637,9 @@ impl Action {
             Snap(o) => o.id(),
             Organize(o) => o.id(),
             Cut(o) => o.id(),
+            BridgeOp(o) => o.id(),
+            Crease(o) => o.id(),
+            Slide(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
@@ -639,6 +655,7 @@ impl Action {
             Render(a) => a.id(),
             Bake(a) => a.id(),
             Spline(a) => return a.id(),
+            Parts(o) => return o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -778,7 +795,7 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
-            | Poly(_) => "Mesh",
+            | Parts(_) | BridgeOp(_) | Crease(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

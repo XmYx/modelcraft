@@ -21,7 +21,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn add(d: &mut Document, path: &std::path::Path) -> ObjectId {
-    d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None })).unwrap().created[0]
+    d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })).unwrap().created[0]
 }
 
 fn contents(d: &Document, root: ObjectId) -> Vec<ObjectId> {
@@ -139,13 +139,15 @@ fn bad_references_are_refused_without_leaving_anything_behind() {
         if path.extension().is_some_and(|e| e == "txt") {
             std::fs::write(&path, "hello").unwrap();
         }
-        assert!(d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None })).is_err());
+        assert!(
+            d.execute(Command::Link(L::Add { path: path.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })).is_err()
+        );
     }
     // A damaged file is an error, never a panic.
     let file = t.join("junk.glb");
     std::fs::write(&file, b"glTF\x02\0\0\0\xff\xff\xff\xff").unwrap();
-    assert!(d.execute(Command::Link(L::Add { path: file.display().to_string(), parent: None, up: Default::default(), scale: None })).is_err());
-    assert!(d.execute(Command::Link(L::Add { path: String::new(), parent: None, up: Default::default(), scale: None })).is_err());
+    assert!(d.execute(Command::Link(L::Add { path: file.display().to_string(), parent: None, up: Default::default(), scale: None, follow: false })).is_err());
+    assert!(d.execute(Command::Link(L::Add { path: String::new(), parent: None, up: Default::default(), scale: None, follow: false })).is_err());
     assert_eq!(d.scene.objects().len(), before);
     // The command is JSON like every other.
     let c: Command = serde_json::from_str(r#"{"cmd":"link","op":"proxy","id":1,"proxy":"boxes"}"#).unwrap();
@@ -155,5 +157,5 @@ fn bad_references_are_refused_without_leaving_anything_behind() {
 
 #[test]
 fn every_link_op_is_listed() {
-    assert_eq!(crate::links::COMMANDS.len(), 5);
+    assert_eq!(crate::links::COMMANDS.len(), 6);
 }

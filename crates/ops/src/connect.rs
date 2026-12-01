@@ -40,10 +40,7 @@ pub fn connect(parts: &[(&PolyMesh, Mat4)], weld: f32) -> OpResult {
             }
             // A mirroring matrix turns faces inside out; wind them back.
             if mirrored {
-                p.verts.reverse();
-                if let Some(u) = &mut p.uvs {
-                    u.reverse();
-                }
+                p.reverse();
             }
             if !uvs {
                 p.uvs = None;

@@ -62,7 +62,8 @@ jobs:
       require-craft-fonts: true
       # wgpu loads Vulkan (and EGL/GL as a fallback) at run time. libvulkan1 and Mesa's lavapipe
       # (mesa-vulkan-drivers) give the GPU-less runner a software adapter, so the renderer's
-      # offscreen test draws and reads back instead of skipping.
+      # offscreen test draws and reads back instead of skipping. libasound2-dev is what the
+      # sound back-end (cpal, through alsa-sys) builds against on Linux.
       packages: >-
         libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev
-        libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers
+        libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers libasound2-dev

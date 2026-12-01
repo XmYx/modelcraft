@@ -187,6 +187,7 @@ fn polygon(cs: &[Corner], patch: u32, uvs: bool, cols: bool) -> Polygon {
         verts: cs.iter().map(|c| c.v).collect(),
         uvs: uvs.then(|| cs.iter().map(|c| c.uv.unwrap_or_default()).collect()),
         colors: cols.then(|| cs.iter().map(|c| c.col.unwrap_or(modelcraft_mesh::WHITE)).collect()),
+        edges: None,
         patch,
     }
 }

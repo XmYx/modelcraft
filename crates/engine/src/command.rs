@@ -178,6 +178,12 @@ pub enum Command {
         id: ObjectId,
         levels: u32,
     },
+    /// Give a smooth cage its own subdivision levels for final renders (none: the viewport's).
+    SetCageRenderLevels {
+        id: ObjectId,
+        #[serde(default)]
+        levels: Option<u32>,
+    },
     SetDeformer {
         id: ObjectId,
         deformer: Deformer,
@@ -195,6 +201,13 @@ pub enum Command {
     /// sits from the target surface from then on.
     BindWrap {
         id: ObjectId,
+    },
+    /// Paint, fill, set, invert, smooth or clear a deformer's per-point weights
+    /// ([`crate::deformer_weights`]).
+    DeformerWeights {
+        id: ObjectId,
+        #[serde(flatten)]
+        op: crate::deformer_weights::WeightsOp,
     },
     SetArray {
         id: ObjectId,
@@ -403,6 +416,9 @@ pub enum Command {
     /// Procedural generators: `{"cmd":"procedural","op":"add_generator","kind":"thicken"}`
     /// ([`crate::procedural::ProceduralCommand`]).
     Procedural(crate::procedural::ProceduralCommand),
+    /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
+    /// ([`crate::parts::PartsCommand`]).
+    Parts(crate::parts::PartsCommand),
     /// Lights and cameras: `{"cmd":"stage","op":"add_light","kind":"spot"}` ([`crate::stage::StageCommand`]).
     Stage(crate::stage::StageCommand),
     /// Splines: `{"cmd":"spline","op":"add","kind":"circle"}` ([`crate::spline::SplineCommand`]).
@@ -454,7 +470,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_symmetry", "Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z)"),
     (
         "add_deformer",
-        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
+        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
     ),
     (
         "trace_clones",
@@ -475,11 +491,16 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_material", "Set base_color, metallic, roughness: id, material"),
     ("set_primitive", "Change a primitive's parameters: id, primitive"),
     ("set_cage_levels", "Change a smooth cage's levels: id, levels"),
+    ("set_cage_render_levels", "Give a smooth cage its own levels for final renders (none or null: the viewport's): id, levels?"),
     (
         "set_deformer",
         "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
     ),
     ("bind_wrap", "Bind a wrap deformer to its target as both are now: id"),
+    (
+        "deformer_weights",
+        "A deformer's weight per point of its mesh: id, op paint (center, radius, strength) | fill (value) | set (points, value) | invert | smooth (passes) | clear",
+    ),
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
@@ -562,8 +583,10 @@ impl Command {
             Command::SetMaterial { .. } => "Material".into(),
             Command::SetPrimitive { .. } => "Primitive settings".into(),
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
+            Command::SetCageRenderLevels { .. } => "Smooth cage render levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
             Command::BindWrap { .. } => "Bind wrap".into(),
+            Command::DeformerWeights { .. } => "Deformer weights".into(),
             Command::SetArray { .. } => "Array settings".into(),
             Command::SetSymmetry { .. } => "Symmetry settings".into(),
             Command::SetField { .. } => "Field settings".into(),
@@ -642,6 +665,7 @@ impl Command {
             Command::Hair(h) => h.label(),
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
+            Command::Parts(c) => c.label(),
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),

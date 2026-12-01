@@ -17,16 +17,19 @@ pub enum ProcAction {
     TracePaths,
     /// One spline through the selected clone generator's clones as they are now.
     ConnectClones,
+    /// Paint the selected deformer's weights per point in the viewport (on, or off again).
+    PaintDeformerWeights,
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 3] = [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones];
+    pub const ALL: [ProcAction; 4] = [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights];
 
     pub fn label(self) -> String {
         match self {
             ProcAction::BindWrap => tl!("Bind Wrap"),
             ProcAction::TracePaths => tl!("Trace Clone Paths"),
             ProcAction::ConnectClones => tl!("Connect Clones"),
+            ProcAction::PaintDeformerWeights => tl!("Paint Deformer Weights"),
         }
     }
 
@@ -35,6 +38,7 @@ impl ProcAction {
             ProcAction::BindWrap => "deform.bind_wrap",
             ProcAction::TracePaths => "clone.trace_paths",
             ProcAction::ConnectClones => "clone.connect",
+            ProcAction::PaintDeformerWeights => "deform.paint_weights",
         }
     }
 }
@@ -64,6 +68,10 @@ pub fn cloner_target(app: &ModelApp) -> Option<ObjectId> {
 
 pub fn run(app: &mut ModelApp, a: ProcAction) {
     match a {
+        ProcAction::PaintDeformerWeights => {
+            let sel = app.selection.last().copied();
+            crate::deformer_weights_ui::toggle(app, sel);
+        }
         ProcAction::TracePaths | ProcAction::ConnectClones => {
             let Some(cloner) = cloner_target(app) else {
                 app.status = tl!("Select a clone generator to trace");

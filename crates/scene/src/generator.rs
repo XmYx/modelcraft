@@ -1,13 +1,48 @@
 //! Procedural generators: objects that make one mesh from the meshes inside them (connect,
-//! thicken, reduce, boolean). Each is data with a [`Generator::run`] that turns the evaluated
+//! thicken, reduce, boolean, fracture), or from settings alone (text). Each is data with a [`Generator::run`] that turns the evaluated
 //! inputs (in the generator's space) into one mesh; the evaluator re-runs it whenever an input or
 //! a setting changes, so the result stays live.
 
 use glam::Mat4;
 use modelcraft_ops::boolean::{self, BoolOp};
 use modelcraft_ops::thicken::{self, Direction};
-use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate};
+use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture, implicit};
 use serde::{Deserialize, Serialize};
+
+/// Most characters in a text object (the text crate's own limit).
+pub const MAX_TEXT: usize = modelcraft_text::MAX_CHARS;
+
+/// How lines of text sit against each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl TextAlign {
+    pub const ALL: [TextAlign; 3] = [TextAlign::Left, TextAlign::Center, TextAlign::Right];
+    pub fn name(self) -> &'static str {
+        match self {
+            TextAlign::Left => "left",
+            TextAlign::Center => "center",
+            TextAlign::Right => "right",
+        }
+    }
+    fn layout(self) -> modelcraft_text::Align {
+        match self {
+            TextAlign::Left => modelcraft_text::Align::Left,
+            TextAlign::Center => modelcraft_text::Align::Center,
+            TextAlign::Right => modelcraft_text::Align::Right,
+        }
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
 
 /// What a generator makes and how.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,13 +63,56 @@ pub enum Generator {
     Reduce { ratio: f32 },
     /// The first mesh child combined with each of the others in turn.
     Boolean { op: BoolOp },
+    /// The first mesh child broken into `pieces` closed pieces around seeded points inside it
+    /// (Voronoi cells), `gap` apart, each piece its own patch.
+    Fracture {
+        pieces: u32,
+        #[serde(default)]
+        seed: u32,
+        #[serde(default)]
+        gap: f32,
+    },
+    /// Solid letters in a registered font (empty: the default face), `depth` thick, one patch
+    /// per letter, on the XY plane. Sizes are in scene units; the spacing numbers add to the
+    /// font's own.
+    Text {
+        text: String,
+        #[serde(default)]
+        font: String,
+        size: f32,
+        depth: f32,
+        #[serde(default)]
+        letter_spacing: f32,
+        #[serde(default = "one")]
+        line_spacing: f32,
+        #[serde(default)]
+        align: TextAlign,
+    },
+    /// Every mesh child is a ball (its bounding size) whose influence adds to its neighbours';
+    /// the surface is where the sum reaches `threshold`. `cell` is the grid spacing (0: about
+    /// a fiftieth of the size).
+    Metaballs {
+        threshold: f32,
+        #[serde(default)]
+        cell: f32,
+    },
+    /// The mesh children as solids: the first, then each other one added, cut or intersected
+    /// (`blend`), with a rounded join `smooth` wide, meshed on a grid of `cell` (0: automatic).
+    Volume {
+        #[serde(default)]
+        blend: modelcraft_ops::implicit::Blend,
+        #[serde(default)]
+        smooth: f32,
+        #[serde(default)]
+        cell: f32,
+    },
 }
 
 /// Most meshes one boolean folds together (each fold is a whole boolean).
 pub const MAX_BOOLEAN_INPUTS: usize = 16;
 
 /// The generator names, in menu order.
-pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean"];
+pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture", "text", "metaballs", "volume"];
 
 impl Generator {
     pub fn default_of(kind: &str) -> Option<Generator> {
@@ -43,6 +121,18 @@ impl Generator {
             "thicken" => Generator::Thicken { amount: 0.2, direction: Direction::Both },
             "reduce" => Generator::Reduce { ratio: 0.5 },
             "boolean" => Generator::Boolean { op: BoolOp::Subtract },
+            "fracture" => Generator::Fracture { pieces: 12, seed: 1, gap: 0.0 },
+            "text" => Generator::Text {
+                text: "Text".into(),
+                font: String::new(),
+                size: 1.0,
+                depth: 0.25,
+                letter_spacing: 0.0,
+                line_spacing: 1.0,
+                align: TextAlign::Center,
+            },
+            "metaballs" => Generator::Metaballs { threshold: 0.3, cell: 0.0 },
+            "volume" => Generator::Volume { blend: modelcraft_ops::implicit::Blend::Union, smooth: 0.2, cell: 0.0 },
             _ => return None,
         })
     }
@@ -53,6 +143,10 @@ impl Generator {
             Generator::Thicken { .. } => "thicken",
             Generator::Reduce { .. } => "reduce",
             Generator::Boolean { .. } => "boolean",
+            Generator::Fracture { .. } => "fracture",
+            Generator::Text { .. } => "text",
+            Generator::Metaballs { .. } => "metaballs",
+            Generator::Volume { .. } => "volume",
         }
     }
 
@@ -63,12 +157,21 @@ impl Generator {
             Generator::Thicken { .. } => "Thicken",
             Generator::Reduce { .. } => "Reduce",
             Generator::Boolean { .. } => "Boolean",
+            Generator::Fracture { .. } => "Fracture",
+            Generator::Text { .. } => "Text",
+            Generator::Metaballs { .. } => "Metaballs",
+            Generator::Volume { .. } => "Volume",
         }
     }
 
     /// Whether every mesh child is an input (rather than only the first).
     pub fn takes_many(&self) -> bool {
-        matches!(self, Generator::Connect { .. } | Generator::Boolean { .. })
+        matches!(self, Generator::Connect { .. } | Generator::Boolean { .. } | Generator::Metaballs { .. } | Generator::Volume { .. })
+    }
+
+    /// Whether the generator works on meshes inside it (text makes its own).
+    pub fn needs_mesh(&self) -> bool {
+        !matches!(self, Generator::Text { .. })
     }
 
     /// Clamp every number into its safe range (a number that is not finite becomes the neutral one).
@@ -81,6 +184,24 @@ impl Generator {
             }
             Generator::Reduce { ratio } => Generator::Reduce { ratio: finite(*ratio, 0.5).clamp(0.0, 1.0) },
             Generator::Boolean { op } => Generator::Boolean { op: *op },
+            Generator::Fracture { pieces, seed, gap } => {
+                Generator::Fracture { pieces: (*pieces).clamp(1, fracture::MAX_PIECES), seed: *seed, gap: finite(*gap, 0.0).clamp(0.0, 1_000.0) }
+            }
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => Generator::Text {
+                text: text.chars().take(MAX_TEXT).collect(),
+                font: font.chars().take(256).collect(),
+                size: finite(*size, 1.0).abs().clamp(1e-3, 10_000.0),
+                depth: finite(*depth, 0.25).abs().clamp(1e-4, 10_000.0),
+                letter_spacing: finite(*letter_spacing, 0.0).clamp(-10_000.0, 10_000.0),
+                line_spacing: finite(*line_spacing, 1.0).clamp(0.0, 100.0),
+                align: *align,
+            },
+            Generator::Metaballs { threshold, cell } => {
+                Generator::Metaballs { threshold: finite(*threshold, 0.3).clamp(0.01, 0.99), cell: finite(*cell, 0.0).clamp(0.0, 1e4) }
+            }
+            Generator::Volume { blend, smooth, cell } => {
+                Generator::Volume { blend: *blend, smooth: finite(*smooth, 0.0).clamp(0.0, 1e4), cell: finite(*cell, 0.0).clamp(0.0, 1e4) }
+            }
         }
     }
 
@@ -96,6 +217,12 @@ impl Generator {
             }
             Generator::Thicken { amount, direction } => thicken::thicken(first()?, amount, direction).map(|m| (m, Vec::new())),
             Generator::Reduce { ratio } => decimate::decimate(first()?, ratio).map(|m| (m, Vec::new())),
+            Generator::Fracture { pieces, seed, gap } => {
+                let (m, made) = fracture::fracture(first()?, pieces, seed, gap)?;
+                let notes =
+                    if made < pieces as usize { vec![format!("{made} of {pieces} pieces: the other seeds found no room inside the mesh")] } else { Vec::new() };
+                Ok((m, notes))
+            }
             Generator::Boolean { op } => {
                 let mut acc = first()?.clone();
                 if inputs.len() < 2 {
@@ -117,6 +244,34 @@ impl Generator {
                 }
                 Ok((acc, notes))
             }
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
+                text_mesh(&text, &font, size, depth, letter_spacing, line_spacing, align)
+            }
+            Generator::Metaballs { threshold, cell } => {
+                first()?;
+                // A lone ball's surface sits where (1 - q)³ = threshold, q the squared share of its
+                // reach: make the reach such that a lone sphere keeps its own size.
+                let shrink = (1.0 - threshold.cbrt()).max(1e-3).sqrt();
+                let balls: Vec<implicit::Ball> = inputs
+                    .iter()
+                    .filter(|m| m.vertex_count() > 0)
+                    .map(|m| {
+                        let (lo, hi) = m.bounds();
+                        implicit::Ball { center: (lo + hi) * 0.5, radius: (hi - lo).max_element() * 0.5 / shrink }
+                    })
+                    .collect();
+                let cell = auto_cell(cell, inputs);
+                let (mesh, used) = implicit::metaballs(&balls, threshold, cell)?;
+                Ok((mesh, coarsened(cell, used)))
+            }
+            Generator::Volume { blend, smooth, cell } => {
+                first()?;
+                let parts: Vec<(&PolyMesh, implicit::Blend)> =
+                    inputs.iter().enumerate().map(|(i, m)| (m, if i == 0 { implicit::Blend::Union } else { blend })).collect();
+                let cell = auto_cell(cell, inputs);
+                let (mesh, used) = implicit::volume(&parts, smooth, cell)?;
+                Ok((mesh, coarsened(cell, used)))
+            }
         }
     }
 
@@ -124,4 +279,53 @@ impl Generator {
     pub fn run(&self, inputs: &[PolyMesh]) -> OpResult {
         self.run_noted(inputs).map(|(m, _)| m)
     }
+}
+
+/// The solid letters of a text generator, with a note naming the characters the font lacks.
+fn text_mesh(
+    text: &str,
+    font: &str,
+    size: f32,
+    depth: f32,
+    letter_spacing: f32,
+    line_spacing: f32,
+    align: TextAlign,
+) -> Result<(PolyMesh, Vec<String>), OpError> {
+    let err = |e: modelcraft_text::TextError| OpError::Invalid(e.to_string());
+    let name = if font.is_empty() {
+        modelcraft_text::fonts::default_name().ok_or_else(|| OpError::Invalid("no font is available for text".into()))?
+    } else {
+        font.to_string()
+    };
+    if text.trim().is_empty() {
+        return Ok((PolyMesh::default(), vec!["the text is empty".to_string()]));
+    }
+    let style = modelcraft_text::TextStyle { size, letter_spacing, line_spacing, align: align.layout() };
+    let layout = modelcraft_text::layout(&name, text, &style).map_err(err)?;
+    let mesh = modelcraft_text::extrude(&layout, size, &modelcraft_text::ExtrudeStyle { depth, ..Default::default() }).map_err(err)?;
+    let mut notes = Vec::new();
+    if !layout.missing.is_empty() {
+        let shown: String = layout.missing.iter().take(16).collect();
+        notes.push(format!("the font {name:?} has no letter for {shown:?}; those are left out"));
+    }
+    Ok((mesh, notes))
+}
+
+/// The grid spacing to use: the one asked for, or about a fiftieth of the inputs' size.
+fn auto_cell(cell: f32, inputs: &[PolyMesh]) -> f32 {
+    if cell > 0.0 {
+        return cell;
+    }
+    let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+    for m in inputs.iter().filter(|m| m.vertex_count() > 0) {
+        let (a, b) = m.bounds();
+        lo = lo.min(a);
+        hi = hi.max(b);
+    }
+    if lo.x > hi.x { 0.1 } else { ((hi - lo).max_element() / 50.0).max(1e-4) }
+}
+
+/// A note when the grid had to be coarser than asked.
+fn coarsened(asked: f32, used: f32) -> Vec<String> {
+    if used > asked * 1.01 { vec![format!("the grid was coarsened to a cell of {used:.4} to stay within the sample limit")] } else { Vec::new() }
 }

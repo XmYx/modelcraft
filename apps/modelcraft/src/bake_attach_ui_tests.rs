@@ -22,13 +22,16 @@ fn harness() -> (Harness<'static, ModelApp>, modelcraft_engine::scene::ObjectId)
     (Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app), low)
 }
 
+/// Runs a command from the palette. A bake in the background keeps repainting (its progress), so
+/// each step runs a fixed number of frames: `run` waits for the window to stop repainting and gives
+/// up on a loaded machine.
 fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
-    h.run();
+    h.run_steps(3);
     h.event(egui::Event::Text(text.to_string()));
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::Enter);
-    h.run();
+    h.run_steps(3);
 }
 
 fn wait(h: &mut Harness<'static, ModelApp>) {
@@ -49,11 +52,11 @@ fn a_bake_with_attach_puts_the_maps_on_the_targets_material_in_one_undo_step() {
     let dir = std::env::temp_dir().join(format!("mc-bake-attach-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (mut h, low) = harness();
-    h.run();
+    h.run_steps(3);
     palette(&mut h, "Bake Maps");
     // The checkbox is in the window, by name.
     h.get_by_role_and_label(Role::CheckBox, "Attach the maps to the target's material").click();
-    h.run();
+    h.run_steps(3);
     assert!(h.state().bake.attach);
     {
         let b = &mut h.state_mut().bake;
@@ -80,7 +83,7 @@ fn a_bake_with_attach_puts_the_maps_on_the_targets_material_in_one_undo_step() {
     assert!(matches!(linked(0), Some(NodeKind::Mix { .. })), "colour times occlusion");
     assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
     h.state_mut().run(Command::Undo);
-    h.run();
+    h.run_steps(3);
     assert!(h.state().doc.scene.get(low).unwrap().material.graph.is_none());
     let _ = std::fs::remove_dir_all(dir);
 }

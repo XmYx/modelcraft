@@ -1,0 +1,1 @@
+| 2026-11-30 | Edge creases and hard edges: per-edge tags on the mesh (kept through flips, mirrors, arrays, saving and subdivision), semi-sharp Catmull–Clark creases in Subdivide and Smooth Cage, hard edges splitting the shading normals; Set Crease (live), Clear Crease, Mark Hard and Soft Edges as history steps from the Mesh menu and the palette; kittest by keyboard |

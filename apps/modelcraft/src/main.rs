@@ -26,6 +26,11 @@ mod bake_attach_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+mod bridge_ui;
+#[cfg(test)]
+mod bridge_ui_tests;
+#[cfg(test)]
+mod cage_ui_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
@@ -36,6 +41,12 @@ mod clone_ui_tests;
 mod clone_weights_ui;
 #[cfg(test)]
 mod clone_weights_ui_tests;
+mod cloth_grab_ui;
+#[cfg(test)]
+mod cloth_grab_ui_tests;
+mod cloth_pins_ui;
+#[cfg(test)]
+mod cloth_pins_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -44,6 +55,9 @@ mod coord_ui;
 mod coord_ui_tests;
 #[cfg(test)]
 mod copy_weights_ui_tests;
+mod crease_ui;
+#[cfg(test)]
+mod crease_ui_tests;
 mod create_menu;
 #[cfg(test)]
 mod create_menu_tests;
@@ -56,6 +70,9 @@ mod deform_ui_tests;
 mod deformer_params_ui;
 #[cfg(test)]
 mod deformer_params_ui_tests;
+mod deformer_weights_ui;
+#[cfg(test)]
+mod deformer_weights_ui_tests;
 mod demo;
 mod display_modes;
 mod dock;
@@ -72,6 +89,8 @@ mod formula_field_tests;
 mod formula_modes_ui;
 #[cfg(test)]
 mod formula_modes_ui_tests;
+#[cfg(test)]
+mod fracture_ui_tests;
 mod generator_ui;
 #[cfg(test)]
 mod generator_ui_tests;
@@ -81,9 +100,16 @@ mod gpu;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+#[cfg(test)]
+mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+mod image_field_ui;
+#[cfg(test)]
+mod image_field_ui_tests;
+#[cfg(test)]
+mod implicit_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
@@ -109,6 +135,8 @@ mod modeling_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+#[cfg(test)]
+mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -118,6 +146,9 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+mod parts_ui;
+#[cfg(test)]
+mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
@@ -148,6 +179,8 @@ mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
 mod render_view;
+#[cfg(test)]
+mod retarget_ui_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
@@ -210,10 +243,18 @@ mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
+mod slide_ui;
+#[cfg(test)]
+mod slide_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
 mod soft_ui_tests;
+mod sound_ui;
+#[cfg(test)]
+mod sound_ui_tests;
+#[cfg(test)]
+mod spline_bool_ui_tests;
 #[cfg(test)]
 mod spline_explode_ui_tests;
 mod spline_gen_ui;
@@ -231,6 +272,9 @@ mod spline_ui_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+mod text_ui;
+#[cfg(test)]
+mod text_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]

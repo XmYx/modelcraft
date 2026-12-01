@@ -221,6 +221,7 @@ pub struct ModelApp {
     pub about: bool,
     pub render_view: crate::render_view::RenderView,
     pub assets: crate::assets_ui::AssetsUi,
+    pub live_link: crate::links_ui::LiveLink,
     /// Up axis and unit of files read and written (File ▸ Exchange Settings).
     pub exchange: modelcraft_engine::formats::exchange::Convert,
     pub script: crate::script_ui::ScriptState,
@@ -275,6 +276,8 @@ pub struct ModelApp {
     pub bench: Option<crate::viewport::Bench>,
     /// The rig tool that has the viewport's pointer (placing joints, painting weights).
     pub rig_tool: crate::rig_tools::RigTool,
+    /// The deformer weight brush while it is on ([`crate::deformer_weights_ui`]).
+    pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -283,6 +286,7 @@ pub struct ModelApp {
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
     pub capture: crate::capture_ui::State,
+    pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -373,6 +377,7 @@ impl ModelApp {
     /// Set up on an egui context (also used by the UI tests: no GPU, no autosave).
     pub fn with_context(ctx: &egui::Context, cli: Cli) -> Self {
         crate::i18n::install_fonts(ctx);
+        crate::text_ui::register_fonts();
         crate::i18n::set_language(None);
         crate::theme::apply(ctx);
         let views = [
@@ -417,6 +422,7 @@ impl ModelApp {
             about: false,
             render_view: Default::default(),
             assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
+            live_link: Default::default(),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),
@@ -457,6 +463,7 @@ impl ModelApp {
             frame_times: Default::default(),
             bench: None,
             rig_tool: crate::rig_tools::RigTool::default(),
+            deform_brush: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -464,6 +471,7 @@ impl ModelApp {
             anim: Default::default(),
             poses: Default::default(),
             capture: Default::default(),
+            sound: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
@@ -1130,6 +1138,10 @@ impl ModelApp {
             Snap(op) => crate::snap_ui::run(self, op),
             Organize(op) => crate::organize_ui::run(self, op),
             Cut(op) => crate::cut_ui::run(self, op),
+            Parts(op) => crate::parts_ui::run(self, op),
+            BridgeOp(op) => crate::bridge_ui::run(self, op),
+            Crease(op) => crate::crease_ui::run(self, op),
+            Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
@@ -1304,6 +1316,7 @@ impl ModelApp {
                     if pending > 0 {
                         self.recovery = Some(path);
                     }
+                    crate::links_ui::opened(self);
                     self.frame_selection();
                 }
                 Err(e) => self.status = crate::tlf!("Could not open {file}: {error}", file = path.display(), error = e),
@@ -1517,6 +1530,7 @@ impl ModelApp {
         self.shortcuts(&ctx);
         crate::constraint_ui::tick(self);
         crate::script_ui::tick(self);
+        crate::links_ui::tick(self, &ctx);
         crate::script_recover::tick(self, &ctx);
         crate::panels::menu_bar(self, ui);
         crate::panels::toolbar(self, ui);
@@ -1555,7 +1569,13 @@ impl ModelApp {
         {
             return;
         }
-        if crate::uv_ui::keys(self, ctx) || crate::modeling_ui::escape(self, ctx) || crate::cut_ui::escape(self, ctx) || crate::paint_ui::escape(self, ctx) {
+        if crate::uv_ui::keys(self, ctx)
+            || crate::modeling_ui::escape(self, ctx)
+            || crate::cut_ui::escape(self, ctx)
+            || crate::paint_ui::escape(self, ctx)
+            || crate::cloth_grab_ui::escape(self, ctx)
+            || crate::cloth_pins_ui::escape(self, ctx)
+        {
             return;
         }
         if crate::sculpt_groups_ui::escape(self, ctx) {

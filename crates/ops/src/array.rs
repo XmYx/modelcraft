@@ -110,6 +110,7 @@ impl Array {
                 uvs: p.uvs.clone(),
                 patch: p.patch,
                 colors: p.colors.clone(),
+                edges: p.edges.clone(),
             }));
         }
         crate::rebuild(positions, polygons)

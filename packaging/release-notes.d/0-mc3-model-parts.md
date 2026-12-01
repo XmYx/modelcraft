@@ -1,0 +1,1 @@
+- Mesh ▸ Parts and Arrangement: detach or duplicate faces into their own object, separate a mesh into its pieces, combine meshes, and align or distribute objects along an axis.

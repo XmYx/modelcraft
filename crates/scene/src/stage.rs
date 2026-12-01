@@ -423,6 +423,9 @@ pub struct RenderConfig {
     pub passes: Vec<Pass>,
     /// Write an EXR's colour layers as 16-bit (half) floats, half the size; depth stays 32-bit.
     pub exr_half: bool,
+    /// Write an EXR with one part per layer (picture, albedo, normal, depth, motion, variance)
+    /// instead of one part holding every layer by its channel names.
+    pub exr_parts: bool,
     /// The part of the picture to keep, as fractions of its size: left, top, right, bottom.
     pub region: Option<[f32; 4]>,
     /// Filter the noise out of finished pictures.
@@ -451,6 +454,7 @@ impl Default for RenderConfig {
             format: OutputFormat::Png,
             passes: Vec::new(),
             exr_half: false,
+            exr_parts: false,
             region: None,
             denoise: false,
             exposure: 0.0,
@@ -493,6 +497,7 @@ impl RenderConfig {
             format: self.format,
             passes,
             exr_half: self.exr_half,
+            exr_parts: self.exr_parts,
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },

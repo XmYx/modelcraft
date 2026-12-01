@@ -389,7 +389,9 @@ fn exr_panorama(bytes: &[u8]) -> Result<Image, String> {
     // Without an alpha plane every pixel is opaque.
     let alpha = a.unwrap_or_default().iter().chain(std::iter::repeat(&1.0f32));
     for (((r, g), b), a) in r.iter().zip(g).zip(b).zip(alpha) {
-        rgba.extend_from_slice(&[finite(*r), finite(*g), finite(*b), a.clamp(0.0, 1.0)]);
+        // `clamp` keeps a NaN, so alpha is made finite first, like the colours.
+        let alpha = if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 };
+        rgba.extend_from_slice(&[finite(*r), finite(*g), finite(*b), alpha]);
     }
     Image::from_data(window.width, window.height, Kind::Color, rgba, &Limits::default()).map_err(|e| e.to_string())
 }
@@ -532,6 +534,10 @@ pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, option
 /// [`export_scene`] without the last step: the returned builder still has to build its
 /// acceleration structure, which a caller can do on another thread.
 pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<SceneBuilder, SceneError> {
+    // Smooth cages with their own render levels evaluate apart from the viewport's cache.
+    if scene.has_render_levels() && !eval.is_render() {
+        return export_builder(scene, &mut Evaluator::for_render(), camera, options);
+    }
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
@@ -719,6 +725,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let plane = |name: &str, v: f32| Channel { name: name.into(), samples: Samples::F32(vec![v; 8]) };
         let bytes = write(4, 2, &[plane("R", 4.0), plane("G", 0.5), plane("B", f32::NAN), plane("Z", 9.0)], Compression::Zip16).unwrap();
+        // A NaN alpha plane reads as opaque, never as NaN.
+        let nan_alpha = write(4, 2, &[plane("R", 1.0), plane("G", 1.0), plane("B", 1.0), plane("A", f32::NAN)], Compression::Zip16).unwrap();
+        let nan_path = dir.join("nan-alpha.exr");
+        std::fs::write(&nan_path, &nan_alpha).unwrap();
+        assert_eq!(load_panorama(nan_path.to_str().unwrap()).unwrap().get(0, 0, false)[3], 1.0);
         let path = dir.join("sky.exr");
         std::fs::write(&path, &bytes).unwrap();
         let image = load_panorama(path.to_str().unwrap()).unwrap();

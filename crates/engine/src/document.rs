@@ -901,6 +901,7 @@ impl Document {
             Command::Duplicate { .. } | Command::SetVisible { .. } | Command::SetLocked { .. } | Command::SetTemplate { .. } => return Ok(()),
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
+            Command::Parts(p) => return crate::parts::check_unlocked(self, p),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -916,8 +917,10 @@ impl Document {
             | Command::SetMaterial { id, .. }
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
+            | Command::SetCageRenderLevels { id, .. }
             | Command::SetDeformer { id, .. }
             | Command::BindWrap { id }
+            | Command::DeformerWeights { id, .. }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -958,7 +961,7 @@ impl Document {
             Command::AddSmoothCage { input, levels } => {
                 let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Smooth cage");
-                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6) }, parent)?;
+                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6), render_levels: None }, parent)?;
                 if let Some(i) = input {
                     self.scene.reparent(*i, Some(cage))?;
                 }
@@ -998,7 +1001,11 @@ impl Document {
                     return invalid("deformers go under a mesh object");
                 }
                 let name = self.scene.unique_name(&title(kind));
-                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits: Default::default(), target: None }, Some(*target))?);
+                out.created.push(self.scene.add(
+                    name,
+                    ObjectKind::Deformer { deformer, limits: Default::default(), target: None, weights: None },
+                    Some(*target),
+                )?);
             }
             Command::AddCloneModifier { kind, cloner } => {
                 let modifier = Modifier::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone modifier {kind:?}")))?;
@@ -1074,7 +1081,11 @@ impl Document {
                 _ => return invalid("not a primitive"),
             },
             Command::SetCageLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
-                ObjectKind::SmoothCage { levels: l } => *l = (*levels).min(6),
+                ObjectKind::SmoothCage { levels: l, .. } => *l = (*levels).min(6),
+                _ => return invalid("not a smooth cage"),
+            },
+            Command::SetCageRenderLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
+                ObjectKind::SmoothCage { render_levels, .. } => *render_levels = levels.map(|l| l.min(6)),
                 _ => return invalid("not a smooth cage"),
             },
             Command::SetArray { id, array } => match &mut self.scene.edit(*id)?.kind {
@@ -1107,7 +1118,7 @@ impl Document {
                     return invalid("that target is itself shrink-wrapped to this mesh: the wraps would form a loop");
                 }
                 match &mut self.scene.edit(*id)?.kind {
-                    ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                    ObjectKind::Deformer { deformer: d, limits: l, target: tg, .. } => {
                         let old_bind = match d {
                             Deformer::Wrap { bind, .. } => bind.take(),
                             _ => None,
@@ -1134,6 +1145,7 @@ impl Document {
                     _ => return invalid("not a deformer"),
                 }
             }
+            Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
@@ -1338,6 +1350,7 @@ impl Document {
             Command::Hair(h) => crate::hair::apply(self, h, &mut out)?,
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
+            Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
@@ -1597,12 +1610,33 @@ impl Document {
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
         }
-        let mut bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
+            self.usd_with_variants(convert)?
+        } else {
+            exchange::export_with(&self.export_items(), kind, convert)?
+        };
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
             bytes = modelcraft_formats::usd::package(&bytes)?;
         }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
+    }
+
+    /// USD text with the scene variants as a variant set: the main scene and each variant applied
+    /// to a copy of the scene, exported the same way ([`exchange::export_usd_variants`]).
+    fn usd_with_variants(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+        self.sync_sculpt();
+        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<Vec<Item>, EngineError> {
+            let mut s = scene.clone();
+            s.switch_variant(which)?;
+            Ok(Document::from_scene(s).export_items())
+        };
+        let main = items_with(&self.scene, None)?;
+        let mut variants = Vec::new();
+        for v in self.scene.variants.list.clone() {
+            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
+        }
+        Ok(exchange::export_usd_variants(&main, &variants, convert)?)
     }
 
     /// Bake the vertices of one object over a run of frames: its final mesh (history, deformers,

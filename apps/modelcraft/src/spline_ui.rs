@@ -36,6 +36,12 @@ pub enum SplineAction {
     ToPolygon,
     /// Fill the selected spline's closed curves with a mesh.
     ToMesh,
+    /// Move the selected spline's curves sideways by the offset distance.
+    Offset,
+    /// Replace the selected spline's curves with closed outlines the offset distance wide.
+    Outline,
+    /// A new spline from the selected splines' closed curves (the active one first).
+    Boolean(modelcraft_engine::ops::boolean::BoolOp),
 }
 
 pub fn kind_label(kind: &str) -> String {
@@ -58,7 +64,17 @@ impl SplineAction {
         v.push(SplineAction::MakeEditable);
         v.push(SplineAction::Pen);
         v.extend(modelcraft_engine::scene::spline_gen::KINDS.iter().map(|k| SplineAction::AddGenerator(k)));
-        v.extend([SplineAction::Reverse, SplineAction::Chamfer, SplineAction::Fillet, SplineAction::ToPolygon, SplineAction::ToMesh]);
+        v.extend([
+            SplineAction::Reverse,
+            SplineAction::Chamfer,
+            SplineAction::Fillet,
+            SplineAction::Offset,
+            SplineAction::Outline,
+            SplineAction::ToPolygon,
+            SplineAction::ToMesh,
+        ]);
+        use modelcraft_engine::ops::boolean::BoolOp;
+        v.extend([BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect].map(SplineAction::Boolean));
         v
     }
 
@@ -73,6 +89,13 @@ impl SplineAction {
             SplineAction::Fillet => tl!("Fillet Points"),
             SplineAction::ToPolygon => tl!("Convert Spline to Polygon"),
             SplineAction::ToMesh => tl!("Convert Spline to Mesh"),
+            SplineAction::Offset => tl!("Offset Spline"),
+            SplineAction::Outline => tl!("Outline Spline"),
+            SplineAction::Boolean(op) => match op {
+                modelcraft_engine::ops::boolean::BoolOp::Union => tl!("Spline Union"),
+                modelcraft_engine::ops::boolean::BoolOp::Subtract => tl!("Spline Difference"),
+                modelcraft_engine::ops::boolean::BoolOp::Intersect => tl!("Spline Intersection"),
+            },
         }
     }
 
@@ -87,6 +110,9 @@ impl SplineAction {
             SplineAction::Fillet => "spline.fillet".into(),
             SplineAction::ToPolygon => "spline.to_polygon".into(),
             SplineAction::ToMesh => "spline.to_mesh".into(),
+            SplineAction::Offset => "spline.offset".into(),
+            SplineAction::Outline => "spline.outline".into(),
+            SplineAction::Boolean(op) => format!("spline.boolean.{}", op.name()),
         }
     }
 
@@ -104,10 +130,29 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
             app.run(Command::Spline(SplineCommand::Add { kind: kind.into(), parent: None, name: None }));
         }
         SplineAction::Pen => crate::spline_pen::toggle_pen(app),
-        SplineAction::Reverse | SplineAction::Chamfer | SplineAction::Fillet | SplineAction::ToPolygon | SplineAction::ToMesh => modify(app, a),
+        SplineAction::Reverse
+        | SplineAction::Chamfer
+        | SplineAction::Fillet
+        | SplineAction::ToPolygon
+        | SplineAction::ToMesh
+        | SplineAction::Offset
+        | SplineAction::Outline => modify(app, a),
         SplineAction::AddGenerator(kind) => {
             let inputs: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.is_spline(*id)).collect();
             app.run(Command::Spline(SplineCommand::AddGenerator { kind: kind.into(), inputs }));
+        }
+        SplineAction::Boolean(mode) => {
+            // The active spline first: the others are added to it, cut from it or kept where they meet it.
+            let mut ids: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.is_spline(*id)).collect();
+            if let Some(a) = app.active().filter(|id| app.doc.scene.is_spline(*id)) {
+                ids.retain(|i| *i != a);
+                ids.insert(0, a);
+            }
+            if ids.len() < 2 {
+                app.status = tl!("Select two or more splines with closed curves");
+                return;
+            }
+            app.run(Command::Spline(SplineCommand::Boolean { ids, mode }));
         }
         SplineAction::MakeEditable => match app.active().filter(|id| app.doc.scene.is_spline(*id)) {
             Some(id) => {
@@ -158,6 +203,13 @@ fn modify(app: &mut ModelApp, a: SplineAction) {
             };
             app.run(Command::Spline(SplineCommand::Edit { id, edit: SplineEdit::ToPolygon { tess } }));
         }
+        SplineAction::Offset | SplineAction::Outline => {
+            let distance = app.spline.offset;
+            let edit = if a == SplineAction::Offset { SplineEdit::Offset { distance } } else { SplineEdit::Outline { distance } };
+            if app.run(Command::Spline(SplineCommand::Edit { id, edit })) {
+                app.spline.selected.clear();
+            }
+        }
         _ => {
             app.run(Command::Spline(SplineCommand::ToMesh { id }));
         }
@@ -167,7 +219,15 @@ fn modify(app: &mut ModelApp, a: SplineAction) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Spline"), |ui| {
         for a in SplineAction::all() {
-            if a == SplineAction::MakeEditable || matches!(a, SplineAction::Pen | SplineAction::AddGenerator("extrude") | SplineAction::Reverse) {
+            if a == SplineAction::MakeEditable
+                || matches!(
+                    a,
+                    SplineAction::Pen
+                        | SplineAction::AddGenerator("extrude")
+                        | SplineAction::Reverse
+                        | SplineAction::Boolean(modelcraft_engine::ops::boolean::BoolOp::Union)
+                )
+            {
                 ui.separator();
             }
             let action = crate::actions::Action::Spline(a);

@@ -151,6 +151,20 @@ pub enum HairCommand {
     /// Grow fibres out of a mesh as polygons in one step: guides grown where the mesh's sculpt
     /// mask is (everywhere without a mask, or with `masked: false`), turned into tubes or cards,
     /// in a new mesh object that can be sculpted like any other.
+    /// Read the curves of a USD groom (`.usda`, `.usdz`) as the guides of new hair on a mesh: each
+    /// curve is resampled to `points` points (default 16) and rooted at the nearest point of the
+    /// mesh; curves whose root is farther than `max_distance` (default a twentieth of the mesh's
+    /// size) are left out.
+    ImportCurves {
+        mesh: ObjectId,
+        path: String,
+        #[serde(default)]
+        points: Option<usize>,
+        #[serde(default)]
+        max_distance: Option<f32>,
+        #[serde(default)]
+        name: Option<String>,
+    },
     Fibres {
         mesh: ObjectId,
         #[serde(default)]
@@ -183,6 +197,7 @@ impl HairCommand {
             HairCommand::SetFur { .. } => "Fur copies".into(),
             HairCommand::ToMesh { .. } => "Hair to polygons".into(),
             HairCommand::Fibres { .. } => "Grow fibres".into(),
+            HairCommand::ImportCurves { .. } => "Import hair curves".into(),
             HairCommand::Map { map: MapKind::Mask, .. } => "Hair mask".into(),
             HairCommand::Map { map: MapKind::Density, .. } => "Hair density".into(),
         }
@@ -196,6 +211,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Grow hair on a mesh object: mesh, grow? (amount, length, length_jitter, points_per_strand, seed, lean, bend), interp? (amount, blend, clump, frizz, width), name?",
     ),
     ("remove", "Remove hair: id"),
+    (
+        "import_curves",
+        "Read the curves of a USD groom (.usda, .usdz) as the guides of new hair on a mesh: mesh, path, points? (per guide, default 16), max_distance? (roots farther from the mesh are left out), name?",
+    ),
     ("regrow", "Grow the guides again (following the density map), discarding the grooming: id, grow?"),
     ("set_render", "Change how render hairs are made from the guides: id, interp"),
     (
@@ -275,6 +294,9 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             // A hair colour to start from (Properties edits the material like any object's).
             doc.scene.edit(id)?.material.base_color = [0.45, 0.30, 0.18, 1.0];
             out.created.push(id);
+        }
+        HairCommand::ImportCurves { mesh, path, points, max_distance, name } => {
+            crate::hair_import::import_curves(doc, *mesh, path, *points, *max_distance, name.as_deref(), out)?;
         }
         HairCommand::Remove { id } => {
             hair_data(doc, *id)?;

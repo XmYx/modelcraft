@@ -1,0 +1,1 @@
+- Import Motion Capture (Rig menu): a BVH file becomes a keyed skeleton you can play, edit and bake.

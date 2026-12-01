@@ -57,15 +57,16 @@ fn stale_steps_are_reported_not_fatal() {
 fn smooth_cage_and_deformers_follow_their_children() {
     let mut s = Scene::new();
     let mut ev = Evaluator::new();
-    let cage = s.add("Smooth cage", ObjectKind::SmoothCage { levels: 2 }, None).unwrap();
+    let cage = s.add("Smooth cage", ObjectKind::SmoothCage { levels: 2, render_levels: None }, None).unwrap();
     let cube = s.add("Cube", cube_kind(), Some(cage)).unwrap();
     assert!(s.is_cage_input(cube));
     assert_eq!(ev.evaluate(&s, cage).mesh.face_count(), 96);
-    s.edit(cage).unwrap().kind = ObjectKind::SmoothCage { levels: 1 };
+    s.edit(cage).unwrap().kind = ObjectKind::SmoothCage { levels: 1, render_levels: None };
     assert_eq!(ev.evaluate(&s, cage).mesh.face_count(), 24);
     // A twist under the cube changes the cage's output too.
     let before = ev.evaluate(&s, cage).mesh.positions().to_vec();
-    s.add("Twist", ObjectKind::Deformer { deformer: Deformer::Twist { angle: 45.0 }, limits: Default::default(), target: None }, Some(cube)).unwrap();
+    s.add("Twist", ObjectKind::Deformer { deformer: Deformer::Twist { angle: 45.0 }, limits: Default::default(), target: None, weights: None }, Some(cube))
+        .unwrap();
     let after = ev.evaluate(&s, cage).mesh.positions().to_vec();
     assert_ne!(before, after);
 }
@@ -181,8 +182,9 @@ fn falloff_fields_limit_where_a_deformer_acts() {
     let mut ev = Evaluator::new();
     let cube = s.add("Cube", cube_kind(), None).unwrap();
     let base = ev.evaluate(&s, cube).mesh.positions().to_vec();
-    let twist =
-        s.add("Twist", ObjectKind::Deformer { deformer: Deformer::Twist { angle: 90.0 }, limits: Default::default(), target: None }, Some(cube)).unwrap();
+    let twist = s
+        .add("Twist", ObjectKind::Deformer { deformer: Deformer::Twist { angle: 90.0 }, limits: Default::default(), target: None, weights: None }, Some(cube))
+        .unwrap();
     let full = ev.evaluate(&s, cube).mesh.positions().to_vec();
     assert_ne!(base, full);
     // A sphere field at the top of the cube (y = +1): the bottom stays, the top moves.
@@ -311,7 +313,7 @@ fn only_the_source_is_hidden_other_children_of_a_clone_generator_draw() {
     assert!(s.is_cage_input(src));
     assert!(!s.is_cage_input(extra), "a second mesh inside is an ordinary object");
     // A smooth cage still hides its mesh child.
-    let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 1 }, None).unwrap();
+    let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 1, render_levels: None }, None).unwrap();
     let inner = s.add("Inner", cube_kind(), Some(cage)).unwrap();
     assert!(s.is_cage_input(inner));
 }
