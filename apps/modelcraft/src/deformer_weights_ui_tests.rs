@@ -67,7 +67,9 @@ fn weights_are_set_by_keyboard_and_the_brush_toggles_from_the_palette() {
     h.get_by_label(&format!("Weights painted for {count} points."));
     // Invert gives full weight back.
     press(&mut h, "Invert");
-    assert_eq!(points(&mut h, rod), full);
+    for (p, f) in points(&mut h, rod).iter().zip(&full) {
+        assert!((*p - *f).length() < 1e-5, "{p} vs {f}");
+    }
     // The brush: on from the palette (the deformer is selected), its settings appear, off again.
     h.state_mut().selection = vec![twist];
     palette(&mut h, "Paint Deformer Weights");

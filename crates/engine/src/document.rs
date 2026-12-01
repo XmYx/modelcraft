@@ -999,7 +999,11 @@ impl Document {
                     return invalid("deformers go under a mesh object");
                 }
                 let name = self.scene.unique_name(&title(kind));
-                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits: Default::default(), target: None, weights: None }, Some(*target))?);
+                out.created.push(self.scene.add(
+                    name,
+                    ObjectKind::Deformer { deformer, limits: Default::default(), target: None, weights: None },
+                    Some(*target),
+                )?);
             }
             Command::AddCloneModifier { kind, cloner } => {
                 let modifier = Modifier::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone modifier {kind:?}")))?;

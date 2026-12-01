@@ -13,6 +13,7 @@ pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
+pub mod deformer_weights;
 mod deformers;
 mod document;
 mod groups;
@@ -33,7 +34,6 @@ pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
 pub mod spline;
-pub mod deformer_weights;
 pub mod stage;
 pub mod trace;
 mod undo;
@@ -78,13 +78,13 @@ mod attr_graph_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
-mod deformer_weights_tests;
-#[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod copy_weights_tests;
 #[cfg(test)]
 mod deformer_tests;
+#[cfg(test)]
+mod deformer_weights_tests;
 #[cfg(test)]
 mod formats_tests;
 #[cfg(test)]

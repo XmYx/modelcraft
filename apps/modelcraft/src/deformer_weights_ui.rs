@@ -132,7 +132,8 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         return true;
     }
     let subtract = ui.input(|i| i.modifiers.command);
-    let down = resp.dragged_by(egui::PointerButton::Primary) || resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked_by(egui::PointerButton::Primary);
+    let down =
+        resp.dragged_by(egui::PointerButton::Primary) || resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked_by(egui::PointerButton::Primary);
     if down && let Some(at) = resp.interact_pointer_pos() {
         dab(app, view, rect, at, subtract);
     }
