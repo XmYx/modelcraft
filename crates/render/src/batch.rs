@@ -282,9 +282,12 @@ mod tests {
         let cam = j.scene.add("Camera", ObjectKind::Camera { camera: CameraData::default() }, None).unwrap();
         j.scene.edit(cam).unwrap().transform = Transform { translation: glam::Vec3::new(0.0, 0.0, 8.0), ..Transform::default() };
         j.scene.render.camera = Some(cam);
-        // Still: no motion.
+        // Still: no motion beyond rounding (each sample is projected back through the same camera).
         let still = run(&j, &AtomicBool::new(false), &Progress::default(), &mut |_| {}).unwrap();
-        assert!(still.iter().all(|f| largest_motion(f) == 0.0));
+        for f in &still {
+            let m = largest_motion(f);
+            assert!(m < 1e-3, "{}: {m}", f.display());
+        }
         // Sliding sideways a little every frame: the cube moves across the picture.
         j.scene.set_key(cam, "translate.x", 0.0, Some(0.0)).unwrap();
         j.scene.set_key(cam, "translate.x", 10.0, Some(2.0)).unwrap();
