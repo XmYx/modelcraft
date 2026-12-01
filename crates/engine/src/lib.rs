@@ -31,6 +31,7 @@ pub mod procedural;
 pub mod record;
 #[cfg(test)]
 mod record_tests;
+pub mod retarget;
 pub mod rig;
 pub mod sim;
 pub mod sim_bake;
@@ -112,6 +113,8 @@ mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]
+mod retarget_tests;
+#[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
@@ -143,6 +146,8 @@ mod sim_soft_tests;
 mod sim_tear_tests;
 #[cfg(test)]
 mod sim_tests;
+#[cfg(test)]
+mod sound_tests;
 #[cfg(test)]
 mod spline_explode_tests;
 #[cfg(test)]

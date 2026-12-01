@@ -187,6 +187,10 @@ impl Shared {
                 let full = self.path(path, Access::Read)?;
                 *path = full.to_string_lossy().into_owned();
             }
+            Command::Anim(modelcraft_engine::AnimCommand::SetSound { path: Some(path), .. }) => {
+                let full = self.path(path, Access::Read)?;
+                *path = full.to_string_lossy().into_owned();
+            }
             Command::Batch { commands, .. } => {
                 for c in commands {
                     self.permit(c)?;
