@@ -33,7 +33,10 @@ pub enum ProceduralCommand {
 /// The `op` names of the `procedural` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("add_generator", "Add a generator (connect, thicken, reduce, boolean, fracture) around inputs? (meshes or generators; none makes its own): kind, inputs?"),
-    ("set_generator", "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap}"),
+    (
+        "set_generator",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap}",
+    ),
 ];
 
 impl ProceduralCommand {

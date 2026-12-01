@@ -93,11 +93,9 @@ impl Generator {
             }
             Generator::Reduce { ratio } => Generator::Reduce { ratio: finite(*ratio, 0.5).clamp(0.0, 1.0) },
             Generator::Boolean { op } => Generator::Boolean { op: *op },
-            Generator::Fracture { pieces, seed, gap } => Generator::Fracture {
-                pieces: (*pieces).clamp(1, fracture::MAX_PIECES),
-                seed: *seed,
-                gap: finite(*gap, 0.0).clamp(0.0, 1_000.0),
-            },
+            Generator::Fracture { pieces, seed, gap } => {
+                Generator::Fracture { pieces: (*pieces).clamp(1, fracture::MAX_PIECES), seed: *seed, gap: finite(*gap, 0.0).clamp(0.0, 1_000.0) }
+            }
         }
     }
 
@@ -115,11 +113,8 @@ impl Generator {
             Generator::Reduce { ratio } => decimate::decimate(first()?, ratio).map(|m| (m, Vec::new())),
             Generator::Fracture { pieces, seed, gap } => {
                 let (m, made) = fracture::fracture(first()?, pieces, seed, gap)?;
-                let notes = if made < pieces as usize {
-                    vec![format!("{made} of {pieces} pieces: the other seeds found no room inside the mesh")]
-                } else {
-                    Vec::new()
-                };
+                let notes =
+                    if made < pieces as usize { vec![format!("{made} of {pieces} pieces: the other seeds found no room inside the mesh")] } else { Vec::new() };
                 Ok((m, notes))
             }
             Generator::Boolean { op } => {
