@@ -41,10 +41,11 @@ pub enum RigAction {
     BakeSimulation,
     CopyWeights,
     ImportMotion,
+    Retarget,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 31] = [
+    pub const ALL: [RigAction; 32] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -76,6 +77,7 @@ impl RigAction {
         RigAction::BakeSimulation,
         RigAction::CopyWeights,
         RigAction::ImportMotion,
+        RigAction::Retarget,
     ];
 
     pub fn label(self) -> String {
@@ -111,6 +113,7 @@ impl RigAction {
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
+            RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
         }
     }
 
@@ -147,6 +150,7 @@ impl RigAction {
             RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
+            RigAction::Retarget => "rig.retarget",
         }
     }
 
@@ -297,6 +301,30 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         RigAction::ImportMotion => {
             if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Motion capture (BVH)"), &["bvh"]).pick_file() {
                 import_motion(app, &path);
+            }
+        }
+        RigAction::Retarget => {
+            // From the skeleton selected first to the active one; their top joints are the roots.
+            let root = |app: &ModelApp, id: ObjectId| {
+                let mut r = id;
+                for _ in 0..modelcraft_engine::scene::MAX_DEPTH {
+                    match app.doc.scene.get(r).and_then(|o| o.parent).filter(|p| is_joint(app, *p)) {
+                        Some(p) => r = p,
+                        None => break,
+                    }
+                }
+                r
+            };
+            let to = app.active().filter(|id| is_joint(app, *id)).map(|id| root(app, id));
+            let from = app.selection.iter().copied().filter(|id| is_joint(app, *id)).map(|id| root(app, id)).find(|r| Some(*r) != to);
+            let (Some(from), Some(to)) = (from, to) else {
+                app.status = tl!("Select a joint of the moving skeleton, then a joint of the skeleton to move");
+                return;
+            };
+            let cmd = RigCommand::Retarget { from, to, map: Vec::new(), start: None, end: None, step: 1.0, rest_frame: None, translate: true };
+            if app.run(Command::Rig(cmd)) {
+                app.status =
+                    crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
             }
         }
         _ => crate::constraint_ui::act(app, a),

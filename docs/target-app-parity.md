@@ -479,7 +479,7 @@ Weight: 6
 | Corrective shapes driven by pose | C M | M | M | |
 | Control shapes and character sets | C M | M | M | |
 | Rig templates: biped, quadruped | C M | M | L | |
-| Retargeting between skeletons | C M | M | L | |
+| Retargeting between skeletons | C M | D | L | Retarget Motion to Selected Skeleton (Rig menu, `rig retarget`): joints pair by name (case, namespaces and punctuation ignored) or by a map; both skeletons stand in one rest pose at a chosen frame; each source joint's world turn from its rest is given to its target on top of the target's own rest orientation, parents first, and the top joint's movement is scaled by the roots' height ratio; keyed over a range from the solved scene (layers and constraints count), angles continuous, one undo step (tests: knees turn alike under different proportions, a target's rest orientation is kept) |
 | Pose library | C M | D | S | Pose Library window (Animate menu, palette): save the selected objects' local transforms under a name, apply to all of them or only the selected ones, blend part of the way (rotations along the shorter arc), key on apply, rename, remove; poses are saved with the project and shared as a `.mcposes` file, matched by id or by name in another project (`pose` command, tests); no thumbnails, no mirrored apply |
 | Facial rigging tools | C M | M | L | |
 | Muscle and skin-sliding systems | C M | M | XL | |
