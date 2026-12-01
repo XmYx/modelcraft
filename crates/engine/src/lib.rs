@@ -35,6 +35,7 @@ pub mod record;
 mod record_tests;
 pub mod retarget;
 pub mod rig;
+pub mod sculpt_deform;
 pub mod sim;
 pub mod sim_bake;
 mod sim_keys;

@@ -377,6 +377,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<f32>,
     },
+    /// Bend, twist, taper, shear, bulge or squash the mesh being sculpted, as far as the mask
+    /// allows (hidden vertices stay put). The deformer's Y axis is `axis` (the object's Y when
+    /// left out) through `center` (the middle of the mesh's box when left out), over the box that
+    /// fits the mesh in that frame.
+    SculptDeform {
+        id: ObjectId,
+        deformer: Deformer,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<glam::Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        center: Option<glam::Vec3>,
+    },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
     /// reported as a warning, like an import.
@@ -544,6 +556,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
+    ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
@@ -653,6 +666,7 @@ impl Command {
             Command::SculptClip { .. } => "Clip to plane".into(),
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
+            Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
             Command::SetPositions { .. } => "Set positions".into(),

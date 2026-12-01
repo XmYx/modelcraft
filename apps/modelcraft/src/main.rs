@@ -37,6 +37,7 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clone_pick_ui;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
@@ -219,6 +220,9 @@ mod sculpt_cloth_ui_tests;
 mod sculpt_curve_ui_tests;
 #[cfg(test)]
 mod sculpt_decimate_ui_tests;
+mod sculpt_deform_ui;
+#[cfg(test)]
+mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;

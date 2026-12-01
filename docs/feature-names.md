@@ -21,6 +21,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
+| Deform tool, Deform by Numbers | gizmo deformers while sculpting | Generic words; the reference products' gizmo names avoided | Use |
 | Rectangle Mask, Lasso Mask, Rectangle Hide, Lasso Hide (region tools); Clip, Trim, Split by plane (with Clip, Trim and Split Line tools); Shell | selection-rectangle and lasso masking and visibility, clip and trim brushes, mesh extraction | Generic tool words; the reference product's tool names avoided | Use |
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
@@ -41,6 +42,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Point weights; Paint Weights, Paint Deformer Weights, Set on Selected Points, Fill, Invert, Smooth, Clear, Brush radius, Brush strength | painted deformer weights (vertex maps) | Generic words; the reference products' vertex-map names avoided | Use |
 | Picture (field); Load Picture…, Picture size, Repeat the picture | a shader or texture field and texture-map displacement | Generic words; the reference products' shader-field names avoided | Use |
 | Relax (deformer) | a volume-keeping smoothing deformer | Generic word | Use |
+| Pick Clones | picking clones into a clone selection | Generic words | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
 | Connect, Thicken, Reduce, Boolean (generators); Union, Subtract, Intersect; Join distance, Thickness, Grow, Keep, Operation | joining, solidify, polygon reduction and boolean generators | Plain geometry words; the reference product's generator names are not used as labels beyond these generic verbs | Use |
