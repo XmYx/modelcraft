@@ -107,6 +107,8 @@ fn headless() -> Option<crate::gpu::GpuState> {
 
 #[test]
 fn the_app_draws_a_smooth_cage_from_the_gpu_when_there_is_one() {
+    // Declared before the device, so it is released after the device is dropped.
+    let _turn = crate::gpu::gpu_test_turn();
     let Some(mut g) = headless() else {
         eprintln!("no GPU adapter: the app's GPU subdivision check is skipped");
         return;

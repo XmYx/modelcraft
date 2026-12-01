@@ -42,6 +42,7 @@ fn the_reference_matches_the_cpu_subdivision_and_its_normals() {
 
 #[test]
 fn the_gpu_matches_the_reference_when_a_gpu_is_present() {
+    let _turn = crate::gpu::test_turn();
     let Some((device, queue, name)) = crate::gpu::headless() else {
         eprintln!("no GPU adapter: the GPU subdivision check is skipped");
         return;
@@ -71,6 +72,7 @@ fn the_gpu_matches_the_reference_when_a_gpu_is_present() {
 
 #[test]
 fn a_table_that_does_not_fit_the_mesh_is_refused() {
+    let _turn = crate::gpu::test_turn();
     let Some((device, _, _)) = crate::gpu::headless() else { return };
     let (m, _) = creased_cage();
     let (refined, _) = stencils(&m, 2).unwrap();

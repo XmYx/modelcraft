@@ -121,6 +121,7 @@ mod tests {
     fn the_gpu_path_tracer_declines_hair_so_the_cpu_is_used() {
         let scene = head_with_hair(50);
         let exported = export_scene(&scene, &mut modelcraft_scene::Evaluator::default(), &Camera::default(), &options()).unwrap();
+        let _turn = crate::gpu::test_turn();
         let Some(ctx) = craft_render_gpu::GpuContext::new() else { return };
         let r = craft_render_gpu::GpuRenderer::new(&ctx, &exported, RenderSettings::default());
         assert!(matches!(r, Err(craft_render_gpu::GpuError::Unsupported(_))));
