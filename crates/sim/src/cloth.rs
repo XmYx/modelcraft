@@ -86,6 +86,10 @@ pub struct ClothSettings {
     /// [`MAX_GRABS`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grabs: Vec<ClothGrab>,
+    /// Soft pins: how strongly each vertex is held where it is pinned to (0 free, 1 as firm as a
+    /// pin), by vertex index; vertices past the end are free. Painted with the pin brush.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pin_weights: Vec<f32>,
     /// Soft bodies: how strongly the enclosed volume is kept, 0 (not at all) to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub volume: f32,
@@ -139,6 +143,7 @@ impl Default for ClothSettings {
             pin_follow: None,
             collide_with: Vec::new(),
             grabs: Vec::new(),
+            pin_weights: Vec::new(),
             volume: 0.0,
             shape: 0.0,
             inflate: 1.0,
@@ -179,6 +184,14 @@ impl ClothSettings {
         self.collide_with.dedup();
         self.collide_with.truncate(1024);
         self.grabs.truncate(MAX_GRABS);
+        self.pin_weights.truncate(MAX_POINTS);
+        for w in &mut self.pin_weights {
+            *w = fin(*w, 0.0, 1.0, 0.0);
+        }
+        // Trailing zeros hold nothing: keep the list short.
+        while self.pin_weights.last() == Some(&0.0) {
+            self.pin_weights.pop();
+        }
         self.grabs.iter_mut().for_each(ClothGrab::sanitize);
         self.grabs.retain(|g| !g.vertices.is_empty() && !g.path.is_empty());
         self.volume = fin(self.volume, 0.0, 1.0, 0.0);
@@ -393,6 +406,8 @@ pub struct ClothSolver {
     self_hash: SpatialHash,
     /// The grabs of the settings, as they run.
     grab_runs: Vec<GrabRun>,
+    /// The softly pinned vertices and their weights (hard pins left out).
+    soft_pins: Vec<(u32, f32)>,
     /// Colliders are set before every step from outside ([`ClothSolver::set_step_colliders`]),
     /// not read from the provider once a frame.
     external: bool,
@@ -561,6 +576,8 @@ impl ClothSolver {
         let lambda = [vec![0.0; stretch.len()], vec![0.0; shear.len()], vec![0.0; bend.len()]];
         // Soft bodies: what the volume and shape constraints hold (pinned vertices weigh nothing).
         let rest_volume = crate::softbody::signed_volume(&rest, &tris) * desc.settings.inflate;
+        let soft_pins: Vec<(u32, f32)> =
+            desc.settings.pin_weights.iter().enumerate().filter(|(i, w)| **w > 0.0 && *i < n && !pinned[*i]).map(|(i, w)| (i as u32, *w)).collect();
         let free_w: Vec<f32> = w.iter().zip(&pinned).map(|(w, p)| if *p { 0.0 } else { *w }).collect();
         let shape = (desc.settings.shape > 0.0).then(|| {
             let masses: Vec<f32> = w.iter().map(|w| 1.0 / w.max(1e-9)).collect();
@@ -598,6 +615,7 @@ impl ClothSolver {
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
             grab_runs: Vec::new(),
+            soft_pins,
             external: false,
             step_dt: 0.0,
             impulses: Vec::new(),
@@ -1277,6 +1295,13 @@ impl Solver for ClothSolver {
         }
         if s.self_collision {
             self.collide_self();
+        }
+        // Soft pins pull toward where a pin would hold the vertex, by their weight.
+        for k in 0..self.soft_pins.len() {
+            let (i, w) = self.soft_pins[k];
+            let target = self.pin_target(i as usize, alpha1);
+            let p = &mut self.p[i as usize];
+            *p = p.lerp(target, w);
         }
         self.apply_grabs(dt, alpha1);
         // Two passes: resolving one triangle can push a vertex into the next one.

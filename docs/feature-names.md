@@ -93,6 +93,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
+| Paint Pin Weights, Cloth Pins, Brush radius, Brush strength, Pin weight, Set Weight of Selected Vertices, Pin Sculpt-Masked Cloth Vertices, Release Sculpt-Masked Cloth Vertices | holding cloth vertices softly or firmly, painted or typed | Plain verbs and nouns; no reference product's pin or weight tool names | Use |
 | Pushes rigid bodies | cloth that moves the rigid bodies it touches (two-way coupling) | Plain description; no reference product's coupling setting names | Use |
 | Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |

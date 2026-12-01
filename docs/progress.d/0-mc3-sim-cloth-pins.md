@@ -1,0 +1,1 @@
+| 2026-12-01 | Cloth pin editing: soft-pin weights per vertex, Paint Pin Weights brush in the viewport (Cmd or Ctrl erases) with the weights drawn on the cloth, Cloth Pins window for typed weights, pins from and released by the sculpt mask; `sim pin_weights`, `sim paint_pins`, `sim pin_masked`; Cloth P → D |

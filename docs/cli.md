@@ -144,6 +144,15 @@ per frame while the timeline plays; otherwise spread over 12 frames), Shift at r
 and Move Cloth Vertices does the same for the selected vertices from typed numbers; both bake the
 cloth again.
 
+Pins can also be soft: `pin_weights` holds a weight per vertex (0 free to 1 as firm as a pin;
+vertices past the end are free), and each step pulls a weighted vertex that far toward where a pin
+would hold it. `sim pin_weights` (`id`, `vertices`, `weight`) sets the weight of listed vertices;
+`sim paint_pins` (`id`, `center` in the mesh's own space, `radius`, `value`, `strength`) is one brush
+dab that moves the weights of the rest-shape vertices within `radius` toward `value`, less toward
+the edge (the app's Paint Pin Weights sends a stroke as one batch of dabs, one undo step);
+`sim pin_masked` (`id`, `pin`, default true) pins or releases the vertices whose sculpt mask is above
+one half.
+
 `particles` (`add` with `kind: "particles"`, under the emitter object) is a particle system shown as
 instances. Its settings (`kind` with `type: "particles"`): `emitter` (`point` at the object's
 origin, `surface` of the parent mesh, `volume` inside it), `rate` per second and `burst` at the start
