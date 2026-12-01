@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS objects: sphere, cylinder, torus and patch generators with editable control points and weights, knot insertion along u or v, the control net drawn on the selection and live tessellation within a tolerance; NURBS tessellation is D, NURBS surfaces P |

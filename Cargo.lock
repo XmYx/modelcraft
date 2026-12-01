@@ -3145,6 +3145,7 @@ dependencies = [
  "modelcraft-hair",
  "modelcraft-matgraph",
  "modelcraft-mesh",
+ "modelcraft-nurbs",
  "modelcraft-ops",
  "modelcraft-sculpt",
  "modelcraft-sim",
