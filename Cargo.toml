@@ -36,6 +36,7 @@ modelcraft-hair = { path = "crates/hair" }
 modelcraft-text = { path = "crates/text" }
 modelcraft-bake = { path = "crates/bake" }
 modelcraft-spline = { path = "crates/spline" }
+modelcraft-nurbs = { path = "crates/nurbs" }
 modelcraft-matgraph = { path = "crates/matgraph" }
 craft-sbs-eval = { path = "crates/sbs-eval" }
 

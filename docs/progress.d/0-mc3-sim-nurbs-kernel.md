@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel (`modelcraft-nurbs`): rational B-spline curves and surfaces, knot insertion, exact circles, extrude and revolve, tolerance-driven tessellation to polygons; the NURBS rows stay M until the app has NURBS objects |
