@@ -274,3 +274,60 @@ fn hostile_lofts_are_refused() {
     let shifted = |y: f64| Curve::circle(Y * y, X, Y.cross(X), 1.0).unwrap();
     assert!(Surface::loft(&[shifted(0.0), shifted(1.0)], usize::MAX).is_ok(), "the cross degree is clamped");
 }
+
+fn mesh_area(m: &modelcraft_mesh::PolyMesh) -> f64 {
+    let mut area = 0.0;
+    for f in 0..m.face_count() as u32 {
+        let p: Vec<glam::Vec3> = m.face_vertices(f).map(|i| m.position(i)).collect();
+        for k in 1..p.len().saturating_sub(1) {
+            area += f64::from((p[k] - p[0]).cross(p[k + 1] - p[0]).length()) * 0.5;
+        }
+    }
+    area
+}
+
+#[test]
+fn a_planar_surface_fills_a_closed_flat_outline() {
+    let disc = Surface::planar(&unit_circle()).unwrap();
+    let m = disc.mesh(64, 4).unwrap();
+    // `unit_circle` has radius 2: the disc's area is 4π.
+    assert!((mesh_area(&m) - 4.0 * std::f64::consts::PI).abs() < 0.04, "area {}", mesh_area(&m));
+    let (lo, hi) = m.bounds();
+    assert!(lo.z.abs() < 1e-6 && hi.z.abs() < 1e-6, "flat in its plane");
+    // A square (degree 1) too.
+    let square = polygon(&[DVec3::ZERO, X, X + Y, Y]).unwrap();
+    assert!((mesh_area(&Surface::planar(&square).unwrap().mesh(16, 2).unwrap()) - 1.0).abs() < 1e-6);
+    // Refused: open, not flat, and a C shape whose centre lies in its notch.
+    assert!(Surface::planar(&Curve::line(DVec3::ZERO, X).unwrap()).is_err(), "open");
+    let mut bent = unit_circle().points().to_vec();
+    bent[2].z = 0.5;
+    let bent = Curve::new(2, unit_circle().knots().to_vec(), bent, unit_circle().weights().to_vec()).unwrap();
+    assert!(Surface::planar(&bent).is_err(), "not flat");
+    let c = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 2.0), (3.0, 2.0), (3.0, 3.0), (0.0, 3.0)];
+    let c = polygon(&c.map(|(x, y)| DVec3::new(x, y, 0.0))).unwrap();
+    assert!(Surface::planar(&c).is_err(), "not star-shaped");
+}
+
+#[test]
+fn a_birail_carries_its_profile_along_both_rails() {
+    // A quarter-round arc from x = 0 to 1 bulging up in y, carried along z by a straight rail at
+    // x = 0 and one that spreads to x = 3.
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let arc = Curve::new(2, clamped_knots(3, 2), vec![DVec3::ZERO, DVec3::new(0.5, 0.5, 0.0), X], vec![1.0, s, 1.0]).unwrap();
+    let rail_a = Curve::line(DVec3::ZERO, Z * 4.0).unwrap();
+    let rail_b = Curve::line(X, DVec3::new(3.0, 0.0, 4.0)).unwrap();
+    let sheet = Surface::birail(&arc, &rail_a, &rail_b, 9).unwrap();
+    let ((u0, u1), (v0, v1)) = sheet.domain();
+    for i in 0..=20 {
+        let v = v0 + (v1 - v0) * i as f64 / 20.0;
+        let (a, b) = (sheet.point(u0, v), sheet.point(u1, v));
+        assert!(a.x.abs() < 1e-9 && a.y.abs() < 1e-9, "on the first rail: {a}");
+        assert!(b.y.abs() < 1e-9 && (b.x - (1.0 + b.z * 0.5)).abs() < 1e-6, "on the second rail: {b}");
+    }
+    // At the start the profile is where it was drawn: the arc's top, not mirrored.
+    let top = sheet.point((u0 + u1) * 0.5, v0);
+    assert!(top.distance(arc.point(0.5)) < 1e-9, "{top} vs {}", arc.point(0.5));
+    // Refused: a profile whose ends meet, and rails that meet.
+    assert!(Surface::birail(&unit_circle(), &rail_a, &rail_b, 4).is_err());
+    assert!(Surface::birail(&arc, &rail_a, &rail_a, 4).is_err());
+}
