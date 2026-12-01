@@ -1,4 +1,5 @@
-//! Procedural actions that are not "add an object": binding a wrap deformer to its target.
+//! Procedural actions that are not "add an object": binding a wrap deformer to its target, and
+//! tracing a clone generator's clones into splines.
 //! Each is in the command palette and the Create menu's Deformers submenu; the Properties
 //! section of the deformer has the same action as a button.
 
@@ -11,20 +12,29 @@ use crate::app::ModelApp;
 pub enum ProcAction {
     /// Bind the selected wrap deformer to its target as both are now.
     BindWrap,
+    /// One spline per clone of the selected clone generator, through where it is over the
+    /// timeline's playback range.
+    TracePaths,
+    /// One spline through the selected clone generator's clones as they are now.
+    ConnectClones,
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 1] = [ProcAction::BindWrap];
+    pub const ALL: [ProcAction; 3] = [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones];
 
     pub fn label(self) -> String {
         match self {
             ProcAction::BindWrap => tl!("Bind Wrap"),
+            ProcAction::TracePaths => tl!("Trace Clone Paths"),
+            ProcAction::ConnectClones => tl!("Connect Clones"),
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
             ProcAction::BindWrap => "deform.bind_wrap",
+            ProcAction::TracePaths => "clone.trace_paths",
+            ProcAction::ConnectClones => "clone.connect",
         }
     }
 }
@@ -40,8 +50,34 @@ pub fn wrap_target(app: &ModelApp) -> Option<ObjectId> {
     scene.children(sel).into_iter().find(|c| is_wrap(*c))
 }
 
+/// The clone generator the trace actions work on: the selected one, or the one holding the
+/// selected clone modifier.
+pub fn cloner_target(app: &ModelApp) -> Option<ObjectId> {
+    let scene = &app.doc.scene;
+    let sel = *app.selection.last()?;
+    let is_cloner = |id: ObjectId| matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. }));
+    if is_cloner(sel) {
+        return Some(sel);
+    }
+    scene.get(sel).and_then(|o| o.parent).filter(|p| is_cloner(*p))
+}
+
 pub fn run(app: &mut ModelApp, a: ProcAction) {
     match a {
+        ProcAction::TracePaths | ProcAction::ConnectClones => {
+            let Some(cloner) = cloner_target(app) else {
+                app.status = tl!("Select a clone generator to trace");
+                return;
+            };
+            let time = app.doc.scene.anim.time;
+            let mode = if a == ProcAction::TracePaths {
+                modelcraft_engine::trace::TraceMode::Paths { start: time.start, end: time.end, step: 1.0 }
+            } else {
+                modelcraft_engine::trace::TraceMode::Connect { closed: false }
+            };
+            // The status line shows the result or its warnings (clones left out).
+            app.run(Command::TraceClones { cloner, mode });
+        }
         ProcAction::BindWrap => match wrap_target(app) {
             None => app.status = tl!("Select a wrap deformer (or the mesh it is in) to bind"),
             Some(id) => {

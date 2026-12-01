@@ -49,6 +49,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for a in [Action::Save, Action::SaveAs, Action::SaveIncremental, Action::Import] {
                     action_button(app, ui, a);
                 }
+                crate::links_ui::menu(app, ui);
                 ui.menu_button(tl!("Asset Library"), |ui| {
                     for o in crate::assets_ui::ALL {
                         action_button(app, ui, Action::Assets(o));
@@ -918,6 +919,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::constraint_ui::properties(app, ui, id);
     crate::organize_ui::properties(app, ui, id);
     crate::hair_ui::properties(app, ui, id);
+    crate::links_ui::properties(app, ui, id);
     if let Some(target) = app.edit_target() {
         history(app, ui, target);
         crate::mesh_tools::section(app, ui);
@@ -999,7 +1001,7 @@ fn step_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, i: usize, op
                 set_name(ui, &r, tl!("Largest hole (edges, 0 for all)"));
                 Some(r)
             }
-            StepOp::Decimate { ratio } => Some(drag(ui, ratio, 0.005, 0.001..=1.0, tl!("Share of triangles kept"))),
+            StepOp::Decimate { ratio, .. } => Some(drag(ui, ratio, 0.005, 0.001..=1.0, tl!("Share of triangles kept"))),
             StepOp::Subdivide { levels } => {
                 ui.label(tl!("Levels"));
                 let r = ui.add(egui::DragValue::new(levels).range(1..=4));

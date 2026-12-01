@@ -1,0 +1,1 @@
+| 2026-11-30 | Decimate places merged vertices at the best point on the collapsed edge where both ends are free (UV and colour interpolated there), and keeps more detail where the sculpt mask is (keep weights on the decimate step); tests |

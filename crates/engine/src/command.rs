@@ -409,12 +409,21 @@ pub enum Command {
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// Splines through a clone generator's clones: their paths over a range of frames, or one
+    /// spline through them now ([`crate::trace`]).
+    TraceClones {
+        cloner: ObjectId,
+        #[serde(flatten)]
+        mode: crate::trace::TraceMode,
+    },
     /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
     /// ([`crate::attr_graph::GraphCommand`]).
     AttrGraph(crate::attr_graph::GraphCommand),
     /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
     /// ([`crate::pose::PoseCommand`]).
     Pose(crate::pose::PoseCommand),
+    /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
+    Link(crate::links::LinkCommand),
 }
 
 fn default_axis() -> u32 {
@@ -445,7 +454,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_symmetry", "Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z)"),
     (
         "add_deformer",
-        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target",
+        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
+    ),
+    (
+        "trace_clones",
+        "Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now)",
     ),
     ("add_cloner", "Add a clone generator (linear, radial, grid, honeycomb, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
@@ -477,7 +490,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
-        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio}): id, op",
+        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}): id, op",
     ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
@@ -632,8 +645,10 @@ impl Command {
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::TraceClones { .. } => "Trace clones".into(),
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
+            Command::Link(c) => c.label(),
         }
     }
 }

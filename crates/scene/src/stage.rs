@@ -67,6 +67,31 @@ impl LightKind {
     }
 }
 
+/// The shape of an area light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaShape {
+    /// `size` wide and `height` tall, facing along -Z.
+    #[default]
+    Rectangle,
+    /// A round panel `size` across, facing along -Z.
+    Disk,
+    /// A ball `size` across, shining every way.
+    Sphere,
+}
+
+impl AreaShape {
+    pub const ALL: [AreaShape; 3] = [AreaShape::Rectangle, AreaShape::Disk, AreaShape::Sphere];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AreaShape::Rectangle => "rectangle",
+            AreaShape::Disk => "disk",
+            AreaShape::Sphere => "sphere",
+        }
+    }
+}
+
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -87,6 +112,8 @@ pub struct LightData {
     pub softness: f32,
     /// Dome: an HDR or EXR panorama to light the scene with, instead of the flat colour.
     pub image: Option<String>,
+    /// Area: the shape that glows (a disk or sphere is `size` across and ignores `height`).
+    pub shape: AreaShape,
 }
 
 impl Default for LightData {
@@ -105,7 +132,7 @@ impl LightData {
             LightKind::Sun => (3.0, 0.5, 0.0),
             LightKind::Dome => (1.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None }
+        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -121,6 +148,7 @@ impl LightData {
             spread: num(self.spread, 1.0, 179.0, d.spread),
             softness: num(self.softness, 0.0, 1.0, d.softness),
             image: self.image.clone().filter(|p| p.len() <= 4096),
+            shape: self.shape,
         }
     }
 
@@ -564,6 +592,7 @@ mod tests {
             spread: 0.0,
             softness: 9.0,
             image: None,
+            shape: AreaShape::Disk,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
@@ -622,6 +651,15 @@ mod tests {
         // A camera saved before these settings reads with neutral ones.
         let old: CameraData = serde_json::from_str(r#"{"focal_length":35}"#).unwrap();
         assert_eq!((old.blades, old.distortion, old.white_balance), (0, 0.0, NEUTRAL_KELVIN));
+    }
+
+    #[test]
+    fn area_light_shapes_save_and_old_lights_are_rectangles() {
+        let json = serde_json::to_string(&LightData { shape: AreaShape::Sphere, ..LightData::of(LightKind::Area) }).unwrap();
+        assert_eq!(serde_json::from_str::<LightData>(&json).unwrap().shape, AreaShape::Sphere);
+        assert_eq!(serde_json::from_str::<LightData>(r#"{"kind":"area"}"#).unwrap().shape, AreaShape::Rectangle);
+        assert_eq!(LightData { shape: AreaShape::Disk, ..LightData::of(LightKind::Area) }.sanitized().shape, AreaShape::Disk);
+        assert_eq!(AreaShape::ALL.map(AreaShape::id), ["rectangle", "disk", "sphere"]);
     }
 
     #[test]

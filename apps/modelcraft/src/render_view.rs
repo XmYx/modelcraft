@@ -748,13 +748,19 @@ mod tests {
         wait_until_done(&mut h);
         let red = centre(&h);
         assert!(red[0] > red[1].saturating_add(40) && grey[0].abs_diff(grey[1]) < 30, "grey {grey:?} then red {red:?}");
-        // With live update off the image stays until Render is pressed.
+        // With live update off the image stays until Render is pressed. A render still finishing
+        // from before the switch is waited out first (on a busy machine it can take more than a
+        // frame or two); then an edit starts nothing and leaves the picture as it was.
         h.state_mut().render_view.live = false;
+        wait_until_done(&mut h);
+        let before = centre(&h);
         recolour(&mut h, 0.05);
-        h.step();
-        h.step();
-        assert!(!h.state().render_view.rendering());
-        assert_eq!(centre(&h), red);
+        for _ in 0..5 {
+            h.step();
+            assert!(!h.state().render_view.rendering(), "an edit with live update off starts no render");
+        }
+        assert_eq!(centre(&h), before);
+        assert_eq!(before, red, "the picture is still the red one");
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);

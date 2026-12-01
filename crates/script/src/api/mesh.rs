@@ -32,7 +32,7 @@ pub struct MeshBuilder {
 #[derive(Clone)]
 pub struct PositionEdit {
     id: modelcraft_engine::scene::ObjectId,
-    pos: Vec<Vec3>,
+    pub(crate) pos: Vec<Vec3>,
 }
 
 /// Refuse an array that would hold more than a script array may (nested arrays count too, so a

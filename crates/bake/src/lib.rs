@@ -575,6 +575,52 @@ pub fn bake(target: &Target, sources: &[Source], options: &Options, cancel: &Ato
     Ok(Output { maps, covered, missed: missed_total.load(Ordering::Relaxed) })
 }
 
+/// A mesh's own corner colours laid out on its UV layout: one colour map (`MapKind::Colour`,
+/// linear), each texel the colour interpolated across the face it falls in, spread `padding`
+/// texels past the layout's edges. The counterpart of reading a picture back into corner colours
+/// (`modelcraft_ops::paint::colors_from_picture`): both use the bake's layout (u across, v up).
+pub fn vertex_colour_map(mesh: &PolyMesh, width: u32, height: u32, padding: u32) -> Result<Baked, BakeError> {
+    if !mesh.has_uvs() {
+        return Err(BakeError::NoUvs);
+    }
+    let (width, height) = (width.clamp(1, MAX_SIDE), height.clamp(1, MAX_SIDE));
+    let texels = u64::from(width) * u64::from(height);
+    if texels > MAX_TEXELS {
+        return Err(BakeError::TooManyTexels(texels));
+    }
+    // Texel colours plus the cover list.
+    if texels * 32 > MAX_BYTES {
+        return Err(BakeError::TooLarge((texels * 32) >> 20));
+    }
+    let mut uvs: Vec<[Vec2; 3]> = Vec::new();
+    let mut cols: Vec<[[f32; 4]; 3]> = Vec::new();
+    for f in 0..mesh.face_count() as u32 {
+        let hs: Vec<u32> = mesh.face_half_edges(f).collect();
+        let Some(&h0) = hs.first() else { continue };
+        for w in hs.windows(2).skip(1) {
+            let corners = [h0, w[0], w[1]];
+            uvs.push(corners.map(|h| {
+                let uv = mesh.uv(h);
+                Vec2::new(uv.x, 1.0 - uv.y)
+            }));
+            cols.push(corners.map(|h| mesh.color(h)));
+        }
+    }
+    let cover = rasterize(&uvs, width, height);
+    let mut rgba = vec![[0.0f32; 4]; cover.len()];
+    let mut mask = vec![false; cover.len()];
+    for (i, c) in cover.iter().enumerate() {
+        let Some(t) = cols.get(c.tri as usize) else { continue };
+        let w = [1.0 - c.u - c.v, c.u, c.v];
+        if let (Some(px), Some(m)) = (rgba.get_mut(i), mask.get_mut(i)) {
+            *px = std::array::from_fn(|k| t[0][k] * w[0] + t[1][k] * w[1] + t[2][k] * w[2]);
+            *m = true;
+        }
+    }
+    pad(&mut rgba, &mask, width as usize, height as usize, padding);
+    Ok(Baked { kind: MapKind::Colour, width, height, rgba })
+}
+
 /// Spread the texels of `mask` outwards by `rounds` texels, each new one the mean of its
 /// neighbours that already have a value.
 fn pad(img: &mut [[f32; 4]], mask: &[bool], w: usize, h: usize, rounds: u32) {
@@ -923,6 +969,35 @@ mod tests {
         assert_eq!(MapKind::from_id("color"), Some(MapKind::Colour));
         assert_eq!(MapKind::from_id("shine"), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn vertex_colours_go_to_a_map_and_back_to_the_same_colours() {
+        // A plane coloured by where each corner is: red across u, green across v.
+        let mut g = Primitive::Plane { width: 2.0, depth: 2.0, segments: 6 }.build().unwrap();
+        let colors: Vec<[f32; 4]> = (0..g.corner_count() as u32)
+            .map(|h| {
+                let uv = g.uv(h);
+                [uv.x, uv.y, 0.25, 1.0]
+            })
+            .collect();
+        g.set_colors(&colors).unwrap();
+        let map = vertex_colour_map(&g, 64, 64, 2).unwrap();
+        assert_eq!(map.kind, MapKind::Colour);
+        let pixels: Vec<[f32; 4]> = map.rgba.clone();
+        let back = modelcraft_ops::paint::colors_from_picture(&g, 64, 64, &pixels).unwrap();
+        let again = modelcraft_ops::paint::set_corner_colors(&g, &back).unwrap();
+        // Linear colours went through 8-bit sRGB: within a couple of steps.
+        for (a, b) in again.corner_colors().iter().zip(g.corner_colors()) {
+            for k in 0..3 {
+                assert!((a[k] - b[k]).abs() < 0.03, "{a:?} vs {b:?}");
+            }
+        }
+        let mut bare = g.clone();
+        bare.clear_uvs();
+        assert!(matches!(vertex_colour_map(&bare, 8, 8, 0), Err(BakeError::NoUvs)));
+        let tiny = vertex_colour_map(&g, 0, 0, 0).unwrap();
+        assert_eq!((tiny.width, tiny.height), (1, 1), "sizes are clamped");
     }
 
     /// A box of `height` whose top is at y = 0, centred, 2 × 2 across.

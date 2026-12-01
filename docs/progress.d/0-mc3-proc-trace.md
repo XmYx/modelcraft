@@ -1,0 +1,1 @@
+| 2026-11-30 | Trace Clone Paths and Connect Clones: splines through where each clone of a clone generator goes over the playback range, or one spline through the clones as they are, in world space, one undo step, bounded before any work |
