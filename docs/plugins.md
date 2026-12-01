@@ -103,8 +103,14 @@ written in any language that compiles to WebAssembly (Rust, C, Zig, AssemblyScri
 
 The sandbox is strict:
 
-- a module may **import nothing**: it gets no files, network, clock or scene access; it works only
-  on the values it is handed and returns them;
+- a module may import only the host functions of the `modelcraft` module, and nothing else: no
+  files, network or clock. `scene_len() -> i32` and `scene_read(ptr, cap) -> i32` copy a JSON
+  snapshot of the scene (`{"objects": [{"id", "name", "type", "parent", "visible"}]}`) into its
+  memory; `command(ptr, len) -> i32` queues a command (the same JSON the command line and the
+  control channel take; it returns 0, or -1 when the plugin may not change the scene, -2 over a
+  cap of 10 000 commands or 16 MiB, -3 for bad text or memory); `log(ptr, len)` writes a console
+  line. The module never runs a command itself: when the call returns, ModelCraft runs what it
+  queued through the plugin's own permissions, all as **one undo step**;
 - every call has an instruction budget (2·10⁹ instructions), and memory is capped at 256 MiB;
   running out of either stops the call with an error, never a hang;
 - a module file is at most 4 MiB, checked before it is compiled, and a damaged one is an error.

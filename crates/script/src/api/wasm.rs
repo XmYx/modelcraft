@@ -12,9 +12,22 @@ use rhai::{Array, Dynamic, Engine, FLOAT};
 
 use super::mesh::{MeshHandle, PositionEdit};
 use crate::error::{R, rt};
-use crate::host::Shared;
+use crate::host::{LineKind, Shared};
 use crate::perm::Access;
 use crate::wasm::{MAX_MODULE_BYTES, WasmModule};
+use modelcraft_engine::Command;
+
+/// The scene as a module reads it: `{"objects": [{"id", "name", "type", "parent", "visible"}]}`,
+/// in tree order.
+fn scene_json(d: &mut modelcraft_engine::Document) -> String {
+    let objects: Vec<serde_json::Value> = d
+        .scene
+        .objects()
+        .iter()
+        .map(|o| serde_json::json!({"id": o.id.0, "name": o.name, "type": o.kind.type_name(), "parent": o.parent.map(|p| p.0), "visible": o.visible}))
+        .collect();
+    serde_json::json!({ "objects": objects }).to_string()
+}
 
 /// A loaded module (cheap to copy: copies share the instance).
 #[derive(Clone)]
@@ -48,7 +61,22 @@ pub(crate) fn register(engine: &mut Engine, s: &Rc<Shared>) {
         sh.check_time()?;
         let args: Vec<f64> = args.iter().map(number).collect::<R<_>>()?;
         let mut m = w.0.try_borrow_mut().map_err(|_| rt("the module is busy"))?;
-        let out = m.call(name, &args).map_err(rt)?;
+        let scene = if m.wants_scene() { sh.with_doc(scene_json)? } else { String::new() };
+        let may_edit = sh.policy.get().edit_scene;
+        let (out, commands, log) = m.call_with(name, &args, scene, may_edit).map_err(rt)?;
+        drop(m);
+        for line in &log {
+            sh.emit(LineKind::Print, line, None);
+        }
+        // What the module queued runs here, under the run's permissions, as one undo step.
+        if !commands.is_empty() {
+            let cmds: Vec<Command> = commands
+                .iter()
+                .enumerate()
+                .map(|(i, c)| serde_json::from_str::<Command>(c).map_err(|e| rt(format!("{name}: queued command {} is not a command: {e}", i + 1))))
+                .collect::<R<_>>()?;
+            sh.exec(Command::Batch { commands: cmds, label: Some(format!("Module {name}")) })?;
+        }
         Ok(match out.as_slice() {
             [] => Dynamic::UNIT,
             [one] => Dynamic::from_float(*one as FLOAT),
