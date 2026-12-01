@@ -633,6 +633,8 @@ mod sheet;
 pub use sheet::{MAX_BIRAIL_SECTIONS, polygon};
 mod project;
 pub use project::{CurveOnSurface, MAX_INTERPOLATION_POINTS, MAX_PROJECT_SAMPLES, interpolate, project_curve};
+mod rebuild;
+pub use rebuild::MAX_REBUILD_POINTS;
 
 #[cfg(test)]
 mod tests;
