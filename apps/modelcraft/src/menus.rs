@@ -22,7 +22,16 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
     vec![
         MeshGroup {
             name: tl!("Add Geometry"),
-            items: vec![Action::Extrude, Action::Inset, Action::Bevel, Action::Bridge, Action::FillHole, Action::Subdivide],
+            items: vec![
+                Action::Extrude,
+                Action::Inset,
+                Action::Bevel,
+                Action::Bridge,
+                Action::BridgeOp(crate::bridge_ui::Op::BridgeLoops),
+                Action::BridgeOp(crate::bridge_ui::Op::GridFill),
+                Action::FillHole,
+                Action::Subdivide,
+            ],
         },
         MeshGroup { name: tl!("Cut"), items: cut },
         MeshGroup { name: tl!("Merge and Remove"), items: vec![Action::Merge, Action::Collapse] },

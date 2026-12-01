@@ -437,6 +437,19 @@ pub enum StepOp {
     Connect {
         verts: Vec<u32>,
     },
+    /// Join two runs of border edges with `segments` rows of quads (a lone edge stands for its
+    /// whole border loop).
+    BridgeLoops {
+        edges: Vec<u32>,
+        #[serde(default = "one", skip_serializing_if = "u32_is_one")]
+        segments: u32,
+    },
+    /// Close the hole bordered by the edges with a grid of quads; `offset` turns the corners.
+    GridFill {
+        edges: Vec<u32>,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        offset: u32,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -786,6 +799,8 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::BridgeLoops { .. } => "Bridge edge loops",
+            StepOp::GridFill { .. } => "Grid fill",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
@@ -838,6 +853,7 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
+            StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
             StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
