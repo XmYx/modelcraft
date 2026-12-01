@@ -103,7 +103,9 @@ cache away.
 
 `add` gives a mesh a simulation (`rigid_active` falls and collides, `rigid_passive` is a collider
 that follows its keyed animation); `set_kind` replaces its settings; `bake` simulates from the start
-frame to the end frame and caches every frame, in one undo step. A rigid body's settings (`kind`
+frame to the end frame and caches every frame, in one undo step; `bake_all` bakes every simulation
+of the scene in scene order (the rigid world once; force objects and caches read from files are
+skipped), in one undo step, naming the simulation if one fails. A rigid body's settings (`kind`
 with `type: "rigid"`): `role`, `shape` (auto, box, sphere, hull, mesh; a mesh shape is for
 colliders), `mass` (kg), `friction`, `bounciness`, `linear_damping`, `angular_damping`,
 `velocity` and `spin` at the start, `can_sleep`, `gravity` and `ground` (a floor at that height),
