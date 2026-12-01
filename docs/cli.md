@@ -31,11 +31,14 @@ modelcraft-cli hair-bench --strands 1000000 [--gpu]   # grow guides, interpolate
 modelcraft-cli uv-pack-bench --islands 200    # pack random islands: time and utilisation
 ```
 
-Every command opens a `.modelcraft` project as it was saved and does not replay the undo history
-stored in it, so a script-made project with thousands of steps (bakes included) opens as fast as one
-without. Projects the CLI saves store no undo history. `--keep-history`, anywhere on the command
-line, opens and saves with the history as the app does (for example `convert --keep-history` to
-copy a project and its history). `recover` always keeps it.
+Commands that only read a project (`render`, `viewport`, `info`, `validate`, `uv`, `export-uv`,
+`export` to another format, `bake`, `bake-maps`, `hair-export`) open it as saved and do not replay
+the undo history stored in it, so a script-made project with thousands of steps (bakes included)
+opens as fast as one without. Commands that can save a project (`exec`, `run`, `run-script`,
+`batch-script`, `convert` and `export` to `.modelcraft`, `control`, `serve`, `mcp`, `recover`)
+rebuild the history and save it again, as the app does, so the app can still undo every step.
+`--no-history`, anywhere on the command line, makes them skip the replay and save without a history
+(for script-built projects whose history nobody will undo).
 
 ## Commands
 

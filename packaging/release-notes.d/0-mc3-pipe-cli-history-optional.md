@@ -1,1 +1,1 @@
-- `modelcraft-cli` opens projects without replaying their undo history, and saves them without one, so scripted projects open quickly; `--keep-history` keeps the history as the app does.
+- `modelcraft-cli` renders, exports and inspects projects without replaying their undo history, so scripted projects open quickly; `--no-history` also saves them without one.
