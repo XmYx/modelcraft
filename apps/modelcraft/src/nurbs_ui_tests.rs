@@ -224,3 +224,30 @@ fn a_hole_is_cut_with_a_curve_and_removed_from_properties() {
     assert_eq!(trims(&h, patch), 0, "{}", h.state().status);
     assert_eq!(h.state().doc.undo.len(), undo + 2);
 }
+
+#[test]
+fn selected_surfaces_are_stitched_from_properties_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Patch");
+    let a = h.state().selection[0];
+    // The second through the same command the palette runs.
+    h.state_mut()
+        .run(modelcraft_engine::Command::Procedural(modelcraft_engine::ProceduralCommand::AddGenerator { kind: "nurbs_patch".into(), inputs: vec![] }));
+    let b = *h.state().selection.last().unwrap();
+    assert_ne!(a, b);
+    h.state_mut().doc.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(2.0, 0.0, 0.0);
+    // One surface selected: no stitch button.
+    h.run();
+    assert!(h.query_by_label("Stitch Selected Surfaces").is_none());
+    h.state_mut().selection = vec![a, b];
+    h.run();
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Stitch Selected Surfaces").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "{}", h.state().status);
+    assert!(h.state().doc.scene.objects().iter().any(|o| o.name.starts_with("Stitched")));
+    assert!(!h.state().doc.scene.get(a).unwrap().visible);
+}

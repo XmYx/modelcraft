@@ -28,6 +28,7 @@ pub mod hair;
 pub mod links;
 pub mod liquid_surface;
 pub mod nurbs_object;
+pub mod nurbs_stitch;
 pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;

@@ -95,6 +95,11 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
             app.run(Command::Procedural(ProceduralCommand::RemoveTrim { id, index }));
         }
     }
+    // With other surfaces selected too: join them all into one mesh without cracks.
+    let surfaces: Vec<ObjectId> = app.selection.iter().copied().filter(|s| app.doc.scene.get(*s).is_some_and(|o| o.kind.makes_geometry())).collect();
+    if surfaces.len() >= 2 && ui.button(tl!("Stitch Selected Surfaces")).clicked() {
+        app.run(Command::Procedural(ProceduralCommand::StitchNurbs { ids: surfaces, gap: 0.0 }));
+    }
     note(
         ui,
         tl!(
