@@ -39,6 +39,7 @@ pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
 pub mod spline;
+mod spline_bool;
 pub mod stage;
 pub mod trace;
 mod undo;
@@ -157,6 +158,8 @@ mod sim_tear_tests;
 mod sim_tests;
 #[cfg(test)]
 mod sound_tests;
+#[cfg(test)]
+mod spline_bool_tests;
 #[cfg(test)]
 mod spline_explode_tests;
 #[cfg(test)]

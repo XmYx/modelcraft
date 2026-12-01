@@ -50,6 +50,9 @@ pub enum SplineCommand {
     SetGenerator { id: ObjectId, generator: SplineGen },
     /// A mesh object with a flat face filling the closed curves of a spline (holes by nesting).
     ToMesh { id: ObjectId },
+    /// A new spline: the closed curves of the first spline combined with each of the others in
+    /// turn (union, subtract, intersect) in the first one's plane.
+    Boolean { ids: Vec<ObjectId>, mode: modelcraft_ops::boolean::BoolOp },
 }
 
 /// The `op` names of the `spline` command with one-line descriptions.
@@ -65,6 +68,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Change a generator's options: id, generator {kind: extrude {distance, axis, steps, cap_start, cap_end} | revolve {angle, steps, axis, caps} | loft {steps, smooth, caps, points} | sweep {end_scale, twist, roll, caps}}",
     ),
     ("to_mesh", "Make a mesh object with a flat face filling the closed curves of a spline (holes by nesting): id"),
+    ("boolean", "A new spline combining the closed curves of splines in the first one's plane: ids, mode (union, subtract, intersect)"),
     (
         "edit",
         "Edit the points of a spline: id, edit {edit: append {segment, knot, kind?} | move_knots {moves [{at {segment, knot}, pos}]} | translate {knots, by} | set_handle {at, side (in, out), offset} | set_mode {at, mode (free, aligned, mirrored, auto)} | set_kind {segment, kind} | set_closed {segment, closed} | insert {segment, u} | remove {knots} | add_segment {segment} | remove_segment {segment} | reverse {segment} | chamfer {knots, distance} | fillet {knots, radius} | to_polygon {tess}}",
@@ -85,6 +89,8 @@ fn edit_label(e: &SplineEdit) -> &'static str {
         SplineEdit::Chamfer { .. } => "Chamfer spline points",
         SplineEdit::Fillet { .. } => "Fillet spline points",
         SplineEdit::ToPolygon { .. } => "Convert spline to polygon",
+        SplineEdit::Offset { .. } => "Offset spline",
+        SplineEdit::Outline { .. } => "Outline spline",
     }
 }
 
@@ -100,13 +106,14 @@ impl SplineCommand {
             SplineCommand::AddGenerator { kind, .. } => format!("Add {kind}"),
             SplineCommand::SetGenerator { .. } => "Spline generator settings".into(),
             SplineCommand::ToMesh { .. } => "Spline to mesh".into(),
+            SplineCommand::Boolean { .. } => "Spline boolean".into(),
         }
     }
 
     /// The object the command changes (for the lock check).
     pub fn target(&self) -> Option<ObjectId> {
         match self {
-            SplineCommand::Add { .. } | SplineCommand::AddGenerator { .. } => None,
+            SplineCommand::Add { .. } | SplineCommand::AddGenerator { .. } | SplineCommand::Boolean { .. } => None,
             SplineCommand::SetPrimitive { id, .. }
             | SplineCommand::SetTessellation { id, .. }
             | SplineCommand::MakeEditable { id }
@@ -193,6 +200,7 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
             doc.scene.edit(new)?.transform = transform;
             out.created.push(new);
         }
+        SplineCommand::Boolean { ids, mode } => crate::spline_bool::boolean(doc, ids, *mode, out)?,
         SplineCommand::SetGenerator { id, generator } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::SplineGenerator { generator: g } => *g = generator.sanitized(),
             _ => return invalid("not a spline generator"),
