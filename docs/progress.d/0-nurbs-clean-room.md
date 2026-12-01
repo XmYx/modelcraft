@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel clean-room pass: the basis is evaluated straight from the Cox–de Boor recurrence, the docs cite the papers (Cox, de Boor, Versprille, Tiller, Boehm) instead of textbook listings, and knot vectors that repeat a value more than degree + 1 times are refused |

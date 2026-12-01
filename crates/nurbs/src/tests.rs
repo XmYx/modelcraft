@@ -151,6 +151,10 @@ fn hostile_curves_and_surfaces_are_refused() {
     assert!(Curve::new(2, clamped_knots(3, 2), vec![DVec3::ZERO, DVec3::NAN, Y], vec![1.0; 3]).is_err(), "NaN point");
     assert!(Curve::new(2, clamped_knots(3, 2), p.clone(), vec![1.0; 2]).is_err(), "weights missing");
     assert!(Curve::circle(DVec3::ZERO, X, Y, 0.0).is_err());
+    // 0.5 three times is more than degree + 1 for a degree-1 curve.
+    let four = vec![DVec3::ZERO, X, Y, Z];
+    assert!(Curve::new(1, vec![0.0, 0.0, 0.5, 0.5, 0.5, 1.0], four.clone(), vec![1.0; 4]).is_err(), "knot repeated too often");
+    assert!(Curve::new(1, vec![0.0, 0.0, 0.5, 0.5, 1.0, 1.0], four, vec![1.0; 4]).is_ok(), "degree + 1 is allowed");
     assert!(Surface::new((1, 1), (vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]), (2, 3), vec![DVec3::ZERO; 4], vec![1.0; 4]).is_err());
     assert!(Surface::extrude(&unit_circle(), DVec3::ZERO).is_err());
     assert!(Surface::revolve(&unit_circle(), DVec3::ZERO, DVec3::ZERO, 1.0).is_err());
@@ -167,4 +171,23 @@ fn hostile_curves_and_surfaces_are_refused() {
     assert!(serde_json::from_str::<Curve>(&broken).is_err());
     let s = Surface::extrude(&c, Z).unwrap();
     assert_eq!(serde_json::from_str::<Surface>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+}
+
+#[test]
+fn the_basis_matches_the_closed_form_uniform_cubic() {
+    // Uniform knots 0..=7, degree 3, u in the middle of span 3: the four cubic pieces at t = 1/2
+    // are (1 - t)³/6, (3t³ - 6t² + 4)/6, (-3t³ + 3t² + 3t + 1)/6 and t³/6.
+    let knots: Vec<f64> = (0..8).map(f64::from).collect();
+    let n = super::basis(&knots, 3, 3.5, 3);
+    let expected = [1.0 / 48.0, 23.0 / 48.0, 23.0 / 48.0, 1.0 / 48.0];
+    for (a, b) in n.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-12, "{n:?}");
+    }
+    // At the knot t = 3 the cubic starting there is still zero: 1/6, 2/3, 1/6, 0.
+    let at_knot = super::basis(&knots, 3, 3.0, 3);
+    for (a, b) in at_knot.iter().zip([1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0, 0.0]) {
+        assert!((a - b).abs() < 1e-12, "{at_knot:?}");
+    }
+    // A degree-0 basis is just 1.
+    assert_eq!(super::basis(&knots, 3, 3.5, 0), vec![1.0]);
 }
