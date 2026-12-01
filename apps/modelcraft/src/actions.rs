@@ -303,6 +303,8 @@ pub fn deformer_label(d: &str) -> String {
         "shrink_wrap" => tl!("Shrink Wrap"),
         "collide" => tl!("Collision"),
         "wrap" => tl!("Wrap"),
+        "along_spline" => tl!("Along Spline"),
+        "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }

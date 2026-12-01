@@ -210,8 +210,14 @@ impl Evaluator {
                 // The shrink-wrap targets of the deformer stack, evaluated first. A target that
                 // is being evaluated already (a loop of wraps) is read undeformed.
                 let mut targets = crate::rig::Targets::new();
+                let mut curves = crate::rig::Curves::new();
                 self.active.push(id);
                 for t in crate::rig::stack_targets(scene, id) {
+                    if scene.is_spline(t) {
+                        let first = self.spline(scene, t).and_then(|s| s.lines.first().map(|l| l.points.clone())).unwrap_or_default();
+                        curves.insert(t, Arc::new(first));
+                        continue;
+                    }
                     if self.active.contains(&t) {
                         self.cycle_hits += 1;
                         targets.insert(t, self.steps_output(scene, t, usize::MAX).mesh);
@@ -226,7 +232,7 @@ impl Evaluator {
                         message: "shrink-wrap targets form a loop; where it closes, the target is used as it is before its own deformers".into(),
                     });
                 }
-                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets);
+                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets, &curves);
                 if let Some(m) = skinned {
                     e.mesh = Arc::new(m);
                 }
