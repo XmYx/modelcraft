@@ -102,3 +102,53 @@ fn nurbs_commands_and_objects_round_trip_as_json() {
     assert_ne!(broken, text);
     assert!(serde_json::from_str::<Generator>(&broken).is_err());
 }
+
+fn mesh_area(m: &modelcraft_ops::PolyMesh) -> f32 {
+    let mut a = 0.0;
+    for f in 0..m.face_count() as u32 {
+        let p: Vec<glam::Vec3> = m.face_vertices(f).map(|i| m.position(i)).collect();
+        for k in 1..p.len().saturating_sub(1) {
+            a += (p[k] - p[0]).cross(p[k + 1] - p[0]).length() * 0.5;
+        }
+    }
+    a
+}
+
+#[test]
+fn a_closed_nurbs_spline_trims_a_nurbs_object_and_the_trim_stays_live() {
+    use crate::SplineCommand;
+    use modelcraft_scene::Transform;
+    let mut d = Document::new();
+    let patch = add(&mut d, "nurbs_patch");
+    let ring = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_circle".into(), parent: None, name: None })).unwrap().created[0];
+    d.scene.edit(ring).unwrap().transform = Transform { translation: glam::Vec3::Y, scale: glam::Vec3::splat(0.5), ..Transform::default() };
+    let area = |d: &mut Document| mesh_area(&d.eval.evaluate(&d.scene, patch).mesh);
+    assert!((area(&mut d) - 4.0).abs() < 1e-3);
+    // A hole of radius 0.5 m, from the JSON command: one undo step.
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"procedural","op":"trim_nurbs","id":{},"spline":{},"direction":[0,-1,0],"hole":true}}"#, patch.0, ring.0);
+    d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
+    let holed = 4.0 - std::f32::consts::PI * 0.25;
+    assert!((area(&mut d) - holed).abs() < 0.01, "{} vs {holed}", area(&mut d));
+    // Live: raise a corner control point; the hole is still cut from the bent surface.
+    d.execute(Command::Procedural(ProceduralCommand::SetNurbsPoint { id: patch, index: 0, position: [-1.0, 0.5, -1.0], weight: 1.0 })).unwrap();
+    let e = d.eval.evaluate(&d.scene, patch);
+    assert!(e.errors.is_empty(), "{:?}", e.errors);
+    assert!(mesh_area(&e.mesh) < 4.0, "still holed");
+    // Removed: the whole patch again (bent); then the same ring as the outline: a disc.
+    d.execute(Command::Procedural(ProceduralCommand::RemoveTrim { id: patch, index: 0 })).unwrap();
+    d.execute(Command::Undo).unwrap();
+    d.execute(Command::Undo).unwrap();
+    d.execute(Command::Procedural(ProceduralCommand::RemoveTrim { id: patch, index: 0 })).unwrap();
+    assert!((area(&mut d) - 4.0).abs() < 1e-3);
+    d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: patch, spline: ring, direction: Some([0.0, -1.0, 0.0]), hole: false })).unwrap();
+    let disc = std::f32::consts::PI * 0.25;
+    assert!((area(&mut d) - disc).abs() < 0.01, "{} vs {disc}", area(&mut d));
+    // Refused: an open spline, a target that is not a NURBS object, a trim that is not there.
+    let open = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_curve".into(), parent: None, name: None })).unwrap().created[0];
+    d.scene.edit(open).unwrap().transform = Transform { translation: glam::Vec3::Y, scale: glam::Vec3::splat(0.2), ..Transform::default() };
+    assert!(d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: patch, spline: open, direction: Some([0.0, -1.0, 0.0]), hole: true })).is_err());
+    assert!(d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: ring, spline: ring, direction: None, hole: true })).is_err());
+    assert!(d.execute(Command::Procedural(ProceduralCommand::RemoveTrim { id: patch, index: 5 })).is_err());
+}

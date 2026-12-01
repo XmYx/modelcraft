@@ -191,3 +191,36 @@ fn a_curve_is_projected_onto_a_surface_from_the_palette() {
         h.run();
     }
 }
+
+#[test]
+fn a_hole_is_cut_with_a_curve_and_removed_from_properties() {
+    let trims = |h: &egui_kittest::Harness<'static, crate::app::ModelApp>, id| match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => trims.len(),
+        other => panic!("not a NURBS object: {other:?}"),
+    };
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Cut Hole with Curve");
+    assert!(h.state().status.contains("NURBS"), "{}", h.state().status);
+    palette(&mut h, "Add NURBS Patch");
+    let patch = h.state().selection[0];
+    palette(&mut h, "Add NURBS Circle Spline");
+    let ring = h.state().selection[0];
+    // A small ring, so the view's slant still lands it on the patch.
+    h.state_mut().doc.scene.edit(ring).unwrap().transform.scale = glam::Vec3::splat(0.3);
+    h.state_mut().selection = vec![patch, ring];
+    h.run();
+    let undo = h.state().doc.undo.len();
+    palette(&mut h, "Cut Hole with Curve");
+    assert_eq!(trims(&h, patch), 1, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // The trim is listed on the patch, with a button that removes it.
+    h.state_mut().selection = vec![patch];
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Remove Trim 1").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(trims(&h, patch), 0, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 2);
+}

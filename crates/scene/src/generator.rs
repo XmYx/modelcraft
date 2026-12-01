@@ -127,6 +127,9 @@ pub enum Generator {
         shape: NurbsShape,
         surface: modelcraft_nurbs::Surface,
         tolerance: f32,
+        /// Closed curves in the surface's parameters that cut it (outlines kept, holes cut).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trims: Vec<crate::nurbs_trim::Trim>,
     },
 }
 
@@ -179,7 +182,7 @@ impl Generator {
             "wireframe" => Generator::Wireframe { atom_radius: 0.05, bond_radius: 0.02, sides: 8, atoms: true, bonds: true },
             _ => {
                 let shape = NurbsShape::from_kind(kind)?;
-                Generator::Nurbs { shape, surface: shape.surface().ok()?, tolerance: NURBS_TOLERANCE }
+                Generator::Nurbs { shape, surface: shape.surface().ok()?, tolerance: NURBS_TOLERANCE, trims: Vec::new() }
             }
         })
     }
@@ -265,10 +268,11 @@ impl Generator {
                 atoms: *atoms,
                 bonds: *bonds,
             },
-            Generator::Nurbs { shape, surface, tolerance } => Generator::Nurbs {
+            Generator::Nurbs { shape, surface, tolerance, trims } => Generator::Nurbs {
                 shape: *shape,
                 surface: surface.clone(),
                 tolerance: finite(*tolerance, NURBS_TOLERANCE).abs().clamp(nurbs_object::TOLERANCE_RANGE.0, nurbs_object::TOLERANCE_RANGE.1),
+                trims: trims.iter().take(crate::nurbs_trim::MAX_TRIMS).cloned().collect(),
             },
         }
     }
@@ -343,7 +347,7 @@ impl Generator {
             Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => {
                 wireframe::wireframe(first()?, &wireframe::Wireframe { atom_radius, bond_radius, sides, atoms, bonds }).map(|m| (m, Vec::new()))
             }
-            Generator::Nurbs { surface, tolerance, .. } => nurbs_object::tessellate(&surface, tolerance),
+            Generator::Nurbs { surface, tolerance, trims, .. } => crate::nurbs_trim::tessellate_trimmed(&surface, &trims, tolerance),
         }
     }
 
