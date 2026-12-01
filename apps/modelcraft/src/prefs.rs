@@ -31,6 +31,8 @@ pub struct Prefs {
     pub show_axes: bool,
     pub show_wire: bool,
     pub show_patches: bool,
+    /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
+    pub gpu_subdivision: bool,
     pub unit: crate::prefs_ui::Unit,
     /// Interface language code; `None` follows the system.
     pub language: Option<String>,
@@ -59,6 +61,7 @@ impl Default for Prefs {
             show_axes: true,
             show_wire: true,
             show_patches: false,
+            gpu_subdivision: true,
             unit: Default::default(),
             language: None,
             shortcuts: Default::default(),

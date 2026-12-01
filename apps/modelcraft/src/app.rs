@@ -248,6 +248,8 @@ pub struct ModelApp {
     pub stroke: Option<crate::viewport::StrokeInput>,
     pub show_wire: bool,
     pub show_patches: bool,
+    /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
+    pub gpu_subdivision: bool,
     /// How the viewport draws surfaces (an object's Display tag overrides it).
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
@@ -447,6 +449,7 @@ impl ModelApp {
             stroke: None,
             show_wire: true,
             show_patches: false,
+            gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
             coord: Default::default(),
@@ -573,6 +576,7 @@ impl ModelApp {
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
+        self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
         crate::i18n::set_language(self.language.as_deref());
@@ -592,6 +596,7 @@ impl ModelApp {
         let (shelf, grid, axes, wire, patches, unit, language) =
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
+        let gpu_subdivision = self.gpu_subdivision;
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
@@ -604,6 +609,7 @@ impl ModelApp {
                 p.show_axes = axes;
                 p.show_wire = wire;
                 p.show_patches = patches;
+                p.gpu_subdivision = gpu_subdivision;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
