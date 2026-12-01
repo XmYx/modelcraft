@@ -71,6 +71,7 @@ pub fn mesh_data_in(m: &PolyMesh, max_runs: usize) -> MeshData {
         (0..faces).into_par_iter().with_min_len(4096).map(|f| m.face_normal(f)).collect()
     };
     let cos = SMOOTH_ANGLE_DEG.to_radians().cos();
+    let hard = m.has_edge_tags() && (0..m.edge_count() as u32).any(|e| m.edge_hard(e));
     let build = |from: u32, to: u32| -> MeshData {
         let mut out = MeshData { vertices: Vec::new(), indices: Vec::new() };
         for f in from..to {
@@ -80,10 +81,20 @@ pub fn mesh_data_in(m: &PolyMesh, max_runs: usize) -> MeshData {
             for h in m.face_half_edges(f) {
                 let v = m.origin(h);
                 let mut sum = Vec3::ZERO;
-                for g in m.vertex_faces(v) {
-                    let ng = fnorm.get(g as usize).copied().unwrap_or(Vec3::ZERO);
-                    if ng.dot(nf) >= cos {
-                        sum += ng;
+                if hard {
+                    // Hard edges split the fan: only the faces reachable without crossing one.
+                    for g in fan(m, h) {
+                        let ng = fnorm.get(g as usize).copied().unwrap_or(Vec3::ZERO);
+                        if ng.dot(nf) >= cos {
+                            sum += ng;
+                        }
+                    }
+                } else {
+                    for g in m.vertex_faces(v) {
+                        let ng = fnorm.get(g as usize).copied().unwrap_or(Vec3::ZERO);
+                        if ng.dot(nf) >= cos {
+                            sum += ng;
+                        }
                     }
                 }
                 let normal = sum.normalize_or(nf);
@@ -108,6 +119,43 @@ pub fn mesh_data_in(m: &PolyMesh, max_runs: usize) -> MeshData {
         let base = out.vertices.len() as u32;
         out.vertices.extend_from_slice(&piece.vertices);
         out.indices.extend(piece.indices.iter().map(|i| i + base));
+    }
+    out
+}
+
+/// The faces around the origin of half-edge `h` that can be reached from its face without
+/// crossing a hard edge or a border, its own face first. Bounded by the number of corners.
+fn fan(m: &PolyMesh, h: u32) -> Vec<u32> {
+    let f0 = m.face_of(h);
+    let mut out = vec![f0];
+    let limit = modelcraft_mesh::MAX_POLYGON_CORNERS;
+    // One way round: across the edge `h` itself, then on.
+    let mut cur = h;
+    for _ in 0..limit {
+        if m.edge_hard(m.edge_of(cur)) {
+            break;
+        }
+        let t = m.twin(cur);
+        let g = m.face_of(t);
+        if g == modelcraft_mesh::NONE || g == f0 {
+            break;
+        }
+        out.push(g);
+        cur = m.next(t);
+    }
+    // The other way: across the edge that arrives at the corner.
+    let mut cur = m.prev(h);
+    for _ in 0..limit {
+        if m.edge_hard(m.edge_of(cur)) {
+            break;
+        }
+        let t = m.twin(cur);
+        let g = m.face_of(t);
+        if g == modelcraft_mesh::NONE || out.contains(&g) {
+            break;
+        }
+        out.push(g);
+        cur = m.prev(t);
     }
     out
 }
@@ -213,6 +261,30 @@ mod tests {
         let pos = vec![p(-1., -1., -1.), p(1., -1., -1.), p(1., 1., -1.), p(-1., 1., -1.), p(-1., -1., 1.), p(1., -1., 1.), p(1., 1., 1.), p(-1., 1., 1.)];
         let faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [0, 4, 7, 3]];
         PolyMesh::build(pos, faces.iter().map(|f| Polygon::new(f.to_vec())).collect()).unwrap().0
+    }
+
+    #[test]
+    fn hard_edges_split_the_shading_where_auto_smoothing_would_blend() {
+        // Two quads bent by 20 degrees along x = 0: smooth across the fold until it is marked hard.
+        let (c, sn) = (20f32.to_radians().cos(), 20f32.to_radians().sin());
+        let pos = vec![
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(-1.0, 0.0, 1.0),
+            Vec3::new(c, sn, 0.0),
+            Vec3::new(c, sn, 1.0),
+        ];
+        let m = PolyMesh::build(pos, vec![Polygon::new(vec![0, 3, 2, 1]), Polygon::new(vec![1, 2, 5, 4])]).unwrap().0;
+        let at_fold = |d: &MeshData| -> Vec<Vec3> { d.vertices.iter().filter(|v| v.pos[0].abs() < 1e-6).map(|v| Vec3::from(v.normal)).collect() };
+        let smooth = at_fold(&mesh_data(&m));
+        assert_eq!(smooth.len(), 4);
+        assert!(smooth.iter().all(|n| n.distance(smooth[0]) < 1e-5), "auto smoothing blends the fold: {smooth:?}");
+        let mut hard = m.clone();
+        let fold = hard.find_edge(1, 2).unwrap();
+        hard.update_edge_tags(&[fold], |t| t.hard = true);
+        let split = at_fold(&mesh_data(&hard));
+        assert!(split.iter().any(|n| n.distance(split[0]) > 0.1), "a hard edge keeps each side's own normal: {split:?}");
     }
 
     #[test]

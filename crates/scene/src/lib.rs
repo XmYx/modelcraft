@@ -450,6 +450,17 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "u32_is_zero")]
         offset: u32,
     },
+    /// Give the listed edges a subdivision crease (0 smooth; 1 sharp for one level; 10 or more
+    /// sharp at every level).
+    SetCrease {
+        edges: Vec<u32>,
+        crease: f32,
+    },
+    /// Mark the listed edges hard (shading breaks across them) or soft again.
+    SetHard {
+        edges: Vec<u32>,
+        hard: bool,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -801,6 +812,9 @@ impl StepOp {
             StepOp::Connect { .. } => "Connect vertices",
             StepOp::BridgeLoops { .. } => "Bridge edge loops",
             StepOp::GridFill { .. } => "Grid fill",
+            StepOp::SetCrease { .. } => "Edge crease",
+            StepOp::SetHard { hard: true, .. } => "Hard edges",
+            StepOp::SetHard { .. } => "Soft edges",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
@@ -854,6 +868,7 @@ impl StepOp {
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
             StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
+            StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
             StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
