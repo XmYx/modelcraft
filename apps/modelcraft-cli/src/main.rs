@@ -6,11 +6,11 @@
 mod bake_cmd;
 mod bench_cmd;
 mod hair_cmd;
+#[cfg(test)]
+mod history_tests;
 mod macro_cmd;
 mod render_cmd;
 mod script_cmd;
-#[cfg(test)]
-mod history_tests;
 #[cfg(test)]
 mod script_library_tests;
 #[cfg(test)]
