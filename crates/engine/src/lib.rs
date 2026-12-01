@@ -17,6 +17,9 @@ mod deformers;
 mod document;
 mod groups;
 pub mod hair;
+mod hair_import;
+#[cfg(test)]
+mod hair_import_tests;
 mod layers;
 pub mod links;
 pub mod organize;
