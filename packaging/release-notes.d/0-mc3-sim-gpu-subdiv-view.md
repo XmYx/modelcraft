@@ -1,0 +1,1 @@
+- Smooth Cages are subdivided on the graphics card in the viewport, so animated, sculpted or simulated cages play back without subdividing them again on the processor every frame. Preferences > Display > Subdivide Smooth Cages on the GPU turns it off.
