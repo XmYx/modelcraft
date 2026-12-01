@@ -1133,6 +1133,7 @@ impl ModelApp {
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
+            Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
@@ -1317,7 +1318,7 @@ impl ModelApp {
     pub fn open_dialog(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("ModelCraft", &["modelcraft"])
-            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd"])
+            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"])
             .pick_file()
         {
             self.open_path(p);
@@ -1325,13 +1326,17 @@ impl ModelApp {
     }
 
     fn import_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd"]).pick_file() {
+        if let Some(p) =
+            rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"]).pick_file()
+        {
             self.run(Command::Import { path: p.display().to_string(), up: self.exchange.up, scale: self.exchange.scale });
         }
     }
 
     fn export_dialog(&mut self, ext: &str) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("model.{ext}")).save_file() {
+        // USD is written as text (.usda) or as a package (.usdz).
+        let exts: &[&str] = if ext == "usda" { &["usda", "usdz"] } else { &[ext] };
+        if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), exts).set_file_name(format!("model.{ext}")).save_file() {
             match self.doc.export_with(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
                 Ok(()) => self.status = crate::tlf!("Exported {file}", file = p.display()),
                 Err(e) => self.status = crate::tlf!("Export failed: {error}", error = e),

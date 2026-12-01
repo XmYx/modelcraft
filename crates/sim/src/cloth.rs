@@ -99,6 +99,14 @@ pub struct ClothSettings {
     /// both sides of it are removed. 0 is off; otherwise 1.05 to 100. Soft bodies do not tear.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub tear: f32,
+    /// Push the rigid bodies it touches: the cloth bakes together with the rigid world, and its
+    /// weight and the knocks it gives move the active bodies. Off: bodies are fixed obstacles.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub push: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -135,6 +143,7 @@ impl Default for ClothSettings {
             shape: 0.0,
             inflate: 1.0,
             tear: 0.0,
+            push: false,
         }
     }
 }
@@ -214,10 +223,6 @@ pub struct ClothGrab {
     pub hold: bool,
 }
 
-fn is_false(v: &bool) -> bool {
-    !*v
-}
-
 impl ClothGrab {
     /// A straight move of `vertices` by `offset` over `frames` frames from `start`.
     pub fn linear(vertices: Vec<u32>, radius: f32, start: f64, offset: [f32; 3], frames: u32, hold: bool) -> ClothGrab {
@@ -290,7 +295,7 @@ fn stiffness_omega(stiffness: f32, hz: f32, dt: f32) -> Option<f32> {
 }
 
 /// One collider mesh at one frame: world-space positions and its triangles.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ColliderMesh {
     pub positions: Arc<Vec<Vec3>>,
     pub triangles: Arc<Vec<[u32; 3]>>,
@@ -388,6 +393,14 @@ pub struct ClothSolver {
     self_hash: SpatialHash,
     /// The grabs of the settings, as they run.
     grab_runs: Vec<GrabRun>,
+    /// Colliders are set before every step from outside ([`ClothSolver::set_step_colliders`]),
+    /// not read from the provider once a frame.
+    external: bool,
+    /// The step being taken, seconds (for turning contact corrections into impulses).
+    step_dt: f32,
+    /// Per collider of this step: the impulse the cloth gave it (N·s) and that impulse's moment
+    /// about the world origin, summed over every contact. Kept only with external colliders.
+    impulses: Vec<(Vec3, Vec3)>,
     /// Force objects of the scene that act on the cloth.
     forces: crate::forces::ForceSet,
     /// Soft bodies: the enclosed volume at rest, the shape to match and scratch space.
@@ -585,6 +598,9 @@ impl ClothSolver {
             stamp_now: 0,
             self_hash: SpatialHash::new(thickness * 2.0),
             grab_runs: Vec::new(),
+            external: false,
+            step_dt: 0.0,
+            impulses: Vec::new(),
             forces: crate::forces::ForceSet::default(),
             rest_volume,
             shape,
@@ -702,6 +718,70 @@ impl ClothSolver {
             return;
         }
         self.coll_built_static = same;
+        self.rebuild_collider_hash();
+    }
+
+    /// The settings the cloth runs with (sanitized).
+    pub fn settings(&self) -> &ClothSettings {
+        &self.desc.settings
+    }
+
+    /// Every vertex's mass, kilograms (pinned vertices included).
+    pub fn vertex_masses(&self) -> Vec<f32> {
+        self.w.iter().map(|w| 1.0 / w.max(1e-9)).collect()
+    }
+
+    /// Take the colliders from [`ClothSolver::set_step_colliders`] before every step instead of
+    /// from the provider once a frame, and record the impulses the cloth gives them.
+    pub fn drive_colliders(&mut self) {
+        self.external = true;
+        self.provider = None;
+    }
+
+    /// The colliders of the next step: where each one is at its start (`prev`) and its end
+    /// (`cur`), in the same order. A collider whose point count differs between the two is
+    /// taken as still at `cur`. Only for a cloth that [`ClothSolver::drive_colliders`].
+    pub fn set_step_colliders(&mut self, prev: Vec<ColliderMesh>, cur: Vec<ColliderMesh>) {
+        if !self.external {
+            return;
+        }
+        let mut left = MAX_COLLIDER_TRIANGLES;
+        let mut keep = Vec::with_capacity(cur.len());
+        for c in &cur {
+            let k = c.triangles.len() <= left && self.desc.settings.collide;
+            if k {
+                left -= c.triangles.len();
+            }
+            keep.push(k);
+        }
+        // A dropped collider stays in its slot with no triangles, so the impulses keep the
+        // order the caller gave.
+        let empty = |c: &ColliderMesh| ColliderMesh { positions: c.positions.clone(), triangles: Arc::new(Vec::new()) };
+        self.cur = cur.iter().zip(&keep).map(|(c, k)| if *k { c.clone() } else { empty(c) }).collect();
+        self.prev = prev
+            .into_iter()
+            .zip(&self.cur)
+            .map(
+                |(p, c)| {
+                    if p.positions.len() == c.positions.len() { ColliderMesh { positions: p.positions, triangles: c.triangles.clone() } } else { c.clone() }
+                },
+            )
+            .collect();
+        self.prev.resize_with(self.cur.len(), Default::default);
+        self.coll_built_static = false;
+        self.impulses.clear();
+        self.impulses.resize(self.cur.len(), (Vec3::ZERO, Vec3::ZERO));
+        self.rebuild_collider_hash();
+    }
+
+    /// The impulse the cloth gave each collider over the last step (N·s) and its moment about the
+    /// world origin, in the order of [`ClothSolver::set_step_colliders`]; zero afterwards.
+    pub fn take_impulses(&mut self) -> Vec<(Vec3, Vec3)> {
+        let n = self.impulses.len();
+        std::mem::replace(&mut self.impulses, vec![(Vec3::ZERO, Vec3::ZERO); n])
+    }
+
+    fn rebuild_collider_hash(&mut self) {
         // Rebuild the hash over every triangle, covering where it was and where it goes. Its cell
         // is about the size of a typical triangle (sampled, so a huge collider costs little).
         let total: usize = self.cur.iter().map(|c| c.triangles.len()).sum();
@@ -1015,6 +1095,17 @@ impl ClothSolver {
                     out -= tangent / tl * tl.min(mu * moved.length());
                 }
                 self.p[i] = out;
+                if self.external
+                    && let Some(slot) = self.impulses.get_mut(m as usize)
+                {
+                    // The collider got back what the vertex was given: its mass times the
+                    // change of velocity the correction makes.
+                    let j = (q - out) * (1.0 / self.w[i].max(1e-9)) / self.step_dt.max(1e-9);
+                    if j.is_finite() {
+                        slot.0 += j;
+                        slot.1 += out.cross(j);
+                    }
+                }
                 if touched.last() != Some(&(i as u32)) {
                     touched.push(i as u32);
                 }
@@ -1136,7 +1227,9 @@ impl Solver for ClothSolver {
 
     fn begin_frame(&mut self, frame: f64) {
         self.frame += 1;
-        self.set_colliders(frame);
+        if !self.external {
+            self.set_colliders(frame);
+        }
     }
 
     fn step(&mut self, ctx: &StepContext) {
@@ -1144,6 +1237,7 @@ impl Solver for ClothSolver {
         let s = self.desc.settings.clone();
         let g = Vec3::from_array(s.gravity);
         let (alpha1, alpha0) = (ctx.alpha(), (ctx.substep as f32) / ctx.substeps.max(1) as f32);
+        self.step_dt = dt;
         self.time += dt;
         self.apply_wind(dt);
         let forces = self.forces.at(self.frame.saturating_sub(1), alpha1);
@@ -1186,9 +1280,11 @@ impl Solver for ClothSolver {
         }
         self.apply_grabs(dt, alpha1);
         // Two passes: resolving one triangle can push a vertex into the next one.
-        let touched = self.collide_colliders(alpha0, alpha1, None);
+        // Colliders set for this step alone run from its start to its end.
+        let (c0, c1) = if self.external { (0.0, 1.0) } else { (alpha0, alpha1) };
+        let touched = self.collide_colliders(c0, c1, None);
         if !touched.is_empty() {
-            self.collide_colliders(alpha0, alpha1, Some(&touched));
+            self.collide_colliders(c0, c1, Some(&touched));
         }
         for i in 0..self.x.len() {
             if !self.p[i].is_finite() {

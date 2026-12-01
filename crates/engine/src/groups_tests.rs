@@ -273,7 +273,7 @@ fn decimate_is_a_history_step_and_projection_brings_the_detail_back() {
     let full = d.eval.evaluate(&d.scene, detailed).mesh;
     // A copy of it, decimated to a fifth: the low mesh.
     let low = d.execute(Command::Duplicate { id: detailed }).unwrap().created[0];
-    d.execute(Command::AddStep { id: low, op: StepOp::Decimate { ratio: 0.2 } }).unwrap();
+    d.execute(Command::AddStep { id: low, op: StepOp::Decimate { ratio: 0.2, keep: String::new() } }).unwrap();
     let e = d.eval.evaluate(&d.scene, low);
     assert!(e.errors.is_empty(), "{:?}", e.errors);
     assert!(e.mesh.face_count() <= full.triangle_count() / 4, "{} of {}", e.mesh.face_count(), full.triangle_count());

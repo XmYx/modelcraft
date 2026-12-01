@@ -168,6 +168,27 @@ fn cloth_tearing_is_a_named_check_box_and_its_stretch_is_typed_and_undone() {
 }
 
 #[test]
+fn pushes_rigid_bodies_is_a_named_check_box_shown_while_the_cloth_collides() {
+    let (mut h, sim) = add("Add Plane", "Add Cloth");
+    let cloth = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Cloth(c) => (c.collide, c.push),
+        other => panic!("not cloth: {other:?}"),
+    };
+    assert_eq!(cloth(&h), (true, false));
+    toggle(&mut h, "Pushes rigid bodies");
+    assert_eq!(cloth(&h), (true, true), "{}", h.state().status);
+    // A cloth that collides with nothing pushes nothing: the box goes away with collisions.
+    toggle(&mut h, "Collide with other objects");
+    assert_eq!(cloth(&h), (false, true));
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Pushes rigid bodies").is_none());
+    for expected in [(true, true), (true, false)] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(cloth(&h), expected);
+    }
+}
+
+#[test]
 fn every_new_kind_is_in_the_simulation_actions() {
     use crate::sim_ui::SimAction;
     for a in [SimAction::AddLiquid, SimAction::AddRope, SimAction::AddSmoke, SimAction::AddFire] {
