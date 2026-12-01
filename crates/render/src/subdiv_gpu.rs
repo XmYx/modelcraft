@@ -13,11 +13,44 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use modelcraft_mesh::PolyMesh;
-use modelcraft_ops::subdivide_stencil::{Stencils, apply};
 use wgpu::util::DeviceExt;
 
 use crate::buffers::{MeshVertex, shared_data};
 use crate::gpu::GpuMesh;
+
+/// A stencil table (as `modelcraft_ops::subdivide_stencil::Stencils` makes): refined point `i`
+/// is `Σ weights[k] * cage[indices[k]]` for `k` in `offsets[i]..offsets[i + 1]`.
+#[derive(Clone, Copy, Debug)]
+pub struct StencilTable<'a> {
+    pub offsets: &'a [u32],
+    pub indices: &'a [u32],
+    pub weights: &'a [f32],
+    /// Points of the cage the table reads.
+    pub cage_points: usize,
+}
+
+impl StencilTable<'_> {
+    /// Refined points.
+    pub fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The refined points for the cage points `cage` (missing points count as the origin).
+    pub fn apply(&self, cage: &[Vec3]) -> Vec<Vec3> {
+        (0..self.len())
+            .map(|i| {
+                let (a, b) = (self.offsets.get(i).copied().unwrap_or(0) as usize, self.offsets.get(i + 1).copied().unwrap_or(0) as usize);
+                let idx = self.indices.get(a..b).unwrap_or(&[]);
+                let w = self.weights.get(a..b).unwrap_or(&[]);
+                idx.iter().zip(w).map(|(c, w)| cage.get(*c as usize).copied().unwrap_or(Vec3::ZERO) * *w).sum()
+            })
+            .collect()
+    }
+}
 
 /// Threads per workgroup (as in the shaders).
 const GROUP: u32 = 64;
@@ -80,8 +113,8 @@ pub fn adjacency(m: &PolyMesh) -> Adjacency {
 
 /// The refined points and normals for the cage points `cage`, on the CPU: what the two passes
 /// compute.
-pub fn reference(s: &Stencils, adj: &Adjacency, cage: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>) {
-    let points = apply(s, cage);
+pub fn reference(s: &StencilTable<'_>, adj: &Adjacency, cage: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>) {
+    let points = s.apply(cage);
     let at = |i: usize| points.get(i).copied().unwrap_or(Vec3::ZERO);
     let normals = (0..points.len())
         .map(|i| {
@@ -148,7 +181,7 @@ fn pipeline(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePi
 impl GpuSubdivision {
     /// Put the refined mesh `refined` and its stencils `s` on the GPU. Fails, so the caller falls
     /// back to the CPU, when the device cannot hold the tables or bind enough buffers.
-    pub fn new(device: &wgpu::Device, refined: &PolyMesh, s: &Stencils) -> Result<GpuSubdivision, String> {
+    pub fn new(device: &wgpu::Device, refined: &PolyMesh, s: &StencilTable<'_>) -> Result<GpuSubdivision, String> {
         let n = refined.vertex_count();
         if s.len() != n {
             return Err(format!("the stencils hold {} points, the mesh {n}", s.len()));
@@ -162,7 +195,7 @@ impl GpuSubdivision {
             .into_iter()
             .max()
             .unwrap_or(0) as u64;
-        if biggest > u64::from(limits.max_storage_buffer_binding_size) {
+        if biggest > limits.max_storage_buffer_binding_size {
             return Err(format!("a subdivision table of {biggest} bytes is more than the GPU binds"));
         }
         let groups = (n as u32).div_ceil(GROUP).max(1);
@@ -180,9 +213,9 @@ impl GpuSubdivision {
         let data = shared_data(refined.positions(), &refined.vertex_normals(), None, &refined.triangulate().0);
         let mesh = GpuMesh::new_writable(device, &data);
         let cage = storage(device, "subdivision cage", &vec![0.0f32; s.cage_points.max(1) * 3], wgpu::BufferUsages::COPY_DST);
-        let offsets = storage(device, "subdivision offsets", &s.offsets, wgpu::BufferUsages::empty());
-        let indices = storage(device, "subdivision indices", &s.indices, wgpu::BufferUsages::empty());
-        let weights = storage(device, "subdivision weights", &s.weights, wgpu::BufferUsages::empty());
+        let offsets = storage(device, "subdivision offsets", s.offsets, wgpu::BufferUsages::empty());
+        let indices = storage(device, "subdivision indices", s.indices, wgpu::BufferUsages::empty());
+        let weights = storage(device, "subdivision weights", s.weights, wgpu::BufferUsages::empty());
         let points = storage(device, "subdivision points", &vec![0.0f32; n.max(1) * 3], wgpu::BufferUsages::empty());
         let vfa = storage(device, "subdivision vertex faces at", &adj.vertex_faces_at, wgpu::BufferUsages::empty());
         let vf = storage(device, "subdivision vertex faces", &adj.vertex_faces, wgpu::BufferUsages::empty());

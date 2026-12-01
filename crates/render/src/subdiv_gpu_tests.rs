@@ -5,9 +5,13 @@
 use glam::Vec3;
 use modelcraft_ops::primitives::Primitive;
 use modelcraft_ops::subdivide::catmull_clark;
-use modelcraft_ops::subdivide_stencil::stencils;
+use modelcraft_ops::subdivide_stencil::{Stencils, stencils};
 
 use super::*;
+
+fn table(s: &Stencils) -> StencilTable<'_> {
+    StencilTable { offsets: &s.offsets, indices: &s.indices, weights: &s.weights, cage_points: s.cage_points }
+}
 
 /// A sphere cage with a few semi-sharp creases, and its points moved off the sphere.
 fn creased_cage() -> (PolyMesh, Vec<Vec3>) {
@@ -25,7 +29,7 @@ fn the_reference_matches_the_cpu_subdivision_and_its_normals() {
     let adj = adjacency(&refined);
     assert_eq!(adj.vertex_faces_at.len(), refined.vertex_count() + 1);
     assert_eq!(adj.face_corners_at.len(), refined.face_count() + 1);
-    let (points, normals) = reference(&s, &adj, &moved);
+    let (points, normals) = reference(&table(&s), &adj, &moved);
     let mut cage = m.clone();
     cage.set_positions(&moved).unwrap();
     let cpu = catmull_clark(&cage, 2).unwrap();
@@ -45,7 +49,7 @@ fn the_gpu_matches_the_reference_when_a_gpu_is_present() {
     eprintln!("GPU subdivision checked on {name}");
     let (m, moved) = creased_cage();
     let (refined, s) = stencils(&m, 2).unwrap();
-    let gpu = GpuSubdivision::new(&device, &refined, &s).unwrap();
+    let gpu = GpuSubdivision::new(&device, &refined, &table(&s)).unwrap();
     assert_eq!(gpu.mesh().vertex_count, refined.vertex_count());
     // Wrong counts and points that are not numbers are refused and leave the buffer alone.
     assert!(!gpu.update(&device, &queue, &moved[1..]));
@@ -55,7 +59,7 @@ fn the_gpu_matches_the_reference_when_a_gpu_is_present() {
     for cage in [m.positions().to_vec(), moved] {
         assert!(gpu.update(&device, &queue, &cage));
         let got = gpu.read_vertices(&device, &queue).unwrap();
-        let (points, normals) = reference(&s, &adjacency(&refined), &cage);
+        let (points, normals) = reference(&table(&s), &adjacency(&refined), &cage);
         assert_eq!(got.len(), points.len());
         for (i, v) in got.iter().enumerate() {
             assert!(Vec3::from_array(v.pos).distance(points[i]) < 1e-4, "point {i}: {:?} against {}", v.pos, points[i]);
@@ -71,5 +75,5 @@ fn a_table_that_does_not_fit_the_mesh_is_refused() {
     let (m, _) = creased_cage();
     let (refined, _) = stencils(&m, 2).unwrap();
     let (_, fewer) = stencils(&m, 1).unwrap();
-    assert!(GpuSubdivision::new(&device, &refined, &fewer).is_err());
+    assert!(GpuSubdivision::new(&device, &refined, &table(&fewer)).is_err());
 }
