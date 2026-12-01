@@ -148,6 +148,9 @@ mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
+mod normals_ui;
+#[cfg(test)]
+mod normals_ui_tests;
 mod object_manager;
 mod organize_ui;
 mod paint_ui;

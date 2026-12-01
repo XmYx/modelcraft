@@ -237,7 +237,7 @@ fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
             let uvs: Option<Vec<Vec2>> =
                 uvset.and_then(|s| face.iter().map(|c| s.get(c.uv as usize).map(|uv| Vec2::new(uv[0], uv[1]))).collect::<Option<Vec<Vec2>>>());
             let colors = point_colors.map(|cs| face.iter().map(|c| cs.get(c.position as usize).copied().unwrap_or([1.0; 4])).collect());
-            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None });
+            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None, normals: None });
         }
     }
     let mut warnings = Vec::new();

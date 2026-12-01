@@ -131,6 +131,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Detach Faces, Duplicate Faces, Separate Shells, Combine Objects, Align, Distribute (Parts and Arrangement) | detach/extract, separate, combine and align/distribute tools | Plain verbs | Use |
 | Bridge Edge Loops, Grid Fill | bridge-loop and grid-fill tools | Generic modeling terms | Use |
 | Set Crease, Clear Crease, Mark Hard Edges, Mark Soft Edges | edge crease / sharpness and hard-edge tools | Generic modeling terms | Use |
+| Harden Normals, Average Normals, Average Normals by Face Area, Reset Normals | custom per-corner shading normals | Generic modeling terms | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
