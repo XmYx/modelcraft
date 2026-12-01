@@ -36,6 +36,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Coil (primitive); Tube radius, Turns, Segments per turn | a helix / spring polygon primitive | Plain noun; distinct from the Helix spline | Use |
 | Trace Clone Paths, Connect Clones | the tracer object that draws splines through clones or along their paths | Generic words; the reference product's tracer name avoided | Use |
 | Fracture (generator); Pieces, Gap | the Voronoi fracture object | Generic word; the reference products' fracture object names avoided | Use |
+| Picture (field); Load Picture…, Picture size, Repeat the picture | a shader or texture field and texture-map displacement | Generic words; the reference products' shader-field names avoided | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
 | Connect, Thicken, Reduce, Boolean (generators); Union, Subtract, Intersect; Join distance, Thickness, Grow, Keep, Operation | joining, solidify, polygon reduction and boolean generators | Plain geometry words; the reference product's generator names are not used as labels beyond these generic verbs | Use |
@@ -88,6 +89,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
+| Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
 | Pushes rigid bodies | cloth that moves the rigid bodies it touches (two-way coupling) | Plain description; no reference product's coupling setting names | Use |
 | Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
@@ -98,6 +100,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Simulation, Cache, Bake, Clear Cache, Start Frame, Substeps, Seed | simulation caches and bake commands | Generic words; the references' dynamics and cache product names are not used as labels | Use |
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
+| Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
 | Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula; Move, Turn, Grow, Tint, Strength | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is, and "Time" is covered by Delay | Use |
 
 Names deliberately **not** used as labels: the reference products' names and their branded features

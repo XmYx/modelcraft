@@ -36,6 +36,9 @@ mod clone_ui_tests;
 mod clone_weights_ui;
 #[cfg(test)]
 mod clone_weights_ui_tests;
+mod cloth_grab_ui;
+#[cfg(test)]
+mod cloth_grab_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -83,9 +86,14 @@ mod gpu;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+#[cfg(test)]
+mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+mod image_field_ui;
+#[cfg(test)]
+mod image_field_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;

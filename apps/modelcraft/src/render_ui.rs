@@ -417,6 +417,10 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             if r.changed() {
                 app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
             }
+            let r = ui.add_enabled(c.format == OutputFormat::Exr, egui::Checkbox::new(&mut c.exr_parts, tl!("One part per layer (multi-part EXR)")));
+            if r.changed() {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            }
             ui.horizontal(|ui| {
                 ui.label(tl!("Frames go to"));
                 // The text is kept while it is edited, and follows the project otherwise.

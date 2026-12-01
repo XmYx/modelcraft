@@ -17,6 +17,9 @@ mod deformers;
 mod document;
 mod groups;
 pub mod hair;
+mod hair_import;
+#[cfg(test)]
+mod hair_import_tests;
 mod layers;
 pub mod links;
 pub mod live_link;
@@ -114,6 +117,8 @@ mod rig_tests;
 mod sim_cloth_tests;
 #[cfg(test)]
 mod sim_force_tests;
+#[cfg(test)]
+mod sim_grab_tests;
 #[cfg(test)]
 mod sim_keys_tests;
 #[cfg(test)]

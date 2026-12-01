@@ -58,6 +58,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance or none
                                     (default all)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
+      --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance)
       --seed N";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +112,8 @@ pub struct RenderArgs {
     pub passes: Option<Vec<Pass>>,
     /// Write EXR colour layers as 16-bit floats.
     pub half: bool,
+    /// Write an EXR with one part per layer.
+    pub multi_part: bool,
 }
 
 impl Default for RenderArgs {
@@ -147,6 +150,7 @@ impl Default for RenderArgs {
             frames: None,
             passes: None,
             half: false,
+            multi_part: false,
         }
     }
 }
@@ -226,6 +230,7 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         wide_bvh: parse_bvh(a)?,
         hardware_rays: a.iter().any(|x| x == "--hardware-rays"),
         half: a.iter().any(|x| x == "--half"),
+        multi_part: a.iter().any(|x| x == "--multipart"),
         variant: number(a, "--variant")?,
         camera: value(a, "--camera").map(str::to_string),
         no_camera: a.iter().any(|x| x == "--no-camera"),
@@ -380,6 +385,7 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         denoise: args.denoise != DenoiseMode::Off,
         exposure: args.exposure,
         exr_half: args.half,
+        exr_parts: args.multi_part,
         view: args.view,
         output: out.to_string(),
         ..d.scene.render.clone()
@@ -475,11 +481,17 @@ pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposu
     modelcraft_render::output::write_png(path, film, denoised, exposure, view, None)
 }
 
-/// Write the film as one OpenEXR part of float channels (16-bit with `half`, depth always 32): `R G B` (linear radiance, not
-/// exposed or tone-mapped), then the passes in the customary layer names (`albedo.R/G/B`,
-/// `N.X/Y/Z`, `Z`, `motion.X/Y`, `variance`).
-pub fn write_exr(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, passes: &[Pass], half: bool) -> Result<(), String> {
-    modelcraft_render::output::write_exr(path, film, denoised, passes, None, half)
+/// Write the film as an OpenEXR of float channels (see [`modelcraft_render::output::write_exr`]):
+/// linear radiance and the passes, in one part or one part per layer, with the render's facts as
+/// text attributes.
+pub fn write_exr(
+    path: &Path,
+    film: &Film,
+    denoised: Option<&[[f32; 3]]>,
+    passes: &[Pass],
+    options: &modelcraft_render::output::ExrOptions,
+) -> Result<(), String> {
+    modelcraft_render::output::write_exr(path, film, denoised, passes, None, options)
 }
 
 /// The whole command: load or build the scene, render, write the image, describe the run.
@@ -509,7 +521,12 @@ pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -
     }
     let filtered = report.denoised.as_ref().map(|(image, _)| image.as_slice());
     if lower.ends_with(".exr") {
-        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), args.half)?;
+        let options = modelcraft_render::output::ExrOptions {
+            half: args.half,
+            multi_part: args.multi_part,
+            attributes: vec![("renderSeconds".into(), format!("{:.3}", report.seconds)), ("renderDevice".into(), report.device.clone())],
+        };
+        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), &options)?;
     } else {
         write_png(Path::new(out), &report.film, filtered, args.exposure, args.view)?;
     }
@@ -552,6 +569,7 @@ mod tests {
         assert_eq!(kinds.lobe_bounces, [2, RenderArgs::default().lobe_bounces[1], 0]);
         assert!(parse(&args(&["--glossy-bounces", "-1"])).is_err());
         assert!(parse(&args(&["--half"])).unwrap().half && !RenderArgs::default().half);
+        assert!(parse(&args(&["--multipart"])).unwrap().multi_part && !RenderArgs::default().multi_part);
         assert_eq!(parse(&args(&["--view", "film"])).unwrap().view, ViewTransform::FilmCurve);
         assert!(parse(&args(&["--view", "sepia"])).is_err());
         assert_eq!(parse(&args(&["--clamp", "8"])).unwrap().clamp, 8.0);
