@@ -64,6 +64,34 @@ fn a_mesh_follows_a_spline_along_its_axis() {
 }
 
 #[test]
+fn a_mesh_goes_round_a_closed_spline_and_its_ends_meet() {
+    let mut d = Document::new();
+    let rod = add(&mut d, "cylinder");
+    let before = positions(&mut d, rod);
+    let radius = before.iter().map(|p| (p.x * p.x + p.z * p.z).sqrt()).fold(0.0f32, f32::max);
+    let circle = d.execute(Command::Spline(SplineCommand::Add { kind: "circle".into(), parent: None, name: None })).unwrap().created[0];
+    let ring: Vec<Vec3> = d.eval.spline(&d.scene, circle).unwrap().lines[0].points.clone();
+    let off_ring = |p: Vec3| ring.iter().map(|q| q.distance(p)).fold(f32::MAX, f32::min);
+    let follow = add_deformer(&mut d, "along_spline", rod);
+    set(&mut d, follow, Deformer::AlongSpline { axis: Along::Y, offset: 0.0, stretch: true, roll: 0.0 }, Some(circle)).unwrap();
+    let bent = positions(&mut d, rod);
+    assert!(d.eval.evaluate(&d.scene, rod).errors.is_empty());
+    // Stretched round the whole circle, closing segment included: the two end caps meet.
+    let lowest = before.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let highest = before.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    let centre = |y: f32| {
+        let at: Vec<Vec3> = bent.iter().zip(&before).filter(|(_, b)| (b.y - y).abs() < 1e-5).map(|(a, _)| *a).collect();
+        at.iter().sum::<Vec3>() / at.len() as f32
+    };
+    assert!(centre(lowest).distance(centre(highest)) < 0.05, "{} and {}", centre(lowest), centre(highest));
+    // Not stretched and started near the end, the rod runs on round the circle, not off it.
+    set(&mut d, follow, Deformer::AlongSpline { axis: Along::Y, offset: 0.95, stretch: false, roll: 0.0 }, None).unwrap();
+    for p in positions(&mut d, rod) {
+        assert!(off_ring(p) <= radius + 0.05, "{p} is {} off the circle", off_ring(p));
+    }
+}
+
+#[test]
 fn an_explosion_breaks_the_mesh_into_faces_that_fly_apart() {
     let mut d = Document::new();
     let cube = add(&mut d, "cube");
