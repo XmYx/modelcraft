@@ -984,7 +984,8 @@ impl Build<'_> {
             matches!(c.kind.as_str(), "Material" | "Shader" | "NodeGraph")
                 || (c.kind == "Scope" && !c.children.is_empty() && c.children.iter().all(|k| k.kind == "Material"))
         };
-        for c in p.children.iter().filter(|c| c.defined && !resources(c)) {
+        let shown = |c: &Prim| c.value("visibility").and_then(Value::text) != Some("invisible");
+        for c in p.children.iter().filter(|c| c.defined && !resources(c) && shown(c)) {
             self.node(c, &path, Some(me), warnings)?;
         }
         Ok(())
@@ -1042,7 +1043,7 @@ fn build(roots: &[Prim], stage: Stage, mut warnings: Vec<String>, limits: &cm::L
             build.materials.insert(path.clone(), build.scene.materials.len() - 1);
         }
     }
-    for r in roots.iter().filter(|r| r.defined) {
+    for r in roots.iter().filter(|r| r.defined && r.value("visibility").and_then(Value::text) != Some("invisible")) {
         build.node(r, "", None, &mut warnings)?;
     }
     for (mesh, path) in std::mem::take(&mut build.bindings) {
@@ -1096,6 +1097,19 @@ fn matrix_text(m: Mat4) -> String {
 /// unit. One `Xform` per item with its transform, a `Mesh` child where the item has a mesh, and
 /// a `UsdPreviewSurface` material per mesh under `/Materials`.
 pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    write_with(items, z_up, metres_per_unit, &Skip::default())
+}
+
+/// What the base of a file with variants leaves for the variants to say: USD's local opinions
+/// are stronger than variant opinions, so a value that varies must not be written outside them.
+#[derive(Default)]
+struct Skip {
+    transform: std::collections::HashSet<usize>,
+    points: std::collections::HashSet<usize>,
+    color: std::collections::HashSet<usize>,
+}
+
+fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> Result<Vec<u8>> {
     let mut o = String::new();
     let _ = write!(
         o,
@@ -1112,12 +1126,14 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
         }
         let name = format!("M{}_{}", i, ident(&it.name));
         let c = it.material.base_color;
+        let colour = if skip.color.contains(&i) {
+            String::new()
+        } else {
+            format!("                color3f inputs:diffuseColor = ({}, {}, {})\n", f(c[0]), f(c[1]), f(c[2]))
+        };
         let _ = write!(
             mats,
-            "        def Material \"{name}\"\n        {{\n            token outputs:surface.connect = </World/Materials/{name}/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {{\n                uniform token info:id = \"UsdPreviewSurface\"\n                color3f inputs:diffuseColor = ({}, {}, {})\n                float inputs:metallic = {}\n                float inputs:roughness = {}\n                float inputs:opacity = {}\n                token outputs:surface\n            }}\n        }}\n",
-            f(c[0]),
-            f(c[1]),
-            f(c[2]),
+            "        def Material \"{name}\"\n        {{\n            token outputs:surface.connect = </World/Materials/{name}/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {{\n                uniform token info:id = \"UsdPreviewSurface\"\n{colour}                float inputs:metallic = {}\n                float inputs:roughness = {}\n                float inputs:opacity = {}\n                token outputs:surface\n            }}\n        }}\n",
             f(it.material.metallic),
             f(it.material.roughness),
             f(c[3])
@@ -1157,10 +1173,12 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
                 let name = if *n == 0 { base } else { format!("{base}_{n}") };
                 *n += 1;
                 let _ = writeln!(o, "{pad}def Xform \"{name}\"\n{pad}{{");
-                let _ = writeln!(o, "{pad}    matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+                if !skip.transform.contains(&i) {
+                    let _ = writeln!(o, "{pad}    matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+                }
                 let _ = writeln!(o, "{pad}    uniform token[] xformOpOrder = [\"xformOp:transform\"]");
                 if let Some(mesh) = it.mesh.as_ref().filter(|m| m.face_count() > 0) {
-                    mesh_prim(&mut o, mesh, mat_names.get(&i).map(String::as_str), d + 1);
+                    mesh_prim(&mut o, mesh, mat_names.get(&i).map(String::as_str), d + 1, !skip.points.contains(&i));
                 }
                 stack.push(Step::Close(d));
                 if let Some(kids) = children.get(&Some(i)) {
@@ -1173,7 +1191,141 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
     Ok(o.into_bytes())
 }
 
-fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<&str>, d: usize) {
+/// The prim path each item is written at by [`write_in`] (`/World/...`), by the same naming.
+fn prim_paths(items: &[Item]) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = vec![None; items.len()];
+    let mut used: HashMap<(Option<usize>, String), usize> = HashMap::new();
+    let mut children: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+    for (i, it) in items.iter().enumerate() {
+        children.entry(it.parent.filter(|p| *p < items.len() && *p != i)).or_default().push(i);
+    }
+    let mut stack: Vec<(usize, usize, String)> =
+        children.get(&None).map(|v| v.iter().rev().map(|i| (*i, 1, "/World".to_string())).collect()).unwrap_or_default();
+    while let Some((i, d, at)) = stack.pop() {
+        if d > MAX_DEPTH || out[i].is_some() {
+            continue;
+        }
+        let it = &items[i];
+        let base = ident(&it.name);
+        let n = used.entry((it.parent, base.clone())).or_insert(0);
+        let name = if *n == 0 { base } else { format!("{base}_{n}") };
+        *n += 1;
+        let path = format!("{at}/{name}");
+        if let Some(kids) = children.get(&Some(i)) {
+            stack.extend(kids.iter().rev().map(|k| (*k, d + 1, path.clone())));
+        }
+        out[i] = Some(path);
+    }
+    out
+}
+
+/// Most variants written.
+pub const MAX_VARIANTS: usize = 64;
+
+/// [`write_in`] with the scene's variants as the variant set `modelcraft_variant` on `/World`,
+/// `Main` (the scene as it is) selected. A value some variant changes (an object's transform, its
+/// mesh's points while the vertex count stays, its colour) is written in every variant and not in
+/// the base, because USD's local opinions are stronger than variant opinions; what a variant hides
+/// gets `visibility = "invisible"`. Items are matched by name path.
+pub fn write_variants(main: &[Item], variants: &[(String, Vec<Item>)], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    if variants.len() > MAX_VARIANTS {
+        return Err(FormatError::Unsupported(format!("USD: at most {MAX_VARIANTS} variants are written")));
+    }
+    let main_paths = prim_paths(main);
+    // For each variant, the main item each of its items stands for.
+    let matched: Vec<Vec<Option<usize>>> = variants
+        .iter()
+        .map(|(_, items)| {
+            let paths = prim_paths(items);
+            main_paths.iter().map(|mp| mp.as_ref().and_then(|mp| paths.iter().position(|p| p.as_ref() == Some(mp)))).collect()
+        })
+        .collect();
+    let mut skip = Skip::default();
+    for ((_, items), m) in variants.iter().zip(&matched) {
+        for (i, j) in m.iter().enumerate() {
+            let (Some(j), Some(a)) = (*j, main.get(i)) else { continue };
+            let Some(b) = items.get(j) else { continue };
+            if !(b.transform.matrix() - a.transform.matrix()).abs_diff_eq(glam::Mat4::ZERO, 1e-6) {
+                skip.transform.insert(i);
+            }
+            if let (Some(x), Some(y)) = (&a.mesh, &b.mesh)
+                && x.positions().len() == y.positions().len()
+                && x.positions() != y.positions()
+            {
+                skip.points.insert(i);
+            }
+            if a.material.base_color != b.material.base_color && a.mesh.as_ref().is_some_and(|x| x.face_count() > 0) {
+                skip.color.insert(i);
+            }
+        }
+    }
+    let text = String::from_utf8(write_with(main, z_up, metres_per_unit, &skip)?).map_err(|e| FormatError::Malformed(e.to_string()))?;
+    // `over` prims down to `rel` (a path below /World), holding `inner` at the bottom.
+    let nest = |out: &mut String, rel: &str, inner: &str| {
+        let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+        for (k, part) in parts.iter().enumerate() {
+            let pad = "    ".repeat(3 + k);
+            let _ = writeln!(out, "{pad}over \"{part}\"\n{pad}{{");
+        }
+        out.push_str(inner);
+        for k in (0..parts.len()).rev() {
+            let _ = writeln!(out, "{}}}", "    ".repeat(3 + k));
+        }
+    };
+    let main_match: Vec<Option<usize>> = (0..main.len()).map(Some).collect();
+    let all: Vec<(String, &[Item], &[Option<usize>])> = std::iter::once(("Main".to_string(), main, main_match.as_slice()))
+        .chain(variants.iter().zip(&matched).map(|((n, items), m)| (n.clone(), items.as_slice(), m.as_slice())))
+        .collect();
+    let mut names: Vec<String> = Vec::new();
+    let mut set = String::from("    variantSet \"modelcraft_variant\" = {\n");
+    for (vname, items, m) in all {
+        let mut v = ident(&vname);
+        while names.contains(&v) {
+            v.push('_');
+        }
+        names.push(v.clone());
+        let mut body = String::new();
+        for (i, path) in main_paths.iter().enumerate() {
+            let Some(rel) = path.as_deref().map(|p| p.trim_start_matches("/World/")) else { continue };
+            let Some(it) = m.get(i).copied().flatten().and_then(|j| items.get(j)) else {
+                // Hidden in this variant (its parent, if also hidden, hides it already).
+                if main[i].parent.is_none_or(|p| m.get(p).copied().flatten().is_some()) {
+                    nest(&mut body, rel, &format!("{}token visibility = \"invisible\"\n", "    ".repeat(3 + rel.split('/').count())));
+                }
+                continue;
+            };
+            let pad = "    ".repeat(3 + rel.split('/').count());
+            let mut inner = String::new();
+            if skip.transform.contains(&i) {
+                let _ = writeln!(inner, "{pad}matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+            }
+            if skip.points.contains(&i) {
+                let mesh =
+                    it.mesh.as_ref().filter(|x| main[i].mesh.as_ref().is_some_and(|y| y.positions().len() == x.positions().len())).or(main[i].mesh.as_ref());
+                if let Some(mesh) = mesh {
+                    let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
+                    let _ = writeln!(inner, "{pad}over \"Mesh\"\n{pad}{{\n{pad}    point3f[] points = [{}]\n{pad}}}", pts.join(", "));
+                }
+            }
+            if !inner.is_empty() {
+                nest(&mut body, rel, &inner);
+            }
+            if skip.color.contains(&i) {
+                let c = it.material.base_color;
+                let inner = format!("{}color3f inputs:diffuseColor = ({}, {}, {})\n", "    ".repeat(6), f(c[0]), f(c[1]), f(c[2]));
+                nest(&mut body, &format!("Materials/M{i}_{}/Surface", ident(&main[i].name)), &inner);
+            }
+        }
+        let _ = write!(set, "        \"{v}\" {{\n{body}        }}\n");
+    }
+    set.push_str("    }\n");
+    let head = "def Xform \"World\"\n{\n";
+    let with = "def Xform \"World\" (\n    variants = {\n        string modelcraft_variant = \"Main\"\n    }\n    prepend variantSets = \"modelcraft_variant\"\n)\n{\n";
+    Ok(text.replacen(head, &format!("{with}{set}"), 1).into_bytes())
+}
+
+/// A `Mesh` prim; without `points` its positions and normals are left to the variants.
+fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<&str>, d: usize, points: bool) {
     let pad = "    ".repeat(d);
     let api = if material.is_some() { " (\n" } else { "" };
     let _ = write!(o, "{pad}def Mesh \"Mesh\"{api}");
@@ -1198,10 +1350,12 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
         }
     }
     let _ = writeln!(o, "{pad}    int[] faceVertexIndices = [{}]", indices.join(", "));
-    let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
-    let _ = writeln!(o, "{pad}    point3f[] points = [{}]", pts.join(", "));
-    let normals: Vec<String> = mesh.vertex_normals().iter().map(|n| format!("({}, {}, {})", f(n.x), f(n.y), f(n.z))).collect();
-    let _ = writeln!(o, "{pad}    normal3f[] normals = [{}] (\n{pad}        interpolation = \"vertex\"\n{pad}    )", normals.join(", "));
+    if points {
+        let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
+        let _ = writeln!(o, "{pad}    point3f[] points = [{}]", pts.join(", "));
+        let normals: Vec<String> = mesh.vertex_normals().iter().map(|n| format!("({}, {}, {})", f(n.x), f(n.y), f(n.z))).collect();
+        let _ = writeln!(o, "{pad}    normal3f[] normals = [{}] (\n{pad}        interpolation = \"vertex\"\n{pad}    )", normals.join(", "));
+    }
     if !uvs.is_empty() {
         let _ = writeln!(o, "{pad}    texCoord2f[] primvars:st = [{}] (\n{pad}        interpolation = \"faceVarying\"\n{pad}    )", uvs.join(", "));
     }
