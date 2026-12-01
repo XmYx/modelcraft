@@ -1,5 +1,5 @@
 //! Tool options for the polygon tools that take numbers: extrude (faces and border edges),
-//! bevel (edges and vertices) and loop cut.
+//! bevel (edges and vertices), loop cut, slide and smooth.
 //!
 //! Starting a tool adds its step with the last settings and opens an options window. Every change
 //! in the window rewrites that step (`Command::SetStep`), so the viewport shows the result live.
@@ -42,6 +42,8 @@ pub struct State {
     pub extrude_rows: u32,
     pub extrude_caps: bool,
     pub crease: f32,
+    pub slide_amount: f32,
+    pub smooth: modelcraft_engine::ops::slide::SmoothOptions,
 }
 
 impl Default for State {
@@ -57,6 +59,8 @@ impl Default for State {
             extrude_rows: 1,
             extrude_caps: true,
             crease: 10.0,
+            slide_amount: 0.25,
+            smooth: Default::default(),
         }
     }
 }
@@ -134,6 +138,8 @@ fn title(op: &StepOp) -> String {
         StepOp::BridgeLoops { .. } => tl!("Bridge Options"),
         StepOp::GridFill { .. } => tl!("Grid Fill Options"),
         StepOp::SetCrease { .. } => tl!("Crease Options"),
+        StepOp::Slide { .. } => tl!("Slide Options"),
+        StepOp::SmoothVertices { .. } => tl!("Smooth Options"),
         _ => tl!("Options"),
     }
 }
@@ -156,6 +162,8 @@ fn remember(app: &mut ModelApp, op: &StepOp) {
         StepOp::BevelVertices { width, .. } => app.ops.bevel = *width,
         StepOp::LoopCut { cuts, .. } => app.ops.cuts = *cuts,
         StepOp::SetCrease { crease, .. } => app.modeling.crease = *crease,
+        StepOp::Slide { amount, .. } => app.modeling.slide_amount = *amount,
+        StepOp::SmoothVertices { options, .. } => app.modeling.smooth = *options,
         _ => {}
     }
 }
@@ -252,6 +260,18 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
         StepOp::SetCrease { crease, .. } => {
             rs.push(num(ui, place, crease, 0.05, 0.0..=10.0, tl!("Crease")));
             ui.label(tl!("0 smooth, 1 sharp for one subdivision level, 10 sharp at every level."));
+        }
+        StepOp::Slide { of, amount, rail, .. } => {
+            rs.push(num(ui, place, amount, 0.01, -1.0..=1.0, tl!("Slide amount")));
+            if *of == modelcraft_engine::ops::slide::SlideOf::Vertices {
+                rs.push(int(ui, place, rail, 0..=64, tl!("Along edge")));
+            }
+        }
+        StepOp::SmoothVertices { options, .. } => {
+            rs.push(int(ui, place, &mut options.iterations, 1..=modelcraft_engine::ops::slide::MAX_ITERATIONS, tl!("Iterations")));
+            rs.push(num(ui, place, &mut options.strength, 0.01, 0.0..=1.0, tl!("Strength")));
+            rs.push(check(ui, place, &mut options.relax, tl!("Keep the shape (relax)")));
+            rs.push(check(ui, place, &mut options.keep_border, tl!("Keep borders")));
         }
         _ => {}
     }
