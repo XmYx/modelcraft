@@ -25,6 +25,7 @@ pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod links;
 pub mod liquid_surface;
 pub mod organize;
 pub mod pick;
@@ -419,6 +420,12 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pressure: Vec<f32>,
     },
+    /// Give every corner its own colour: RGBA8 (sRGB colour) as eight hex digits a corner, in
+    /// corner order (made by reading a picture through the UVs). A list that no longer fits the
+    /// mesh is a step error.
+    CornerColors {
+        rgba: String,
+    },
     /// Set the colour of the corners at the listed vertices (all when empty).
     FillColor {
         color: [f32; 4],
@@ -565,6 +572,11 @@ pub enum StepOp {
     /// the patches. The result is triangles.
     Decimate {
         ratio: f32,
+        /// How much detail to keep at each vertex of the step's input, two hex digits (0..255)
+        /// a vertex (made from the sculpt mask): collapses near high values cost more. Empty, or
+        /// a list for another vertex count: even everywhere.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keep: String,
     },
     /// Flatten the surface into UVs: cut along `seams` (and along every edge sharper than
     /// `angle` degrees), solve a least-squares conformal map per island and lay the islands out
@@ -779,6 +791,7 @@ impl StepOp {
             StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
+            StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::LoopCut { .. } => "Loop cut",
@@ -836,6 +849,7 @@ impl StepOp {
             StepOp::SetUvs { uvs } => uvs.len() * 8,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
+            StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
@@ -1039,6 +1053,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The file this object's contents come from: set on the group of a file reference
+    /// ([`links`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Box<links::FileLink>>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1350,6 +1368,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            link: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.

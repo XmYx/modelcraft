@@ -107,6 +107,10 @@ pub fn pose_key(scene: &Scene, mesh: ObjectId) -> u64 {
 /// The meshes the shrink-wrap deformers of a mesh object pull onto, by object, already evaluated.
 pub type Targets = std::collections::HashMap<ObjectId, std::sync::Arc<PolyMesh>>;
 
+/// The curves the along-spline deformers of a mesh object follow, by spline object: points of its
+/// first polyline in the spline object's own space.
+pub type Curves = std::collections::HashMap<ObjectId, std::sync::Arc<Vec<Vec3>>>;
+
 /// The objects the deformer stack of `mesh_id` reads besides its own mesh: the targets of its
 /// shrink-wraps.
 pub fn stack_targets(scene: &Scene, mesh_id: ObjectId) -> Vec<ObjectId> {
@@ -169,7 +173,7 @@ pub fn target_closure(scene: &Scene, mesh_id: ObjectId) -> Vec<ObjectId> {
 /// deformers (bend, shrink-wrap…), blend-shape, lattice, cluster and skin children, in child
 /// order ([`crate::point_deform`]). Returns the deformed mesh (`None` when nothing ran) and
 /// messages for what could not run. `targets` holds the evaluated meshes of [`stack_targets`].
-pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &Targets) -> (Option<PolyMesh>, Vec<String>) {
+pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &Targets, curves: &Curves) -> (Option<PolyMesh>, Vec<String>) {
     let stack: Vec<&crate::Object> = scene
         .objects()
         .iter()
@@ -186,19 +190,31 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
     let rest = positions.clone();
     let mut out = Vec::new();
     let mut changed = false;
+    // Deformers that change the mesh's points run after the rest, in order.
+    let mut explosions: Vec<&crate::Object> = Vec::new();
     for o in stack {
         let s = match &o.kind {
+            ObjectKind::Deformer { deformer, .. } if deformer.changes_topology() => {
+                explosions.push(o);
+                continue;
+            }
             ObjectKind::Deformer { deformer, limits, target } => {
                 let fields = scene.field_stack(o.id);
                 let weight = |p: Vec3| fields.weight(p);
                 let one = |_: Vec3| 1.0;
                 let weigh: &dyn Fn(Vec3) -> f32 = if fields.is_empty() { &one } else { &weight };
                 // The shrink-wrap target, in this mesh's space.
-                let bvh = target.filter(|_| deformer.needs_target()).and_then(|t| {
+                let bvh = target.filter(|_| deformer.needs_target() && !deformer.needs_curve()).and_then(|t| {
                     let m = targets.get(&t)?;
                     Some(modelcraft_ops::bvh::TriBvh::from_mesh(m, to_mesh * scene.world_matrix(t)))
                 });
-                if deformer.needs_target() && bvh.is_none() {
+                // The curve an along-spline deformer follows, in this mesh's space.
+                let curve: Option<Vec<Vec3>> = target.filter(|_| deformer.needs_curve()).and_then(|t| {
+                    let c = curves.get(&t)?;
+                    let m = to_mesh * scene.world_matrix(t);
+                    m.is_finite().then(|| c.iter().map(|p| m.transform_point3(*p)).collect())
+                });
+                if deformer.needs_target() && bvh.is_none() && curve.is_none() {
                     errors.push(format!("{} needs a target object: choose one in the Properties panel", o.name));
                     continue;
                 }
@@ -215,6 +231,7 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
                     rest: Some(&rest),
                     target: bvh.as_ref(),
                     time: modelcraft_ops::deform::Time { frame: scene.anim.frame, seconds: scene.anim.frame / scene.anim.time.fps.max(1e-6) },
+                    curve: curve.as_deref(),
                 };
                 deformer.apply_points(&mut positions, &cx);
                 changed = true;
@@ -252,17 +269,29 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
         std::mem::swap(&mut positions, &mut out);
         changed = true;
     }
-    if !changed {
-        return (None, errors);
-    }
-    let mut deformed = mesh.clone();
-    match deformed.set_positions(&positions) {
-        Ok(()) => (Some(deformed), errors),
-        Err(e) => {
+    let mut deformed = if changed {
+        let mut m = mesh.clone();
+        if let Err(e) = m.set_positions(&positions) {
             errors.push(e.to_string());
-            (None, errors)
+            return (None, errors);
+        }
+        Some(m)
+    } else {
+        None
+    };
+    for o in explosions {
+        let ObjectKind::Deformer { deformer, .. } = &o.kind else { continue };
+        let fields = scene.field_stack(o.id);
+        let weight = |p: Vec3| if fields.is_empty() { 1.0 } else { fields.weight(p) };
+        let from = deformed.as_ref().unwrap_or(mesh);
+        match modelcraft_ops::deform::explode(deformer, from, o.local_matrix().inverse(), &weight) {
+            Some(m) => deformed = Some(m),
+            None => {
+                errors.push(format!("{} was skipped: the mesh has more than {} corners to break apart", o.name, modelcraft_ops::deform::MAX_EXPLODE_CORNERS))
+            }
         }
     }
+    (deformed, errors)
 }
 
 /// Repair the rig parts of a scene read from a file: unusable skins become empty ones.

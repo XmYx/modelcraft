@@ -36,12 +36,17 @@ mod clone_ui_tests;
 mod clone_weights_ui;
 #[cfg(test)]
 mod clone_weights_ui_tests;
+mod cloth_grab_ui;
+#[cfg(test)]
+mod cloth_grab_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
 mod coord_ui;
 #[cfg(test)]
 mod coord_ui_tests;
+#[cfg(test)]
+mod copy_weights_ui_tests;
 mod create_menu;
 #[cfg(test)]
 mod create_menu_tests;
@@ -70,6 +75,8 @@ mod formula_field_tests;
 mod formula_modes_ui;
 #[cfg(test)]
 mod formula_modes_ui_tests;
+#[cfg(test)]
+mod fracture_ui_tests;
 mod generator_ui;
 #[cfg(test)]
 mod generator_ui_tests;
@@ -87,6 +94,11 @@ mod key_marker;
 mod key_marker_tests;
 mod keys;
 #[cfg(test)]
+mod light_mc3_ui_tests;
+mod links_ui;
+#[cfg(test)]
+mod links_ui_tests;
+#[cfg(test)]
 mod material_mc3_ui_tests;
 mod material_ui;
 mod matgraph_ui;
@@ -102,6 +114,8 @@ mod modeling_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+#[cfg(test)]
+mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -177,6 +191,8 @@ mod sculpt_alpha_ui_tests;
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
 mod sculpt_curve_ui_tests;
+#[cfg(test)]
+mod sculpt_decimate_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -207,6 +223,8 @@ mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
 mod soft_ui_tests;
+#[cfg(test)]
+mod spline_explode_ui_tests;
 mod spline_gen_ui;
 #[cfg(test)]
 mod spline_gen_ui_tests;
@@ -239,12 +257,18 @@ mod ux_ui_tests;
 mod variants_ui;
 #[cfg(test)]
 mod variants_ui_tests;
+#[cfg(test)]
+mod vcol_texture_ui_tests;
 mod view_extras;
 #[cfg(test)]
 mod view_extras_tests;
+#[cfg(test)]
+mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+#[cfg(test)]
+mod view_look_tests;
 mod viewport;
 
 use args::{Cli, Launch};

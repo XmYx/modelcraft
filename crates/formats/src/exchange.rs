@@ -87,7 +87,7 @@ impl Kind {
             "ply" => Kind::Ply,
             "fbx" => Kind::Fbx,
             "3mf" => Kind::ThreeMf,
-            "usda" | "usd" => Kind::Usda,
+            "usda" | "usd" | "usdz" => Kind::Usda,
             _ => return None,
         })
     }
@@ -135,7 +135,7 @@ pub fn import_with(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Op
             (m.scene, Some(z_to_y()), Some(m.unit.metres() as f32))
         }
         Kind::Usda => {
-            let (scene, stage) = crate::usd::read(bytes, &limits)?;
+            let (scene, stage) = crate::usd::read_with(bytes, &limits, resolve)?;
             (scene, stage.z_up.then(z_to_y), stage.metres_per_unit.map(|m| m as f32))
         }
         other => (read_scene(bytes, other, resolve, &limits)?, None, None),
@@ -160,7 +160,7 @@ fn read_scene(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Option<
         Kind::Obj => cm::obj::read(bytes, &limits, resolve),
         Kind::Stl => cm::stl::read(bytes, &limits),
         Kind::Ply => cm::ply::read(bytes, &limits),
-        Kind::Usda => return crate::usd::read(bytes, &limits).map(|(s, _)| s),
+        Kind::Usda => return crate::usd::read_with(bytes, &limits, resolve).map(|(s, _)| s),
     }
     .map_err(mesh_err)
 }
@@ -322,6 +322,25 @@ pub fn export(items: &[Item], kind: Kind) -> Result<Vec<u8>> {
 
 /// [`export`] into another up axis (`Up::Z`) or unit (`scale` file units per metre is
 /// `1 / scale`).
+/// USD text with the scene's variants as a variant set: `main` is the scene without a variant,
+/// `variants` each variant's name and items (the same objects in the same order, as the scene
+/// exports with that variant applied).
+pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], convert: Convert) -> Result<Vec<u8>> {
+    let z = convert.up == Up::Z;
+    let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
+    let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
+    let c = Mat4::from_scale(Vec3::splat(1.0 / scale)) * axes;
+    let mut main = main.to_vec();
+    convert_roots(&mut main, c);
+    let mut vs = Vec::with_capacity(variants.len());
+    for (name, items) in variants {
+        let mut items = items.clone();
+        convert_roots(&mut items, c);
+        vs.push((name.clone(), items));
+    }
+    crate::usd::write_variants(&main, &vs, z, scale)
+}
+
 pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u8>> {
     let mut items = items.to_vec();
     // 3MF is Z up unless the settings say otherwise; USD says its axis in the file.

@@ -221,6 +221,7 @@ pub struct ModelApp {
     pub about: bool,
     pub render_view: crate::render_view::RenderView,
     pub assets: crate::assets_ui::AssetsUi,
+    pub live_link: crate::links_ui::LiveLink,
     /// Up axis and unit of files read and written (File ▸ Exchange Settings).
     pub exchange: modelcraft_engine::formats::exchange::Convert,
     pub script: crate::script_ui::ScriptState,
@@ -417,6 +418,7 @@ impl ModelApp {
             about: false,
             render_view: Default::default(),
             assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
+            live_link: Default::default(),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),
@@ -1133,6 +1135,7 @@ impl ModelApp {
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
+            Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
@@ -1303,6 +1306,7 @@ impl ModelApp {
                     if pending > 0 {
                         self.recovery = Some(path);
                     }
+                    crate::links_ui::opened(self);
                     self.frame_selection();
                 }
                 Err(e) => self.status = crate::tlf!("Could not open {file}: {error}", file = path.display(), error = e),
@@ -1317,7 +1321,7 @@ impl ModelApp {
     pub fn open_dialog(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("ModelCraft", &["modelcraft"])
-            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd"])
+            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"])
             .pick_file()
         {
             self.open_path(p);
@@ -1325,13 +1329,17 @@ impl ModelApp {
     }
 
     fn import_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd"]).pick_file() {
+        if let Some(p) =
+            rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"]).pick_file()
+        {
             self.run(Command::Import { path: p.display().to_string(), up: self.exchange.up, scale: self.exchange.scale });
         }
     }
 
     fn export_dialog(&mut self, ext: &str) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("model.{ext}")).save_file() {
+        // USD is written as text (.usda) or as a package (.usdz).
+        let exts: &[&str] = if ext == "usda" { &["usda", "usdz"] } else { &[ext] };
+        if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), exts).set_file_name(format!("model.{ext}")).save_file() {
             match self.doc.export_with(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
                 Ok(()) => self.status = crate::tlf!("Exported {file}", file = p.display()),
                 Err(e) => self.status = crate::tlf!("Export failed: {error}", error = e),
@@ -1512,6 +1520,7 @@ impl ModelApp {
         self.shortcuts(&ctx);
         crate::constraint_ui::tick(self);
         crate::script_ui::tick(self);
+        crate::links_ui::tick(self, &ctx);
         crate::script_recover::tick(self, &ctx);
         crate::panels::menu_bar(self, ui);
         crate::panels::toolbar(self, ui);
@@ -1550,7 +1559,12 @@ impl ModelApp {
         {
             return;
         }
-        if crate::uv_ui::keys(self, ctx) || crate::modeling_ui::escape(self, ctx) || crate::cut_ui::escape(self, ctx) || crate::paint_ui::escape(self, ctx) {
+        if crate::uv_ui::keys(self, ctx)
+            || crate::modeling_ui::escape(self, ctx)
+            || crate::cut_ui::escape(self, ctx)
+            || crate::paint_ui::escape(self, ctx)
+            || crate::cloth_grab_ui::escape(self, ctx)
+        {
             return;
         }
         if crate::sculpt_groups_ui::escape(self, ctx) {

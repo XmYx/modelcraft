@@ -1,0 +1,1 @@
+- Materials: linked MaterialCraft materials in the new version 3 format render with their maps; their node graph is evaluated when the scene is rendered. Older linked materials still load.
