@@ -210,9 +210,13 @@ pub fn set(o: &mut Object, path: &str, value: f64) -> Result<bool, SceneError> {
             }
             kind @ ObjectKind::Deformer { .. } => {
                 let bind = take_bind(kind);
+                let painted = take_weights(kind);
                 let r = write(kind, path, value).ok_or_else(|| invalid(path));
-                if let ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: b, .. }, .. } = kind {
-                    *b = bind;
+                if let ObjectKind::Deformer { deformer, weights, .. } = kind {
+                    if let crate::Deformer::Wrap { bind: b, .. } = deformer {
+                        *b = bind;
+                    }
+                    *weights = painted;
                 }
                 r
             }
@@ -230,12 +234,21 @@ fn take_bind(kind: &mut ObjectKind) -> Option<std::sync::Arc<modelcraft_ops::def
     }
 }
 
+/// A deformer's painted weights are data, like a wrap's binding: left out of the walk.
+fn take_weights(kind: &mut ObjectKind) -> Option<std::sync::Arc<Vec<f32>>> {
+    match kind {
+        ObjectKind::Deformer { weights, .. } => weights.take(),
+        _ => None,
+    }
+}
+
 /// `kind` without a wrap deformer's binding (see [`take_bind`]).
 fn light(kind: &ObjectKind) -> std::borrow::Cow<'_, ObjectKind> {
     match kind {
-        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: Some(_), .. }, .. } => {
+        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: Some(_), .. }, .. } | ObjectKind::Deformer { weights: Some(_), .. } => {
             let mut k = kind.clone();
             take_bind(&mut k);
+            take_weights(&mut k);
             std::borrow::Cow::Owned(k)
         }
         _ => std::borrow::Cow::Borrowed(kind),

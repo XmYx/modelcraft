@@ -302,4 +302,5 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             id,
         );
     }
+    crate::deformer_weights_ui::section(app, ui, id);
 }

@@ -13,6 +13,7 @@ pub mod attr_graph;
 mod command;
 mod constraints;
 pub mod control;
+pub mod deformer_weights;
 mod deformers;
 mod document;
 mod groups;
@@ -86,6 +87,8 @@ mod constraint_tests;
 mod copy_weights_tests;
 #[cfg(test)]
 mod deformer_tests;
+#[cfg(test)]
+mod deformer_weights_tests;
 #[cfg(test)]
 mod formats_tests;
 #[cfg(test)]

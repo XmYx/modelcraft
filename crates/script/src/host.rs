@@ -211,6 +211,7 @@ impl Shared {
             | Command::SetCageLevels { .. }
             | Command::SetDeformer { .. }
             | Command::BindWrap { .. }
+            | Command::DeformerWeights { .. }
             | Command::AddStep { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }

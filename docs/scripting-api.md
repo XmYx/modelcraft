@@ -22,6 +22,7 @@ changes the scene runs a command, so it is journaled and undoable, and `undo_gro
 - [Mesh builder](#mesh-builder)
 - [Mesh positions](#mesh-positions)
 - [Files](#files)
+- [Compiled modules](#compiled-modules)
 - [Tools and callbacks](#tools-and-callbacks)
 - [Arguments](#arguments)
 - [Math](#math)
@@ -158,6 +159,14 @@ changes the scene runs a command, so it is journaled and undoable, and `undo_gro
 - `may_write_files() -> bool`: Whether this run may write anywhere.
 - `make_dir(path)`: Create a folder (and its parents) inside a folder the run may write.
 
+## Compiled modules
+
+- `wasm_load(path) -> Wasm`: Load a WebAssembly module from a readable folder (a plugin's own folder). It runs sandboxed: it may import nothing, every call has an instruction budget and its memory is capped.
+- `Wasm.exports() -> array`: The names of the functions the module exports.
+- `Wasm.invoke(name, args) -> number | array | ()`: Call an exported function of numbers with an array of numbers.
+- `Wasm.deform(name, mesh) -> Mesh`: A copy of the mesh with its vertices moved by the module's deformer `name(ptr, count) -> status` (it also exports memory and alloc(bytes)).
+- `PositionEdit.deform_with(wasm, name)`: Move the positions being edited with a module's deformer; commit() makes it one undo step.
+
 ## Tools and callbacks
 
 - `register_tool(label, fn)`: Add a command that runs `fn`; the app lists it in the Scripts menu. Registering the same label again replaces it; running the script again replaces everything it registered.
@@ -201,7 +210,8 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::add_smooth_cage` | Add a smooth cage generator around input? with levels |
 | `cmd::add_array` | Add an array generator (linear, radial) around input?: real copies joined into one mesh |
 | `cmd::add_symmetry` | Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z) |
-| `cmd::add_deformer` | Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, formula) under target |
+| `cmd::add_deformer` | Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target |
+| `cmd::trace_clones` | Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now) |
 | `cmd::add_cloner` | Add a clone generator (linear, radial, grid, honeycomb, scatter, surface, vertices) around input?; clones are instances of the input |
 | `cmd::add_clone_modifier` | Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner |
 | `cmd::add_field` | Add a falloff field (sphere, box, linear, noise, radial, cylinder, cone, capsule, torus, random, formula) inside the target deformer or clone modifier |
@@ -216,12 +226,13 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::set_cage_levels` | Change a smooth cage's levels: id, levels |
 | `cmd::set_deformer` | Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target? |
 | `cmd::bind_wrap` | Bind a wrap deformer to its target as both are now: id |
+| `cmd::deformer_weights` | A deformer's weight per point of its mesh: id, op paint (center, radius, strength) \| fill (value) \| set (points, value) \| invert \| smooth (passes) \| clear |
 | `cmd::set_array` | Change an array's layout, copies and steps: id, array |
 | `cmd::set_symmetry` | Change a symmetry's axis and join distance: id, axis, weld |
 | `cmd::set_field` | Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field |
 | `cmd::set_clone_modifier` | Change a clone modifier (mode, strength, position, rotation, scale, tint, weights per clone) and its target object: id, modifier, target? |
 | `cmd::set_cloner` | Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target? |
-| `cmd::add_step` | Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio}): id, op |
+| `cmd::add_step` | Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}): id, op |
 | `cmd::set_step` | Change a history step: id, index, op |
 | `cmd::enable_step` | Switch a history step on or off: id, index, enabled |
 | `cmd::remove_step` | Remove a history step: id, index |
@@ -230,6 +241,8 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::set_template` | Show objects for reference only (not picked in the viewport): ids, template |
 | `cmd::add_selection_set` | Remember a selection: name, ids |
 | `cmd::remove_selection_set` | Forget a selection set: index |
+| `cmd::add_stamp_picture` | Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn} |
+| `cmd::remove_stamp_picture` | Remove an imported stamp picture: id |
 | `cmd::import_file` | Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit) |
 | `cmd::begin_sculpt` | Start sculpting a mesh object: id |
 | `cmd::end_sculpt` | Stop sculpting |
@@ -243,6 +256,7 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::transfer_uvs` | Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island? |
 | `cmd::sculpt_project` | Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach? |
 | `cmd::sculpt_detail` | Step up or down a detail level, keeping the sculpted detail: id, op (up, down) |
+| `cmd::sculpt_morph` | The morph target the Restore brush brings the surface back to: id, op (store, clear, switch) |
 | `cmd::sculpt_shape` | Edit shape layers: id, op (add {name?}, remove {index}, merge {index}, strength {index, strength}, select {index or null}, rename {index, name}) |
 | `cmd::add_mesh` | Add a mesh from raw geometry: positions [[x,y,z]…], faces [[i,j,k…]…], name?, parent? |
 | `cmd::set_positions` | Replace the vertex positions of a stored mesh: id, positions [[x,y,z]…] |

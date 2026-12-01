@@ -198,7 +198,19 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
                 explosions.push(o);
                 continue;
             }
-            ObjectKind::Deformer { deformer, limits, target } => {
+            ObjectKind::Deformer { deformer, limits, target, weights } => {
+                // Painted weights belong to the points they were painted on.
+                if let Some(w) = weights
+                    && w.len() != positions.len()
+                {
+                    errors.push(format!(
+                        "{}'s painted weights are for {} points but the mesh now has {}: paint them again or clear them",
+                        o.name,
+                        w.len(),
+                        positions.len()
+                    ));
+                    continue;
+                }
                 let fields = scene.field_stack(o.id);
                 let weight = |p: Vec3| fields.weight(p);
                 let one = |_: Vec3| 1.0;
@@ -233,7 +245,15 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
                     time: modelcraft_ops::deform::Time { frame: scene.anim.frame, seconds: scene.anim.frame / scene.anim.time.fps.max(1e-6) },
                     curve: curve.as_deref(),
                 };
+                let before = weights.as_ref().map(|_| positions.clone());
                 deformer.apply_points(&mut positions, &cx);
+                // Each point takes its painted share of the move.
+                if let (Some(w), Some(before)) = (weights, before) {
+                    for ((p, b), k) in positions.iter_mut().zip(&before).zip(w.iter()) {
+                        let k = if k.is_finite() { k.clamp(0.0, 1.0) } else { 0.0 };
+                        *p = *b + (*p - *b) * k;
+                    }
+                }
                 changed = true;
                 continue;
             }
