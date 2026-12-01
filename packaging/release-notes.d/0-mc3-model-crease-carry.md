@@ -1,0 +1,1 @@
+- Creases and hard edges are no longer lost when faces are poked, spun, triangulated or joined into quads.
