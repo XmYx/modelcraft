@@ -656,6 +656,10 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             };
             modelcraft_ops::paint::stroke_with_pressure(m, points, pressure, &brush, &|x| falloff.weight(x))
         }
+        StepOp::CornerColors { rgba } => match modelcraft_ops::paint::decode_rgba(rgba) {
+            Some(list) => modelcraft_ops::paint::set_corner_colors(m, &list),
+            None => Err(modelcraft_ops::OpError::Invalid("the colour list is not eight hex digits a corner".into())),
+        },
         StepOp::FillColor { color, verts } => {
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::paint::fill(m, verts, *color)
@@ -828,6 +832,9 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
-        StepOp::Decimate { ratio } => modelcraft_ops::decimate::decimate(m, *ratio),
+        StepOp::Decimate { ratio, keep } => {
+            let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();
+            modelcraft_ops::decimate::decimate_keeping(m, *ratio, &weights)
+        }
     }
 }

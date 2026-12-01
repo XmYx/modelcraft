@@ -1,0 +1,1 @@
+| 2026-11-30 | Vertex colours to a texture and back: Vertex Colours to Texture writes the corner colours laid out on the UVs, Texture to Vertex Colours reads a picture through the UVs as one `corner_colors` history step; tests and kittest |

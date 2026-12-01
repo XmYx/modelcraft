@@ -7,11 +7,14 @@
 //! stage's `upAxis` and `metersPerUnit`.
 //!
 //! Written from the public USD documentation: the ASCII (`usda`) file format and its grammar, the
-//! `UsdGeom` schemas (`Xform`, `Mesh`, `xformOp`), `UsdShade` and `UsdPreviewSurface`. It reads
-//! one layer. Layer composition (references, payloads, sublayers, variants), time samples beyond
-//! the first, instancing, USD's other geometry types, skeletons, lights and cameras are left out
-//! and each is reported as a warning. Binary crate files (`.usdc`) and `.usdz` packages are not
-//! read: they are named in the error so the user can save a `.usda` from the other application.
+//! `UsdGeom` schemas (`Xform`, `Mesh`, `xformOp`), `UsdShade` and `UsdPreviewSurface`, and the
+//! composition rules. A stage is composed from its layer stack (sublayers), references and
+//! payloads to other layers or to prims of the same layer, and the selected variants of variant
+//! sets ([`compose`]); `.usdz` packages are read with the layers inside them, and written with
+//! [`package`]. Inherits and specializes, time samples beyond the first, instancing, USD's other
+//! geometry types, skeletons, lights and cameras are left out and each is reported as a warning.
+//! Binary crate files (`.usdc`) are not read: they are named in the error so the user can save a
+//! `.usda` from the other application.
 //!
 //! The reader is bounded: the input size, the number of values read, the prim count and depth and
 //! every face and index are checked, so a hostile file is an error, not an allocation.
@@ -54,6 +57,8 @@ enum Value {
     /// An identifier such as `None` or a token written bare.
     Ident(String),
     Path(String),
+    /// `@file@` or `@file@</Prim>`: an asset path and the prim in it that is meant ("" for none).
+    Asset(String, String),
     Tuple(Vec<Value>),
     /// An array of numbers.
     Nums(Vec<f64>),
@@ -79,7 +84,7 @@ impl Value {
     }
     fn text(&self) -> Option<&str> {
         match self {
-            Value::Text(s) | Value::Ident(s) => Some(s),
+            Value::Text(s) | Value::Ident(s) | Value::Asset(s, _) => Some(s),
             _ => None,
         }
     }
@@ -92,13 +97,23 @@ struct Attr {
     meta: Vec<(String, Value)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Prim {
     kind: String,
     name: String,
+    /// `def` (true), or only `over` opinions so far (false): a prim nothing defines is not part
+    /// of the scene.
+    defined: bool,
     attrs: Vec<Attr>,
     rels: Vec<(String, Option<Value>)>,
     children: Vec<Prim>,
+    /// References and payloads, strongest first: the layer (by its id once loaded; "" for the
+    /// layer the prim is in) and the prim path in it ("" for its default prim).
+    arcs: Vec<(String, String)>,
+    /// Variant selections, `variants = { string set = "choice" }`.
+    selections: Vec<(String, String)>,
+    /// Variant sets: their name and each variant's name and body.
+    variant_sets: Vec<(String, Vec<(String, Prim)>)>,
 }
 
 impl Prim {
@@ -312,6 +327,26 @@ struct Parser<'a> {
     prims: usize,
     warnings: Vec<String>,
     stage: Stage,
+    sublayers: Vec<String>,
+    default_prim: Option<String>,
+}
+
+/// Most references, payloads or sublayers one prim or layer names.
+const MAX_ARCS: usize = 64;
+
+/// The layers and prims a `references`, `payload` or `subLayers` value names, in order.
+fn arcs(v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Asset(file, prim) => out.push((file.clone(), prim.clone())),
+        // An internal reference: a prim of the same layer stack.
+        Value::Path(prim) => out.push((String::new(), prim.clone())),
+        Value::List(items) => {
+            for i in items.iter().take(MAX_ARCS) {
+                arcs(i, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Parser<'_> {
@@ -340,10 +375,13 @@ impl Parser<'_> {
             Tok::Str(s) => Ok(Value::Text(s)),
             // `@file.usda@</Prim>`: an asset with the prim in it that is meant.
             Tok::Asset(s) => {
-                if matches!(self.lx.peek()?, Tok::Path(_)) {
-                    self.lx.next()?;
+                let mut prim = String::new();
+                if matches!(self.lx.peek()?, Tok::Path(_))
+                    && let Tok::Path(p) = self.lx.next()?
+                {
+                    prim = p;
                 }
-                Ok(Value::Text(s))
+                Ok(Value::Asset(s, prim))
             }
             Tok::Path(p) => Ok(Value::Path(p)),
             Tok::Ident(i) => Ok(match i.as_str() {
@@ -514,19 +552,38 @@ impl Parser<'_> {
             other => return bad(format!("a prim needs a type or a name, found {other:?}")),
         }
         let meta = self.meta()?;
-        for (k, _) in &meta {
-            if matches!(k.as_str(), "references" | "payload" | "inherits" | "specializes" | "variantSets" | "variants") {
-                self.warn(format!("`{}` on prim `{}` is not composed", k, prim.name));
+        let mut payloads = Vec::new();
+        for (k, v) in meta {
+            match k.as_str() {
+                "references" => arcs(&v, &mut prim.arcs),
+                "payload" => arcs(&v, &mut payloads),
+                "variants" => {
+                    if let Value::Dict(d) = v {
+                        prim.selections.extend(d.into_iter().filter_map(|(set, v)| Some((set, v.text()?.to_string()))).take(64));
+                    }
+                }
+                "inherits" | "specializes" => self.warn(format!("`{}` on prim `{}` is not composed", k, prim.name)),
+                _ => {}
             }
         }
+        // Payloads are weaker than references.
+        prim.arcs.extend(payloads);
+        prim.arcs.truncate(MAX_ARCS);
+        prim.defined = specifier == "def";
+        self.body(&mut prim, depth)?;
+        Ok(if specifier == "class" { None } else { Some(prim) })
+    }
+
+    /// `{ statements }`: a prim's or a variant's body.
+    fn body(&mut self, prim: &mut Prim, depth: usize) -> Result<()> {
         self.expect('{')?;
         while !self.punct('}')? {
             if matches!(self.lx.peek()?, Tok::End) {
                 return bad(format!("prim `{}` is not closed", prim.name));
             }
-            self.statement(&mut prim, depth)?;
+            self.statement(prim, depth)?;
         }
-        Ok(if specifier == "def" { Some(prim) } else { None })
+        Ok(())
     }
 
     fn warn(&mut self, m: String) {
@@ -547,10 +604,30 @@ impl Parser<'_> {
                 }
             }
             "variantSet" => {
-                self.warn("variant sets are not read".into());
-                self.lx.next()?; // name
+                // `variantSet "name" = { "variant" [(meta)] { body } … }`
+                let Tok::Str(set) = self.lx.next()? else { return bad("a variant set needs a name in quotes") };
                 self.expect('=')?;
-                self.value(0)?;
+                self.expect('{')?;
+                let mut variants = Vec::new();
+                while !self.punct('}')? {
+                    let Tok::Str(name) = self.lx.next()? else { return bad(format!("variant set `{set}` holds something other than variants")) };
+                    if depth + 1 >= MAX_DEPTH {
+                        return Err(FormatError::Unsupported(format!("USD: prims nest deeper than {MAX_DEPTH}")));
+                    }
+                    self.prims += 1;
+                    if self.prims > MAX_PRIMS {
+                        return Err(FormatError::Unsupported(format!("USD: more than {MAX_PRIMS} prims")));
+                    }
+                    self.meta()?;
+                    let mut body = Prim { name: parent.name.clone(), ..Prim::default() };
+                    self.body(&mut body, depth + 1)?;
+                    if variants.len() < 256 {
+                        variants.push((name, body));
+                    }
+                }
+                if parent.variant_sets.len() < 64 {
+                    parent.variant_sets.push((set, variants));
+                }
             }
             "prepend" | "append" | "add" | "delete" | "reorder" => {
                 // A list edit of a relationship or attribute: parse what follows as a statement.
@@ -612,7 +689,12 @@ impl Parser<'_> {
             match (k.as_str(), v) {
                 ("upAxis", v) => self.stage.z_up = v.text() == Some("Z"),
                 ("metersPerUnit", Value::Num(n)) if *n > 0.0 && n.is_finite() => self.stage.metres_per_unit = Some(*n),
-                ("subLayers", _) => self.warn("sublayers are not read".into()),
+                ("subLayers", v) => {
+                    let mut layers = Vec::new();
+                    arcs(v, &mut layers);
+                    self.sublayers = layers.into_iter().map(|(asset, _)| asset).filter(|a| !a.is_empty()).take(MAX_ARCS).collect();
+                }
+                ("defaultPrim", v) => self.default_prim = v.text().map(str::to_string),
                 _ => {}
             }
         }
@@ -902,40 +984,56 @@ impl Build<'_> {
             matches!(c.kind.as_str(), "Material" | "Shader" | "NodeGraph")
                 || (c.kind == "Scope" && !c.children.is_empty() && c.children.iter().all(|k| k.kind == "Material"))
         };
-        for c in p.children.iter().filter(|c| !resources(c)) {
+        for c in p.children.iter().filter(|c| c.defined && !resources(c)) {
             self.node(c, &path, Some(me), warnings)?;
         }
         Ok(())
     }
 }
 
-/// Read a `.usda` file into the neutral scene, and what the stage says about axes and units.
+/// Read one `.usda` layer into the neutral scene, and what the stage says about axes and units.
+/// Other layers it names (sublayers, references, payloads) are reported as missing; use
+/// [`read_with`] to read them.
 pub fn read(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
-    if bytes.starts_with(b"PXR-USDC") {
-        return Err(FormatError::Unsupported("USD: this is a binary crate file (.usdc); save it as .usda from the application that made it".into()));
-    }
-    if bytes.starts_with(b"PK\x03\x04") {
-        return Err(FormatError::Unsupported("USD: .usdz packages are not read; unpack it and open the .usda inside".into()));
-    }
+    read_with(bytes, limits, &mut |_| None)
+}
+
+/// Read a `.usda` layer or a `.usdz` package with everything it composes: sublayers, references
+/// and payloads (to other layers and to prims of the same layer) and variant selections. Other
+/// layers are asked of `resolve` by their path relative to the first layer's folder; paths that
+/// are absolute or climb above that folder are refused. A package's layers come from the package.
+pub fn read_with(bytes: &[u8], limits: &cm::Limits, resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<(cm::Scene, Stage)> {
     if bytes.len() > limits.max_data_bytes {
         return Err(FormatError::Unsupported(format!("USD: file larger than {} bytes", limits.max_data_bytes)));
     }
-    let head = String::from_utf8_lossy(bytes.get(..bytes.len().min(32)).unwrap_or_default()).to_ascii_lowercase();
-    if !head.starts_with("#usda") {
-        return bad("the file does not start with `#usda`");
+    if bytes.starts_with(b"PK\x03\x04") {
+        return compose::read_package(bytes, limits);
     }
-    let mut p = Parser { lx: Lexer::new(bytes), prims: 0, warnings: Vec::new(), stage: Stage::default() };
-    let roots = p.layer()?;
-    let mut warnings = std::mem::take(&mut p.warnings);
-    let stage = p.stage;
+    compose::read_root(bytes, ROOT_LAYER, limits, resolve)
+}
+
+/// A `.usdz` package holding one text layer, `scene.usda`, stored and 64-byte aligned as the
+/// package format asks.
+pub fn package(layer: &[u8]) -> Result<Vec<u8>> {
+    let zip_err = |e: craft_zip::Error| FormatError::Malformed(format!("USD package (.usdz): {e}"));
+    let mut w = craft_zip::Writer::new();
+    w.add_stored_aligned("scene.usda", layer, 64).map_err(zip_err)?;
+    w.finish().map_err(zip_err)
+}
+
+/// The id of a layer read from bytes: a file name in the folder other layers are resolved from.
+const ROOT_LAYER: &str = "root.usda";
+
+/// The scene of composed prims.
+fn build(roots: &[Prim], stage: Stage, mut warnings: Vec<String>, limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
     // Material prims by path.
     let mut all = Vec::new();
-    for r in &roots {
+    for r in roots.iter().filter(|r| r.defined) {
         paths(r, "", &mut all);
     }
     let mut build = Build { scene: cm::Scene::default(), limits, materials: HashMap::new(), bindings: Vec::new(), names: Vec::new() };
     for path in &all {
-        let prim = find(&roots, path);
+        let prim = find(roots, path);
         if let Some(m) = prim.filter(|m| m.kind == "Material") {
             if build.scene.materials.len() >= limits.max_materials {
                 return Err(FormatError::Unsupported("USD: too many materials".into()));
@@ -944,7 +1042,7 @@ pub fn read(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
             build.materials.insert(path.clone(), build.scene.materials.len() - 1);
         }
     }
-    for r in &roots {
+    for r in roots.iter().filter(|r| r.defined) {
         build.node(r, "", None, &mut warnings)?;
     }
     for (mesh, path) in std::mem::take(&mut build.bindings) {
@@ -1112,6 +1210,8 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
     }
     let _ = writeln!(o, "{pad}}}");
 }
+
+mod compose;
 
 #[cfg(test)]
 #[path = "usd_tests.rs"]

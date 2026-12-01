@@ -1,0 +1,1 @@
+| 2026-11-30 | Compiled plugin extensions as sandboxed WebAssembly: plugins ship `.wasm` modules beside their scripts and call them (`wasm_load`, `invoke`, mesh `deform` / `deform_with`), run by the pure-Rust wasmi interpreter with no host imports, an instruction budget per call and capped memory |

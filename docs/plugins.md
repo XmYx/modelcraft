@@ -1,14 +1,11 @@
 # Plugins
 
-A ModelCraft plugin is a folder of Rhai scripts with a manifest. It adds menu commands and reacts to
-events, runs in a sandbox with only the permissions the user granted, and has a version. There is
-no native code and no dynamic library loading, by design: the plugin model stays pure Rust and
-cannot do anything a script could not (see [scripting.md](scripting.md) for the language and the
-limits every script runs under).
-
-Row *Plugin SDK for native extensions* in [target-app-parity.md](target-app-parity.md) is
-**partial** for that reason: the reference applications also load native plugins; ModelCraft offers
-the script-based half of that, safely.
+A ModelCraft plugin is a folder of Rhai scripts with a manifest, and optionally compiled
+WebAssembly modules for the heavy work. It adds menu commands and reacts to events, runs in a
+sandbox with only the permissions the user granted, and has a version. There is no dynamic library
+loading, by design: compiled code comes as WebAssembly, run by a pure-Rust interpreter that gives
+it nothing from the host (see [Compiled modules](#compiled-modules) and
+[scripting.md](scripting.md) for the language and the limits every script runs under).
 
 ## A package
 
@@ -42,8 +39,8 @@ row.tools/
 | `entry` | a `.rhai` file in the package, run once when the plugin starts: it registers tools and callbacks |
 | `permissions` | what the plugin asks for, below. Unknown fields and unknown permissions are errors, so a typo never means "none" |
 
-A package holds only `.rhai`, `.json`, `.md` and `.txt` files; at most 200 files, 4 folders deep,
-1 MiB each and 4 MiB in all; no hidden files, no links, plain names. `modelcraft_script::plugin`
+A package holds only `.rhai`, `.json`, `.md`, `.txt` and `.wasm` files; at most 200 files, 4 folders
+deep, 1 MiB each (4 MiB for a `.wasm` module) and 8 MiB in all; no hidden files, no links, plain names. `modelcraft_script::plugin`
 checks all of this before anything is copied.
 
 ## Permissions
@@ -96,6 +93,26 @@ Ask for as little as you need; each extra permission is a prompt your users must
 `version` for every release, and `api` only when you use something newer. Test a package with
 `modelcraft-cli`, which runs scripts without the prompt: `run-script new main.rhai --library .`
 (the plugin sandbox itself needs the app's Plugins window).
+
+## Compiled modules
+
+A plugin (or any script with read access to the file) loads a WebAssembly module with
+`wasm_load("filter.wasm")` and calls it: `w.invoke("name", [numbers])` for a function of numbers,
+`w.deform("name", mesh)` or `edit.deform_with(w, "name")` to move a mesh's vertices. Modules are
+written in any language that compiles to WebAssembly (Rust, C, Zig, AssemblyScript).
+
+The sandbox is strict:
+
+- a module may **import nothing**: it gets no files, network, clock or scene access; it works only
+  on the values it is handed and returns them;
+- every call has an instruction budget (2·10⁹ instructions), and memory is capped at 256 MiB;
+  running out of either stops the call with an error, never a hang;
+- a module file is at most 4 MiB, checked before it is compiled, and a damaged one is an error.
+
+A deformer exports `memory`, `alloc(bytes: i32) -> i32` and the deformer itself,
+`(ptr: i32, count: i32) -> i32`: ModelCraft writes `count` positions (three little-endian `f32`
+each) at `ptr`, the deformer moves them in place and returns 0, and the positions are read back
+(non-finite results are refused). `modelcraft_script::wasm` holds the runtime and its tests.
 
 ## Design notes
 

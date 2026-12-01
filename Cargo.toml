@@ -62,6 +62,9 @@ rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f3
 
 # foundation
 rhai = { version = "1.27", default-features = false, features = ["std", "serde", "metadata"] }
+# Loop dispatch: tail-call dispatch overflows the stack when calls are not optimised into jumps.
+wasmi = { version = "2.0.4", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+wat = { version = "1", default-features = false }
 glam = { version = "0.33", features = ["serde"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
