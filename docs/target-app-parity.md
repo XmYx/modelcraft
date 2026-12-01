@@ -214,7 +214,7 @@ Weight: 4
 | Spline primitives: circle, rectangle, arc, star, helix, text outline | C M | P | M | Circle (ellipse), rectangle (rounded corners), star, n-side, arc (open, chord, pie) and helix (or spiral) on any of three planes, each with a Properties page and a choice of fixed, uniform or adaptive intermediate points; no text outline yet (3D text builds on the shared spline type) |
 | Pen tool: Bézier and B-spline drawing and point editing | C M | P | M | A pen (click adds a point, drag pulls out a smooth handle, click the first point to close, Enter, Backspace, Escape), points and handles drawn on the selected spline and dragged in the view's plane, double-click inserts, Delete removes, a Properties list of points with numeric fields and handle modes; a curve's type switches between polyline, Bézier and B-spline; the pen draws Bézier curves; no snapping and no rectangle selection of points |
 | Spline operations: chamfer, offset, outline, 2D booleans | C M | D | M | Chamfer and fillet of corners, reverse, close, convert to polygon and to a flat mesh (with holes); Offset Spline (sideways in the curve's own plane, mitred corners bevelled past a limit) and Outline Spline (an open curve becomes a closed band, a closed one a ring) by an offset distance in Properties; Spline Union, Difference and Intersection of two or more splines' closed curves in the first one's plane, through the exact mesh boolean, giving a new spline with holes kept. From the Spline menu, the command palette and Properties, one undo step each; results are straight-edged polylines, and offsets wider than a curve's radius keep their loops |
-| Objects placed or bent along a spline | C M | M | M | |
+| Objects placed or bent along a spline | C M | P | M | The Along Spline deformer bends a mesh along a spline object, open or closed (a closed one is followed all the way round, the mesh's ends meeting at the seam), stretched or not, with a start and a roll; the Sweep generator moves profiles along a path. Gap: a deformer bends only the mesh it belongs to, not every mesh in a group |
 | NURBS curves: degree, knots, weighted control points | M | M | L | |
 | NURBS surfaces: loft, revolve, extrude, planar, birail | M | M | XL | |
 | Trimmed NURBS and surface editing (fillet, stitch, rebuild) | M | M | XL | |
@@ -275,7 +275,7 @@ Weight: 2
 | Boundary rules | C M Z | D | S | Border kept as a curve |
 | Creases and semi-sharp edges | C M Z | D | M | Creased edges stay sharp for as many levels as their sharpness and fractional values blend the rules (semi-sharp creases after DeRose, Kass and Truong 1998), in the Subdivide step and the Smooth Cage; darts, creases and corners follow the crease count at each vertex |
 | Separate viewport and render levels | C M | D | S | Smooth Cage ▸ Own render levels: final renders (the render view and `modelcraft-cli render`) subdivide with their own level count, 0–6, while the viewport keeps its own; one undo step each, saved in the project (`set_cage_render_levels`) |
-| GPU subdivision | M | M | L | |
+| GPU subdivision | M | P | L | Engine and kernel: `ops::subdivide_stencil` writes every refined point as a fixed weighted sum of cage points (the Catmull–Clark, border and semi-sharp crease rules, matched point for point against the CPU subdivision); `render::subdiv_gpu` evaluates them and the normals in two compute passes straight into a vertex buffer, checked against its CPU reference (skipped without a GPU); the viewport does not draw Smooth Cages through it yet |
 
 ## Deformers and fields
 

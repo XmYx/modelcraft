@@ -24,6 +24,7 @@ pub mod gpu;
 pub mod hair_gpu;
 pub mod hair_trace;
 pub mod output;
+pub mod subdiv_gpu;
 pub mod trace;
 
 pub use craft_render_core as pathtrace;
