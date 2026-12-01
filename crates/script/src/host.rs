@@ -218,6 +218,7 @@ impl Shared {
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
             | Command::Collapse { .. }
+            | Command::BakeToMesh { .. }
             | Command::BeginSculpt { .. }
             | Command::EndSculpt
             | Command::SculptStroke { .. }

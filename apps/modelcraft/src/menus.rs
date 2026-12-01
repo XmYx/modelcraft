@@ -35,7 +35,7 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
         },
         MeshGroup { name: tl!("Cut"), items: cut },
         MeshGroup { name: tl!("Slide and Smooth"), items: crate::slide_ui::ALL.iter().map(|o| Action::Slide(*o)).collect() },
-        MeshGroup { name: tl!("Merge and Remove"), items: vec![Action::Merge, Action::Collapse] },
+        MeshGroup { name: tl!("Merge and Remove"), items: vec![Action::Merge, Action::Collapse, Action::BakeToMesh] },
         MeshGroup { name: tl!("Mirror"), items: vec![Action::Mirror(0), Action::Mirror(1), Action::Mirror(2)] },
         MeshGroup {
             name: tl!("Polygons and Normals"),
