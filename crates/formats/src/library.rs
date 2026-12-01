@@ -32,7 +32,7 @@ impl AssetKind {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
             "modelcraft" => AssetKind::Scene,
-            "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "3mf" | "usda" | "usd" | "usdz" => AssetKind::Model,
+            "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "3mf" | "usda" | "usd" | "usdz" | "abc" => AssetKind::Model,
             "mcmat" => AssetKind::Material,
             "hdr" | "exr" => AssetKind::Panorama,
             _ => return None,
