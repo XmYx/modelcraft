@@ -1,0 +1,55 @@
+//! kittest test of a NURBS object: made from the palette, its fields named in the tree, a control
+//! point chosen and moved by typed values, and a knot inserted from the keyboard, each one undo
+//! step.
+
+use egui::Key;
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
+use modelcraft_engine::scene::ObjectKind;
+use modelcraft_engine::scene::generator::Generator;
+use modelcraft_engine::scene::nurbs_object::Surface;
+
+use crate::ui_tests::{harness, palette};
+
+fn surface(h: &egui_kittest::Harness<'static, crate::app::ModelApp>, id: modelcraft_engine::scene::ObjectId) -> Surface {
+    match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => surface.clone(),
+        other => panic!("not a NURBS object: {other:?}"),
+    }
+}
+
+#[test]
+fn a_nurbs_patch_from_the_palette_edits_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Patch");
+    let id = h.state().selection[0];
+    h.run();
+    for f in ["Tolerance", "Control point", "Point X", "Point Y", "Point Z", "Point weight", "Knot position"] {
+        h.get_by_role_and_label(Role::SpinButton, f);
+    }
+    h.get_by_role_and_label(Role::ComboBox, "Knot direction");
+    assert_eq!(surface(&h, id).counts(), (4, 4));
+    assert!(!crate::nurbs_ui::net_lines(h.state()).is_empty(), "the selected object's control net is drawn");
+
+    // Point 6 (row 1, column 1) up by one: one undo step, and the mesh follows.
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::SpinButton, "Control point").set_value_accesskit(6.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Point Y").set_value_accesskit(1.0);
+    h.run();
+    h.run();
+    let s = surface(&h, id);
+    assert_eq!(s.points()[5].y, 1.0, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    let st = h.state_mut();
+    assert!(st.doc.eval.evaluate(&st.doc.scene, id).mesh.bounds().1.y > 0.1);
+
+    // Insert Knot by keyboard: a fifth row along u.
+    h.get_by_role_and_label(Role::Button, "Insert Knot").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(surface(&h, id).counts(), (5, 4), "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 2);
+}

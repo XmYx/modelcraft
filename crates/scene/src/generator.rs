@@ -1,5 +1,6 @@
 //! Procedural generators: objects that make one mesh from the meshes inside them (connect,
-//! thicken, reduce, boolean, fracture, metaballs, volume, wireframe), or from settings alone (text). Each is data with a [`Generator::run`] that turns the evaluated
+//! thicken, reduce, boolean, fracture, metaballs, volume, wireframe), or from settings alone (text,
+//! NURBS surfaces). Each is data with a [`Generator::run`] that turns the evaluated
 //! inputs (in the generator's space) into one mesh; the evaluator re-runs it whenever an input or
 //! a setting changes, so the result stays live.
 
@@ -8,6 +9,8 @@ use modelcraft_ops::boolean::{self, BoolOp};
 use modelcraft_ops::thicken::{self, Direction};
 use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture, implicit, wireframe};
 use serde::{Deserialize, Serialize};
+
+use crate::nurbs_object::{self, NurbsShape};
 
 /// Most characters in a text object (the text crate's own limit).
 pub const MAX_TEXT: usize = modelcraft_text::MAX_CHARS;
@@ -117,6 +120,14 @@ pub enum Generator {
         #[serde(default = "yes")]
         bonds: bool,
     },
+    /// A NURBS surface (control points, weights, knots; checked when read), made as `shape` and
+    /// meshed within `tolerance` scene units of the exact surface.
+    Nurbs {
+        #[serde(default)]
+        shape: NurbsShape,
+        surface: modelcraft_nurbs::Surface,
+        tolerance: f32,
+    },
 }
 
 fn yes() -> bool {
@@ -127,7 +138,24 @@ fn yes() -> bool {
 pub const MAX_BOOLEAN_INPUTS: usize = 16;
 
 /// The generator names, in menu order.
-pub const KINDS: &[&str] = &["connect", "thicken", "reduce", "boolean", "fracture", "text", "metaballs", "volume", "wireframe"];
+pub const KINDS: &[&str] = &[
+    "connect",
+    "thicken",
+    "reduce",
+    "boolean",
+    "fracture",
+    "text",
+    "metaballs",
+    "volume",
+    "wireframe",
+    "nurbs_sphere",
+    "nurbs_cylinder",
+    "nurbs_torus",
+    "nurbs_patch",
+];
+
+/// The tolerance a new NURBS object is meshed to.
+pub const NURBS_TOLERANCE: f32 = 0.002;
 
 impl Generator {
     pub fn default_of(kind: &str) -> Option<Generator> {
@@ -149,7 +177,10 @@ impl Generator {
             "metaballs" => Generator::Metaballs { threshold: 0.3, cell: 0.0 },
             "volume" => Generator::Volume { blend: modelcraft_ops::implicit::Blend::Union, smooth: 0.2, cell: 0.0 },
             "wireframe" => Generator::Wireframe { atom_radius: 0.05, bond_radius: 0.02, sides: 8, atoms: true, bonds: true },
-            _ => return None,
+            _ => {
+                let shape = NurbsShape::from_kind(kind)?;
+                Generator::Nurbs { shape, surface: shape.surface().ok()?, tolerance: NURBS_TOLERANCE }
+            }
         })
     }
 
@@ -164,6 +195,7 @@ impl Generator {
             Generator::Metaballs { .. } => "metaballs",
             Generator::Volume { .. } => "volume",
             Generator::Wireframe { .. } => "wireframe",
+            Generator::Nurbs { shape, .. } => shape.kind(),
         }
     }
 
@@ -179,6 +211,12 @@ impl Generator {
             Generator::Metaballs { .. } => "Metaballs",
             Generator::Volume { .. } => "Volume",
             Generator::Wireframe { .. } => "Wireframe",
+            Generator::Nurbs { shape, .. } => match shape {
+                NurbsShape::Sphere => "NURBS Sphere",
+                NurbsShape::Cylinder => "NURBS Cylinder",
+                NurbsShape::Torus => "NURBS Torus",
+                NurbsShape::Patch => "NURBS Patch",
+            },
         }
     }
 
@@ -189,7 +227,7 @@ impl Generator {
 
     /// Whether the generator works on meshes inside it (text makes its own).
     pub fn needs_mesh(&self) -> bool {
-        !matches!(self, Generator::Text { .. })
+        !matches!(self, Generator::Text { .. } | Generator::Nurbs { .. })
     }
 
     /// Clamp every number into its safe range (a number that is not finite becomes the neutral one).
@@ -226,6 +264,11 @@ impl Generator {
                 sides: (*sides).clamp(wireframe::MIN_SIDES, wireframe::MAX_SIDES),
                 atoms: *atoms,
                 bonds: *bonds,
+            },
+            Generator::Nurbs { shape, surface, tolerance } => Generator::Nurbs {
+                shape: *shape,
+                surface: surface.clone(),
+                tolerance: finite(*tolerance, NURBS_TOLERANCE).abs().clamp(nurbs_object::TOLERANCE_RANGE.0, nurbs_object::TOLERANCE_RANGE.1),
             },
         }
     }
@@ -300,6 +343,7 @@ impl Generator {
             Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => {
                 wireframe::wireframe(first()?, &wireframe::Wireframe { atom_radius, bond_radius, sides, atoms, bonds }).map(|m| (m, Vec::new()))
             }
+            Generator::Nurbs { surface, tolerance, .. } => nurbs_object::tessellate(&surface, tolerance),
         }
     }
 

@@ -352,7 +352,8 @@ fn a_generator_with_no_inputs_makes_its_own_and_every_kind_is_documented() {
     for kind in generator::KINDS {
         let out = cmd(&mut d, &format!(r#"{{"cmd":"procedural","op":"add_generator","kind":"{kind}"}}"#)).unwrap();
         let id = out.created[0];
-        assert_eq!(d.scene.get(id).map(|o| o.kind.type_name()).map(str::to_lowercase), Some(kind.to_string()));
+        // A two-word kind (nurbs_sphere) is named with a space (NURBS Sphere).
+        assert_eq!(d.scene.get(id).map(|o| o.kind.type_name()).map(str::to_lowercase), Some(kind.replace('_', " ")));
         // The tiny font draws only A and O.
         if let Some(ObjectKind::Generator { generator: Generator::Text { text, font, .. } }) = d.scene.edit(id).ok().map(|o| &mut o.kind) {
             *text = "AO".into();

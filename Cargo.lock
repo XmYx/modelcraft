@@ -1297,6 +1297,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-usd"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=83fa9a5dbab5b94d197d83857f07ad72425a72f9#83fa9a5dbab5b94d197d83857f07ad72425a72f9"
+dependencies = [
+ "half",
+ "lz4_flex",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-video"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -2799,6 +2809,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+
+[[package]]
 name = "mach2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3015,6 +3031,7 @@ dependencies = [
  "craft-gltf-anim",
  "craft-image-codecs",
  "craft-mesh",
+ "craft-usd",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "glam 0.33.12",
  "modelcraft-anim",
@@ -3128,6 +3145,7 @@ dependencies = [
  "modelcraft-hair",
  "modelcraft-matgraph",
  "modelcraft-mesh",
+ "modelcraft-nurbs",
  "modelcraft-ops",
  "modelcraft-sculpt",
  "modelcraft-sim",
