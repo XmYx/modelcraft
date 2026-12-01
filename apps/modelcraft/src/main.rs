@@ -136,6 +136,9 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+mod parts_ui;
+#[cfg(test)]
+mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
