@@ -276,6 +276,8 @@ pub struct ModelApp {
     pub bench: Option<crate::viewport::Bench>,
     /// The rig tool that has the viewport's pointer (placing joints, painting weights).
     pub rig_tool: crate::rig_tools::RigTool,
+    /// The deformer weight brush while it is on ([`crate::deformer_weights_ui`]).
+    pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -459,6 +461,7 @@ impl ModelApp {
             frame_times: Default::default(),
             bench: None,
             rig_tool: crate::rig_tools::RigTool::default(),
+            deform_brush: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,

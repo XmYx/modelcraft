@@ -497,6 +497,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
     // A rig tool (placing joints, painting weights) takes the pointer while it is on.
     if !is_nav(app, ui)
         && (crate::rig_tools::input(app, ui, resp, i, rect)
+            || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect))

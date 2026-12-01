@@ -196,6 +196,13 @@ pub enum Command {
     BindWrap {
         id: ObjectId,
     },
+    /// Paint, fill, set, invert, smooth or clear a deformer's per-point weights
+    /// ([`crate::deformer_weights`]).
+    DeformerWeights {
+        id: ObjectId,
+        #[serde(flatten)]
+        op: crate::deformer_weights::WeightsOp,
+    },
     SetArray {
         id: ObjectId,
         array: Array,
@@ -480,6 +487,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
     ),
     ("bind_wrap", "Bind a wrap deformer to its target as both are now: id"),
+    (
+        "deformer_weights",
+        "A deformer's weight per point of its mesh: id, op paint (center, radius, strength) | fill (value) | set (points, value) | invert | smooth (passes) | clear",
+    ),
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
@@ -564,6 +575,7 @@ impl Command {
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
             Command::BindWrap { .. } => "Bind wrap".into(),
+            Command::DeformerWeights { .. } => "Deformer weights".into(),
             Command::SetArray { .. } => "Array settings".into(),
             Command::SetSymmetry { .. } => "Symmetry settings".into(),
             Command::SetField { .. } => "Field settings".into(),

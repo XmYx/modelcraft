@@ -847,7 +847,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         ObjectKind::Cloner { cloner, target } => {
             egui::CollapsingHeader::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
         }
-        ObjectKind::Deformer { deformer, limits, target } => {
+        ObjectKind::Deformer { deformer, limits, target, .. } => {
             egui::CollapsingHeader::new(actions::deformer_label(deformer.kind()))
                 .default_open(true)
                 .show(ui, |ui| crate::deformer_params_ui::fields(app, ui, id, deformer.clone(), *limits, *target));

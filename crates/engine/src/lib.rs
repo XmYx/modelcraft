@@ -33,6 +33,7 @@ pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
 pub mod spline;
+pub mod deformer_weights;
 pub mod stage;
 pub mod trace;
 mod undo;
@@ -76,6 +77,8 @@ mod anim_tests;
 mod attr_graph_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
+#[cfg(test)]
+mod deformer_weights_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]

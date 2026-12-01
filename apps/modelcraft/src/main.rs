@@ -54,6 +54,9 @@ mod cut_ui;
 #[cfg(test)]
 mod cut_ui_tests;
 mod deform_ui;
+mod deformer_weights_ui;
+#[cfg(test)]
+mod deformer_weights_ui_tests;
 #[cfg(test)]
 mod deform_ui_tests;
 mod deformer_params_ui;
