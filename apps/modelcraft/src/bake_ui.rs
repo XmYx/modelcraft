@@ -31,11 +31,19 @@ pub enum BakeAction {
     VertexColoursToTexture,
     /// Read a picture through the selected mesh's UVs into its vertex colours.
     TextureToVertexColours,
+    /// Lay what was sculpted on the selected object's detail level out on its UVs as 3D offsets.
+    VectorDisplacement,
 }
 
 impl BakeAction {
-    pub const ALL: [BakeAction; 5] =
-        [BakeAction::Window, BakeAction::Run, BakeAction::Cancel, BakeAction::VertexColoursToTexture, BakeAction::TextureToVertexColours];
+    pub const ALL: [BakeAction; 6] = [
+        BakeAction::Window,
+        BakeAction::Run,
+        BakeAction::Cancel,
+        BakeAction::VertexColoursToTexture,
+        BakeAction::TextureToVertexColours,
+        BakeAction::VectorDisplacement,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -44,6 +52,7 @@ impl BakeAction {
             BakeAction::Cancel => tl!("Cancel Bake"),
             BakeAction::VertexColoursToTexture => tl!("Vertex Colours to Texture"),
             BakeAction::TextureToVertexColours => tl!("Texture to Vertex Colours…"),
+            BakeAction::VectorDisplacement => tl!("Bake Vector Displacement"),
         }
     }
 
@@ -54,6 +63,7 @@ impl BakeAction {
             BakeAction::Cancel => "uv.cancel_bake",
             BakeAction::VertexColoursToTexture => "uv.vertex_colours_to_texture",
             BakeAction::TextureToVertexColours => "uv.texture_to_vertex_colours",
+            BakeAction::VectorDisplacement => "uv.bake_vector_displacement",
         }
     }
 }
@@ -73,12 +83,41 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: BakeAction) {
             };
             app.status = app.bake.state.clone();
         }
+        BakeAction::VectorDisplacement => {
+            app.bake.state = match vector_displacement(app) {
+                Ok(path) => crate::tlf!("Vector displacement written to {path}", path = path.display()),
+                Err(e) => crate::tlf!("Bake vector displacement failed: {error}", error = e),
+            };
+            app.status = app.bake.state.clone();
+        }
         BakeAction::TextureToVertexColours => {
             if let Some(p) = rfd::FileDialog::new().add_filter(tl!("Images"), &["png", "jpg", "jpeg", "exr", "tif", "tiff", "bmp", "tga", "webp"]).pick_file() {
                 texture_to_vertex_colours(app, &p);
             }
         }
     }
+}
+
+/// Write what was sculpted on the selected object's sculpt layer, as 3D offsets from the smooth
+/// surface of its detail level laid out on that surface's UVs, as `<prefix>_vector_displacement.exr`
+/// (32-bit float; the window's size and padding; tangent or object space).
+pub fn vector_displacement(app: &mut ModelApp) -> Result<PathBuf, String> {
+    let id = target_of(app).ok_or_else(|| tl!("select the sculpted mesh first"))?;
+    if app.bake.prefix.trim().is_empty() {
+        app.bake.open = true;
+        return Err(tl!("choose where the maps are written first"));
+    }
+    let (smooth, sculpted) = app.doc.sculpted_offsets(id).map_err(|e| e.to_string())?;
+    if !smooth.has_uvs() {
+        return Err(tl!("the mesh has no UVs to lay the offsets out on"));
+    }
+    let o = app.bake.options.sanitized();
+    let space = if app.bake.vector_object { modelcraft_bake::VectorSpace::Object } else { modelcraft_bake::VectorSpace::Tangent };
+    let map = modelcraft_bake::vector_displacement_map(&smooth, &sculpted, o.width, o.height, o.padding, space).map_err(|e| e.to_string())?;
+    let path = PathBuf::from(format!("{}_vector_displacement.exr", app.bake.prefix));
+    map.write_exr(&path).map_err(|e| e.to_string())?;
+    app.bake.files.push(path.clone());
+    Ok(path)
 }
 
 /// Write the selected mesh's vertex colours, laid out on its UVs, as `<prefix>_vertex_colour.png`
@@ -136,7 +175,7 @@ pub fn texture_to_vertex_colours(app: &mut ModelApp, path: &std::path::Path) -> 
 const MAX_PICTURE_BYTES: u64 = 256 << 20;
 
 /// A picture file as linear RGBA (8- and 16-bit pictures are taken as sRGB colour).
-fn read_linear_rgba(path: &std::path::Path) -> Result<(u32, u32, Vec<[f32; 4]>), String> {
+pub(crate) fn read_linear_rgba(path: &std::path::Path) -> Result<(u32, u32, Vec<[f32; 4]>), String> {
     let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if len > MAX_PICTURE_BYTES {
         return Err(tl!("the picture file is too large"));
@@ -184,6 +223,8 @@ pub struct BakeUi {
     /// Put the colour, occlusion and normal maps on the target's material when the bake ends
     /// (the occlusion and normal maps are then written as EXR, so their values stay as baked).
     pub attach: bool,
+    /// Bake Vector Displacement writes object-space offsets instead of tangent-space ones.
+    pub vector_object: bool,
     /// Where the files go: this plus `_<map>.png`.
     pub prefix: String,
     job: Option<Running>,
@@ -202,6 +243,7 @@ impl Default for BakeUi {
             from_all: true,
             exr: false,
             attach: false,
+            vector_object: false,
             prefix: String::new(),
             job: None,
             state: String::new(),
@@ -468,13 +510,15 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            for a in [BakeAction::VertexColoursToTexture, BakeAction::TextureToVertexColours] {
+            for a in [BakeAction::VertexColoursToTexture, BakeAction::TextureToVertexColours, BakeAction::VectorDisplacement] {
                 if ui.add_enabled(!busy, egui::Button::new(a.label())).clicked() {
                     let ctx = ui.ctx().clone();
                     act(app, &ctx, a);
                 }
             }
         });
+        ui.checkbox(&mut app.bake.vector_object, tl!("Vector displacement in object space"))
+            .on_hover_text(tl!("Off: the offsets follow the surface (tangent, bitangent, normal), so they bend with it. On: the object's X, Y and Z."));
         if let Some((done, total)) = app.bake.progress() {
             let bar = ui.add(egui::ProgressBar::new(if total > 0 { done as f32 / total as f32 } else { 0.0 }).text(crate::tlf!(
                 "{done} of {total} rows",

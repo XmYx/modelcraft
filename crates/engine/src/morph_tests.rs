@@ -92,3 +92,20 @@ fn morph_commands_round_trip_as_json() {
     assert!(j.contains("\"cmd\":\"sculpt_morph\"") && j.contains("\"switch\""), "{j}");
     assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), c);
 }
+
+#[test]
+fn sculpted_offsets_give_the_smooth_level_and_what_was_sculpted_on_it() {
+    let mut d = Document::new();
+    let id = ball(&mut d);
+    assert!(d.sculpted_offsets(id).is_err(), "no sculpt layer yet");
+    d.execute(Command::BeginSculpt { id }).unwrap();
+    d.execute(Command::SculptDetail { id, op: DetailOp::Up }).unwrap();
+    let (smooth, sculpted) = d.sculpted_offsets(id).unwrap();
+    assert_eq!(sculpted.len(), smooth.vertex_count());
+    assert!(smooth.has_uvs(), "the subdivided surface keeps the UVs");
+    assert!(far(smooth.positions(), &sculpted) < 1e-5, "nothing sculpted yet");
+    d.execute(Command::SculptStroke { id, stroke: stroke(BrushKind::Draw, 0.6) }).unwrap();
+    let (smooth, sculpted) = d.sculpted_offsets(id).unwrap();
+    assert!(far(smooth.positions(), &sculpted) > 0.01, "the stroke shows as offsets");
+    assert_eq!(*sculpted, positions(&d));
+}
