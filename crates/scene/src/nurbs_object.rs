@@ -161,6 +161,14 @@ pub fn insert_knot(surface: &Surface, direction: KnotDirection, at: f64) -> Resu
 /// its size, no more than [`MAX_FACES`] faces, at least [`MIN_SEGMENTS_PER_DEGREE`] segments per
 /// degree each way), with a note when it had to be coarsened.
 pub fn tessellate(surface: &Surface, tolerance: f32) -> Result<(PolyMesh, Vec<String>), OpError> {
+    let (su, sv, notes) = grid_size(surface, tolerance);
+    let mesh = surface.mesh(su, sv).map_err(op_error)?;
+    Ok((mesh, notes))
+}
+
+/// The grid an untrimmed mesh of `surface` within `tolerance` uses: segments along u and v (see
+/// [`tessellate`]), with a note when it had to be coarsened.
+pub fn grid_size(surface: &Surface, tolerance: f32) -> (usize, usize, Vec<String>) {
     let size = surface.points().iter().fold(0.0f64, |m, p| m.max(p.abs().max_element())).max(1e-9);
     let tol = f64::from(tolerance).max(size * MIN_RELATIVE_TOLERANCE);
     let (fit_u, fit_v) = surface.segments_for(tol);
@@ -178,8 +186,7 @@ pub fn tessellate(surface: &Surface, tolerance: f32) -> Result<(PolyMesh, Vec<St
             notes.push(format!("the tolerance would need more than {MAX_FACES} faces; the mesh is coarser"));
         }
     }
-    let mesh = surface.mesh(su, sv).map_err(op_error)?;
-    Ok((mesh, notes))
+    (su, sv, notes)
 }
 
 // ---------------------------------------------------------------- curves

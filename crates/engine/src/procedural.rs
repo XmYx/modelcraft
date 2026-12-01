@@ -41,6 +41,20 @@ pub enum ProceduralCommand {
         direction: KnotDirection,
         at: f64,
     },
+    /// Trim NURBS object `id` with the closed NURBS spline `spline` projected onto it (both as
+    /// placed in the scene; along `direction` in world space, or to the nearest points): the
+    /// projection is kept as a curve in the surface's parameters, the outline of what stays or, with
+    /// `hole`, a hole. It stays on the surface when the surface's points move.
+    TrimNurbs {
+        id: ObjectId,
+        spline: ObjectId,
+        #[serde(default)]
+        direction: Option<[f64; 3]>,
+        #[serde(default)]
+        hole: bool,
+    },
+    /// Remove trim `index` (in the order they were added) from NURBS object `id`.
+    RemoveTrim { id: ObjectId, index: usize },
 }
 
 /// The `op` names of the `procedural` command with one-line descriptions.
@@ -55,6 +69,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("set_nurbs_point", "Move a NURBS object's control point: id, index (row-major, u then v), position [x, y, z], weight"),
     ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),
+    ("trim_nurbs", "Trim a NURBS object with a closed NURBS spline projected onto it, as the outline kept or a hole: id, spline, direction? [x, y, z], hole?"),
+    ("remove_trim", "Remove a NURBS object's trim: id, index"),
 ];
 
 impl ProceduralCommand {
@@ -64,6 +80,9 @@ impl ProceduralCommand {
             ProceduralCommand::SetGenerator { .. } => "Generator settings".into(),
             ProceduralCommand::SetNurbsPoint { .. } => "Move NURBS point".into(),
             ProceduralCommand::InsertNurbsKnot { .. } => "Insert knot".into(),
+            ProceduralCommand::TrimNurbs { hole: true, .. } => "Cut hole".into(),
+            ProceduralCommand::TrimNurbs { .. } => "Trim surface".into(),
+            ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
         }
     }
 }
@@ -84,7 +103,11 @@ fn title(kind: &str) -> String {
 /// The objects a command edits, for the lock check.
 pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), EngineError> {
     let edited = match cmd {
-        ProceduralCommand::SetGenerator { id, .. } | ProceduralCommand::SetNurbsPoint { id, .. } | ProceduralCommand::InsertNurbsKnot { id, .. } => Some(id),
+        ProceduralCommand::SetGenerator { id, .. }
+        | ProceduralCommand::SetNurbsPoint { id, .. }
+        | ProceduralCommand::InsertNurbsKnot { id, .. }
+        | ProceduralCommand::TrimNurbs { id, .. }
+        | ProceduralCommand::RemoveTrim { id, .. } => Some(id),
         ProceduralCommand::AddGenerator { .. } => None,
     };
     if let Some(id) = edited
@@ -143,6 +166,66 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
         ProceduralCommand::InsertNurbsKnot { id, direction, at } => {
             edit_nurbs(doc, *id, |s| nurbs_object::insert_knot(s, *direction, *at))?;
         }
+        ProceduralCommand::TrimNurbs { id, spline, direction, hole } => trim_nurbs(doc, *id, *spline, *direction, *hole)?,
+        ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
+                trims.remove(*index);
+            }
+            ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => {
+                return invalid(format!("the object has {} trims; there is no trim {index}", trims.len()));
+            }
+            _ => return invalid("not a NURBS object"),
+        },
+    }
+    Ok(())
+}
+
+/// Add the trim of `TrimNurbs` to NURBS object `id`.
+fn trim_nurbs(doc: &mut Document, id: ObjectId, spline: ObjectId, direction: Option<[f64; 3]>, hole: bool) -> Result<(), EngineError> {
+    use modelcraft_scene::nurbs_object::{NurbsCurve, Surface, project_curve};
+    use modelcraft_scene::splines::SplineSource;
+    let nurbs = |e: modelcraft_scene::nurbs_object::NurbsError| EngineError::Invalid(e.to_string());
+    let surface = match doc.scene.get(id).map(|o| &o.kind) {
+        Some(ObjectKind::Generator { generator: Generator::Nurbs { surface, trims, .. } }) => {
+            if trims.len() >= modelcraft_scene::nurbs_trim::MAX_TRIMS {
+                return invalid(format!("at most {} trims on one surface", modelcraft_scene::nurbs_trim::MAX_TRIMS));
+            }
+            surface.clone()
+        }
+        Some(_) => return invalid("only a NURBS object can be trimmed"),
+        None => return Err(SceneError::NoObject(id).into()),
+    };
+    let curve = match doc.scene.get(spline) {
+        Some(o) => match &o.kind {
+            ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } => curve.clone(),
+            _ => return invalid(format!("{} is not a NURBS spline; only a closed NURBS spline can trim a surface", o.name)),
+        },
+        None => return Err(SceneError::NoObject(spline).into()),
+    };
+    // Both in world space (an affine map keeps the surface's parameters): the curve found in the
+    // parameter plane is the surface's own, wherever the object is.
+    let (ms, mc) = (doc.scene.world_matrix(id).as_dmat4(), doc.scene.world_matrix(spline).as_dmat4());
+    let curve =
+        NurbsCurve::new(curve.degree(), curve.knots().to_vec(), curve.points().iter().map(|p| mc.transform_point3(*p)).collect(), curve.weights().to_vec())
+            .map_err(nurbs)?;
+    let (ku, kv) = surface.knots();
+    let placed = Surface::new(
+        surface.degrees(),
+        (ku.to_vec(), kv.to_vec()),
+        surface.counts(),
+        surface.points().iter().map(|p| ms.transform_point3(*p)).collect(),
+        surface.weights().to_vec(),
+    )
+    .map_err(nurbs)?;
+    let direction = match direction.map(glam::DVec3::from_array) {
+        Some(d) if !d.is_finite() || d.length_squared() == 0.0 => return invalid("a projection direction needs a length"),
+        d => d,
+    };
+    let (on, _) = project_curve(&curve, &placed, direction, 0).map_err(nurbs)?;
+    let trim = modelcraft_scene::nurbs_trim::trim_of(&surface, on.uv, hole).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    match &mut doc.scene.edit(id)?.kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => trims.push(trim),
+        _ => return invalid("only a NURBS object can be trimmed"),
     }
     Ok(())
 }

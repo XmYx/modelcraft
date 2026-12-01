@@ -45,6 +45,9 @@ pub enum SplineAction {
     /// A new NURBS spline: the active NURBS spline projected onto the other selected object, a
     /// NURBS object, to its nearest points (`false`) or along the active view (`true`).
     Project(bool),
+    /// Trim the other selected NURBS object with the active closed NURBS spline, projected along
+    /// the active view: the outline kept (`false`) or a hole (`true`).
+    Trim(bool),
 }
 
 pub fn kind_label(kind: &str) -> String {
@@ -83,7 +86,7 @@ impl SplineAction {
         ]);
         use modelcraft_engine::ops::boolean::BoolOp;
         v.extend([BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect].map(SplineAction::Boolean));
-        v.extend([SplineAction::Project(false), SplineAction::Project(true)]);
+        v.extend([SplineAction::Project(false), SplineAction::Project(true), SplineAction::Trim(false), SplineAction::Trim(true)]);
         v
     }
 
@@ -102,6 +105,8 @@ impl SplineAction {
             SplineAction::Outline => tl!("Outline Spline"),
             SplineAction::Project(false) => tl!("Project Curve onto Surface"),
             SplineAction::Project(true) => tl!("Project Curve Along the View"),
+            SplineAction::Trim(false) => tl!("Trim Surface with Curve"),
+            SplineAction::Trim(true) => tl!("Cut Hole with Curve"),
             SplineAction::Boolean(op) => match op {
                 modelcraft_engine::ops::boolean::BoolOp::Union => tl!("Spline Union"),
                 modelcraft_engine::ops::boolean::BoolOp::Subtract => tl!("Spline Difference"),
@@ -125,6 +130,8 @@ impl SplineAction {
             SplineAction::Outline => "spline.outline".into(),
             SplineAction::Project(false) => "spline.project".into(),
             SplineAction::Project(true) => "spline.project_view".into(),
+            SplineAction::Trim(false) => "spline.trim".into(),
+            SplineAction::Trim(true) => "spline.cut_hole".into(),
             SplineAction::Boolean(op) => format!("spline.boolean.{}", op.name()),
         }
     }
@@ -186,6 +193,19 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
                     app.run(Command::Spline(SplineCommand::ProjectOnto { spline, surface, direction }));
                 }
                 _ => app.status = tl!("Select a NURBS object, then the NURBS spline to project onto it"),
+            }
+        }
+        SplineAction::Trim(hole) => {
+            let spline = app.active().filter(|id| app.doc.scene.is_spline(*id));
+            let surface = app.selection.iter().copied().find(|id| Some(*id) != spline && !app.doc.scene.is_spline(*id));
+            match (spline, surface) {
+                (Some(spline), Some(id)) => {
+                    // Along the view: what is seen inside the curve is kept or cut.
+                    let view = app.views.get(app.active_view).or(app.views.first());
+                    let direction = Some(view.map_or(glam::DVec3::NEG_Y, |v| (-v.camera.back()).as_dvec3()).to_array());
+                    app.run(Command::Procedural(modelcraft_engine::ProceduralCommand::TrimNurbs { id, spline, direction, hole }));
+                }
+                _ => app.status = tl!("Select a NURBS object, then the closed NURBS spline to trim it with"),
             }
         }
     }
