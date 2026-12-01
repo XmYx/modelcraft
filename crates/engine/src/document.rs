@@ -693,6 +693,28 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptDeform { id, deformer, axis, center } => {
+                let id = *id;
+                self.ensure_session(id)?;
+                if !crate::sculpt_deform::fits(deformer) {
+                    return invalid(format!("a sculpt deform takes one of: {}", crate::sculpt_deform::KINDS.join(", ")));
+                }
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                let center = center.unwrap_or_else(|| s.mesh.bounds_center());
+                let Some(frame) = crate::sculpt_deform::frame(axis.unwrap_or(glam::Vec3::Y), center) else {
+                    return invalid("the axis must be a direction and the centre a point");
+                };
+                let targets = crate::sculpt_deform::targets(&s.mesh.positions, deformer, frame);
+                let change = s.mesh.move_to(&targets);
+                s.unsynced = true;
+                if !change.is_empty() {
+                    self.undo.push(UndoEntry::Sculpt { label: cmd.label(), cmd: Box::new(cmd.clone()), id, change });
+                }
+                Outcome::default()
+            }
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -1419,6 +1441,7 @@ impl Document {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
+            | Command::SculptDeform { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");

@@ -354,7 +354,7 @@ Weight: 7
 | Polygon-group visibility: hide, show, isolate | Z | D | M | Patches by angle, UV island, part and from the mask while sculpting; hide, show and isolate a patch (under the pointer, in the middle of the view, or in the patch list), invert, hide masked. Hidden faces are skipped by picking and brushes and saved with the sculpt. Live detail waits until everything shows |
 | Sculpt layers with blend strength | C Z | D | L | "Shape layers": named offsets with a strength of −1..1; record, merge, remove. No per-layer mask; stepping down a detail level needs them merged |
 | Morph target and restore brush | C Z | D | M | Store Morph Target keeps the current shape (shared until it changes, saved with the project); the Restore brush brings the surface back to it, inverted pushes away from it; Switch with Morph Target swaps the two; Clear forgets it. Sculpt panel, palette and `sculpt_morph`; undoable; a detail level change drops the target (other vertices) |
-| Gizmo deformers in sculpt mode (bend, twist, stretch with a handle) | Z | M | M | |
+| Gizmo deformers in sculpt mode (bend, twist, stretch with a handle) | Z | D | M | The Deform tool: a sideways drag in the view bends, twists, tapers, shears, bulges or squashes and stretches the whole mesh being sculpted along X, Y, Z or the view's up direction, previewing as it goes; letting go makes one undo step and Esc puts it back. The mask holds vertices and hidden parts stay put. Deform by Numbers does the same with a typed amount; `sculpt_deform` in the CLI |
 | Insert-mesh brushes and curve brushes | Z | M | L | |
 | Live booleans between sculpted parts | Z | M | L | |
 | 1 M+ polygons interactive | C M Z | D | M | 2.0 M triangles at ~280 fps while sculpting (measured) |
