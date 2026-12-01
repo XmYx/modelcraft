@@ -97,6 +97,10 @@ pub enum SimCommand {
     /// bodies share one world, so this bakes every rigid body of the scene, with the timing, seed,
     /// gravity and ground of the one named here. The same seed gives the same cache.
     Bake { id: ObjectId },
+    /// Bake every simulation of the scene in scene order: the rigid world once, every other
+    /// system on its own; force objects (nothing to bake) and caches read from files are skipped.
+    /// One undo step for the lot; a bake that fails stops it and names the simulation.
+    BakeAll,
 }
 
 /// The `op` names of the `sim` command with one-line descriptions.
@@ -123,6 +127,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("paint_pins", "One pin-brush dab: id, center [x, y, z] (mesh space), radius, value (the weight painted, 0 to 1), strength (0 to 1)"),
     ("pin_masked", "Pin (or release, pin: false) the cloth vertices whose sculpt mask is above one half: id, pin"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),
+    ("bake_all", "Bake every simulation in the scene (the rigid world once; forces and file caches are skipped)"),
 ];
 
 impl SimCommand {
@@ -143,6 +148,7 @@ impl SimCommand {
             SimCommand::PinMasked { .. } => "Release masked vertices",
             SimCommand::AddForce { .. } => "Add force",
             SimCommand::Bake { .. } => "Bake simulation",
+            SimCommand::BakeAll => "Bake all simulations",
         }
         .into()
     }
@@ -423,6 +429,34 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 _ => crate::sim_bake::prepare(doc, *id)?.run(&mut modelcraft_sim::Silent).map_err(|e| EngineError::Invalid(e.to_string()))?,
             };
             crate::sim_bake::store(doc, result, out)?;
+        }
+        SimCommand::BakeAll => {
+            let sims: Vec<(ObjectId, String, bool)> = doc
+                .scene
+                .objects()
+                .iter()
+                .filter_map(|o| match &o.kind {
+                    ObjectKind::Sim { sim } => match sim.kind {
+                        SimKind::Force(_) | SimKind::Cache => None,
+                        SimKind::Rigid(_) => Some((o.id, o.name.clone(), true)),
+                        _ => Some((o.id, o.name.clone(), false)),
+                    },
+                    _ => None,
+                })
+                .collect();
+            if sims.is_empty() {
+                return invalid("there is no simulation to bake");
+            }
+            let mut rigid_done = false;
+            for (id, name, rigid) in sims {
+                if rigid && std::mem::replace(&mut rigid_done, true) {
+                    continue;
+                }
+                let named = |e: EngineError| EngineError::Invalid(format!("{name}: {e}"));
+                let job = crate::sim_bake::prepare(doc, id).map_err(named)?;
+                let result = job.run(&mut modelcraft_sim::Silent).map_err(|e| EngineError::Invalid(format!("{name}: {e}")))?;
+                crate::sim_bake::store(doc, result, out).map_err(|e| EngineError::Invalid(format!("{name}: {e}")))?;
+            }
         }
         SimCommand::ClearCache { id } => {
             let sim = sim_object(doc, *id)?;

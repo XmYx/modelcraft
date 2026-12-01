@@ -1,0 +1,1 @@
+- New `sim bake_all` command for scripts and the command line: bakes every simulation in the scene at once, passing over force objects, which have nothing to bake.
