@@ -55,6 +55,10 @@ pub enum ProceduralCommand {
     },
     /// Remove trim `index` (in the order they were added) from NURBS object `id`.
     RemoveTrim { id: ObjectId, index: usize },
+    /// Rebuild NURBS object `id` as a plain B-spline surface of `degree_u` × `degree_v` with
+    /// `count_u` × `count_v` control points (2 to 256 each way) through an even grid of its own
+    /// points; its trims move with it.
+    RebuildNurbs { id: ObjectId, degree_u: usize, degree_v: usize, count_u: usize, count_v: usize },
 }
 
 /// The `op` names of the `procedural` command with one-line descriptions.
@@ -71,6 +75,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),
     ("trim_nurbs", "Trim a NURBS object with a closed NURBS spline projected onto it, as the outline kept or a hole: id, spline, direction? [x, y, z], hole?"),
     ("remove_trim", "Remove a NURBS object's trim: id, index"),
+    (
+        "rebuild_nurbs",
+        "Rebuild a NURBS object as a plain B-spline surface through its own points, trims kept: id, degree_u, degree_v, count_u, count_v (2 to 256)",
+    ),
 ];
 
 impl ProceduralCommand {
@@ -83,6 +91,7 @@ impl ProceduralCommand {
             ProceduralCommand::TrimNurbs { hole: true, .. } => "Cut hole".into(),
             ProceduralCommand::TrimNurbs { .. } => "Trim surface".into(),
             ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
+            ProceduralCommand::RebuildNurbs { .. } => "Rebuild surface".into(),
         }
     }
 }
@@ -107,7 +116,8 @@ pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), Eng
         | ProceduralCommand::SetNurbsPoint { id, .. }
         | ProceduralCommand::InsertNurbsKnot { id, .. }
         | ProceduralCommand::TrimNurbs { id, .. }
-        | ProceduralCommand::RemoveTrim { id, .. } => Some(id),
+        | ProceduralCommand::RemoveTrim { id, .. }
+        | ProceduralCommand::RebuildNurbs { id, .. } => Some(id),
         ProceduralCommand::AddGenerator { .. } => None,
     };
     if let Some(id) = edited
@@ -167,6 +177,24 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             edit_nurbs(doc, *id, |s| nurbs_object::insert_knot(s, *direction, *at))?;
         }
         ProceduralCommand::TrimNurbs { id, spline, direction, hole } => trim_nurbs(doc, *id, *spline, *direction, *hole)?,
+        ProceduralCommand::RebuildNurbs { id, degree_u, degree_v, count_u, count_v } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { surface, trims, .. } } => {
+                let rebuilt = surface.rebuild((*degree_u, *degree_v), (*count_u, *count_v)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                // The rebuilt surface runs over 0 to 1 where the old one ran over its own range:
+                // each trim's points move by that map (exact for a curve's control points).
+                let ((u0, u1), (v0, v1)) = surface.domain();
+                let mut moved = Vec::with_capacity(trims.len());
+                for t in trims.iter() {
+                    let points = t.uv.points().iter().map(|p| glam::DVec3::new((p.x - u0) / (u1 - u0), (p.y - v0) / (v1 - v0), 0.0)).collect();
+                    let uv = modelcraft_scene::nurbs_object::NurbsCurve::new(t.uv.degree(), t.uv.knots().to_vec(), points, t.uv.weights().to_vec())
+                        .map_err(|e| EngineError::Invalid(e.to_string()))?;
+                    moved.push(modelcraft_scene::nurbs_trim::Trim { uv, hole: t.hole });
+                }
+                *surface = rebuilt;
+                *trims = moved;
+            }
+            _ => return invalid("only a NURBS object can be rebuilt"),
+        },
         ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
                 trims.remove(*index);

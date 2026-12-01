@@ -152,3 +152,35 @@ fn a_closed_nurbs_spline_trims_a_nurbs_object_and_the_trim_stays_live() {
     assert!(d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: ring, spline: ring, direction: None, hole: true })).is_err());
     assert!(d.execute(Command::Procedural(ProceduralCommand::RemoveTrim { id: patch, index: 5 })).is_err());
 }
+
+#[test]
+fn a_rebuilt_surface_keeps_its_shape_and_its_trims() {
+    use crate::SplineCommand;
+    use modelcraft_scene::Transform;
+    use modelcraft_scene::nurbs_object::{NurbsShape, Surface};
+    let mut d = Document::new();
+    let patch = add(&mut d, "nurbs_patch");
+    // The same flat patch over parameters 0 to 2 (not 0 to 1), so the rebuild must move the trims.
+    let flat = NurbsShape::Patch.surface().unwrap();
+    let (ku, kv) = flat.knots();
+    let double = |k: &[f64]| k.iter().map(|x| x * 2.0).collect::<Vec<_>>();
+    let wide = Surface::new(flat.degrees(), (double(ku), double(kv)), flat.counts(), flat.points().to_vec(), flat.weights().to_vec()).unwrap();
+    let generator = Generator::Nurbs { shape: NurbsShape::Patch, surface: wide, tolerance: 0.002, trims: Vec::new() };
+    d.execute(Command::Procedural(ProceduralCommand::SetGenerator { id: patch, generator })).unwrap();
+    let ring = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_circle".into(), parent: None, name: None })).unwrap().created[0];
+    d.scene.edit(ring).unwrap().transform = Transform { translation: glam::Vec3::Y, scale: glam::Vec3::splat(0.5), ..Transform::default() };
+    d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: patch, spline: ring, direction: Some([0.0, -1.0, 0.0]), hole: true })).unwrap();
+    let holed = 4.0 - std::f32::consts::PI * 0.25;
+    let area = |d: &mut Document| mesh_area(&d.eval.evaluate(&d.scene, patch).mesh);
+    assert!((area(&mut d) - holed).abs() < 0.01);
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"procedural","op":"rebuild_nurbs","id":{},"degree_u":3,"degree_v":3,"count_u":8,"count_v":8}}"#, patch.0);
+    d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
+    let ObjectKind::Generator { generator: Generator::Nurbs { surface, trims, .. } } = &d.scene.get(patch).unwrap().kind else { panic!("not NURBS") };
+    assert_eq!((surface.counts(), surface.domain(), trims.len()), ((8, 8), ((0.0, 1.0), (0.0, 1.0)), 1));
+    assert!((area(&mut d) - holed).abs() < 0.01, "the hole is where it was: {}", area(&mut d));
+    // Refused: counts out of range, and something that is not a NURBS object.
+    assert!(d.execute(Command::Procedural(ProceduralCommand::RebuildNurbs { id: patch, degree_u: 3, degree_v: 3, count_u: 1, count_v: 8 })).is_err());
+    assert!(d.execute(Command::Procedural(ProceduralCommand::RebuildNurbs { id: ring, degree_u: 3, degree_v: 3, count_u: 8, count_v: 8 })).is_err());
+}
