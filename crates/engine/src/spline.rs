@@ -67,6 +67,16 @@ pub enum SplineCommand {
     SetNurbsDegree { id: ObjectId, degree: usize },
     /// How closely a NURBS spline is followed when drawn and used by generators, in scene units.
     SetNurbsTolerance { id: ObjectId, tolerance: f32 },
+    /// Project the NURBS spline `spline` onto the NURBS object `surface`, both as placed in the
+    /// scene: along `direction` (in world space), or to the nearest points without one. Makes a new
+    /// NURBS spline through the projected points (on the surface at every sample), at the top of
+    /// the scene; the original stays.
+    ProjectOnto {
+        spline: ObjectId,
+        surface: ObjectId,
+        #[serde(default)]
+        direction: Option<[f64; 3]>,
+    },
 }
 
 /// The `op` names of the `spline` command with one-line descriptions.
@@ -88,6 +98,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("insert_nurbs_knot", "Insert a knot into a NURBS spline, keeping its shape: id, at (0 to 1)"),
     ("set_nurbs_degree", "Set a NURBS spline's degree over the same control points: id, degree"),
     ("set_nurbs_tolerance", "How closely a NURBS spline is followed, in scene units: id, tolerance"),
+    (
+        "project_onto",
+        "A new NURBS spline: a NURBS spline projected onto a NURBS object, along direction [x, y, z] or to the nearest points: spline, surface, direction?",
+    ),
     (
         "edit",
         "Edit the points of a spline: id, edit {edit: append {segment, knot, kind?} | move_knots {moves [{at {segment, knot}, pos}]} | translate {knots, by} | set_handle {at, side (in, out), offset} | set_mode {at, mode (free, aligned, mirrored, auto)} | set_kind {segment, kind} | set_closed {segment, closed} | insert {segment, u} | remove {knots} | add_segment {segment} | remove_segment {segment} | reverse {segment} | chamfer {knots, distance} | fillet {knots, radius} | to_polygon {tess}}",
@@ -131,13 +145,14 @@ impl SplineCommand {
             SplineCommand::InsertNurbsKnot { .. } => "Insert knot".into(),
             SplineCommand::SetNurbsDegree { .. } => "NURBS degree".into(),
             SplineCommand::SetNurbsTolerance { .. } => "NURBS tolerance".into(),
+            SplineCommand::ProjectOnto { .. } => "Project curve onto surface".into(),
         }
     }
 
     /// The object the command changes (for the lock check).
     pub fn target(&self) -> Option<ObjectId> {
         match self {
-            SplineCommand::Add { .. } | SplineCommand::AddGenerator { .. } | SplineCommand::Boolean { .. } => None,
+            SplineCommand::Add { .. } | SplineCommand::AddGenerator { .. } | SplineCommand::Boolean { .. } | SplineCommand::ProjectOnto { .. } => None,
             SplineCommand::SetPrimitive { id, .. }
             | SplineCommand::SetText { id, .. }
             | SplineCommand::SetTessellation { id, .. }
@@ -229,6 +244,7 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
         }
         SplineCommand::InsertNurbsKnot { id, at } => edit_nurbs(doc, *id, |c| nurbs_object::curve_insert_knot(c, *at))?,
         SplineCommand::SetNurbsDegree { id, degree } => edit_nurbs(doc, *id, |c| nurbs_object::curve_with_degree(c, *degree))?,
+        SplineCommand::ProjectOnto { spline, surface, direction } => project_onto(doc, *spline, *surface, *direction, out)?,
         SplineCommand::SetNurbsTolerance { id, tolerance } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Spline { source: SplineSource::Nurbs { tolerance: t, .. }, .. } => {
                 let (lo, hi) = nurbs_object::TOLERANCE_RANGE;
@@ -405,4 +421,48 @@ fn edit_nurbs(doc: &mut Document, id: ObjectId, change: impl FnOnce(&NurbsCurve)
         }
         _ => invalid("not a NURBS spline"),
     }
+}
+
+/// The new NURBS spline of `ProjectOnto`.
+fn project_onto(doc: &mut Document, spline: ObjectId, surface: ObjectId, direction: Option<[f64; 3]>, out: &mut Outcome) -> Result<(), EngineError> {
+    use modelcraft_scene::generator::Generator;
+    let nurbs = |e: NurbsError| EngineError::Invalid(e.to_string());
+    let (curve, name) = match doc.scene.get(spline) {
+        Some(o) => match &o.kind {
+            ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } => (curve.clone(), o.name.clone()),
+            _ => return invalid(format!("{} is not a NURBS spline; only a NURBS spline can be projected", o.name)),
+        },
+        None => return Err(SceneError::NoObject(spline).into()),
+    };
+    let sheet = match doc.scene.get(surface) {
+        Some(o) => match &o.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => surface.clone(),
+            _ => return invalid(format!("{} is not a NURBS object (a NURBS sphere, cylinder, torus or patch)", o.name)),
+        },
+        None => return Err(SceneError::NoObject(surface).into()),
+    };
+    // Both in world space: an affine map moves a rational curve's or surface's control points exactly.
+    let (mc, ms) = (doc.scene.world_matrix(spline).as_dmat4(), doc.scene.world_matrix(surface).as_dmat4());
+    let curve =
+        NurbsCurve::new(curve.degree(), curve.knots().to_vec(), curve.points().iter().map(|p| mc.transform_point3(*p)).collect(), curve.weights().to_vec())
+            .map_err(nurbs)?;
+    let (ku, kv) = sheet.knots();
+    let sheet = nurbs_object::Surface::new(
+        sheet.degrees(),
+        (ku.to_vec(), kv.to_vec()),
+        sheet.counts(),
+        sheet.points().iter().map(|p| ms.transform_point3(*p)).collect(),
+        sheet.weights().to_vec(),
+    )
+    .map_err(nurbs)?;
+    let direction = match direction.map(glam::DVec3::from_array) {
+        Some(d) if !d.is_finite() || d.length_squared() == 0.0 => return invalid("a projection direction needs a length"),
+        d => d,
+    };
+    let (_, projected) = nurbs_object::project_curve(&curve, &sheet, direction, 0).map_err(nurbs)?;
+    let unique = doc.scene.unique_name(&format!("{name} Projected"));
+    let source = SplineSource::Nurbs { curve: projected, tolerance: nurbs_object::CURVE_TOLERANCE };
+    let id = doc.scene.add(unique, ObjectKind::Spline { source, tess: Tessellation::default() }, None)?;
+    out.created.push(id);
+    Ok(())
 }

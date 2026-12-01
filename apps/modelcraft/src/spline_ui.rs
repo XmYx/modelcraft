@@ -42,6 +42,9 @@ pub enum SplineAction {
     Outline,
     /// A new spline from the selected splines' closed curves (the active one first).
     Boolean(modelcraft_engine::ops::boolean::BoolOp),
+    /// A new NURBS spline: the active NURBS spline projected onto the other selected object, a
+    /// NURBS object, to its nearest points (`false`) or along the active view (`true`).
+    Project(bool),
 }
 
 pub fn kind_label(kind: &str) -> String {
@@ -80,6 +83,7 @@ impl SplineAction {
         ]);
         use modelcraft_engine::ops::boolean::BoolOp;
         v.extend([BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect].map(SplineAction::Boolean));
+        v.extend([SplineAction::Project(false), SplineAction::Project(true)]);
         v
     }
 
@@ -96,6 +100,8 @@ impl SplineAction {
             SplineAction::ToMesh => tl!("Convert Spline to Mesh"),
             SplineAction::Offset => tl!("Offset Spline"),
             SplineAction::Outline => tl!("Outline Spline"),
+            SplineAction::Project(false) => tl!("Project Curve onto Surface"),
+            SplineAction::Project(true) => tl!("Project Curve Along the View"),
             SplineAction::Boolean(op) => match op {
                 modelcraft_engine::ops::boolean::BoolOp::Union => tl!("Spline Union"),
                 modelcraft_engine::ops::boolean::BoolOp::Subtract => tl!("Spline Difference"),
@@ -117,6 +123,8 @@ impl SplineAction {
             SplineAction::ToMesh => "spline.to_mesh".into(),
             SplineAction::Offset => "spline.offset".into(),
             SplineAction::Outline => "spline.outline".into(),
+            SplineAction::Project(false) => "spline.project".into(),
+            SplineAction::Project(true) => "spline.project_view".into(),
             SplineAction::Boolean(op) => format!("spline.boolean.{}", op.name()),
         }
     }
@@ -165,6 +173,21 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
             }
             None => app.status = tl!("Select a spline first"),
         },
+        SplineAction::Project(along_view) => {
+            let spline = app.active().filter(|id| app.doc.scene.is_spline(*id));
+            let surface = app.selection.iter().copied().find(|id| Some(*id) != spline && !app.doc.scene.is_spline(*id));
+            match (spline, surface) {
+                (Some(spline), Some(surface)) => {
+                    // Along the view: away from the eye (straight down when there is no view).
+                    let direction = along_view.then(|| {
+                        let view = app.views.get(app.active_view).or(app.views.first());
+                        view.map_or(glam::DVec3::NEG_Y, |v| (-v.camera.back()).as_dvec3()).to_array()
+                    });
+                    app.run(Command::Spline(SplineCommand::ProjectOnto { spline, surface, direction }));
+                }
+                _ => app.status = tl!("Select a NURBS object, then the NURBS spline to project onto it"),
+            }
+        }
     }
 }
 

@@ -25,8 +25,10 @@ use crate::{Curve, NurbsError, Surface, bad, basis, find_span, loft};
 /// Most samples taken along a curve to project it.
 pub const MAX_PROJECT_SAMPLES: usize = 1024;
 
-/// Most points one interpolation goes through.
-pub const MAX_INTERPOLATION_POINTS: usize = 4096;
+/// Most points one interpolation goes through: as many as a projection samples. The system is
+/// solved densely (n² numbers, n³ steps), which is quick at this size; a larger cap would want a
+/// banded solver, since the interpolation matrix has only degree + 1 numbers in a row.
+pub const MAX_INTERPOLATION_POINTS: usize = MAX_PROJECT_SAMPLES + 1;
 
 /// The non-rational B-spline of `degree` (at most one less than the number of points) through
 /// `points` in order, at chord-length parameters with knots averaged from them.
