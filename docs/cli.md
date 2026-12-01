@@ -70,7 +70,7 @@ Object ids are numbers (`info` prints them).
 | `remove_selection_set` | `index` |
 | `add_stamp_picture` | `name`, `side` (4 to 256), `pixels` (side × side grey values 0 to 255, rows from the top); strokes name it with `"stamp": {"kind": "picture", "id": …, "turn": …}` |
 | `remove_stamp_picture` | `id` |
-| `import` | `path` (.glb, .gltf, .obj, .stl, .ply, .fbx, .3mf, .usda, .usdz, .abc), `up?` (auto, y, z), `scale?` (metres per file unit) |
+| `import` | `path` (.glb, .gltf, .obj, .stl, .ply, .fbx, .3mf, .usda, .usdc, .usdz, .abc), `up?` (auto, y, z), `scale?` (metres per file unit) |
 | `link` | File references, `op`: `add` (`path`, a mesh file or a `.modelcraft` project; `parent?`, `up?`, `scale?`), `reload` (`ids?`, every reference without; `force?`), `proxy` (`id`, `proxy`: full, boxes, unloaded), `repath` (`id`, `path`), `make_local` (`id`) |
 | `end_sculpt` | — |
 | `sculpt_stroke` | `id`, `stroke` {brush {kind, radius, strength, falloff, stamp, invert, symmetry {x,y,z}, hardness? (0..1), stroke? ({mode: spaced, dots, spray {scatter}, trail {leash}, drag}), spacing? (brush radii), live_detail? (edge length: split the triangles under the brush down to it)}, dabs [{center, view_dir, pressure, grab_delta, scale?}]}. Kinds: draw, clay, smooth, inflate, grab, pinch, flatten, crease, mask, pull, plateau, trim, fill, polish, buildup, surface_grab, gouge, slide, bulge, rotate, elastic_move, scrape. `symmetry` also takes radial (copies around an axis, 2 to 64) and radial_axis (0 X, 1 Y, 2 Z). Stamps: {kind: none, noise {scale}, rings {count}, square, image {alpha: dots, scales, cracks, weave, pores, star, stripes, hex; turn}} |
@@ -81,6 +81,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
+| `transfer_attributes` | `id` (the mesh to change), `source` (another mesh), `positions?`, `normals?`, `sample?` (`closest`: the closest point of the source's surface in world space, the default; `order`: point by point and corner by corner, same topology), `max_distance?` (world units; points further keep their values). Stored as `set_positions` and `set_corner_normals` history steps, one undo step |
 | `sculpt_deform` | `id`, `deformer` (`{"kind": "bend", "angle": 45}`; also `twist {angle}`, `taper {amount}`, `shear {x, z}`, `bulge {amount}`, `squash {amount}`), `axis?` ([x, y, z], the object's Y when left out), `center?` (the middle of the mesh when left out): deforms the mesh being sculpted, as far as the mask allows, over the box that fits it; one undo step |
 | `sculpt_detail` | `id`, `op`: up, down (one detail level; the sculpted detail is kept as a displacement per level) |
 | `sculpt_morph` | `id`, `op`: `store` (keep the current shape as the morph target) · `clear` · `switch` (swap the shape and the target); the `restore` brush brings the surface back to the target |

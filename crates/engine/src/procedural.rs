@@ -7,6 +7,7 @@
 use glam::Vec3;
 use modelcraft_ops::primitives::Primitive;
 use modelcraft_scene::generator::{self, Generator};
+use modelcraft_scene::nurbs_object::{self, KnotDirection};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, Transform};
 use serde::{Deserialize, Serialize};
 
@@ -29,18 +30,31 @@ pub enum ProceduralCommand {
     },
     /// Replace a generator's settings (its `generator` with the fields of that kind).
     SetGenerator { id: ObjectId, generator: Generator },
+    /// Move control point `index` (row-major: u, then v) of a NURBS object to `position` (in the
+    /// object's space) with `weight` (above zero).
+    SetNurbsPoint { id: ObjectId, index: usize, position: [f64; 3], weight: f64 },
+    /// Insert a knot along `direction` (u or v) at `at` (between 0 and 1 across the surface):
+    /// the shape stays, and there is one more row of control points.
+    InsertNurbsKnot {
+        id: ObjectId,
+        #[serde(default)]
+        direction: KnotDirection,
+        at: f64,
+    },
 }
 
 /// The `op` names of the `procedural` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
     (
         "add_generator",
-        "Add a generator (connect, thicken, reduce, boolean, fracture, text, metaballs, volume, wireframe) around inputs? (meshes or generators; none makes its own; text takes none): kind, inputs?",
+        "Add a generator (connect, thicken, reduce, boolean, fracture, text, metaballs, volume, wireframe, nurbs_sphere, nurbs_cylinder, nurbs_torus, nurbs_patch) around inputs? (meshes or generators; none makes its own; text and NURBS take none): kind, inputs?",
     ),
     (
         "set_generator",
-        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell} | {gen: wireframe, atom_radius, bond_radius, sides, atoms, bonds}",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell} | {gen: wireframe, atom_radius, bond_radius, sides, atoms, bonds} | {gen: nurbs, shape, surface, tolerance}",
     ),
+    ("set_nurbs_point", "Move a NURBS object's control point: id, index (row-major, u then v), position [x, y, z], weight"),
+    ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),
 ];
 
 impl ProceduralCommand {
@@ -48,6 +62,8 @@ impl ProceduralCommand {
         match self {
             ProceduralCommand::AddGenerator { kind, .. } => format!("Add {kind} generator"),
             ProceduralCommand::SetGenerator { .. } => "Generator settings".into(),
+            ProceduralCommand::SetNurbsPoint { .. } => "Move NURBS point".into(),
+            ProceduralCommand::InsertNurbsKnot { .. } => "Insert knot".into(),
         }
     }
 }
@@ -67,7 +83,11 @@ fn title(kind: &str) -> String {
 
 /// The objects a command edits, for the lock check.
 pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), EngineError> {
-    if let ProceduralCommand::SetGenerator { id, .. } = cmd
+    let edited = match cmd {
+        ProceduralCommand::SetGenerator { id, .. } | ProceduralCommand::SetNurbsPoint { id, .. } | ProceduralCommand::InsertNurbsKnot { id, .. } => Some(id),
+        ProceduralCommand::AddGenerator { .. } => None,
+    };
+    if let Some(id) = edited
         && doc.scene.is_locked(*id)
     {
         let name = doc.scene.get(*id).map_or("an object", |o| o.name.as_str());
@@ -116,8 +136,30 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             ObjectKind::Generator { generator: g } => *g = generator.sanitized(),
             _ => return invalid("not a generator"),
         },
+        ProceduralCommand::SetNurbsPoint { id, index, position, weight } => {
+            let at = glam::DVec3::from_array(*position);
+            edit_nurbs(doc, *id, |s| nurbs_object::set_point(s, *index, at, *weight))?;
+        }
+        ProceduralCommand::InsertNurbsKnot { id, direction, at } => {
+            edit_nurbs(doc, *id, |s| nurbs_object::insert_knot(s, *direction, *at))?;
+        }
     }
     Ok(())
+}
+
+/// Replace the surface of NURBS object `id` with `change` of it.
+fn edit_nurbs(
+    doc: &mut Document,
+    id: ObjectId,
+    change: impl FnOnce(&nurbs_object::Surface) -> Result<nurbs_object::Surface, nurbs_object::NurbsError>,
+) -> Result<(), EngineError> {
+    match &mut doc.scene.edit(id)?.kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => {
+            *surface = change(surface).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            Ok(())
+        }
+        _ => invalid("not a NURBS object"),
+    }
 }
 
 /// The meshes a generator made without inputs works on.
@@ -142,8 +184,8 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
         }
         "thicken" => add(doc, "Plane", Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }, Vec3::ZERO)?,
         "fracture" => add(doc, "Cube", Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }, Vec3::ZERO)?,
-        // Text makes its own letters.
-        "text" => {}
+        // Text makes its own letters, and a NURBS object its own surface.
+        "text" | "nurbs_sphere" | "nurbs_cylinder" | "nurbs_torus" | "nurbs_patch" => {}
         "metaballs" => {
             let ball = |r: f32| Primitive::Sphere { radius: r, segments: 16, rings: 8 };
             add(doc, "Ball", ball(0.6), Vec3::new(-0.5, 0.0, 0.0))?;

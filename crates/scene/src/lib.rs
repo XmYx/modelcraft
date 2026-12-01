@@ -27,6 +27,7 @@ pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod nurbs_object;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
@@ -723,6 +724,17 @@ pub enum StepOp {
     SetUvs {
         uvs: Arc<Vec<[f32; 2]>>,
     },
+    /// Set the position of every point (in point order), as computed by a transfer from another
+    /// mesh. A mesh with another number of points keeps its own and the step reports an error.
+    SetPositions {
+        positions: Arc<Vec<[f32; 3]>>,
+    },
+    /// Set the custom normal of every corner (in corner order, zero for automatic shading), as
+    /// computed by a transfer from another mesh. A mesh with another number of corners keeps its
+    /// own and the step reports an error.
+    SetCornerNormals {
+        normals: Arc<Vec<[f32; 3]>>,
+    },
     /// Lay the selected chains of UV edges on the line between their ends.
     StraightenUvs {
         #[serde(default)]
@@ -889,6 +901,8 @@ impl StepOp {
             StepOp::StitchUvs { .. } => "Weld UVs",
             StepOp::RelaxUvs { .. } => "Relax UVs",
             StepOp::SetUvs { .. } => "Transfer UVs",
+            StepOp::SetPositions { .. } => "Transfer positions",
+            StepOp::SetCornerNormals { .. } => "Transfer normals",
             StepOp::StraightenUvs { .. } => "Straighten UVs",
         }
     }
@@ -915,6 +929,8 @@ impl StepOp {
             StepOp::StitchUvs { edges, .. } => edges.len() * 4,
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
+            StepOp::SetPositions { positions } => positions.len() * 12,
+            StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),

@@ -1045,6 +1045,9 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
         for (a, b, color) in crate::spline_ui::curve_lines(app) {
             out.extend(line(a.into(), b.into(), color));
         }
+        for (a, b, color) in crate::nurbs_ui::net_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
     if app.workspace == Workspace::Sculpt || !crate::view_header::shows(app, i, crate::view_header::Part::Wireframes) {
         return out;

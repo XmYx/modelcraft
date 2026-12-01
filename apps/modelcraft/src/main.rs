@@ -151,6 +151,9 @@ mod node_editor_tests;
 mod normals_ui;
 #[cfg(test)]
 mod normals_ui_tests;
+mod nurbs_ui;
+#[cfg(test)]
+mod nurbs_ui_tests;
 mod object_manager;
 mod organize_ui;
 mod paint_ui;
@@ -296,6 +299,9 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod transfer_ui;
+#[cfg(test)]
+mod transfer_ui_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
