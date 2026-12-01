@@ -117,7 +117,7 @@ pub struct ExrOptions {
 /// [`ExrOptions::multi_part`] each layer is a part of its own (`rgba`, `noisy`, `albedo`, `normal`,
 /// `depth`, `motion`, `variance`) with plain channel names. With [`ExrOptions::half`] every channel
 /// but depth is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
-/// names the software, the sample count and the caller's attributes, and the file carries the
+/// names the renderer, the sample count and the caller's attributes, and the file carries the
 /// Rec. 709 chromaticities of its light.
 pub fn write_exr(
     path: &Path,
@@ -205,7 +205,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         .map(|((name, _), channels)| Part { name: *name, data_window: window, channels, compression: Compression::Zip16 })
         .collect();
     let samples = film.samples.to_string();
-    let mut text: Vec<(&str, &str)> = vec![("software", concat!("ModelCraft ", env!("CARGO_PKG_VERSION"))), ("samples", samples.as_str())];
+    let mut text: Vec<(&str, &str)> = vec![("renderer", concat!("ModelCraft ", env!("CARGO_PKG_VERSION"))), ("samples", samples.as_str())];
     text.extend(options.attributes.iter().take(64).map(|(k, v)| (k.as_str(), v.as_str())));
     let per_part: Vec<&[(&str, &str)]> = parts.iter().map(|_| text.as_slice()).collect();
     let metadata = Metadata { chromaticities: Some(REC709), text_attributes: &per_part };
@@ -570,7 +570,7 @@ mod tests {
         let info = parts(&one, &Limits::default()).unwrap();
         assert_eq!(info.len(), 1);
         assert_eq!((info[0].text("samples"), info[0].text("renderSeconds")), (Some("2"), Some("1.500")));
-        assert!(info[0].text("software").is_some_and(|s| s.starts_with("ModelCraft ")));
+        assert!(info[0].text("renderer").is_some_and(|s| s.starts_with("ModelCraft ")));
         let mut names: Vec<String> = decode_part(&one, 0, &|_| true, &Limits::default()).unwrap().channels.into_iter().map(|c| c.name).collect();
         names.sort();
         assert_eq!(names, ["B", "G", "R", "Z", "albedo.B", "albedo.G", "albedo.R"]);

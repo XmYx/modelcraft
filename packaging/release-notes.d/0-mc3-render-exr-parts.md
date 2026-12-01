@@ -1,1 +1,1 @@
-- Rendering: EXR files can hold one part per layer (Render Settings, Save; `modelcraft-cli render --multipart`), and every EXR now records its colour primaries, the software, the sample count and, from the command line, the render time and device.
+- Rendering: EXR files can hold one part per layer (Render Settings, Save; `modelcraft-cli render --multipart`), and every EXR now records its colour primaries, the renderer, the sample count and, from the command line, the render time and device.
