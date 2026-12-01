@@ -695,6 +695,18 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::bridge::grid_fill(m, edges, *offset)
         }
+        StepOp::SetCrease { edges, crease } => {
+            edit::check_selection(edges, ne, "edge")?;
+            let mut out = m.clone();
+            out.update_edge_tags(edges, |t| t.crease = *crease);
+            Ok(out)
+        }
+        StepOp::SetHard { edges, hard } => {
+            edit::check_selection(edges, ne, "edge")?;
+            let mut out = m.clone();
+            out.update_edge_tags(edges, |t| t.hard = *hard);
+            Ok(out)
+        }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;
             let (len, what) = match elements {

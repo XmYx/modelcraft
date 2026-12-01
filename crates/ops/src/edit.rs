@@ -234,10 +234,7 @@ pub fn flip_faces(m: &PolyMesh, faces: &[u32]) -> OpResult {
     let (pos, mut polys) = polys_of(m);
     for (i, p) in polys.iter_mut().enumerate() {
         if sel.is_empty() || sel.contains(&(i as u32)) {
-            p.verts.reverse();
-            if let Some(u) = p.uvs.as_mut() {
-                u.reverse();
-            }
+            p.reverse();
         }
     }
     rebuild(pos, polys)
@@ -363,8 +360,10 @@ pub fn mirror(m: &PolyMesh, axis: usize, weld: f32) -> OpResult {
             continue;
         }
         let mut q = p.clone();
-        q.verts = p.verts.iter().rev().map(|v| twin.get(*v as usize).copied().unwrap_or(*v)).collect();
-        q.uvs = p.uvs.as_ref().map(|u| u.iter().rev().copied().collect());
+        q.reverse();
+        for v in &mut q.verts {
+            *v = twin.get(*v as usize).copied().unwrap_or(*v);
+        }
         out.push(p);
         out.push(q);
     }

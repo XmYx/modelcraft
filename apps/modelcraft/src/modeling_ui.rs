@@ -41,6 +41,7 @@ pub struct State {
     pub bevel_tension: f32,
     pub extrude_rows: u32,
     pub extrude_caps: bool,
+    pub crease: f32,
 }
 
 impl Default for State {
@@ -55,6 +56,7 @@ impl Default for State {
             bevel_tension: 0.5,
             extrude_rows: 1,
             extrude_caps: true,
+            crease: 10.0,
         }
     }
 }
@@ -131,6 +133,7 @@ fn title(op: &StepOp) -> String {
         StepOp::LoopCut { .. } => tl!("Loop Cut Options"),
         StepOp::BridgeLoops { .. } => tl!("Bridge Options"),
         StepOp::GridFill { .. } => tl!("Grid Fill Options"),
+        StepOp::SetCrease { .. } => tl!("Crease Options"),
         _ => tl!("Options"),
     }
 }
@@ -152,6 +155,7 @@ fn remember(app: &mut ModelApp, op: &StepOp) {
         }
         StepOp::BevelVertices { width, .. } => app.ops.bevel = *width,
         StepOp::LoopCut { cuts, .. } => app.ops.cuts = *cuts,
+        StepOp::SetCrease { crease, .. } => app.modeling.crease = *crease,
         _ => {}
     }
 }
@@ -245,6 +249,10 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
         }
         StepOp::BridgeLoops { segments, .. } => rs.push(int(ui, place, segments, 1..=modelcraft_engine::ops::bridge::MAX_SEGMENTS, tl!("Rows"))),
         StepOp::GridFill { offset, .. } => rs.push(int(ui, place, offset, 0..=4096, tl!("Corner offset"))),
+        StepOp::SetCrease { crease, .. } => {
+            rs.push(num(ui, place, crease, 0.05, 0.0..=10.0, tl!("Crease")));
+            ui.label(tl!("0 smooth, 1 sharp for one subdivision level, 10 sharp at every level."));
+        }
         _ => {}
     }
     rs

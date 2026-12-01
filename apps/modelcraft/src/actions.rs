@@ -122,6 +122,7 @@ pub enum Action {
     Cut(crate::cut_ui::Op),
     Parts(crate::parts_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
+    Crease(crate::crease_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
@@ -197,6 +198,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
+    v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
@@ -476,6 +478,7 @@ impl Action {
             Cut(o) => o.label(),
             Parts(o) => o.label(),
             BridgeOp(o) => o.label(),
+            Crease(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
@@ -631,6 +634,7 @@ impl Action {
             Organize(o) => o.id(),
             Cut(o) => o.id(),
             BridgeOp(o) => o.id(),
+            Crease(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
@@ -786,7 +790,7 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
-            | Parts(_) | BridgeOp(_) | Poly(_) => "Mesh",
+            | Parts(_) | BridgeOp(_) | Crease(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
