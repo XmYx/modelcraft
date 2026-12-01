@@ -225,7 +225,19 @@ impl Evaluator {
                 self.active.push(id);
                 for t in crate::rig::stack_targets(scene, id) {
                     if scene.is_spline(t) {
-                        let first = self.spline(scene, t).and_then(|s| s.lines.first().map(|l| l.points.clone())).unwrap_or_default();
+                        // A closed curve ends where it starts, which is how the deformer knows to go round.
+                        let first = self
+                            .spline(scene, t)
+                            .and_then(|s| {
+                                s.lines.first().map(|l| {
+                                    let mut pts = l.points.clone();
+                                    if let Some(start) = pts.first().copied().filter(|_| l.closed) {
+                                        pts.push(start);
+                                    }
+                                    pts
+                                })
+                            })
+                            .unwrap_or_default();
                         curves.insert(t, Arc::new(first));
                         continue;
                     }

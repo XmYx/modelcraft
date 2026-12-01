@@ -1,0 +1,1 @@
+| 2026-12-01 | Along Spline follows closed splines round: the closing segment is part of the curve, a mesh past either end goes round again, and the turning frame's leftover twist is spread along the loop so the cross-section meets itself at the seam; ops and engine tests |
