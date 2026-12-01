@@ -142,6 +142,8 @@ mod sim_tear_tests;
 #[cfg(test)]
 mod sim_tests;
 #[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
 mod spline_explode_tests;
 #[cfg(test)]
 mod spline_tests;

@@ -284,6 +284,7 @@ pub struct ModelApp {
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
     pub capture: crate::capture_ui::State,
+    pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
     pub sim: crate::sim_ui::SimUi,
     /// Lights and cameras: which camera each view looks through.
@@ -466,6 +467,7 @@ impl ModelApp {
             anim: Default::default(),
             poses: Default::default(),
             capture: Default::default(),
+            sound: Default::default(),
             sim: Default::default(),
             stage: Default::default(),
             render_ui: Default::default(),
