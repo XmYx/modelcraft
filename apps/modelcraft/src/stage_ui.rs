@@ -7,7 +7,7 @@
 
 use egui::{Pos2, Rect, RichText};
 use glam::{Mat4, Quat, Vec3};
-use modelcraft_engine::scene::stage::{CameraData, LightData, LightKind, Placement};
+use modelcraft_engine::scene::stage::{AreaShape, CameraData, LightData, LightKind, Placement};
 use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::{Camera, Projection};
@@ -286,10 +286,23 @@ pub fn outline(scene: &Scene, id: ObjectId) -> Vec<(Vec3, Vec3)> {
                     circle(&mut out, eye, right, up, GIZMO * 0.4);
                 }
                 LightKind::Area => {
-                    let (w, h) = (world.transform_vector3(Vec3::X) * light.size * 0.5, world.transform_vector3(Vec3::Y) * light.height * 0.5);
-                    let corners = [eye - w - h, eye + w - h, eye + w + h, eye - w + h];
-                    for k in 0..4 {
-                        out.push((corners[k], corners[(k + 1) % 4]));
+                    let (x, y) = (world.transform_vector3(Vec3::X), world.transform_vector3(Vec3::Y));
+                    let r = light.size * 0.5;
+                    match light.shape {
+                        AreaShape::Rectangle => {
+                            let (w, h) = (x * r, y * light.height * 0.5);
+                            let corners = [eye - w - h, eye + w - h, eye + w + h, eye - w + h];
+                            for k in 0..4 {
+                                out.push((corners[k], corners[(k + 1) % 4]));
+                            }
+                        }
+                        AreaShape::Disk => circle(&mut out, eye, x, y, r),
+                        AreaShape::Sphere => {
+                            let z = world.transform_vector3(Vec3::Z);
+                            circle(&mut out, eye, x, y, r);
+                            circle(&mut out, eye, x, z, r);
+                            circle(&mut out, eye, y, z, r);
+                        }
                     }
                     out.push((eye, eye + forward * 0.5));
                     out.push((eye + forward * 0.5, eye + forward * 0.4 + right * 0.06));
@@ -490,8 +503,32 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.intensity, 0.1, 0.0..=crate::stage_ui::MAX_INTENSITY, intensity_name)));
     match q.kind {
         LightKind::Area => {
-            ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.01, 0.0..=1000.0, tl!("Width"))));
-            ui.horizontal(|ui| drags.push(drag(ui, &mut q.height, 0.01, 0.0..=1000.0, tl!("Height"))));
+            ui.horizontal(|ui| {
+                ui.label(tl!("Shape"));
+                let name = |s: AreaShape| match s {
+                    AreaShape::Rectangle => tl!("Rectangle"),
+                    AreaShape::Disk => tl!("Disk"),
+                    AreaShape::Sphere => tl!("Sphere"),
+                };
+                let r = egui::ComboBox::from_id_salt(("light-shape", id.0)).selected_text(name(q.shape)).show_ui(ui, |ui| {
+                    for s in AreaShape::ALL {
+                        if ui.selectable_label(q.shape == s, name(s)).clicked() && q.shape != s {
+                            q.shape = s;
+                            discrete = true;
+                        }
+                    }
+                });
+                set_name(ui, &r.response, tl!("Shape"));
+                if discrete {
+                    r.response.request_focus();
+                }
+            });
+            if q.shape == AreaShape::Rectangle {
+                ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.01, 0.0..=1000.0, tl!("Width"))));
+                ui.horizontal(|ui| drags.push(drag(ui, &mut q.height, 0.01, 0.0..=1000.0, tl!("Height"))));
+            } else {
+                ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.01, 0.0..=1000.0, tl!("Diameter"))));
+            }
         }
         LightKind::Sun => {
             ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.05, 0.0..=40.0, tl!("Apparent size (degrees)"))));

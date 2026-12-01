@@ -1,0 +1,1 @@
+- Lights: area lights can be a disk or a sphere as well as a rectangle (Properties, Shape).
