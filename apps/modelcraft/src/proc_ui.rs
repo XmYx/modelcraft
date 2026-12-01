@@ -19,10 +19,13 @@ pub enum ProcAction {
     ConnectClones,
     /// Paint the selected deformer's weights per point in the viewport (on, or off again).
     PaintDeformerWeights,
+    /// Pick the clones the selected clone modifier acts on, in the viewport (on, or off again).
+    PickClones,
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 4] = [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights];
+    pub const ALL: [ProcAction; 5] =
+        [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights, ProcAction::PickClones];
 
     pub fn label(self) -> String {
         match self {
@@ -30,6 +33,7 @@ impl ProcAction {
             ProcAction::TracePaths => tl!("Trace Clone Paths"),
             ProcAction::ConnectClones => tl!("Connect Clones"),
             ProcAction::PaintDeformerWeights => tl!("Paint Deformer Weights"),
+            ProcAction::PickClones => tl!("Pick Clones"),
         }
     }
 
@@ -39,6 +43,7 @@ impl ProcAction {
             ProcAction::TracePaths => "clone.trace_paths",
             ProcAction::ConnectClones => "clone.connect",
             ProcAction::PaintDeformerWeights => "deform.paint_weights",
+            ProcAction::PickClones => "clone.pick",
         }
     }
 }
@@ -68,6 +73,7 @@ pub fn cloner_target(app: &ModelApp) -> Option<ObjectId> {
 
 pub fn run(app: &mut ModelApp, a: ProcAction) {
     match a {
+        ProcAction::PickClones => crate::clone_pick_ui::toggle(app),
         ProcAction::PaintDeformerWeights => {
             let sel = app.selection.last().copied();
             crate::deformer_weights_ui::toggle(app, sel);
