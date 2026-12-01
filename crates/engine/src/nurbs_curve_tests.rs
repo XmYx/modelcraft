@@ -205,3 +205,33 @@ fn nurbs_extrude_revolve_planar_and_birail_make_exact_surfaces() {
     let (lo, hi) = d.eval.evaluate(&d.scene, extrude).mesh.bounds();
     assert!(((hi.y - lo.y) - 3.0).abs() < 1e-4, "{lo} {hi}");
 }
+
+#[test]
+fn a_nurbs_spline_projects_onto_a_nurbs_object_as_placed() {
+    use crate::ProceduralCommand;
+    use modelcraft_scene::Transform;
+    let mut d = Document::new();
+    let patch = d.execute(Command::Procedural(ProceduralCommand::AddGenerator { kind: "nurbs_patch".into(), inputs: vec![] })).unwrap().created[0];
+    let ring = add(&mut d, "nurbs_circle");
+    // Lifted one unit and shrunk to radius 0.5 by its transform: the projection sees it as placed.
+    d.scene.edit(ring).unwrap().transform = Transform { translation: glam::Vec3::Y, scale: glam::Vec3::splat(0.5), ..Transform::default() };
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"spline","op":"project_onto","spline":{},"surface":{},"direction":[0,-1,0]}}"#, ring.0, patch.0);
+    let shadow = d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap().created[0];
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(d.scene.get(shadow).unwrap().name.contains("Projected"));
+    let e = d.eval.spline(&d.scene, shadow).unwrap();
+    assert!(e.error.is_none(), "{:?}", e.error);
+    for p in &e.lines[0].points {
+        assert!(p.y.abs() < 1e-4 && (glam::Vec2::new(p.x, p.z).length() - 0.5).abs() < 3e-3, "{p}");
+    }
+    // The nearest points give the same ring.
+    assert!(d.execute(Command::Spline(SplineCommand::ProjectOnto { spline: ring, surface: patch, direction: None })).is_ok());
+    // Refused: an ordinary spline, a target that is not a NURBS object, no direction, a miss.
+    let plain = add(&mut d, "circle");
+    assert!(d.execute(Command::Spline(SplineCommand::ProjectOnto { spline: plain, surface: patch, direction: None })).is_err());
+    assert!(d.execute(Command::Spline(SplineCommand::ProjectOnto { spline: ring, surface: plain, direction: None })).is_err());
+    assert!(d.execute(Command::Spline(SplineCommand::ProjectOnto { spline: ring, surface: patch, direction: Some([0.0; 3]) })).is_err());
+    d.scene.edit(ring).unwrap().transform.translation = glam::Vec3::new(10.0, 1.0, 0.0);
+    assert!(d.execute(Command::Spline(SplineCommand::ProjectOnto { spline: ring, surface: patch, direction: Some([0.0, -1.0, 0.0]) })).is_err());
+}

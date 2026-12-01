@@ -157,3 +157,37 @@ fn nurbs_surface_generators_have_named_fields_that_edit_by_keyboard() {
     h.get_by_role_and_label(Role::SpinButton, "Tolerance");
     assert!(h.query_by_label("Distance").is_none());
 }
+
+#[test]
+fn a_curve_is_projected_onto_a_surface_from_the_palette() {
+    use modelcraft_engine::scene::splines::SplineSource;
+    let mut h = harness();
+    h.run();
+    // Nothing suitable selected: the status bar says what to select.
+    palette(&mut h, "Project Curve onto Surface");
+    assert!(h.state().status.contains("NURBS"), "{}", h.state().status);
+    palette(&mut h, "Add NURBS Patch");
+    let patch = h.state().selection[0];
+    palette(&mut h, "Add NURBS Circle Spline");
+    let ring = h.state().selection[0];
+    // The surface, then the curve (the active object).
+    h.state_mut().selection = vec![patch, ring];
+    h.run();
+    for (name, n) in [("Project Curve onto Surface", 1), ("Project Curve Along the View", 2)] {
+        let undo = h.state().doc.undo.len();
+        palette(&mut h, name);
+        let made: Vec<_> = h
+            .state()
+            .doc
+            .scene
+            .objects()
+            .iter()
+            .filter(|o| o.name.contains("Projected") && matches!(&o.kind, ObjectKind::Spline { source: SplineSource::Nurbs { .. }, .. }))
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(made.len(), n, "{name}: {}", h.state().status);
+        assert_eq!(h.state().doc.undo.len(), undo + 1, "{name}");
+        h.state_mut().selection = vec![patch, ring];
+        h.run();
+    }
+}

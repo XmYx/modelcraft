@@ -141,6 +141,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | NURBS Circle, NURBS Curve (spline kinds); Degree | NURBS spline objects and the degree of their control points | NURBS is the generic name of the mathematics; Degree is the plain mathematical word | Use |
 | NURBS Loft (spline generator); Degree across | the exact surface through NURBS splines | "Loft" is the generic shipbuilding and drafting term; NURBS the generic mathematics | Use |
 | NURBS Extrude, NURBS Revolve, NURBS Planar, NURBS Birail (spline generators); Sections | exact NURBS surfaces from NURBS splines | Generic geometry words ("birail" is the descriptive term for a sweep along two rails); NURBS the generic mathematics | Use |
+| Project Curve onto Surface, Project Curve Along the View | a NURBS spline projected onto a NURBS object | Plain geometry words | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |
