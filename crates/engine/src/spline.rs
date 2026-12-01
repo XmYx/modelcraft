@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use modelcraft_scene::nurbs_object::{self, NurbsCurve, NurbsError};
 use modelcraft_scene::splines::{SplineSource, TextOutline};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Spline, SplineGen, SplinePrimitive, Tessellation};
 use modelcraft_spline::SplineEdit;
@@ -56,11 +57,21 @@ pub enum SplineCommand {
     /// A new spline: the closed curves of the first spline combined with each of the others in
     /// turn (union, subtract, intersect) in the first one's plane.
     Boolean { ids: Vec<ObjectId>, mode: modelcraft_ops::boolean::BoolOp },
+    /// Move control point `index` of a NURBS spline to `position` with `weight` (above zero).
+    SetNurbsPoint { id: ObjectId, index: usize, position: [f64; 3], weight: f64 },
+    /// Insert a knot into a NURBS spline at `at` (between 0 and 1 along it): the shape stays and
+    /// there is one more control point.
+    InsertNurbsKnot { id: ObjectId, at: f64 },
+    /// Give a NURBS spline's control points another degree (1 to one less than their count),
+    /// with evenly spaced knots.
+    SetNurbsDegree { id: ObjectId, degree: usize },
+    /// How closely a NURBS spline is followed when drawn and used by generators, in scene units.
+    SetNurbsTolerance { id: ObjectId, tolerance: f32 },
 }
 
 /// The `op` names of the `spline` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add", "Add a spline: kind (circle, rectangle, star, n_side, arc, helix, text, empty), parent?, name?"),
+    ("add", "Add a spline: kind (circle, rectangle, star, n_side, arc, helix, text, empty, nurbs_circle, nurbs_curve), parent?, name?"),
     ("set_primitive", "Change a primitive spline's numbers: id, primitive {kind, …}"),
     ("set_text", "Change a text outline: id, outline {text, font, size, letter_spacing, line_spacing, align: left|center|right}"),
     ("set_tessellation", "Change the curve's tessellation: id, tess {mode: fixed {steps} | uniform {length} | adaptive {tolerance, angle_deg}}"),
@@ -73,6 +84,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("to_mesh", "Make a mesh object with a flat face filling the closed curves of a spline (holes by nesting): id"),
     ("boolean", "A new spline combining the closed curves of splines in the first one's plane: ids, mode (union, subtract, intersect)"),
+    ("set_nurbs_point", "Move a NURBS spline's control point: id, index, position [x, y, z], weight"),
+    ("insert_nurbs_knot", "Insert a knot into a NURBS spline, keeping its shape: id, at (0 to 1)"),
+    ("set_nurbs_degree", "Set a NURBS spline's degree over the same control points: id, degree"),
+    ("set_nurbs_tolerance", "How closely a NURBS spline is followed, in scene units: id, tolerance"),
     (
         "edit",
         "Edit the points of a spline: id, edit {edit: append {segment, knot, kind?} | move_knots {moves [{at {segment, knot}, pos}]} | translate {knots, by} | set_handle {at, side (in, out), offset} | set_mode {at, mode (free, aligned, mirrored, auto)} | set_kind {segment, kind} | set_closed {segment, closed} | insert {segment, u} | remove {knots} | add_segment {segment} | remove_segment {segment} | reverse {segment} | chamfer {knots, distance} | fillet {knots, radius} | to_polygon {tess}}",
@@ -112,6 +127,10 @@ impl SplineCommand {
             SplineCommand::SetGenerator { .. } => "Spline generator settings".into(),
             SplineCommand::ToMesh { .. } => "Spline to mesh".into(),
             SplineCommand::Boolean { .. } => "Spline boolean".into(),
+            SplineCommand::SetNurbsPoint { .. } => "Move NURBS point".into(),
+            SplineCommand::InsertNurbsKnot { .. } => "Insert knot".into(),
+            SplineCommand::SetNurbsDegree { .. } => "NURBS degree".into(),
+            SplineCommand::SetNurbsTolerance { .. } => "NURBS tolerance".into(),
         }
     }
 
@@ -126,7 +145,11 @@ impl SplineCommand {
             | SplineCommand::SetCurve { id, .. }
             | SplineCommand::Edit { id, .. }
             | SplineCommand::SetGenerator { id, .. }
-            | SplineCommand::ToMesh { id } => Some(*id),
+            | SplineCommand::ToMesh { id }
+            | SplineCommand::SetNurbsPoint { id, .. }
+            | SplineCommand::InsertNurbsKnot { id, .. }
+            | SplineCommand::SetNurbsDegree { id, .. }
+            | SplineCommand::SetNurbsTolerance { id, .. } => Some(*id),
         }
     }
 }
@@ -135,6 +158,8 @@ fn title(kind: &str) -> String {
     match kind {
         "n_side" => "N-Side".into(),
         "empty" => "Spline".into(),
+        "nurbs_circle" => "NURBS Circle".into(),
+        "nurbs_curve" => "NURBS Curve".into(),
         k => {
             let mut c = k.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -148,6 +173,10 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
             let source = match kind.as_str() {
                 "empty" => SplineSource::Curve { spline: Arc::new(Spline::default()) },
                 "text" => SplineSource::Text { outline: TextOutline::default() },
+                k if nurbs_object::CURVE_KINDS.contains(&k) => match nurbs_object::curve_of(k) {
+                    Some(curve) => SplineSource::Nurbs { curve, tolerance: nurbs_object::CURVE_TOLERANCE },
+                    None => return invalid(format!("the {kind} curve could not be made")),
+                },
                 k => SplineSource::Primitive {
                     primitive: SplinePrimitive::default_of(k).ok_or_else(|| EngineError::Invalid(format!("unknown spline {kind:?}")))?,
                 },
@@ -194,6 +223,19 @@ pub fn apply(doc: &mut Document, cmd: &SplineCommand, out: &mut Outcome) -> Resu
             _ => return invalid("not a spline"),
         },
         SplineCommand::AddGenerator { kind, inputs } => add_generator(doc, kind, inputs, out)?,
+        SplineCommand::SetNurbsPoint { id, index, position, weight } => {
+            let at = glam::DVec3::from_array(*position);
+            edit_nurbs(doc, *id, |c| nurbs_object::curve_set_point(c, *index, at, *weight))?;
+        }
+        SplineCommand::InsertNurbsKnot { id, at } => edit_nurbs(doc, *id, |c| nurbs_object::curve_insert_knot(c, *at))?,
+        SplineCommand::SetNurbsDegree { id, degree } => edit_nurbs(doc, *id, |c| nurbs_object::curve_with_degree(c, *degree))?,
+        SplineCommand::SetNurbsTolerance { id, tolerance } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Spline { source: SplineSource::Nurbs { tolerance: t, .. }, .. } => {
+                let (lo, hi) = nurbs_object::TOLERANCE_RANGE;
+                *t = if tolerance.is_finite() { tolerance.abs().clamp(lo, hi) } else { nurbs_object::CURVE_TOLERANCE };
+            }
+            _ => return invalid("not a NURBS spline"),
+        },
         SplineCommand::ToMesh { id } => {
             let (name, parent, transform) = match doc.scene.get(*id) {
                 Some(o) if matches!(o.kind, ObjectKind::Spline { .. }) => (o.name.clone(), o.parent, o.transform),
@@ -300,4 +342,15 @@ pub(crate) fn check_unlocked(doc: &Document, cmd: &SplineCommand) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Replace the curve of NURBS spline `id` with `change` of it.
+fn edit_nurbs(doc: &mut Document, id: ObjectId, change: impl FnOnce(&NurbsCurve) -> Result<NurbsCurve, NurbsError>) -> Result<(), EngineError> {
+    match &mut doc.scene.edit(id)?.kind {
+        ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } => {
+            *curve = change(curve).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            Ok(())
+        }
+        _ => invalid("not a NURBS spline"),
+    }
 }

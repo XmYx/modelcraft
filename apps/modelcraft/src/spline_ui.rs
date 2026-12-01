@@ -54,6 +54,8 @@ pub fn kind_label(kind: &str) -> String {
         "helix" => tl!("Helix"),
         "text" => tl!("Text"),
         "empty" => tl!("Empty"),
+        "nurbs_circle" => tl!("NURBS Circle"),
+        "nurbs_curve" => tl!("NURBS Curve"),
         _ => kind.to_string(),
     }
 }
@@ -63,6 +65,7 @@ impl SplineAction {
         let mut v: Vec<SplineAction> = KINDS.iter().map(|k| SplineAction::Add(k)).collect();
         v.push(SplineAction::Add("text"));
         v.push(SplineAction::Add("empty"));
+        v.extend(modelcraft_engine::scene::nurbs_object::CURVE_KINDS.iter().map(|k| SplineAction::Add(k)));
         v.push(SplineAction::MakeEditable);
         v.push(SplineAction::Pen);
         v.extend(modelcraft_engine::scene::spline_gen::KINDS.iter().map(|k| SplineAction::AddGenerator(k)));
@@ -319,6 +322,12 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, source: &Spli
         SplineSource::Curve { spline } => {
             ui.label(crate::tlf!("{segments} segments, {points} points", segments = spline.segments.len(), points = spline.knot_count()));
             crate::spline_points_ui::section(app, ui, id);
+        }
+        // A NURBS curve is followed within its own tolerance, so the tessellation fields do not apply.
+        SplineSource::Nurbs { curve, tolerance } => {
+            crate::nurbs_ui::curve_fields(app, ui, id, curve, *tolerance, tess);
+            status(app, ui, id);
+            return;
         }
     }
     tess_fields(app, ui, id, tess, source);

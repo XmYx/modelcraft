@@ -5,10 +5,12 @@
 //! position and the Insert Knot button, and the tolerance sets how finely it is meshed.
 
 use egui::RichText;
+use modelcraft_engine::scene::Tessellation;
 use modelcraft_engine::scene::generator::Generator;
-use modelcraft_engine::scene::nurbs_object::{self, KnotDirection};
+use modelcraft_engine::scene::nurbs_object::{self, KnotDirection, NurbsCurve};
+use modelcraft_engine::scene::splines::SplineSource;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
-use modelcraft_engine::{Command, ProceduralCommand};
+use modelcraft_engine::{Command, ProceduralCommand, SplineCommand};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
@@ -49,51 +51,20 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
         );
     }
 
-    // One control point at a time, chosen by number.
-    let count = surface.points().len().max(1) as u32;
-    let mut chosen = ui.data(|d| d.get_temp::<u32>(point_key(id))).unwrap_or(1).clamp(1, count);
-    ui.horizontal(|ui| {
-        let name = tl!("Control point");
-        ui.label(name.clone());
-        let r = ui.add(egui::DragValue::new(&mut chosen).speed(0.2).range(1..=count));
-        set_name(ui, &r, name);
-    });
-    ui.data_mut(|d| d.insert_temp(point_key(id), chosen));
-    let index = (chosen - 1) as usize;
-    if let (Some(p), Some(w)) = (surface.points().get(index), surface.weights().get(index)) {
-        let original = [p.x, p.y, p.z, *w];
-        let mut shown = original.map(|v| v as f32);
-        let names = [tl!("Point X"), tl!("Point Y"), tl!("Point Z"), tl!("Point weight")];
-        let mut edited: Option<egui::Response> = None;
-        for (k, name) in names.into_iter().enumerate() {
-            let range = if k == 3 { 0.001..=1000.0 } else { -1e6..=1e6 };
-            let r = ui.horizontal(|ui| drag(ui, &mut shown[k], 0.01, range, name)).inner;
-            if r.changed() || r.drag_stopped() {
-                edited = Some(r);
-            }
-        }
-        if let Some(r) = edited {
-            // Only a field that changed takes the shown (single precision) number.
-            let mut v = original;
-            for k in 0..4 {
-                if shown[k] != original[k] as f32 {
-                    v[k] = f64::from(shown[k]);
+    if let Some((index, v, r)) = point_fields(ui, id, surface.points(), surface.weights()) {
+        let preview = nurbs_object::set_point(surface, index, glam::DVec3::new(v[0], v[1], v[2]), v[3]).ok();
+        let (shape, tolerance) = (*shape, *tolerance);
+        commit_edit(
+            app,
+            &r,
+            |o| {
+                if let Some(surface) = preview {
+                    o.kind = ObjectKind::Generator { generator: Generator::Nurbs { shape, surface, tolerance } };
                 }
-            }
-            let preview = nurbs_object::set_point(surface, index, glam::DVec3::new(v[0], v[1], v[2]), v[3]).ok();
-            let (shape, tolerance) = (*shape, *tolerance);
-            commit_edit(
-                app,
-                &r,
-                |o| {
-                    if let Some(surface) = preview {
-                        o.kind = ObjectKind::Generator { generator: Generator::Nurbs { shape, surface, tolerance } };
-                    }
-                },
-                || Command::Procedural(ProceduralCommand::SetNurbsPoint { id, index, position: [v[0], v[1], v[2]], weight: v[3] }),
-                id,
-            );
-        }
+            },
+            || Command::Procedural(ProceduralCommand::SetNurbsPoint { id, index, position: [v[0], v[1], v[2]], weight: v[3] }),
+            id,
+        );
     }
 
     // Knot insertion: more control points, the same shape.
@@ -122,13 +93,120 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
     }
 }
 
-/// The control nets of the selected NURBS objects: lines between neighbouring control points.
+/// The Control point picker and the chosen point's Point X/Y/Z and Point weight fields: the
+/// point's index, its new values and the field that changed, when one did.
+fn point_fields(ui: &mut egui::Ui, id: ObjectId, points: &[glam::DVec3], weights: &[f64]) -> Option<(usize, [f64; 4], egui::Response)> {
+    let count = points.len().max(1) as u32;
+    let mut chosen = ui.data(|d| d.get_temp::<u32>(point_key(id))).unwrap_or(1).clamp(1, count);
+    ui.horizontal(|ui| {
+        let name = tl!("Control point");
+        ui.label(name.clone());
+        let r = ui.add(egui::DragValue::new(&mut chosen).speed(0.2).range(1..=count));
+        set_name(ui, &r, name);
+    });
+    ui.data_mut(|d| d.insert_temp(point_key(id), chosen));
+    let index = (chosen - 1) as usize;
+    let (p, w) = (points.get(index)?, weights.get(index)?);
+    let original = [p.x, p.y, p.z, *w];
+    let mut shown = original.map(|v| v as f32);
+    let names = [tl!("Point X"), tl!("Point Y"), tl!("Point Z"), tl!("Point weight")];
+    let mut edited: Option<egui::Response> = None;
+    for (k, name) in names.into_iter().enumerate() {
+        let range = if k == 3 { 0.001..=1000.0 } else { -1e6..=1e6 };
+        let r = ui.horizontal(|ui| drag(ui, &mut shown[k], 0.01, range, name)).inner;
+        if r.changed() || r.drag_stopped() {
+            edited = Some(r);
+        }
+    }
+    // Only a field that changed takes the shown (single precision) number.
+    let mut v = original;
+    for k in 0..4 {
+        if shown[k] != original[k] as f32 {
+            v[k] = f64::from(shown[k]);
+        }
+    }
+    edited.map(|r| (index, v, r))
+}
+
+/// The Properties section of a NURBS spline: its degree, tolerance, control points and knots.
+pub fn curve_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, curve: &NurbsCurve, tolerance: f32, tess: Tessellation) {
+    let n = curve.points().len();
+    note(ui, crate::tlf!("Degree {d}, {n} control points", d = curve.degree(), n = n));
+    let spline = |c: NurbsCurve, t: f32| ObjectKind::Spline { source: SplineSource::Nurbs { curve: c, tolerance: t }, tess };
+
+    let most = n.saturating_sub(1).clamp(1, modelcraft_engine::scene::nurbs_object::MAX_DEGREE) as u32;
+    let mut degree = (curve.degree() as u32).clamp(1, most);
+    let r = ui.horizontal(|ui| crate::sim_ui::count(ui, &mut degree, 1..=most, tl!("Degree"))).inner;
+    if (r.changed() || r.drag_stopped()) && degree as usize != curve.degree() {
+        let preview = nurbs_object::curve_with_degree(curve, degree as usize).ok();
+        commit_edit(
+            app,
+            &r,
+            |o| {
+                if let Some(c) = preview {
+                    o.kind = spline(c, tolerance);
+                }
+            },
+            || Command::Spline(SplineCommand::SetNurbsDegree { id, degree: degree as usize }),
+            id,
+        );
+    }
+
+    let mut tol = tolerance;
+    let (lo, hi) = nurbs_object::TOLERANCE_RANGE;
+    let r = ui.horizontal(|ui| drag(ui, &mut tol, 0.0005, lo..=hi, tl!("Tolerance"))).inner;
+    if r.changed() || r.drag_stopped() {
+        let preview = spline(curve.clone(), tol);
+        commit_edit(app, &r, |o| o.kind = preview, || Command::Spline(SplineCommand::SetNurbsTolerance { id, tolerance: tol }), id);
+    }
+
+    if let Some((index, v, r)) = point_fields(ui, id, curve.points(), curve.weights()) {
+        let preview = nurbs_object::curve_set_point(curve, index, glam::DVec3::new(v[0], v[1], v[2]), v[3]).ok();
+        commit_edit(
+            app,
+            &r,
+            |o| {
+                if let Some(c) = preview {
+                    o.kind = spline(c, tolerance);
+                }
+            },
+            || Command::Spline(SplineCommand::SetNurbsPoint { id, index, position: [v[0], v[1], v[2]], weight: v[3] }),
+            id,
+        );
+    }
+
+    let mut at = ui.data(|d| d.get_temp::<(bool, f32)>(knot_key(id))).map_or(0.5, |k| k.1);
+    ui.horizontal(|ui| drag(ui, &mut at, 0.005, 0.01..=0.99, tl!("Knot position")));
+    ui.data_mut(|d| d.insert_temp(knot_key(id), (false, at)));
+    if ui.button(tl!("Insert Knot")).clicked() {
+        app.run(Command::Spline(SplineCommand::InsertNurbsKnot { id, at: f64::from(at) }));
+    }
+    note(
+        ui,
+        tl!(
+            "An exact curve, drawn and used by generators within the tolerance. Pick a control point by number to move it or change its weight; a knot adds a point without changing the shape. Make Spline Editable turns it into ordinary points."
+        ),
+    );
+}
+
+/// The control nets of the selected NURBS objects and splines: lines between neighbouring control
+/// points.
 pub fn net_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
     let color = [0.95, 0.75, 0.35, 0.9];
     let mut out = Vec::new();
     let mut budget = 200_000usize;
     for id in app.selection.iter().copied() {
         let Some(o) = app.doc.scene.get(id) else { continue };
+        if let ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } = &o.kind {
+            if app.doc.scene.visible(id) {
+                let w = app.doc.scene.world_matrix(id);
+                for pair in curve.points().windows(2).take(budget) {
+                    budget -= 1;
+                    out.push((w.transform_point3(pair[0].as_vec3()).to_array(), w.transform_point3(pair[1].as_vec3()).to_array(), color));
+                }
+            }
+            continue;
+        }
         let ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } = &o.kind else { continue };
         if !app.doc.scene.visible(id) {
             continue;
