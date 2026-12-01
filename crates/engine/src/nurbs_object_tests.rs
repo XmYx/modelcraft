@@ -152,3 +152,33 @@ fn a_closed_nurbs_spline_trims_a_nurbs_object_and_the_trim_stays_live() {
     assert!(d.execute(Command::Procedural(ProceduralCommand::TrimNurbs { id: ring, spline: ring, direction: None, hole: true })).is_err());
     assert!(d.execute(Command::Procedural(ProceduralCommand::RemoveTrim { id: patch, index: 5 })).is_err());
 }
+
+#[test]
+fn surfaces_are_stitched_into_one_mesh_without_a_seam() {
+    use crate::SplineCommand;
+    let mut d = Document::new();
+    let a = add(&mut d, "nurbs_patch");
+    let b = add(&mut d, "nurbs_patch");
+    d.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(2.0, 0.0, 0.0);
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"procedural","op":"stitch_nurbs","ids":[{},{}]}}"#, a.0, b.0);
+    let joined = d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap().created[0];
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(d.scene.get(joined).unwrap().name.starts_with("Stitched"));
+    assert!(!d.scene.get(a).unwrap().visible && !d.scene.get(b).unwrap().visible, "the originals are hidden");
+    let m = d.eval.evaluate(&d.scene, joined).mesh;
+    let open_at_seam = (0..m.edge_count() as u32)
+        .filter(|e| m.is_boundary_edge(*e))
+        .filter(|e| {
+            let (p, q) = m.edge_vertices(*e);
+            ((m.position(p).x + m.position(q).x) * 0.5 - 1.0).abs() < 1e-3
+        })
+        .count();
+    assert_eq!(open_at_seam, 0, "the shared edge is closed");
+    let (lo, hi) = m.bounds();
+    assert!((lo.x + 1.0).abs() < 1e-4 && (hi.x - 3.0).abs() < 1e-4);
+    // Refused: one surface, and something that makes no surface.
+    assert!(d.execute(Command::Procedural(ProceduralCommand::StitchNurbs { ids: vec![a], gap: 0.0 })).is_err());
+    let ring = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_circle".into(), parent: None, name: None })).unwrap().created[0];
+    assert!(d.execute(Command::Procedural(ProceduralCommand::StitchNurbs { ids: vec![a, ring], gap: 0.0 })).is_err());
+}

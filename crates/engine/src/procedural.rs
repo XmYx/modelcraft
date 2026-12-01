@@ -55,6 +55,14 @@ pub enum ProceduralCommand {
     },
     /// Remove trim `index` (in the order they were added) from NURBS object `id`.
     RemoveTrim { id: ObjectId, index: usize },
+    /// Join the meshes of the objects `ids` (as placed in the scene) into one new mesh object, with
+    /// no cracks where their open edges run along each other within `gap` (0: twice the largest
+    /// NURBS tolerance among them); the originals are hidden.
+    StitchNurbs {
+        ids: Vec<ObjectId>,
+        #[serde(default)]
+        gap: f32,
+    },
 }
 
 /// The `op` names of the `procedural` command with one-line descriptions.
@@ -71,6 +79,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),
     ("trim_nurbs", "Trim a NURBS object with a closed NURBS spline projected onto it, as the outline kept or a hole: id, spline, direction? [x, y, z], hole?"),
     ("remove_trim", "Remove a NURBS object's trim: id, index"),
+    ("stitch_nurbs", "Join surfaces into one new mesh with no cracks along their shared edges, hiding them: ids, gap? (0: from their tolerances)"),
 ];
 
 impl ProceduralCommand {
@@ -83,6 +92,7 @@ impl ProceduralCommand {
             ProceduralCommand::TrimNurbs { hole: true, .. } => "Cut hole".into(),
             ProceduralCommand::TrimNurbs { .. } => "Trim surface".into(),
             ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
+            ProceduralCommand::StitchNurbs { .. } => "Stitch surfaces".into(),
         }
     }
 }
@@ -108,6 +118,7 @@ pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), Eng
         | ProceduralCommand::InsertNurbsKnot { id, .. }
         | ProceduralCommand::TrimNurbs { id, .. }
         | ProceduralCommand::RemoveTrim { id, .. } => Some(id),
+        ProceduralCommand::StitchNurbs { .. } => None,
         ProceduralCommand::AddGenerator { .. } => None,
     };
     if let Some(id) = edited
@@ -167,6 +178,7 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             edit_nurbs(doc, *id, |s| nurbs_object::insert_knot(s, *direction, *at))?;
         }
         ProceduralCommand::TrimNurbs { id, spline, direction, hole } => trim_nurbs(doc, *id, *spline, *direction, *hole)?,
+        ProceduralCommand::StitchNurbs { ids, gap } => stitch_nurbs(doc, ids, *gap, out)?,
         ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
                 trims.remove(*index);
@@ -286,5 +298,44 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
         },
         _ => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }, Vec3::ZERO)?,
     }
+    Ok(())
+}
+
+/// The new mesh object of `StitchNurbs`.
+fn stitch_nurbs(doc: &mut Document, ids: &[ObjectId], gap: f32, out: &mut Outcome) -> Result<(), EngineError> {
+    use modelcraft_scene::Source;
+    if ids.len() < 2 {
+        return invalid("select at least two surfaces to stitch");
+    }
+    let mut tolerance = 0.0f32;
+    for (i, id) in ids.iter().enumerate() {
+        if ids[..i].contains(id) {
+            return invalid("a surface is listed twice");
+        }
+        match doc.scene.get(*id) {
+            None => return Err(SceneError::NoObject(*id).into()),
+            Some(o) if !o.kind.makes_geometry() => return invalid(format!("{} makes no surface to stitch", o.name)),
+            Some(o) => {
+                if let ObjectKind::Generator { generator: Generator::Nurbs { tolerance: t, .. } } = &o.kind {
+                    tolerance = tolerance.max(*t);
+                }
+            }
+        }
+    }
+    let gap = if gap.is_finite() && gap > 0.0 { gap } else { (tolerance * 2.0).max(1e-4) };
+    let meshes: Vec<(std::sync::Arc<modelcraft_ops::PolyMesh>, glam::Mat4)> =
+        ids.iter().map(|id| (doc.eval.evaluate(&doc.scene, *id).mesh, doc.scene.world_matrix(*id))).collect();
+    if let Some(i) = meshes.iter().position(|(m, _)| m.face_count() == 0) {
+        let name = doc.scene.get(ids[i]).map_or(String::new(), |o| o.name.clone());
+        return invalid(format!("{name} has no mesh to stitch"));
+    }
+    let parts: Vec<(&modelcraft_ops::PolyMesh, glam::Mat4)> = meshes.iter().map(|(m, x)| (m.as_ref(), *x)).collect();
+    let mesh = modelcraft_scene::nurbs_stitch::stitch(&parts, gap).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    let name = doc.scene.unique_name("Stitched");
+    let id = doc.scene.add(name, ObjectKind::Mesh { source: Source::Mesh { mesh: std::sync::Arc::new(mesh) }, steps: vec![] }, None)?;
+    for o in ids {
+        doc.scene.edit(*o)?.visible = false;
+    }
+    out.created.push(id);
     Ok(())
 }
