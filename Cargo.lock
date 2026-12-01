@@ -2897,6 +2897,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "wat",
  "wgpu",
 ]
 

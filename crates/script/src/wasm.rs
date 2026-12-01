@@ -1,9 +1,12 @@
 //! Compiled extensions: WebAssembly modules that scripts and plugins load and call, for work a
 //! script would do too slowly (mesh deformation, generators, number crunching).
 //!
-//! A module runs in [wasmi](https://github.com/wasmi-labs/wasmi), a pure-Rust interpreter, with
-//! no access to the host at all: a module that imports anything is refused, so it cannot touch
-//! files, the network, the clock or the scene except through the values it is handed and returns.
+//! A module runs in [wasmi](https://github.com/wasmi-labs/wasmi), a pure-Rust interpreter. The
+//! only imports it may have are the host functions of the `modelcraft` module ([`Host`]): read a
+//! JSON snapshot of the scene, queue commands, write log lines. Anything else it imports refuses
+//! the module, so it cannot touch files, the network or the clock. Queued commands are not run by
+//! the module: the caller runs them afterwards through the script host, under the plugin's granted
+//! permissions, as one undo step; a module with no right to change the scene cannot even queue.
 //! Every call has an instruction budget ([`FUEL_PER_CALL`], counted by the interpreter) and the
 //! module's memory is capped ([`MAX_MEMORY_BYTES`]); running out of either is an error, never a
 //! hang or a crash. Module files are capped at [`MAX_MODULE_BYTES`] before they are compiled.
@@ -19,7 +22,90 @@
 //!   code), and reads them back.
 
 use glam::Vec3;
-use wasmi::{Config, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Val, ValType};
+use wasmi::{Caller, Config, Engine, Extern, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Val, ValType};
+
+/// The host module a WebAssembly module may import from.
+pub const HOST_MODULE: &str = "modelcraft";
+/// The functions it offers: `scene_len() -> i32`, `scene_read(ptr, cap) -> i32` (bytes copied),
+/// `command(ptr, len) -> i32` (0 queued, -1 not allowed, -2 over a cap, -3 bad text or memory)
+/// and `log(ptr, len)`.
+pub const HOST_FUNCTIONS: &[&str] = &["scene_len", "scene_read", "command", "log"];
+/// Most commands one call may queue.
+pub const MAX_QUEUED_COMMANDS: usize = 10_000;
+/// Most bytes of one queued command, and of all of them together.
+pub const MAX_COMMAND_BYTES: usize = 1 << 20;
+pub const MAX_QUEUED_BYTES: usize = 16 << 20;
+/// Most log lines one call keeps, and the longest.
+pub const MAX_LOG_LINES: usize = 1_000;
+const MAX_LOG_BYTES: usize = 4 << 10;
+
+/// What one call may see and what it asked for.
+#[derive(Default)]
+pub struct Host {
+    limits: StoreLimits,
+    /// The scene snapshot (JSON) `scene_read` copies out.
+    pub scene: String,
+    /// Whether `command` may queue (the caller's permission to change the scene).
+    pub may_edit: bool,
+    /// Commands queued by the call, as JSON text.
+    pub commands: Vec<String>,
+    queued_bytes: usize,
+    pub log: Vec<String>,
+}
+
+/// Reads `len` bytes at `ptr` from the calling module's memory.
+fn read_mem(caller: &Caller<'_, Host>, ptr: i32, len: i32, max: usize) -> Option<Vec<u8>> {
+    let (ptr, len) = (usize::try_from(ptr).ok()?, usize::try_from(len).ok()?);
+    if len > max {
+        return None;
+    }
+    let Some(Extern::Memory(mem)) = caller.get_export("memory") else { return None };
+    let mut buf = vec![0u8; len];
+    mem.read(caller, ptr, &mut buf).ok()?;
+    Some(buf)
+}
+
+fn link(engine: &Engine) -> Result<Linker<Host>, String> {
+    let mut l = Linker::<Host>::new(engine);
+    let e = |e: wasmi::errors::LinkerError| e.to_string();
+    l.func_wrap(HOST_MODULE, "scene_len", |caller: Caller<'_, Host>| -> i32 { i32::try_from(caller.data().scene.len()).unwrap_or(i32::MAX) }).map_err(e)?;
+    l.func_wrap(HOST_MODULE, "scene_read", |mut caller: Caller<'_, Host>, ptr: i32, cap: i32| -> i32 {
+        let (Ok(ptr), Ok(cap)) = (usize::try_from(ptr), usize::try_from(cap)) else { return -3 };
+        let bytes = caller.data().scene.as_bytes();
+        let n = bytes.len().min(cap);
+        let chunk = bytes.get(..n).unwrap_or_default().to_vec();
+        let Some(Extern::Memory(mem)) = caller.get_export("memory") else { return -3 };
+        match mem.write(&mut caller, ptr, &chunk) {
+            Ok(()) => i32::try_from(n).unwrap_or(-3),
+            Err(_) => -3,
+        }
+    })
+    .map_err(e)?;
+    l.func_wrap(HOST_MODULE, "command", |mut caller: Caller<'_, Host>, ptr: i32, len: i32| -> i32 {
+        if !caller.data().may_edit {
+            return -1;
+        }
+        let Some(bytes) = read_mem(&caller, ptr, len, MAX_COMMAND_BYTES) else { return -3 };
+        let Ok(text) = String::from_utf8(bytes) else { return -3 };
+        let h = caller.data_mut();
+        if h.commands.len() >= MAX_QUEUED_COMMANDS || h.queued_bytes + text.len() > MAX_QUEUED_BYTES {
+            return -2;
+        }
+        h.queued_bytes += text.len();
+        h.commands.push(text);
+        0
+    })
+    .map_err(e)?;
+    l.func_wrap(HOST_MODULE, "log", |mut caller: Caller<'_, Host>, ptr: i32, len: i32| {
+        let Some(bytes) = read_mem(&caller, ptr, len.min(MAX_LOG_BYTES as i32), MAX_LOG_BYTES) else { return };
+        let h = caller.data_mut();
+        if h.log.len() < MAX_LOG_LINES {
+            h.log.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    })
+    .map_err(e)?;
+    Ok(l)
+}
 
 /// Largest module file.
 pub const MAX_MODULE_BYTES: usize = 4 << 20;
@@ -32,10 +118,12 @@ pub const MAX_DEFORM_POSITIONS: usize = 4_000_000;
 
 /// A loaded, instantiated module.
 pub struct WasmModule {
-    store: Store<StoreLimits>,
+    store: Store<Host>,
     instance: Instance,
     /// The exported functions, sorted.
     exports: Vec<String>,
+    /// Whether the module reads the scene (imports `scene_len` or `scene_read`).
+    wants_scene: bool,
 }
 
 fn err(e: wasmi::Error) -> String {
@@ -55,18 +143,29 @@ impl WasmModule {
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let module = Module::new(&engine, bytes).map_err(|e| format!("not a valid WebAssembly module: {e}"))?;
-        if let Some(i) = module.imports().next() {
-            return Err(format!("the module imports {}::{}; modules run without access to the host, so they may import nothing", i.module(), i.name()));
+        if let Some(i) = module.imports().find(|i| i.module() != HOST_MODULE || !HOST_FUNCTIONS.contains(&i.name())) {
+            return Err(format!(
+                "the module imports {}::{}; modules may import only the {HOST_MODULE} functions ({})",
+                i.module(),
+                i.name(),
+                HOST_FUNCTIONS.join(", ")
+            ));
         }
         let limits = StoreLimitsBuilder::new().memory_size(MAX_MEMORY_BYTES).memories(1).tables(4).instances(1).table_elements(100_000).build();
-        let mut store = Store::new(&engine, limits);
-        store.limiter(|l| l);
+        let mut store = Store::new(&engine, Host { limits, ..Host::default() });
+        store.limiter(|h| &mut h.limits);
         store.set_fuel(FUEL_PER_CALL).map_err(err)?;
-        let instance = Linker::<StoreLimits>::new(&engine).instantiate_and_start(&mut store, &module).map_err(err)?;
+        let wants_scene = module.imports().any(|i| matches!(i.name(), "scene_len" | "scene_read"));
+        let instance = link(&engine)?.instantiate_and_start(&mut store, &module).map_err(err)?;
         let mut exports: Vec<String> =
             module.exports().filter(|e| matches!(e.ty(), wasmi::ExternType::Func(_))).map(|e| e.name().to_string()).take(1024).collect();
         exports.sort();
-        Ok(WasmModule { store, instance, exports })
+        Ok(WasmModule { store, instance, exports, wants_scene })
+    }
+
+    /// Whether the module reads the scene, so a caller builds the snapshot only when needed.
+    pub fn wants_scene(&self) -> bool {
+        self.wants_scene
     }
 
     /// The names of the functions the module exports.
@@ -80,6 +179,28 @@ impl WasmModule {
 
     /// Calls an exported function of numbers; integers come back as whole numbers.
     pub fn call(&mut self, name: &str, args: &[f64]) -> Result<Vec<f64>, String> {
+        self.call_with(name, args, String::new(), false).map(|(v, _, _)| v)
+    }
+
+    /// [`WasmModule::call`] with a scene snapshot to read and whether commands may be queued;
+    /// also returns the queued commands and the log lines.
+    pub fn call_with(&mut self, name: &str, args: &[f64], scene: String, may_edit: bool) -> Result<(Vec<f64>, Vec<String>, Vec<String>), String> {
+        {
+            let h = self.store.data_mut();
+            h.scene = scene;
+            h.may_edit = may_edit;
+            h.commands.clear();
+            h.queued_bytes = 0;
+            h.log.clear();
+        }
+        let out = self.call_inner(name, args);
+        let h = self.store.data_mut();
+        h.scene = String::new();
+        let (commands, log) = (std::mem::take(&mut h.commands), std::mem::take(&mut h.log));
+        out.map(|v| (v, commands, log))
+    }
+
+    fn call_inner(&mut self, name: &str, args: &[f64]) -> Result<Vec<f64>, String> {
         let f = self.func(name)?;
         let ty = f.ty(&self.store);
         if ty.params().len() != args.len() {
@@ -187,6 +308,43 @@ pub(crate) mod tests {
         (func (export "add") (param f64 i32) (result f64) (f64.add (local.get 0) (f64.convert_i32_s (local.get 1))))
         (func (export "spin") (loop $l (br $l)))
         (func (export "nan") (param i32 i32) (result i32) (f32.store (i32.const 16) (f32.const nan)) i32.const 0))"#;
+
+    /// A module that logs, reads the scene's size and queues one command.
+    pub(crate) fn host_module() -> String {
+        let cmd = r#"{"cmd":"add_primitive","kind":"cube","name":"From module"}"#;
+        format!(
+            r#"(module
+            (import "modelcraft" "scene_len" (func $len (result i32)))
+            (import "modelcraft" "command" (func $cmd (param i32 i32) (result i32)))
+            (import "modelcraft" "log" (func $log (param i32 i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{}")
+            (data (i32.const 400) "hello")
+            (func (export "make") (result i32) (call $log (i32.const 400) (i32.const 5)) (call $cmd (i32.const 0) (i32.const {})))
+            (func (export "count") (result i32) (call $len)))"#,
+            cmd.replace('"', "\\\""),
+            cmd.len()
+        )
+    }
+
+    #[test]
+    fn host_functions_read_the_scene_and_queue_commands_only_when_allowed() {
+        let mut m = module(&host_module()).unwrap();
+        assert!(m.wants_scene());
+        let (v, cmds, log) = m.call_with("make", &[], String::new(), true).unwrap();
+        assert_eq!(v, vec![0.0]);
+        assert_eq!(cmds.len(), 1);
+        assert!(cmds[0].contains("add_primitive"));
+        assert_eq!(log, vec!["hello".to_string()]);
+        // Without the right to change the scene, nothing is queued and the module is told so.
+        let (v, cmds, _) = m.call_with("make", &[], String::new(), false).unwrap();
+        assert_eq!((v, cmds.len()), (vec![-1.0], 0));
+        // The scene snapshot is what it reads, and only for that call.
+        assert_eq!(m.call_with("count", &[], "{\"objects\":[]}".into(), false).unwrap().0, vec![14.0]);
+        assert_eq!(m.call("count", &[]).unwrap(), vec![0.0]);
+        // Anything else from the host module, or another module, is refused at load.
+        assert!(module(r#"(module (import "modelcraft" "spawn" (func)))"#).err().unwrap().contains("modelcraft::spawn"));
+    }
 
     #[test]
     fn functions_of_numbers_and_deformers_run() {
