@@ -22,42 +22,42 @@ never estimated by hand.
 <!-- parity:start -->
 | | Value | Kind |
 |---|---|---|
-| In-scope feature rows | 379 | counted |
-| Done / exceeds / partial / missing | 168 / 7 / 109 / 95 | counted |
+| In-scope feature rows | 380 | counted |
+| Done / exceeds / partial / missing | 215 / 7 / 87 / 71 | counted |
 | Out of scope (not in any denominator) | 4 | counted |
-| **Row parity**, (D + X + ½·P) / rows | **60.6 %** | counted |
-| **Weighted parity**, area weights × size-weighted rows | **53.3 %** | counted |
-| Size-weighted parity over all rows, no area weights | 51.6 % | counted |
-| **UI parity**, rows of the reference-layout area | **55.4 %** | counted |
+| **Row parity**, (D + X + ½·P) / rows | **69.9 %** | counted |
+| **Weighted parity**, area weights × size-weighted rows | **62.6 %** | counted |
+| Size-weighted parity over all rows, no area weights | 60.5 % | counted |
+| **UI parity**, rows of the reference-layout area | **64.1 %** | counted |
 
 | Area | Weight | Rows | D | X | P | M | Out | Row parity | Effort parity |
 |---|---|---|---|---|---|---|---|---|---|
-| Viewport, navigation and display | 6 (4 %) | 25 | 12 | 0 | 7 | 6 | 0 | 62 % | 57 % |
+| Viewport, navigation and display | 6 (4 %) | 25 | 17 | 0 | 4 | 4 | 0 | 76 % | 66 % |
 | Scene graph, object manager and attributes | 5 (4 %) | 17 | 16 | 0 | 1 | 0 | 0 | 97 % | 92 % |
-| Dependency graph, history and node editing | 5 (4 %) | 14 | 7 | 1 | 3 | 3 | 0 | 68 % | 45 % |
+| Dependency graph, history and node editing | 5 (4 %) | 14 | 8 | 1 | 3 | 2 | 0 | 75 % | 52 % |
 | Primitives and generators | 4 (3 %) | 12 | 8 | 0 | 0 | 4 | 0 | 67 % | 65 % |
 | Splines, curves and NURBS | 4 (3 %) | 9 | 0 | 0 | 3 | 6 | 0 | 17 % | 9 % |
 | Polygon modeling | 9 (7 %) | 36 | 23 | 1 | 3 | 9 | 0 | 71 % | 63 % |
 | Subdivision surfaces | 2 (1 %) | 6 | 3 | 0 | 0 | 3 | 0 | 50 % | 36 % |
-| Deformers and fields | 4 (3 %) | 13 | 2 | 0 | 6 | 5 | 0 | 38 % | 35 % |
-| Procedural cloning and effectors | 5 (4 %) | 9 | 1 | 0 | 3 | 5 | 0 | 28 % | 30 % |
+| Deformers and fields | 4 (3 %) | 13 | 6 | 0 | 5 | 2 | 0 | 65 % | 60 % |
+| Procedural cloning and effectors | 5 (4 %) | 9 | 3 | 0 | 3 | 3 | 0 | 50 % | 48 % |
 | UVs | 4 (3 %) | 12 | 11 | 0 | 1 | 0 | 0 | 96 % | 98 % |
-| Sculpting: brushes, strokes and masks | 7 (5 %) | 22 | 12 | 1 | 4 | 5 | 0 | 68 % | 54 % |
-| Sculpting: resolution and topology | 6 (4 %) | 9 | 4 | 0 | 3 | 2 | 0 | 61 % | 52 % |
-| Painting, texturing and baking | 5 (4 %) | 9 | 1 | 0 | 4 | 4 | 0 | 33 % | 31 % |
-| Materials and shading | 5 (4 %) | 9 | 2 | 0 | 5 | 2 | 0 | 50 % | 48 % |
-| Render engine: core | 8 (6 %) | 17 | 7 | 0 | 6 | 4 | 2 | 59 % | 67 % |
-| Render engine: lights, camera effects and output | 6 (4 %) | 19 | 4 | 0 | 7 | 8 | 0 | 39 % | 35 % |
-| Rigging | 6 (4 %) | 15 | 6 | 0 | 2 | 7 | 0 | 47 % | 36 % |
-| Animation | 8 (6 %) | 17 | 6 | 0 | 4 | 7 | 0 | 47 % | 50 % |
-| Simulation | 6 (4 %) | 10 | 1 | 0 | 5 | 4 | 0 | 35 % | 26 % |
-| Hair, fur and grooming | 4 (3 %) | 6 | 2 | 0 | 1 | 3 | 0 | 42 % | 57 % |
+| Sculpting: brushes, strokes and masks | 7 (5 %) | 22 | 15 | 1 | 2 | 4 | 0 | 77 % | 62 % |
+| Sculpting: resolution and topology | 6 (4 %) | 9 | 6 | 0 | 1 | 2 | 0 | 72 % | 60 % |
+| Painting, texturing and baking | 5 (4 %) | 9 | 4 | 0 | 2 | 3 | 0 | 56 % | 55 % |
+| Materials and shading | 5 (4 %) | 10 | 2 | 0 | 6 | 2 | 0 | 50 % | 48 % |
+| Render engine: core | 8 (6 %) | 17 | 8 | 0 | 5 | 4 | 2 | 62 % | 68 % |
+| Render engine: lights, camera effects and output | 6 (4 %) | 19 | 6 | 0 | 6 | 7 | 0 | 47 % | 41 % |
+| Rigging | 6 (4 %) | 15 | 8 | 0 | 1 | 6 | 0 | 57 % | 41 % |
+| Animation | 8 (6 %) | 17 | 10 | 0 | 2 | 5 | 0 | 65 % | 59 % |
+| Simulation | 6 (4 %) | 10 | 8 | 0 | 2 | 0 | 0 | 90 % | 86 % |
+| Hair, fur and grooming | 4 (3 %) | 6 | 5 | 0 | 1 | 0 | 0 | 92 % | 97 % |
 | Volumes | 2 (1 %) | 2 | 0 | 0 | 0 | 2 | 0 | 0 % | 0 % |
 | Scripting and automation | 5 (4 %) | 10 | 8 | 1 | 1 | 0 | 1 | 95 % | 90 % |
-| Pipeline formats and referencing | 6 (4 %) | 15 | 9 | 1 | 1 | 4 | 1 | 70 % | 50 % |
+| Pipeline formats and referencing | 6 (4 %) | 15 | 10 | 1 | 2 | 2 | 1 | 80 % | 62 % |
 | UI and workspaces | 4 (3 %) | 14 | 12 | 1 | 1 | 0 | 0 | 96 % | 95 % |
 | Stability and performance | 3 (2 %) | 6 | 4 | 1 | 1 | 0 | 0 | 92 % | 88 % |
-| UI parity with the reference layout | 5 (4 %) | 46 | 7 | 0 | 37 | 2 | 0 | 55 % | 50 % |
+| UI parity with the reference layout | 5 (4 %) | 46 | 14 | 0 | 31 | 1 | 0 | 64 % | 57 % |
 <!-- parity:end -->
 
 Measured outside the map (see [performance.md](performance.md)): viewport 296 fps orbiting and
