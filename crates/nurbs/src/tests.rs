@@ -191,3 +191,86 @@ fn the_basis_matches_the_closed_form_uniform_cubic() {
     // A degree-0 basis is just 1.
     assert_eq!(super::basis(&knots, 3, 3.5, 0), vec![1.0]);
 }
+
+#[test]
+fn elevating_a_curve_keeps_its_shape() {
+    let circle = unit_circle();
+    let cubic = circle.elevate().unwrap();
+    assert_eq!(cubic.degree(), 3);
+    let quartic = cubic.elevate().unwrap();
+    for c in [&cubic, &quartic] {
+        for i in 0..=40 {
+            let t = i as f64 / 40.0;
+            assert!(c.point(t).distance(circle.normalized().unwrap().point(t)) < 1e-9, "degree {} at {t}", c.degree());
+        }
+    }
+    let line = Curve::line(DVec3::ZERO, X).unwrap().elevate().unwrap();
+    assert!((line.point(0.3) - X * 0.3).length() < 1e-12);
+    let top = Curve::new(MAX_DEGREE, clamped_knots(MAX_DEGREE + 1, MAX_DEGREE), vec![X; MAX_DEGREE + 1], vec![1.0; MAX_DEGREE + 1]).unwrap();
+    assert!(top.elevate().is_err(), "no degree above the limit");
+}
+
+#[test]
+fn compatible_curves_share_degree_and_knots_and_keep_their_shapes() {
+    let curves = [unit_circle(), Curve::line(DVec3::ZERO, X).unwrap(), Curve::from_points(vec![DVec3::ZERO, X, Y, Z, X + Y], 3).unwrap()];
+    let same = make_compatible(&curves).unwrap();
+    for (c, before) in same.iter().zip(&curves) {
+        assert_eq!((c.degree(), c.knots()), (same[0].degree(), same[0].knots()));
+        let b = before.normalized().unwrap();
+        for i in 0..=30 {
+            let t = i as f64 / 30.0;
+            assert!(c.point(t).distance(b.point(t)) < 1e-9);
+        }
+    }
+    assert!(make_compatible(&vec![unit_circle(); MAX_SECTIONS + 1]).is_err());
+}
+
+#[test]
+fn a_loft_passes_through_every_section() {
+    let ring = |r: f64, y: f64| Curve::circle(Y * y, X, DVec3::NEG_Z, r).unwrap();
+    // Two rings: an exact cylinder.
+    let tube = Surface::loft(&[ring(1.0, 0.0), ring(1.0, 2.0)], 3).unwrap();
+    assert_eq!(tube.degrees().1, 1, "two sections give a straight loft");
+    for (u, v) in [(0.1, 0.2), (0.6, 0.5), (0.9, 0.95)] {
+        let p = tube.point(u, v);
+        assert!((DVec3::new(p.x, 0.0, p.z).length() - 1.0).abs() < 1e-9, "{p}");
+    }
+    // Three rings of radius 1, 2, 1: the surface goes through the middle one, and bulges smoothly.
+    let vase = Surface::loft(&[ring(1.0, 0.0), ring(2.0, 1.0), ring(1.0, 2.0)], 3).unwrap();
+    assert_eq!(vase.degrees().1, 2);
+    let ((_, _), (v0, v1)) = vase.domain();
+    let mut through_middle = false;
+    for i in 0..=200 {
+        let p = vase.point(0.3, v0 + (v1 - v0) * i as f64 / 200.0);
+        if (p.y - 1.0).abs() < 1e-3 {
+            through_middle = true;
+            assert!((DVec3::new(p.x, 0.0, p.z).length() - 2.0).abs() < 1e-2, "{p}");
+        }
+    }
+    assert!(through_middle);
+    // Sections of different degrees: a square (degree 1) to a circle (degree 2).
+    let square = Curve::new(
+        1,
+        clamped_knots(9, 1),
+        (0..9)
+            .map(|i| {
+                let a = std::f64::consts::FRAC_PI_4 * i as f64;
+                DVec3::new(a.cos(), 0.0, -a.sin()) * if i % 2 == 1 { std::f64::consts::SQRT_2 } else { 1.0 }
+            })
+            .collect(),
+        vec![1.0; 9],
+    )
+    .unwrap();
+    let blend = Surface::loft(&[square, ring(1.0, 1.0)], 3).unwrap();
+    assert!(blend.mesh(32, 8).is_ok());
+}
+
+#[test]
+fn hostile_lofts_are_refused() {
+    let c = unit_circle();
+    assert!(Surface::loft(std::slice::from_ref(&c), 3).is_err(), "one curve");
+    assert!(Surface::loft(&[c.clone(), c.clone()], 3).is_err(), "the same curve twice");
+    assert!(Surface::loft(&vec![c.clone(); MAX_SECTIONS + 1], 3).is_err(), "too many");
+    let shifted = |y: f64| Curve::circle(Y * y, X, Y.cross(X), 1.0).unwrap();
+    assert!(Surface::loft(&[shifted(0.0), shifted(1.0)], usize::MAX).is_ok(), "the cross degree is clamped");
+}
