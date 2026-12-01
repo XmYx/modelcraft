@@ -29,6 +29,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |
 | Quad sphere | cube-mapped sphere primitive | Generic | Use |
 | Disc, Polygon, Tube, Capsule, Pyramid, Tetrahedron, Octahedron, Dodecahedron, Icosahedron, Landscape (primitives); Hole radius, Feature scale | disc, n-gon, tube, capsule, pyramid, platonic solid and landscape primitives | Geometry words and plain nouns | Use |
+| Text (generator); Letter spacing, Line spacing | an extruded-text generator | Generic word | Use |
 | Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
 | Honeycomb (clone layout); Clone weights, Clone numbers, Set Weight, Use Every Clone | the honeycomb cloner mode and clone selections and weight maps | Generic words; the reference product's selection and weight tag names avoided | Use |
 | Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |
@@ -38,6 +39,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Fracture (generator); Pieces, Gap | the Voronoi fracture object | Generic word; the reference products' fracture object names avoided | Use |
 | Point weights; Paint Weights, Paint Deformer Weights, Set on Selected Points, Fill, Invert, Smooth, Clear, Brush radius, Brush strength | painted deformer weights (vertex maps) | Generic words; the reference products' vertex-map names avoided | Use |
 | Picture (field); Load Picture…, Picture size, Repeat the picture | a shader or texture field and texture-map displacement | Generic words; the reference products' shader-field names avoided | Use |
+| Relax (deformer) | a volume-keeping smoothing deformer | Generic word | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
 | Connect, Thicken, Reduce, Boolean (generators); Union, Subtract, Intersect; Join distance, Thickness, Grow, Keep, Operation | joining, solidify, polygon reduction and boolean generators | Plain geometry words; the reference product's generator names are not used as labels beyond these generic verbs | Use |
@@ -125,6 +127,8 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Bridge Edge Loops, Grid Fill | bridge-loop and grid-fill tools | Generic modeling terms | Use |
 | Set Crease, Clear Crease, Mark Hard Edges, Mark Soft Edges | edge crease / sharpness and hard-edge tools | Generic modeling terms | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
+| Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
+| Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |

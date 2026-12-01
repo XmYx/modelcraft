@@ -461,6 +461,22 @@ pub enum StepOp {
         edges: Vec<u32>,
         hard: bool,
     },
+    /// Slide edges across their faces, or vertices along edge number `rail` (see
+    /// `modelcraft_ops::slide::slide`).
+    Slide {
+        of: modelcraft_ops::slide::SlideOf,
+        ids: Vec<u32>,
+        amount: f32,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        rail: u32,
+    },
+    /// Smooth or relax the listed vertices (all when empty).
+    SmoothVertices {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        verts: Vec<u32>,
+        #[serde(flatten)]
+        options: modelcraft_ops::slide::SmoothOptions,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -815,6 +831,9 @@ impl StepOp {
             StepOp::SetCrease { .. } => "Edge crease",
             StepOp::SetHard { hard: true, .. } => "Hard edges",
             StepOp::SetHard { .. } => "Soft edges",
+            StepOp::Slide { .. } => "Slide",
+            StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
+            StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
@@ -869,6 +888,8 @@ impl StepOp {
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
             StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
             StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
+            StepOp::Slide { ids, .. } => ids.len() * 4,
+            StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
             StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,

@@ -446,8 +446,8 @@ impl Evaluator {
     /// space, and the generator turns them into one mesh. When it fails the first input is shown
     /// unchanged with the reason.
     fn generate_many(&mut self, scene: &Scene, id: ObjectId, depth: usize, generator: &crate::generator::Generator) -> Evaluated {
-        let inputs = scene.generator_inputs(id, generator);
-        if inputs.is_empty() {
+        let inputs = if generator.needs_mesh() { scene.generator_inputs(id, generator) } else { Vec::new() };
+        if inputs.is_empty() && generator.needs_mesh() {
             return Evaluated { errors: vec![StepError { step: usize::MAX, message: "needs a mesh inside it".into() }], ..Evaluated::default() };
         }
         let mut errors = Vec::new();
@@ -706,6 +706,17 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             let mut out = m.clone();
             out.update_edge_tags(edges, |t| t.hard = *hard);
             Ok(out)
+        }
+        StepOp::Slide { of, ids, amount, rail } => {
+            match of {
+                modelcraft_ops::slide::SlideOf::Edges => edit::check_selection(ids, ne, "edge")?,
+                modelcraft_ops::slide::SlideOf::Vertices => edit::check_selection(ids, nv, "vertex")?,
+            }
+            modelcraft_ops::slide::slide(m, *of, ids, *amount, *rail)
+        }
+        StepOp::SmoothVertices { verts, options } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::slide::smooth(m, verts, options).map(|(out, _)| out)
         }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;

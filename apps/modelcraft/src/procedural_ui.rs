@@ -1,5 +1,5 @@
 //! The Properties section of the procedural generators (connect, thicken, reduce, boolean,
-//! fracture), and
+//! fracture, text), and
 //! their menu labels. Every control has an accessible name; the pickers are combo
 //! boxes, so they work from the keyboard.
 
@@ -21,6 +21,9 @@ pub fn generator_label(kind: &str) -> String {
         "reduce" => tl!("Reduce"),
         "boolean" => tl!("Boolean"),
         "fracture" => tl!("Fracture"),
+        "text" => tl!("Text"),
+        "metaballs" => tl!("Metaballs"),
+        "volume" => tl!("Volume"),
         _ => kind.to_string(),
     }
 }
@@ -51,6 +54,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
     let mut q = generator.clone();
     let mut drags: Vec<egui::Response> = Vec::new();
     let mut discrete = false;
+    let mut text_edit: Option<egui::Response> = None;
     match &mut q {
         Generator::Connect { weld } => {
             ui.horizontal(|ui| drags.push(drag(ui, weld, 0.001, 0.0..=1000.0, tl!("Join distance"))));
@@ -102,8 +106,79 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
             });
             note(ui, tl!("Breaks the first mesh inside into closed pieces around random points in it, each piece its own patch. The mesh must be closed."));
         }
+        Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
+            ui.label(tl!("Text"));
+            let r =
+                ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(f32::INFINITY).char_limit(modelcraft_engine::scene::generator::MAX_TEXT));
+            crate::panels::set_name(ui, &r, tl!("Text"));
+            text_edit = Some(r);
+            if let Some(f) = crate::text_ui::pick_font(ui, id, font) {
+                *font = f;
+                discrete = true;
+            }
+            ui.horizontal(|ui| drags.push(drag(ui, size, 0.01, 0.001..=10_000.0, tl!("Size"))));
+            ui.horizontal(|ui| drags.push(drag(ui, depth, 0.005, 0.0001..=10_000.0, tl!("Depth"))));
+            ui.horizontal(|ui| drags.push(drag(ui, letter_spacing, 0.005, -10_000.0..=10_000.0, tl!("Letter spacing"))));
+            ui.horizontal(|ui| drags.push(drag(ui, line_spacing, 0.01, 0.0..=100.0, tl!("Line spacing"))));
+            let labels = [tl!("Left"), tl!("Centre"), tl!("Right")];
+            let all = modelcraft_engine::scene::generator::TextAlign::ALL;
+            let cur = all.iter().position(|a| a == align).unwrap_or(0);
+            if let Some(i) = pick(ui, ("text-align", id.0), tl!("Align"), cur, &labels)
+                && let Some(a) = all.get(i)
+            {
+                *align = *a;
+                discrete = true;
+            }
+            note(ui, tl!("Solid letters, one patch per letter. The text previews while you type and becomes one undo step when the box loses focus."));
+        }
+        Generator::Metaballs { threshold, cell } => {
+            ui.horizontal(|ui| drags.push(drag(ui, threshold, 0.005, 0.01..=0.99, tl!("Threshold"))));
+            ui.horizontal(|ui| drags.push(drag(ui, cell, 0.002, 0.0..=1e4, tl!("Grid cell"))));
+            note(
+                ui,
+                tl!(
+                    "Each mesh inside is a ball the size of its bounds; nearby balls flow together. A lower threshold makes fatter blobs. A grid cell of 0 picks one from the size."
+                ),
+            );
+        }
+        Generator::Volume { blend, smooth, cell } => {
+            let names = [tl!("Add"), tl!("Subtract"), tl!("Intersect")];
+            let all = [
+                modelcraft_engine::ops::implicit::Blend::Union,
+                modelcraft_engine::ops::implicit::Blend::Subtract,
+                modelcraft_engine::ops::implicit::Blend::Intersect,
+            ];
+            let cur = all.iter().position(|b| b == blend).unwrap_or(0);
+            if let Some(i) = pick(ui, ("volume-blend", id.0), tl!("The others"), cur, &names)
+                && let Some(b) = all.get(i)
+            {
+                *blend = *b;
+                discrete = true;
+            }
+            ui.horizontal(|ui| drags.push(drag(ui, smooth, 0.005, 0.0..=1e4, tl!("Smooth join"))));
+            ui.horizontal(|ui| drags.push(drag(ui, cell, 0.002, 0.0..=1e4, tl!("Grid cell"))));
+            note(
+                ui,
+                tl!(
+                    "The meshes inside as solids: the first, with the others added, cut away or kept where they overlap, joined with a rounded seam. The meshes must be closed."
+                ),
+            );
+        }
     }
-    if q != *generator && discrete {
+    if let Some(r) = text_edit.as_ref().filter(|r| r.changed() || r.lost_focus()) {
+        // The text previews while typing and becomes one undo step when the box loses focus.
+        if r.changed() {
+            if app.prop_snapshot.is_none() {
+                app.prop_snapshot = Some(Box::new(app.doc.scene.clone()));
+            }
+            if let Ok(o) = app.doc.scene.edit(id) {
+                o.kind = ObjectKind::Generator { generator: q.clone() };
+            }
+        } else if let Some(snapshot) = app.prop_snapshot.take() {
+            app.doc.scene = *snapshot;
+            app.run(Command::Procedural(ProceduralCommand::SetGenerator { id, generator: q.clone() }));
+        }
+    } else if q != *generator && discrete {
         app.run(Command::Procedural(ProceduralCommand::SetGenerator { id, generator: q }));
     } else if let Some(r) = drags.iter().find(|r| r.changed() || r.drag_stopped()) {
         let g = q.clone();

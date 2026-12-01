@@ -108,6 +108,8 @@ mod hair_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
+#[cfg(test)]
+mod implicit_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
@@ -241,6 +243,9 @@ mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
+mod slide_ui;
+#[cfg(test)]
+mod slide_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
@@ -267,6 +272,9 @@ mod spline_ui_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+mod text_ui;
+#[cfg(test)]
+mod text_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]
