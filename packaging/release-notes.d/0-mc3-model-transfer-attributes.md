@@ -1,0 +1,1 @@
+- Mesh ▸ Transfer: Transfer Positions and Transfer Normals take a mesh's shape or shading from another by the closest point of its surface; Copy Positions by Point Order copies the shape of a mesh with the same points.

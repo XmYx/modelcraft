@@ -375,6 +375,24 @@ pub enum Command {
         #[serde(default = "yes")]
         per_island: bool,
     },
+    /// Give the mesh object `id` the point positions and/or shading normals of the mesh object
+    /// `source`, as history steps on `id` (one undo step). `sample` `closest` (the default) looks
+    /// each point up at the closest point of the source's surface in world space, so the objects
+    /// may sit anywhere and differ in topology; points further than `max_distance` (world units)
+    /// keep their values. `order` copies point by point and corner by corner in object space,
+    /// for meshes of the same topology.
+    TransferAttributes {
+        id: ObjectId,
+        source: ObjectId,
+        #[serde(default)]
+        positions: bool,
+        #[serde(default)]
+        normals: bool,
+        #[serde(default)]
+        sample: modelcraft_ops::transfer::Sample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_distance: Option<f32>,
+    },
     /// Move the vertices of the mesh being sculpted onto the surface of another object, no
     /// further than `reach` (in the sculpted object's units; a tenth of its size when left out).
     SculptProject {
@@ -561,6 +579,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("sculpt_clip", "Move what lies on the normal's side of a plane onto it: id, point, normal"),
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
+    (
+        "transfer_attributes",
+        "Give a mesh the point positions and/or normals of another, as history steps: id, source, positions?, normals?, sample? (closest, order), max_distance?",
+    ),
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
@@ -676,6 +698,7 @@ impl Command {
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
+            Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
             Command::SetPositions { .. } => "Set positions".into(),
             Command::Batch { label, .. } => label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "Batch".into()),
