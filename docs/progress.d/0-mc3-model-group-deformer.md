@@ -1,0 +1,1 @@
+| 2026-12-01 | Deformers on a group: "Deform every mesh in the group" (on when a deformer is added to a group, off for deformers already in groups) deforms each mesh inside in the deformer's frame over its box, so meshes laid along an Along Spline bend as one; targets, cache and loop checks follow the group's deformers; painted weights are refused there; engine test and kittest |

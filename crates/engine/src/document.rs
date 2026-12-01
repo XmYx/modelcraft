@@ -1019,15 +1019,15 @@ impl Document {
             }
             Command::AddDeformer { kind, target } => {
                 let deformer = Deformer::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown deformer {kind:?}")))?;
-                if !matches!(self.scene.get(*target).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
-                    return invalid("deformers go under a mesh object");
-                }
+                // Under a mesh it deforms that mesh; under a group, every mesh inside the group,
+                // over its own box (the box a mesh would fit is per mesh, so it is not used).
+                let limits = match self.scene.get(*target).map(|o| &o.kind) {
+                    Some(ObjectKind::Mesh { .. }) => modelcraft_ops::deform::Limits::default(),
+                    Some(ObjectKind::Group) => modelcraft_ops::deform::Limits { whole_group: true, fit_to_parent: false, ..Default::default() },
+                    _ => return invalid("deformers go under a mesh object or a group"),
+                };
                 let name = self.scene.unique_name(&title(kind));
-                out.created.push(self.scene.add(
-                    name,
-                    ObjectKind::Deformer { deformer, limits: Default::default(), target: None, weights: None },
-                    Some(*target),
-                )?);
+                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits, target: None, weights: None }, Some(*target))?);
             }
             Command::AddCloneModifier { kind, cloner } => {
                 let modifier = Modifier::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone modifier {kind:?}")))?;

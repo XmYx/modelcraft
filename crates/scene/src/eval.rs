@@ -515,11 +515,21 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
         }
         key = h;
     }
+    // A group's deformer: its settings (and fields), and where it sits relative to the mesh.
+    let group_deformers = if is_mesh { crate::rig::group_deformers(scene, id) } else { Vec::new() };
+    for d in &group_deformers {
+        let mut h = key ^ scene.deep_rev(*d).rotate_left(13);
+        for f in target_frame(scene, id, *d).to_cols_array() {
+            h = (h ^ u64::from(f.to_bits())).wrapping_mul(0x0100_0000_01b3);
+        }
+        key = h;
+    }
     // A formula deformer that reads the time or the frame changes with the frame.
     if is_mesh
         && scene
             .children(id)
             .iter()
+            .chain(group_deformers.iter())
             .any(|c| matches!(scene.get(*c).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer, .. }) if deformer.is_time_dependent()))
     {
         key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
