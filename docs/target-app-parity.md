@@ -215,11 +215,11 @@ Weight: 4
 | Pen tool: Bézier and B-spline drawing and point editing | C M | P | M | A pen (click adds a point, drag pulls out a smooth handle, click the first point to close, Enter, Backspace, Escape), points and handles drawn on the selected spline and dragged in the view's plane, double-click inserts, Delete removes, a Properties list of points with numeric fields and handle modes; a curve's type switches between polyline, Bézier and B-spline; the pen draws Bézier curves; no snapping and no rectangle selection of points |
 | Spline operations: chamfer, offset, outline, 2D booleans | C M | D | M | Chamfer and fillet of corners, reverse, close, convert to polygon and to a flat mesh (with holes); Offset Spline (sideways in the curve's own plane, mitred corners bevelled past a limit) and Outline Spline (an open curve becomes a closed band, a closed one a ring) by an offset distance in Properties; Spline Union, Difference and Intersection of two or more splines' closed curves in the first one's plane, through the exact mesh boolean, giving a new spline with holes kept. From the Spline menu, the command palette and Properties, one undo step each; results are straight-edged polylines, and offsets wider than a curve's radius keep their loops |
 | Objects placed or bent along a spline | C M | D | M | The Along Spline deformer bends a mesh along a spline object, open or closed (a closed one is followed all the way round, the mesh's ends meeting at the seam), stretched or not, with a start and a roll; on a group with "Deform every mesh in the group" it bends all the meshes inside as one (`a_group_deformer_bends_every_mesh_in_the_group_as_one`); the Sweep generator moves profiles along a path |
-| NURBS curves: degree, knots, weighted control points | M | M | L | |
-| NURBS surfaces: loft, revolve, extrude, planar, birail | M | M | XL | |
+| NURBS curves: degree, knots, weighted control points | M | M | L | Kernel only (`modelcraft-nurbs`): rational curves of any degree to 9 with knots and weights, points and tangents, knot insertion, exact circles; no curve object in the app yet |
+| NURBS surfaces: loft, revolve, extrude, planar, birail | M | M | XL | Kernel only: rational surfaces with extrude and revolve (exact cylinders and spheres); no loft, planar or birail, nothing in the app yet |
 | Trimmed NURBS and surface editing (fillet, stitch, rebuild) | M | M | XL | |
 | Curves on surfaces and curve projection | M | M | L | |
-| NURBS to polygons tessellation | M | M | M | |
+| NURBS to polygons tessellation | M | M | M | Kernel only: a grid tessellation to a closed `PolyMesh` (seams and poles joined) with the segment count chosen from a chord tolerance; not reachable from the app yet |
 
 ## Polygon modeling
 

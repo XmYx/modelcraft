@@ -3065,6 +3065,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "modelcraft-nurbs"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "modelcraft-mesh",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "modelcraft-ops"
 version = "0.1.0"
 dependencies = [
