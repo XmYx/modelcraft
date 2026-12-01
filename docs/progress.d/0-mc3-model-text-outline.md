@@ -1,0 +1,1 @@
+| 2026-12-01 | Text spline: the outlines of a text's letters (holes included) as a live spline primitive in any font the app carries, with size, spacing and alignment, from the Spline menu and the palette (`spline add text`, `set_text`); the text previews while typing and is one undo step; a missing font is the spline's error; engine test and kittest |
