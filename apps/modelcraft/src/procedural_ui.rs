@@ -25,6 +25,10 @@ pub fn generator_label(kind: &str) -> String {
         "metaballs" => tl!("Metaballs"),
         "volume" => tl!("Volume"),
         "wireframe" => tl!("Wireframe"),
+        "nurbs_sphere" => tl!("NURBS Sphere"),
+        "nurbs_cylinder" => tl!("NURBS Cylinder"),
+        "nurbs_torus" => tl!("NURBS Torus"),
+        "nurbs_patch" => tl!("NURBS Patch"),
         _ => kind.to_string(),
     }
 }
@@ -52,6 +56,10 @@ fn note(ui: &mut egui::Ui, text: String) {
 }
 
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &Generator) {
+    if matches!(generator, Generator::Nurbs { .. }) {
+        crate::nurbs_ui::fields(app, ui, id, generator);
+        return;
+    }
     let mut q = generator.clone();
     let mut drags: Vec<egui::Response> = Vec::new();
     let mut discrete = false;
@@ -180,6 +188,8 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 ),
             );
         }
+        // Handed to `nurbs_ui::fields` above.
+        Generator::Nurbs { .. } => {}
     }
     if let Some(r) = text_edit.as_ref().filter(|r| r.changed() || r.lost_focus()) {
         // The text previews while typing and becomes one undo step when the box loses focus.

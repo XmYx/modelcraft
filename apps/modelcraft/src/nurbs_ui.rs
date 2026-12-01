@@ -1,0 +1,157 @@
+//! The Properties section of a NURBS object and its control net in the viewport.
+//!
+//! Every edit has a numeric path: a control point is chosen by number and moved with its
+//! Point X/Y/Z and Point weight fields (one undo step each), a knot goes in with a direction, a
+//! position and the Insert Knot button, and the tolerance sets how finely it is meshed.
+
+use egui::RichText;
+use modelcraft_engine::scene::generator::Generator;
+use modelcraft_engine::scene::nurbs_object::{self, KnotDirection};
+use modelcraft_engine::scene::{ObjectId, ObjectKind};
+use modelcraft_engine::{Command, ProceduralCommand};
+
+use crate::app::ModelApp;
+use crate::generator_ui::pick;
+use crate::panels::{commit_edit, drag, set_name};
+use crate::theme;
+
+/// The 1-based control point chosen in the Properties of object `id`.
+fn point_key(id: ObjectId) -> egui::Id {
+    egui::Id::unique(("nurbs-point", id.0))
+}
+
+fn knot_key(id: ObjectId) -> egui::Id {
+    egui::Id::unique(("nurbs-knot", id.0))
+}
+
+fn note(ui: &mut egui::Ui, text: String) {
+    ui.label(RichText::new(text).color(theme::TEXT_DIM).small());
+}
+
+pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &Generator) {
+    let Generator::Nurbs { shape, surface, tolerance } = generator else { return };
+    let ((pu, pv), (nu, nv)) = (surface.degrees(), surface.counts());
+    note(ui, crate::tlf!("Degree {u} by {v}, {nu} by {nv} control points", u = pu, v = pv, nu = nu, nv = nv));
+
+    // Tolerance: how close the mesh stays to the exact surface.
+    let mut tol = *tolerance;
+    let (lo, hi) = nurbs_object::TOLERANCE_RANGE;
+    let r = ui.horizontal(|ui| drag(ui, &mut tol, 0.0005, lo..=hi, tl!("Tolerance"))).inner;
+    if r.changed() || r.drag_stopped() {
+        let g = Generator::Nurbs { shape: *shape, surface: surface.clone(), tolerance: tol };
+        let preview = g.clone();
+        commit_edit(
+            app,
+            &r,
+            |o| o.kind = ObjectKind::Generator { generator: preview },
+            || Command::Procedural(ProceduralCommand::SetGenerator { id, generator: g }),
+            id,
+        );
+    }
+
+    // One control point at a time, chosen by number.
+    let count = surface.points().len().max(1) as u32;
+    let mut chosen = ui.data(|d| d.get_temp::<u32>(point_key(id))).unwrap_or(1).clamp(1, count);
+    ui.horizontal(|ui| {
+        let name = tl!("Control point");
+        ui.label(name.clone());
+        let r = ui.add(egui::DragValue::new(&mut chosen).speed(0.2).range(1..=count));
+        set_name(ui, &r, name);
+    });
+    ui.data_mut(|d| d.insert_temp(point_key(id), chosen));
+    let index = (chosen - 1) as usize;
+    if let (Some(p), Some(w)) = (surface.points().get(index), surface.weights().get(index)) {
+        let original = [p.x, p.y, p.z, *w];
+        let mut shown = original.map(|v| v as f32);
+        let names = [tl!("Point X"), tl!("Point Y"), tl!("Point Z"), tl!("Point weight")];
+        let mut edited: Option<egui::Response> = None;
+        for (k, name) in names.into_iter().enumerate() {
+            let range = if k == 3 { 0.001..=1000.0 } else { -1e6..=1e6 };
+            let r = ui.horizontal(|ui| drag(ui, &mut shown[k], 0.01, range, name)).inner;
+            if r.changed() || r.drag_stopped() {
+                edited = Some(r);
+            }
+        }
+        if let Some(r) = edited {
+            // Only a field that changed takes the shown (single precision) number.
+            let mut v = original;
+            for k in 0..4 {
+                if shown[k] != original[k] as f32 {
+                    v[k] = f64::from(shown[k]);
+                }
+            }
+            let preview = nurbs_object::set_point(surface, index, glam::DVec3::new(v[0], v[1], v[2]), v[3]).ok();
+            let (shape, tolerance) = (*shape, *tolerance);
+            commit_edit(
+                app,
+                &r,
+                |o| {
+                    if let Some(surface) = preview {
+                        o.kind = ObjectKind::Generator { generator: Generator::Nurbs { shape, surface, tolerance } };
+                    }
+                },
+                || Command::Procedural(ProceduralCommand::SetNurbsPoint { id, index, position: [v[0], v[1], v[2]], weight: v[3] }),
+                id,
+            );
+        }
+    }
+
+    // Knot insertion: more control points, the same shape.
+    let (mut along_v, mut at) = ui.data(|d| d.get_temp::<(bool, f32)>(knot_key(id))).unwrap_or((false, 0.5));
+    let labels = [tl!("Along U"), tl!("Along V")];
+    if let Some(i) = pick(ui, ("nurbs-knot-direction", id.0), tl!("Knot direction"), usize::from(along_v), &labels) {
+        along_v = i == 1;
+    }
+    ui.horizontal(|ui| drag(ui, &mut at, 0.005, 0.01..=0.99, tl!("Knot position")));
+    ui.data_mut(|d| d.insert_temp(knot_key(id), (along_v, at)));
+    if ui.button(tl!("Insert Knot")).clicked() {
+        let direction = if along_v { KnotDirection::V } else { KnotDirection::U };
+        app.run(Command::Procedural(ProceduralCommand::InsertNurbsKnot { id, direction, at: f64::from(at) }));
+    }
+    note(
+        ui,
+        tl!(
+            "An exact curved surface, shown as a mesh within the tolerance. Pick a control point by number to move it or change its weight; a knot adds a row of points without changing the shape."
+        ),
+    );
+
+    let e = app.doc.eval.evaluate(&app.doc.scene, id);
+    ui.label(crate::tlf!("{count} faces", count = e.mesh.face_count()));
+    for err in e.errors.iter().chain(&e.warnings) {
+        note(ui, err.message.clone());
+    }
+}
+
+/// The control nets of the selected NURBS objects: lines between neighbouring control points.
+pub fn net_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
+    let color = [0.95, 0.75, 0.35, 0.9];
+    let mut out = Vec::new();
+    let mut budget = 200_000usize;
+    for id in app.selection.iter().copied() {
+        let Some(o) = app.doc.scene.get(id) else { continue };
+        let ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } = &o.kind else { continue };
+        if !app.doc.scene.visible(id) {
+            continue;
+        }
+        let w = app.doc.scene.world_matrix(id);
+        let (nu, nv) = surface.counts();
+        let at = |i: usize, j: usize| surface.points().get(i * nv + j).map(|p| w.transform_point3(p.as_vec3()).to_array());
+        for i in 0..nu {
+            for j in 0..nv {
+                for (a, b) in [((i, j), (i + 1, j)), ((i, j), (i, j + 1))] {
+                    if budget == 0 {
+                        return out;
+                    }
+                    if b.0 < nu
+                        && b.1 < nv
+                        && let (Some(p), Some(q)) = (at(a.0, a.1), at(b.0, b.1))
+                    {
+                        budget -= 1;
+                        out.push((p, q, color));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
