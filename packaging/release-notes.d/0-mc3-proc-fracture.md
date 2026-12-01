@@ -1,0 +1,1 @@
+- Fracture generator: break a closed mesh into closed pieces around random points inside it, with an optional gap between them.

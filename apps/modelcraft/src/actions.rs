@@ -125,6 +125,8 @@ pub enum Action {
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
     Assets(crate::assets_ui::Op),
+    /// File references ([`crate::links_ui`]).
+    Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
     Proc(crate::proc_ui::ProcAction),
 }
@@ -196,6 +198,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
+    v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
@@ -302,6 +305,8 @@ pub fn deformer_label(d: &str) -> String {
         "shrink_wrap" => tl!("Shrink Wrap"),
         "collide" => tl!("Collision"),
         "wrap" => tl!("Wrap"),
+        "along_spline" => tl!("Along Spline"),
+        "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }
@@ -471,6 +476,7 @@ impl Action {
             Poly(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
+            Link(o) => o.label(),
             Paint(o) => o.label(),
             Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
@@ -625,6 +631,7 @@ impl Action {
             Poly(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
+            Link(o) => o.id(),
             Paint(o) => o.id(),
             Proc(o) => o.id(),
             Palette => "help.palette",
@@ -758,6 +765,7 @@ impl Action {
             Cut(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
             Assets(o) => return o.default_binding(),
+            Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
             _ => return None,
         })
@@ -767,9 +775,8 @@ impl Action {
     pub fn menu(self) -> &'static str {
         use Action::*;
         match self {
-            New | Open | Save | SaveAs | SaveIncremental | Import | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => {
-                "File"
-            }
+            New | Open | Save | SaveAs | SaveIncremental | Import | Link(_) | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf
+            | ExportUsda => "File",
             Undo | Redo | Delete | Duplicate | Rename | SelectAll | SelectNone | TransformDialog | Preferences | Objects(_) => "Edit",
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)

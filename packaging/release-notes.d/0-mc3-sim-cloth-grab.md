@@ -1,0 +1,1 @@
+- Cloth can be grabbed: turn on Grab Cloth and drag the cloth in the viewport (while it plays, or not) to pull it about; hold Shift as you let go to pin it there. Move Cloth Vertices does the same for the selected vertices from typed numbers. The cloth is baked again so it plays the grab back.

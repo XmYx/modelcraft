@@ -1,0 +1,1 @@
+- Along Spline deformer: bend a mesh along any spline. Explode deformer: break a mesh into its faces and send them flying, with spin and a fall.

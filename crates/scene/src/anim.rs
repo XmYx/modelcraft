@@ -116,6 +116,9 @@ pub struct Animation {
     /// The layer keys are set and edited in.
     #[serde(default, skip_serializing_if = "is_base")]
     active_layer: u32,
+    /// The soundtrack played with the timeline ([`crate::sound`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<crate::sound::SoundTrack>,
 }
 
 impl Animation {
@@ -333,6 +336,9 @@ impl Animation {
     /// Repair after reading a file: finite settings, bounded and unique tracks on existing
     /// objects, repaired curves.
     pub(crate) fn repair(&mut self, exists: impl Fn(ObjectId) -> bool) {
+        if self.sound.as_mut().is_some_and(|s| !s.sanitize()) {
+            self.sound = None;
+        }
         self.time = self.time.sanitized();
         self.frame = clamp_frame(self.frame);
         self.layers.truncate(MAX_LAYERS);

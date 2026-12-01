@@ -37,6 +37,8 @@ craft-fonts-build = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-video = { workspace = true }
 craft-media = { workspace = true }
+craft-audio = { workspace = true }
+cpal = { workspace = true }
 craft-keymap = { workspace = true, features = ["ui"] }
 craft-settings = { workspace = true }
 craft-ui = { workspace = true, features = ["serde"] }

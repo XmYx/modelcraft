@@ -31,6 +31,7 @@
 
 mod cache;
 pub mod cloth;
+pub mod coupled;
 pub mod field;
 pub mod forces;
 pub mod hash;
@@ -345,6 +346,8 @@ pub fn bake_with_attributes<S: Solver + ?Sized>(
 
 #[cfg(test)]
 mod cloth_tests;
+#[cfg(test)]
+mod coupled_tests;
 #[cfg(test)]
 mod forces_tests;
 #[cfg(test)]

@@ -1,0 +1,1 @@
+- USD files that reference other files, stack sublayers or use variants now import as composed, and `.usdz` packages can be imported and exported.
