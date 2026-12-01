@@ -11,7 +11,11 @@ use crate::args::Cli;
 
 pub(crate) fn harness() -> Harness<'static, ModelApp> {
     let ctx = egui::Context::default();
-    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut app = ModelApp::with_context(&ctx, Cli::default());
+    // Renders started by a test run on the processor: "Automatic" would open a GPU device on a
+    // worker thread that `crate::gpu::gpu_test_turn` cannot cover, and devices opened at once in
+    // one test binary have crashed a vendor driver. A test may still choose the GPU on purpose.
+    app.render_view.device = crate::render_view::Device::Cpu;
     Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
