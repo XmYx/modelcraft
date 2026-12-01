@@ -1,0 +1,170 @@
+//! NURBS against shapes whose answers are known: exact circles, cylinders and spheres, straight
+//! lines; knot insertion keeping the shape; derivatives against differences; tessellation within
+//! its tolerance; hostile input refused.
+
+use glam::DVec3;
+
+use super::*;
+
+const X: DVec3 = DVec3::X;
+const Y: DVec3 = DVec3::Y;
+const Z: DVec3 = DVec3::Z;
+
+fn unit_circle() -> Curve {
+    Curve::circle(DVec3::ZERO, X, Y, 2.0).unwrap()
+}
+
+#[test]
+fn a_rational_circle_is_exact_and_its_tangent_is_right() {
+    let c = unit_circle();
+    for k in 0..=200 {
+        let u = k as f64 / 200.0;
+        let (p, d) = c.eval(u);
+        assert!((p.length() - 2.0).abs() < 1e-12, "u {u}: radius {}", p.length());
+        assert!(p.z.abs() < 1e-12);
+        // The tangent is at right angles to the radius, and matches a central difference.
+        assert!(p.dot(d).abs() < 1e-9 * d.length().max(1.0), "u {u}");
+        if k > 0 && k < 200 {
+            let h = 1e-6;
+            let fd = (c.point(u + h) - c.point(u - h)) / (2.0 * h);
+            assert!((fd - d).length() < 1e-4 * d.length().max(1.0), "u {u}: {fd} against {d}");
+        }
+    }
+    assert!((c.point(0.0) - DVec3::new(2.0, 0.0, 0.0)).length() < 1e-12);
+    assert!((c.point(0.25) - DVec3::new(0.0, 2.0, 0.0)).length() < 1e-12);
+}
+
+#[test]
+fn basis_functions_sum_to_one_and_clamped_curves_hit_their_ends() {
+    let pts: Vec<DVec3> = (0..7).map(|i| DVec3::new(i as f64, ((i * 3) % 5) as f64, 0.0)).collect();
+    for degree in 1..=5 {
+        let c = Curve::from_points(pts.clone(), degree).unwrap();
+        let n = c.points().len();
+        for k in 0..=50 {
+            let u = k as f64 / 50.0;
+            let span = find_span(c.knots(), n, c.degree(), u);
+            let sum: f64 = basis(c.knots(), span, u, c.degree()).iter().sum();
+            assert!((sum - 1.0).abs() < 1e-12, "degree {degree} u {u}: {sum}");
+        }
+        assert!((c.point(0.0) - pts[0]).length() < 1e-12);
+        assert!((c.point(1.0) - pts[6]).length() < 1e-12);
+    }
+    // A line is straight and evenly parametrised.
+    let l = Curve::line(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0)).unwrap();
+    assert!((l.point(0.25) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
+}
+
+#[test]
+fn inserting_knots_keeps_the_shape() {
+    let c = unit_circle();
+    let pts: Vec<DVec3> = (0..6).map(|i| DVec3::new(i as f64, (i as f64).sin(), (i as f64 * 0.7).cos())).collect();
+    let b = Curve::from_points(pts, 3).unwrap();
+    for curve in [&c, &b] {
+        for (u, times) in [(0.3, 1), (0.61, 2), (0.61, 5)] {
+            let more = curve.insert_knot(u, times).unwrap();
+            let added = more.points().len() - curve.points().len();
+            assert!(added >= 1 && added <= curve.degree(), "{added}");
+            for k in 0..=100 {
+                let t = k as f64 / 100.0;
+                assert!((more.point(t) - curve.point(t)).length() < 1e-10, "u {u} t {t}");
+            }
+        }
+    }
+    assert!(c.insert_knot(0.0, 1).is_err() && c.insert_knot(f64::NAN, 1).is_err());
+}
+
+#[test]
+fn extrude_and_revolve_make_exact_cylinders_and_spheres() {
+    // A circle extruded up is a cylinder.
+    let cyl = Surface::extrude(&unit_circle(), Z * 3.0).unwrap();
+    for i in 0..=20 {
+        for j in 0..=4 {
+            let (u, v) = (i as f64 / 20.0, j as f64 / 4.0);
+            let p = cyl.point(u, v);
+            assert!((DVec3::new(p.x, p.y, 0.0).length() - 2.0).abs() < 1e-12);
+            assert!((p.z - 3.0 * v).abs() < 1e-12);
+            let n = cyl.normal(u, v);
+            assert!((n.length() - 1.0).abs() < 1e-9 && n.z.abs() < 1e-9);
+        }
+    }
+    // A half circle in the XZ plane turned around Z is a sphere, poles included.
+    let half = Curve::circle(DVec3::ZERO, Z, X, 1.5).unwrap();
+    let half = {
+        // The first half of the circle: from +Z over +X to -Z.
+        let (pts, w) = (half.points()[..5].to_vec(), half.weights()[..5].to_vec());
+        Curve::new(2, vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0], pts, w).unwrap()
+    };
+    let sphere = Surface::revolve(&half, DVec3::ZERO, Z, std::f64::consts::TAU).unwrap();
+    assert_eq!(sphere.counts(), (9, 5));
+    for i in 0..=24 {
+        for j in 0..=24 {
+            let p = sphere.point(i as f64 / 24.0, j as f64 / 24.0);
+            assert!((p.length() - 1.5).abs() < 1e-12, "{p}");
+        }
+    }
+    // A partial turn: a quarter of a cylinder from a line.
+    let wall =
+        Surface::revolve(&Curve::line(DVec3::new(1.0, 0.0, 0.0), DVec3::new(1.0, 0.0, 2.0)).unwrap(), DVec3::ZERO, Z, std::f64::consts::FRAC_PI_2).unwrap();
+    let end = wall.point(1.0, 0.0);
+    assert!((end - Y).length() < 1e-12, "{end}");
+}
+
+#[test]
+fn tessellation_stays_within_its_tolerance_and_closes_seams_and_poles() {
+    let half = Curve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        Curve::circle(DVec3::ZERO, Z, X, 1.0).unwrap().points()[..5].to_vec(),
+        Curve::circle(DVec3::ZERO, Z, X, 1.0).unwrap().weights()[..5].to_vec(),
+    )
+    .unwrap();
+    let sphere = Surface::revolve(&half, DVec3::ZERO, Z, std::f64::consts::TAU).unwrap();
+    let (su, sv) = sphere.segments_for(1e-3);
+    assert!(su >= 16 && sv >= 8, "{su} × {sv}");
+    let m = sphere.mesh(su, sv).unwrap();
+    m.validate().unwrap();
+    // Closed: the seam and both poles are joined, so no edge is a border.
+    assert!((0..m.edge_count() as u32).all(|e| !m.is_boundary_edge(e)), "the sphere is closed");
+    assert!(m.positions().iter().all(|p| (p.length() - 1.0).abs() < 1e-5));
+    // Every face centre is within the tolerance (plus a little for the face's own sag).
+    for f in 0..m.face_count() as u32 {
+        let c = m.face_center(f);
+        assert!((c.length() - 1.0).abs() < 2e-3, "face {f} at {}", c.length());
+    }
+    assert!(m.has_uvs());
+    // A coarser tolerance asks for fewer segments; the curve's polyline follows the same idea.
+    let (cu, cv) = sphere.segments_for(1e-1);
+    assert!(cu * cv < su * sv);
+    let poly = unit_circle().polyline(1e-4);
+    assert!(poly.len() > 50 && poly.iter().all(|p| (p.length() - 2.0).abs() < 1e-12));
+}
+
+#[test]
+fn hostile_curves_and_surfaces_are_refused() {
+    let p = vec![DVec3::ZERO, X, Y];
+    assert!(Curve::new(0, vec![0.0, 1.0, 2.0], p.clone(), vec![1.0; 3]).is_err(), "degree 0");
+    assert!(Curve::new(MAX_DEGREE + 1, vec![0.0; 20], p.clone(), vec![1.0; 3]).is_err(), "degree too high");
+    assert!(Curve::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0], p.clone(), vec![1.0; 3]).is_err(), "too few knots");
+    assert!(Curve::new(2, vec![0.0, 0.0, 1.0, 0.5, 1.0, 1.0], p.clone(), vec![1.0; 3]).is_err(), "decreasing knots");
+    assert!(Curve::new(2, vec![0.0; 6], p.clone(), vec![1.0; 3]).is_err(), "no range");
+    assert!(Curve::new(2, clamped_knots(3, 2), p.clone(), vec![1.0, 0.0, 1.0]).is_err(), "zero weight");
+    assert!(Curve::new(2, clamped_knots(3, 2), vec![DVec3::ZERO, DVec3::NAN, Y], vec![1.0; 3]).is_err(), "NaN point");
+    assert!(Curve::new(2, clamped_knots(3, 2), p.clone(), vec![1.0; 2]).is_err(), "weights missing");
+    assert!(Curve::circle(DVec3::ZERO, X, Y, 0.0).is_err());
+    assert!(Surface::new((1, 1), (vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]), (2, 3), vec![DVec3::ZERO; 4], vec![1.0; 4]).is_err());
+    assert!(Surface::extrude(&unit_circle(), DVec3::ZERO).is_err());
+    assert!(Surface::revolve(&unit_circle(), DVec3::ZERO, DVec3::ZERO, 1.0).is_err());
+    assert!(Surface::revolve(&unit_circle(), DVec3::ZERO, Z, f64::NAN).is_err());
+    // Parameters outside the range, or not numbers, are clamped, never a panic.
+    let c = unit_circle();
+    for u in [f64::NAN, f64::INFINITY, -5.0, 5.0] {
+        assert!(c.point(u).is_finite());
+    }
+    // A stored curve is checked when it is read back.
+    let json = serde_json::to_string(&c).unwrap();
+    assert_eq!(serde_json::from_str::<Curve>(&json).unwrap(), c);
+    let broken = json.replace("\"degree\":2", "\"degree\":7");
+    assert!(serde_json::from_str::<Curve>(&broken).is_err());
+    let s = Surface::extrude(&c, Z).unwrap();
+    assert_eq!(serde_json::from_str::<Surface>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+}
