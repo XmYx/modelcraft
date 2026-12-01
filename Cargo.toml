@@ -97,6 +97,7 @@ pollster = "1.0"
 
 # ui
 egui = "0.37"
+epaint_default_fonts = "0.37"
 eframe = { version = "0.37", default-features = false }
 egui-wgpu = "0.37"
 egui_kittest = "0.37"

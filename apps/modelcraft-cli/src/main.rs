@@ -5,6 +5,7 @@
 
 mod bake_cmd;
 mod bench_cmd;
+mod fonts;
 mod hair_cmd;
 #[cfg(test)]
 mod history_tests;
@@ -106,6 +107,8 @@ fn main() -> ExitCode {
         NO_HISTORY.store(true, Ordering::Relaxed);
         args.retain(|x| x != "--no-history");
     }
+    // Text generators need the app's fonts (scripts, renders and projects made in the window).
+    fonts::register();
     let r = match args.first().map(String::as_str) {
         None | Some("-h" | "--help") => {
             print!("{}", usage());

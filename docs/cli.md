@@ -231,6 +231,11 @@ splines were drawn, with UVs, and closed curves get caps (holes and concave outl
 A request that would build more than 2,000,000 faces, or a cap of more than 30,000 points, is an
 error before anything is built. The exported mesh of a scene holds the generator's surface.
 
+A **text** generator (`add_generator` with `kind` `text`) uses the same fonts in `modelcraft-cli`
+as in the app: egui's bundled faces (`Ubuntu-Light`, the default, `Hack`, `egui-icons`) and the
+craft-fonts faces the build embedded (`CRAFT_FONTS_DIR`), under the names the app's font picker
+shows.
+
 `modelcraft-cli commands` lists the operations as `spline op=…`.
 
 ### Animation
