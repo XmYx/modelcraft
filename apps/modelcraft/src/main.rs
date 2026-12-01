@@ -86,6 +86,8 @@ mod gpu;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+#[cfg(test)]
+mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;

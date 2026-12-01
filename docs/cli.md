@@ -292,6 +292,7 @@ applications and map edits give the same result from the window, a script or the
 |---|---|
 | `add` | `mesh`, `grow?` (`amount` {`Count`: n} or {`PerUnitArea`: d}, `length`, `length_jitter`, `points_per_strand`, `seed`, `lean`, `lean_toward`, `bend`), `interp?` (`amount`, `blend` (`Barycentric` or {`Nearest`: {`k`}}), `points_per_strand?`, `length_jitter`, `clump`, `frizz`, `width`), `name?`; without them: 1,000 guides a tenth of the mesh's diagonal long and 20,000 hairs |
 | `remove` | `id` |
+| `import_curves` | `mesh`, `path` (a `.usda` or `.usdz` groom), `points?` (per guide, 2 to 64, default 16), `max_distance?` (default a twentieth of the mesh's size), `name?`: new hair whose guides are the file's `BasisCurves` (linear, or cubic Bézier, B-spline or Catmull–Rom, sampled), placed by their transforms and the stage's up axis and units, resampled by arc length and rooted at the nearest point of the mesh; curves whose root is farther than `max_distance` are left out and counted in a warning; constant, per-curve or per-point `widths` set the hair's root and tip width |
 | `regrow` | `id`, `grow?`: grow the guides again, following the density map; grooming is lost |
 | `set_render` | `id`, `interp` |
 | `stroke` | `id`, `stroke`: `brush` {`kind` (comb, cut, length, puff, smooth, clump, frizz), `radius`, `strength`, `falloff`, `invert`, `cut_length`, `frequency`, `seed`}, `symmetry` {`x`, `y`, `z`}, `dabs` [{`center`, `normal`, `delta`, `pressure`}] in the emitter's space |
