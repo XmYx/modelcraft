@@ -46,7 +46,9 @@ mod tests {
             assert!(e.errors.is_empty(), "{font:?}: {:?}", e.errors);
             assert!(e.mesh.face_count() > 0, "{font:?}");
         }
-        let baked = d.execute(Command::BakeToMesh { id }).unwrap();
-        assert!(!baked.created.is_empty());
+        // Baking (refused while the text has an error, such as a missing font) makes it a mesh.
+        d.execute(Command::BakeToMesh { id }).unwrap();
+        assert!(matches!(d.scene.get(id).map(|o| &o.kind), Some(modelcraft_engine::scene::ObjectKind::Mesh { .. })));
+        assert!(d.eval.evaluate(&d.scene, id).mesh.face_count() > 0);
     }
 }
