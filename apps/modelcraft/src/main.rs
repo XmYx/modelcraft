@@ -299,6 +299,9 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod transfer_ui;
+#[cfg(test)]
+mod transfer_ui_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
