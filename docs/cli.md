@@ -22,6 +22,8 @@ modelcraft-cli bench-skin --verts 100000 --joints 60 --frames 120
 modelcraft-cli bench --polys 1000000          # sculpt and GPU timings
 modelcraft-cli bench --groups --polys 1000000 # patch, visibility, region, shell, trim and occlusion timings
 modelcraft-cli render scene.modelcraft -o out.png --samples 128   # path-traced image
+modelcraft-cli viewport scene.modelcraft -o view.png --width 640 --height 360 --view front --look clay
+                                              # the viewport's raster picture, without a window (needs a GPU adapter)
 modelcraft-cli uv scene.modelcraft            # UV islands and distortion of every mesh object
 modelcraft-cli uv-bench --segments 64         # unwrap a sphere: time and distortion
 modelcraft-cli uv-bench --method both --cut meridian --relax 15   # LSCM against ABF, then relax

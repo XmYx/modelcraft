@@ -256,6 +256,8 @@ mod view_extras_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+#[cfg(test)]
+mod view_look_tests;
 mod viewport;
 
 use args::{Cli, Launch};

@@ -14,6 +14,7 @@ mod script_library_tests;
 #[cfg(test)]
 mod script_run_mcp_tests;
 mod sim_cmd;
+mod viewport_cmd;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -72,10 +73,11 @@ Commands:
 
 fn usage() -> String {
     format!(
-        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
+        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
         script_cmd::USAGE,
         macro_cmd::USAGE,
         render_cmd::USAGE,
+        viewport_cmd::USAGE,
         bench_cmd::USAGE,
         bake_cmd::USAGE,
         hair_cmd::USAGE,
@@ -308,6 +310,12 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         "render" => {
             let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", render_cmd::USAGE))?;
             let report = render_cmd::run(arg(a, 0, "file or builtin:NAME")?, &out, &render_cmd::parse(a)?, load)?;
+            println!("{report}");
+            Ok(())
+        }
+        "viewport" => {
+            let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", viewport_cmd::USAGE))?;
+            let report = viewport_cmd::run(arg(a, 0, "file")?, &out, &viewport_cmd::parse(a)?, load)?;
             println!("{report}");
             Ok(())
         }
