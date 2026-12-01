@@ -627,5 +627,8 @@ impl Surface {
     }
 }
 
+mod loft;
+pub use loft::{MAX_SECTIONS, make_compatible};
+
 #[cfg(test)]
 mod tests;
