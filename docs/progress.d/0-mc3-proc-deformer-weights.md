@@ -1,0 +1,1 @@
+| 2026-12-01 | Deformer weights per point: a weight map on any parametric deformer, painted with a viewport brush (one undo step per stroke, points shown in their weight colour) or filled, set on the selected points, inverted, smoothed or cleared from Properties by keyboard; `deformer_weights` command |

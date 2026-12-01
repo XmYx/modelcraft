@@ -896,6 +896,10 @@ pub enum ObjectKind {
         /// The object a shrink-wrap pulls onto.
         #[serde(default)]
         target: Option<ObjectId>,
+        /// How much of the deformer's move each point of the mesh takes (0..1, by point index):
+        /// painted or set per point. `None` is full strength everywhere ([`rig::apply_stack`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weights: Option<Arc<Vec<f32>>>,
     },
     /// Shows real copies of its first mesh child joined into one mesh, in a row or a ring.
     Array {
@@ -1108,7 +1112,9 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
-            ObjectKind::Deformer { deformer: Deformer::Wrap { bind: Some(b), .. }, .. } => b.heap_bytes(),
+            ObjectKind::Deformer { deformer, weights, .. } => {
+                weights.as_ref().map_or(0, |w| w.len() * 4) + if let Deformer::Wrap { bind: Some(b), .. } = deformer { b.heap_bytes() } else { 0 }
+            }
             _ => 0,
         };
         256 + self.name.len()

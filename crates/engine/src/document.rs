@@ -918,6 +918,7 @@ impl Document {
             | Command::SetCageLevels { id, .. }
             | Command::SetDeformer { id, .. }
             | Command::BindWrap { id }
+            | Command::DeformerWeights { id, .. }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -998,7 +999,11 @@ impl Document {
                     return invalid("deformers go under a mesh object");
                 }
                 let name = self.scene.unique_name(&title(kind));
-                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits: Default::default(), target: None }, Some(*target))?);
+                out.created.push(self.scene.add(
+                    name,
+                    ObjectKind::Deformer { deformer, limits: Default::default(), target: None, weights: None },
+                    Some(*target),
+                )?);
             }
             Command::AddCloneModifier { kind, cloner } => {
                 let modifier = Modifier::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone modifier {kind:?}")))?;
@@ -1107,7 +1112,7 @@ impl Document {
                     return invalid("that target is itself shrink-wrapped to this mesh: the wraps would form a loop");
                 }
                 match &mut self.scene.edit(*id)?.kind {
-                    ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                    ObjectKind::Deformer { deformer: d, limits: l, target: tg, .. } => {
                         let old_bind = match d {
                             Deformer::Wrap { bind, .. } => bind.take(),
                             _ => None,
@@ -1134,6 +1139,7 @@ impl Document {
                     _ => return invalid("not a deformer"),
                 }
             }
+            Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
