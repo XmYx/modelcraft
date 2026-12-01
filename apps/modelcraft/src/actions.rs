@@ -307,6 +307,7 @@ pub fn deformer_label(d: &str) -> String {
         "squash" => tl!("Squash"),
         "smooth" => tl!("Smooth"),
         "delta_smooth" => tl!("Delta Smooth"),
+        "relax" => tl!("Relax"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
         "collide" => tl!("Collision"),

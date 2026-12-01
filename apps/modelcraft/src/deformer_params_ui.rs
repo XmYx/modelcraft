@@ -86,7 +86,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             }
             Deformer::Bulge { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -10.0..=10.0, tl!("Amount"))],
             Deformer::Squash { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -0.95..=10.0, tl!("Amount"))],
-            Deformer::Smooth { iterations, strength } | Deformer::DeltaSmooth { iterations, strength } => {
+            Deformer::Smooth { iterations, strength } | Deformer::DeltaSmooth { iterations, strength } | Deformer::Relax { iterations, strength } => {
                 vec![int(ui, iterations, 0..=MAX_SMOOTH_ITERATIONS, tl!("Passes")), drag_k(ui, "deformer.strength", strength, 0.01, 0.0..=1.0, tl!("Strength"))]
             }
             Deformer::Displace { amplitude, scale, octaves, seed, .. } => {

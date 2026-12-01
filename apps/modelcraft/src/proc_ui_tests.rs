@@ -163,3 +163,18 @@ fn clones_are_traced_into_splines_from_the_palette() {
     h.run();
     assert!(h.state().doc.scene.get(group).is_none());
 }
+
+#[test]
+fn a_relax_deformer_is_added_from_the_palette_with_its_passes_and_strength() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Sphere");
+    palette(&mut h, "Add Relax Deformer");
+    let d = h.state().selection[0];
+    assert!(matches!(deformer_of(&h, d).0, Deformer::Relax { iterations: 10, .. }));
+    h.get_by_role_and_label(Role::SpinButton, "Passes").set_value_accesskit(3.0);
+    h.run();
+    h.run();
+    assert!(matches!(deformer_of(&h, d).0, Deformer::Relax { iterations: 3, .. }));
+    h.get_by_role_and_label(Role::SpinButton, "Strength");
+}
