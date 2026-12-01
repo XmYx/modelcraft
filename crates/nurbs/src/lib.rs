@@ -1,15 +1,26 @@
 //! NURBS: rational B-spline curves and surfaces.
 //!
-//! Written from the public literature: the knot-span search, the basis functions and their
-//! derivatives, rational curve and surface points, knot insertion (Boehm) and the surface of
-//! revolution built from rational quadratic arcs follow the standard algorithms of Piegl and
-//! Tiller, *The NURBS Book* (2nd ed., 1997), chapters 2–5 and 7–8, and de Boor, *A Practical
-//! Guide to Splines* (1978).
+//! Derived from the published equations, not from any code or pseudo-code listing:
+//!
+//! - the B-spline basis from the Cox–de Boor recurrence (M. G. Cox, "The numerical evaluation of
+//!   B-splines", *IMA J. Appl. Math.* 10, 1972; C. de Boor, "On calculating with B-splines",
+//!   *J. Approx. Theory* 6, 1972), and its first derivative from the derivative identity in
+//!   de Boor, *A Practical Guide to Splines* (1978), chapter X;
+//! - rational curves and surfaces as projections of homogeneous B-splines (K. J. Versprille,
+//!   *Computer-aided design applications of the rational B-spline approximation form*, PhD
+//!   thesis, Syracuse University, 1975; W. Tiller, "Rational B-splines for curve and surface
+//!   representation", *IEEE CG&A* 3(6), 1983);
+//! - knot insertion from Boehm's formula (W. Boehm, "Inserting new knots into B-spline curves",
+//!   *Computer-Aided Design* 12(4), 1980);
+//! - circles and surfaces of revolution from the rational quadratic conic arc, whose middle weight
+//!   is the cosine of half the arc's angle (Tiller 1983).
 //!
 //! Everything is checked: a curve or surface is validated when it is made ([`Curve::new`],
-//! [`Surface::new`]), sizes are capped ([`MAX_DEGREE`], [`MAX_POINTS`], [`MAX_FACES`]), and no
-//! function panics on any input. Coordinates are `f64`; tessellation hands `f32` positions to a
-//! [`PolyMesh`].
+//! [`Surface::new`]): the degree ([`MAX_DEGREE`]), the control-point count ([`MAX_POINTS`]) and
+//! the knot multiplicity (at most degree + 1) are bounded before anything is evaluated, and a
+//! tessellation is capped ([`MAX_SEGMENTS`], [`MAX_FACES`]) before its grid is allocated. Malformed
+//! knots are an error; no function panics on any input. Coordinates are `f64`; tessellation hands
+//! `f32` positions to a [`PolyMesh`].
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -58,10 +69,18 @@ fn check_knots(knots: &[f64], n: usize, p: usize, what: &str) -> Result<(), Nurb
     if knots[p] >= knots[n] {
         return bad(format!("{what}: the knots leave no parameter range"));
     }
+    // A value repeated more than p + 1 times gives basis functions that are zero everywhere.
+    let mut run = 1;
+    for w in knots.windows(2) {
+        run = if w[1] == w[0] { run + 1 } else { 1 };
+        if run > p + 1 {
+            return bad(format!("{what}: a knot value is repeated more than {} times", p + 1));
+        }
+    }
     Ok(())
 }
 
-/// The knot span holding `u` (Piegl and Tiller A2.1): `i` with `knots[i] <= u < knots[i + 1]`,
+/// The knot span holding `u`, by bisection: `i` with `knots[i] <= u < knots[i + 1]`,
 /// clamped to the valid range `p..=n - 1`.
 fn find_span(knots: &[f64], n: usize, p: usize, u: f64) -> usize {
     if u >= knots[n] {
@@ -83,28 +102,32 @@ fn find_span(knots: &[f64], n: usize, p: usize, u: f64) -> usize {
     lo
 }
 
-/// The `p + 1` basis functions of degree `p` not zero at `u` in span `i` (A2.2).
+/// The `p + 1` basis functions of degree `p` not zero at `u` in span `i`, as `N[i - p ..= i]`.
+///
+/// Straight from the Cox–de Boor recurrence: `N(r, 0)` is 1 on span `i` and 0 elsewhere, and
+/// `N(r, d) = (u - t[r]) / (t[r + d] - t[r]) · N(r, d - 1)
+///          + (t[r + d + 1] - u) / (t[r + d + 1] - t[r + 1]) · N(r + 1, d - 1)`,
+/// a term with a zero denominator counting as zero. At degree `d` only `N(i - d ..= i, d)` can be
+/// non-zero, so each level keeps `d + 1` values; `level[k]` is `N(i - d + k, d)`.
 fn basis(knots: &[f64], i: usize, u: f64, p: usize) -> Vec<f64> {
-    let mut n = vec![0.0; p + 1];
-    let mut left = vec![0.0; p + 1];
-    let mut right = vec![0.0; p + 1];
-    n[0] = 1.0;
-    for j in 1..=p {
-        left[j] = u - knots[i + 1 - j];
-        right[j] = knots[i + j] - u;
-        let mut saved = 0.0;
-        for r in 0..j {
-            let den = right[r + 1] + left[j - r];
-            let temp = if den.abs() > 0.0 { n[r] / den } else { 0.0 };
-            n[r] = saved + right[r + 1] * temp;
-            saved = left[j - r] * temp;
-        }
-        n[j] = saved;
+    let ratio = |num: f64, den: f64| if den > 0.0 { num / den } else { 0.0 };
+    let mut level = vec![1.0];
+    for d in 1..=p {
+        // The previous level holds N(i - d + 1 ..= i, d - 1); outside it the functions are zero.
+        let prev = |r: usize| if r + d > i && r <= i { level.get(r + d - 1 - i).copied().unwrap_or(0.0) } else { 0.0 };
+        let next: Vec<f64> = (0..=d)
+            .map(|k| {
+                let r = i + k - d;
+                ratio(u - knots[r], knots[r + d] - knots[r]) * prev(r) + ratio(knots[r + d + 1] - u, knots[r + d + 1] - knots[r + 1]) * prev(r + 1)
+            })
+            .collect();
+        level = next;
     }
-    n
+    level
 }
 
-/// The first derivatives of the same `p + 1` basis functions, from those of degree `p - 1`.
+/// The first derivatives of the same `p + 1` basis functions, from those of degree `p - 1`:
+/// `N'(r, p) = p / (t[r + p] - t[r]) · N(r, p - 1) - p / (t[r + p + 1] - t[r + 1]) · N(r + 1, p - 1)`.
 fn basis_derivatives(knots: &[f64], i: usize, u: f64, p: usize) -> Vec<f64> {
     if p == 0 {
         return vec![0.0];
@@ -257,7 +280,7 @@ impl Curve {
         (c, (da - c * dw) / w)
     }
 
-    /// The same curve with the knot `u` inserted `times` times (Boehm's algorithm, A5.1 applied
+    /// The same curve with the knot `u` inserted `times` times (Boehm's formula applied
     /// repeatedly, up to the degree): one more control point each time, the shape unchanged.
     pub fn insert_knot(&self, u: f64, times: usize) -> Result<Curve, NurbsError> {
         let (lo, hi) = self.domain();
@@ -404,7 +427,7 @@ impl Surface {
     }
 
     /// `profile` turned `angle` radians (up to a full turn) around the axis through `origin`
-    /// along `axis` (A8.1): u goes around in rational quadratic arcs, v follows the profile.
+    /// along `axis`: u goes around in rational quadratic arcs, v follows the profile.
     /// Points on the axis stay there (poles).
     pub fn revolve(profile: &Curve, origin: DVec3, axis: DVec3, angle: f64) -> Result<Surface, NurbsError> {
         let Some(axis) = axis.try_normalize() else { return bad("a revolution needs an axis direction") };

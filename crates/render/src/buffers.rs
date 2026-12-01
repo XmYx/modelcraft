@@ -48,7 +48,8 @@ pub const PARALLEL_FACES: usize = 16_384;
 const MAX_RUNS: usize = 8;
 
 /// Drawing data with auto-smoothed normals: each face corner gets the average normal of the faces
-/// around its vertex that bend less than [`SMOOTH_ANGLE_DEG`] from its own face.
+/// around its vertex that bend less than [`SMOOTH_ANGLE_DEG`] from its own face, or its custom
+/// normal where it has one.
 pub fn mesh_data(m: &PolyMesh) -> MeshData {
     mesh_data_in(m, MAX_RUNS)
 }
@@ -81,7 +82,10 @@ pub fn mesh_data_in(m: &PolyMesh, max_runs: usize) -> MeshData {
             for h in m.face_half_edges(f) {
                 let v = m.origin(h);
                 let mut sum = Vec3::ZERO;
-                if hard {
+                let custom = m.custom_normal(h);
+                if custom.is_some() {
+                    // A custom normal (Harden, Average… in the Mesh menu) replaces the automatic one.
+                } else if hard {
                     // Hard edges split the fan: only the faces reachable without crossing one.
                     for g in fan(m, h) {
                         let ng = fnorm.get(g as usize).copied().unwrap_or(Vec3::ZERO);
@@ -97,7 +101,7 @@ pub fn mesh_data_in(m: &PolyMesh, max_runs: usize) -> MeshData {
                         }
                     }
                 }
-                let normal = sum.normalize_or(nf);
+                let normal = custom.unwrap_or_else(|| sum.normalize_or(nf));
                 let uv = if m.has_uvs() { m.uv(h).to_array() } else { [0.0; 2] };
                 let color = if m.has_colors() { m.color(h) } else { WHITE };
                 out.vertices.push(MeshVertex { pos: m.position(v).to_array(), normal: normal.to_array(), mask: 0.0, patch: m.patch(f) as f32, uv, color });
@@ -285,6 +289,21 @@ mod tests {
         hard.update_edge_tags(&[fold], |t| t.hard = true);
         let split = at_fold(&mesh_data(&hard));
         assert!(split.iter().any(|n| n.distance(split[0]) > 0.1), "a hard edge keeps each side's own normal: {split:?}");
+    }
+
+    #[test]
+    fn custom_normals_replace_the_automatic_ones_at_their_corners_only() {
+        use modelcraft_ops::normals::{NormalMode, set_normals};
+        use modelcraft_ops::polyedit::Elements;
+        let c = cube();
+        let avg = set_normals(&c, NormalMode::Average, Elements::Vertices, &[0]).unwrap();
+        let d = mesh_data(&avg);
+        let diag = c.position(0).normalize();
+        let at0: Vec<Vec3> = d.vertices.iter().filter(|v| Vec3::from(v.pos) == c.position(0)).map(|v| Vec3::from(v.normal)).collect();
+        assert_eq!(at0.len(), 3);
+        assert!(at0.iter().all(|n| n.distance(diag) < 1e-5), "the corner is smoothed: {at0:?}");
+        let rest = d.vertices.iter().filter(|v| Vec3::from(v.pos) != c.position(0));
+        assert!(rest.map(|v| Vec3::from(v.normal)).all(|n| (n.abs().max_element() - 1.0).abs() < 1e-5), "the other corners stay flat");
     }
 
     #[test]

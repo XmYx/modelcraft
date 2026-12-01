@@ -750,6 +750,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(ids, len, what)?;
             modelcraft_ops::polyedit::collapse(m, *elements, ids)
         }
+        StepOp::SetNormals { mode, elements, ids } => {
+            use modelcraft_ops::polyedit::Elements;
+            let (len, what) = match elements {
+                Elements::Vertices => (nv, "vertex"),
+                Elements::Edges => (ne, "edge"),
+                Elements::Faces => (nf, "face"),
+            };
+            edit::check_selection(ids, len, what)?;
+            modelcraft_ops::normals::set_normals(m, *mode, *elements, ids)
+        }
         StepOp::Poke { faces, offset } => {
             edit::check_selection(faces, nf, "face")?;
             modelcraft_ops::polyedit::poke(m, faces, *offset)

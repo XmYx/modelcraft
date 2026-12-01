@@ -24,6 +24,7 @@ pub mod fracture;
 pub mod holes;
 pub mod implicit;
 pub mod loopcut;
+pub mod normals;
 pub mod paint;
 pub mod parts;
 pub mod patches;
