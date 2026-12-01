@@ -274,7 +274,7 @@ Weight: 2
 | Subdivide as a destructive history step | C M Z | D | S | |
 | Boundary rules | C M Z | D | S | Border kept as a curve |
 | Creases and semi-sharp edges | C M Z | M | M | |
-| Separate viewport and render levels | C M | M | S | |
+| Separate viewport and render levels | C M | D | S | Smooth Cage ▸ Own render levels: final renders (the render view and `modelcraft-cli render`) subdivide with their own level count, 0–6, while the viewport keeps its own; one undo step each, saved in the project (`set_cage_render_levels`) |
 | GPU subdivision | M | M | L | |
 
 ## Deformers and fields

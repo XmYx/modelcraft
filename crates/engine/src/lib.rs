@@ -82,6 +82,8 @@ mod anim_tests;
 #[cfg(test)]
 mod attr_graph_tests;
 #[cfg(test)]
+mod cage_tests;
+#[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
