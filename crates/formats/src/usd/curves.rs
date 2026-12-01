@@ -151,7 +151,7 @@ fn read_prim(p: &Prim, path: &str, world: DMat4, limits: &cm::Limits, total: &mu
             return bad(format!("curves `{path}`: a curve has {c} points"));
         }
         let k = *c as usize;
-        if basis == Basis::Bezier && k >= 4 && (k - 1) % 3 != 0 {
+        if basis == Basis::Bezier && k >= 4 && !(k - 1).is_multiple_of(3) {
             return bad(format!("curves `{path}`: a Bézier curve of {k} points is not 3n + 1 points"));
         }
         sum = sum.saturating_add(k);
