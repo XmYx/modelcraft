@@ -1,0 +1,1 @@
+- File ▸ Live Link sends the selection to other running applications and receives what they send, kept up to date as they send again.
