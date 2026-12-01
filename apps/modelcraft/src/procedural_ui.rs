@@ -1,4 +1,5 @@
-//! The Properties section of the procedural generators (connect, thicken, reduce, boolean), and
+//! The Properties section of the procedural generators (connect, thicken, reduce, boolean,
+//! fracture), and
 //! their menu labels. Every control has an accessible name; the pickers are combo
 //! boxes, so they work from the keyboard.
 
@@ -10,7 +11,7 @@ use modelcraft_engine::{Command, ProceduralCommand};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::panels::{commit_edit, drag};
+use crate::panels::{commit_edit, drag, set_name};
 use crate::theme;
 
 pub fn generator_label(kind: &str) -> String {
@@ -19,6 +20,7 @@ pub fn generator_label(kind: &str) -> String {
         "thicken" => tl!("Thicken"),
         "reduce" => tl!("Reduce"),
         "boolean" => tl!("Boolean"),
+        "fracture" => tl!("Fracture"),
         _ => kind.to_string(),
     }
 }
@@ -81,6 +83,24 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 discrete = true;
             }
             note(ui, tl!("Combines the first mesh inside with each of the others. The meshes must be closed. Move one and the result follows."));
+        }
+        Generator::Fracture { pieces, seed, gap } => {
+            ui.horizontal(|ui| {
+                let name = tl!("Pieces");
+                ui.label(name.clone());
+                let r = ui.add(egui::DragValue::new(pieces).speed(0.2).range(1..=modelcraft_engine::ops::fracture::MAX_PIECES));
+                set_name(ui, &r, name);
+                drags.push(r);
+            });
+            ui.horizontal(|ui| drags.push(drag(ui, gap, 0.002, 0.0..=1000.0, tl!("Gap"))));
+            ui.horizontal(|ui| {
+                let name = tl!("Seed");
+                ui.label(name.clone());
+                let r = ui.add(egui::DragValue::new(seed).speed(0.2));
+                set_name(ui, &r, name);
+                drags.push(r);
+            });
+            note(ui, tl!("Breaks the first mesh inside into closed pieces around random points in it, each piece its own patch. The mesh must be closed."));
         }
     }
     if q != *generator && discrete {
