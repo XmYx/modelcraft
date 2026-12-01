@@ -1564,6 +1564,7 @@ impl ModelApp {
             || crate::cut_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
+            || crate::cloth_pins_ui::escape(self, ctx)
         {
             return;
         }

@@ -56,13 +56,19 @@ struct Drag {
 }
 
 /// The cloth or soft body of the active object: (simulation, its mesh).
-fn cloth(app: &ModelApp) -> Option<(ObjectId, ObjectId)> {
+pub(crate) fn cloth(app: &ModelApp) -> Option<(ObjectId, ObjectId)> {
     let sim = crate::sim_ui::current(app)?;
     let o = app.doc.scene.get(sim)?;
     match &o.kind {
         ObjectKind::Sim { sim: s } if matches!(s.kind, SimKind::Cloth(_) | SimKind::Soft(_)) => Some((sim, o.parent?)),
         _ => None,
     }
+}
+
+/// Switch the Grab Cloth tool off.
+pub fn stop(app: &mut ModelApp) {
+    app.sim.grab.on = false;
+    app.sim.grab.drag = None;
 }
 
 /// Switch the Grab Cloth tool on or off.
@@ -77,6 +83,8 @@ pub fn toggle(app: &mut ModelApp) {
         app.status = tl!("Select a cloth or soft body first");
         return;
     }
+    // One cloth tool at a time.
+    crate::cloth_pins_ui::stop(app);
     app.sim.grab.on = true;
     app.status = tl!("Grab Cloth: drag the cloth to pull it, while the timeline plays or not; hold Shift when letting go to pin it there");
 }

@@ -71,6 +71,18 @@ pub enum SimCommand {
     Grab { id: ObjectId, grab: ClothGrab },
     /// Remove every grab of a cloth or soft body.
     ClearGrabs { id: ObjectId },
+    /// Set the soft-pin weight (0 free to 1 as firm as a pin) of vertices of a cloth or soft body.
+    PinWeights { id: ObjectId, vertices: Vec<u32>, weight: f32 },
+    /// One dab of the pin brush: the vertices of the mesh's rest shape within `radius` of
+    /// `center` (the mesh's own space) move their pin weight toward `value` by `strength`, less
+    /// toward the edge of the dab. A stroke is a batch of dabs.
+    PaintPins { id: ObjectId, center: [f32; 3], radius: f32, value: f32, strength: f32 },
+    /// Pin (or with `pin: false` release) every vertex whose sculpt mask is above one half.
+    PinMasked {
+        id: ObjectId,
+        #[serde(default = "yes")]
+        pin: bool,
+    },
     /// Add a force object: gravity, wind, turbulence, vortex, attract or drag. It acts from where
     /// it is (its transform, which may be keyed) on every particle system, cloth, hair and rigid
     /// body it `affects`. Without a `parent` it is a top-level object.
@@ -107,6 +119,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Pull cloth or soft-body vertices along a path that later bakes replay: id, grab {vertices [index…], radius, start (frame), path [[x, y, z] offset per frame…], hold}",
     ),
     ("clear_grabs", "Remove every grab of a cloth or soft body: id"),
+    ("pin_weights", "Set the soft-pin weight (0 to 1) of cloth or soft-body vertices: id, vertices [index…], weight"),
+    ("paint_pins", "One pin-brush dab: id, center [x, y, z] (mesh space), radius, value (the weight painted, 0 to 1), strength (0 to 1)"),
+    ("pin_masked", "Pin (or release, pin: false) the cloth vertices whose sculpt mask is above one half: id, pin"),
     ("bake", "Simulate from the start frame to the end frame and cache every frame (all rigid bodies together): id"),
 ];
 
@@ -122,6 +137,10 @@ impl SimCommand {
             SimCommand::PinVertices { .. } => "Release vertices",
             SimCommand::Grab { .. } => "Grab cloth",
             SimCommand::ClearGrabs { .. } => "Clear grabs",
+            SimCommand::PinWeights { .. } => "Pin weights",
+            SimCommand::PaintPins { .. } => "Paint pin weights",
+            SimCommand::PinMasked { pin: true, .. } => "Pin masked vertices",
+            SimCommand::PinMasked { .. } => "Release masked vertices",
             SimCommand::AddForce { .. } => "Add force",
             SimCommand::Bake { .. } => "Bake simulation",
         }
@@ -298,6 +317,65 @@ pub fn apply(doc: &mut Document, cmd: &SimCommand, out: &mut Outcome) -> Result<
                 Ok(())
             })?;
         }
+        SimCommand::PinWeights { id, vertices, weight } => {
+            let n = cloth_points(doc, *id)?.len();
+            if !weight.is_finite() {
+                return invalid("a pin weight is a number from 0 to 1");
+            }
+            let w = weight.clamp(0.0, 1.0);
+            if vertices.iter().any(|v| *v as usize >= n) {
+                return invalid(format!("the cloth has {n} vertices"));
+            }
+            edit_cloth(doc, *id, |c| {
+                for v in vertices {
+                    let i = *v as usize;
+                    if c.pin_weights.len() <= i {
+                        c.pin_weights.resize(i + 1, 0.0);
+                    }
+                    c.pin_weights[i] = w;
+                }
+                Ok(())
+            })?;
+        }
+        SimCommand::PaintPins { id, center, radius, value, strength } => {
+            let points = cloth_points(doc, *id)?;
+            let c = glam::Vec3::from_array(*center);
+            if !c.is_finite() || !(radius.is_finite() && *radius > 0.0) || !value.is_finite() || !strength.is_finite() {
+                return invalid("a pin-brush dab needs a finite center and value and a radius above zero");
+            }
+            let (r2, value, strength) = (radius * radius, value.clamp(0.0, 1.0), strength.clamp(0.0, 1.0));
+            edit_cloth(doc, *id, |s| {
+                for (i, p) in points.iter().enumerate() {
+                    let d2 = p.distance_squared(c);
+                    if d2 >= r2 {
+                        continue;
+                    }
+                    let f = 1.0 - d2 / r2;
+                    if s.pin_weights.len() <= i {
+                        s.pin_weights.resize(i + 1, 0.0);
+                    }
+                    let w = &mut s.pin_weights[i];
+                    *w += (value - *w) * strength * f * f;
+                }
+                Ok(())
+            })?;
+        }
+        SimCommand::PinMasked { id, pin } => {
+            let mesh = doc.scene.get(*id).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the cloth has no mesh".into()))?;
+            let n = cloth_points(doc, *id)?.len();
+            let masked = crate::sim_bake::masked_vertices(&doc.scene, mesh, n);
+            if masked.is_empty() {
+                return invalid("the mesh has no sculpt mask: paint one in Sculpt first");
+            }
+            edit_cloth(doc, *id, |c| {
+                if *pin {
+                    c.pinned.extend(masked.iter().copied());
+                } else {
+                    c.pinned.retain(|p| masked.binary_search(p).is_err());
+                }
+                Ok(())
+            })?;
+        }
         SimCommand::ClearGrabs { id } => {
             edit_cloth(doc, *id, |c| {
                 if c.grabs.is_empty() {
@@ -391,4 +469,18 @@ fn edit_cloth(doc: &mut Document, id: ObjectId, f: impl FnOnce(&mut ClothSetting
         *sim = Arc::new(s);
     }
     Ok(())
+}
+
+/// The rest shape of the mesh under the cloth `id`: its points in the mesh's own space with every
+/// simulation off, as a bake starts from.
+pub fn cloth_points(doc: &mut Document, id: ObjectId) -> Result<Vec<glam::Vec3>, EngineError> {
+    let sim = sim_object(doc, id)?;
+    if !matches!(sim.kind, SimKind::Cloth(_) | SimKind::Soft(_)) {
+        return invalid("only a cloth or a soft body has pins");
+    }
+    let mesh = doc.scene.get(id).and_then(|o| o.parent).ok_or_else(|| EngineError::Invalid("the cloth has no mesh".into()))?;
+    let scene = crate::sim_bake::rest_scene(doc, sim.timing.start_frame, |_| true)?;
+    // A scene of its own: the document's evaluator keeps the live scene's results.
+    let m = modelcraft_scene::Evaluator::new().evaluate(&scene, mesh).mesh;
+    Ok(m.positions().to_vec())
 }

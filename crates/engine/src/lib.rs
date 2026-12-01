@@ -125,6 +125,8 @@ mod sim_particle_attr_tests;
 #[cfg(test)]
 mod sim_particle_tests;
 #[cfg(test)]
+mod sim_pins_tests;
+#[cfg(test)]
 mod sim_push_tests;
 #[cfg(test)]
 mod sim_rigid_tests;
