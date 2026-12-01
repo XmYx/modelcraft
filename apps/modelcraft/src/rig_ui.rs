@@ -40,10 +40,11 @@ pub enum RigAction {
     FollowSpline,
     BakeSimulation,
     CopyWeights,
+    ImportMotion,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 30] = [
+    pub const ALL: [RigAction; 31] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -74,6 +75,7 @@ impl RigAction {
         RigAction::FollowSpline,
         RigAction::BakeSimulation,
         RigAction::CopyWeights,
+        RigAction::ImportMotion,
     ];
 
     pub fn label(self) -> String {
@@ -108,6 +110,7 @@ impl RigAction {
             RigAction::FollowSpline => tl!("Follow Spline"),
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
+            RigAction::ImportMotion => tl!("Import Motion Capture…"),
         }
     }
 
@@ -143,6 +146,7 @@ impl RigAction {
             RigAction::FollowSpline => "rig.follow_spline",
             RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::CopyWeights => "rig.copy_weights",
+            RigAction::ImportMotion => "rig.import_motion",
         }
     }
 
@@ -290,6 +294,11 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
                 app.status = tl!("Weights copied by closest point; pose a joint to check them");
             }
         }
+        RigAction::ImportMotion => {
+            if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Motion capture (BVH)"), &["bvh"]).pick_file() {
+                import_motion(app, &path);
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }
@@ -336,4 +345,13 @@ pub fn bone_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
     out.extend(crate::deform_ui::lattice_lines(app));
     out.extend(crate::rig_tools::weight_lines(app));
     out
+}
+
+/// Read a BVH file into keyed joints at the start of the playback range. BVH files are usually
+/// in centimetres; the `rig import_motion` command takes another scale.
+pub fn import_motion(app: &mut ModelApp, path: &std::path::Path) {
+    let cmd = RigCommand::ImportMotion { path: path.to_string_lossy().into_owned(), scale: 0.01, start: None, parent: None };
+    if app.run(Command::Rig(cmd)) {
+        app.status = crate::tlf!("Motion capture read (centimetres to metres): {summary}", summary = app.status.clone());
+    }
 }

@@ -22,6 +22,8 @@ mod hair_import;
 mod hair_import_tests;
 mod layers;
 pub mod links;
+pub mod live_link;
+pub mod motion;
 pub mod organize;
 pub mod path_follow;
 pub mod pose;
@@ -97,6 +99,8 @@ mod hair_tests;
 mod links_tests;
 #[cfg(test)]
 mod morph_tests;
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod organize_tests;
 #[cfg(test)]

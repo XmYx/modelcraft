@@ -221,6 +221,7 @@ pub struct ModelApp {
     pub about: bool,
     pub render_view: crate::render_view::RenderView,
     pub assets: crate::assets_ui::AssetsUi,
+    pub live_link: crate::links_ui::LiveLink,
     /// Up axis and unit of files read and written (File ▸ Exchange Settings).
     pub exchange: modelcraft_engine::formats::exchange::Convert,
     pub script: crate::script_ui::ScriptState,
@@ -417,6 +418,7 @@ impl ModelApp {
             about: false,
             render_view: Default::default(),
             assets: crate::assets_ui::AssetsUi::with_session(cli.asset_folder.clone()),
+            live_link: Default::default(),
             exchange: Default::default(),
             script: Default::default(),
             mesh_tools: Default::default(),
@@ -1304,6 +1306,7 @@ impl ModelApp {
                     if pending > 0 {
                         self.recovery = Some(path);
                     }
+                    crate::links_ui::opened(self);
                     self.frame_selection();
                 }
                 Err(e) => self.status = crate::tlf!("Could not open {file}: {error}", file = path.display(), error = e),
@@ -1517,6 +1520,7 @@ impl ModelApp {
         self.shortcuts(&ctx);
         crate::constraint_ui::tick(self);
         crate::script_ui::tick(self);
+        crate::links_ui::tick(self, &ctx);
         crate::script_recover::tick(self, &ctx);
         crate::panels::menu_bar(self, ui);
         crate::panels::toolbar(self, ui);
