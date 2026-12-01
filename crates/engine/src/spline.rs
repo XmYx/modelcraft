@@ -283,6 +283,18 @@ fn demo_inputs(doc: &mut Document, generator: ObjectId, kind: &str) -> Result<()
             add(doc, "Circle", circle, glam::Vec3::ZERO, 1.0)?;
             add(doc, "Circle", circle, glam::Vec3::new(0.0, 0.0, 2.0), 0.5)
         }
+        // Three exact rings stacked up the Y axis: a vase.
+        "nurbs_loft" => {
+            let ring = nurbs_object::curve_of("nurbs_circle").ok_or_else(|| EngineError::Invalid("the NURBS circle could not be made".into()))?;
+            for (y, scale) in [(0.0, 1.0), (1.0, 1.6), (2.0, 0.8)] {
+                let n = doc.scene.unique_name("NURBS Circle");
+                let source = SplineSource::Nurbs { curve: ring.clone(), tolerance: nurbs_object::CURVE_TOLERANCE };
+                let id = doc.scene.add(n, ObjectKind::Spline { source, tess: Tessellation::default() }, Some(generator))?;
+                doc.scene.edit(id)?.transform =
+                    Transform { translation: glam::Vec3::new(0.0, y, 0.0), scale: glam::Vec3::splat(scale), ..Transform::default() };
+            }
+            Ok(())
+        }
         _ => {
             add(doc, "Profile", circle, glam::Vec3::ZERO, 0.25)?;
             add(
@@ -314,6 +326,7 @@ fn add_generator(doc: &mut Document, kind: &str, inputs: &[ObjectId], out: &mut 
         "extrude" => "Extrude",
         "revolve" => "Revolve",
         "loft" => "Loft",
+        "nurbs_loft" => "NURBS Loft",
         _ => "Sweep",
     };
     let name = doc.scene.unique_name(base);

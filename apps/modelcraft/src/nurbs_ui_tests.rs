@@ -99,3 +99,29 @@ fn a_nurbs_curve_from_the_palette_edits_by_keyboard() {
     assert_eq!(curve(&h, id).points().len(), 6, "{}", h.state().status);
     assert_eq!(h.state().doc.undo.len(), undo + 3);
 }
+
+#[test]
+fn a_nurbs_loft_from_the_palette_has_named_fields_and_edits_by_keyboard() {
+    use modelcraft_engine::scene::SplineGen;
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add NURBS Loft");
+    let id = h.state().selection[0];
+    h.run();
+    for f in ["Degree across", "Tolerance"] {
+        h.get_by_role_and_label(Role::SpinButton, f);
+    }
+    let degree = |h: &egui_kittest::Harness<'static, crate::app::ModelApp>| match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::SplineGenerator { generator: SplineGen::NurbsLoft(o) } => o.degree,
+        other => panic!("not a NURBS loft: {other:?}"),
+    };
+    assert_eq!(degree(&h), 3);
+    let st = h.state_mut();
+    assert!(st.doc.eval.evaluate(&st.doc.scene, id).mesh.face_count() > 0, "the demo rings make a surface");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::SpinButton, "Degree across").set_value_accesskit(1.0);
+    h.run();
+    h.run();
+    assert_eq!(degree(&h), 1, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+}

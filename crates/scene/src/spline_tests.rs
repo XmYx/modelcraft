@@ -34,6 +34,10 @@ fn move_first_point(s: &mut Scene, id: ObjectId, to: Vec3) {
 #[test]
 fn every_generator_re_evaluates_when_a_point_moves_and_not_otherwise() {
     for kind in KINDS {
+        // A NURBS loft takes NURBS splines only; `engine::nurbs_curve_tests` covers it the same way.
+        if *kind == "nurbs_loft" {
+            continue;
+        }
         let mut s = Scene::new();
         let mut ev = Evaluator::new();
         let g = generator(&mut s, kind);
@@ -96,6 +100,10 @@ fn every_generator_re_evaluates_when_a_point_moves_and_not_otherwise() {
                 SplineGen::Sweep(mut o) => {
                     o.twist = 45.0;
                     SplineGen::Sweep(o)
+                }
+                SplineGen::NurbsLoft(mut o) => {
+                    o.degree = 2;
+                    SplineGen::NurbsLoft(o)
                 }
             };
         }

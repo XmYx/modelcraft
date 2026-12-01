@@ -18,6 +18,7 @@ pub fn kind_label(kind: &str) -> String {
         "revolve" => tl!("Revolve"),
         "loft" => tl!("Loft"),
         "sweep" => tl!("Sweep"),
+        "nurbs_loft" => tl!("NURBS Loft"),
         _ => kind.to_string(),
     }
 }
@@ -103,6 +104,12 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
             ui.horizontal(|ui| drags.push(drag(ui, &mut o.roll, 0.5, -36_000.0..=36_000.0, tl!("Roll at the start"))));
             discrete |= ui.checkbox(&mut o.caps, tl!("Cap the ends")).changed();
         }
+        SplineGen::NurbsLoft(o) => {
+            let most = modelcraft_engine::scene::nurbs_object::MAX_DEGREE as u32;
+            drags.push(count(ui, &mut o.degree, 1..=most, tl!("Degree across")));
+            let (lo, hi) = modelcraft_engine::scene::nurbs_object::TOLERANCE_RANGE;
+            ui.horizontal(|ui| drags.push(drag(ui, &mut o.tolerance, 0.0005, lo..=hi, tl!("Tolerance"))));
+        }
     }
     if q != *generator && discrete {
         app.run(Command::Spline(SplineCommand::SetGenerator { id, generator: q }));
@@ -122,6 +129,9 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
         SplineGen::Revolve(_) => tl!("Turns the splines inside it about an axis through the origin."),
         SplineGen::Loft(_) => tl!("Blends through the splines inside it, in order."),
         SplineGen::Sweep(_) => tl!("Moves the first spline inside it (the profile) along the second (the path)."),
+        SplineGen::NurbsLoft(_) => tl!(
+            "The exact surface through the NURBS splines inside it, in order, shown as a mesh within the tolerance. The degree across is at most one less than the number of splines."
+        ),
     };
     ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
 }
