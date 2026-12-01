@@ -386,7 +386,7 @@ fn prepare_rigid(doc: &Document, target: ObjectId, sim: &SimObject, world_settin
 }
 
 /// The scene at `frame` with the given simulations switched off, for reading rest shapes.
-fn rest_scene(doc: &Document, frame: f64, hide: impl Fn(ObjectId) -> bool) -> Result<Scene, EngineError> {
+pub(crate) fn rest_scene(doc: &Document, frame: f64, hide: impl Fn(ObjectId) -> bool) -> Result<Scene, EngineError> {
     let mut scene = doc.scene.clone();
     let sims: Vec<ObjectId> = scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Sim { .. }) && hide(o.id)).map(|o| o.id).collect();
     for id in sims {
@@ -397,7 +397,7 @@ fn rest_scene(doc: &Document, frame: f64, hide: impl Fn(ObjectId) -> bool) -> Re
 }
 
 /// The vertices whose sculpt mask is above one half, from the mesh object's last sculpt layer.
-fn masked_vertices(scene: &Scene, mesh: ObjectId, vertices: usize) -> Vec<u32> {
+pub(crate) fn masked_vertices(scene: &Scene, mesh: ObjectId, vertices: usize) -> Vec<u32> {
     let Some(ObjectKind::Mesh { steps, .. }) = scene.get(mesh).map(|o| &o.kind) else { return Vec::new() };
     let layer = steps.iter().rev().find_map(|s| match &s.op {
         StepOp::Sculpt { layer } if layer.mask.len() == vertices => Some(layer.clone()),

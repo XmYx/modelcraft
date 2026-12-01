@@ -51,11 +51,15 @@ pub enum SimAction {
     GrabCloth,
     MoveClothVertices,
     ClearGrabs,
+    PaintPins,
+    ClothPinsWindow,
+    PinMasked,
+    ReleaseMasked,
     TogglePanel,
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 25] = [
+    pub const ALL: [SimAction; 29] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
@@ -80,6 +84,10 @@ impl SimAction {
         SimAction::GrabCloth,
         SimAction::MoveClothVertices,
         SimAction::ClearGrabs,
+        SimAction::PaintPins,
+        SimAction::ClothPinsWindow,
+        SimAction::PinMasked,
+        SimAction::ReleaseMasked,
         SimAction::TogglePanel,
     ];
 
@@ -109,6 +117,10 @@ impl SimAction {
             SimAction::GrabCloth => tl!("Grab Cloth"),
             SimAction::MoveClothVertices => tl!("Move Cloth Vertices"),
             SimAction::ClearGrabs => tl!("Clear Cloth Grabs"),
+            SimAction::PaintPins => tl!("Paint Pin Weights"),
+            SimAction::ClothPinsWindow => tl!("Cloth Pins"),
+            SimAction::PinMasked => tl!("Pin Sculpt-Masked Cloth Vertices"),
+            SimAction::ReleaseMasked => tl!("Release Sculpt-Masked Cloth Vertices"),
             SimAction::TogglePanel => tl!("Simulation Panel"),
         }
     }
@@ -139,6 +151,10 @@ impl SimAction {
             SimAction::GrabCloth => "sim.grab_cloth",
             SimAction::MoveClothVertices => "sim.move_cloth_vertices",
             SimAction::ClearGrabs => "sim.clear_grabs",
+            SimAction::PaintPins => "sim.paint_pins",
+            SimAction::ClothPinsWindow => "sim.cloth_pins",
+            SimAction::PinMasked => "sim.pin_masked",
+            SimAction::ReleaseMasked => "sim.release_masked",
             SimAction::TogglePanel => "sim.toggle_panel",
         }
     }
@@ -184,6 +200,8 @@ pub struct SimUi {
     running: Option<Running>,
     /// The Grab Cloth tool and the Move Cloth Vertices window.
     pub grab: crate::cloth_grab_ui::GrabUi,
+    /// The pin brush and the Cloth Pins window.
+    pub pins: crate::cloth_pins_ui::PinUi,
 }
 
 impl SimUi {
@@ -272,6 +290,7 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     // The hair windows share this per-frame hook.
     crate::hair_geo_ui::window(app, ctx);
     crate::cloth_grab_ui::window(app, ctx);
+    crate::cloth_pins_ui::window(app, ctx);
     let Some(r) = &app.sim.running else { return };
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         r.cancel.cancel();
@@ -361,6 +380,10 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::GrabCloth => crate::cloth_grab_ui::toggle(app),
         SimAction::MoveClothVertices => crate::cloth_grab_ui::open_window(app),
         SimAction::ClearGrabs => crate::cloth_grab_ui::clear(app),
+        SimAction::PaintPins => crate::cloth_pins_ui::toggle(app),
+        SimAction::ClothPinsWindow => crate::cloth_pins_ui::open_window(app),
+        SimAction::PinMasked => crate::cloth_pins_ui::pin_masked(app, true),
+        SimAction::ReleaseMasked => crate::cloth_pins_ui::pin_masked(app, false),
         SimAction::TogglePanel => {
             let shown = app.layouts.shown(app.workspace, crate::app::PanelId::Simulation);
             let m = if shown { crate::dock::Move::Hide } else { crate::dock::Move::Show };
