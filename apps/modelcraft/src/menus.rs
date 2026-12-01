@@ -30,6 +30,7 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
         MeshGroup { name: tl!("Polygons and Normals"), items: vec![Action::Triangulate, Action::Flip] },
         MeshGroup { name: tl!("More Edits"), items: crate::poly_ui::ALL.iter().map(|o| Action::Poly(*o)).collect() },
         MeshGroup { name: tl!("Patches and Cleanup"), items: crate::mesh_tools::ALL.iter().map(|t| Action::MeshTool(*t)).collect() },
+        MeshGroup { name: tl!("Parts and Arrangement"), items: crate::parts_ui::ALL.iter().map(|o| Action::Parts(*o)).collect() },
     ]
 }
 

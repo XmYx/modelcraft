@@ -550,3 +550,41 @@ fn a_grab_is_followed_at_a_bounded_speed_and_hostile_grabs_are_repaired() {
     assert!(a.frame(11).unwrap().iter().all(|p| p.is_finite()));
     assert_eq!(a.checksum(), b.checksum());
 }
+
+/// A 1 m sheet of 8 × 8 quads hanging from nothing but soft pins of `weight` along its top row.
+fn softly_hung(weight: f32) -> ClothSolver {
+    let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+    let settings = ClothSettings { collide: false, pin_weights: vec![weight; 9], ..ClothSettings::default() };
+    ClothSolver::new(desc(pts, quads, settings), None).unwrap()
+}
+
+/// How far the top row's middle has dropped after a second.
+fn top_drop(weight: f32) -> f32 {
+    let mut s = softly_hung(weight);
+    let c = run(&mut s, 25, 4);
+    c.frame(0).unwrap()[4].y - c.frame(24).unwrap()[4].y
+}
+
+#[test]
+fn soft_pins_hold_by_their_weight() {
+    let firm = top_drop(1.0);
+    let soft = top_drop(0.02);
+    let free = top_drop(0.0);
+    assert!(firm < 0.01, "a full-weight soft pin holds like a pin: dropped {firm} m");
+    assert!(soft > firm + 0.01 && soft < free - 0.5, "a light one gives: {soft} m between {firm} and {free}");
+    assert!(free > 4.0, "without pins the sheet falls: {free} m");
+}
+
+#[test]
+fn hostile_pin_weights_are_repaired_and_hard_pins_win() {
+    let mut s = ClothSettings { pin_weights: vec![f32::NAN, -1.0, 2.0, 0.5, 0.0, 0.0], ..ClothSettings::default() };
+    s.sanitize();
+    assert_eq!(s.pin_weights, vec![0.0, 0.0, 1.0, 0.5], "clamped, and the trailing zeros dropped");
+    // A list longer than the mesh, and a weight on a hard-pinned vertex, are harmless.
+    let (pts, quads) = hanging(8, 8, 1.0, 2.0);
+    let settings = ClothSettings { collide: false, pinned: top_row(8), pin_weights: vec![0.3; 500], ..ClothSettings::default() };
+    let mut solver = ClothSolver::new(desc(pts, quads, settings), None).unwrap();
+    let c = run(&mut solver, 12, 4);
+    assert_eq!(c.frame(11).unwrap()[4], c.frame(0).unwrap()[4], "a hard pin does not move");
+    assert!(c.frame(11).unwrap().iter().all(|p| p.is_finite()));
+}

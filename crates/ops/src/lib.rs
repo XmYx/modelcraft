@@ -23,6 +23,7 @@ pub mod fracture;
 pub mod holes;
 pub mod loopcut;
 pub mod paint;
+pub mod parts;
 pub mod patches;
 pub mod polyedit;
 pub mod primitives;

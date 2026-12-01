@@ -1137,6 +1137,7 @@ impl ModelApp {
             Snap(op) => crate::snap_ui::run(self, op),
             Organize(op) => crate::organize_ui::run(self, op),
             Cut(op) => crate::cut_ui::run(self, op),
+            Parts(op) => crate::parts_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
@@ -1569,6 +1570,7 @@ impl ModelApp {
             || crate::cut_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
+            || crate::cloth_pins_ui::escape(self, ctx)
         {
             return;
         }
