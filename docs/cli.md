@@ -430,7 +430,7 @@ A light or camera looks and shines along its own -Z axis. Intensity is a radiant
 for point and spot lights, an irradiance on a surface that faces it for a sun, and a radiance for
 an area light (a glowing rectangle of `size` by `height` metres) and a dome (a flat colour, or a
 Radiance HDR panorama in `image`, turned with the object about the vertical axis). Every number
-is an attribute that can be keyed (`light.intensity`, `light.color.0`, `camera.focal_length`,
+is an attribute that can be keyed (`light.intensity`, `light.color.0`, `force.strength` (a force object; the bake samples it at every frame), `camera.focal_length`,
 `camera.focus_distance`, `camera.f_stop` …). Values outside their range are held at the nearest
 end.
 
