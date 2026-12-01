@@ -1,0 +1,1 @@
+- Fixed: a liquid shown as a surface no longer disappears once it spreads out (a spray or a wide pour); its surface is drawn a little coarser instead, with a note.

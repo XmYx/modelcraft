@@ -10,11 +10,13 @@ use crate::rigid::{BodyDesc, RigidSettings, RigidWorld, WorldDesc};
 use crate::{BakeConfig, Silent, SimTiming, bake, is_live};
 
 fn at(settings: ForceSettings, m: Mat4) -> Force {
-    ForceTrack { settings, motion: vec![m] }.at(0, 0.0)
+    ForceTrack { settings, motion: vec![m], strengths: Vec::new() }.at(0, 0.0)
 }
 
 fn still(kind: ForceKind, strength: f32) -> ForceSet {
-    ForceSet { tracks: vec![ForceTrack { settings: ForceSettings { strength, ..ForceSettings::new(kind) }, motion: vec![Mat4::IDENTITY] }] }
+    ForceSet {
+        tracks: vec![ForceTrack { settings: ForceSettings { strength, ..ForceSettings::new(kind) }, motion: vec![Mat4::IDENTITY], strengths: Vec::new() }],
+    }
 }
 
 #[test]
@@ -70,10 +72,11 @@ fn a_moving_force_is_linear_between_frames() {
     let track = ForceTrack {
         settings: ForceSettings::new(ForceKind::Attract),
         motion: vec![Mat4::from_translation(Vec3::ZERO), Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0))],
+        strengths: Vec::new(),
     };
     assert!((track.at(0, 0.25).centre - Vec3::new(2.5, 0.0, 0.0)).length() < 1e-5);
     assert!((track.at(5, 0.5).centre - Vec3::new(10.0, 0.0, 0.0)).length() < 1e-5, "past the end it holds the last frame");
-    let turned = ForceTrack { settings: ForceSettings::new(ForceKind::Wind), motion: vec![Mat4::from_quat(Quat::from_rotation_y(1.0))] };
+    let turned = ForceTrack { settings: ForceSettings::new(ForceKind::Wind), motion: vec![Mat4::from_quat(Quat::from_rotation_y(1.0))], strengths: Vec::new() };
     assert!((turned.at(0, 0.0).x.length() - 1.0).abs() < 1e-5);
 }
 
@@ -82,9 +85,10 @@ fn hostile_settings_and_matrices_stay_finite() {
     let mut s = ForceSettings { strength: f32::NAN, radius: -3.0, turbulence: 9.0, scale: 0.0, speed: f32::INFINITY, ..ForceSettings::new(ForceKind::Wind) };
     s.sanitize();
     assert!(s.strength.is_finite() && s.radius == 0.0 && s.turbulence == 1.0 && s.scale >= 0.01 && s.speed.is_finite());
-    let broken = ForceTrack { settings: ForceSettings::new(ForceKind::Vortex), motion: vec![Mat4::from_cols_array(&[f32::NAN; 16])] }.at(0, 0.0);
+    let broken =
+        ForceTrack { settings: ForceSettings::new(ForceKind::Vortex), motion: vec![Mat4::from_cols_array(&[f32::NAN; 16])], strengths: Vec::new() }.at(0, 0.0);
     assert!(broken.acceleration(Vec3::ONE, Vec3::ONE, 1.0, 1).is_finite());
-    let none = ForceTrack { settings: ForceSettings::new(ForceKind::Gravity), motion: Vec::new() }.at(3, 0.5);
+    let none = ForceTrack { settings: ForceSettings::new(ForceKind::Gravity), motion: Vec::new(), strengths: Vec::new() }.at(3, 0.5);
     assert!(none.acceleration(Vec3::ZERO, Vec3::ZERO, 0.0, 1).is_finite());
     let huge = at(ForceSettings { strength: MAX_STRENGTH, ..ForceSettings::new(ForceKind::Drag) }, Mat4::IDENTITY);
     assert!(huge.acceleration(Vec3::ZERO, Vec3::splat(1e30), 0.0, 1).is_finite());
@@ -172,8 +176,25 @@ fn a_gravity_force_pulls_cloth_and_an_attractor_lifts_a_rigid_body() {
     let calm = bake(&mut w, &cfg(12), &mut Silent).unwrap();
     assert!((calm.frame(11).unwrap()[0].y - calm.frame(0).unwrap()[0].y).abs() < 1e-3);
     let mut w = world();
-    let up = ForceTrack { settings: ForceSettings::new(ForceKind::Attract), motion: vec![Mat4::from_translation(Vec3::new(0.25, 50.0, 0.25))] };
+    let up = ForceTrack {
+        settings: ForceSettings::new(ForceKind::Attract),
+        motion: vec![Mat4::from_translation(Vec3::new(0.25, 50.0, 0.25))],
+        strengths: Vec::new(),
+    };
     w.set_forces(ForceSet { tracks: vec![up] });
     let lifted = bake(&mut w, &cfg(12), &mut Silent).unwrap();
     assert!(lifted.frame(11).unwrap()[0].y > lifted.frame(0).unwrap()[0].y + 0.5, "the attractor lifted the box");
+}
+
+#[test]
+fn a_keyed_strength_is_blended_between_frames_and_kept_in_range() {
+    let mut track = ForceTrack { settings: ForceSettings::new(ForceKind::Wind), motion: vec![Mat4::IDENTITY], strengths: vec![0.0, 10.0, 10.0] };
+    assert_eq!(track.at(0, 0.0).settings.strength, 0.0);
+    assert!((track.at(0, 0.5).settings.strength - 5.0).abs() < 1e-6);
+    assert_eq!(track.at(7, 0.3).settings.strength, 10.0, "the last value holds after the end");
+    track.strengths = vec![f32::NAN, 1e30];
+    assert_eq!(track.at(0, 0.0).settings.strength, 0.0, "not a number: no force");
+    assert_eq!(track.at(1, 0.0).settings.strength, MAX_STRENGTH);
+    track.strengths.clear();
+    assert_eq!(track.at(0, 0.0).settings.strength, ForceSettings::new(ForceKind::Wind).strength, "unkeyed: the setting");
 }

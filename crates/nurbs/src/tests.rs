@@ -331,3 +331,73 @@ fn a_birail_carries_its_profile_along_both_rails() {
     assert!(Surface::birail(&unit_circle(), &rail_a, &rail_b, 4).is_err());
     assert!(Surface::birail(&arc, &rail_a, &rail_a, 4).is_err());
 }
+
+fn flat_patch() -> Surface {
+    let k = vec![0.0, 0.0, 1.0, 1.0];
+    let points = vec![DVec3::new(-2.0, 0.0, -2.0), DVec3::new(-2.0, 0.0, 2.0), DVec3::new(2.0, 0.0, -2.0), DVec3::new(2.0, 0.0, 2.0)];
+    Surface::new((1, 1), (k.clone(), k), (2, 2), points, vec![1.0; 4]).unwrap()
+}
+
+fn unit_sphere() -> Surface {
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let half = Curve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![-Y, DVec3::new(1.0, -1.0, 0.0), X, DVec3::new(1.0, 1.0, 0.0), Y],
+        vec![1.0, s, 1.0, s, 1.0],
+    )
+    .unwrap();
+    Surface::revolve(&half, DVec3::ZERO, Y, std::f64::consts::TAU).unwrap()
+}
+
+#[test]
+fn interpolation_passes_through_its_points() {
+    let pts = [DVec3::ZERO, X, X + Y, Y * 2.0, DVec3::new(-1.0, 1.0, 0.5)];
+    let c = interpolate(&pts, 3).unwrap();
+    assert_eq!(c.degree(), 3);
+    // Every point is on the curve (at its chord-length parameter).
+    for p in pts {
+        let nearest = (0..=4000).map(|i| c.point(i as f64 / 4000.0).distance(p)).fold(f64::INFINITY, f64::min);
+        assert!(nearest < 2e-3, "{p}: {nearest}");
+    }
+    assert_eq!(c.point(0.0), pts[0]);
+    assert!(c.point(1.0).distance(pts[4]) < 1e-12);
+    assert_eq!(interpolate(&pts[..2], 3).unwrap().degree(), 1, "the degree is clamped");
+    assert!(interpolate(&[X, X, Y], 2).is_err(), "a repeated point");
+    assert!(interpolate(&[X], 2).is_err());
+}
+
+#[test]
+fn the_closest_point_is_found_on_flat_and_curved_surfaces() {
+    let patch = flat_patch();
+    let (u, v) = patch.closest_param(DVec3::new(0.5, 3.0, -1.0));
+    assert!(patch.point(u, v).distance(DVec3::new(0.5, 0.0, -1.0)) < 1e-9);
+    let sphere = unit_sphere();
+    for p in [DVec3::new(2.0, 1.0, 0.5), DVec3::new(-0.3, -2.0, 1.0), DVec3::new(0.1, 0.2, -3.0)] {
+        let (u, v) = sphere.closest_param(p);
+        assert!(sphere.point(u, v).distance(p.normalize()) < 1e-7, "{p}");
+    }
+}
+
+#[test]
+fn a_curve_projected_onto_a_surface_lies_on_it() {
+    let patch = flat_patch();
+    // A circle of radius 0.5 one unit above the patch, dropped straight down.
+    let circle = Curve::circle(Y, X, Z, 0.5).unwrap();
+    let (on, space) = project_curve(&circle, &patch, Some(-Y), 64).unwrap();
+    for i in 0..=50 {
+        let s = i as f64 / 50.0;
+        let p = on.point(&patch, s);
+        assert!(p.y.abs() < 1e-12, "on the patch: {p}");
+        assert!((DVec3::new(p.x, 0.0, p.z).length() - 0.5).abs() < 2e-3, "the circle's shadow: {p}");
+        let q = space.point(s);
+        assert!(q.y.abs() < 1e-9 && (q.length() - 0.5).abs() < 2e-3, "{q}");
+    }
+    // The same circle to the nearest points gives the same shadow.
+    assert!(project_curve(&circle, &patch, None, 64).is_ok());
+    // Refused: a curve that misses the surface along the direction, and one around a sphere's seam.
+    let far = Curve::circle(DVec3::new(10.0, 1.0, 0.0), X, Z, 0.5).unwrap();
+    assert!(project_curve(&far, &patch, Some(-Y), 32).is_err());
+    let ring = Curve::circle(DVec3::ZERO, X, Z, 2.0).unwrap();
+    assert!(project_curve(&ring, &unit_sphere(), None, 64).is_err(), "around the seam");
+}

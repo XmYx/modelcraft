@@ -31,6 +31,15 @@ modelcraft-cli hair-bench --strands 1000000 [--gpu]   # grow guides, interpolate
 modelcraft-cli uv-pack-bench --islands 200    # pack random islands: time and utilisation
 ```
 
+Commands that only read a project (`render`, `viewport`, `info`, `validate`, `uv`, `export-uv`,
+`export` to another format, `bake`, `bake-maps`, `hair-export`) open it as saved and do not replay
+the undo history stored in it, so a script-made project with thousands of steps (bakes included)
+opens as fast as one without. Commands that can save a project (`exec`, `run`, `run-script`,
+`batch-script`, `convert` and `export` to `.modelcraft`, `control`, `serve`, `mcp`, `recover`)
+rebuild the history and save it again, as the app does, so the app can still undo every step.
+`--no-history`, anywhere on the command line, makes them skip the replay and save without a history
+(for script-built projects whose history nobody will undo).
+
 ## Commands
 
 Every command is JSON with a `cmd` tag; the same values drive the app, the journal and the tests.
@@ -103,7 +112,9 @@ cache away.
 
 `add` gives a mesh a simulation (`rigid_active` falls and collides, `rigid_passive` is a collider
 that follows its keyed animation); `set_kind` replaces its settings; `bake` simulates from the start
-frame to the end frame and caches every frame, in one undo step. A rigid body's settings (`kind`
+frame to the end frame and caches every frame, in one undo step; `bake_all` bakes every simulation
+of the scene in scene order (the rigid world once; force objects and caches read from files are
+skipped), in one undo step, naming the simulation if one fails. A rigid body's settings (`kind`
 with `type: "rigid"`): `role`, `shape` (auto, box, sphere, hull, mesh; a mesh shape is for
 colliders), `mass` (kg), `friction`, `bounciness`, `linear_damping`, `angular_damping`,
 `velocity` and `spin` at the start, `can_sleep`, `gravity` and `ground` (a floor at that height),
@@ -219,6 +230,11 @@ generator can sit inside an array, a symmetry or a smooth cage. Faces point outw
 splines were drawn, with UVs, and closed curves get caps (holes and concave outlines included).
 A request that would build more than 2,000,000 faces, or a cap of more than 30,000 points, is an
 error before anything is built. The exported mesh of a scene holds the generator's surface.
+
+A **text** generator (`add_generator` with `kind` `text`) uses the same fonts in `modelcraft-cli`
+as in the app: egui's bundled faces (`Ubuntu-Light`, the default, `Hack`, `egui-icons`) and the
+craft-fonts faces the build embedded (`CRAFT_FONTS_DIR`), under the names the app's font picker
+shows.
 
 `modelcraft-cli commands` lists the operations as `spline op=…`.
 
@@ -428,7 +444,7 @@ A light or camera looks and shines along its own -Z axis. Intensity is a radiant
 for point and spot lights, an irradiance on a surface that faces it for a sun, and a radiance for
 an area light (a glowing rectangle of `size` by `height` metres) and a dome (a flat colour, or a
 Radiance HDR panorama in `image`, turned with the object about the vertical axis). Every number
-is an attribute that can be keyed (`light.intensity`, `light.color.0`, `camera.focal_length`,
+is an attribute that can be keyed (`light.intensity`, `light.color.0`, `force.strength` (a force object; the bake samples it at every frame), `camera.focal_length`,
 `camera.focus_distance`, `camera.f_stop` …). Values outside their range are held at the nearest
 end.
 

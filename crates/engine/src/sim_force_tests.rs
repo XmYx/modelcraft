@@ -146,3 +146,55 @@ fn a_wind_force_blows_baked_hair() {
     d.execute(Command::Hair(H::Bake { id: hair })).unwrap();
     assert!(mean_x(&d) > still + 0.01, "the hair leans with the wind: {} vs {still}", mean_x(&d));
 }
+
+#[test]
+fn bake_all_bakes_every_simulation_and_passes_over_forces() {
+    let mut d = Document::new();
+    assert!(d.execute(serde_json::from_str::<Command>(r#"{"cmd":"sim","op":"bake_all"}"#).unwrap()).is_err(), "nothing to bake");
+    let sim = puff(&mut d);
+    let wind = d.execute(Command::Sim(S::AddForce { force: ForceKind::Wind, parent: None, name: None })).unwrap().created[0];
+    let cache = |d: &Document, id: ObjectId| match &d.scene.get(id).unwrap().kind {
+        ObjectKind::Sim { sim } => sim.cache.is_some(),
+        _ => false,
+    };
+    assert!(!cache(&d, sim));
+    let undo = d.undo.len();
+    // The force object, earlier in a script's loop, used to stop it; bake_all passes over it.
+    d.execute(serde_json::from_str::<Command>(r#"{"cmd":"sim","op":"bake_all"}"#).unwrap()).unwrap();
+    assert!(cache(&d, sim), "the particles are baked");
+    assert!(!cache(&d, wind), "a force has nothing to bake");
+    assert_eq!(d.undo.len(), undo + 1, "one undo step for the lot");
+}
+
+#[test]
+fn a_force_strength_is_keyed_one_undo_step_per_key_and_the_bake_follows_it() {
+    use crate::anim::AnimCommand as A;
+    use crate::sim_bake::{Takes, force_set, forces_key};
+    use modelcraft_scene::attr::FORCE_STRENGTH;
+    let mut d = Document::new();
+    let wind = d.execute(Command::Sim(S::AddForce { force: ForceKind::Wind, parent: None, name: None })).unwrap().created[0];
+    assert!(modelcraft_scene::attr::list(d.scene.get(wind).unwrap()).iter().any(|(p, _)| p == FORCE_STRENGTH), "listed as keyable");
+    let timing = modelcraft_sim::SimTiming { start_frame: 1.0, end_frame: 11.0, ..modelcraft_sim::SimTiming::default() };
+    let unkeyed = forces_key(&d.scene, Takes::Particles, timing);
+    assert!(force_set(&d.scene, Takes::Particles, timing).tracks[0].strengths.is_empty());
+    // A gust: 0 at frame 1, 10 at frame 11, each key one undo step (as from the CLI's JSON).
+    let undo = d.undo.len();
+    for (frame, value) in [(1.0, 0.0), (11.0, 10.0)] {
+        let j = format!(r#"{{"cmd":"anim","op":"set_key","id":{},"path":"force.strength","frame":{frame},"value":{value}}}"#, wind.0);
+        d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap();
+    }
+    assert_eq!(d.undo.len(), undo + 2);
+    let set = force_set(&d.scene, Takes::Particles, timing);
+    let s = &set.tracks[0].strengths;
+    assert_eq!(s.len(), timing.frame_count());
+    assert!(s[0].abs() < 1e-6 && (s[s.len() - 1] - 10.0).abs() < 1e-4 && s.windows(2).all(|w| w[1] >= w[0] - 1e-6), "{s:?}");
+    // A changed key makes a bake stale.
+    let keyed = forces_key(&d.scene, Takes::Particles, timing);
+    assert_ne!(keyed, unkeyed);
+    d.execute(Command::Anim(A::SetKey { id: wind, path: FORCE_STRENGTH.into(), frame: Some(11.0), value: Some(4.0) })).unwrap();
+    assert_ne!(forces_key(&d.scene, Takes::Particles, timing), keyed);
+    // Only the strength is keyable, and a keyed value stays in range.
+    assert!(d.execute(Command::Anim(A::SetKey { id: wind, path: "force.radius".into(), frame: Some(1.0), value: Some(2.0) })).is_err());
+    assert!(d.scene.set_attr(wind, FORCE_STRENGTH, 1e30).is_ok());
+    assert_eq!(modelcraft_scene::attr::get(d.scene.get(wind).unwrap(), FORCE_STRENGTH), Some(f64::from(modelcraft_sim::forces::MAX_STRENGTH)));
+}
