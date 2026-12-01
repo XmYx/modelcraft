@@ -29,6 +29,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |
 | Quad sphere | cube-mapped sphere primitive | Generic | Use |
 | Disc, Polygon, Tube, Capsule, Pyramid, Tetrahedron, Octahedron, Dodecahedron, Icosahedron, Landscape (primitives); Hole radius, Feature scale | disc, n-gon, tube, capsule, pyramid, platonic solid and landscape primitives | Geometry words and plain nouns | Use |
+| Text (generator); Letter spacing, Line spacing | an extruded-text generator | Generic word | Use |
 | Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
 | Honeycomb (clone layout); Clone weights, Clone numbers, Set Weight, Use Every Clone | the honeycomb cloner mode and clone selections and weight maps | Generic words; the reference product's selection and weight tag names avoided | Use |
 | Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |

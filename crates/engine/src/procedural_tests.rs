@@ -346,11 +346,18 @@ fn cmd(d: &mut Document, json: &str) -> Result<crate::Outcome, EngineError> {
 
 #[test]
 fn a_generator_with_no_inputs_makes_its_own_and_every_kind_is_documented() {
+    // Text needs a font: the app registers the system's, a test process only the ones it registers.
+    modelcraft_text::testing::register_tiny().unwrap();
     let mut d = Document::new();
     for kind in generator::KINDS {
         let out = cmd(&mut d, &format!(r#"{{"cmd":"procedural","op":"add_generator","kind":"{kind}"}}"#)).unwrap();
         let id = out.created[0];
         assert_eq!(d.scene.get(id).map(|o| o.kind.type_name()).map(str::to_lowercase), Some(kind.to_string()));
+        // The tiny font draws only A and O.
+        if let Some(ObjectKind::Generator { generator: Generator::Text { text, font, .. } }) = d.scene.edit(id).ok().map(|o| &mut o.kind) {
+            *text = "AO".into();
+            *font = "Tiny".into();
+        }
         let e = d.eval.evaluate(&d.scene, id);
         assert!(e.errors.is_empty(), "{kind}: {:?}", e.errors);
         assert!(e.mesh.face_count() > 0, "{kind} made nothing");
