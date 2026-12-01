@@ -401,3 +401,35 @@ fn a_curve_projected_onto_a_surface_lies_on_it() {
     let ring = Curve::circle(DVec3::ZERO, X, Z, 2.0).unwrap();
     assert!(project_curve(&ring, &unit_sphere(), None, 64).is_err(), "around the seam");
 }
+
+#[test]
+fn rebuilding_keeps_a_polynomial_patch_and_follows_a_sphere() {
+    // A bicubic patch with a bump: a 6 × 6 cubic rebuild holds it exactly.
+    let k = clamped_knots(4, 3);
+    let pts: Vec<DVec3> = (0..16).map(|n| DVec3::new((n / 4) as f64, if n == 5 || n == 10 { 1.5 } else { 0.0 }, (n % 4) as f64)).collect();
+    let bump = Surface::new((3, 3), (k.clone(), k), (4, 4), pts, vec![1.0; 16]).unwrap();
+    let again = bump.rebuild((3, 3), (6, 6)).unwrap();
+    assert_eq!((again.degrees(), again.counts()), ((3, 3), (6, 6)));
+    for (u, v) in [(0.1, 0.2), (0.5, 0.5), (0.83, 0.37), (1.0, 0.0)] {
+        assert!(again.point(u, v).distance(bump.point(u, v)) < 1e-9, "at {u},{v}");
+    }
+    // A sphere rebuilt as a plain cubic surface: through every sample, close in between.
+    let sphere = unit_sphere();
+    let cubic = sphere.rebuild((3, 3), (24, 16)).unwrap();
+    assert!(cubic.weights().iter().all(|w| *w == 1.0), "not rational any more");
+    let ((u0, u1), (v0, v1)) = sphere.domain();
+    for i in 0..24 {
+        let (s, t) = (i as f64 / 23.0, (i % 16) as f64 / 15.0);
+        assert!(cubic.point(s, t).distance(sphere.point(u0 + (u1 - u0) * s, v0 + (v1 - v0) * t)) < 1e-9, "a sample");
+    }
+    for i in 0..=40 {
+        for j in 0..=40 {
+            let p = cubic.point(i as f64 / 40.0, j as f64 / 40.0);
+            assert!((p.length() - 1.0).abs() < 1e-2, "{p} is {}", p.length());
+        }
+    }
+    // Counts out of range are refused; degrees are clamped to what the counts allow.
+    assert!(sphere.rebuild((3, 3), (1, 5)).is_err());
+    assert!(sphere.rebuild((3, 3), (MAX_REBUILD_POINTS + 1, 5)).is_err());
+    assert_eq!(sphere.rebuild((9, 9), (3, 3)).unwrap().degrees(), (2, 2));
+}
