@@ -367,6 +367,11 @@ pub fn mirror(m: &PolyMesh, axis: usize, weld: f32) -> OpResult {
         }
         let mut q = p.clone();
         q.reverse();
+        // Reversing turned the custom normals round; the mirror image reflects them instead.
+        for nrm in q.normals.iter_mut().flatten() {
+            *nrm = -*nrm;
+            nrm[axis] = -nrm[axis];
+        }
         for v in &mut q.verts {
             *v = twin.get(*v as usize).copied().unwrap_or(*v);
         }
