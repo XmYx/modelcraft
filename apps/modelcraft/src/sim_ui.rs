@@ -623,6 +623,10 @@ fn cloth_fields(ui: &mut egui::Ui, c: &mut ClothSettings, id: ObjectId, drags: &
     });
     ui.horizontal(|ui| drags.push(count(ui, &mut c.iterations, 1..=16, tl!("Iterations per substep"))));
     discrete |= check(ui, &mut c.collide, tl!("Collide with other objects"));
+    if c.collide {
+        // The cloth then bakes with the rigid world and moves its active bodies.
+        discrete |= check(ui, &mut c.push, tl!("Pushes rigid bodies"));
+    }
     discrete |= check(ui, &mut c.self_collision, tl!("Self collision"));
     discrete |= check(ui, &mut c.pin_mask, tl!("Pin vertices with a sculpt mask"));
     ui.horizontal(|ui| {

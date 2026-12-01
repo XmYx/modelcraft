@@ -1,0 +1,1 @@
+| 2026-11-30 | Cloth pushes rigid bodies: with Pushes rigid bodies on, a cloth or soft body bakes together with the rigid world and moves and turns the active bodies it lands on or drags against (impulses from its contacts, step by step); `push` on cloth settings |
