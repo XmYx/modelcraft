@@ -231,6 +231,7 @@ impl Shared {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
+            | Command::SculptDeform { .. }
             | Command::TransferUvs { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }
