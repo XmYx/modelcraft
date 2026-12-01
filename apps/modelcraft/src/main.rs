@@ -109,6 +109,8 @@ mod modeling_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+#[cfg(test)]
+mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
