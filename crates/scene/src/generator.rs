@@ -31,7 +31,7 @@ impl TextAlign {
             TextAlign::Right => "right",
         }
     }
-    fn layout(self) -> modelcraft_text::Align {
+    pub(crate) fn layout(self) -> modelcraft_text::Align {
         match self {
             TextAlign::Left => modelcraft_text::Align::Left,
             TextAlign::Center => modelcraft_text::Align::Center,
