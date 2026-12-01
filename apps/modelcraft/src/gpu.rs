@@ -325,6 +325,19 @@ pub fn sculpt_view(mesh: &modelcraft_engine::sculpt::SculptMesh) -> (Vec<u32>, V
     (indices, claim.iter().map(|c| c.unwrap_or(0) as f32).collect())
 }
 
+/// One real GPU device at a time in the app's test binary. Tests that open a device (the
+/// display-mode pictures, the GPU subdivision check) hold this from before the device is made
+/// until after it is dropped: several devices made or dropped at once from one process have
+/// crashed inside a vendor driver on a busy machine (a SIGSEGV that kills the whole test binary,
+/// as `modelcraft-render`'s and craft-render-gpu's tests found too). Do not remove it to speed
+/// the tests up.
+#[cfg(test)]
+pub(crate) fn gpu_test_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed while holding it leaves it poisoned; the next one still takes its turn.
+    TURN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

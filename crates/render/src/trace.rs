@@ -1048,10 +1048,6 @@ mod tests {
         sum / f64::from(n)
     }
 
-    /// One GPU device at a time in this test binary: several opened at once from one process have
-    /// crashed inside a vendor driver on a busy machine (as in craft-render-gpu's own tests).
-    static GPU_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn a_scene_lit_only_by_a_spot_light_matches_the_formula_on_cpu_and_gpu() {
         let mut eval = Evaluator::new();
@@ -1064,7 +1060,7 @@ mod tests {
             assert!(matches!(t.lights.analytic[0], craft_render_core::Light::Spot { .. }));
             let settings = RenderSettings { width: 16, height: 16, ..RenderSettings::default() };
             if gpu {
-                let _turn = GPU_TURN.lock().unwrap_or_else(|p| p.into_inner());
+                let _turn = crate::gpu::test_turn();
                 let ctx = craft_render_gpu::GpuContext::new()?;
                 let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
                 r.render(&ctx, 32).unwrap();
@@ -1224,7 +1220,7 @@ mod tests {
             let t = export_scene(&graph_sphere(with_noise), &mut eval, &cam, &options).unwrap();
             assert_eq!(t.textures.len(), usize::from(with_noise), "the noise node becomes one map");
             if gpu {
-                let _turn = GPU_TURN.lock().unwrap_or_else(|p| p.into_inner());
+                let _turn = crate::gpu::test_turn();
                 let ctx = craft_render_gpu::GpuContext::new()?;
                 let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
                 r.render(&ctx, 32).unwrap();
