@@ -2,7 +2,7 @@
 
 use super::*;
 use glam::Vec3;
-use modelcraft_scene::{ObjectId, Transform};
+use modelcraft_scene::{ObjectId, ObjectKind, Transform};
 
 fn cube_at(d: &mut Document, at: Vec3) -> ObjectId {
     let id = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
