@@ -1,0 +1,1 @@
+- New generators: Metaballs (balls that flow together) and Volume (meshes combined as solids with rounded joins), in Create ▸ Generators.

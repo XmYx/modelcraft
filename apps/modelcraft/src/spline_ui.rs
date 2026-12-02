@@ -9,7 +9,7 @@ use egui::{Pos2, Rect, RichText};
 use glam::Vec3;
 use modelcraft_engine::curves::primitives::{KINDS, MAX_CORNERS};
 use modelcraft_engine::curves::{ArcClose, Plane, SplinePrimitive, Tessellation};
-use modelcraft_engine::scene::splines::SplineSource;
+use modelcraft_engine::scene::splines::{SplineSource, TextOutline};
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::{Command, SplineCommand};
 
@@ -36,6 +36,18 @@ pub enum SplineAction {
     ToPolygon,
     /// Fill the selected spline's closed curves with a mesh.
     ToMesh,
+    /// Move the selected spline's curves sideways by the offset distance.
+    Offset,
+    /// Replace the selected spline's curves with closed outlines the offset distance wide.
+    Outline,
+    /// A new spline from the selected splines' closed curves (the active one first).
+    Boolean(modelcraft_engine::ops::boolean::BoolOp),
+    /// A new NURBS spline: the active NURBS spline projected onto the other selected object, a
+    /// NURBS object, to its nearest points (`false`) or along the active view (`true`).
+    Project(bool),
+    /// Trim the other selected NURBS object with the active closed NURBS spline, projected along
+    /// the active view: the outline kept (`false`) or a hole (`true`).
+    Trim(bool),
 }
 
 pub fn kind_label(kind: &str) -> String {
@@ -46,7 +58,10 @@ pub fn kind_label(kind: &str) -> String {
         "n_side" => tl!("N-Side"),
         "arc" => tl!("Arc"),
         "helix" => tl!("Helix"),
+        "text" => tl!("Text"),
         "empty" => tl!("Empty"),
+        "nurbs_circle" => tl!("NURBS Circle"),
+        "nurbs_curve" => tl!("NURBS Curve"),
         _ => kind.to_string(),
     }
 }
@@ -54,11 +69,24 @@ pub fn kind_label(kind: &str) -> String {
 impl SplineAction {
     pub fn all() -> Vec<SplineAction> {
         let mut v: Vec<SplineAction> = KINDS.iter().map(|k| SplineAction::Add(k)).collect();
+        v.push(SplineAction::Add("text"));
         v.push(SplineAction::Add("empty"));
+        v.extend(modelcraft_engine::scene::nurbs_object::CURVE_KINDS.iter().map(|k| SplineAction::Add(k)));
         v.push(SplineAction::MakeEditable);
         v.push(SplineAction::Pen);
         v.extend(modelcraft_engine::scene::spline_gen::KINDS.iter().map(|k| SplineAction::AddGenerator(k)));
-        v.extend([SplineAction::Reverse, SplineAction::Chamfer, SplineAction::Fillet, SplineAction::ToPolygon, SplineAction::ToMesh]);
+        v.extend([
+            SplineAction::Reverse,
+            SplineAction::Chamfer,
+            SplineAction::Fillet,
+            SplineAction::Offset,
+            SplineAction::Outline,
+            SplineAction::ToPolygon,
+            SplineAction::ToMesh,
+        ]);
+        use modelcraft_engine::ops::boolean::BoolOp;
+        v.extend([BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect].map(SplineAction::Boolean));
+        v.extend([SplineAction::Project(false), SplineAction::Project(true), SplineAction::Trim(false), SplineAction::Trim(true)]);
         v
     }
 
@@ -73,6 +101,17 @@ impl SplineAction {
             SplineAction::Fillet => tl!("Fillet Points"),
             SplineAction::ToPolygon => tl!("Convert Spline to Polygon"),
             SplineAction::ToMesh => tl!("Convert Spline to Mesh"),
+            SplineAction::Offset => tl!("Offset Spline"),
+            SplineAction::Outline => tl!("Outline Spline"),
+            SplineAction::Project(false) => tl!("Project Curve onto Surface"),
+            SplineAction::Project(true) => tl!("Project Curve Along the View"),
+            SplineAction::Trim(false) => tl!("Trim Surface with Curve"),
+            SplineAction::Trim(true) => tl!("Cut Hole with Curve"),
+            SplineAction::Boolean(op) => match op {
+                modelcraft_engine::ops::boolean::BoolOp::Union => tl!("Spline Union"),
+                modelcraft_engine::ops::boolean::BoolOp::Subtract => tl!("Spline Difference"),
+                modelcraft_engine::ops::boolean::BoolOp::Intersect => tl!("Spline Intersection"),
+            },
         }
     }
 
@@ -87,6 +126,13 @@ impl SplineAction {
             SplineAction::Fillet => "spline.fillet".into(),
             SplineAction::ToPolygon => "spline.to_polygon".into(),
             SplineAction::ToMesh => "spline.to_mesh".into(),
+            SplineAction::Offset => "spline.offset".into(),
+            SplineAction::Outline => "spline.outline".into(),
+            SplineAction::Project(false) => "spline.project".into(),
+            SplineAction::Project(true) => "spline.project_view".into(),
+            SplineAction::Trim(false) => "spline.trim".into(),
+            SplineAction::Trim(true) => "spline.cut_hole".into(),
+            SplineAction::Boolean(op) => format!("spline.boolean.{}", op.name()),
         }
     }
 
@@ -104,10 +150,29 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
             app.run(Command::Spline(SplineCommand::Add { kind: kind.into(), parent: None, name: None }));
         }
         SplineAction::Pen => crate::spline_pen::toggle_pen(app),
-        SplineAction::Reverse | SplineAction::Chamfer | SplineAction::Fillet | SplineAction::ToPolygon | SplineAction::ToMesh => modify(app, a),
+        SplineAction::Reverse
+        | SplineAction::Chamfer
+        | SplineAction::Fillet
+        | SplineAction::ToPolygon
+        | SplineAction::ToMesh
+        | SplineAction::Offset
+        | SplineAction::Outline => modify(app, a),
         SplineAction::AddGenerator(kind) => {
             let inputs: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.is_spline(*id)).collect();
             app.run(Command::Spline(SplineCommand::AddGenerator { kind: kind.into(), inputs }));
+        }
+        SplineAction::Boolean(mode) => {
+            // The active spline first: the others are added to it, cut from it or kept where they meet it.
+            let mut ids: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.is_spline(*id)).collect();
+            if let Some(a) = app.active().filter(|id| app.doc.scene.is_spline(*id)) {
+                ids.retain(|i| *i != a);
+                ids.insert(0, a);
+            }
+            if ids.len() < 2 {
+                app.status = tl!("Select two or more splines with closed curves");
+                return;
+            }
+            app.run(Command::Spline(SplineCommand::Boolean { ids, mode }));
         }
         SplineAction::MakeEditable => match app.active().filter(|id| app.doc.scene.is_spline(*id)) {
             Some(id) => {
@@ -115,6 +180,34 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
             }
             None => app.status = tl!("Select a spline first"),
         },
+        SplineAction::Project(along_view) => {
+            let spline = app.active().filter(|id| app.doc.scene.is_spline(*id));
+            let surface = app.selection.iter().copied().find(|id| Some(*id) != spline && !app.doc.scene.is_spline(*id));
+            match (spline, surface) {
+                (Some(spline), Some(surface)) => {
+                    // Along the view: away from the eye (straight down when there is no view).
+                    let direction = along_view.then(|| {
+                        let view = app.views.get(app.active_view).or(app.views.first());
+                        view.map_or(glam::DVec3::NEG_Y, |v| (-v.camera.back()).as_dvec3()).to_array()
+                    });
+                    app.run(Command::Spline(SplineCommand::ProjectOnto { spline, surface, direction }));
+                }
+                _ => app.status = tl!("Select a NURBS object, then the NURBS spline to project onto it"),
+            }
+        }
+        SplineAction::Trim(hole) => {
+            let spline = app.active().filter(|id| app.doc.scene.is_spline(*id));
+            let surface = app.selection.iter().copied().find(|id| Some(*id) != spline && !app.doc.scene.is_spline(*id));
+            match (spline, surface) {
+                (Some(spline), Some(id)) => {
+                    // Along the view: what is seen inside the curve is kept or cut.
+                    let view = app.views.get(app.active_view).or(app.views.first());
+                    let direction = Some(view.map_or(glam::DVec3::NEG_Y, |v| (-v.camera.back()).as_dvec3()).to_array());
+                    app.run(Command::Procedural(modelcraft_engine::ProceduralCommand::TrimNurbs { id, spline, direction, hole }));
+                }
+                _ => app.status = tl!("Select a NURBS object, then the closed NURBS spline to trim it with"),
+            }
+        }
     }
 }
 
@@ -158,6 +251,13 @@ fn modify(app: &mut ModelApp, a: SplineAction) {
             };
             app.run(Command::Spline(SplineCommand::Edit { id, edit: SplineEdit::ToPolygon { tess } }));
         }
+        SplineAction::Offset | SplineAction::Outline => {
+            let distance = app.spline.offset;
+            let edit = if a == SplineAction::Offset { SplineEdit::Offset { distance } } else { SplineEdit::Outline { distance } };
+            if app.run(Command::Spline(SplineCommand::Edit { id, edit })) {
+                app.spline.selected.clear();
+            }
+        }
         _ => {
             app.run(Command::Spline(SplineCommand::ToMesh { id }));
         }
@@ -167,7 +267,15 @@ fn modify(app: &mut ModelApp, a: SplineAction) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Spline"), |ui| {
         for a in SplineAction::all() {
-            if a == SplineAction::MakeEditable || matches!(a, SplineAction::Pen | SplineAction::AddGenerator("extrude") | SplineAction::Reverse) {
+            if a == SplineAction::MakeEditable
+                || matches!(
+                    a,
+                    SplineAction::Pen
+                        | SplineAction::AddGenerator("extrude")
+                        | SplineAction::Reverse
+                        | SplineAction::Boolean(modelcraft_engine::ops::boolean::BoolOp::Union)
+                )
+            {
                 ui.separator();
             }
             let action = crate::actions::Action::Spline(a);
@@ -253,9 +361,16 @@ fn plane_field(ui: &mut egui::Ui, id: ObjectId, plane: &mut Plane) -> bool {
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, source: &SplineSource, tess: Tessellation) {
     match source {
         SplineSource::Primitive { primitive } => primitive_fields(app, ui, id, *primitive, tess),
+        SplineSource::Text { outline } => text_fields(app, ui, id, outline, tess),
         SplineSource::Curve { spline } => {
             ui.label(crate::tlf!("{segments} segments, {points} points", segments = spline.segments.len(), points = spline.knot_count()));
             crate::spline_points_ui::section(app, ui, id);
+        }
+        // A NURBS curve is followed within its own tolerance, so the tessellation fields do not apply.
+        SplineSource::Nurbs { curve, tolerance } => {
+            crate::nurbs_ui::curve_fields(app, ui, id, curve, *tolerance, tess);
+            status(app, ui, id);
+            return;
         }
     }
     tess_fields(app, ui, id, tess, source);
@@ -321,6 +436,57 @@ fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Spli
             || Command::Spline(SplineCommand::SetPrimitive { id, primitive: q }),
             id,
         );
+    }
+}
+
+/// A text outline's fields: the text (previewed while typing, one undo step when the box loses
+/// focus), the font and alignment pickers and the numbers.
+fn text_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, outline: &TextOutline, tess: Tessellation) {
+    let mut q = outline.clone();
+    let mut drags: Vec<egui::Response> = Vec::new();
+    let mut discrete = false;
+    ui.label(tl!("Text"));
+    let r =
+        ui.add(egui::TextEdit::multiline(&mut q.text).desired_rows(2).desired_width(f32::INFINITY).char_limit(modelcraft_engine::scene::generator::MAX_TEXT));
+    set_name(ui, &r, tl!("Text"));
+    if let Some(f) = crate::text_ui::pick_font(ui, id, &q.font) {
+        q.font = f;
+        discrete = true;
+    }
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.size, 0.01, 0.001..=10_000.0, tl!("Size"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.letter_spacing, 0.005, -10_000.0..=10_000.0, tl!("Letter spacing"))));
+    ui.horizontal(|ui| drags.push(drag(ui, &mut q.line_spacing, 0.01, 0.0..=100.0, tl!("Line spacing"))));
+    let labels = [tl!("Left"), tl!("Centre"), tl!("Right")];
+    let all = modelcraft_engine::scene::generator::TextAlign::ALL;
+    let cur = all.iter().position(|a| *a == q.align).unwrap_or(0);
+    if let Some(i) = pick(ui, ("text-outline-align", id.0), tl!("Align"), cur, &labels)
+        && let Some(a) = all.get(i)
+    {
+        q.align = *a;
+        discrete = true;
+    }
+    ui.label(
+        RichText::new(tl!("The letters' outlines as curves, holes included. Make the spline editable to move their points.")).color(theme::TEXT_DIM).small(),
+    );
+    let source = |o: &TextOutline| ObjectKind::Spline { source: SplineSource::Text { outline: o.clone() }, tess };
+    if r.changed() || r.lost_focus() {
+        // The text previews while typing and becomes one undo step when the box loses focus.
+        if r.changed() {
+            if app.prop_snapshot.is_none() {
+                app.prop_snapshot = Some(Box::new(app.doc.scene.clone()));
+            }
+            if let Ok(o) = app.doc.scene.edit(id) {
+                o.kind = source(&q);
+            }
+        } else if let Some(snapshot) = app.prop_snapshot.take() {
+            app.doc.scene = *snapshot;
+            app.run(Command::Spline(SplineCommand::SetText { id, outline: q }));
+        }
+    } else if q != *outline && discrete {
+        app.run(Command::Spline(SplineCommand::SetText { id, outline: q }));
+    } else if let Some(r) = drags.iter().find(|r| r.changed() || r.drag_stopped()) {
+        let kind = source(&q);
+        commit_edit(app, r, |o| o.kind = kind.clone(), || Command::Spline(SplineCommand::SetText { id, outline: q.clone() }), id);
     }
 }
 

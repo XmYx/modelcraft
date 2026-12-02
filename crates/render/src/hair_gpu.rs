@@ -177,6 +177,7 @@ mod tests {
 
     #[test]
     fn a_fraction_is_a_prefix() {
+        let _turn = crate::gpu::test_turn();
         let Some((device, _, _)) = crate::gpu::headless() else { return };
         let pts: Vec<Vec3> = (0..40).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
         let h = GpuHair::new(&device, &pts, 4).unwrap();
@@ -190,6 +191,7 @@ mod tests {
     fn hair_is_drawn_and_a_fraction_draws_less() {
         use crate::camera::Camera;
         use crate::gpu::{Frame, Renderer, Target};
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = crate::gpu::headless() else { return };
         // 200 strands of 4 points standing on the xz plane in front of the camera.
         let mut pts = Vec::new();

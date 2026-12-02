@@ -53,6 +53,7 @@ pub enum Action {
     Triangulate,
     Flip,
     Collapse,
+    BakeToMesh,
     SelectAll,
     SelectNone,
     Brush(BrushKind),
@@ -80,7 +81,10 @@ pub enum Action {
     CoordinatePanel,
     VariantsPanel,
     SceneNodes,
+    AttributeNodes,
     IconPalettes,
+    ViewExtra(crate::view_extras::ViewAction),
+    SaveView,
     TimeBar,
     About,
     SaveIncremental,
@@ -117,8 +121,18 @@ pub enum Action {
     Snap(crate::snap_ui::Op),
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
+    Parts(crate::parts_ui::Op),
+    BridgeOp(crate::bridge_ui::Op),
+    Crease(crate::crease_ui::Op),
+    Normals(crate::normals_ui::Op),
+    Transfer(crate::transfer_ui::Op),
+    Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
+    /// The Asset Library ([`crate::assets_ui`]).
+    Assets(crate::assets_ui::Op),
+    /// File references ([`crate::links_ui`]).
+    Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
     Proc(crate::proc_ui::ProcAction),
 }
@@ -180,14 +194,22 @@ pub fn all() -> Vec<Action> {
     v.extend(FIELDS.iter().map(|f| AddField(f)));
     v.extend(CLONERS.iter().map(|c| AddCloner(c)));
     v.extend(MODIFIERS.iter().map(|m| AddCloneModifier(m)));
-    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse]);
+    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse, BakeToMesh]);
     v.extend(crate::mesh_tools::ALL.iter().map(|t| MeshTool(*t)));
     v.extend(crate::object_manager::ALL.iter().map(|o| Objects(*o)));
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
+    v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
+    v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
+    v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
+    v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
+    v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
+    v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
+    v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
+    v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
     v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
@@ -230,7 +252,9 @@ pub fn all() -> Vec<Action> {
         CoordinatePanel,
         VariantsPanel,
         SceneNodes,
+        AttributeNodes,
         IconPalettes,
+        SaveView,
         TimeBar,
         Palette,
         KeyboardShortcuts,
@@ -248,6 +272,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::hair_ui::HairAction::all().into_iter().map(Hair));
     v.extend(crate::sculpt_groups_ui::SculptAction::ALL.map(Sculpt));
     v.extend(crate::uv_ui::UvAction::ALL.map(Uv));
+    v.extend(crate::view_extras::ViewAction::ALL.map(ViewExtra));
     v
 }
 
@@ -287,10 +312,13 @@ pub fn deformer_label(d: &str) -> String {
         "squash" => tl!("Squash"),
         "smooth" => tl!("Smooth"),
         "delta_smooth" => tl!("Delta Smooth"),
+        "relax" => tl!("Relax"),
         "displace" => tl!("Displace"),
         "shrink_wrap" => tl!("Shrink Wrap"),
         "collide" => tl!("Collision"),
         "wrap" => tl!("Wrap"),
+        "along_spline" => tl!("Along Spline"),
+        "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
         _ => d.to_string(),
     }
@@ -321,6 +349,7 @@ fn brush_label_id(k: BrushKind) -> &'static str {
         BrushKind::ElasticMove => "elastic_move",
         BrushKind::Scrape => "scrape",
         BrushKind::Restore => "restore",
+        BrushKind::Cloth => "cloth",
     }
 }
 
@@ -349,6 +378,7 @@ pub fn brush_label(k: BrushKind) -> String {
         BrushKind::ElasticMove => tl!("Elastic Move"),
         BrushKind::Scrape => tl!("Scrape"),
         BrushKind::Restore => tl!("Restore"),
+        BrushKind::Cloth => tl!("Cloth"),
     }
 }
 
@@ -407,6 +437,7 @@ impl Action {
             Triangulate => tl!("Triangulate"),
             Flip => tl!("Flip Normals"),
             Collapse => tl!("Collapse History"),
+            BakeToMesh => tl!("Bake to Mesh"),
             SelectAll => tl!("Select All"),
             SelectNone => tl!("Select None"),
             Brush(k) => crate::tlf!("{brush} Brush", brush = brush_label(k)),
@@ -454,8 +485,16 @@ impl Action {
             Snap(o) => o.label(),
             Organize(o) => o.label(),
             Cut(o) => o.label(),
+            Parts(o) => o.label(),
+            BridgeOp(o) => o.label(),
+            Crease(o) => o.label(),
+            Normals(o) => o.label(),
+            Transfer(o) => o.label(),
+            Slide(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
+            Assets(o) => o.label(),
+            Link(o) => o.label(),
             Paint(o) => o.label(),
             Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
@@ -463,7 +502,9 @@ impl Action {
             CoordinatePanel => tl!("Coordinates Panel"),
             VariantsPanel => tl!("Variants Panel"),
             SceneNodes => tl!("Scene Nodes…"),
+            AttributeNodes => tl!("Attribute Nodes…"),
             IconPalettes => tl!("Icon Palettes"),
+            SaveView => tl!("Save View"),
             TimeBar => tl!("Time Bar"),
             About => tl!("About ModelCraft"),
             SaveIncremental => tl!("Save Incremental"),
@@ -489,6 +530,7 @@ impl Action {
             Hair(a) => a.label(),
             Sculpt(a) => a.label(),
             Uv(a) => a.label(),
+            ViewExtra(a) => a.label(),
         }
     }
 
@@ -551,6 +593,7 @@ impl Action {
             Triangulate => "mesh.triangulate",
             Flip => "mesh.flip",
             Collapse => "mesh.collapse",
+            BakeToMesh => "object.bake_to_mesh",
             SelectAll => "select.all",
             SelectNone => "select.none",
             SelectLoop => "select.loop",
@@ -603,8 +646,15 @@ impl Action {
             Snap(o) => o.id(),
             Organize(o) => o.id(),
             Cut(o) => o.id(),
+            BridgeOp(o) => o.id(),
+            Crease(o) => o.id(),
+            Normals(o) => o.id(),
+            Transfer(o) => o.id(),
+            Slide(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
+            Assets(o) => o.id(),
+            Link(o) => o.id(),
             Paint(o) => o.id(),
             Proc(o) => o.id(),
             Palette => "help.palette",
@@ -616,15 +666,19 @@ impl Action {
             Render(a) => a.id(),
             Bake(a) => a.id(),
             Spline(a) => return a.id(),
+            Parts(o) => return o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
             Uv(a) => a.id(),
+            ViewExtra(a) => a.id(),
             NextPanel => "view.next_panel",
             CoordinatePanel => "view.coordinates",
             VariantsPanel => "view.variants",
             SceneNodes => "view.scene_nodes",
+            AttributeNodes => "view.attribute_nodes",
             IconPalettes => "view.icon_palettes",
+            SaveView => "view.save_view",
             TimeBar => "view.time_bar",
             About => "help.about",
         };
@@ -731,8 +785,11 @@ impl Action {
             Hair(a) => return a.default_binding(),
             Sculpt(a) => return a.default_binding(),
             Uv(a) => return a.default_binding(),
+            ViewExtra(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
+            Assets(o) => return o.default_binding(),
+            Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
             _ => return None,
         })
@@ -742,13 +799,14 @@ impl Action {
     pub fn menu(self) -> &'static str {
         use Action::*;
         match self {
-            New | Open | Save | SaveAs | SaveIncremental | Import | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf | ExportUsda => "File",
+            New | Open | Save | SaveAs | SaveIncremental | Import | Link(_) | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf
+            | ExportUsda => "File",
             Undo | Redo | Delete | Duplicate | Rename | SelectAll | SelectNone | TransformDialog | Preferences | Objects(_) => "Edit",
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
-            | Poly(_) => "Mesh",
+            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
+            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

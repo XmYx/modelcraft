@@ -27,8 +27,12 @@ pub enum Kind {
     Ply,
     Fbx,
     ThreeMf,
-    /// USD in its text form.
+    /// USD in its text form (and `.usdz` packages).
     Usda,
+    /// USD's binary form (`.usdc`), read only: it composes like `.usda`, through craft-usd.
+    Usdc,
+    /// Alembic (Ogawa), read only: transforms and meshes at their first sample, through craft-mesh.
+    Abc,
 }
 
 /// The up axis of a file.
@@ -87,7 +91,9 @@ impl Kind {
             "ply" => Kind::Ply,
             "fbx" => Kind::Fbx,
             "3mf" => Kind::ThreeMf,
-            "usda" | "usd" => Kind::Usda,
+            "usda" | "usd" | "usdz" => Kind::Usda,
+            "usdc" => Kind::Usdc,
+            "abc" => Kind::Abc,
             _ => return None,
         })
     }
@@ -134,8 +140,8 @@ pub fn import_with(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Op
             let m = cm::threemf::read_model(bytes, &limits).map_err(mesh_err)?;
             (m.scene, Some(z_to_y()), Some(m.unit.metres() as f32))
         }
-        Kind::Usda => {
-            let (scene, stage) = crate::usd::read(bytes, &limits)?;
+        Kind::Usda | Kind::Usdc => {
+            let (scene, stage) = crate::usd::read_with(bytes, &limits, resolve)?;
             (scene, stage.z_up.then(z_to_y), stage.metres_per_unit.map(|m| m as f32))
         }
         other => (read_scene(bytes, other, resolve, &limits)?, None, None),
@@ -160,7 +166,8 @@ fn read_scene(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Option<
         Kind::Obj => cm::obj::read(bytes, &limits, resolve),
         Kind::Stl => cm::stl::read(bytes, &limits),
         Kind::Ply => cm::ply::read(bytes, &limits),
-        Kind::Usda => return crate::usd::read(bytes, &limits).map(|(s, _)| s),
+        Kind::Abc => cm::abc::read(bytes, &limits),
+        Kind::Usda | Kind::Usdc => return crate::usd::read_with(bytes, &limits, resolve).map(|(s, _)| s),
     }
     .map_err(mesh_err)
 }
@@ -230,7 +237,7 @@ fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
             let uvs: Option<Vec<Vec2>> =
                 uvset.and_then(|s| face.iter().map(|c| s.get(c.uv as usize).map(|uv| Vec2::new(uv[0], uv[1]))).collect::<Option<Vec<Vec2>>>());
             let colors = point_colors.map(|cs| face.iter().map(|c| cs.get(c.position as usize).copied().unwrap_or([1.0; 4])).collect());
-            polys.push(Polygon { verts, uvs, patch: pi as u32, colors });
+            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None, normals: None });
         }
     }
     let mut warnings = Vec::new();
@@ -322,6 +329,25 @@ pub fn export(items: &[Item], kind: Kind) -> Result<Vec<u8>> {
 
 /// [`export`] into another up axis (`Up::Z`) or unit (`scale` file units per metre is
 /// `1 / scale`).
+/// USD text with the scene's variants as a variant set: `main` is the scene without a variant,
+/// `variants` each variant's name and items (the same objects in the same order, as the scene
+/// exports with that variant applied).
+pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], convert: Convert) -> Result<Vec<u8>> {
+    let z = convert.up == Up::Z;
+    let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
+    let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
+    let c = Mat4::from_scale(Vec3::splat(1.0 / scale)) * axes;
+    let mut main = main.to_vec();
+    convert_roots(&mut main, c);
+    let mut vs = Vec::with_capacity(variants.len());
+    for (name, items) in variants {
+        let mut items = items.clone();
+        convert_roots(&mut items, c);
+        vs.push((name.clone(), items));
+    }
+    crate::usd::write_variants(&main, &vs, z, scale)
+}
+
 pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u8>> {
     let mut items = items.to_vec();
     // 3MF is Z up unless the settings say otherwise; USD says its axis in the file.
@@ -339,6 +365,8 @@ pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u
         Kind::Fbx => crate::fbx_write::write_in(items, convert.up == Up::Z, scale),
         Kind::ThreeMf => crate::threemf_write::write_in(items, crate::threemf_write::unit_name(scale).unwrap_or("meter")),
         Kind::Usda => crate::usd::write_in(items, z, scale),
+        Kind::Abc => Err(FormatError::Unsupported("writing Alembic".into())),
+        Kind::Usdc => Err(FormatError::Unsupported("writing binary USD (.usdc); export .usda or .usdz".into())),
         Kind::Glb => cm::gltf::write_glb(&neutral(items), &limits).map_err(mesh_err),
         Kind::Obj | Kind::Stl => {
             let world = flatten(items);
@@ -485,9 +513,36 @@ mod tests {
         assert!((auto[0].transform.translation - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-3, "{:?}", auto[0].transform.translation);
     }
 
+    /// Alembic comes in through craft-mesh's Ogawa reader (whose own tests read a mesh, transforms,
+    /// face sets and UVs). Here: the extension is routed to it, it is read-only, an HDF5-era file
+    /// and damaged Ogawa headers are errors that name the format, and nothing panics.
+    #[test]
+    fn alembic_is_routed_read_only_and_hostile_files_are_errors() {
+        assert_eq!(Kind::from_path(std::path::Path::new("cache.ABC")), Some(Kind::Abc));
+        assert!(!Kind::Abc.can_write());
+        assert!(export(&[], Kind::Abc).is_err());
+        let e = import(b"\x89HDF\r\n\x1a\nrest", Kind::Abc, &mut |_| None).unwrap_err().to_string();
+        assert!(e.contains("HDF5"), "{e}");
+        let e = import(b"not alembic at all", Kind::Abc, &mut |_| None).unwrap_err().to_string();
+        assert!(e.contains("Alembic"), "{e}");
+        // An Ogawa header whose root points past the end, and every truncation and corruption of it.
+        let mut bytes = b"Ogawa\xff\x00\x01".to_vec();
+        bytes.extend_from_slice(&u64::MAX.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 64]);
+        assert!(import(&bytes, Kind::Abc, &mut |_| None).is_err());
+        for cut in 0..bytes.len() {
+            let _ = import(&bytes[..cut], Kind::Abc, &mut |_| None);
+        }
+        for i in 8..24 {
+            let mut b = bytes.clone();
+            b[i] ^= 0x5a;
+            let _ = import(&b, Kind::Abc, &mut |_| None);
+        }
+    }
+
     #[test]
     fn garbage_is_an_error() {
-        for kind in [Kind::Glb, Kind::Gltf, Kind::Obj, Kind::Stl, Kind::Ply, Kind::Fbx, Kind::ThreeMf, Kind::Usda] {
+        for kind in [Kind::Glb, Kind::Gltf, Kind::Obj, Kind::Stl, Kind::Ply, Kind::Fbx, Kind::ThreeMf, Kind::Usda, Kind::Usdc, Kind::Abc] {
             let _ = import(b"\x00\x01garbage", kind, &mut |_| None);
         }
         assert!(import(b"", Kind::Glb, &mut |_| None).is_err());

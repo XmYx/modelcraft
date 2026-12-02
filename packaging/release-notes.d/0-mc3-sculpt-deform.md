@@ -1,0 +1,1 @@
+- Sculpting: the Deform tool bends, twists, tapers, shears, bulges or squashes the whole model as you drag sideways, and Deform by Numbers does it with a typed amount. The mask keeps parts where they are.

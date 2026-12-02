@@ -116,6 +116,9 @@ pub struct Animation {
     /// The layer keys are set and edited in.
     #[serde(default, skip_serializing_if = "is_base")]
     active_layer: u32,
+    /// The soundtrack played with the timeline ([`crate::sound`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<crate::sound::SoundTrack>,
 }
 
 impl Animation {
@@ -333,6 +336,9 @@ impl Animation {
     /// Repair after reading a file: finite settings, bounded and unique tracks on existing
     /// objects, repaired curves.
     pub(crate) fn repair(&mut self, exists: impl Fn(ObjectId) -> bool) {
+        if self.sound.as_mut().is_some_and(|s| !s.sanitize()) {
+            self.sound = None;
+        }
         self.time = self.time.sanitized();
         self.frame = clamp_frame(self.frame);
         self.layers.truncate(MAX_LAYERS);
@@ -686,9 +692,11 @@ mod tests {
         assert!(s.set_attr(id, "translate.x", f64::NAN).is_err());
         assert!(s.set_attr(ObjectId(99), "translate.x", 1.0).is_err());
         // Other kinds are walked as they are saved.
-        let d = s.add("Bend", ObjectKind::Deformer { deformer: Deformer::Bend { angle: 90.0 }, limits: Default::default(), target: None }, Some(id)).unwrap();
+        let d = s
+            .add("Bend", ObjectKind::Deformer { deformer: Deformer::Bend { angle: 90.0 }, limits: Default::default(), target: None, weights: None }, Some(id))
+            .unwrap();
         assert_eq!(s.attr(d, "deformer.angle"), Some(90.0));
-        let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 2 }, None).unwrap();
+        let cage = s.add("Cage", ObjectKind::SmoothCage { levels: 2, render_levels: None }, None).unwrap();
         assert_eq!(s.set_attr(cage, "levels", 3.0), Ok(true));
     }
 

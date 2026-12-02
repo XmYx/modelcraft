@@ -1,5 +1,6 @@
 //! Rigid bodies: active and passive bodies with box, sphere, convex hull and mesh colliders,
-//! gravity, friction, bounciness, sleeping and fixed, hinge and point constraints.
+//! gravity, friction, bounciness, sleeping, collision groups, and fixed, hinge, point, slider and
+//! spring joints, with motors and springs on hinges and sliders.
 //!
 //! The dynamics run on Rapier (Apache-2.0, pure Rust), configured for determinism (no threads,
 //! `enhanced-determinism`), so a bake is repeatable. This module owns everything around it:
@@ -17,15 +18,24 @@
 //! velocity that motion has.
 
 use glam::{Mat4, Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, FixedJointBuilder, PhysicsWorld, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle, SphericalJointBuilder};
+use rapier3d::prelude::{
+    ColliderBuilder, FixedJointBuilder, Group, InteractionGroups, InteractionTestMode, PhysicsWorld, PrismaticJointBuilder, RevoluteJointBuilder,
+    RigidBodyBuilder, RigidBodyHandle, SphericalJointBuilder, SpringJointBuilder,
+};
 use serde::{Deserialize, Serialize};
 
+use std::sync::Arc;
+
+use crate::cloth::ColliderMesh;
 use crate::{MAX_POINTS, SimError, Solver, StepContext};
 
 /// Most bodies in one world.
 pub const MAX_BODIES: usize = 4096;
 /// Most joints one body declares.
 pub const MAX_JOINTS: usize = 16;
+/// How fast a velocity motor reaches its speed: the inverse of its time constant in seconds
+/// (the motor is acceleration based, so this does not depend on the body's mass).
+const MOTOR_FACTOR: f32 = 20.0;
 
 /// Whether the dynamics move a body, or it only gets in their way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +72,35 @@ pub enum JointKind {
     Hinge,
     /// Turns freely about the anchor (a ball joint).
     Point,
+    /// Slides along one axis through the anchor, without turning.
+    Slider,
+    /// A spring between the two anchors' points: it pulls them toward `rest_length` apart.
+    Spring,
+}
+
+/// Drives a hinge (degrees per second) or a slider (metres per second) at a speed, with at most
+/// `max_force` (newton-metres or newtons; 0 for no limit).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Motor {
+    pub speed: f32,
+    #[serde(default)]
+    pub max_force: f32,
+}
+
+/// Pulls a hinge toward an angle (degrees) or a slider toward a position (metres), or sets a spring
+/// joint's rest length (metres), with a stiffness and a damping.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spring {
+    pub stiffness: f32,
+    pub damping: f32,
+    #[serde(default)]
+    pub target: f32,
+}
+
+impl Default for Spring {
+    fn default() -> Spring {
+        Spring { stiffness: 50.0, damping: 2.0, target: 0.0 }
+    }
 }
 
 /// A constraint from the body that declares it to another body, or to the world.
@@ -76,9 +115,19 @@ pub struct JointSpec {
     /// A hinge's axis in world space at the start frame.
     #[serde(default = "up")]
     pub axis: [f32; 3],
-    /// A hinge's angle limits in degrees (`[min, max]`).
+    /// A hinge's angle limits in degrees, a slider's in metres (`[min, max]`).
     #[serde(default)]
     pub limit: Option<[f32; 2]>,
+    /// A motor on a hinge or a slider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motor: Option<Motor>,
+    /// A spring on a hinge or a slider, or the spring of a spring joint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spring: Option<Spring>,
+    /// Where a spring joint's other end sits on the other body (world space at the start frame);
+    /// the anchor without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_anchor: Option<[f32; 3]>,
 }
 
 fn up() -> [f32; 3] {
@@ -87,7 +136,7 @@ fn up() -> [f32; 3] {
 
 impl JointSpec {
     pub fn new(kind: JointKind, other: Option<u64>, anchor: [f32; 3]) -> JointSpec {
-        JointSpec { kind, other, anchor, axis: up(), limit: None }
+        JointSpec { kind, other, anchor, axis: up(), limit: None, motor: None, spring: None, other_anchor: None }
     }
 }
 
@@ -115,6 +164,20 @@ pub struct RigidSettings {
     /// A ground plane at this height, so a scene needs no floor object (the world's).
     pub ground: Option<f32>,
     pub joints: Vec<JointSpec>,
+    /// The collision groups this body is in (bits 0 to 15; group 1 is bit 0).
+    #[serde(default = "first_group")]
+    pub groups: u16,
+    /// The groups it collides with; two bodies collide when each is in a group the other
+    /// collides with.
+    #[serde(default = "all_groups")]
+    pub collides_with: u16,
+}
+
+fn first_group() -> u16 {
+    1
+}
+fn all_groups() -> u16 {
+    u16::MAX
 }
 
 impl Default for RigidSettings {
@@ -133,6 +196,8 @@ impl Default for RigidSettings {
             gravity: [0.0, -9.81, 0.0],
             ground: None,
             joints: Vec::new(),
+            groups: first_group(),
+            collides_with: all_groups(),
         }
     }
 }
@@ -168,10 +233,18 @@ impl RigidSettings {
             if Vec3::from_array(j.axis).length() < 1e-4 {
                 j.axis = up();
             }
+            let span = if j.kind == JointKind::Slider { 1e5 } else { 360.0 };
             j.limit = j.limit.map(|[a, b]| {
-                let (a, b) = (clamp_finite(a, -360.0, 360.0, 0.0), clamp_finite(b, -360.0, 360.0, 0.0));
+                let (a, b) = (clamp_finite(a, -span, span, 0.0), clamp_finite(b, -span, span, 0.0));
                 [a.min(b), a.max(b)]
             });
+            j.motor = j.motor.map(|m| Motor { speed: clamp_finite(m.speed, -1e5, 1e5, 0.0), max_force: clamp_finite(m.max_force, 0.0, 1e9, 0.0) });
+            j.spring = j.spring.map(|s| Spring {
+                stiffness: clamp_finite(s.stiffness, 0.0, 1e9, 50.0),
+                damping: clamp_finite(s.damping, 0.0, 1e9, 2.0),
+                target: clamp_finite(s.target, -1e5, 1e5, 0.0),
+            });
+            j.other_anchor = j.other_anchor.map(|a| clamp_vec(a, 1e5));
         }
     }
 }
@@ -216,6 +289,15 @@ pub struct RigidWorld {
     inner: Option<Inner>,
     /// Frames since the start, for animated passive bodies.
     frame: usize,
+    /// Force objects of the scene that act on the active bodies.
+    forces: crate::forces::ForceSet,
+    /// Seconds since the start, for turbulence.
+    time: f32,
+    seed: u32,
+    /// Every body's triangles, shared with the cloths that collide with it.
+    tri_arcs: Vec<Arc<Vec<[u32; 3]>>>,
+    /// The world-space shape of every body that never moves (a passive body without motion).
+    fixed_meshes: Vec<Option<ColliderMesh>>,
 }
 
 fn rv(v: Vec3) -> rapier3d::math::Vector {
@@ -231,6 +313,13 @@ fn pose_of(t: Vec3, r: Quat) -> rapier3d::math::Pose {
 }
 
 impl RigidWorld {
+    /// Let the scene's force objects act on the active bodies, at each body's centre of mass (at
+    /// most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: crate::forces::ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     /// Check the description and prepare the world. Fails on non-finite points, too many bodies
     /// or points, and a mesh shape on an active body.
     pub fn new(desc: WorldDesc) -> Result<RigidWorld, SimError> {
@@ -268,7 +357,76 @@ impl RigidWorld {
         if total > MAX_POINTS {
             return Err(SimError::Invalid(format!("{total} points is more than the {MAX_POINTS} a simulation may have")));
         }
-        Ok(RigidWorld { desc, local, centres, active, ranges, inner: None, frame: 0 })
+        let tri_arcs: Vec<Arc<Vec<[u32; 3]>>> = desc.bodies.iter().map(|b| Arc::new(b.triangles.clone())).collect();
+        let fixed_meshes = desc
+            .bodies
+            .iter()
+            .zip(&tri_arcs)
+            .map(|(b, t)| {
+                (b.settings.role == BodyRole::Passive && b.motion.len() <= 1)
+                    .then(|| ColliderMesh { positions: Arc::new(b.points.clone()), triangles: t.clone() })
+            })
+            .collect();
+        Ok(RigidWorld {
+            desc,
+            local,
+            centres,
+            active,
+            ranges,
+            inner: None,
+            frame: 0,
+            forces: crate::forces::ForceSet::default(),
+            time: 0.0,
+            seed: 0,
+            tri_arcs,
+            fixed_meshes,
+        })
+    }
+
+    /// The scene ids of every body, active and passive, in body order.
+    pub fn body_ids(&self) -> Vec<u64> {
+        self.desc.bodies.iter().map(|b| b.id).collect()
+    }
+
+    /// Body `i`'s mesh where the world has it now, in world space (`None` for a body without
+    /// triangles or an index past the end).
+    pub fn body_mesh(&self, i: usize) -> Option<ColliderMesh> {
+        let tris = self.tri_arcs.get(i)?;
+        if tris.is_empty() {
+            return None;
+        }
+        if let Some(Some(m)) = self.fixed_meshes.get(i) {
+            return Some(m.clone());
+        }
+        let local = self.local.get(i)?;
+        let pose = self.inner.as_ref().and_then(|n| n.handles.get(i).and_then(|h| n.world.bodies.get(*h))).map(|b| *b.position());
+        let centre = self.centres.get(i).copied().unwrap_or(Vec3::ZERO);
+        let positions: Vec<Vec3> = match pose {
+            Some(p) => local.iter().map(|q| from_rv(p.transform_point(rv(*q)))).collect(),
+            None => local.iter().map(|q| *q + centre).collect(),
+        };
+        Some(ColliderMesh { positions: Arc::new(positions), triangles: tris.clone() })
+    }
+
+    /// Give active body `i` an impulse (N·s) whose moment about the world origin is `moment`
+    /// (the sum of point × impulse over where it acted). Passive bodies and non-finite impulses
+    /// are ignored.
+    pub fn apply_impulse(&mut self, i: usize, impulse: Vec3, moment: Vec3) {
+        if !impulse.is_finite() || !moment.is_finite() || impulse == Vec3::ZERO {
+            return;
+        }
+        if self.desc.bodies.get(i).is_none_or(|b| b.settings.role != BodyRole::Active) {
+            return;
+        }
+        let Some(inner) = self.inner.as_mut() else { return };
+        let Some(body) = inner.handles.get(i).and_then(|h| inner.world.bodies.get_mut(*h)) else { return };
+        // The moment about the centre of mass: about the origin, less the centre's own share.
+        let com = from_rv(body.center_of_mass());
+        let torque = moment - com.cross(impulse);
+        body.apply_impulse(rv(impulse), true);
+        if torque.is_finite() {
+            body.apply_torque_impulse(rv(torque), true);
+        }
     }
 
     /// The active bodies' scene ids with the range of the output each one's points occupy.
@@ -304,7 +462,12 @@ impl RigidWorld {
                 }
             }
         };
-        builder = builder.friction(b.settings.friction).restitution(b.settings.bounciness);
+        let groups = InteractionGroups::new(
+            Group::from_bits_truncate(u32::from(b.settings.groups)),
+            Group::from_bits_truncate(u32::from(b.settings.collides_with)),
+            InteractionTestMode::And,
+        );
+        builder = builder.friction(b.settings.friction).restitution(b.settings.bounciness).collision_groups(groups);
         if active { builder.mass(b.settings.mass) } else { builder }
     }
 
@@ -354,19 +517,58 @@ impl RigidWorld {
                     None => (anchor_body, anchor),
                 };
                 let axis = Vec3::from_array(j.axis).normalize_or(Vec3::Y);
+                // The joint goes from the other end (body 1) to this body (body 2): motors, limits
+                // and spring targets then measure this body's own turn or slide, in the joint's
+                // positive direction.
+                let (b1, b2) = (h2, handles[i]);
                 match j.kind {
                     JointKind::Fixed => {
-                        world.insert_impulse_joint(handles[i], h2, FixedJointBuilder::new().local_anchor1(rv(a1)).local_anchor2(rv(a2)).build());
+                        world.insert_impulse_joint(b1, b2, FixedJointBuilder::new().local_anchor1(rv(a2)).local_anchor2(rv(a1)).build());
                     }
                     JointKind::Point => {
-                        world.insert_impulse_joint(handles[i], h2, SphericalJointBuilder::new().local_anchor1(rv(a1)).local_anchor2(rv(a2)).build());
+                        world.insert_impulse_joint(b1, b2, SphericalJointBuilder::new().local_anchor1(rv(a2)).local_anchor2(rv(a1)).build());
                     }
                     JointKind::Hinge => {
-                        let mut h = RevoluteJointBuilder::new(rv(axis)).local_anchor1(rv(a1)).local_anchor2(rv(a2));
+                        let mut h = RevoluteJointBuilder::new(rv(axis)).local_anchor1(rv(a2)).local_anchor2(rv(a1));
                         if let Some([lo, hi]) = j.limit {
                             h = h.limits([lo.to_radians(), hi.to_radians()]);
                         }
-                        world.insert_impulse_joint(handles[i], h2, h.build());
+                        if let Some(s) = j.spring {
+                            h = h.motor_position(s.target.to_radians(), s.stiffness, s.damping);
+                        } else if let Some(m) = j.motor {
+                            h = h.motor_velocity(m.speed.to_radians(), MOTOR_FACTOR);
+                            if m.max_force > 0.0 {
+                                h = h.motor_max_force(m.max_force);
+                            }
+                        }
+                        world.insert_impulse_joint(b1, b2, h.build());
+                    }
+                    JointKind::Slider => {
+                        let mut s = PrismaticJointBuilder::new(rv(axis)).local_anchor1(rv(a2)).local_anchor2(rv(a1));
+                        if let Some([lo, hi]) = j.limit {
+                            s = s.limits([lo, hi]);
+                        }
+                        if let Some(sp) = j.spring {
+                            s = s.motor_position(sp.target, sp.stiffness, sp.damping);
+                        } else if let Some(m) = j.motor {
+                            s = s.motor_velocity(m.speed, MOTOR_FACTOR);
+                            if m.max_force > 0.0 {
+                                s = s.motor_max_force(m.max_force);
+                            }
+                        }
+                        world.insert_impulse_joint(b1, b2, s.build());
+                    }
+                    JointKind::Spring => {
+                        // The other end: its own anchor on the other body, or the same point.
+                        let end = j.other_anchor.map_or(anchor, Vec3::from_array);
+                        let a2 = match other {
+                            Some(k) => end - self.centres[k],
+                            None => end,
+                        };
+                        let sp = j.spring.unwrap_or_default();
+                        let rest = if j.spring.is_some() { sp.target.max(0.0) } else { (end - anchor).length() };
+                        let spring = SpringJointBuilder::new(rest, sp.stiffness, sp.damping).local_anchor1(rv(a2)).local_anchor2(rv(a1));
+                        world.insert_impulse_joint(b1, b2, spring.build());
                     }
                 }
             }
@@ -410,9 +612,11 @@ impl Solver for RigidWorld {
         self.ranges.last().map_or(0, |r| r.end)
     }
 
-    fn reset(&mut self, _seed: u64) {
+    fn reset(&mut self, seed: u64) {
         self.inner = Some(self.build());
         self.frame = 0;
+        self.time = 0.0;
+        self.seed = (seed ^ (seed >> 32)) as u32;
     }
 
     fn begin_frame(&mut self, _frame: f64) {
@@ -432,6 +636,19 @@ impl Solver for RigidWorld {
                 let (t, r) = (t0.lerp(t1, a), r0.slerp(r1, a));
                 if let Some(body) = inner.handles.get(i).and_then(|h| inner.world.bodies.get_mut(*h)) {
                     body.set_next_kinematic_position(pose_of(t, r));
+                }
+            }
+        }
+        self.time += ctx.dt;
+        if !self.forces.is_empty() {
+            let forces = self.forces.at(self.frame.saturating_sub(1), ctx.alpha());
+            for i in &self.active {
+                let Some(body) = inner.handles.get(*i).and_then(|h| inner.world.bodies.get_mut(*h)) else { continue };
+                let (p, v) = (from_rv(body.center_of_mass()), from_rv(body.linvel()));
+                let a = crate::forces::ForceSet::sum(&forces, p, v, self.time, self.seed);
+                body.reset_forces(false);
+                if a != Vec3::ZERO {
+                    body.add_force(rv(a * body.mass()), false);
                 }
             }
         }

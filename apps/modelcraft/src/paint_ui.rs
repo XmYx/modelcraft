@@ -65,6 +65,8 @@ pub struct Active {
     before: Box<Scene>,
     /// The points touched, in the mesh's space.
     points: Vec<Vec3>,
+    /// The pen pressure at each point.
+    pressure: Vec<f32>,
 }
 
 /// Swatches offered next to the colour fields (sRGB).
@@ -85,6 +87,8 @@ pub struct State {
     pub radius: f32,
     pub strength: f32,
     pub erase: bool,
+    /// Pen pressure scales the strength of each stamp.
+    pub pressure: bool,
     pub falloff: Falloff,
     pub brush: bool,
     pub stroke: Option<Active>,
@@ -99,6 +103,7 @@ impl Default for State {
             radius: 0.4,
             strength: 0.6,
             erase: false,
+            pressure: true,
             falloff: Falloff::Smooth,
             brush: false,
             stroke: None,
@@ -203,7 +208,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             if app.paint.stroke.is_none() {
                 // The scene to go back to when the stroke ends: the preview step is not kept.
                 let base = Box::new(app.doc.scene.clone());
-                app.paint.stroke = Some(Active { object: id, before: base, points: Vec::new() });
+                app.paint.stroke = Some(Active { object: id, before: base, points: Vec::new(), pressure: Vec::new() });
             }
             let spacing = (app.paint.radius * 0.25).max(1e-6);
             if let Some(s) = app.paint.stroke.as_mut()
@@ -211,6 +216,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
                 && s.points.len() < modelcraft_engine::ops::paint::MAX_STAMPS
             {
                 s.points.push(hit.point);
+                s.pressure.push(crate::viewport::pressure(ui));
                 preview(app);
             }
         }
@@ -242,8 +248,11 @@ fn ring_radius(app: &mut ModelApp, cam: &modelcraft_render::Camera, rect: Rect, 
     }
 }
 
-fn stroke_op(app: &ModelApp, points: Vec<Vec3>) -> StepOp {
+fn stroke_op(app: &ModelApp, points: Vec<Vec3>, pressure: Vec<f32>) -> StepOp {
+    // A mouse (pressure 1 everywhere) or the setting off: nothing to keep.
+    let pressure = if app.paint.pressure && pressure.iter().any(|p| *p < 1.0) { pressure } else { Vec::new() };
     StepOp::PaintStroke {
+        pressure,
         points,
         radius: app.paint.radius,
         strength: app.paint.strength,
@@ -256,8 +265,8 @@ fn stroke_op(app: &ModelApp, points: Vec<Vec3>) -> StepOp {
 /// Show the stroke so far: the scene as it was plus the stroke as one more step.
 fn preview(app: &mut ModelApp) {
     let Some(s) = &app.paint.stroke else { return };
-    let (object, mut scene, points) = (s.object, (*s.before).clone(), s.points.clone());
-    let op = stroke_op(app, points);
+    let (object, mut scene, points, pressure) = (s.object, (*s.before).clone(), s.points.clone(), s.pressure.clone());
+    let op = stroke_op(app, points, pressure);
     if let Ok(o) = scene.edit(object)
         && let ObjectKind::Mesh { steps, .. } = &mut o.kind
     {
@@ -271,7 +280,7 @@ pub fn end_stroke(app: &mut ModelApp, keep: bool) {
     let Some(s) = app.paint.stroke.take() else { return };
     app.doc.scene = *s.before;
     if keep && !s.points.is_empty() {
-        let op = stroke_op(app, s.points);
+        let op = stroke_op(app, s.points, s.pressure);
         app.add_step(op);
     }
 }
@@ -350,6 +359,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         let r = ui.radio_value(&mut p.erase, true, tl!("Erase"));
         set_name(ui, &r, tl!("Paint mode: Erase"));
     });
+    ui.checkbox(&mut p.pressure, tl!("Pressure sets strength")).on_hover_text(tl!("A light pen touch paints less"));
     p.radius = if p.radius.is_finite() { p.radius.clamp(MIN_RADIUS, MAX_RADIUS) } else { 0.4 };
     let mut brush = p.brush;
     let r = ui.checkbox(&mut brush, tl!("Paint with the brush"));

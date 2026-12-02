@@ -1,0 +1,1 @@
+| 2026-12-01 | Picture field: a falloff field that lays a loaded image across its plane (resampled to 256 × 256 grey, saved with the project, optionally repeated), so deformers and clone modifiers can be weighted by a texture and a displacement can follow a texture map; loaded from Properties in one undo step |

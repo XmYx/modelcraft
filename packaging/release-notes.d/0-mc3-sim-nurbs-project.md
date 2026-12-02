@@ -1,0 +1,1 @@
+- New Project Curve onto Surface and Project Curve Along the View: select a NURBS object, then a NURBS spline, and get a new spline lying on the surface.

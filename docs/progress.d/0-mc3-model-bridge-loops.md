@@ -1,0 +1,1 @@
+| 2026-11-30 | Bridge Edge Loops (two holes or two border runs joined with rows of quads, matched for the least twist) and Grid Fill (a hole with an even border closed with a Coons-patch grid) as history steps with live options from the Mesh menu and the palette; kittest by keyboard |

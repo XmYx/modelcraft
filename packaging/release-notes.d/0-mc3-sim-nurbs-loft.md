@@ -1,0 +1,1 @@
+- New NURBS Loft: put NURBS splines inside it, in order, for the exact smooth surface through them. Set how many sections it bends through with Degree across, and how finely it is shown with Tolerance. Move a point of any section and the surface follows.

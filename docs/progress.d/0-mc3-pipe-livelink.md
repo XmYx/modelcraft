@@ -1,0 +1,1 @@
+| 2026-11-30 | Live link: File ▸ Live Link sends the selection as GLB with a manifest into a folder shared by running applications, and receives what others sent as a file reference that follows the file and reloads when it is sent again; a documented plain-files protocol |

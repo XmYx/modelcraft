@@ -161,3 +161,43 @@ fn the_render_view_saves_a_finished_render_as_exr_with_its_layers() {
     assert!(std::fs::metadata(dir.join("view.png")).is_ok_and(|m| m.len() > 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_view_transform_is_chosen_by_keyboard_in_one_undo_step() {
+    let mut h = harness();
+    settings_category(&mut h, "Save");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::ComboBox, "View transform").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.get_by_label("Film curve").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.scene.render.view, modelcraft_engine::scene::stage::ViewTransform::FilmCurve);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    assert!(h.get_by_role_and_label(Role::ComboBox, "View transform").is_focused(), "focus returns to the list");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.scene.render.view, modelcraft_engine::scene::stage::ViewTransform::Standard);
+}
+
+#[test]
+fn a_multi_part_exr_is_a_keyboard_toggle_in_one_undo_step() {
+    let mut h = harness();
+    let exr = modelcraft_engine::scene::stage::RenderConfig { format: modelcraft_engine::scene::stage::OutputFormat::Exr, ..Default::default() };
+    h.state_mut().doc.execute(Command::Stage(modelcraft_engine::StageCommand::SetRenderSettings { config: exr })).unwrap();
+    settings_category(&mut h, "Save");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::CheckBox, "One part per layer (multi-part EXR)").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.run();
+    assert!(h.state().doc.scene.render.exr_parts);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    assert!(h.get_by_role_and_label(Role::CheckBox, "One part per layer (multi-part EXR)").is_focused());
+}

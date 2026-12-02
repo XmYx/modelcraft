@@ -121,3 +121,58 @@ proptest! {
         }
     }
 }
+
+fn tag(crease: f32, hard: bool) -> EdgeTag {
+    EdgeTag { crease, hard }
+}
+
+#[test]
+fn edge_tags_stay_on_their_edges_through_flips_merges_and_saving() {
+    // Two triangles sharing 1–2; the second is wound the wrong way, so build turns it around.
+    let pos = vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::new(1.0, 1.0, 0.0)];
+    let mut a = Polygon::new(vec![0, 1, 2]);
+    a.edges = Some(vec![tag(0.0, false), tag(2.0, true), tag(0.0, false)]); // 1→2 creased and hard
+    let mut b = Polygon::new(vec![1, 2, 3]); // shares 1→2 in the same direction: flipped by build
+    b.edges = Some(vec![tag(0.5, false), tag(0.0, false), tag(0.0, false)]); // its 1→2 side: 0.5
+    let (m, report) = PolyMesh::build(pos.clone(), vec![a, b]).unwrap();
+    assert_eq!(report.flipped, 1);
+    m.validate().unwrap();
+    let e = m.find_edge(1, 2).unwrap();
+    assert_eq!(m.edge_tag(e), tag(2.0, true), "the stronger side wins");
+    for other in [m.find_edge(0, 1).unwrap(), m.find_edge(2, 3).unwrap(), m.find_edge(1, 3).unwrap()] {
+        assert!(m.edge_tag(other).is_plain(), "no tag moved onto another edge");
+    }
+    // Saved and read back.
+    let json = serde_json::to_string(&m).unwrap();
+    let back: PolyMesh = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.edge_tag(back.find_edge(1, 2).unwrap()), tag(2.0, true));
+    // Reversing a polygon by hand keeps its tags on the same edges.
+    let mut p = Polygon::new(vec![0, 1, 2]);
+    p.edges = Some(vec![tag(1.0, false), tag(2.0, false), tag(3.0, false)]);
+    p.reverse();
+    assert_eq!(p.verts, vec![2, 1, 0]);
+    // 2→1 is the old 1→2 (2.0), 1→0 the old 0→1 (1.0), 0→2 the old 2→0 (3.0).
+    assert_eq!(p.edges.as_ref().unwrap().iter().map(|t| t.crease).collect::<Vec<_>>(), vec![2.0, 1.0, 3.0]);
+    // A repeated corner is dropped and the edge after it keeps its tag.
+    let mut q = Polygon::new(vec![0, 1, 1, 3]);
+    q.edges = Some(vec![tag(1.0, false), tag(9.0, false), tag(3.0, false), tag(4.0, false)]);
+    let (m2, _) = PolyMesh::build(pos, vec![q]).unwrap();
+    assert_eq!(m2.edge_crease(m2.find_edge(1, 3).unwrap()), 3.0);
+    assert_eq!(m2.edge_crease(m2.find_edge(0, 1).unwrap()), 1.0);
+}
+
+#[test]
+fn updating_tags_clamps_and_drops_them_when_plain() {
+    let mut m = quad_grid(2);
+    assert!(!m.has_edge_tags());
+    m.update_edge_tags(&[0, 999], |t| t.crease = f32::INFINITY);
+    assert!(!m.has_edge_tags(), "a non-finite crease is no crease");
+    m.update_edge_tags(&[1], |t| t.crease = 2.0);
+    assert!(m.has_edge_tags());
+    assert_eq!(m.edge_crease(0), 0.0, "a non-finite crease becomes 0");
+    m.update_edge_tags(&[0], |t| t.crease = 1e9);
+    assert_eq!(m.edge_crease(0), MAX_CREASE);
+    m.validate().unwrap();
+    m.update_edge_tags(&[0, 1], |t| t.crease = 0.0);
+    assert!(!m.has_edge_tags(), "nothing tagged: the array goes");
+}

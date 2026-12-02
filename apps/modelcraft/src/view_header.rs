@@ -7,7 +7,7 @@
 //! menu; each button's name starts with its label and says which view it belongs to.
 
 use egui::{Align, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
-use modelcraft_engine::scene::DisplayMode;
+use modelcraft_engine::scene::{DisplayMode, ObjectId};
 use modelcraft_render::ViewPreset;
 
 use crate::app::ModelApp;
@@ -19,6 +19,9 @@ pub const HEADER_H: f32 = 22.0;
 
 /// Spacing of the ground grid in metres (the grid has 20 cells each way).
 pub const GRID_SPACING_M: f32 = 0.5;
+
+/// Most camera objects a view's Camera menu lists.
+const MAX_CAMERAS_LISTED: usize = 64;
 
 /// Most objects the statistics add up when nothing is selected.
 const MAX_STAT_OBJECTS: usize = 4000;
@@ -32,6 +35,93 @@ pub struct ViewOptions {
     pub patches: Option<bool>,
     /// Show the statistics overlay.
     pub stats: bool,
+    /// Draw the render frame; `None` draws it while the view looks through a camera.
+    pub safe_frames: Option<bool>,
+    /// How surfaces are shaded: the studio light on object colours or a fixed look.
+    pub look: modelcraft_render::gpu::Look,
+    /// What the Filter menu leaves out of this view (bits of [`Part`]).
+    pub hidden: u8,
+}
+
+pub fn look_label(l: modelcraft_render::gpu::Look) -> String {
+    use modelcraft_render::gpu::Look;
+    match l {
+        Look::Studio => tl!("Studio Light"),
+        Look::Clay => tl!("Clay"),
+        Look::Wax => tl!("Red Wax"),
+        Look::Chrome => tl!("Chrome"),
+        Look::Toon => tl!("Toon"),
+        Look::Normals => tl!("Normal Colours"),
+    }
+}
+
+/// The kinds of thing a view's Filter menu shows or hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Geometry,
+    Splines,
+    LightsAndCameras,
+    Bones,
+    MotionPaths,
+    HairGuides,
+    Wireframes,
+}
+
+pub const PARTS: [Part; 7] = [Part::Geometry, Part::Splines, Part::LightsAndCameras, Part::Bones, Part::MotionPaths, Part::HairGuides, Part::Wireframes];
+
+impl Part {
+    pub fn label(self) -> String {
+        match self {
+            Part::Geometry => tl!("Meshes, generators and clones"),
+            Part::Splines => tl!("Splines"),
+            Part::LightsAndCameras => tl!("Lights and cameras"),
+            Part::Bones => tl!("Bones"),
+            Part::MotionPaths => tl!("Motion paths"),
+            Part::HairGuides => tl!("Hair guides"),
+            Part::Wireframes => tl!("Wireframes and cages"),
+        }
+    }
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// Whether view `i` shows this kind of thing.
+pub fn shows(app: &ModelApp, i: usize, p: Part) -> bool {
+    app.views.get(i).is_none_or(|v| v.options.hidden & p.bit() == 0)
+}
+
+fn filter_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
+    for p in PARTS {
+        let mut on = shows(app, i, p);
+        if ui.checkbox(&mut on, p.label()).changed() {
+            app.views[i].options.hidden ^= p.bit();
+        }
+    }
+    ui.separator();
+    if ui.button(tl!("Show Everything")).clicked() {
+        app.views[i].options.hidden = 0;
+        ui.close();
+    }
+}
+
+fn panel_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
+    if ui.radio(!app.quad, tl!("Single View")).clicked() {
+        app.quad = false;
+        app.active_view = i;
+        ui.close();
+    }
+    if ui.radio(app.quad, tl!("Four Views")).clicked() {
+        app.quad = true;
+        ui.close();
+    }
+    ui.separator();
+    let r = ui.add_enabled(app.quad, egui::Button::new(tl!("Show This View Alone")));
+    if r.clicked() {
+        app.quad = false;
+        app.active_view = i;
+        ui.close();
+    }
 }
 
 pub fn display_of(app: &ModelApp, i: usize) -> DisplayMode {
@@ -76,6 +166,8 @@ pub fn header(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
         menu(ui, app, tl!("Display"), &|ui, app| display_menu(ui, app, i));
         menu(ui, app, tl!("Options"), &|ui, app| options_menu(ui, app, i));
         menu(ui, app, tl!("Camera"), &|ui, app| camera_menu(ui, app, i));
+        menu(ui, app, tl!("Filter"), &|ui, app| filter_menu(ui, app, i));
+        menu(ui, app, tl!("Panel"), &|ui, app| panel_menu(ui, app, i));
         ui.add_space(6.0);
         ui.label(RichText::new(view.clone()).color(if active { theme::ACCENT } else { theme::TEXT_DIM }).size(12.0));
     });
@@ -95,6 +187,7 @@ fn view_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         app.frame_selection();
         ui.close();
     }
+    crate::saved_views::menu(ui, app, i);
 }
 
 fn display_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
@@ -111,6 +204,14 @@ fn display_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         }
     }
     ui.separator();
+    ui.menu_button(tl!("Look"), |ui| {
+        for l in modelcraft_render::gpu::Look::ALL {
+            if ui.radio(app.views[i].options.look == l, look_label(l)).clicked() {
+                app.views[i].options.look = l;
+                ui.close();
+            }
+        }
+    });
     let mut patches = patches_of(app, i);
     if ui.checkbox(&mut patches, tl!("Show Patches")).changed() {
         app.views[i].options.patches = Some(patches);
@@ -126,6 +227,10 @@ fn options_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         app.views[i].options.axes = Some(axes);
     }
     ui.checkbox(&mut app.views[i].options.stats, tl!("Statistics"));
+    let mut safe = crate::view_extras::safe_frames_of(app, i);
+    if ui.checkbox(&mut safe, tl!("Safe Frames")).changed() {
+        app.views[i].options.safe_frames = Some(safe);
+    }
     ui.separator();
     if ui.button(tl!("Reset View Options")).clicked() {
         app.views[i].options = ViewOptions::default();
@@ -134,8 +239,24 @@ fn options_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
 }
 
 fn camera_menu(ui: &mut Ui, app: &mut ModelApp, i: usize) {
-    // The editor camera is the only camera until camera objects exist.
-    let _ = ui.radio(true, tl!("Editor Camera"));
+    // The view's own camera, or any camera object in the scene to look through.
+    let looking = app.stage.looking_through(i);
+    if ui.radio(looking.is_none(), tl!("Editor Camera")).clicked() {
+        if looking.is_some() {
+            app.active_view = i;
+            crate::stage_ui::act(app, crate::stage_ui::StageAction::StopLookingThrough);
+        }
+        ui.close();
+    }
+    let cameras: Vec<(ObjectId, String)> =
+        app.doc.scene.objects().iter().filter(|o| app.doc.scene.camera_data(o.id).is_some()).take(MAX_CAMERAS_LISTED).map(|o| (o.id, o.name.clone())).collect();
+    for (id, name) in cameras {
+        if ui.radio(looking == Some(id), name).clicked() {
+            crate::stage_ui::look_through(app, i, id);
+            app.active_view = i;
+            ui.close();
+        }
+    }
     ui.separator();
     if ui.button(tl!("Reset Camera")).clicked() {
         let preset = app.views[i].preset;

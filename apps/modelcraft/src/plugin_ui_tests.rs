@@ -184,3 +184,51 @@ fn broken_packages_are_refused_with_a_reason_and_listed_when_found_on_disk() {
     h.run();
     h.get_by_label_contains("mystery could not be read");
 }
+
+/// A compiled module that adds a cube through the host functions.
+fn module_wasm() -> Vec<u8> {
+    let cmd = r#"{"cmd":"add_primitive","kind":"cube","name":"Module cube"}"#;
+    let wat = format!(
+        r#"(module
+        (import "modelcraft" "command" (func $cmd (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "{}")
+        (func (export "make") (result i32) (call $cmd (i32.const 0) (i32.const {}))))"#,
+        cmd.replace('"', "\\\""),
+        cmd.len()
+    );
+    wat::parse_str(wat).unwrap()
+}
+
+#[test]
+fn a_plugin_tool_runs_its_compiled_module_through_the_host() {
+    let (plugins, src) = (tmp("w-plugins"), tmp("w-src"));
+    let entry = "register_tool(\"Module Cube\", \"Adds a cube from a compiled module\", || { wasm_load(\"make.wasm\").invoke(\"make\", []); });";
+    package(&src, "1.0.0", &["register_tools", "edit_scene"], entry);
+    std::fs::write(src.join("make.wasm"), module_wasm()).unwrap();
+    let mut h = start(&plugins);
+    crate::plugin_ui::install_from(h.state_mut(), &src);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Allow").click();
+    h.run();
+    assert!(h.state().script.plugins.errors.is_empty(), "{:?}", h.state().script.plugins.errors);
+    crate::plugin_ui::run_tool(h.state_mut(), "row.tools", "Module Cube");
+    assert_eq!(names(&h), vec!["Module cube".to_string()]);
+    h.state_mut().doc.execute(modelcraft_engine::Command::Undo).unwrap();
+    assert!(names(&h).is_empty(), "the module's change is one undo step");
+}
+
+#[test]
+fn a_compiled_module_cannot_change_the_scene_without_the_permission() {
+    let (plugins, src) = (tmp("x-plugins"), tmp("x-src"));
+    let entry = "register_tool(\"Module Cube\", || { print(wasm_load(\"make.wasm\").invoke(\"make\", [])); });";
+    package(&src, "1.0.0", &["register_tools"], entry);
+    std::fs::write(src.join("make.wasm"), module_wasm()).unwrap();
+    let mut h = start(&plugins);
+    crate::plugin_ui::install_from(h.state_mut(), &src);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Allow").click();
+    h.run();
+    crate::plugin_ui::run_tool(h.state_mut(), "row.tools", "Module Cube");
+    assert!(names(&h).is_empty(), "no edit_scene: the module could not queue the cube");
+}

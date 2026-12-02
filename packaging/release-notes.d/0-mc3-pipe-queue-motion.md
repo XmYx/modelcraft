@@ -1,0 +1,1 @@
+- The motion layer of EXR frame sequences now holds the camera's movement; it was always zero.

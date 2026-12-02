@@ -1,0 +1,1 @@
+- Alembic (.abc) files can be imported: their meshes and transforms come in at the first frame.

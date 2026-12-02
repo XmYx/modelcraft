@@ -128,10 +128,12 @@ pub enum AnimAction {
     PasteKeys,
     SelectAllKeys,
     Ghosts,
+    PoseLibrary,
+    CapturePreview,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 18] = [
+    pub const ALL: [AnimAction; 20] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -150,6 +152,8 @@ impl AnimAction {
         AnimAction::PasteKeys,
         AnimAction::SelectAllKeys,
         AnimAction::Ghosts,
+        AnimAction::PoseLibrary,
+        AnimAction::CapturePreview,
     ];
 
     pub fn label(self) -> String {
@@ -172,6 +176,8 @@ impl AnimAction {
             AnimAction::PasteKeys => tl!("Paste Keys at Current Frame"),
             AnimAction::SelectAllKeys => tl!("Select All Shown Keys"),
             AnimAction::Ghosts => tl!("Show Ghosts"),
+            AnimAction::PoseLibrary => tl!("Pose Library"),
+            AnimAction::CapturePreview => tl!("Capture Preview"),
         }
     }
 
@@ -195,6 +201,8 @@ impl AnimAction {
             AnimAction::PasteKeys => "anim.paste_keys",
             AnimAction::SelectAllKeys => "anim.select_all_keys",
             AnimAction::Ghosts => "anim.ghosts",
+            AnimAction::PoseLibrary => "anim.pose_library",
+            AnimAction::CapturePreview => "anim.capture_preview",
         }
     }
 
@@ -217,7 +225,9 @@ impl AnimAction {
             | AnimAction::CopyKeys
             | AnimAction::PasteKeys
             | AnimAction::SelectAllKeys
-            | AnimAction::Ghosts => return None,
+            | AnimAction::Ghosts
+            | AnimAction::PoseLibrary
+            | AnimAction::CapturePreview => return None,
         })
     }
 }
@@ -317,6 +327,8 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             app.anim.ghosts = !app.anim.ghosts;
             app.status = if app.anim.ghosts { tl!("Ghosts shown for selected moving objects") } else { tl!("Ghosts hidden") };
         }
+        AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
+        AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
@@ -402,6 +414,7 @@ fn shown_objects(app: &ModelApp) -> Vec<ObjectId> {
 
 /// Advance playback; called once per drawn frame.
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
+    crate::sound_ui::tick(app);
     // Keys that no longer exist (undo, deleted objects) leave the selection.
     let anim = &app.doc.scene.anim;
     app.anim.selected.retain(|k| anim.curve(k.id, &k.path).is_some_and(|c| c.key_at(k.frame).is_some()));
@@ -563,6 +576,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         let rows = rows(app);
         let axis = Axis::new(app, ui.max_rect());
         ruler(app, ui, &axis, &rows);
+        crate::sound_ui::waveform(app, ui, axis.x0, axis.x1, axis.t0, axis.t1);
         match app.anim.view {
             AnimView::Sheet => sheet(app, ui, &axis, &rows),
             AnimView::Curves => curves(app, ui, &axis, &rows),
@@ -649,6 +663,7 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
         if ui.button(tl!("Fit Range")).clicked() {
             app.anim.zoom = None;
         }
+        crate::sound_ui::controls(app, ui);
     });
 }
 

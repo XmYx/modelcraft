@@ -177,6 +177,20 @@ impl Shared {
                 let full = self.path(path, Access::Read)?;
                 *path = full.to_string_lossy().into_owned();
             }
+            // A reference names a file to read; reloading reads only files already referenced.
+            Command::Link(modelcraft_engine::LinkCommand::Add { path, .. } | modelcraft_engine::LinkCommand::Repath { path, .. }) => {
+                let full = self.path(path, Access::Read)?;
+                *path = full.to_string_lossy().into_owned();
+            }
+            Command::Link(_) => {}
+            Command::Rig(modelcraft_engine::RigCommand::ImportMotion { path, .. }) => {
+                let full = self.path(path, Access::Read)?;
+                *path = full.to_string_lossy().into_owned();
+            }
+            Command::Anim(modelcraft_engine::AnimCommand::SetSound { path: Some(path), .. }) => {
+                let full = self.path(path, Access::Read)?;
+                *path = full.to_string_lossy().into_owned();
+            }
             Command::Batch { commands, .. } => {
                 for c in commands {
                     self.permit(c)?;
@@ -195,13 +209,16 @@ impl Shared {
             | Command::SetMaterial { .. }
             | Command::SetPrimitive { .. }
             | Command::SetCageLevels { .. }
+            | Command::SetCageRenderLevels { .. }
             | Command::SetDeformer { .. }
             | Command::BindWrap { .. }
+            | Command::DeformerWeights { .. }
             | Command::AddStep { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
             | Command::Collapse { .. }
+            | Command::BakeToMesh { .. }
             | Command::BeginSculpt { .. }
             | Command::EndSculpt
             | Command::SculptStroke { .. }
@@ -215,7 +232,9 @@ impl Shared {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
+            | Command::SculptDeform { .. }
             | Command::TransferUvs { .. }
+            | Command::TransferAttributes { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }
             | Command::Anim(_)
@@ -224,9 +243,13 @@ impl Shared {
             | Command::Hair(_)
             | Command::Sim(_)
             | Command::Procedural(_)
+            | Command::Parts(_)
             | Command::Stage(_)
             | Command::Spline(_)
             | Command::Variant(_)
+            | Command::TraceClones { .. }
+            | Command::AttrGraph(_)
+            | Command::Pose(_)
             | Command::AddCloner { .. }
             | Command::SetCloner { .. }
             | Command::AddCloneModifier { .. }

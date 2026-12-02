@@ -1,0 +1,1 @@
+| 2026-12-01 | `modelcraft-cli` registers the fonts the app registers for the Text generator (egui's bundled faces and the craft-fonts faces embedded through `CRAFT_FONTS_DIR`, same names), so text can be made, rendered and baked headless and window-made text projects open without a missing-font error |

@@ -1,0 +1,1 @@
+| 2026-12-01 | Edge tags (creases, hard edges) stay on the edges that remain through Poke, Spin, Triangulate and Quadrangulate, borders included, and new edges start plain; Collapse, Bridge Edge Loops and Grid Fill are covered by the same tests |

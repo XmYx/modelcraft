@@ -105,11 +105,16 @@ impl Array {
         for mat in mats {
             let offset = positions.len() as u32;
             positions.extend(m.positions().iter().map(|p| mat.transform_point3(*p)));
+            // Custom normals turn with the copy (the inverse transpose; rebuilding normalizes).
+            let nmat = glam::Mat3::from_mat4(mat).inverse().transpose();
+            let nmat = if nmat.is_finite() { nmat } else { glam::Mat3::IDENTITY };
             polygons.extend(base_polys.iter().map(|p| Polygon {
                 verts: p.verts.iter().map(|v| v + offset).collect(),
                 uvs: p.uvs.clone(),
                 patch: p.patch,
                 colors: p.colors.clone(),
+                edges: p.edges.clone(),
+                normals: p.normals.as_ref().map(|ns| ns.iter().map(|n| nmat * *n).collect()),
             }));
         }
         crate::rebuild(positions, polygons)

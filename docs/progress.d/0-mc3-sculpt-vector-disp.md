@@ -1,0 +1,1 @@
+| 2026-12-01 | Bake Vector Displacement: the offsets sculpted on a detail level from its smooth surface, as 3D vectors in tangent or object space on the surface's UVs, written as a float EXR (`modelcraft_bake::vector_displacement_map`, `Document::sculpted_offsets`); tests and kittest |

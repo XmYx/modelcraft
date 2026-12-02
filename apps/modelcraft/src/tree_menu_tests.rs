@@ -64,7 +64,8 @@ fn the_statistics_come_with_a_view_readout_that_is_not_announced() {
     let readout = h
         .root()
         .query_all(egui_kittest::kittest::by())
-        .find(|n| n.accesskit_node().label().is_some_and(|l| l.contains("Eye ") && l.contains("vertical angle")))
+        // A label carries its text as its value (egui sets the name of a Label role as its value).
+        .find(|n| n.accesskit_node().value().is_some_and(|l| l.contains("Eye ") && l.contains("vertical angle")))
         .expect("a view readout");
     assert_eq!(readout.accesskit_node().live(), egui::accesskit::Live::Off, "orbiting must not announce");
     let lines = crate::view_header::view_lines(h.state(), 0);

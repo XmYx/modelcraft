@@ -17,7 +17,7 @@ use std::thread::JoinHandle;
 
 use egui::{Key, RichText};
 use modelcraft_engine::scene::ObjectId;
-use modelcraft_engine::scene::stage::{MAX_SIDE, OutputFormat, Pass, RenderConfig};
+use modelcraft_engine::scene::stage::{MAX_SIDE, OutputFormat, Pass, RenderConfig, ViewTransform};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::batch::{self, Frame, Job, Progress};
 use modelcraft_render::trace::Lighting;
@@ -417,6 +417,10 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             if r.changed() {
                 app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
             }
+            let r = ui.add_enabled(c.format == OutputFormat::Exr, egui::Checkbox::new(&mut c.exr_parts, tl!("One part per layer (multi-part EXR)")));
+            if r.changed() {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            }
             ui.horizontal(|ui| {
                 ui.label(tl!("Frames go to"));
                 // The text is kept while it is edited, and follows the project otherwise.
@@ -445,6 +449,23 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                 let r = ui.add(egui::DragValue::new(&mut c.exposure).speed(0.05).range(-16.0..=16.0));
                 set_name(ui, &r, tl!("Exposure (stops)"));
                 commit(app, &r, c);
+            });
+            ui.horizontal(|ui| {
+                ui.label(tl!("View transform"));
+                let name = |v: ViewTransform| match v {
+                    ViewTransform::Standard => tl!("Standard"),
+                    ViewTransform::FilmCurve => tl!("Film curve"),
+                };
+                let r = egui::ComboBox::from_id_salt("render-view-transform").selected_text(name(c.view)).show_ui(ui, |ui| {
+                    for v in ViewTransform::ALL {
+                        ui.selectable_value(&mut c.view, v, name(v));
+                    }
+                });
+                set_name(ui, &r.response, tl!("View transform"));
+                if c.view != app.doc.scene.render.view {
+                    app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+                    r.response.request_focus();
+                }
             });
             let r = ui.checkbox(&mut c.denoise, tl!("Denoise finished pictures"));
             if r.changed() {
