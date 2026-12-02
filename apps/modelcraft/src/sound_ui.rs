@@ -206,12 +206,12 @@ fn open_stream(play: Arc<Mutex<Play>>) -> Result<cpal::Stream, String> {
     let device = cpal::default_host().default_output_device().ok_or_else(|| tl!("no sound output device"))?;
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = usize::from(supported.channels()).max(1);
-    let rate = supported.sample_rate().0.max(1);
-    let config: cpal::StreamConfig = supported.clone().into();
-    let error = |e: cpal::StreamError| log::warn!("sound output: {e}");
+    let rate = supported.sample_rate().max(1);
+    let config: cpal::StreamConfig = supported.into();
+    let error = |e: cpal::Error| log::warn!("sound output: {e}");
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_output_stream(
-            &config,
+            config,
             move |out: &mut [f32], _| match play.lock() {
                 Ok(mut p) => p.fill(out, channels, rate),
                 Err(_) => out.iter_mut().for_each(|s| *s = 0.0),
@@ -222,7 +222,7 @@ fn open_stream(play: Arc<Mutex<Play>>) -> Result<cpal::Stream, String> {
         cpal::SampleFormat::I16 => {
             let mut buf: Vec<f32> = Vec::new();
             device.build_output_stream(
-                &config,
+                config,
                 move |out: &mut [i16], _| {
                     buf.resize(out.len(), 0.0);
                     match play.lock() {
