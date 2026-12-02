@@ -1697,9 +1697,7 @@ mod tests {
     #[test]
     fn a_push_sphere_dents_the_mesh_to_its_surface() {
         let m = Primitive::Plane { width: 4.0, depth: 4.0, segments: 20 }.build().unwrap();
-        let mut limits = Limits::default();
-        limits.fit_to_parent = false;
-        limits.size = Vec3::splat(100.0);
+        let limits = Limits { fit_to_parent: false, size: Vec3::splat(100.0), ..Limits::default() };
         let to_local = Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0));
         let one = |_: Vec3| 1.0;
         let mut pts = m.positions().to_vec();
