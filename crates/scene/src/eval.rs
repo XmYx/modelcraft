@@ -618,12 +618,12 @@ fn move_pieces(scene: &Scene, id: ObjectId, cloner: &crate::Cloner, source: &Pol
     if groups.is_empty() {
         return (m, vec!["the source has no faces to move as pieces".into()]);
     }
-    let mut set = modelcraft_clone::CloneSet::default();
-    set.instances = groups
+    let instances = groups
         .iter()
         .enumerate()
         .map(|(i, g)| modelcraft_clone::CloneInstance { matrix: Mat4::from_translation(g.centre), color: [1.0; 4], index: i as u32 })
         .collect();
+    let mut set = modelcraft_clone::CloneSet { instances, ..Default::default() };
     let problems = apply_modifiers(scene, id, cloner.seed, &mut set);
     let rest = m.positions().to_vec();
     let mut pts = rest.clone();
