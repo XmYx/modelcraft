@@ -1,0 +1,1 @@
+- Properties: tabs show one page at a time (Shift adds pages), and a Basic page sets the name, layer, visibility, see-through drawing and a display colour for the viewport.
