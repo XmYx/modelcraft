@@ -1,0 +1,1 @@
+- `modelcraft-cli render` draws smoke, fog and fire (try `builtin:campfire` and `builtin:mist`), and `--nodes` renders one picture on several machines that run `modelcraft-cli render-node`.
