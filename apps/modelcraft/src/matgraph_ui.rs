@@ -777,7 +777,7 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, nid: NodeId, node:
                             let _ = g.link(nid, port, None);
                             *p.discrete = true;
                         }
-                        for (src, name) in sources(&g, nid, port) {
+                        for (src, name) in sources(g, nid, port) {
                             if ui.selectable_label(current == Some(src), name).clicked() && current != Some(src) {
                                 match g.link(nid, port, Some(src)) {
                                     Ok(()) => *p.discrete = true,
