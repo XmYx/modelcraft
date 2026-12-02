@@ -180,7 +180,7 @@ fn any_curve() -> impl Strategy<Value = Curve> {
 
 fn any_field() -> impl Strategy<Value = Field> {
     (any_shape(), any_curve(), any::<bool>(), any_f32(), any_blend(), any_f32(), any::<bool>()).prop_map(
-        |(shape, curve, invert, strength, blend, opacity, enabled)| Field { shape, remap: Remap { curve, invert, strength }, blend, opacity, enabled },
+        |(shape, curve, invert, strength, blend, opacity, enabled)| Field { shape, remap: Remap { curve, invert, strength }, blend, opacity, enabled, time: TimeMode::Now },
     )
 }
 
