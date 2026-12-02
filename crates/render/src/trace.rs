@@ -251,9 +251,64 @@ impl modelcraft_matgraph::Resolver for FileImages {
     }
 }
 
-/// Compiled graphs kept between renders, most recent last.
-const GRAPH_CACHE_LEN: usize = 16;
-static GRAPH_CACHE: std::sync::Mutex<Vec<(u64, Arc<modelcraft_matgraph::Compiled>)>> = std::sync::Mutex::new(Vec::new());
+/// Compiled graphs kept between renders are bounded by the memory their maps take, not by
+/// their number: a scene with many distinct graphs (one per prop, say) must not evaluate every
+/// graph again for each frame of an animation. About 60 graphs with five 512² maps each fit.
+const GRAPH_CACHE_BYTES: usize = 1 << 30;
+/// A cap on entries as well, so many tiny graphs cannot make the lookups slow.
+const GRAPH_CACHE_ENTRIES: usize = 1024;
+
+/// Compiled graphs by key, most recent last, with the bytes their maps take.
+#[derive(Default)]
+struct GraphCache {
+    entries: Vec<(u64, Arc<modelcraft_matgraph::Compiled>, usize)>,
+    bytes: usize,
+}
+
+impl GraphCache {
+    const fn new() -> GraphCache {
+        GraphCache { entries: Vec::new(), bytes: 0 }
+    }
+
+    /// The entry for `key`, marked as the most recently used.
+    fn get(&mut self, key: u64) -> Option<Arc<modelcraft_matgraph::Compiled>> {
+        let i = self.entries.iter().position(|(k, ..)| *k == key)?;
+        let hit = self.entries.remove(i);
+        let compiled = hit.1.clone();
+        self.entries.push(hit);
+        Some(compiled)
+    }
+
+    /// Keep `compiled`, dropping the least recently used entries until it fits in `budget` bytes
+    /// and `max_entries`. A graph larger than the whole budget is not kept.
+    fn insert(&mut self, key: u64, compiled: Arc<modelcraft_matgraph::Compiled>, budget: usize, max_entries: usize) {
+        let size = compiled_bytes(&compiled);
+        if size > budget || max_entries == 0 {
+            return;
+        }
+        if let Some(i) = self.entries.iter().position(|(k, ..)| *k == key) {
+            let old = self.entries.remove(i);
+            self.bytes = self.bytes.saturating_sub(old.2);
+        }
+        while !self.entries.is_empty() && (self.bytes + size > budget || self.entries.len() >= max_entries) {
+            let old = self.entries.remove(0);
+            self.bytes = self.bytes.saturating_sub(old.2);
+        }
+        self.bytes += size;
+        self.entries.push((key, compiled, size));
+    }
+}
+
+/// The bytes a compiled graph's maps take.
+fn compiled_bytes(c: &modelcraft_matgraph::Compiled) -> usize {
+    [&c.base_color, &c.metallic, &c.roughness, &c.emission, &c.normal]
+        .into_iter()
+        .flatten()
+        .map(|m| m.rgb.len().saturating_mul(std::mem::size_of::<[f32; 3]>()))
+        .fold(std::mem::size_of::<modelcraft_matgraph::Compiled>(), usize::saturating_add)
+}
+
+static GRAPH_CACHE: std::sync::Mutex<GraphCache> = std::sync::Mutex::new(GraphCache::new());
 
 /// What a compiled graph depends on: the graph itself, the map size, whether pictures are read,
 /// and the size and time of each picture file it names.
@@ -283,19 +338,12 @@ pub fn compile_graph(
     let key = graph_key(graph, size, read_files);
     {
         let mut cache = GRAPH_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
-            let hit = cache.remove(i);
-            let compiled = hit.1.clone();
-            cache.push(hit);
+        if let Some(compiled) = cache.get(key) {
             return Ok(compiled);
         }
     }
     let compiled = Arc::new(if read_files { graph.compile(size, &FileImages::default())? } else { graph.compile(size, &modelcraft_matgraph::NoImages)? });
-    let mut cache = GRAPH_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-    if cache.len() >= GRAPH_CACHE_LEN {
-        cache.remove(0);
-    }
-    cache.push((key, compiled.clone()));
+    GRAPH_CACHE.lock().unwrap_or_else(|p| p.into_inner()).insert(key, compiled.clone(), GRAPH_CACHE_BYTES, GRAPH_CACHE_ENTRIES);
     Ok(compiled)
 }
 
@@ -525,6 +573,24 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
     bounds
 }
 
+/// An object's material for the path tracer with its linked `.mcmat` maps and its material
+/// graph applied; either one that cannot be read is reported and the plain parameters render.
+fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+    let mut converted = trace_material(&object.material);
+    if options.linked_materials
+        && let Some(path) = &object.material.linked
+        && let Err(e) = apply_linked(path, b, &mut converted)
+    {
+        log::warn!("linked material {path}: {e}; rendering its plain parameters");
+    }
+    if let Some(graph) = &object.material.graph
+        && let Err(e) = apply_graph(graph, options.linked_materials, b, &mut converted)
+    {
+        log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
+    }
+    converted
+}
+
 /// Build the scene the path tracer renders. Call `Document::sync_sculpt` first so an open sculpt
 /// session is included.
 pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<TraceScene, SceneError> {
@@ -545,19 +611,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         if mesh.face_count() == 0 {
             continue;
         }
-        let mut converted = trace_material(&object.material);
-        if options.linked_materials
-            && let Some(path) = &object.material.linked
-            && let Err(e) = apply_linked(path, &mut b, &mut converted)
-        {
-            log::warn!("linked material {path}: {e}; rendering its plain parameters");
-        }
-        if let Some(graph) = &object.material.graph
-            && let Err(e) = apply_graph(graph, options.linked_materials, &mut b, &mut converted)
-        {
-            log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
-        }
-        let material = b.add_material(converted)?;
+        let material = b.add_material(full_material(object, options, &mut b))?;
         b.add_mesh(&trace_mesh(&mesh), scene.world_matrix(id), material)?;
     }
     // Clones and particles: the one source mesh placed once per instance.
@@ -569,7 +623,10 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         }
         // The source object's own material, else the generator's.
         let owner = inst.source_object.and_then(|s| scene.get(s)).unwrap_or(object);
-        let material = b.add_material(trace_material(&owner.material))?;
+        // Linked maps and graphs too, as for any object; a tint scales the colour (or the
+        // colour map) the way the viewport does.
+        let converted = full_material(owner, options, &mut b);
+        let material = b.add_material(converted.clone())?;
         let data = trace_mesh(&inst.source);
         let world = scene.world_matrix(id);
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
@@ -583,11 +640,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                 match tints.get(&key) {
                     Some(m) => *m,
                     None => {
-                        let mut tinted = owner.material.clone();
-                        for k in 0..3 {
-                            tinted.base_color[k] *= f32::from(key[k]) / 16.0;
-                        }
-                        let m = b.add_material(trace_material(&tinted))?;
+                        let mut tinted = converted.clone();
+                        tinted.base_color *= Vec3::from_array(key.map(|k| f32::from(k) / 16.0));
+                        let m = b.add_material(tinted)?;
                         tints.insert(key, m);
                         m
                     }
@@ -719,6 +774,10 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "sample_mcmat_tests.rs"]
+mod sample_mcmat_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1262,6 +1321,64 @@ mod tests {
         assert!(!Arc::ptr_eq(&second, &compile_graph(&g, 16, false).unwrap()), "another size is another entry");
     }
 
+    /// The showcase's castle had about 30 distinct graphs; with a cache of 16 entries every frame
+    /// evaluated all of them again. Forty graphs at the render's map size now stay cached.
+    #[test]
+    fn many_distinct_graphs_stay_cached_between_frames() {
+        use modelcraft_matgraph::{Graph, NodeKind};
+        let graphs: Vec<Graph> = (0..40)
+            .map(|seed| {
+                let mut g = Graph::with_surface();
+                let surface = g.surface().map(|n| n.id).unwrap();
+                let noise = g.add(NodeKind::Noise { scale: 3.0, detail: 1, roughness: 0.5, seed: 9000 + seed }).unwrap();
+                g.link(surface, 0, Some(noise)).unwrap();
+                g.link(surface, 2, Some(noise)).unwrap();
+                g
+            })
+            .collect();
+        let first: Vec<_> = graphs.iter().map(|g| compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()).collect();
+        for (g, f) in graphs.iter().zip(&first) {
+            assert!(Arc::ptr_eq(f, &compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()), "the second frame reuses every graph");
+        }
+    }
+
+    #[test]
+    fn the_graph_cache_drops_the_least_recently_used_to_stay_in_its_budget() {
+        use modelcraft_matgraph::{Graph, NodeKind};
+        let compiled = |seed| {
+            let mut g = Graph::with_surface();
+            let surface = g.surface().map(|n| n.id).unwrap();
+            let noise = g.add(NodeKind::Noise { scale: 3.0, detail: 1, roughness: 0.5, seed }).unwrap();
+            g.link(surface, 2, Some(noise)).unwrap();
+            Arc::new(g.compile(16, &modelcraft_matgraph::NoImages).unwrap())
+        };
+        let one = compiled_bytes(&compiled(1));
+        assert!(one >= 16 * 16 * 12, "a 16² map counts its bytes: {one}");
+        let mut cache = GraphCache::new();
+        for k in 0..3 {
+            cache.insert(k, compiled(k as u32), 2 * one, 100);
+        }
+        assert_eq!(cache.entries.len(), 2, "only two fit in the budget");
+        assert!(cache.bytes <= 2 * one);
+        assert!(cache.get(0).is_none() && cache.get(1).is_some(), "the oldest went first");
+        // 1 is now the most recent, so 2 goes when 3 arrives.
+        cache.insert(3, compiled(3), 2 * one, 100);
+        assert!(cache.get(2).is_none() && cache.get(1).is_some() && cache.get(3).is_some());
+        // Too big for the whole budget: not kept, nothing dropped.
+        cache.insert(4, compiled(4), one - 1, 100);
+        assert!(cache.get(4).is_none());
+        // The entry cap holds as well.
+        let mut small = GraphCache::new();
+        for k in 0..5 {
+            small.insert(k, compiled(k as u32), usize::MAX, 3);
+        }
+        assert_eq!(small.entries.len(), 3);
+        // Inserting the same key again replaces it without counting it twice.
+        let before = small.bytes;
+        small.insert(4, compiled(4), usize::MAX, 3);
+        assert_eq!((small.entries.len(), small.bytes), (3, before));
+    }
+
     #[test]
     fn a_broken_graph_renders_the_flat_material_and_says_so() {
         use modelcraft_matgraph::{Graph, NodeKind};
@@ -1275,6 +1392,37 @@ mod tests {
         let t = export_scene(&s, &mut eval, &Camera::default(), &ExportOptions::default()).unwrap();
         assert_eq!(t.textures.len(), 0);
         assert!(t.triangle_count() > 0, "the object still renders");
+    }
+
+    /// The showcase's study: clones tinted by a modifier rendered in the source's colour, and a
+    /// clone's source with a material graph rendered flat. Clones now carry both.
+    #[test]
+    fn clones_keep_their_tint_and_their_source_graph() {
+        use modelcraft_matgraph::{Graph, NodeKind};
+        use modelcraft_scene::{Cloner, Modifier};
+        let mut s = Scene::new();
+        let gen_id = s.add("Clones", ObjectKind::Cloner { cloner: Cloner::default_of("linear").unwrap(), target: None }, None).unwrap();
+        let src = s
+            .add("Book", ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] }, Some(gen_id))
+            .unwrap();
+        let mut g = Graph::with_surface();
+        let surface = g.surface().map(|n| n.id).unwrap();
+        let noise = g.add(NodeKind::Noise { scale: 4.0, detail: 1, roughness: 0.5, seed: 5 }).unwrap();
+        g.link(surface, 0, Some(noise)).unwrap();
+        s.edit(src).unwrap().material = Material { base_color: [1.0; 4], graph: Some(Arc::new(g)), ..Material::default() };
+        let mut tint = Modifier::default_of("plain").unwrap();
+        tint.position = Vec3::ZERO;
+        tint.tint = [1.0, 0.0, 0.0];
+        tint.tint_mix = 1.0;
+        s.add("Tint", ObjectKind::CloneModifier { modifier: tint, target: None }, Some(gen_id)).unwrap();
+        let mut eval = Evaluator::new();
+        let inst = eval.evaluate(&s, gen_id).instances.unwrap();
+        assert!(inst.clones.instances.iter().all(|c| c.color[1] < 0.01), "the modifier tints every clone red");
+        let options = ExportOptions { lighting: Lighting::Sky(Vec3::ONE), ground: false, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        let tinted: Vec<_> = t.materials.iter().filter(|m| m.base_color.y < 0.01 && m.base_color.x > 0.9).collect();
+        assert!(!tinted.is_empty(), "a red material for the tinted clones: {:?}", t.materials.iter().map(|m| m.base_color).collect::<Vec<_>>());
+        assert!(tinted.iter().all(|m| m.base_color_texture.is_some()), "the tinted clones keep the graph's colour map");
     }
 
     #[test]
