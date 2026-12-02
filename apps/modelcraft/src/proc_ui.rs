@@ -21,11 +21,19 @@ pub enum ProcAction {
     PaintDeformerWeights,
     /// Pick the clones the selected clone modifier acts on, in the viewport (on, or off again).
     PickClones,
+    /// Make each piece of the selected fracture (each patch of its result) an object of its own.
+    SplitPieces,
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 5] =
-        [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights, ProcAction::PickClones];
+    pub const ALL: [ProcAction; 6] = [
+        ProcAction::BindWrap,
+        ProcAction::TracePaths,
+        ProcAction::ConnectClones,
+        ProcAction::PaintDeformerWeights,
+        ProcAction::PickClones,
+        ProcAction::SplitPieces,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -34,6 +42,7 @@ impl ProcAction {
             ProcAction::ConnectClones => tl!("Connect Clones"),
             ProcAction::PaintDeformerWeights => tl!("Paint Deformer Weights"),
             ProcAction::PickClones => tl!("Pick Clones"),
+            ProcAction::SplitPieces => tl!("Split into Piece Objects"),
         }
     }
 
@@ -44,6 +53,7 @@ impl ProcAction {
             ProcAction::ConnectClones => "clone.connect",
             ProcAction::PaintDeformerWeights => "deform.paint_weights",
             ProcAction::PickClones => "clone.pick",
+            ProcAction::SplitPieces => "fracture.pieces",
         }
     }
 }
@@ -74,6 +84,17 @@ pub fn cloner_target(app: &ModelApp) -> Option<ObjectId> {
 pub fn run(app: &mut ModelApp, a: ProcAction) {
     match a {
         ProcAction::PickClones => crate::clone_pick_ui::toggle(app),
+        ProcAction::SplitPieces => {
+            let id = app.selection.last().copied().filter(|id| app.doc.scene.get(*id).is_some_and(|o| o.kind.makes_geometry()));
+            match id {
+                None => app.status = tl!("Select a fracture (or another object made of pieces) to split"),
+                Some(id) => {
+                    if app.run(Command::Parts(modelcraft_engine::parts::PartsCommand::Pieces { id })) {
+                        app.status = tl!("Each piece is now an object of its own; the original is hidden");
+                    }
+                }
+            }
+        }
         ProcAction::PaintDeformerWeights => {
             let sel = app.selection.last().copied();
             crate::deformer_weights_ui::toggle(app, sel);

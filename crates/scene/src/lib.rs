@@ -1660,7 +1660,15 @@ impl Scene {
 
     pub fn generator_inputs(&self, id: ObjectId, generator: &generator::Generator) -> Vec<ObjectId> {
         let all = self.children(id).into_iter().filter(|c| self.get(*c).is_some_and(|o| o.kind.makes_geometry()));
-        if generator.takes_many() { all.take(MAX_GENERATOR_INPUTS).collect() } else { all.take(1).collect() }
+        // A fracture seeded by points reads its second object's points as well.
+        let n = if generator.takes_many() {
+            MAX_GENERATOR_INPUTS
+        } else if matches!(generator, generator::Generator::Fracture { from_points: true, .. }) {
+            2
+        } else {
+            1
+        };
+        all.take(n).collect()
     }
 
     pub fn visible(&self, id: ObjectId) -> bool {

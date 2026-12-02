@@ -29,6 +29,7 @@ pub fn groups() -> Vec<Group> {
     generators.extend(ARRAYS.iter().map(|a| Action::AddArray(a)));
     generators.push(Action::AddSymmetry);
     generators.extend(modelcraft_engine::scene::generator::KINDS.iter().map(|g| Action::AddGenerator(g)));
+    generators.push(Action::Proc(crate::proc_ui::ProcAction::SplitPieces));
     generators.push(Action::AddGroup);
     let mut clones: Vec<Action> = CLONERS.iter().map(|c| Action::AddCloner(c)).collect();
     clones.extend(MODIFIERS.iter().map(|m| Action::AddCloneModifier(m)));
