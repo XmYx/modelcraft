@@ -21,11 +21,19 @@ pub enum ProcAction {
     PaintDeformerWeights,
     /// Pick the clones the selected clone modifier acts on, in the viewport (on, or off again).
     PickClones,
+    /// Simulate the clones of the selected Dynamics clone modifier's generator as rigid bodies.
+    SimulateClones,
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 5] =
-        [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights, ProcAction::PickClones];
+    pub const ALL: [ProcAction; 6] = [
+        ProcAction::BindWrap,
+        ProcAction::TracePaths,
+        ProcAction::ConnectClones,
+        ProcAction::PaintDeformerWeights,
+        ProcAction::PickClones,
+        ProcAction::SimulateClones,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -34,6 +42,7 @@ impl ProcAction {
             ProcAction::ConnectClones => tl!("Connect Clones"),
             ProcAction::PaintDeformerWeights => tl!("Paint Deformer Weights"),
             ProcAction::PickClones => tl!("Pick Clones"),
+            ProcAction::SimulateClones => tl!("Simulate Clones"),
         }
     }
 
@@ -44,6 +53,7 @@ impl ProcAction {
             ProcAction::ConnectClones => "clone.connect",
             ProcAction::PaintDeformerWeights => "deform.paint_weights",
             ProcAction::PickClones => "clone.pick",
+            ProcAction::SimulateClones => "clone.simulate",
         }
     }
 }
@@ -74,6 +84,21 @@ pub fn cloner_target(app: &ModelApp) -> Option<ObjectId> {
 pub fn run(app: &mut ModelApp, a: ProcAction) {
     match a {
         ProcAction::PickClones => crate::clone_pick_ui::toggle(app),
+        ProcAction::SimulateClones => {
+            let scene = &app.doc.scene;
+            let is_dynamics =
+                |id: ObjectId| matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::CloneModifier { modifier, .. }) if modifier.kind() == "dynamics");
+            // The selected Dynamics modifier, or the first one in the selected clone generator.
+            let id = app.selection.last().copied().and_then(|s| if is_dynamics(s) { Some(s) } else { scene.children(s).into_iter().find(|c| is_dynamics(*c)) });
+            match id {
+                None => app.status = tl!("Select a Dynamics clone modifier (or its clone generator) to simulate"),
+                Some(id) => {
+                    if app.run(Command::SimulateClones { id }) {
+                        app.status = tl!("Clones simulated: play the timeline to see them fall");
+                    }
+                }
+            }
+        }
         ProcAction::PaintDeformerWeights => {
             let sel = app.selection.last().copied();
             crate::deformer_weights_ui::toggle(app, sel);

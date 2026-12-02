@@ -1439,6 +1439,7 @@ impl Document {
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
             Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::SimulateClones { id } => crate::clone_dynamics::simulate(self, *id, &mut out)?,
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,

@@ -22,6 +22,7 @@ pub fn mode_label(kind: &str) -> String {
         "delay" => tl!("Delay"),
         "target" => tl!("Target"),
         "formula" => tl!("Formula"),
+        "dynamics" => tl!("Dynamics"),
         _ => kind.to_string(),
     }
 }
@@ -71,6 +72,8 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
     let mut drags: Vec<egui::Response> = Vec::new();
     // Direct changes (combos, checkboxes) commit at once; drags commit when released.
     let mut discrete = false;
+    // The Dynamics mode's Simulate Clones button, run after the fields are drawn.
+    let mut simulate = false;
 
     let labels: Vec<String> = MODES.iter().map(|k| mode_label(k)).collect();
     let current = MODES.iter().position(|k| *k == q.kind()).unwrap_or(0);
@@ -151,6 +154,38 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
                 discrete = true;
             }
         }
+        Mode::Dynamics { floor, bounce, friction, baked } => {
+            let mut has_floor = floor.is_some();
+            if ui.checkbox(&mut has_floor, tl!("Floor")).changed() {
+                *floor = has_floor.then_some(0.0);
+                discrete = true;
+            }
+            if let Some(f) = floor {
+                ui.horizontal(|ui| drags.push(drag(ui, f, 0.01, -100_000.0..=100_000.0, tl!("Floor height"))));
+            }
+            ui.horizontal(|ui| drags.push(drag(ui, bounce, 0.01, 0.0..=1.0, tl!("Bounce"))));
+            ui.horizontal(|ui| drags.push(drag(ui, friction, 0.01, 0.0..=10.0, tl!("Friction"))));
+            let action = crate::actions::Action::Proc(crate::proc_ui::ProcAction::SimulateClones);
+            if ui.button(action.label()).clicked() {
+                simulate = true;
+            }
+            match baked {
+                Some(b) => {
+                    ui.label(
+                        RichText::new(crate::tlf!("Simulated: {clones} clones over {frames} frames.", clones = b.clones, frames = b.frames()))
+                            .color(theme::TEXT_DIM)
+                            .small(),
+                    );
+                    if ui.button(tl!("Clear Simulation")).clicked() {
+                        *baked = None;
+                        discrete = true;
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(tl!("Not simulated yet: the clones stay where the layout puts them.")).color(theme::TEXT_DIM).small());
+                }
+            }
+        }
         Mode::Formula { expr } => {
             let clones = app
                 .doc
@@ -223,6 +258,11 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
             || Command::SetCloneModifier { id, modifier: q, target: t },
             id,
         );
+    }
+
+    if simulate {
+        app.select_only(id);
+        app.act(&ui.ctx().clone(), crate::actions::Action::Proc(crate::proc_ui::ProcAction::SimulateClones));
     }
 
     crate::clone_weights_ui::section(app, ui, id, &modifier, target);
