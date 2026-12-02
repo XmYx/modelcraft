@@ -204,6 +204,8 @@ fn several_nodes_render_the_picture_one_machine_would() {
 struct Flaky {
     inner: Box<dyn Node + Send>,
     good_chunks: u32,
+    /// Set once it has failed.
+    failed: Arc<AtomicBool>,
 }
 
 impl Node for Flaky {
@@ -215,6 +217,7 @@ impl Node for Flaky {
     }
     fn render(&mut self, first_sample: u32, samples: u32, cancel: &AtomicBool) -> Result<Film, String> {
         if self.good_chunks == 0 {
+            self.failed.store(true, Ordering::SeqCst);
             return Err("out of memory".into());
         }
         self.good_chunks -= 1;
@@ -223,7 +226,7 @@ impl Node for Flaky {
 }
 
 /// A node that returns films of the wrong sample count.
-struct Short(Box<dyn Node + Send>);
+struct Short(Box<dyn Node + Send>, Arc<AtomicBool>);
 
 impl Node for Short {
     fn label(&self) -> String {
@@ -233,7 +236,33 @@ impl Node for Short {
         self.0.prepare(payload)
     }
     fn render(&mut self, first_sample: u32, samples: u32, cancel: &AtomicBool) -> Result<Film, String> {
+        self.1.store(true, Ordering::SeqCst);
         self.0.render(first_sample, samples.saturating_sub(1).max(1), cancel)
+    }
+}
+
+/// A healthy node that starts only once the faulty nodes have had their turn, so the test does
+/// not depend on which thread the machine runs first (under load the healthy node could
+/// otherwise take every chunk before the others ask for one). It gives up waiting after a
+/// minute, and the test's own checks then say what went wrong.
+struct Patient {
+    inner: Box<dyn Node + Send>,
+    wait_for: Vec<Arc<AtomicBool>>,
+}
+
+impl Node for Patient {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+    fn prepare(&mut self, payload: &[u8]) -> Result<Prepared, String> {
+        self.inner.prepare(payload)
+    }
+    fn render(&mut self, first_sample: u32, samples: u32, cancel: &AtomicBool) -> Result<Film, String> {
+        let start = std::time::Instant::now();
+        while !self.wait_for.iter().all(|f| f.load(Ordering::SeqCst)) && start.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.inner.render(first_sample, samples, cancel)
     }
 }
 
@@ -241,7 +270,12 @@ impl Node for Short {
 fn a_node_that_fails_costs_only_its_chunk() {
     let single = render_image(Arc::new(build(b"cornell").unwrap().0), settings(), 16).unwrap();
     let job = FarmJob { payload: b"cornell", expected: expected("cornell"), samples: 16, chunk: 2 };
-    let nodes: Vec<Box<dyn Node + Send>> = vec![Box::new(Flaky { inner: cpu(), good_chunks: 1 }), Box::new(Short(cpu())), cpu()];
+    let (flaky_failed, short_tried) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let nodes: Vec<Box<dyn Node + Send>> = vec![
+        Box::new(Flaky { inner: cpu(), good_chunks: 1, failed: flaky_failed.clone() }),
+        Box::new(Short(cpu(), short_tried.clone())),
+        Box::new(Patient { inner: cpu(), wait_for: vec![flaky_failed, short_tried] }),
+    ];
     let (film, report) = with_nodes(nodes, TOKEN, |nodes| render(&job, nodes, None, &options(), &AtomicBool::new(false), &quiet).unwrap());
     assert!(mse(&film.mean(), &single.mean()) < 1e-10);
     assert_eq!(report.nodes[0].samples, 2);
@@ -250,7 +284,7 @@ fn a_node_that_fails_costs_only_its_chunk() {
     assert_eq!((report.nodes[2].samples, report.nodes[2].error.clone()), (14, None));
 
     // When every node fails, what arrived in order is handed back with the reasons.
-    let nodes: Vec<Box<dyn Node + Send>> = vec![Box::new(Flaky { inner: cpu(), good_chunks: 3 })];
+    let nodes: Vec<Box<dyn Node + Send>> = vec![Box::new(Flaky { inner: cpu(), good_chunks: 3, failed: Arc::default() })];
     let failed = with_nodes(nodes, TOKEN, |nodes| render(&job, nodes, None, &options(), &AtomicBool::new(false), &quiet));
     match failed {
         Err(FarmError::Incomplete { done, wanted, reason, film, report }) => {
