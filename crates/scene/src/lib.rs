@@ -1683,17 +1683,24 @@ impl Scene {
     /// The falloff fields inside `id` (a deformer), each with the matrix taking the deformer's
     /// frame into its own. Hidden fields are off.
     pub fn field_stack(&self, id: ObjectId) -> FieldStack {
+        self.field_stack_from(id, Mat4::IDENTITY)
+    }
+
+    /// The falloff fields inside `id`, each frame taking points through `into` (a matrix into
+    /// `id`'s own space, such as a clone modifier's inverse transform) first. A timed field is read
+    /// where its animation had it at each moment it asks for.
+    pub fn field_stack_from(&self, id: ObjectId, into: Mat4) -> FieldStack {
         let mut stack = FieldStack::new();
         for c in self.children(id) {
             let Some(o) = self.get(c) else { continue };
             if let (true, ObjectKind::Field { field }) = (o.visible, &o.kind) {
                 if field.time.is_now() {
-                    stack.push(o.transform.matrix().inverse(), field.clone());
+                    stack.push(o.transform.matrix().inverse() * into, field.clone());
                 } else {
                     // A timed field is read where its animation put it at each moment.
                     let fps = if self.anim.time.fps.is_finite() && self.anim.time.fps > 0.0 { self.anim.time.fps } else { 24.0 };
                     let (moments, reduce) = field.time.moments(self.anim.frame / fps);
-                    let frames: Vec<Mat4> = moments.iter().map(|t| self.transform_at(c, t * fps).unwrap_or(o.transform).matrix().inverse()).collect();
+                    let frames: Vec<Mat4> = moments.iter().map(|t| self.transform_at(c, t * fps).unwrap_or(o.transform).matrix().inverse() * into).collect();
                     stack.push_timed(&frames, reduce, field.clone());
                 }
             }
