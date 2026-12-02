@@ -17,7 +17,8 @@ use modelcraft_render::{Camera, Projection};
 
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
-                                    interior, night-street, studio, showcase, water, furnace. A .exr output also holds
+                                    interior, night-street, studio, showcase, water, furnace, campfire
+                                    (fire and smoke), mist (a room of fog). A .exr output also holds
                                     the feature images (albedo, normal, depth, motion, variance)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
@@ -311,7 +312,9 @@ pub fn parse_restir(a: &[String]) -> Result<RestirSettings, String> {
 
 /// A built-in scene by name.
 pub fn builtin(name: &str) -> Result<Scene, String> {
-    scenes::by_name(name).ok_or_else(|| format!("unknown built-in scene {name:?} ({}, furnace)", scenes::BENCHMARKS.join(", ")))?.map_err(|e| e.to_string())
+    scenes::by_name(name)
+        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, furnace, campfire, mist)", scenes::BENCHMARKS.join(", ")))?
+        .map_err(|e| e.to_string())
 }
 
 /// The view that frames the document and the lighting the arguments ask for; `--camera` picks
@@ -429,12 +432,9 @@ pub fn open_gpu(hardware_rays: bool) -> Option<GpuContext> {
     GpuContext::new()
 }
 
-/// Render `scene` with the device the arguments ask for.
-pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
-    if args.wide_bvh && !scene.enable_wide_bvh() {
-        eprintln!("note: this scene's tree does not fit the 8-wide form; using the binary tree");
-    }
-    let settings = RenderSettings {
+/// The engine's settings for the arguments.
+pub fn render_settings(args: &RenderArgs) -> RenderSettings {
+    RenderSettings {
         width: args.width,
         height: args.height,
         integrator: IntegratorSettings {
@@ -448,7 +448,15 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
         },
         seed: args.seed,
         ..RenderSettings::default()
-    };
+    }
+}
+
+/// Render `scene` with the device the arguments ask for.
+pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
+    if args.wide_bvh && !scene.enable_wide_bvh() {
+        eprintln!("note: this scene's tree does not fit the 8-wide form; using the binary tree");
+    }
+    let settings = render_settings(args);
     let gpu = match args.device {
         Device::Cpu => None,
         Device::Gpu => Some(open_gpu(args.hardware_rays).ok_or("no GPU adapter is available; use --device cpu")?),
@@ -496,10 +504,7 @@ pub fn write_exr(
 
 /// The whole command: load or build the scene, render, write the image, describe the run.
 pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -> Result<Document, String>) -> Result<serde_json::Value, String> {
-    let lower = out.to_ascii_lowercase();
-    if !(lower.ends_with(".png") || lower.ends_with(".exr")) {
-        return Err(format!("{out}: the output must be a .png or .exr file"));
-    }
+    check_output(out)?;
     let t = Instant::now();
     if let Some(range) = args.frames {
         if source.starts_with("builtin:") {
@@ -513,7 +518,18 @@ pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -
     };
     let build_seconds = t.elapsed().as_secs_f64();
     let triangles = scene.triangle_count();
-    let mut report = render(scene, args)?;
+    finish(out, args, render(scene, args)?, triangles, build_seconds)
+}
+
+/// The picture formats the command writes.
+pub fn check_output(out: &str) -> Result<(), String> {
+    let lower = out.to_ascii_lowercase();
+    if lower.ends_with(".png") || lower.ends_with(".exr") { Ok(()) } else { Err(format!("{out}: the output must be a .png or .exr file")) }
+}
+
+/// Filter the rendered film when asked to, write the picture and describe the run.
+pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize, build_seconds: f64) -> Result<serde_json::Value, String> {
+    let lower = out.to_ascii_lowercase();
     if args.denoise != DenoiseMode::Off {
         let t = Instant::now();
         let image = report.film.denoise(args.denoise).map_err(|e| e.to_string())?;
