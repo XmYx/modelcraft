@@ -1,0 +1,1 @@
+- A Smooth Cage can subdivide more for final renders than in the viewport (Properties ▸ Own render levels).

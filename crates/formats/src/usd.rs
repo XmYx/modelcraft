@@ -7,11 +7,14 @@
 //! stage's `upAxis` and `metersPerUnit`.
 //!
 //! Written from the public USD documentation: the ASCII (`usda`) file format and its grammar, the
-//! `UsdGeom` schemas (`Xform`, `Mesh`, `xformOp`), `UsdShade` and `UsdPreviewSurface`. It reads
-//! one layer. Layer composition (references, payloads, sublayers, variants), time samples beyond
-//! the first, instancing, USD's other geometry types, skeletons, lights and cameras are left out
-//! and each is reported as a warning. Binary crate files (`.usdc`) and `.usdz` packages are not
-//! read: they are named in the error so the user can save a `.usda` from the other application.
+//! `UsdGeom` schemas (`Xform`, `Mesh`, `xformOp`), `UsdShade` and `UsdPreviewSurface`, and the
+//! composition rules. A stage is composed from its layer stack (sublayers), references and
+//! payloads to other layers or to prims of the same layer, and the selected variants of variant
+//! sets ([`compose`]); `.usdz` packages are read with the layers inside them, and written with
+//! [`package`]. Inherits and specializes, time samples beyond the first, instancing, USD's other
+//! geometry types, skeletons, lights and cameras are left out and each is reported as a warning.
+//! Binary layers (`.usdc`) are read through `craft-usd` and compose like text ones
+//! ([`crate_file`]); they are not written.
 //!
 //! The reader is bounded: the input size, the number of values read, the prim count and depth and
 //! every face and index are checked, so a hostile file is an error, not an allocation.
@@ -54,6 +57,8 @@ enum Value {
     /// An identifier such as `None` or a token written bare.
     Ident(String),
     Path(String),
+    /// `@file@` or `@file@</Prim>`: an asset path and the prim in it that is meant ("" for none).
+    Asset(String, String),
     Tuple(Vec<Value>),
     /// An array of numbers.
     Nums(Vec<f64>),
@@ -79,7 +84,7 @@ impl Value {
     }
     fn text(&self) -> Option<&str> {
         match self {
-            Value::Text(s) | Value::Ident(s) => Some(s),
+            Value::Text(s) | Value::Ident(s) | Value::Asset(s, _) => Some(s),
             _ => None,
         }
     }
@@ -92,13 +97,23 @@ struct Attr {
     meta: Vec<(String, Value)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Prim {
     kind: String,
     name: String,
+    /// `def` (true), or only `over` opinions so far (false): a prim nothing defines is not part
+    /// of the scene.
+    defined: bool,
     attrs: Vec<Attr>,
     rels: Vec<(String, Option<Value>)>,
     children: Vec<Prim>,
+    /// References and payloads, strongest first: the layer (by its id once loaded; "" for the
+    /// layer the prim is in) and the prim path in it ("" for its default prim).
+    arcs: Vec<(String, String)>,
+    /// Variant selections, `variants = { string set = "choice" }`.
+    selections: Vec<(String, String)>,
+    /// Variant sets: their name and each variant's name and body.
+    variant_sets: Vec<(String, Vec<(String, Prim)>)>,
 }
 
 impl Prim {
@@ -312,6 +327,26 @@ struct Parser<'a> {
     prims: usize,
     warnings: Vec<String>,
     stage: Stage,
+    sublayers: Vec<String>,
+    default_prim: Option<String>,
+}
+
+/// Most references, payloads or sublayers one prim or layer names.
+const MAX_ARCS: usize = 64;
+
+/// The layers and prims a `references`, `payload` or `subLayers` value names, in order.
+fn arcs(v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Asset(file, prim) => out.push((file.clone(), prim.clone())),
+        // An internal reference: a prim of the same layer stack.
+        Value::Path(prim) => out.push((String::new(), prim.clone())),
+        Value::List(items) => {
+            for i in items.iter().take(MAX_ARCS) {
+                arcs(i, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Parser<'_> {
@@ -340,10 +375,13 @@ impl Parser<'_> {
             Tok::Str(s) => Ok(Value::Text(s)),
             // `@file.usda@</Prim>`: an asset with the prim in it that is meant.
             Tok::Asset(s) => {
-                if matches!(self.lx.peek()?, Tok::Path(_)) {
-                    self.lx.next()?;
+                let mut prim = String::new();
+                if matches!(self.lx.peek()?, Tok::Path(_))
+                    && let Tok::Path(p) = self.lx.next()?
+                {
+                    prim = p;
                 }
-                Ok(Value::Text(s))
+                Ok(Value::Asset(s, prim))
             }
             Tok::Path(p) => Ok(Value::Path(p)),
             Tok::Ident(i) => Ok(match i.as_str() {
@@ -514,19 +552,38 @@ impl Parser<'_> {
             other => return bad(format!("a prim needs a type or a name, found {other:?}")),
         }
         let meta = self.meta()?;
-        for (k, _) in &meta {
-            if matches!(k.as_str(), "references" | "payload" | "inherits" | "specializes" | "variantSets" | "variants") {
-                self.warn(format!("`{}` on prim `{}` is not composed", k, prim.name));
+        let mut payloads = Vec::new();
+        for (k, v) in meta {
+            match k.as_str() {
+                "references" => arcs(&v, &mut prim.arcs),
+                "payload" => arcs(&v, &mut payloads),
+                "variants" => {
+                    if let Value::Dict(d) = v {
+                        prim.selections.extend(d.into_iter().filter_map(|(set, v)| Some((set, v.text()?.to_string()))).take(64));
+                    }
+                }
+                "inherits" | "specializes" => self.warn(format!("`{}` on prim `{}` is not composed", k, prim.name)),
+                _ => {}
             }
         }
+        // Payloads are weaker than references.
+        prim.arcs.extend(payloads);
+        prim.arcs.truncate(MAX_ARCS);
+        prim.defined = specifier == "def";
+        self.body(&mut prim, depth)?;
+        Ok(if specifier == "class" { None } else { Some(prim) })
+    }
+
+    /// `{ statements }`: a prim's or a variant's body.
+    fn body(&mut self, prim: &mut Prim, depth: usize) -> Result<()> {
         self.expect('{')?;
         while !self.punct('}')? {
             if matches!(self.lx.peek()?, Tok::End) {
                 return bad(format!("prim `{}` is not closed", prim.name));
             }
-            self.statement(&mut prim, depth)?;
+            self.statement(prim, depth)?;
         }
-        Ok(if specifier == "def" { Some(prim) } else { None })
+        Ok(())
     }
 
     fn warn(&mut self, m: String) {
@@ -547,10 +604,30 @@ impl Parser<'_> {
                 }
             }
             "variantSet" => {
-                self.warn("variant sets are not read".into());
-                self.lx.next()?; // name
+                // `variantSet "name" = { "variant" [(meta)] { body } … }`
+                let Tok::Str(set) = self.lx.next()? else { return bad("a variant set needs a name in quotes") };
                 self.expect('=')?;
-                self.value(0)?;
+                self.expect('{')?;
+                let mut variants = Vec::new();
+                while !self.punct('}')? {
+                    let Tok::Str(name) = self.lx.next()? else { return bad(format!("variant set `{set}` holds something other than variants")) };
+                    if depth + 1 >= MAX_DEPTH {
+                        return Err(FormatError::Unsupported(format!("USD: prims nest deeper than {MAX_DEPTH}")));
+                    }
+                    self.prims += 1;
+                    if self.prims > MAX_PRIMS {
+                        return Err(FormatError::Unsupported(format!("USD: more than {MAX_PRIMS} prims")));
+                    }
+                    self.meta()?;
+                    let mut body = Prim { name: parent.name.clone(), ..Prim::default() };
+                    self.body(&mut body, depth + 1)?;
+                    if variants.len() < 256 {
+                        variants.push((name, body));
+                    }
+                }
+                if parent.variant_sets.len() < 64 {
+                    parent.variant_sets.push((set, variants));
+                }
             }
             "prepend" | "append" | "add" | "delete" | "reorder" => {
                 // A list edit of a relationship or attribute: parse what follows as a statement.
@@ -612,7 +689,12 @@ impl Parser<'_> {
             match (k.as_str(), v) {
                 ("upAxis", v) => self.stage.z_up = v.text() == Some("Z"),
                 ("metersPerUnit", Value::Num(n)) if *n > 0.0 && n.is_finite() => self.stage.metres_per_unit = Some(*n),
-                ("subLayers", _) => self.warn("sublayers are not read".into()),
+                ("subLayers", v) => {
+                    let mut layers = Vec::new();
+                    arcs(v, &mut layers);
+                    self.sublayers = layers.into_iter().map(|(asset, _)| asset).filter(|a| !a.is_empty()).take(MAX_ARCS).collect();
+                }
+                ("defaultPrim", v) => self.default_prim = v.text().map(str::to_string),
                 _ => {}
             }
         }
@@ -902,40 +984,57 @@ impl Build<'_> {
             matches!(c.kind.as_str(), "Material" | "Shader" | "NodeGraph")
                 || (c.kind == "Scope" && !c.children.is_empty() && c.children.iter().all(|k| k.kind == "Material"))
         };
-        for c in p.children.iter().filter(|c| !resources(c)) {
+        let shown = |c: &Prim| c.value("visibility").and_then(Value::text) != Some("invisible");
+        for c in p.children.iter().filter(|c| c.defined && !resources(c) && shown(c)) {
             self.node(c, &path, Some(me), warnings)?;
         }
         Ok(())
     }
 }
 
-/// Read a `.usda` file into the neutral scene, and what the stage says about axes and units.
+/// Read one `.usda` layer into the neutral scene, and what the stage says about axes and units.
+/// Other layers it names (sublayers, references, payloads) are reported as missing; use
+/// [`read_with`] to read them.
 pub fn read(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
-    if bytes.starts_with(b"PXR-USDC") {
-        return Err(FormatError::Unsupported("USD: this is a binary crate file (.usdc); save it as .usda from the application that made it".into()));
-    }
-    if bytes.starts_with(b"PK\x03\x04") {
-        return Err(FormatError::Unsupported("USD: .usdz packages are not read; unpack it and open the .usda inside".into()));
-    }
+    read_with(bytes, limits, &mut |_| None)
+}
+
+/// Read a `.usda` layer or a `.usdz` package with everything it composes: sublayers, references
+/// and payloads (to other layers and to prims of the same layer) and variant selections. Other
+/// layers are asked of `resolve` by their path relative to the first layer's folder; paths that
+/// are absolute or climb above that folder are refused. A package's layers come from the package.
+pub fn read_with(bytes: &[u8], limits: &cm::Limits, resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<(cm::Scene, Stage)> {
     if bytes.len() > limits.max_data_bytes {
         return Err(FormatError::Unsupported(format!("USD: file larger than {} bytes", limits.max_data_bytes)));
     }
-    let head = String::from_utf8_lossy(bytes.get(..bytes.len().min(32)).unwrap_or_default()).to_ascii_lowercase();
-    if !head.starts_with("#usda") {
-        return bad("the file does not start with `#usda`");
+    if bytes.starts_with(b"PK\x03\x04") {
+        return compose::read_package(bytes, limits);
     }
-    let mut p = Parser { lx: Lexer::new(bytes), prims: 0, warnings: Vec::new(), stage: Stage::default() };
-    let roots = p.layer()?;
-    let mut warnings = std::mem::take(&mut p.warnings);
-    let stage = p.stage;
+    compose::read_root(bytes, ROOT_LAYER, limits, resolve)
+}
+
+/// A `.usdz` package holding one text layer, `scene.usda`, stored and 64-byte aligned as the
+/// package format asks.
+pub fn package(layer: &[u8]) -> Result<Vec<u8>> {
+    let zip_err = |e: craft_zip::Error| FormatError::Malformed(format!("USD package (.usdz): {e}"));
+    let mut w = craft_zip::Writer::new();
+    w.add_stored_aligned("scene.usda", layer, 64).map_err(zip_err)?;
+    w.finish().map_err(zip_err)
+}
+
+/// The id of a layer read from bytes: a file name in the folder other layers are resolved from.
+const ROOT_LAYER: &str = "root.usda";
+
+/// The scene of composed prims.
+fn build(roots: &[Prim], stage: Stage, mut warnings: Vec<String>, limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
     // Material prims by path.
     let mut all = Vec::new();
-    for r in &roots {
+    for r in roots.iter().filter(|r| r.defined) {
         paths(r, "", &mut all);
     }
     let mut build = Build { scene: cm::Scene::default(), limits, materials: HashMap::new(), bindings: Vec::new(), names: Vec::new() };
     for path in &all {
-        let prim = find(&roots, path);
+        let prim = find(roots, path);
         if let Some(m) = prim.filter(|m| m.kind == "Material") {
             if build.scene.materials.len() >= limits.max_materials {
                 return Err(FormatError::Unsupported("USD: too many materials".into()));
@@ -944,7 +1043,7 @@ pub fn read(bytes: &[u8], limits: &cm::Limits) -> Result<(cm::Scene, Stage)> {
             build.materials.insert(path.clone(), build.scene.materials.len() - 1);
         }
     }
-    for r in &roots {
+    for r in roots.iter().filter(|r| r.defined && r.value("visibility").and_then(Value::text) != Some("invisible")) {
         build.node(r, "", None, &mut warnings)?;
     }
     for (mesh, path) in std::mem::take(&mut build.bindings) {
@@ -998,6 +1097,19 @@ fn matrix_text(m: Mat4) -> String {
 /// unit. One `Xform` per item with its transform, a `Mesh` child where the item has a mesh, and
 /// a `UsdPreviewSurface` material per mesh under `/Materials`.
 pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    write_with(items, z_up, metres_per_unit, &Skip::default())
+}
+
+/// What the base of a file with variants leaves for the variants to say: USD's local opinions
+/// are stronger than variant opinions, so a value that varies must not be written outside them.
+#[derive(Default)]
+struct Skip {
+    transform: std::collections::HashSet<usize>,
+    points: std::collections::HashSet<usize>,
+    color: std::collections::HashSet<usize>,
+}
+
+fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> Result<Vec<u8>> {
     let mut o = String::new();
     let _ = write!(
         o,
@@ -1014,12 +1126,14 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
         }
         let name = format!("M{}_{}", i, ident(&it.name));
         let c = it.material.base_color;
+        let colour = if skip.color.contains(&i) {
+            String::new()
+        } else {
+            format!("                color3f inputs:diffuseColor = ({}, {}, {})\n", f(c[0]), f(c[1]), f(c[2]))
+        };
         let _ = write!(
             mats,
-            "        def Material \"{name}\"\n        {{\n            token outputs:surface.connect = </World/Materials/{name}/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {{\n                uniform token info:id = \"UsdPreviewSurface\"\n                color3f inputs:diffuseColor = ({}, {}, {})\n                float inputs:metallic = {}\n                float inputs:roughness = {}\n                float inputs:opacity = {}\n                token outputs:surface\n            }}\n        }}\n",
-            f(c[0]),
-            f(c[1]),
-            f(c[2]),
+            "        def Material \"{name}\"\n        {{\n            token outputs:surface.connect = </World/Materials/{name}/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {{\n                uniform token info:id = \"UsdPreviewSurface\"\n{colour}                float inputs:metallic = {}\n                float inputs:roughness = {}\n                float inputs:opacity = {}\n                token outputs:surface\n            }}\n        }}\n",
             f(it.material.metallic),
             f(it.material.roughness),
             f(c[3])
@@ -1059,10 +1173,12 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
                 let name = if *n == 0 { base } else { format!("{base}_{n}") };
                 *n += 1;
                 let _ = writeln!(o, "{pad}def Xform \"{name}\"\n{pad}{{");
-                let _ = writeln!(o, "{pad}    matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+                if !skip.transform.contains(&i) {
+                    let _ = writeln!(o, "{pad}    matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+                }
                 let _ = writeln!(o, "{pad}    uniform token[] xformOpOrder = [\"xformOp:transform\"]");
                 if let Some(mesh) = it.mesh.as_ref().filter(|m| m.face_count() > 0) {
-                    mesh_prim(&mut o, mesh, mat_names.get(&i).map(String::as_str), d + 1);
+                    mesh_prim(&mut o, mesh, mat_names.get(&i).map(String::as_str), d + 1, !skip.points.contains(&i));
                 }
                 stack.push(Step::Close(d));
                 if let Some(kids) = children.get(&Some(i)) {
@@ -1075,7 +1191,141 @@ pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<
     Ok(o.into_bytes())
 }
 
-fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<&str>, d: usize) {
+/// The prim path each item is written at by [`write_in`] (`/World/...`), by the same naming.
+fn prim_paths(items: &[Item]) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = vec![None; items.len()];
+    let mut used: HashMap<(Option<usize>, String), usize> = HashMap::new();
+    let mut children: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+    for (i, it) in items.iter().enumerate() {
+        children.entry(it.parent.filter(|p| *p < items.len() && *p != i)).or_default().push(i);
+    }
+    let mut stack: Vec<(usize, usize, String)> =
+        children.get(&None).map(|v| v.iter().rev().map(|i| (*i, 1, "/World".to_string())).collect()).unwrap_or_default();
+    while let Some((i, d, at)) = stack.pop() {
+        if d > MAX_DEPTH || out[i].is_some() {
+            continue;
+        }
+        let it = &items[i];
+        let base = ident(&it.name);
+        let n = used.entry((it.parent, base.clone())).or_insert(0);
+        let name = if *n == 0 { base } else { format!("{base}_{n}") };
+        *n += 1;
+        let path = format!("{at}/{name}");
+        if let Some(kids) = children.get(&Some(i)) {
+            stack.extend(kids.iter().rev().map(|k| (*k, d + 1, path.clone())));
+        }
+        out[i] = Some(path);
+    }
+    out
+}
+
+/// Most variants written.
+pub const MAX_VARIANTS: usize = 64;
+
+/// [`write_in`] with the scene's variants as the variant set `modelcraft_variant` on `/World`,
+/// `Main` (the scene as it is) selected. A value some variant changes (an object's transform, its
+/// mesh's points while the vertex count stays, its colour) is written in every variant and not in
+/// the base, because USD's local opinions are stronger than variant opinions; what a variant hides
+/// gets `visibility = "invisible"`. Items are matched by name path.
+pub fn write_variants(main: &[Item], variants: &[(String, Vec<Item>)], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    if variants.len() > MAX_VARIANTS {
+        return Err(FormatError::Unsupported(format!("USD: at most {MAX_VARIANTS} variants are written")));
+    }
+    let main_paths = prim_paths(main);
+    // For each variant, the main item each of its items stands for.
+    let matched: Vec<Vec<Option<usize>>> = variants
+        .iter()
+        .map(|(_, items)| {
+            let paths = prim_paths(items);
+            main_paths.iter().map(|mp| mp.as_ref().and_then(|mp| paths.iter().position(|p| p.as_ref() == Some(mp)))).collect()
+        })
+        .collect();
+    let mut skip = Skip::default();
+    for ((_, items), m) in variants.iter().zip(&matched) {
+        for (i, j) in m.iter().enumerate() {
+            let (Some(j), Some(a)) = (*j, main.get(i)) else { continue };
+            let Some(b) = items.get(j) else { continue };
+            if !(b.transform.matrix() - a.transform.matrix()).abs_diff_eq(glam::Mat4::ZERO, 1e-6) {
+                skip.transform.insert(i);
+            }
+            if let (Some(x), Some(y)) = (&a.mesh, &b.mesh)
+                && x.positions().len() == y.positions().len()
+                && x.positions() != y.positions()
+            {
+                skip.points.insert(i);
+            }
+            if a.material.base_color != b.material.base_color && a.mesh.as_ref().is_some_and(|x| x.face_count() > 0) {
+                skip.color.insert(i);
+            }
+        }
+    }
+    let text = String::from_utf8(write_with(main, z_up, metres_per_unit, &skip)?).map_err(|e| FormatError::Malformed(e.to_string()))?;
+    // `over` prims down to `rel` (a path below /World), holding `inner` at the bottom.
+    let nest = |out: &mut String, rel: &str, inner: &str| {
+        let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+        for (k, part) in parts.iter().enumerate() {
+            let pad = "    ".repeat(3 + k);
+            let _ = writeln!(out, "{pad}over \"{part}\"\n{pad}{{");
+        }
+        out.push_str(inner);
+        for k in (0..parts.len()).rev() {
+            let _ = writeln!(out, "{}}}", "    ".repeat(3 + k));
+        }
+    };
+    let main_match: Vec<Option<usize>> = (0..main.len()).map(Some).collect();
+    let all: Vec<(String, &[Item], &[Option<usize>])> = std::iter::once(("Main".to_string(), main, main_match.as_slice()))
+        .chain(variants.iter().zip(&matched).map(|((n, items), m)| (n.clone(), items.as_slice(), m.as_slice())))
+        .collect();
+    let mut names: Vec<String> = Vec::new();
+    let mut set = String::from("    variantSet \"modelcraft_variant\" = {\n");
+    for (vname, items, m) in all {
+        let mut v = ident(&vname);
+        while names.contains(&v) {
+            v.push('_');
+        }
+        names.push(v.clone());
+        let mut body = String::new();
+        for (i, path) in main_paths.iter().enumerate() {
+            let Some(rel) = path.as_deref().map(|p| p.trim_start_matches("/World/")) else { continue };
+            let Some(it) = m.get(i).copied().flatten().and_then(|j| items.get(j)) else {
+                // Hidden in this variant (its parent, if also hidden, hides it already).
+                if main[i].parent.is_none_or(|p| m.get(p).copied().flatten().is_some()) {
+                    nest(&mut body, rel, &format!("{}token visibility = \"invisible\"\n", "    ".repeat(3 + rel.split('/').count())));
+                }
+                continue;
+            };
+            let pad = "    ".repeat(3 + rel.split('/').count());
+            let mut inner = String::new();
+            if skip.transform.contains(&i) {
+                let _ = writeln!(inner, "{pad}matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
+            }
+            if skip.points.contains(&i) {
+                let mesh =
+                    it.mesh.as_ref().filter(|x| main[i].mesh.as_ref().is_some_and(|y| y.positions().len() == x.positions().len())).or(main[i].mesh.as_ref());
+                if let Some(mesh) = mesh {
+                    let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
+                    let _ = writeln!(inner, "{pad}over \"Mesh\"\n{pad}{{\n{pad}    point3f[] points = [{}]\n{pad}}}", pts.join(", "));
+                }
+            }
+            if !inner.is_empty() {
+                nest(&mut body, rel, &inner);
+            }
+            if skip.color.contains(&i) {
+                let c = it.material.base_color;
+                let inner = format!("{}color3f inputs:diffuseColor = ({}, {}, {})\n", "    ".repeat(6), f(c[0]), f(c[1]), f(c[2]));
+                nest(&mut body, &format!("Materials/M{i}_{}/Surface", ident(&main[i].name)), &inner);
+            }
+        }
+        let _ = write!(set, "        \"{v}\" {{\n{body}        }}\n");
+    }
+    set.push_str("    }\n");
+    let head = "def Xform \"World\"\n{\n";
+    let with = "def Xform \"World\" (\n    variants = {\n        string modelcraft_variant = \"Main\"\n    }\n    prepend variantSets = \"modelcraft_variant\"\n)\n{\n";
+    Ok(text.replacen(head, &format!("{with}{set}"), 1).into_bytes())
+}
+
+/// A `Mesh` prim; without `points` its positions and normals are left to the variants.
+fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<&str>, d: usize, points: bool) {
     let pad = "    ".repeat(d);
     let api = if material.is_some() { " (\n" } else { "" };
     let _ = write!(o, "{pad}def Mesh \"Mesh\"{api}");
@@ -1100,10 +1350,12 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
         }
     }
     let _ = writeln!(o, "{pad}    int[] faceVertexIndices = [{}]", indices.join(", "));
-    let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
-    let _ = writeln!(o, "{pad}    point3f[] points = [{}]", pts.join(", "));
-    let normals: Vec<String> = mesh.vertex_normals().iter().map(|n| format!("({}, {}, {})", f(n.x), f(n.y), f(n.z))).collect();
-    let _ = writeln!(o, "{pad}    normal3f[] normals = [{}] (\n{pad}        interpolation = \"vertex\"\n{pad}    )", normals.join(", "));
+    if points {
+        let pts: Vec<String> = mesh.positions().iter().map(|p| format!("({}, {}, {})", f(p.x), f(p.y), f(p.z))).collect();
+        let _ = writeln!(o, "{pad}    point3f[] points = [{}]", pts.join(", "));
+        let normals: Vec<String> = mesh.vertex_normals().iter().map(|n| format!("({}, {}, {})", f(n.x), f(n.y), f(n.z))).collect();
+        let _ = writeln!(o, "{pad}    normal3f[] normals = [{}] (\n{pad}        interpolation = \"vertex\"\n{pad}    )", normals.join(", "));
+    }
     if !uvs.is_empty() {
         let _ = writeln!(o, "{pad}    texCoord2f[] primvars:st = [{}] (\n{pad}        interpolation = \"faceVarying\"\n{pad}    )", uvs.join(", "));
     }
@@ -1113,6 +1365,16 @@ fn mesh_prim(o: &mut String, mesh: &modelcraft_mesh::PolyMesh, material: Option<
     let _ = writeln!(o, "{pad}}}");
 }
 
+mod compose;
+mod crate_file;
+pub mod curves;
+
+#[cfg(test)]
+#[path = "usd_curves_tests.rs"]
+mod curves_tests;
 #[cfg(test)]
 #[path = "usd_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "usdc_tests.rs"]
+mod usdc_tests;

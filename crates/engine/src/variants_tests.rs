@@ -266,3 +266,30 @@ fn ids_at_the_top_of_the_range_from_a_file_neither_overflow_nor_repeat() {
     assert_eq!(s.add_variant("a").unwrap(), u32::MAX - 1);
     assert!(s.add_variant("b").is_err(), "the last id is not handed out: it could wrap");
 }
+
+#[test]
+fn usd_export_writes_the_variants_as_a_variant_set() {
+    use modelcraft_formats::exchange::{self, Kind};
+    let mut d = Document::new();
+    let a = cube(&mut d);
+    let id = add(&mut d, "Moved");
+    switch(&mut d, Some(id));
+    over(&mut d, a, &["translate.x"]);
+    set(&mut d, a, "translate.x", 4.0);
+    // Exported while the variant is applied: Main is still the scene without it.
+    let dir = std::env::temp_dir().join(format!("modelcraft-usd-variants-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scene.usda");
+    d.export(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("\"Moved\""));
+    let x = |items: &[exchange::Item]| {
+        items.iter().find(|i| i.mesh.is_none() && i.parent.is_some() || i.name.starts_with("Cube")).map(|i| i.transform.translation.x)
+    };
+    let (main, _) = exchange::import(&bytes, Kind::Usda, &mut |_| None).unwrap();
+    let root = "#usda 1.0\ndef \"Pick\" (\n references = @scene.usda@\n variants = {\n string modelcraft_variant = \"Moved\"\n }\n)\n{\n}\n";
+    let (moved, _) = exchange::import(root.as_bytes(), Kind::Usda, &mut |n: &str| (n == "scene.usda").then(|| bytes.clone())).unwrap();
+    assert_eq!(x(&main), Some(0.0), "{:?}", main.iter().map(|i| (&i.name, i.transform.translation)).collect::<Vec<_>>());
+    assert_eq!(x(&moved), Some(4.0), "{:?}", moved.iter().map(|i| (&i.name, i.transform.translation)).collect::<Vec<_>>());
+    std::fs::remove_dir_all(&dir).ok();
+}

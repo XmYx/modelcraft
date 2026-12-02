@@ -194,5 +194,17 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 crate::spline_ui::act(app, crate::spline_ui::SplineAction::Fillet);
             }
         });
+        // Offset and outline the whole spline by this distance (negative offsets go the other way).
+        ui.horizontal(|ui| {
+            let mut d = app.spline.offset;
+            crate::panels::drag(ui, &mut d, 0.01, -1.0e5..=1.0e5, tl!("Offset distance"));
+            app.spline.offset = d;
+            if ui.button(tl!("Offset Spline")).clicked() {
+                crate::spline_ui::act(app, crate::spline_ui::SplineAction::Offset);
+            }
+            if ui.button(tl!("Outline Spline")).clicked() {
+                crate::spline_ui::act(app, crate::spline_ui::SplineAction::Outline);
+            }
+        });
     });
 }

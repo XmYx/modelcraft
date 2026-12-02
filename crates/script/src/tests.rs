@@ -776,3 +776,46 @@ fn a_failing_callback_is_switched_off_and_a_runaway_one_is_stopped() {
     assert_eq!(reports[0].error.as_ref().map(|e| e.kind), Some(ErrorKind::Limit));
     assert!(t.elapsed() < Duration::from_secs(3));
 }
+
+#[test]
+fn a_compiled_module_deforms_a_mesh_as_one_undo_step_and_only_from_a_granted_folder() {
+    let dir = tmp("wasm");
+    std::fs::write(dir.join("lift.wasm"), wat::parse_str(crate::wasm::tests::DEFORMER).unwrap()).unwrap();
+    let mut s = Session::new(Limits::default(), Permissions::none().with_base(&dir).allow_read(&dir));
+    let mut d = Document::new();
+    let src = r#"
+        let w = wasm_load("lift.wasm");
+        let id = cmd::add_mesh(#{ positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], faces: [[0, 1, 2]] }).created[0];
+        let e = edit_positions(id);
+        e.deform_with(w, "lift");
+        e.commit();
+        [w.invoke("add", [2.0, 3]), w.exports().contains("lift"), e.get(1)].to_string()
+    "#;
+    let r = run_with(&mut s, &mut d, src);
+    assert_eq!(r.value.as_deref(), Some("[5.0, true, [1.0, 1.0, 0.0]]"), "{:?}", r.error);
+    // Without a grant the module cannot be read.
+    let r = run(&mut Document::new(), r#"wasm_load("lift.wasm")"#);
+    assert!(r.error.is_some());
+    // A runaway function stops with an error, the script reports it.
+    let r = run_with(&mut s, &mut d, r#"wasm_load("lift.wasm").invoke("spin", [])"#);
+    assert!(r.error.as_ref().is_some_and(|e| e.to_string().contains("instructions")), "{:?}", r.error);
+}
+
+#[test]
+fn a_compiled_module_changes_the_scene_through_the_host_as_one_step_and_only_when_allowed() {
+    let dir = tmp("wasm-host");
+    std::fs::write(dir.join("host.wasm"), wat::parse_str(crate::wasm::tests::host_module()).unwrap()).unwrap();
+    let mut s = Session::new(Limits::default(), Permissions::none().with_base(&dir).allow_read(&dir));
+    let mut d = Document::new();
+    let r = run_with(&mut s, &mut d, r#"wasm_load("host.wasm").invoke("make", [])"#);
+    assert!(r.ok(), "{:?}", r.error);
+    assert!(r.lines.iter().any(|l| l.text == "hello"), "the module's log reaches the console");
+    assert_eq!(d.scene.objects().iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), vec!["From module"]);
+    d.execute(Command::Undo).unwrap();
+    assert!(d.scene.objects().is_empty(), "one undo step");
+    // A plugin without the edit permission: the module cannot queue, the scene stays as it is.
+    s.set_policy(crate::Policy { edit_scene: false, ..crate::Policy::default() });
+    let r = run_with(&mut s, &mut d, r#"wasm_load("host.wasm").invoke("make", [])"#);
+    assert_eq!(r.value.as_deref(), Some("-1.0"), "{:?}", r.error);
+    assert!(d.scene.objects().is_empty());
+}

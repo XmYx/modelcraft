@@ -249,6 +249,21 @@ pub enum AnimCommand {
     SetAutoKey {
         on: bool,
     },
+    /// Link a sound file to play with the timeline, or change it: `path` (a new file), `start`
+    /// (the scene frame its first sample plays at), `gain` (0..2), `mute`. Without a sound, a
+    /// `path` is needed.
+    SetSound {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        gain: Option<f32>,
+        #[serde(default)]
+        mute: Option<bool>,
+    },
+    /// Unlink the soundtrack.
+    RemoveSound,
 }
 
 /// The `op` names of the `anim` command with one-line descriptions.
@@ -284,6 +299,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_time", "Go to a frame: frame"),
     ("set_time_range", "Set the playback range and frame rate: start?, end?, fps?"),
     ("set_auto_key", "Key edits automatically: on"),
+    ("set_sound", "Link a sound file to the timeline or change it: path?, start? (frame), gain? (0..2), mute?"),
+    ("remove_sound", "Unlink the soundtrack"),
 ];
 
 impl AnimCommand {
@@ -315,6 +332,9 @@ impl AnimCommand {
             AnimCommand::SetTime { .. } => "Go to frame",
             AnimCommand::SetTimeRange { .. } => "Time range",
             AnimCommand::SetAutoKey { .. } => "Auto-key",
+            AnimCommand::SetSound { path: Some(_), .. } => "Set sound",
+            AnimCommand::SetSound { .. } => "Sound settings",
+            AnimCommand::RemoveSound => "Remove sound",
         }
         .into()
     }
@@ -672,6 +692,32 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
             scene.anim.time = t.sanitized();
         }
         AnimCommand::SetAutoKey { on } => scene.anim.auto_key = *on,
+        AnimCommand::SetSound { path, start, gain, mute } => {
+            if start.is_some_and(|s| !s.is_finite()) || gain.is_some_and(|g| !g.is_finite()) {
+                return invalid("the sound's start and gain are numbers");
+            }
+            let mut s = match (scene.anim.sound.clone(), path) {
+                (Some(mut s), Some(p)) => {
+                    s.path = p.clone();
+                    s
+                }
+                (None, Some(p)) => modelcraft_scene::sound::SoundTrack::new(p),
+                (Some(s), None) => s,
+                (None, None) => return invalid("link a sound file first (path)"),
+            };
+            s.start = start.unwrap_or(s.start);
+            s.gain = gain.unwrap_or(s.gain);
+            s.mute = mute.unwrap_or(s.mute);
+            if !s.sanitize() {
+                return invalid("a sound needs a file path");
+            }
+            scene.anim.sound = Some(s);
+        }
+        AnimCommand::RemoveSound => {
+            if scene.anim.sound.take().is_none() {
+                return invalid("there is no sound to remove");
+            }
+        }
         AnimCommand::SetTime { .. } => return invalid("not a scene command"),
     }
     scene.apply_animation();

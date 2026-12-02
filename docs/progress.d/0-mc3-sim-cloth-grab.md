@@ -1,0 +1,1 @@
+| 2026-12-01 | Cloth grabs: Grab Cloth drags cloth vertices in the viewport with a falloff radius (one offset per frame while the timeline plays; Shift at release holds them), Move Cloth Vertices pulls selected vertices by typed numbers, Clear Cloth Grabs; `sim grab` and `sim clear_grabs`, replayed by every bake |

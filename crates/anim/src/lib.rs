@@ -17,6 +17,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod bvh;
 pub mod clock;
 pub mod curve;
 pub mod deform;
@@ -25,6 +26,7 @@ pub mod expr;
 pub mod ik;
 pub mod skeleton;
 pub mod skin;
+pub mod transfer;
 
 pub use clock::{LoopMode, Playback, TimeSettings};
 pub use curve::{Curve, Extrapolation, Interp, Key, Tangent};

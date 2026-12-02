@@ -1,0 +1,1 @@
+- The Along Spline deformer now goes all the way round closed splines, such as circles: the ends of a mesh bent round one meet without a twist at the join.

@@ -108,7 +108,8 @@ ignore them.
 
 A save stores at most 256 MiB of commands; older steps are left out, cutting only where the scene
 before a step is known. **Edit ▸ Keep Undo History in Saved Files** turns the entries off (a
-preference). Autosave snapshots carry the history too. The history stores commands, not the
+preference). Autosave snapshots carry the history too. `modelcraft-cli` does not replay it for
+commands that only read, and drops it on save only with `--no-history` ([cli.md](cli.md)). The history stores commands, not the
 current frame between them, so a history whose steps depended on scrubbing to other frames
 (auto-key) may not replay to the saved scene; it is then dropped as above.
 

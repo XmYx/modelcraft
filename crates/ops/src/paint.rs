@@ -70,6 +70,12 @@ fn with_colors(m: &PolyMesh, colors: &[[f32; 4]]) -> OpResult {
 /// Stamp the brush at each point in turn. `falloff` maps the distance from the point as a share
 /// of the radius (0 at the centre, 1 at the rim) to a weight (1 at the centre).
 pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32) -> f32) -> OpResult {
+    stroke_with_pressure(m, points, &[], brush, falloff)
+}
+
+/// [`stroke`] with the pen pressure (0 to 1) at each point scaling its strength; points past the
+/// end of `pressure` (or all of them, when it is empty) stamp at full strength.
+pub fn stroke_with_pressure(m: &PolyMesh, points: &[Vec3], pressure: &[f32], brush: &Brush, falloff: &dyn Fn(f32) -> f32) -> OpResult {
     let Some(color) = clean_color(brush.color) else { return Err(OpError::Invalid("the colour is not a number".into())) };
     if !(brush.radius.is_finite() && brush.radius > 1e-9) || !brush.strength.is_finite() {
         return Err(OpError::Invalid("the brush needs a positive radius and a strength".into()));
@@ -92,7 +98,8 @@ pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32
     let by_vertex = corners_by_vertex(m);
     let mut colors = start(m);
     let (mut updates, mut looked) = (0usize, 0usize);
-    for p in points.iter().filter(|p| p.is_finite()) {
+    for (i, p) in points.iter().enumerate().filter(|(_, p)| p.is_finite()) {
+        let press = pressure.get(i).copied().filter(|x| x.is_finite()).map_or(1.0, |x| x.clamp(0.0, 1.0));
         let (cx, cy, cz) = key(*p);
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -105,7 +112,7 @@ pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32
                         if d >= r {
                             continue;
                         }
-                        let w = (strength * falloff(d / r)).clamp(0.0, 1.0);
+                        let w = (strength * press * falloff(d / r)).clamp(0.0, 1.0);
                         if w <= 0.0 {
                             continue;
                         }
@@ -129,6 +136,95 @@ pub fn stroke(m: &PolyMesh, points: &[Vec3], brush: &Brush, falloff: &dyn Fn(f32
         }
     }
     with_colors(m, &colors)
+}
+
+/// Most corners a colour list may hold (16 MB of RGBA8).
+pub const MAX_CORNER_COLORS: usize = 4_000_000;
+
+/// Give every corner its own colour (RGBA8, sRGB colour and linear alpha, in corner order). The
+/// list must have one entry per corner: a stale list (the mesh changed before this) is an error.
+pub fn set_corner_colors(m: &PolyMesh, rgba: &[[u8; 4]]) -> OpResult {
+    if rgba.len() != m.corner_count() {
+        return Err(OpError::Invalid(format!("{} colours for {} corners: the mesh has changed since they were made", rgba.len(), m.corner_count())));
+    }
+    let colors: Vec<[f32; 4]> = rgba.iter().map(|c| [srgb(c[0]), srgb(c[1]), srgb(c[2]), f32::from(c[3]) / 255.0]).collect();
+    with_colors(m, &colors)
+}
+
+fn srgb(b: u8) -> f32 {
+    let c = f32::from(b) / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn to_srgb8(c: f32) -> u8 {
+    let c = if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 };
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+/// The colour of every corner read from a picture through the mesh's UVs: `pixels` are
+/// `width * height` linear RGBA values, rows from the top, sampled bilinearly (UVs tile).
+/// Returns RGBA8 (sRGB colour) in corner order, for [`set_corner_colors`]. A mesh without UVs is
+/// an error.
+pub fn colors_from_picture(m: &PolyMesh, width: u32, height: u32, pixels: &[[f32; 4]]) -> Result<Vec<[u8; 4]>, OpError> {
+    if !m.has_uvs() {
+        return Err(OpError::Invalid("the mesh has no UVs to read the picture through".into()));
+    }
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || pixels.len() != w.saturating_mul(h) {
+        return Err(OpError::Invalid("the picture is empty or the wrong size".into()));
+    }
+    if m.corner_count() > MAX_CORNER_COLORS {
+        return Err(OpError::TooLarge(m.corner_count()));
+    }
+    let at = |x: usize, y: usize| pixels.get(x.min(w - 1) + y.min(h - 1) * w).copied().unwrap_or([0.0; 4]);
+    let out = (0..m.corner_count() as u32)
+        .map(|c| {
+            let uv = m.uv(c);
+            // The same layout the map baker writes: u across, v up (row 0 at v = 1).
+            // UVs inside the square stay (1 is the right edge, not the left again); others tile.
+            let wrap = |t: f32| if (0.0..=1.0).contains(&t) { t } else { t.rem_euclid(1.0) };
+            let (fx, fy) = (wrap(uv.x) * w as f32 - 0.5, (1.0 - wrap(uv.y)) * h as f32 - 0.5);
+            let (fx, fy) = (if fx.is_finite() { fx.max(0.0) } else { 0.0 }, if fy.is_finite() { fy.max(0.0) } else { 0.0 });
+            let (x0, y0) = (fx as usize, fy as usize);
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            let lerp = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+            let p = lerp(lerp(at(x0, y0), at(x0 + 1, y0), tx), lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), tx), ty);
+            [to_srgb8(p[0]), to_srgb8(p[1]), to_srgb8(p[2]), (p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
+        })
+        .collect();
+    Ok(out)
+}
+
+/// The corner colours as RGBA8 hex (eight digits a corner), the way a history step stores them.
+pub fn encode_rgba(rgba: &[[u8; 4]]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(rgba.len() * 8);
+    for c in rgba {
+        let _ = write!(s, "{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
+    }
+    s
+}
+
+/// [`encode_rgba`] back; None for text that is not eight hex digits a corner or holds more than
+/// [`MAX_CORNER_COLORS`].
+pub fn decode_rgba(text: &str) -> Option<Vec<[u8; 4]>> {
+    let b = text.as_bytes();
+    if !b.len().is_multiple_of(8) || b.len() / 8 > MAX_CORNER_COLORS {
+        return None;
+    }
+    let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
+    b.as_chunks::<8>()
+        .0
+        .iter()
+        .map(|q| {
+            let mut out = [0u8; 4];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = hex(*q.get(i * 2)?)? << 4 | hex(*q.get(i * 2 + 1)?)?;
+            }
+            Some(out)
+        })
+        .collect()
 }
 
 /// Set the colour of every corner at the listed vertices (all of them when the list is empty).
@@ -296,8 +392,13 @@ mod tests {
         assert!(out.has_colors());
         out.validate().unwrap();
         assert!(out.triangle_count() < painted.triangle_count());
-        // Every colour on the result was on the input (corners are kept, not invented).
-        assert!(out.corner_colors().iter().all(|c| known.contains(c)));
+        // Every colour on the result is an input colour or one between two (a best-fit place
+        // on a collapsed edge takes the colour there): within the input's range per channel.
+        let range = |k: usize| known.iter().fold((f32::MAX, f32::MIN), |(lo, hi), c| (lo.min(c[k]), hi.max(c[k])));
+        assert!(out.corner_colors().iter().all(|c| (0..4).all(|k| {
+            let (lo, hi) = range(k);
+            c[k] >= lo - 1e-6 && c[k] <= hi + 1e-6
+        })));
         // The top is still red, the bottom still white.
         let at = |m: &PolyMesh, y: f32| (0..m.corner_count() as u32).filter(|h| (m.position(m.origin(*h)).y - y).abs() < 0.05).map(|h| m.color(h)).next();
         assert!(at(&out, 1.0).is_none_or(|c| c[1] < 0.5));
@@ -322,5 +423,51 @@ mod tests {
         // A mesh with no colours writes none.
         let plain = Primitive::Plane { width: 1.0, depth: 1.0, segments: 1 }.build().unwrap();
         assert!(!serde_json::to_string(&plain).unwrap().contains("colors"));
+    }
+
+    #[test]
+    fn colours_come_from_a_picture_through_the_uvs_and_round_trip_as_text() {
+        let g = crate::primitives::Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }.build().unwrap();
+        assert!(g.has_uvs());
+        // Left half red, right half blue (linear).
+        let (w, h) = (16u32, 16u32);
+        let pixels: Vec<[f32; 4]> = (0..w * h).map(|i| if i % w < w / 2 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] }).collect();
+        let rgba = colors_from_picture(&g, w, h, &pixels).unwrap();
+        assert_eq!(rgba.len(), g.corner_count());
+        for (c, col) in rgba.iter().enumerate() {
+            let u = g.uv(c as u32).x;
+            if u < 0.4 {
+                assert_eq!(*col, [255, 0, 0, 255], "corner {c} at u {u}");
+            } else if u > 0.6 {
+                assert_eq!(*col, [0, 0, 255, 255], "corner {c} at u {u}");
+            }
+        }
+        let text = encode_rgba(&rgba);
+        assert_eq!(decode_rgba(&text).unwrap(), rgba);
+        assert!(decode_rgba("12345").is_none() && decode_rgba("zz000000").is_none());
+        let painted = set_corner_colors(&g, &rgba).unwrap();
+        assert!(painted.has_colors());
+        assert!((painted.corner_colors()[0][3] - 1.0).abs() < 1e-6);
+        // A stale list is refused; a mesh without UVs and a bad picture are errors.
+        assert!(set_corner_colors(&g, &rgba[1..]).is_err());
+        assert!(colors_from_picture(&g, 0, 0, &[]).is_err());
+        let mut no_uv = g.clone();
+        no_uv.clear_uvs();
+        assert!(colors_from_picture(&no_uv, w, h, &pixels).is_err());
+    }
+
+    #[test]
+    fn pressure_scales_each_stamp_and_missing_or_bad_values_count_as_full() {
+        let g = crate::primitives::Primitive::Plane { width: 2.0, depth: 2.0, segments: 8 }.build().unwrap();
+        let red_at = |m: &PolyMesh| m.corner_colors().iter().map(|c| 1.0 - c[1]).fold(0.0f32, f32::max);
+        let full = stroke_with_pressure(&g, &[Vec3::ZERO], &[], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        let light = stroke_with_pressure(&g, &[Vec3::ZERO], &[0.25], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        let none = stroke_with_pressure(&g, &[Vec3::ZERO], &[0.0], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        assert!((red_at(&full) - 1.0).abs() < 1e-5);
+        assert!((red_at(&light) - 0.25).abs() < 1e-5, "{}", red_at(&light));
+        assert!(red_at(&none) < 1e-6);
+        let nan = stroke_with_pressure(&g, &[Vec3::ZERO], &[f32::NAN], &red(1.0, 1.0), &|_| 1.0).unwrap();
+        assert_eq!(nan, full, "a pressure that is not a number counts as full");
+        assert_eq!(stroke(&g, &[Vec3::ZERO], &red(1.0, 1.0), &|_| 1.0).unwrap(), full);
     }
 }

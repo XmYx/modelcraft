@@ -1,0 +1,1 @@
+| 2026-11-30 | Bake Maps can attach its maps to the target material: normal into the material graph surface normal, colour into the base colour, occlusion multiplied over it, one undo step; data maps written as EXR when attached; tests and kittest |

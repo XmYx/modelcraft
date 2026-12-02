@@ -1,0 +1,1 @@
+| 2026-12-01 | Tests that open a real GPU device take one shared turn per test binary (the app, and the render crate, whose trace tests already did), and renders started by app tests run on the processor: parallel test runs no longer risk two devices at once, which crashed a vendor driver (SIGSEGV) on a busy machine |

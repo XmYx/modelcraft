@@ -40,6 +40,11 @@ pub enum HairAction {
     MaskAll,
     MaskInvert,
     MaskClear,
+    ToggleFur,
+    ToCards,
+    ToTubes,
+    GrowFibres,
+    ImportCurves,
 }
 
 impl HairAction {
@@ -63,6 +68,11 @@ impl HairAction {
             MaskAll,
             MaskInvert,
             MaskClear,
+            ToggleFur,
+            ToCards,
+            ToTubes,
+            GrowFibres,
+            ImportCurves,
         ]);
         v
     }
@@ -89,6 +99,11 @@ impl HairAction {
             HairAction::MaskAll => tl!("Hair Mask All"),
             HairAction::MaskInvert => tl!("Hair Mask Invert"),
             HairAction::MaskClear => tl!("Hair Mask Clear"),
+            HairAction::ToggleFur => tl!("Fur Copies"),
+            HairAction::ToCards => tl!("Hair to Cards"),
+            HairAction::ToTubes => tl!("Hair to Tubes"),
+            HairAction::GrowFibres => tl!("Grow Fibres"),
+            HairAction::ImportCurves => tl!("Import Hair Curves…"),
         }
     }
 
@@ -114,6 +129,11 @@ impl HairAction {
             HairAction::MaskAll => "hair.mask_all".into(),
             HairAction::MaskInvert => "hair.mask_invert".into(),
             HairAction::MaskClear => "hair.mask_clear".into(),
+            HairAction::ToggleFur => "hair.fur".into(),
+            HairAction::ToCards => "hair.to_cards".into(),
+            HairAction::ToTubes => "hair.to_tubes".into(),
+            HairAction::GrowFibres => "hair.grow_fibres".into(),
+            HairAction::ImportCurves => "hair.import_curves".into(),
         }
     }
 
@@ -205,6 +225,8 @@ pub struct GroomUi {
     draft: Option<(ObjectId, GrowSpec, InterpSpec)>,
     /// Dynamics settings being edited for one hair object.
     dyn_draft: Option<(ObjectId, DynamicsSettings, SimTiming)>,
+    /// Instanced fur and hair-to-polygon settings.
+    pub geo: crate::hair_geo_ui::GeoUi,
 }
 
 impl Default for GroomUi {
@@ -220,6 +242,7 @@ impl Default for GroomUi {
             hover: None,
             draft: None,
             dyn_draft: None,
+            geo: crate::hair_geo_ui::GeoUi::default(),
         }
     }
 }
@@ -241,8 +264,33 @@ fn emitter_of(app: &ModelApp, hair: ObjectId) -> Option<ObjectId> {
     app.doc.scene.get(hair).and_then(|o| o.parent)
 }
 
+/// The mesh a groom is imported onto: the active mesh object.
+fn import_target(app: &ModelApp) -> Option<ObjectId> {
+    app.active().filter(|id| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })))
+}
+
+/// Read the curves of the USD groom at `path` as new hair on the active mesh (what Import Hair
+/// Curves does with the file it picks).
+pub fn import_curves_from(app: &mut ModelApp, path: &str) -> bool {
+    let Some(mesh) = import_target(app) else {
+        app.status = tl!("Select the mesh the groom grows on first");
+        return false;
+    };
+    // The status then reports how many curves became guides and how many were left out.
+    app.run(Command::Hair(HairCommand::ImportCurves { mesh, path: path.to_string(), points: None, max_distance: None, name: None }))
+}
+
 pub fn act(app: &mut ModelApp, a: HairAction) {
     match a {
+        HairAction::ImportCurves => {
+            if import_target(app).is_none() {
+                app.status = tl!("Select the mesh the groom grows on first");
+                return;
+            }
+            if let Some(p) = rfd::FileDialog::new().add_filter(tl!("USD curves"), &["usda", "usd", "usdz"]).pick_file() {
+                import_curves_from(app, &p.display().to_string());
+            }
+        }
         HairAction::Add => {
             let Some(mesh) = app.active().filter(|id| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }))) else {
                 app.status = tl!("Select the mesh to grow hair on first");
@@ -346,6 +394,10 @@ pub fn act(app: &mut ModelApp, a: HairAction) {
         HairAction::MaskAll => map_edit(app, MapEdit::Fill { value: 1.0 }),
         HairAction::MaskInvert => map_edit(app, MapEdit::Invert),
         HairAction::MaskClear => map_edit(app, MapEdit::Clear),
+        HairAction::ToggleFur => crate::hair_geo_ui::toggle_fur(app),
+        HairAction::ToCards => crate::hair_geo_ui::to_mesh(app, false),
+        HairAction::ToTubes => crate::hair_geo_ui::to_mesh(app, true),
+        HairAction::GrowFibres => crate::hair_geo_ui::grow_fibres(app),
     }
 }
 
@@ -379,7 +431,7 @@ fn map_edit(app: &mut ModelApp, edit: MapEdit) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Hair"), |ui| {
         for a in HairAction::all() {
-            if matches!(a, HairAction::Brush(BrushKind::Comb) | HairAction::SymmetryX | HairAction::MaskAll) {
+            if matches!(a, HairAction::Brush(BrushKind::Comb) | HairAction::SymmetryX | HairAction::MaskAll | HairAction::ToggleFur) {
                 ui.separator();
             }
             let action = crate::actions::Action::Hair(a);
@@ -498,6 +550,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         });
         guides_and_render(app, ui, id);
         dynamics(app, ui, id);
+        crate::hair_geo_ui::properties(app, ui, id);
     });
 }
 
@@ -720,7 +773,8 @@ pub fn hair_specs(doc: &mut modelcraft_engine::Document, groom: &GroomUi, select
         .collect();
     let mut out = Vec::new();
     for (id, emitter, rev, hair, color) in hairs {
-        if groom.stroke.as_ref().is_some_and(|s| s.hair == id) {
+        // A stroke in progress shows its guides only; instanced fur draws its copies instead.
+        if groom.stroke.as_ref().is_some_and(|s| s.hair == id) || hair.fur.is_some() {
             continue;
         }
         // A baked hair is drawn as it is at the current frame (the strands follow the cache).

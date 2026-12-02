@@ -25,6 +25,7 @@ pub fn shape_label(kind: &str) -> String {
         "torus" => tl!("Torus"),
         "random" => tl!("Random"),
         "formula" => tl!("Formula"),
+        "image" => tl!("Picture"),
         _ => kind.to_string(),
     }
 }
@@ -69,6 +70,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
     let mut drags: Vec<egui::Response> = Vec::new();
     let mut text_edit: Option<egui::Response> = None;
     let mut discrete = false;
+    let mut load_picture = false;
 
     labelled_combo(ui, ("field-shape", id.0), tl!("Shape"), shape_label(q.kind()), |ui| {
         let mut picked = false;
@@ -136,6 +138,22 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
                 set_name(ui, &r, tl!("Seed"));
                 drags.push(r);
             });
+        }
+        Shape::Image { side, size, tile, .. } => {
+            ui.horizontal(|ui| drags.push(drag(ui, size, 0.01, 0.0001..=100_000.0, tl!("Picture size"))));
+            discrete |= ui.checkbox(tile, tl!("Repeat the picture")).changed();
+            let label = tl!("Load Picture…");
+            let r = ui.button(label.clone());
+            set_name(ui, &r, label);
+            load_picture = r.clicked();
+            ui.label(
+                RichText::new(crate::tlf!(
+                    "A {side} by {side} grey picture across the field's X and Y, seen along its Z axis: bright is strong.",
+                    side = *side
+                ))
+                .color(theme::TEXT_DIM)
+                .small(),
+            );
         }
         Shape::Formula { expr } => {
             ui.horizontal(|ui| {
@@ -248,6 +266,9 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
     } else if let Some(r) = drags.iter().find(|r| r.changed() || r.drag_stopped()) {
         commit_edit(app, r, |o| o.kind = ObjectKind::Field { field: q.clone() }, || Command::SetField { id, field: q.clone() }, id);
     }
+    if load_picture {
+        crate::image_field_ui::load_dialog(app, id);
+    }
     ui.label(
         RichText::new(tl!(
             "Inside a deformer: the deformer acts where the field is strong. Move and scale this object to place the field. Hide it to switch it off."
@@ -354,6 +375,14 @@ pub fn outline(scene: &Scene, id: ObjectId) -> Vec<(Vec3, Vec3)> {
             cuboid(&mut seg, Vec3::splat(-h), Vec3::splat(h));
         }
         Shape::Formula { .. } => cuboid(&mut seg, Vec3::splat(-1.0), Vec3::splat(1.0)),
+        // The picture's square in the XY plane.
+        Shape::Image { size, .. } => {
+            let h = size * 0.5;
+            let c = [Vec3::new(-h, -h, 0.0), Vec3::new(h, -h, 0.0), Vec3::new(h, h, 0.0), Vec3::new(-h, h, 0.0)];
+            for k in 0..4 {
+                seg.push((c[k], c[(k + 1) % 4]));
+            }
+        }
     }
     seg.into_iter().map(|(a, b)| (w.transform_point3(a), w.transform_point3(b))).collect()
 }

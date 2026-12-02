@@ -67,6 +67,31 @@ impl LightKind {
     }
 }
 
+/// The shape of an area light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaShape {
+    /// `size` wide and `height` tall, facing along -Z.
+    #[default]
+    Rectangle,
+    /// A round panel `size` across, facing along -Z.
+    Disk,
+    /// A ball `size` across, shining every way.
+    Sphere,
+}
+
+impl AreaShape {
+    pub const ALL: [AreaShape; 3] = [AreaShape::Rectangle, AreaShape::Disk, AreaShape::Sphere];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AreaShape::Rectangle => "rectangle",
+            AreaShape::Disk => "disk",
+            AreaShape::Sphere => "sphere",
+        }
+    }
+}
+
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -87,6 +112,8 @@ pub struct LightData {
     pub softness: f32,
     /// Dome: an HDR or EXR panorama to light the scene with, instead of the flat colour.
     pub image: Option<String>,
+    /// Area: the shape that glows (a disk or sphere is `size` across and ignores `height`).
+    pub shape: AreaShape,
 }
 
 impl Default for LightData {
@@ -105,7 +132,7 @@ impl LightData {
             LightKind::Sun => (3.0, 0.5, 0.0),
             LightKind::Dome => (1.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None }
+        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -121,6 +148,7 @@ impl LightData {
             spread: num(self.spread, 1.0, 179.0, d.spread),
             softness: num(self.softness, 0.0, 1.0, d.softness),
             image: self.image.clone().filter(|p| p.len() <= 4096),
+            shape: self.shape,
         }
     }
 
@@ -337,6 +365,33 @@ impl OutputFormat {
     }
 }
 
+/// How linear light becomes the colours of an 8-bit picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewTransform {
+    /// The sRGB curve on the light as it is: anything brighter than white clips.
+    #[default]
+    Standard,
+    /// A film-like curve that rolls bright light off into white instead of clipping and adds
+    /// contrast in the mid-tones (the ACES filmic shape).
+    FilmCurve,
+}
+
+impl ViewTransform {
+    pub const ALL: [ViewTransform; 2] = [ViewTransform::Standard, ViewTransform::FilmCurve];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ViewTransform::Standard => "standard",
+            ViewTransform::FilmCurve => "film",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ViewTransform> {
+        ViewTransform::ALL.into_iter().find(|v| v.id() == id)
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
 /// Most frames one render queue holds.
@@ -368,12 +423,17 @@ pub struct RenderConfig {
     pub passes: Vec<Pass>,
     /// Write an EXR's colour layers as 16-bit (half) floats, half the size; depth stays 32-bit.
     pub exr_half: bool,
+    /// Write an EXR with one part per layer (picture, albedo, normal, depth, motion, variance)
+    /// instead of one part holding every layer by its channel names.
+    pub exr_parts: bool,
     /// The part of the picture to keep, as fractions of its size: left, top, right, bottom.
     pub region: Option<[f32; 4]>,
     /// Filter the noise out of finished pictures.
     pub denoise: bool,
     /// Brightness of 8-bit pictures, in stops.
     pub exposure: f32,
+    /// How 8-bit pictures turn light into colours (EXR files keep the light as it is).
+    pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
 }
@@ -394,9 +454,11 @@ impl Default for RenderConfig {
             format: OutputFormat::Png,
             passes: Vec::new(),
             exr_half: false,
+            exr_parts: false,
             region: None,
             denoise: false,
             exposure: 0.0,
+            view: ViewTransform::Standard,
             output: String::new(),
         }
     }
@@ -435,9 +497,11 @@ impl RenderConfig {
             format: self.format,
             passes,
             exr_half: self.exr_half,
+            exr_parts: self.exr_parts,
             region,
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
+            view: self.view,
             output: self.output.chars().take(4096).collect(),
         }
     }
@@ -528,6 +592,7 @@ mod tests {
             spread: 0.0,
             softness: 9.0,
             image: None,
+            shape: AreaShape::Disk,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
@@ -589,6 +654,15 @@ mod tests {
     }
 
     #[test]
+    fn area_light_shapes_save_and_old_lights_are_rectangles() {
+        let json = serde_json::to_string(&LightData { shape: AreaShape::Sphere, ..LightData::of(LightKind::Area) }).unwrap();
+        assert_eq!(serde_json::from_str::<LightData>(&json).unwrap().shape, AreaShape::Sphere);
+        assert_eq!(serde_json::from_str::<LightData>(r#"{"kind":"area"}"#).unwrap().shape, AreaShape::Rectangle);
+        assert_eq!(LightData { shape: AreaShape::Disk, ..LightData::of(LightKind::Area) }.sanitized().shape, AreaShape::Disk);
+        assert_eq!(AreaShape::ALL.map(AreaShape::id), ["rectangle", "disk", "sphere"]);
+    }
+
+    #[test]
     fn render_settings_are_clamped_and_list_their_frames() {
         let c = RenderConfig {
             width: 5,
@@ -607,6 +681,10 @@ mod tests {
         .sanitized();
         assert_eq!((c.width, c.height, c.samples, c.bounces, c.frame_step, c.exposure), (16, MAX_SIDE, 1, 64, 1, 0.0));
         assert_eq!((c.lobe_bounces, c.clamp), ([3, 64, 0], 0.0));
+        let old: RenderConfig = serde_json::from_str(r#"{"width":640}"#).unwrap();
+        assert_eq!(old.view, ViewTransform::Standard, "projects from before view transforms stay standard");
+        assert_eq!(ViewTransform::from_id("film"), Some(ViewTransform::FilmCurve));
+        assert_eq!(ViewTransform::from_id("log"), None);
         assert_eq!((c.frame_start, c.frame_end, c.region), (5, 5, None), "an empty range is one frame and an upside-down region is none");
         let q = RenderConfig { frame_start: 1, frame_end: 10, frame_step: 3, ..Default::default() };
         assert_eq!(q.frames(), vec![1, 4, 7, 10]);

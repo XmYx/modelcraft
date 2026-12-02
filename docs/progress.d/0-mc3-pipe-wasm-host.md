@@ -1,0 +1,1 @@
+| 2026-12-01 | Plugin host API: compiled WebAssembly modules read a scene snapshot and queue commands through capability-checked `modelcraft` host functions; the commands run under the plugin's permissions as one undo step, so a plugin tool can change the scene from compiled code |

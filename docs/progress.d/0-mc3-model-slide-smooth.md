@@ -1,0 +1,1 @@
+| 2026-11-30 | Slide (edges across their faces, vertices along a chosen edge, UVs following) and Smooth / Relax Vertices (iterations, strength, borders; relax keeps the surface) as history steps in the live options window from the Mesh menu and the palette, one undo step each; smoothing work is planned, capped and counted in tests; kittest by keyboard |

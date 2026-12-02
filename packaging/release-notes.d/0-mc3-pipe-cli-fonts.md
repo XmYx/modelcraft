@@ -1,0 +1,1 @@
+- `modelcraft-cli` has the same fonts as the app, so scripts and renders can make and bake 3D text without a window.

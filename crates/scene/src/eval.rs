@@ -82,11 +82,22 @@ pub struct Evaluator {
     pub runs: u64,
     /// Count of objects evaluated from scratch (not answered from a cache), for tests of bounds.
     pub evaluations: u64,
+    /// Evaluate for a final render: smooth cages use their render levels.
+    render: bool,
 }
 
 impl Evaluator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An evaluator for final renders: smooth cages use their render levels.
+    pub fn for_render() -> Self {
+        Evaluator { render: true, ..Self::default() }
+    }
+
+    pub fn is_render(&self) -> bool {
+        self.render
     }
 
     pub fn clear(&mut self) {
@@ -210,8 +221,26 @@ impl Evaluator {
                 // The shrink-wrap targets of the deformer stack, evaluated first. A target that
                 // is being evaluated already (a loop of wraps) is read undeformed.
                 let mut targets = crate::rig::Targets::new();
+                let mut curves = crate::rig::Curves::new();
                 self.active.push(id);
                 for t in crate::rig::stack_targets(scene, id) {
+                    if scene.is_spline(t) {
+                        // A closed curve ends where it starts, which is how the deformer knows to go round.
+                        let first = self
+                            .spline(scene, t)
+                            .and_then(|s| {
+                                s.lines.first().map(|l| {
+                                    let mut pts = l.points.clone();
+                                    if let Some(start) = pts.first().copied().filter(|_| l.closed) {
+                                        pts.push(start);
+                                    }
+                                    pts
+                                })
+                            })
+                            .unwrap_or_default();
+                        curves.insert(t, Arc::new(first));
+                        continue;
+                    }
                     if self.active.contains(&t) {
                         self.cycle_hits += 1;
                         targets.insert(t, self.steps_output(scene, t, usize::MAX).mesh);
@@ -226,7 +255,7 @@ impl Evaluator {
                         message: "shrink-wrap targets form a loop; where it closes, the target is used as it is before its own deformers".into(),
                     });
                 }
-                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets);
+                let (skinned, problems) = crate::rig::apply_stack(scene, id, &e.mesh, &targets, &curves);
                 if let Some(m) = skinned {
                     e.mesh = Arc::new(m);
                 }
@@ -238,7 +267,8 @@ impl Evaluator {
                 e.errors.extend(problems.into_iter().map(|message| StepError { step: usize::MAX, message }));
                 e
             }
-            ObjectKind::SmoothCage { levels } => {
+            ObjectKind::SmoothCage { levels, render_levels } => {
+                let levels = if self.render { render_levels.unwrap_or(*levels) } else { *levels }.min(6);
                 let child = scene.children(id).into_iter().find(|c| scene.get(*c).is_some_and(|o| matches!(o.kind, ObjectKind::Mesh { .. })));
                 match child {
                     None => Evaluated::default(),
@@ -248,7 +278,7 @@ impl Evaluator {
                         let mut m = (*inner.mesh).clone();
                         m.map_positions(|_, p| local.transform_point3(p));
                         self.runs += 1;
-                        match subdivide::catmull_clark(&m, *levels) {
+                        match subdivide::catmull_clark(&m, levels) {
                             Ok(s) => Evaluated { mesh: Arc::new(s), errors: inner.errors, warnings: inner.warnings, instances: None },
                             Err(e) => {
                                 let mut errors = inner.errors;
@@ -324,6 +354,26 @@ impl Evaluator {
                     }
                     out.instances = Some(Arc::new(inst));
                 }
+                if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
+                    let inst = crate::sim::smoke_instances(scene, id, grid, cache);
+                    if inst.clones.truncated {
+                        out.errors.push(StepError {
+                            step: usize::MAX,
+                            message: format!("more than {} smoke cells; the rest are not drawn", crate::sim::MAX_SMOKE_CELLS),
+                        });
+                    }
+                    out.instances = Some(Arc::new(inst));
+                }
+                if let (modelcraft_sim::SimKind::Liquid(l), Some(cache)) = (&sim.kind, &sim.cache) {
+                    let (mesh, inst, note) = crate::sim::liquid_display(scene, id, l, cache);
+                    if let Some(m) = mesh {
+                        out.mesh = Arc::new(m);
+                    }
+                    out.instances = inst.map(Arc::new);
+                    if let Some(message) = note {
+                        out.errors.push(StepError { step: usize::MAX, message });
+                    }
+                }
                 out
             }
             ObjectKind::Instance { .. }
@@ -336,8 +386,33 @@ impl Evaluator {
             | ObjectKind::PointDeformer { .. }
             | ObjectKind::Light { .. }
             | ObjectKind::Camera { .. }
-            | ObjectKind::Spline { .. }
-            | ObjectKind::Hair { .. } => Evaluated::default(),
+            | ObjectKind::Spline { .. } => Evaluated::default(),
+            // Hair draws its strands itself; with instanced fur it is a generator of copies.
+            ObjectKind::Hair { hair } => {
+                let mut out = Evaluated::default();
+                if hair.fur.is_some()
+                    && let Some(emitter) = obj.parent
+                {
+                    let mesh = self.evaluate_depth(scene, emitter, depth + 1).mesh;
+                    let (source, source_object) = match scene.generator_input(id) {
+                        Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None => (crate::hair::feather_card(), None),
+                    };
+                    match crate::hair::fur_instances(scene, id, hair, &mesh, source, source_object) {
+                        Ok(inst) => {
+                            if inst.clones.truncated {
+                                out.errors.push(StepError {
+                                    step: usize::MAX,
+                                    message: format!("more than {} fur copies; the rest are not drawn", crate::MAX_CLONES),
+                                });
+                            }
+                            out.instances = Some(Arc::new(inst));
+                        }
+                        Err(e) => out.errors.push(StepError { step: usize::MAX, message: e.to_string() }),
+                    }
+                }
+                out
+            }
         };
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
@@ -383,8 +458,8 @@ impl Evaluator {
     /// space, and the generator turns them into one mesh. When it fails the first input is shown
     /// unchanged with the reason.
     fn generate_many(&mut self, scene: &Scene, id: ObjectId, depth: usize, generator: &crate::generator::Generator) -> Evaluated {
-        let inputs = scene.generator_inputs(id, generator);
-        if inputs.is_empty() {
+        let inputs = if generator.needs_mesh() { scene.generator_inputs(id, generator) } else { Vec::new() };
+        if inputs.is_empty() && generator.needs_mesh() {
             return Evaluated { errors: vec![StepError { step: usize::MAX, message: "needs a mesh inside it".into() }], ..Evaluated::default() };
         }
         let mut errors = Vec::new();
@@ -440,15 +515,37 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
         }
         key = h;
     }
+    // A group's deformer: its settings (and fields), and where it sits relative to the mesh.
+    let group_deformers = if is_mesh { crate::rig::group_deformers(scene, id) } else { Vec::new() };
+    for d in &group_deformers {
+        let mut h = key ^ scene.deep_rev(*d).rotate_left(13);
+        for f in target_frame(scene, id, *d).to_cols_array() {
+            h = (h ^ u64::from(f.to_bits())).wrapping_mul(0x0100_0000_01b3);
+        }
+        key = h;
+    }
     // A formula deformer that reads the time or the frame changes with the frame.
     if is_mesh
         && scene
             .children(id)
             .iter()
+            .chain(group_deformers.iter())
             .any(|c| matches!(scene.get(*c).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer, .. }) if deformer.is_time_dependent()))
     {
         key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
         key = (key ^ scene.anim.time.fps.to_bits()).wrapping_mul(0x0100_0000_01b3);
+    }
+    // Instanced fur follows its emitter, and its bake plays by frame.
+    if let Some(ObjectKind::Hair { hair }) = scene.get(id).map(|o| &o.kind)
+        && hair.fur.is_some()
+    {
+        if let Some(emitter) = scene.get(id).and_then(|o| o.parent) {
+            key = (key ^ generator_key(scene, emitter).rotate_left(17)).wrapping_mul(0x0100_0000_01b3);
+            key ^= crate::rig::pose_key(scene, emitter) ^ crate::sim::sim_key(scene, emitter);
+        }
+        if hair.baked.is_some() {
+            key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
+        }
     }
     if matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) {
         // A clone modifier also depends on its target object, and on the time when it is animated.
@@ -590,15 +687,19 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::slice(m, &modelcraft_ops::cut::Slice { point: *point, normal: *normal, limits: Vec::new(), faces: faces.clone() })
         }
         StepOp::CutLine { a, b, view, front_only } => modelcraft_ops::cut::cut_line(m, *a, *b, *view, *front_only),
-        StepOp::PaintStroke { points, radius, strength, color, erase, falloff } => {
+        StepOp::PaintStroke { points, radius, strength, color, erase, falloff, pressure } => {
             let brush = modelcraft_ops::paint::Brush {
                 radius: *radius,
                 strength: *strength,
                 color: *color,
                 mode: if *erase { modelcraft_ops::paint::Mode::Erase } else { modelcraft_ops::paint::Mode::Paint },
             };
-            modelcraft_ops::paint::stroke(m, points, &brush, &|x| falloff.weight(x))
+            modelcraft_ops::paint::stroke_with_pressure(m, points, pressure, &brush, &|x| falloff.weight(x))
         }
+        StepOp::CornerColors { rgba } => match modelcraft_ops::paint::decode_rgba(rgba) {
+            Some(list) => modelcraft_ops::paint::set_corner_colors(m, &list),
+            None => Err(modelcraft_ops::OpError::Invalid("the colour list is not eight hex digits a corner".into())),
+        },
         StepOp::FillColor { color, verts } => {
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::paint::fill(m, verts, *color)
@@ -608,6 +709,37 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::BridgeLoops { edges, segments } => {
+            edit::check_selection(edges, ne, "edge")?;
+            modelcraft_ops::bridge::bridge_loops(m, edges, *segments)
+        }
+        StepOp::GridFill { edges, offset } => {
+            edit::check_selection(edges, ne, "edge")?;
+            modelcraft_ops::bridge::grid_fill(m, edges, *offset)
+        }
+        StepOp::SetCrease { edges, crease } => {
+            edit::check_selection(edges, ne, "edge")?;
+            let mut out = m.clone();
+            out.update_edge_tags(edges, |t| t.crease = *crease);
+            Ok(out)
+        }
+        StepOp::SetHard { edges, hard } => {
+            edit::check_selection(edges, ne, "edge")?;
+            let mut out = m.clone();
+            out.update_edge_tags(edges, |t| t.hard = *hard);
+            Ok(out)
+        }
+        StepOp::Slide { of, ids, amount, rail } => {
+            match of {
+                modelcraft_ops::slide::SlideOf::Edges => edit::check_selection(ids, ne, "edge")?,
+                modelcraft_ops::slide::SlideOf::Vertices => edit::check_selection(ids, nv, "vertex")?,
+            }
+            modelcraft_ops::slide::slide(m, *of, ids, *amount, *rail)
+        }
+        StepOp::SmoothVertices { verts, options } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::slide::smooth(m, verts, options).map(|(out, _)| out)
+        }
         StepOp::CollapseToPoint { elements, ids } => {
             use modelcraft_ops::polyedit::Elements;
             let (len, what) = match elements {
@@ -617,6 +749,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             };
             edit::check_selection(ids, len, what)?;
             modelcraft_ops::polyedit::collapse(m, *elements, ids)
+        }
+        StepOp::SetNormals { mode, elements, ids } => {
+            use modelcraft_ops::polyedit::Elements;
+            let (len, what) = match elements {
+                Elements::Vertices => (nv, "vertex"),
+                Elements::Edges => (ne, "edge"),
+                Elements::Faces => (nf, "face"),
+            };
+            edit::check_selection(ids, len, what)?;
+            modelcraft_ops::normals::set_normals(m, *mode, *elements, ids)
         }
         StepOp::Poke { faces, offset } => {
             edit::check_selection(faces, nf, "face")?;
@@ -720,6 +862,22 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             out.set_uvs(&uvs.iter().map(|u| glam::Vec2::from(*u)).collect::<Vec<_>>())?;
             Ok(out)
         }
+        StepOp::SetPositions { positions } => {
+            if positions.len() != m.vertex_count() {
+                return Err(OpError::Invalid(format!("these positions are for a mesh of {} points, this one has {}", positions.len(), m.vertex_count())));
+            }
+            let mut out = m.clone();
+            out.set_positions(&positions.iter().map(|p| glam::Vec3::from(*p)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetCornerNormals { normals } => {
+            if normals.len() != m.corner_count() {
+                return Err(OpError::Invalid(format!("these normals are for a mesh of {} corners, this one has {}", normals.len(), m.corner_count())));
+            }
+            let mut out = m.clone();
+            out.set_custom_normals(&normals.iter().map(|n| glam::Vec3::from(*n)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
         StepOp::RelaxUvs { corners, iterations, mode } => {
             let opts = modelcraft_uv::RelaxOptions { iterations: *iterations, mode: *mode };
             let (mesh, report) = modelcraft_uv::relax_corners(m, corners, &opts).map_err(|e| OpError::Invalid(e.to_string()))?;
@@ -771,6 +929,9 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
-        StepOp::Decimate { ratio } => modelcraft_ops::decimate::decimate(m, *ratio),
+        StepOp::Decimate { ratio, keep } => {
+            let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();
+            modelcraft_ops::decimate::decimate_keeping(m, *ratio, &weights)
+        }
     }
 }

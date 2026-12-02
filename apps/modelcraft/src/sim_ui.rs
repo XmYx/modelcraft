@@ -17,8 +17,12 @@ use std::time::Instant;
 use egui::RichText;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
-use modelcraft_engine::simulation::particles::{Direction, EmitterKind, ParticleSettings};
+use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
+use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
+use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
+use modelcraft_engine::simulation::rope::RopeSettings;
+use modelcraft_engine::simulation::smoke::SmokeSettings;
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
 
@@ -31,28 +35,59 @@ pub enum SimAction {
     AddRigidBody,
     AddCollider,
     AddCloth,
+    AddSoftBody,
+    AddLiquid,
+    AddRope,
+    AddSmoke,
+    AddFire,
     AddParticles,
+    AddForce(ForceKind),
     Bake,
     CancelBake,
     ClearCache,
     PlayCache,
     PinVertices,
     ReleaseVertices,
+    GrabCloth,
+    MoveClothVertices,
+    ClearGrabs,
+    PaintPins,
+    ClothPinsWindow,
+    PinMasked,
+    ReleaseMasked,
     TogglePanel,
 }
 
 impl SimAction {
-    pub const ALL: [SimAction; 11] = [
+    pub const ALL: [SimAction; 29] = [
         SimAction::AddRigidBody,
         SimAction::AddCollider,
         SimAction::AddCloth,
+        SimAction::AddSoftBody,
+        SimAction::AddLiquid,
+        SimAction::AddRope,
+        SimAction::AddSmoke,
+        SimAction::AddFire,
         SimAction::AddParticles,
+        SimAction::AddForce(ForceKind::Gravity),
+        SimAction::AddForce(ForceKind::Wind),
+        SimAction::AddForce(ForceKind::Turbulence),
+        SimAction::AddForce(ForceKind::Vortex),
+        SimAction::AddForce(ForceKind::Attract),
+        SimAction::AddForce(ForceKind::Drag),
         SimAction::Bake,
         SimAction::CancelBake,
         SimAction::ClearCache,
         SimAction::PlayCache,
         SimAction::PinVertices,
         SimAction::ReleaseVertices,
+        SimAction::GrabCloth,
+        SimAction::MoveClothVertices,
+        SimAction::ClearGrabs,
+        SimAction::PaintPins,
+        SimAction::ClothPinsWindow,
+        SimAction::PinMasked,
+        SimAction::ReleaseMasked,
         SimAction::TogglePanel,
     ];
 
@@ -61,13 +96,31 @@ impl SimAction {
             SimAction::AddRigidBody => tl!("Add Rigid Body"),
             SimAction::AddCollider => tl!("Add Collider"),
             SimAction::AddCloth => tl!("Add Cloth"),
+            SimAction::AddSoftBody => tl!("Add Soft Body"),
+            SimAction::AddLiquid => tl!("Add Liquid"),
+            SimAction::AddRope => tl!("Add Rope"),
+            SimAction::AddSmoke => tl!("Add Smoke"),
+            SimAction::AddFire => tl!("Add Fire"),
             SimAction::AddParticles => tl!("Add Particles"),
+            SimAction::AddForce(ForceKind::Gravity) => tl!("Add Gravity Force"),
+            SimAction::AddForce(ForceKind::Wind) => tl!("Add Wind Force"),
+            SimAction::AddForce(ForceKind::Turbulence) => tl!("Add Turbulence Force"),
+            SimAction::AddForce(ForceKind::Vortex) => tl!("Add Vortex Force"),
+            SimAction::AddForce(ForceKind::Attract) => tl!("Add Attractor Force"),
+            SimAction::AddForce(ForceKind::Drag) => tl!("Add Drag Force"),
             SimAction::Bake => tl!("Bake Simulation"),
             SimAction::CancelBake => tl!("Cancel Simulation"),
             SimAction::ClearCache => tl!("Clear Simulation Cache"),
             SimAction::PlayCache => tl!("Play Simulation Cache"),
             SimAction::PinVertices => tl!("Pin Selected Cloth Vertices"),
             SimAction::ReleaseVertices => tl!("Release Selected Cloth Vertices"),
+            SimAction::GrabCloth => tl!("Grab Cloth"),
+            SimAction::MoveClothVertices => tl!("Move Cloth Vertices"),
+            SimAction::ClearGrabs => tl!("Clear Cloth Grabs"),
+            SimAction::PaintPins => tl!("Paint Pin Weights"),
+            SimAction::ClothPinsWindow => tl!("Cloth Pins"),
+            SimAction::PinMasked => tl!("Pin Sculpt-Masked Cloth Vertices"),
+            SimAction::ReleaseMasked => tl!("Release Sculpt-Masked Cloth Vertices"),
             SimAction::TogglePanel => tl!("Simulation Panel"),
         }
     }
@@ -77,13 +130,31 @@ impl SimAction {
             SimAction::AddRigidBody => "sim.add_rigid_body",
             SimAction::AddCollider => "sim.add_collider",
             SimAction::AddCloth => "sim.add_cloth",
+            SimAction::AddSoftBody => "sim.add_soft_body",
+            SimAction::AddLiquid => "sim.add_liquid",
+            SimAction::AddRope => "sim.add_rope",
+            SimAction::AddSmoke => "sim.add_smoke",
+            SimAction::AddFire => "sim.add_fire",
             SimAction::AddParticles => "sim.add_particles",
+            SimAction::AddForce(ForceKind::Gravity) => "sim.add_force.gravity",
+            SimAction::AddForce(ForceKind::Wind) => "sim.add_force.wind",
+            SimAction::AddForce(ForceKind::Turbulence) => "sim.add_force.turbulence",
+            SimAction::AddForce(ForceKind::Vortex) => "sim.add_force.vortex",
+            SimAction::AddForce(ForceKind::Attract) => "sim.add_force.attract",
+            SimAction::AddForce(ForceKind::Drag) => "sim.add_force.drag",
             SimAction::Bake => "sim.bake",
             SimAction::CancelBake => "sim.cancel",
             SimAction::ClearCache => "sim.clear_cache",
             SimAction::PlayCache => "sim.play_cache",
             SimAction::PinVertices => "sim.pin_vertices",
             SimAction::ReleaseVertices => "sim.release_vertices",
+            SimAction::GrabCloth => "sim.grab_cloth",
+            SimAction::MoveClothVertices => "sim.move_cloth_vertices",
+            SimAction::ClearGrabs => "sim.clear_grabs",
+            SimAction::PaintPins => "sim.paint_pins",
+            SimAction::ClothPinsWindow => "sim.cloth_pins",
+            SimAction::PinMasked => "sim.pin_masked",
+            SimAction::ReleaseMasked => "sim.release_masked",
             SimAction::TogglePanel => "sim.toggle_panel",
         }
     }
@@ -127,6 +198,10 @@ impl Observer for Watch {
 #[derive(Default)]
 pub struct SimUi {
     running: Option<Running>,
+    /// The Grab Cloth tool and the Move Cloth Vertices window.
+    pub grab: crate::cloth_grab_ui::GrabUi,
+    /// The pin brush and the Cloth Pins window.
+    pub pins: crate::cloth_pins_ui::PinUi,
 }
 
 impl SimUi {
@@ -147,7 +222,7 @@ pub fn current(app: &ModelApp) -> Option<ObjectId> {
     if matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { .. })) {
         return Some(id);
     }
-    app.doc.scene.sim_children(id).first().map(|(s, _)| *s)
+    app.doc.scene.sim_children(id).into_iter().find(|(_, s)| !matches!(s.kind, SimKind::Force(_))).map(|(s, _)| s)
 }
 
 fn sim_object(app: &ModelApp, id: ObjectId) -> Option<Arc<SimObject>> {
@@ -212,6 +287,10 @@ pub fn cancel(app: &mut ModelApp) {
 /// Collect a finished bake and store it. Called every frame; cheap when nothing runs. Escape
 /// cancels a running bake.
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
+    // The hair windows share this per-frame hook.
+    crate::hair_geo_ui::window(app, ctx);
+    crate::cloth_grab_ui::window(app, ctx);
+    crate::cloth_pins_ui::window(app, ctx);
     let Some(r) = &app.sim.running else { return };
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         r.cancel.cancel();
@@ -246,7 +325,17 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
         SimAction::AddRigidBody => add(app, "rigid_active"),
         SimAction::AddCollider => add(app, "rigid_passive"),
         SimAction::AddCloth => add(app, "cloth"),
+        SimAction::AddSoftBody => add(app, "soft"),
+        SimAction::AddLiquid => add(app, "liquid"),
+        SimAction::AddRope => add(app, "rope"),
+        SimAction::AddSmoke => add(app, "smoke"),
+        SimAction::AddFire => add(app, "fire"),
         SimAction::AddParticles => add(app, "particles"),
+        SimAction::AddForce(force) => {
+            if app.run(Command::Sim(SimCommand::AddForce { force, parent: None, name: None })) {
+                app.status = tl!("Force added: move or turn it to aim it; it acts on the next bake of particles, cloth, hair and rigid bodies");
+            }
+        }
         SimAction::Bake => match current(app) {
             Some(id) => start_bake(app, id),
             None => app.status = tl!("Select an object with a simulation first"),
@@ -288,6 +377,13 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
             let vertices: Vec<u32> = app.components.iter().copied().collect();
             app.run(Command::Sim(SimCommand::PinVertices { id, vertices, pin: a == SimAction::PinVertices }));
         }
+        SimAction::GrabCloth => crate::cloth_grab_ui::toggle(app),
+        SimAction::MoveClothVertices => crate::cloth_grab_ui::open_window(app),
+        SimAction::ClearGrabs => crate::cloth_grab_ui::clear(app),
+        SimAction::PaintPins => crate::cloth_pins_ui::toggle(app),
+        SimAction::ClothPinsWindow => crate::cloth_pins_ui::open_window(app),
+        SimAction::PinMasked => crate::cloth_pins_ui::pin_masked(app, true),
+        SimAction::ReleaseMasked => crate::cloth_pins_ui::pin_masked(app, false),
         SimAction::TogglePanel => {
             let shown = app.layouts.shown(app.workspace, crate::app::PanelId::Simulation);
             let m = if shown { crate::dock::Move::Hide } else { crate::dock::Move::Show };
@@ -299,7 +395,7 @@ pub fn act(app: &mut ModelApp, a: SimAction) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Simulate"), |ui| {
         for a in SimAction::ALL {
-            if matches!(a, SimAction::Bake | SimAction::PinVertices) {
+            if matches!(a, SimAction::Bake | SimAction::PinVertices | SimAction::AddForce(ForceKind::Gravity)) {
                 ui.separator();
             }
             let action = crate::actions::Action::Sim(a);
@@ -312,6 +408,86 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
+// ---------------------------------------------------------------- force objects in the viewport
+
+/// Most line segments drawn for force objects.
+const MAX_FORCE_SEGMENTS: usize = 20_000;
+
+/// World-space line segments showing every visible force object: an arrow for gravity and wind,
+/// a ring for a vortex, a star for an attractor, a zigzag for turbulence, a box for drag, and its
+/// falloff radius as three rings.
+pub fn force_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
+    use glam::Vec3;
+    let scene = &app.doc.scene;
+    let mut out = Vec::new();
+    for o in scene.objects().iter().filter(|o| scene.visible(o.id)) {
+        let ObjectKind::Sim { sim } = &o.kind else { continue };
+        let SimKind::Force(f) = &sim.kind else { continue };
+        let w = scene.world_matrix(o.id);
+        if !w.is_finite() {
+            continue;
+        }
+        let selected = app.selection.contains(&o.id);
+        let color = if selected { [0.45, 0.85, 1.0, 1.0] } else { [0.30, 0.62, 0.80, 0.9] };
+        let mut seg = |a: Vec3, b: Vec3| {
+            if out.len() < MAX_FORCE_SEGMENTS {
+                out.push((w.transform_point3(a).to_array(), w.transform_point3(b).to_array(), color));
+            }
+        };
+        let ring = |seg: &mut dyn FnMut(Vec3, Vec3), u: Vec3, v: Vec3, r: f32| {
+            for k in 0..24 {
+                let (a0, a1) = (k as f32 / 24.0 * std::f32::consts::TAU, (k + 1) as f32 / 24.0 * std::f32::consts::TAU);
+                seg((u * a0.cos() + v * a0.sin()) * r, (u * a1.cos() + v * a1.sin()) * r);
+            }
+        };
+        let arrow = |seg: &mut dyn FnMut(Vec3, Vec3), from: Vec3, to: Vec3, side: Vec3| {
+            seg(from, to);
+            let back = (from - to).normalize_or_zero() * 0.2;
+            seg(to, to + back + side * 0.1);
+            seg(to, to + back - side * 0.1);
+        };
+        match f.kind {
+            ForceKind::Gravity => arrow(&mut seg, Vec3::ZERO, -Vec3::Y, Vec3::X),
+            ForceKind::Wind => {
+                for dy in [-0.15f32, 0.15] {
+                    arrow(&mut seg, Vec3::new(-0.5, dy, 0.0), Vec3::new(0.5, dy, 0.0), Vec3::Y);
+                }
+            }
+            ForceKind::Vortex => {
+                ring(&mut seg, Vec3::X, Vec3::Z, 0.5);
+                seg(Vec3::new(0.0, -0.5, 0.0), Vec3::new(0.0, 0.5, 0.0));
+            }
+            ForceKind::Attract => {
+                for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                    seg(-axis * 0.3, axis * 0.3);
+                }
+            }
+            ForceKind::Turbulence => {
+                for k in 0..8 {
+                    let (x0, x1) = (k as f32 / 8.0 - 0.5, (k + 1) as f32 / 8.0 - 0.5);
+                    let (y0, y1) = (if k % 2 == 0 { -0.1 } else { 0.1 }, if k % 2 == 0 { 0.1 } else { -0.1 });
+                    seg(Vec3::new(x0, y0, 0.0), Vec3::new(x1, y1, 0.0));
+                }
+            }
+            ForceKind::Drag => {
+                let c = [Vec3::new(-0.3, -0.3, 0.0), Vec3::new(0.3, -0.3, 0.0), Vec3::new(0.3, 0.3, 0.0), Vec3::new(-0.3, 0.3, 0.0)];
+                for k in 0..4 {
+                    seg(c[k], c[(k + 1) % 4]);
+                }
+            }
+        }
+        if f.radius > 0.0 {
+            // The falloff in world units: undo the object's scale so the rings show the true reach.
+            let scale = w.to_scale_rotation_translation().0;
+            let r = Vec3::splat(f.radius) / scale.abs().max(Vec3::splat(1e-6));
+            ring(&mut seg, Vec3::X * r.x, Vec3::Y * r.y, 1.0);
+            ring(&mut seg, Vec3::X * r.x, Vec3::Z * r.z, 1.0);
+            ring(&mut seg, Vec3::Y * r.y, Vec3::Z * r.z, 1.0);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- the panel
 
 fn kind_label(kind: &SimKind) -> String {
@@ -320,12 +496,66 @@ fn kind_label(kind: &SimKind) -> String {
         SimKind::Rigid(r) if r.role == BodyRole::Passive => tl!("Collider"),
         SimKind::Rigid(_) => tl!("Rigid body"),
         SimKind::Cloth(_) => tl!("Cloth"),
+        SimKind::Soft(_) => tl!("Soft body"),
+        SimKind::Liquid(_) => tl!("Liquid"),
+        SimKind::Rope(_) => tl!("Rope"),
+        SimKind::Smoke(s) if s.fuel_rate > 0.0 => tl!("Fire"),
+        SimKind::Smoke(_) => tl!("Smoke"),
         SimKind::Particles(_) => tl!("Particles"),
+        SimKind::Force(f) => force_label(f.kind),
     }
 }
 
+fn force_label(k: ForceKind) -> String {
+    match k {
+        ForceKind::Gravity => tl!("Gravity force"),
+        ForceKind::Wind => tl!("Wind force"),
+        ForceKind::Turbulence => tl!("Turbulence force"),
+        ForceKind::Vortex => tl!("Vortex force"),
+        ForceKind::Attract => tl!("Attractor force"),
+        ForceKind::Drag => tl!("Drag force"),
+    }
+}
+
+fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
+    let mut discrete = false;
+    let kinds: Vec<(ForceKind, String)> = ForceKind::ALL.iter().map(|k| (*k, force_label(*k))).collect();
+    discrete |= combo(ui, ("sim-force", id.0), tl!("Force"), &mut f.kind, &kinds);
+    let hint = match f.kind {
+        ForceKind::Gravity => tl!("Pulls along the object's -Y axis"),
+        ForceKind::Wind => tl!("Air moving along the object's +X axis"),
+        ForceKind::Turbulence => tl!("A smooth random push that drifts"),
+        ForceKind::Vortex => tl!("Swirls around the object's +Y axis"),
+        ForceKind::Attract => tl!("Pulls toward the object; a negative strength pushes away"),
+        ForceKind::Drag => tl!("Slows everything down"),
+    };
+    ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+    ui.horizontal(|ui| {
+        let name = if f.kind == ForceKind::Wind { tl!("Wind speed") } else { tl!("Strength") };
+        drags.push(crate::panels::drag_k(ui, modelcraft_engine::scene::attr::FORCE_STRENGTH, &mut f.strength, 0.05, -10_000.0..=10_000.0, name));
+        drags.push(drag(ui, &mut f.radius, 0.05, 0.0..=1_000_000.0, tl!("Falloff radius (0: everywhere)")));
+    });
+    if matches!(f.kind, ForceKind::Wind | ForceKind::Turbulence) {
+        ui.horizontal(|ui| {
+            if f.kind == ForceKind::Wind {
+                drags.push(drag(ui, &mut f.turbulence, 0.01, 0.0..=1.0, tl!("Gusts")));
+            }
+            drags.push(drag(ui, &mut f.scale, 0.05, 0.01..=10_000.0, tl!("Feature size")));
+            drags.push(drag(ui, &mut f.speed, 0.01, 0.0..=1000.0, tl!("Change speed")));
+        });
+    }
+    ui.label(RichText::new(tl!("Acts on")).color(theme::TEXT_DIM).small());
+    ui.horizontal_wrapped(|ui| {
+        discrete |= check(ui, &mut f.affects.particles, tl!("Acts on particles"));
+        discrete |= check(ui, &mut f.affects.cloth, tl!("Acts on cloth"));
+        discrete |= check(ui, &mut f.affects.hair, tl!("Acts on hair"));
+        discrete |= check(ui, &mut f.affects.rigid, tl!("Acts on rigid bodies"));
+    });
+    discrete
+}
+
 /// A combo box over `options`; returns whether the choice changed.
-fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
+pub(crate) fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: String, value: &mut T, options: &[(T, String)]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(name.clone());
@@ -346,21 +576,21 @@ fn combo<T: Copy + PartialEq>(ui: &mut egui::Ui, id: (&'static str, u64), name: 
     changed
 }
 
-fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
+pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, name: String) -> bool {
     let r = ui.checkbox(value, name.clone());
     set_name(ui, &r, name);
     r.changed()
 }
 
 /// An integer field with an accessible name.
-fn count(ui: &mut egui::Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, name: String) -> egui::Response {
+pub(crate) fn count(ui: &mut egui::Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, name: String) -> egui::Response {
     ui.label(name.clone());
     let r = ui.add(egui::DragValue::new(v).speed(0.2).range(range));
     set_name(ui, &r, name);
     r
 }
 
-fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
+fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, owner: u64, bodies: &[(u64, String)], drags: &mut Vec<egui::Response>) -> bool {
     let mut discrete = false;
     discrete |= combo(ui, ("sim-role", id.0), tl!("Role"), &mut r.role, &[(BodyRole::Active, tl!("Active")), (BodyRole::Passive, tl!("Passive (collider)"))]);
     discrete |= combo(
@@ -398,9 +628,26 @@ fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, drags: &
     if let Some(g) = &mut r.ground {
         ui.horizontal(|ui| drags.push(drag(ui, g, 0.05, -100_000.0..=100_000.0, tl!("Ground height"))));
     }
-    ui.label(RichText::new(crate::tlf!("{count} joints; add them with the sim command", count = r.joints.len())).color(theme::TEXT_DIM).small());
+    discrete |= crate::sim_joints_ui::fields(ui, r, owner, bodies, drags);
     discrete
 }
+
+/// Tearing: a check box, and the stretch an edge tears at while it is on.
+fn tear_fields(ui: &mut egui::Ui, c: &mut ClothSettings, drags: &mut Vec<egui::Response>) -> bool {
+    let mut on = c.tear > 0.0;
+    let changed = check(ui, &mut on, tl!("Tearing"));
+    if changed {
+        c.tear = if on { DEFAULT_TEAR } else { 0.0 };
+    }
+    if c.tear > 0.0 {
+        let range = modelcraft_engine::simulation::cloth::MIN_TEAR..=modelcraft_engine::simulation::cloth::MAX_TEAR;
+        ui.horizontal(|ui| drags.push(drag(ui, &mut c.tear, 0.01, range, tl!("Tears at stretch"))));
+    }
+    changed
+}
+
+/// The stretch a cloth tears at when tearing is switched on: twice its rest length.
+const DEFAULT_TEAR: f32 = 2.0;
 
 fn cloth_fields(ui: &mut egui::Ui, c: &mut ClothSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
     let mut discrete = false;
@@ -417,6 +664,10 @@ fn cloth_fields(ui: &mut egui::Ui, c: &mut ClothSettings, id: ObjectId, drags: &
     });
     ui.horizontal(|ui| drags.push(count(ui, &mut c.iterations, 1..=16, tl!("Iterations per substep"))));
     discrete |= check(ui, &mut c.collide, tl!("Collide with other objects"));
+    if c.collide {
+        // The cloth then bakes with the rigid world and moves its active bodies.
+        discrete |= check(ui, &mut c.push, tl!("Pushes rigid bodies"));
+    }
     discrete |= check(ui, &mut c.self_collision, tl!("Self collision"));
     discrete |= check(ui, &mut c.pin_mask, tl!("Pin vertices with a sculpt mask"));
     ui.horizontal(|ui| {
@@ -477,6 +728,119 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
     });
     ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::TEXT_DIM).small());
+    discrete |= combo(
+        ui,
+        ("sim-color-by", id.0),
+        tl!("Colour by"),
+        &mut p.color_by,
+        &[(ColorBy::None, tl!("One colour")), (ColorBy::Age, tl!("Age")), (ColorBy::Speed, tl!("Speed"))],
+    );
+    if p.color_by != ColorBy::None {
+        ui.horizontal(|ui| {
+            for (c, name) in [(&mut p.color_start, tl!("Start colour")), (&mut p.color_end, tl!("End colour"))] {
+                ui.label(name.clone());
+                let mut rgba = egui::Rgba::from_rgba_premultiplied(c[0], c[1], c[2], c[3]);
+                let r = egui::color_picker::color_edit_button_rgba(ui, &mut rgba, egui::color_picker::Alpha::Opaque);
+                set_name(ui, &r, name);
+                if r.changed() {
+                    *c = [rgba.r(), rgba.g(), rgba.b(), rgba.a()];
+                    discrete = true;
+                }
+            }
+        });
+        if p.color_by == ColorBy::Speed {
+            ui.horizontal(|ui| drags.push(drag(ui, &mut p.speed_full, 0.1, 0.001..=100_000.0, tl!("Speed for the end colour"))));
+        }
+    }
+    ui.horizontal(|ui| drags.push(drag(ui, &mut p.size_end, 0.01, 0.0..=100.0, tl!("Size at death"))));
+    ui.label(RichText::new(tl!("Colour and size over life need a bake")).color(theme::TEXT_DIM).small());
+    discrete
+}
+
+fn liquid_fields(ui: &mut egui::Ui, l: &mut LiquidSettings, id: ObjectId, drags: &mut Vec<egui::Response>) -> bool {
+    let mut discrete = false;
+    discrete |= combo(
+        ui,
+        ("sim-liquid-source", id.0),
+        tl!("Liquid comes from"),
+        &mut l.source,
+        &[(LiquidSource::Fill, tl!("Fills the mesh")), (LiquidSource::Pour, tl!("Pours from the surface"))],
+    );
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut l.spacing, 0.002, 0.002..=10.0, tl!("Particle spacing")));
+        drags.push(count(ui, &mut l.capacity, 1..=modelcraft_engine::simulation::liquid::MAX_LIQUID_PARTICLES as u32, tl!("Most particles")));
+    });
+    if l.source == LiquidSource::Pour {
+        ui.horizontal(|ui| {
+            drags.push(drag(ui, &mut l.rate, 1.0, 0.0..=1_000_000.0, tl!("Pour rate per second")));
+            drags.push(drag(ui, &mut l.speed, 0.05, 0.0..=1000.0, tl!("Pour speed")));
+        });
+    }
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut l.viscosity, 0.005, 0.0..=1.0, tl!("Viscosity")));
+        drags.push(drag(ui, &mut l.vorticity, 0.01, 0.0..=10.0, tl!("Swirl")));
+        drags.push(count(ui, &mut l.iterations, 1..=12, tl!("Iterations per substep")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut l.gravity[1], 0.05, -1000.0..=1000.0, tl!("Gravity Y")));
+        drags.push(drag(ui, &mut l.domain, 0.1, 0.01..=100_000.0, tl!("Domain size")));
+    });
+    let mut ground = l.ground.is_some();
+    if check(ui, &mut ground, tl!("Ground plane")) {
+        l.ground = ground.then_some(0.0);
+        discrete = true;
+    }
+    if let Some(g) = &mut l.ground {
+        ui.horizontal(|ui| drags.push(drag(ui, g, 0.05, -100_000.0..=100_000.0, tl!("Ground height"))));
+    }
+    discrete |= check(ui, &mut l.collide, tl!("Collide with other objects"));
+    discrete |= check(ui, &mut l.surface, tl!("Show as a surface"));
+    discrete
+}
+
+fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::Response>) -> bool {
+    ui.horizontal(|ui| {
+        drags.push(count(ui, &mut s.resolution, 4..=modelcraft_engine::simulation::smoke::MAX_SIDE, tl!("Grid resolution")));
+        drags.push(drag(ui, &mut s.domain_scale, 0.05, 1.0..=100.0, tl!("Domain size")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.smoke_rate, 0.05, 0.0..=100.0, tl!("Smoke rate")));
+        drags.push(drag(ui, &mut s.heat_rate, 0.05, 0.0..=100.0, tl!("Heat rate")));
+        drags.push(drag(ui, &mut s.fuel_rate, 0.05, 0.0..=100.0, tl!("Fuel rate (fire)")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.buoyancy, 0.05, -1000.0..=1000.0, tl!("Buoyancy")));
+        drags.push(drag(ui, &mut s.weight, 0.05, -1000.0..=1000.0, tl!("Smoke weight")));
+        drags.push(drag(ui, &mut s.vorticity, 0.05, 0.0..=100.0, tl!("Swirl")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.smoke_fade, 0.01, 0.0..=100.0, tl!("Smoke fade")));
+        drags.push(drag(ui, &mut s.cooling, 0.01, 0.0..=100.0, tl!("Cooling")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.burn_rate, 0.05, 0.0..=100.0, tl!("Burn rate")));
+        drags.push(drag(ui, &mut s.ignition, 0.01, 0.0..=100.0, tl!("Ignition heat")));
+        drags.push(count(ui, &mut s.iterations, 1..=200, tl!("Pressure iterations")));
+    });
+    false
+}
+
+fn rope_fields(ui: &mut egui::Ui, r: &mut RopeSettings, drags: &mut Vec<egui::Response>) -> bool {
+    let mut discrete = false;
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut r.stretch, 0.005, 0.0..=1.0, tl!("Stretch stiffness")));
+        drags.push(drag(ui, &mut r.bend, 0.005, 0.0..=1.0, tl!("Bend stiffness")));
+        drags.push(drag(ui, &mut r.damping, 0.01, 0.0..=100.0, tl!("Damping")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut r.thickness, 0.001, 0.0001..=10.0, tl!("Thickness")));
+        drags.push(drag(ui, &mut r.friction, 0.01, 0.0..=2.0, tl!("Friction")));
+        drags.push(count(ui, &mut r.iterations, 1..=64, tl!("Iterations per substep")));
+    });
+    ui.horizontal(|ui| drags.push(drag(ui, &mut r.gravity[1], 0.05, -1000.0..=1000.0, tl!("Gravity Y"))));
+    discrete |= check(ui, &mut r.pin_start, tl!("Pin the start"));
+    discrete |= check(ui, &mut r.pin_end, tl!("Pin the end"));
+    discrete |= check(ui, &mut r.collide, tl!("Collide with other objects"));
     discrete
 }
 
@@ -489,9 +853,35 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
             ui.label(RichText::new(tl!("This cache came from a file; delete the simulation to remove it.")).color(theme::TEXT_DIM).small());
             false
         }
-        SimKind::Rigid(r) => rigid_fields(ui, r, id, &mut drags),
-        SimKind::Cloth(c) => cloth_fields(ui, c, id, &mut drags),
+        SimKind::Rigid(r) => {
+            // The meshes of the other rigid bodies, which a joint can join.
+            let scene = &app.doc.scene;
+            let bodies: Vec<(u64, String)> = scene
+                .objects()
+                .iter()
+                .filter(|o| matches!(&o.kind, ObjectKind::Sim { sim } if matches!(sim.kind, SimKind::Rigid(_))))
+                .filter_map(|o| o.parent.and_then(|p| scene.get(p)).map(|m| (m.id.0, m.name.clone())))
+                .collect();
+            let owner = scene.get(id).and_then(|o| o.parent).map_or(0, |p| p.0);
+            rigid_fields(ui, r, id, owner, &bodies, &mut drags)
+        }
+        SimKind::Cloth(c) => {
+            let shape = cloth_fields(ui, c, id, &mut drags);
+            tear_fields(ui, c, &mut drags) || shape
+        }
+        SimKind::Liquid(l) => liquid_fields(ui, l, id, &mut drags),
+        SimKind::Rope(r) => rope_fields(ui, r, &mut drags),
+        SimKind::Smoke(s) => smoke_fields(ui, s, &mut drags),
+        SimKind::Soft(c) => {
+            ui.horizontal(|ui| {
+                drags.push(drag(ui, &mut c.volume, 0.01, 0.0..=1.0, tl!("Keep volume")));
+                drags.push(drag(ui, &mut c.shape, 0.01, 0.0..=1.0, tl!("Keep shape")));
+                drags.push(drag(ui, &mut c.inflate, 0.01, 0.1..=10.0, tl!("Inflate")));
+            });
+            cloth_fields(ui, c, id, &mut drags)
+        }
         SimKind::Particles(p) => particle_fields(ui, p, id, &mut drags),
+        SimKind::Force(f) => force_fields(ui, f, id, &mut drags),
     };
     if kind == sim.kind {
         return;
@@ -600,13 +990,32 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for a in [SimAction::AddRigidBody, SimAction::AddCollider, SimAction::AddCloth, SimAction::AddParticles] {
+                for a in [
+                    SimAction::AddRigidBody,
+                    SimAction::AddCollider,
+                    SimAction::AddCloth,
+                    SimAction::AddSoftBody,
+                    SimAction::AddLiquid,
+                    SimAction::AddRope,
+                    SimAction::AddSmoke,
+                    SimAction::AddFire,
+                    SimAction::AddParticles,
+                ] {
                     let r = ui.button(a.label());
                     if r.clicked() {
                         act(app, a);
                     }
                 }
             });
+        });
+        ui.label(RichText::new(tl!("Forces act on every simulation:")).color(theme::TEXT_DIM).small());
+        ui.horizontal_wrapped(|ui| {
+            for k in ForceKind::ALL {
+                let a = SimAction::AddForce(k);
+                if ui.button(a.label()).clicked() {
+                    act(app, a);
+                }
+            }
         });
         if owner.is_none() {
             ui.label(
@@ -648,13 +1057,22 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         bar.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, text.clone()));
         ui.ctx().accesskit_node_builder(bar.id, |n| n.set_numeric_value(f64::from(fraction * 100.0)));
         ui.label(RichText::new(tl!("Escape or Cancel stops it after the current frame")).color(theme::TEXT_DIM).small());
-    } else {
+    } else if !matches!(sim.kind, SimKind::Force(_)) {
         ui.label(RichText::new(cache_line(app, sim_id, &sim)).color(theme::TEXT_DIM).small());
     }
     ui.add_space(4.0);
-    egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
-    egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| kind_fields(app, ui, sim_id, &sim));
-    if matches!(sim.kind, SimKind::Cloth(_)) {
+    if sim.kind.is_solver() {
+        egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
+    } else if matches!(sim.kind, SimKind::Force(_)) {
+        ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::TEXT_DIM).small());
+    }
+    // A key scope as in Properties: a keyable setting (a force's strength) gets its key marker.
+    egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| {
+        crate::key_marker::begin(app, ui, sim_id);
+        kind_fields(app, ui, sim_id, &sim);
+        crate::key_marker::end(app, ui);
+    });
+    if matches!(sim.kind, SimKind::Cloth(_) | SimKind::Soft(_)) {
         ui.horizontal_wrapped(|ui| {
             for a in [SimAction::PinVertices, SimAction::ReleaseVertices] {
                 if ui.button(a.label()).clicked() {

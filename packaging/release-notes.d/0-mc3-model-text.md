@@ -1,0 +1,1 @@
+- A Text generator makes solid 3D letters in any of the fonts ModelCraft carries, with size, depth, spacing and alignment you can change at any time.

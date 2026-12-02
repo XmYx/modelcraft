@@ -1,0 +1,1 @@
+- Custom normals (Mesh ▸ Polygons and Normals): Harden Normals, Average Normals, Average Normals by Face Area and Reset Normals set the shading of the selected vertices, edges or faces, or of the whole mesh.

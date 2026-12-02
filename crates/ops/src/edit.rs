@@ -234,10 +234,7 @@ pub fn flip_faces(m: &PolyMesh, faces: &[u32]) -> OpResult {
     let (pos, mut polys) = polys_of(m);
     for (i, p) in polys.iter_mut().enumerate() {
         if sel.is_empty() || sel.contains(&(i as u32)) {
-            p.verts.reverse();
-            if let Some(u) = p.uvs.as_mut() {
-                u.reverse();
-            }
+            p.reverse();
         }
     }
     rebuild(pos, polys)
@@ -253,6 +250,12 @@ pub fn triangulate(m: &PolyMesh) -> OpResult {
             let mut t = Polygon::new(vec![pick(0), pick(i), pick(i + 1)]);
             t.uvs = p.uvs.as_ref().map(|u| [0, i, i + 1].iter().map(|k| u.get(*k).copied().unwrap_or_default()).collect());
             t.patch = p.patch;
+            // The fan's sides that were the polygon's own edges keep their tags; diagonals are plain.
+            t.edges = p.edges.as_ref().map(|e| {
+                let tag = |k: usize| e.get(k).copied().unwrap_or_default();
+                let plain = modelcraft_mesh::EdgeTag::default();
+                vec![if i == 1 { tag(0) } else { plain }, tag(i), if i + 2 == n { tag(n - 1) } else { plain }]
+            });
             out.push(t);
         }
     }
@@ -363,8 +366,15 @@ pub fn mirror(m: &PolyMesh, axis: usize, weld: f32) -> OpResult {
             continue;
         }
         let mut q = p.clone();
-        q.verts = p.verts.iter().rev().map(|v| twin.get(*v as usize).copied().unwrap_or(*v)).collect();
-        q.uvs = p.uvs.as_ref().map(|u| u.iter().rev().copied().collect());
+        q.reverse();
+        // Reversing turned the custom normals round; the mirror image reflects them instead.
+        for nrm in q.normals.iter_mut().flatten() {
+            *nrm = -*nrm;
+            nrm[axis] = -nrm[axis];
+        }
+        for v in &mut q.verts {
+            *v = twin.get(*v as usize).copied().unwrap_or(*v);
+        }
         out.push(p);
         out.push(q);
     }

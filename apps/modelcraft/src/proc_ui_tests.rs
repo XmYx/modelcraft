@@ -135,3 +135,46 @@ fn a_wrap_is_bound_with_its_button_and_from_the_palette() {
     assert_eq!(h.state().doc.undo.len(), steps + 1);
     assert!(h.state().status.contains("bound"), "{}", h.state().status);
 }
+
+#[test]
+fn clones_are_traced_into_splines_from_the_palette() {
+    let mut h = harness();
+    h.run();
+    // Nothing to trace yet: the status says what to select.
+    palette(&mut h, "Connect Clones");
+    assert!(h.state().status.contains("clone generator"), "{}", h.state().status);
+    palette(&mut h, "Add Linear Clones");
+    let g = h.state().selection[0];
+    let before = h.state().doc.scene.objects().len();
+    let steps = h.state().doc.undo.len();
+    palette(&mut h, "Connect Clones");
+    assert_eq!(h.state().doc.undo.len(), steps + 1);
+    let spline = h.state().doc.scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Spline { .. })).count();
+    assert_eq!(spline, 1, "one spline through the clones");
+    // Paths over the playback range: a group with one spline per clone.
+    h.state_mut().selection = vec![g];
+    palette(&mut h, "Trace Clone Paths");
+    let scene = &h.state().doc.scene;
+    let group = scene.objects().iter().find(|o| o.name.ends_with("paths")).map(|o| o.id).expect("a paths group");
+    assert_eq!(scene.children(group).len(), 5);
+    assert_eq!(scene.objects().len(), before + 1 + 1 + 5);
+    // Undo takes the paths away in one step.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(h.state().doc.scene.get(group).is_none());
+}
+
+#[test]
+fn a_relax_deformer_is_added_from_the_palette_with_its_passes_and_strength() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Sphere");
+    palette(&mut h, "Add Relax Deformer");
+    let d = h.state().selection[0];
+    assert!(matches!(deformer_of(&h, d).0, Deformer::Relax { iterations: 10, .. }));
+    h.get_by_role_and_label(Role::SpinButton, "Passes").set_value_accesskit(3.0);
+    h.run();
+    h.run();
+    assert!(matches!(deformer_of(&h, d).0, Deformer::Relax { iterations: 3, .. }));
+    h.get_by_role_and_label(Role::SpinButton, "Strength");
+}

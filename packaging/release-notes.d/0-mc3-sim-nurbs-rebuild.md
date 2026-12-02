@@ -1,0 +1,1 @@
+- New Rebuild Surface in a NURBS object's Properties: remake it with the degree and number of control points you choose, keeping its shape and its trims.
