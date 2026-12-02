@@ -130,6 +130,8 @@ mod links_ui_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 mod material_ui;
+#[cfg(test)]
+mod matgraph_canvas_ui_tests;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;

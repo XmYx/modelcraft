@@ -260,7 +260,8 @@ static GRAPH_CACHE: std::sync::Mutex<Vec<(u64, Arc<modelcraft_matgraph::Compiled
 fn graph_key(graph: &modelcraft_matgraph::Graph, size: u32, read_files: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{graph:?}").hash(&mut h);
+    // Where nodes sit in the editor does not change the maps.
+    graph.hash_output(&mut h);
     (size, read_files).hash(&mut h);
     for n in &graph.nodes {
         if let modelcraft_matgraph::NodeKind::Image { path } = &n.kind
