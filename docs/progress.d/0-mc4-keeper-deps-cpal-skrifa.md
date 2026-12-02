@@ -1,0 +1,1 @@
+| 2026-12-02 | Dependencies: cpal 0.18 (sound playback ported to its by-value stream config and `cpal::Error`) and skrifa 0.50; glam stays at 0.33 until rapier moves, so the workspace keeps one glam with the physics stack (Dependabot #251) |
