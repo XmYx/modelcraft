@@ -60,6 +60,8 @@ mod coord_ui;
 mod coord_ui_tests;
 #[cfg(test)]
 mod copy_weights_ui_tests;
+#[cfg(test)]
+mod corrective_ui_tests;
 mod crease_ui;
 #[cfg(test)]
 mod crease_ui_tests;

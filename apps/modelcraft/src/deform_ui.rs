@@ -60,6 +60,36 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
                 };
             }
         }
+        RigAction::PosedCopy => {
+            let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
+                app.status = tl!("Select the skinned mesh, posed, to copy");
+                return;
+            };
+            let out = app.doc.scene.clone();
+            if app.run(Command::Rig(RigCommand::PosedCopy { mesh, name: None })) {
+                // The copy is the newest object; select it to sculpt.
+                if let Some(copy) = app.doc.scene.objects().iter().map(|o| o.id).find(|id| out.get(*id).is_none()) {
+                    app.selection = vec![copy];
+                }
+                app.status = tl!("Posed copy made: sculpt it, then select it and the skinned mesh and add a corrective shape");
+            }
+        }
+        RigAction::AddCorrective => {
+            // The sculpted copy, the joint that drives it, then the skinned mesh (active).
+            let mesh = app.active().filter(|id| is_mesh(app, *id));
+            let from = app.selection.iter().copied().find(|id| Some(*id) != mesh && is_mesh(app, *id));
+            let is_joint = |id: &ObjectId| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Joint { .. }));
+            let joint = app.selection.iter().copied().find(is_joint).or_else(|| busiest_joint(app, mesh));
+            let (Some(mesh), Some(from), Some(joint)) = (mesh, from, joint) else {
+                app.status = tl!("Select the sculpted copy (and the joint that drives it), then the skinned mesh");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddCorrective { mesh, from, joint, cone: 60.0, name: None })) {
+                app.selection = vec![mesh];
+                let name = app.doc.scene.get(joint).map(|o| o.name.clone()).unwrap_or_default();
+                app.status = crate::tlf!("Corrective shape added, driven by the pose of {joint}; set its cone in Properties", joint = name);
+            }
+        }
         RigAction::AddLattice => {
             let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
                 app.status = tl!("Select a mesh to put a lattice around");
@@ -96,6 +126,19 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
     }
 }
 
+/// The joint of a mesh's skin that is turned furthest from where it was bound: the one a
+/// corrective made in this pose most likely belongs to.
+fn busiest_joint(app: &ModelApp, mesh: Option<ObjectId>) -> Option<ObjectId> {
+    let scene = &app.doc.scene;
+    let (_, skin) = scene.skins_of(mesh?).into_iter().next()?;
+    skin.joints
+        .iter()
+        .filter_map(|j| scene.get(*j).map(|o| (*j, o.transform.rotation.angle_between(glam::Quat::IDENTITY))))
+        .filter(|(_, a)| a.is_finite())
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(j, _)| j)
+}
+
 /// A numeric field that previews through the attribute path while dragged and runs one command
 /// at the end.
 fn commit(app: &mut ModelApp, resp: &egui::Response, target: ObjectId, path: &str, value: f32, cmd: impl FnOnce() -> RigCommand) {
@@ -114,6 +157,31 @@ fn commit(app: &mut ModelApp, resp: &egui::Response, target: ObjectId, path: &st
     }
 }
 
+/// A corrective shape's rows: what drives it and how strongly now, its cone, its pose.
+fn corrective_rows(app: &mut ModelApp, ui: &mut egui::Ui, mesh: ObjectId, i: usize, name: &str, d: modelcraft_engine::scene::point_deform::PoseDriver) {
+    let joint = app.doc.scene.get(d.joint).map(|o| o.name.clone()).unwrap_or_else(|| tl!("missing"));
+    let now = app.doc.scene.get(d.joint).map_or(0.0, |o| d.weight(o.transform.rotation));
+    ui.label(crate::tlf!("{name}: driven by the pose of {joint}, now {weight}", name = name, joint = joint, weight = format!("{now:.2}")));
+    ui.horizontal(|ui| {
+        let mut cone = d.cone;
+        let r = crate::panels::drag(ui, &mut cone, 0.5, 0.5..=180.0, crate::tlf!("{name} cone in degrees", name = name));
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            app.run(Command::Rig(RigCommand::SetCorrective { mesh, target: i, cone: Some(cone), pose_now: false, clear: false }));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button(crate::tlf!("Use Current Pose for {name}", name = name)).clicked() {
+            app.run(Command::Rig(RigCommand::SetCorrective { mesh, target: i, cone: None, pose_now: true, clear: false }));
+        }
+        if ui.button(crate::tlf!("Stop Driving {name}", name = name)).clicked() {
+            app.run(Command::Rig(RigCommand::SetCorrective { mesh, target: i, cone: None, pose_now: false, clear: true }));
+        }
+        if ui.button(crate::tlf!("Remove {name}", name = name)).clicked() {
+            app.run(Command::Rig(RigCommand::RemoveShape { mesh, target: i, frame: None }));
+        }
+    });
+}
+
 /// The Properties sections for the active object: its blend shapes (on the mesh or on the
 /// deformer), a lattice's control points, a cluster's summary.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
@@ -126,6 +194,10 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         egui::CollapsingHeader::new(crate::tlf!("Blend Shapes ({count})", count = targets.len())).id_salt("blend-shapes").default_open(true).show(ui, |ui| {
             for (i, t) in targets.iter().enumerate() {
                 ui.push_id(("shape", i), |ui| {
+                    if let Some(d) = t.driver {
+                        corrective_rows(app, ui, mesh, i, &t.name, d);
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         let mut w = t.weight;
                         let r = crate::panels::drag(ui, &mut w, 0.01, -1.0..=2.0, crate::tlf!("Shape {name}", name = t.name));
