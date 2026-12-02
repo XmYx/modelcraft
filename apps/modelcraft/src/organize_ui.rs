@@ -217,7 +217,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     });
 }
 
-fn layer_row(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
+pub(crate) fn layer_row(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
     let layers: Vec<(u32, String)> = app.doc.scene.layers.iter().map(|l| (l.id, l.name.clone())).collect();
     let current = obj.layer.and_then(|l| layers.iter().find(|(i, _)| *i == l)).map(|(_, n)| n.clone());
     ui.horizontal(|ui| {
