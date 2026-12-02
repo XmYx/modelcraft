@@ -85,6 +85,12 @@ fn half() -> f32 {
 fn tenth() -> f32 {
     0.1
 }
+fn five() -> u32 {
+    5
+}
+
+/// Most wrinkles one wrinkle deformer folds.
+pub const MAX_WRINKLES: u32 = 1000;
 fn y_axis() -> Along {
     Along::Y
 }
@@ -382,6 +388,34 @@ pub enum Deformer {
         #[serde(default = "tenth")]
         amount: f32,
     },
+    /// Make the mesh follow a spline (the target) where it runs close to it: each point within
+    /// `radius` of the curve as it was bound moves as the nearest place on the curve has moved
+    /// since, fully at the curve and fading to nothing at `radius`, by `strength`.
+    Wire {
+        #[serde(default = "half")]
+        radius: f32,
+        #[serde(default = "one")]
+        strength: f32,
+        /// The curve when it was bound, in the mesh's space (none until it is bound).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rest: Option<std::sync::Arc<Vec<Vec3>>>,
+    },
+    /// Fold the surface into `count` parallel wrinkles across the deformer's X, each up to
+    /// `depth` deep along the normals, fading out toward the edges of the box in X and Z.
+    Wrinkle {
+        #[serde(default = "five")]
+        count: u32,
+        #[serde(default = "tenth")]
+        depth: f32,
+    },
+    /// Push the points out of a sphere of `radius` around the deformer's origin, so the mesh
+    /// takes a round dent or bulge where the sphere meets it; `soft` rounds the edge of the dent.
+    PushSphere {
+        #[serde(default = "half")]
+        radius: f32,
+        #[serde(default)]
+        soft: f32,
+    },
     /// Move each point `amount` times the value of `expr` along `along`. The formula reads `x`,
     /// `y`, `z` (the point in the deformer's frame), `r` (its distance from the deformer's
     /// origin), `t` (its height through the box, 0 at the bottom and 1 at the top), `i` and `n`
@@ -418,6 +452,9 @@ pub const KINDS: &[&str] = &[
     "wind",
     "melt",
     "inflate",
+    "wire",
+    "wrinkle",
+    "push_sphere",
 ];
 
 impl Deformer {
@@ -444,6 +481,9 @@ impl Deformer {
             "wind" => Deformer::Wind { amplitude: 0.1, wavelength: 1.0, speed: 1.0, flutter: 0.0 },
             "melt" => Deformer::Melt { amount: 0.5, spread: 0.5, seed: 1 },
             "inflate" => Deformer::Inflate { amount: 0.1 },
+            "wire" => Deformer::Wire { radius: 0.5, strength: 1.0, rest: None },
+            "wrinkle" => Deformer::Wrinkle { count: 5, depth: 0.1 },
+            "push_sphere" => Deformer::PushSphere { radius: 0.5, soft: 0.0 },
             _ => return None,
         })
     }
@@ -471,6 +511,9 @@ impl Deformer {
             Deformer::Wind { .. } => "wind",
             Deformer::Melt { .. } => "melt",
             Deformer::Inflate { .. } => "inflate",
+            Deformer::Wire { .. } => "wire",
+            Deformer::Wrinkle { .. } => "wrinkle",
+            Deformer::PushSphere { .. } => "push_sphere",
         }
     }
 
@@ -489,6 +532,11 @@ impl Deformer {
                 strength: finite(*strength).clamp(-10.0, 10.0),
                 bind: bind.clone().filter(|b| b.points.len() <= MAX_WRAP_POINTS && b.triangles > 0),
             },
+            Deformer::Wire { radius, strength, rest } => Deformer::Wire {
+                radius: finite(*radius).clamp(0.0, 100_000.0),
+                strength: finite(*strength).clamp(-10.0, 10.0),
+                rest: rest.clone().filter(|r| r.len() <= MAX_CURVE_POINTS && r.iter().all(|p| p.is_finite())),
+            },
             d => d.clone(),
         }
     }
@@ -496,6 +544,9 @@ impl Deformer {
     /// Why the deformer would leave a mesh of `points` points alone: a formula that does not
     /// parse or that needs more than [`MAX_FORMULA_WORK`] steps over that many points.
     pub fn problem(&self, points: usize) -> Option<String> {
+        if let Deformer::Wire { rest: None, .. } = self {
+            return Some("it is not bound yet: choose Bind in the Properties panel".into());
+        }
         if let Deformer::Wrap { bind, .. } = self {
             return match bind {
                 None => Some("it is not bound yet: choose Bind in the Properties panel".into()),
@@ -527,12 +578,12 @@ impl Deformer {
 
     /// Whether the deformer needs a target object to do anything.
     pub fn needs_target(&self) -> bool {
-        matches!(self, Deformer::ShrinkWrap { .. } | Deformer::Collide { .. } | Deformer::Wrap { .. } | Deformer::AlongSpline { .. })
+        matches!(self, Deformer::ShrinkWrap { .. } | Deformer::Collide { .. } | Deformer::Wrap { .. } | Deformer::AlongSpline { .. } | Deformer::Wire { .. })
     }
 
     /// Whether the target is a spline object (not a mesh).
     pub fn needs_curve(&self) -> bool {
-        matches!(self, Deformer::AlongSpline { .. })
+        matches!(self, Deformer::AlongSpline { .. } | Deformer::Wire { .. })
     }
 
     /// Whether the deformer changes the mesh's points (it runs after the rest of the stack,
@@ -578,6 +629,12 @@ impl Deformer {
             Deformer::Explode { .. } => {}
             Deformer::Formula { expr, along, amount } => formula(pts, cx, expr, *along, *amount),
             Deformer::Inflate { amount } => inflate(pts, cx, *amount),
+            Deformer::Wire { radius, strength, rest } => {
+                if let (Some(rest), Some(curve)) = (rest, cx.curve) {
+                    wire(pts, cx, *radius, *strength, rest, curve);
+                }
+            }
+            Deformer::Wrinkle { count, depth } => wrinkle(pts, cx, *count, *depth),
             _ => self.pointwise(pts, cx),
         }
     }
@@ -655,6 +712,23 @@ impl Deformer {
                     let low = 1.0 - ((y - lo.y) / h).clamp(0.0, 1.0);
                     let k = 1.0 + finite(spread).clamp(0.0, 100.0) * a * low;
                     Vec3::new(p.x * k, y, p.z * k)
+                }
+                Deformer::PushSphere { radius, soft } => {
+                    let r = finite(radius).clamp(0.0, 100_000.0);
+                    let k = finite(soft).clamp(0.0, 100_000.0);
+                    let d = p.length();
+                    if d < 1e-9 {
+                        return p;
+                    }
+                    // A rounded largest of the point's distance and the radius: points inside go
+                    // to the sphere, and with `soft` the edge of the dent blends in.
+                    let out = if k <= 0.0 {
+                        d.max(r)
+                    } else {
+                        let h = (0.5 + 0.5 * (r - d) / k).clamp(0.0, 1.0);
+                        d + (r - d) * h + k * h * (1.0 - h)
+                    };
+                    p * (out / d)
                 }
                 // The smoothing, displacement and wrapping deformers never reach here.
                 _ => p,
@@ -886,6 +960,119 @@ fn inflate(pts: &mut [Vec3], cx: &Context, amount: f32) {
     for (i, p) in pts.iter_mut().enumerate() {
         let n = normals.get(i).copied().unwrap_or(Vec3::ZERO);
         *p += n * (amount * unit * w.get(i).copied().unwrap_or(0.0));
+    }
+}
+
+/// A place on a polyline: the segment it is on and how far along it (0..1).
+fn nearest_on(curve: &[Vec3], p: Vec3) -> Option<(usize, f32, f32)> {
+    let mut best: Option<(usize, f32, f32)> = None;
+    for (i, w) in curve.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let ab = b - a;
+        let len2 = ab.length_squared();
+        let t = if len2 > 1e-20 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let d2 = (a + ab * t - p).length_squared();
+        if d2.is_finite() && best.is_none_or(|(_, _, bd)| d2 < bd) {
+            best = Some((i, t, d2));
+        }
+    }
+    best
+}
+
+/// The point at `fraction` (0..1) of a polyline's length.
+fn at_fraction(curve: &[Vec3], fraction: f32) -> Option<Vec3> {
+    let total: f32 = curve.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    let mut left = fraction.clamp(0.0, 1.0) * total;
+    for w in curve.windows(2) {
+        let len = (w[1] - w[0]).length();
+        if left <= len {
+            return Some(w[0].lerp(w[1], if len > 1e-12 { left / len } else { 0.0 }));
+        }
+        left -= len;
+    }
+    curve.last().copied()
+}
+
+/// The wire deformer: see [`Deformer::Wire`]. The rest and current curves are matched point for
+/// point when they have the same count, otherwise by the fraction of their length.
+fn wire(pts: &mut [Vec3], cx: &Context, radius: f32, strength: f32, rest: &[Vec3], curve: &[Vec3]) {
+    if rest.len() < 2 || curve.len() < 2 || rest.len() > MAX_CURVE_POINTS || curve.len() > MAX_CURVE_POINTS {
+        return;
+    }
+    let radius = finite(radius).clamp(0.0, 100_000.0);
+    let strength = finite(strength).clamp(-10.0, 10.0);
+    if radius <= 0.0 || strength == 0.0 {
+        return;
+    }
+    let same = rest.len() == curve.len();
+    let lengths: Vec<f32> = rest.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+    let total: f32 = lengths.iter().sum();
+    let w = weights(pts, cx);
+    for (i, p) in pts.iter_mut().enumerate() {
+        if w[i] <= 0.0 {
+            continue;
+        }
+        let Some((seg, t, d2)) = nearest_on(rest, *p) else { continue };
+        let d = d2.sqrt();
+        if d >= radius {
+            continue;
+        }
+        let (Some(a), Some(b)) = (rest.get(seg).copied(), rest.get(seg + 1).copied()) else { continue };
+        let was = a.lerp(b, t);
+        let now = if same {
+            match (curve.get(seg), curve.get(seg + 1)) {
+                (Some(c), Some(e)) => c.lerp(*e, t),
+                _ => continue,
+            }
+        } else {
+            let before: f32 = lengths.iter().take(seg).sum();
+            let frac = if total > 1e-12 { (before + lengths.get(seg).copied().unwrap_or(0.0) * t) / total } else { 0.0 };
+            match at_fraction(curve, frac) {
+                Some(c) => c,
+                None => continue,
+            }
+        };
+        // Full at the curve, fading smoothly to nothing at the radius.
+        let x = 1.0 - d / radius;
+        let fall = x * x * (3.0 - 2.0 * x);
+        let moved = *p + (now - was) * (fall * strength * w[i]);
+        if moved.is_finite() {
+            *p = moved;
+        }
+    }
+}
+
+/// The wrinkle deformer: see [`Deformer::Wrinkle`].
+fn wrinkle(pts: &mut [Vec3], cx: &Context, count: u32, depth: f32) {
+    let count = count.min(MAX_WRINKLES);
+    let depth = finite(depth);
+    if count == 0 || depth == 0.0 {
+        return;
+    }
+    let normals: Vec<Vec3> = match cx.topology {
+        Some(m) if m.vertex_count() == pts.len() => {
+            let mut tmp = m.clone();
+            if tmp.set_positions(pts).is_ok() { tmp.vertex_normals() } else { radial(pts) }
+        }
+        _ => radial(pts),
+    };
+    let limits = cx.limits.sanitized();
+    let local: Vec<Vec3> = pts.iter().map(|p| cx.to_local.transform_point3(*p)).collect();
+    let (lo, hi) = if limits.fit_to_parent {
+        local.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)))
+    } else {
+        (-limits.size * 0.5, limits.size * 0.5)
+    };
+    let w = weights(pts, cx);
+    let (sx, sz) = ((hi.x - lo.x).max(1e-6), (hi.z - lo.z).max(1e-6));
+    for (i, p) in pts.iter_mut().enumerate() {
+        let q = local[i];
+        let (u, v) = (((q.x - lo.x) / sx).clamp(0.0, 1.0), ((q.z - lo.z) / sz).clamp(0.0, 1.0));
+        // Ridges across X, strongest in the middle of the box and gone at its edges.
+        let fold = (std::f32::consts::PI * count as f32 * u).sin().abs();
+        let fade = (4.0 * u * (1.0 - u)) * (4.0 * v * (1.0 - v));
+        let n = normals.get(i).copied().unwrap_or(Vec3::ZERO);
+        *p += n * (depth * fold * fade * w[i]);
     }
 }
 
@@ -1439,6 +1626,95 @@ mod tests {
         pts
     }
 
+    fn with_curve(d: &Deformer, m: &PolyMesh, curve: &[Vec3]) -> Vec<Vec3> {
+        let mut pts = m.positions().to_vec();
+        let one = |_: Vec3| 1.0;
+        d.apply_points(
+            &mut pts,
+            &Context {
+                to_local: Mat4::IDENTITY,
+                limits: Limits::default(),
+                weight: &one,
+                topology: Some(m),
+                rest: None,
+                target: None,
+                time: Time::default(),
+                curve: Some(curve),
+            },
+        );
+        pts
+    }
+
+    #[test]
+    fn a_wire_moves_the_points_near_its_curve_as_the_curve_moves() {
+        let m = Primitive::Plane { width: 4.0, depth: 4.0, segments: 16 }.build().unwrap();
+        // A line across the plane along X, then its middle lifted by 1.
+        let rest: Vec<Vec3> = (0..=8).map(|i| Vec3::new(-2.0 + i as f32 * 0.5, 0.0, 0.0)).collect();
+        let lifted: Vec<Vec3> = rest.iter().map(|p| *p + Vec3::Y * (1.0 - p.x.abs() / 2.0)).collect();
+        let d = Deformer::Wire { radius: 1.0, strength: 1.0, rest: Some(std::sync::Arc::new(rest.clone())) };
+        let out = with_curve(&d, &m, &lifted);
+        for (p, q) in m.positions().iter().zip(&out) {
+            let near = p.z.abs();
+            if near < 1e-4 {
+                // On the wire: exactly where the wire went.
+                assert!((q.y - (1.0 - p.x.abs() / 2.0)).abs() < 1e-4, "{p} -> {q}");
+            } else if near >= 1.0 {
+                assert_eq!(p, q, "beyond the reach nothing moves");
+            } else {
+                assert!(q.y >= 0.0 && q.y <= 1.0 - p.x.abs() / 2.0 + 1e-4);
+            }
+        }
+        // The rest curve itself changes nothing; no rest, nothing happens and it says so.
+        assert_eq!(with_curve(&d, &m, &rest), m.positions().to_vec());
+        let unbound = Deformer::Wire { radius: 1.0, strength: 1.0, rest: None };
+        assert_eq!(with_curve(&unbound, &m, &lifted), m.positions().to_vec());
+        assert!(unbound.problem(m.vertex_count()).is_some());
+        // A curve with another point count is matched along its length.
+        let coarse: Vec<Vec3> = [-2.0f32, 0.0, 2.0].iter().map(|x| Vec3::new(*x, 1.0 - x.abs() / 2.0, 0.0)).collect();
+        let out2 = with_curve(&d, &m, &coarse);
+        let mid = m.positions().iter().position(|p| p.length() < 1e-4).unwrap();
+        assert!((out2[mid].y - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wrinkles_fold_the_middle_and_leave_the_edges() {
+        let m = Primitive::Plane { width: 2.0, depth: 2.0, segments: 40 }.build().unwrap();
+        let out = run(Deformer::Wrinkle { count: 4, depth: 0.1 }, &m, Limits::default());
+        let mut lifted = 0;
+        for (p, q) in m.positions().iter().zip(&out) {
+            assert!((q.y - p.y).abs() <= 0.1 + 1e-5);
+            if (p.x.abs() - 1.0).abs() < 1e-5 || (p.z.abs() - 1.0).abs() < 1e-5 {
+                assert!((q.y - p.y).abs() < 1e-5, "edges stay");
+            }
+            if (q.y - p.y).abs() > 0.02 {
+                lifted += 1;
+            }
+        }
+        assert!(lifted > 100, "{lifted}");
+        assert_eq!(run(Deformer::Wrinkle { count: 0, depth: 0.1 }, &m, Limits::default()), m.positions().to_vec());
+    }
+
+    #[test]
+    fn a_push_sphere_dents_the_mesh_to_its_surface() {
+        let m = Primitive::Plane { width: 4.0, depth: 4.0, segments: 20 }.build().unwrap();
+        let mut limits = Limits::default();
+        limits.fit_to_parent = false;
+        limits.size = Vec3::splat(100.0);
+        let to_local = Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0));
+        let one = |_: Vec3| 1.0;
+        let mut pts = m.positions().to_vec();
+        let d = Deformer::PushSphere { radius: 1.0, soft: 0.0 };
+        d.apply_points(&mut pts, &Context { to_local, limits, weight: &one, topology: Some(&m), rest: None, target: None, time: Time::default(), curve: None });
+        for (p, q) in m.positions().iter().zip(&pts) {
+            let c = Vec3::new(0.0, 0.5, 0.0);
+            assert!((*q - c).length() >= 1.0 - 1e-4, "outside the sphere");
+            if (*p - c).length() > 1.0 {
+                assert!((*p - *q).length() < 1e-5, "outside points stay");
+            }
+        }
+        assert!(pts.iter().any(|q| q.y < -0.4), "the dent goes down");
+    }
+
     #[test]
     fn wind_waves_the_top_and_leaves_the_base_and_runs_with_the_time() {
         let m = cylinder();
@@ -1796,7 +2072,7 @@ mod tests {
         /// Whatever the numbers, a deformer leaves every point finite and the topology alone.
         #[test]
         fn any_deformer_with_any_numbers_keeps_points_finite(
-            kind in 0usize..16, a in any_f32(), b in any_f32(), n in any::<u32>(), seed in any::<u32>(),
+            kind in 0usize..18, a in any_f32(), b in any_f32(), n in any::<u32>(), seed in any::<u32>(),
             mode in 0usize..3, fit in any::<bool>(), size in any_f32(), w in any_f32(),
         ) {
             let m = Primitive::Sphere { radius: 1.0, segments: 8, rings: 6 }.build().unwrap();
@@ -1816,6 +2092,8 @@ mod tests {
                 13 => Deformer::Wind { amplitude: a, wavelength: b, speed: a * b, flutter: b },
                 14 => Deformer::Melt { amount: a, spread: b, seed },
                 15 => Deformer::Inflate { amount: a },
+                16 => Deformer::Wrinkle { count: n, depth: a },
+                17 => Deformer::PushSphere { radius: a, soft: b },
                 _ => Deformer::Formula { expr: format!("x / (y - {b}) * {a} + i / n"), along: Along::ALL[n as usize % 5], amount: a },
             };
             let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size), whole_group: false };

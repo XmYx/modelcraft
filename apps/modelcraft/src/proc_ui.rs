@@ -12,6 +12,8 @@ use crate::app::ModelApp;
 pub enum ProcAction {
     /// Bind the selected wrap deformer to its target as both are now.
     BindWrap,
+    /// Bind the selected wire deformer to its spline in the spline's rest shape.
+    BindWire,
     /// One spline per clone of the selected clone generator, through where it is over the
     /// timeline's playback range.
     TracePaths,
@@ -24,12 +26,19 @@ pub enum ProcAction {
 }
 
 impl ProcAction {
-    pub const ALL: [ProcAction; 5] =
-        [ProcAction::BindWrap, ProcAction::TracePaths, ProcAction::ConnectClones, ProcAction::PaintDeformerWeights, ProcAction::PickClones];
+    pub const ALL: [ProcAction; 6] = [
+        ProcAction::BindWrap,
+        ProcAction::BindWire,
+        ProcAction::TracePaths,
+        ProcAction::ConnectClones,
+        ProcAction::PaintDeformerWeights,
+        ProcAction::PickClones,
+    ];
 
     pub fn label(self) -> String {
         match self {
             ProcAction::BindWrap => tl!("Bind Wrap"),
+            ProcAction::BindWire => tl!("Bind Wire"),
             ProcAction::TracePaths => tl!("Trace Clone Paths"),
             ProcAction::ConnectClones => tl!("Connect Clones"),
             ProcAction::PaintDeformerWeights => tl!("Paint Deformer Weights"),
@@ -40,6 +49,7 @@ impl ProcAction {
     pub fn id(self) -> &'static str {
         match self {
             ProcAction::BindWrap => "deform.bind_wrap",
+            ProcAction::BindWire => "deform.bind_wire",
             ProcAction::TracePaths => "clone.trace_paths",
             ProcAction::ConnectClones => "clone.connect",
             ProcAction::PaintDeformerWeights => "deform.paint_weights",
@@ -51,7 +61,8 @@ impl ProcAction {
 /// The wrap deformer the action works on: the selected one, or the one under the selected mesh.
 pub fn wrap_target(app: &ModelApp) -> Option<ObjectId> {
     let scene = &app.doc.scene;
-    let is_wrap = |id: ObjectId| matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, .. }));
+    let is_wrap =
+        |id: ObjectId| matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wrap { .. } | Deformer::Wire { .. }, .. }));
     let sel = *app.selection.last()?;
     if is_wrap(sel) {
         return Some(sel);
@@ -92,11 +103,11 @@ pub fn run(app: &mut ModelApp, a: ProcAction) {
             // The status line shows the result or its warnings (clones left out).
             app.run(Command::TraceClones { cloner, mode });
         }
-        ProcAction::BindWrap => match wrap_target(app) {
-            None => app.status = tl!("Select a wrap deformer (or the mesh it is in) to bind"),
+        ProcAction::BindWrap | ProcAction::BindWire => match wrap_target(app) {
+            None => app.status = tl!("Select a wrap or wire deformer (or the mesh it is in) to bind"),
             Some(id) => {
                 if app.run(Command::BindWrap { id }) {
-                    app.status = tl!("Wrap bound: the mesh now follows its target");
+                    app.status = tl!("Bound: the mesh now follows its target");
                 }
             }
         },

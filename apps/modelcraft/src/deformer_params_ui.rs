@@ -125,6 +125,20 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 v
             }
             Deformer::Inflate { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.005, -1000.0..=1000.0, tl!("Amount"))],
+            Deformer::Wire { radius, strength, .. } => vec![
+                drag_k(ui, "deformer.radius", radius, 0.01, 0.0..=100_000.0, tl!("Reach")),
+                drag_k(ui, "deformer.strength", strength, 0.01, -10.0..=10.0, tl!("Strength")),
+            ],
+            Deformer::Wrinkle { count, depth } => {
+                vec![
+                    int(ui, count, 0..=modelcraft_engine::ops::deform::MAX_WRINKLES, tl!("Wrinkles")),
+                    drag_k(ui, "deformer.depth", depth, 0.005, -1000.0..=1000.0, tl!("Depth")),
+                ]
+            }
+            Deformer::PushSphere { radius, soft } => vec![
+                drag_k(ui, "deformer.radius", radius, 0.01, 0.0..=100_000.0, tl!("Radius")),
+                drag_k(ui, "deformer.soft", soft, 0.01, 0.0..=100_000.0, tl!("Soft edge")),
+            ],
             Deformer::AlongSpline { offset, roll, .. } => {
                 vec![
                     drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")),
@@ -194,6 +208,37 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             if tgt.is_none() {
                 ui.label(RichText::new(tl!("Choose the spline to follow.")).color(theme::TEXT_DIM).small());
             }
+        }
+        Deformer::Wire { rest, .. } => {
+            let candidates: Vec<(ObjectId, String)> =
+                app.doc.scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Spline { .. })).map(|o| (o.id, o.name.clone())).collect();
+            let mut names = vec![tl!("None")];
+            names.extend(candidates.iter().map(|(_, n)| n.clone()));
+            let cur = tgt.and_then(|t| candidates.iter().position(|(i, _)| *i == t)).map_or(0, |p| p + 1);
+            if let Some(i) = pick(ui, ("wire-target", id.0), tl!("Spline"), cur, &names) {
+                if i == 0 {
+                    tgt = None;
+                    cleared = true;
+                } else {
+                    tgt = candidates.get(i - 1).map(|(c, _)| *c);
+                }
+                discrete = true;
+            }
+            let action = crate::actions::Action::Proc(crate::proc_ui::ProcAction::BindWire);
+            let label = if rest.is_some() { tl!("Bind Again") } else { action.label() };
+            let r = ui.add_enabled(tgt.is_some() && tgt == target, egui::Button::new(label.clone()));
+            set_name(ui, &r, label);
+            if r.clicked() {
+                app.run(Command::BindWrap { id });
+            }
+            let note = if tgt.is_none() {
+                tl!("Choose the spline to follow, then bind.")
+            } else if rest.is_some() {
+                tl!("Bound: the mesh near the spline follows its changes.")
+            } else {
+                tl!("Not bound yet: bind with the spline in its rest shape.")
+            };
+            ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
         }
         Deformer::Explode { .. } => {
             ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::TEXT_DIM).small());
