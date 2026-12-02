@@ -53,6 +53,54 @@ pub enum AnimCommand {
         #[serde(default)]
         value: Option<f64>,
     },
+    /// Lift the base-layer curves of `ids` into a new motion clip named `name` (over `start`..
+    /// `end`, the span of their keys without them). Without `keep_keys` the keys leave the
+    /// timeline and a strip of the clip takes their place, so nothing changes on screen.
+    MakeClip {
+        name: String,
+        ids: Vec<ObjectId>,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+        #[serde(default)]
+        keep_keys: bool,
+    },
+    /// Place a clip on the timeline at `start` (the current frame without it).
+    AddStrip {
+        clip: u32,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        speed: Option<f64>,
+        #[serde(default)]
+        cycles: Option<f64>,
+    },
+    /// Change a strip: where it starts, its speed, cycles, weight, blend ramps, mute.
+    SetStrip {
+        index: usize,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        speed: Option<f64>,
+        #[serde(default)]
+        cycles: Option<f64>,
+        #[serde(default)]
+        weight: Option<f64>,
+        #[serde(default)]
+        blend_in: Option<f64>,
+        #[serde(default)]
+        blend_out: Option<f64>,
+        #[serde(default)]
+        mute: Option<bool>,
+    },
+    RemoveStrip {
+        index: usize,
+    },
+    /// Remove a clip from the library and every strip of it.
+    RemoveClip {
+        clip: u32,
+    },
     /// Key position, rotation and scale of objects at once.
     KeyTransform {
         ids: Vec<ObjectId>,
@@ -293,6 +341,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("key_layer_weight", "Key a layer's weight: layer, frame?, value?, clear? (removes its weight keys)"),
     ("move_layer", "Move a layer up or down the stack: layer, delta"),
     ("set_attr", "Set a numeric attribute by path without keying it: id, path, value"),
+    ("make_clip", "Lift objects' base curves into a motion clip, a strip taking their place: name, ids, start?, end?, keep_keys?"),
+    ("add_strip", "Place a motion clip on the timeline: clip, start? (current frame), speed?, cycles?"),
+    ("set_strip", "Change a clip strip: index, start?, speed?, cycles?, weight?, blend_in?, blend_out?, mute?"),
+    ("remove_strip", "Remove a clip strip: index"),
+    ("remove_clip", "Remove a motion clip and its strips: clip"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -307,6 +360,11 @@ impl AnimCommand {
     pub fn label(&self) -> String {
         match self {
             AnimCommand::SetKey { .. } => "Set key",
+            AnimCommand::MakeClip { .. } => "Make clip",
+            AnimCommand::AddStrip { .. } => "Add clip strip",
+            AnimCommand::SetStrip { .. } => "Clip strip",
+            AnimCommand::RemoveStrip { .. } => "Remove clip strip",
+            AnimCommand::RemoveClip { .. } => "Remove clip",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
@@ -370,6 +428,13 @@ fn resolve(scene: &Scene, keys: &[KeyRef]) -> Result<Vec<(ObjectId, String, Vec<
 pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<(), EngineError> {
     let now = scene.anim.frame;
     match cmd {
+        AnimCommand::MakeClip { .. }
+        | AnimCommand::AddStrip { .. }
+        | AnimCommand::SetStrip { .. }
+        | AnimCommand::RemoveStrip { .. }
+        | AnimCommand::RemoveClip { .. } => {
+            return crate::clips::apply(scene, cmd, out);
+        }
         AnimCommand::SetKey { id, path, frame, value } => {
             if scene.get(*id).is_none() {
                 return Err(SceneError::NoObject(*id).into());

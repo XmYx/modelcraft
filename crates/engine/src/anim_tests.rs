@@ -295,7 +295,7 @@ fn commands_are_json_and_round_trip() {
     assert!(e.contains("missing field `path`"), "{e}");
     let e = serde_json::from_str::<Command>(r#"{"cmd":"anim","op":"wobble"}"#).unwrap_err().to_string();
     assert!(e.contains("unknown variant `wobble`"), "{e}");
-    assert_eq!(crate::anim::COMMANDS.len(), 27);
+    assert_eq!(crate::anim::COMMANDS.len(), 32);
     // Every listed name parses as a command tag.
     for (name, _) in crate::anim::COMMANDS {
         let e = serde_json::from_str::<A>(&format!(r#"{{"op":"{name}"}}"#)).err().map(|e| e.to_string()).unwrap_or_default();

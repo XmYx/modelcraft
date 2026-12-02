@@ -27,6 +27,7 @@ const MAX_ROWS: usize = 400;
 pub enum AnimView {
     Sheet,
     Curves,
+    Clips,
 }
 
 /// A tangent handle being dragged in the Curve Editor.
@@ -130,10 +131,11 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    MakeClip,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 20] = [
+    pub const ALL: [AnimAction; 21] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -154,6 +156,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::MakeClip,
     ];
 
     pub fn label(self) -> String {
@@ -178,6 +181,7 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
     }
 
@@ -203,6 +207,7 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::MakeClip => "anim.make_clip",
         }
     }
 
@@ -227,7 +232,8 @@ impl AnimAction {
             | AnimAction::SelectAllKeys
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
-            | AnimAction::CapturePreview => return None,
+            | AnimAction::CapturePreview
+            | AnimAction::MakeClip => return None,
         })
     }
 }
@@ -329,6 +335,11 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::MakeClip => {
+            crate::clips_ui::make_clip(app);
+            app.anim.open = true;
+            app.anim.view = AnimView::Clips;
+        }
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
@@ -580,6 +591,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         match app.anim.view {
             AnimView::Sheet => sheet(app, ui, &axis, &rows),
             AnimView::Curves => curves(app, ui, &axis, &rows),
+            AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
         }
     });
 }
@@ -646,7 +658,7 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.separator();
         layer_controls(app, ui);
         ui.separator();
-        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor"))] {
+        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }

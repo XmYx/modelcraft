@@ -289,6 +289,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub clips: crate::clips_ui::State,
     pub capture: crate::capture_ui::State,
     pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
@@ -476,6 +477,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            clips: Default::default(),
             capture: Default::default(),
             sound: Default::default(),
             sim: Default::default(),
