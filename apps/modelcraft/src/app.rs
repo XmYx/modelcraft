@@ -266,6 +266,8 @@ pub struct ModelApp {
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Which pages Properties shows.
+    pub props_pages: crate::properties_pages::Pages,
     /// Back, forward, lock and search of the Properties panel.
     pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
@@ -460,6 +462,7 @@ impl ModelApp {
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
+            props_pages: Default::default(),
             props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
