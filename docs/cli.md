@@ -468,6 +468,7 @@ One command, `organize`, with the operation in `op`: `{"cmd":"organize","op":"se
 |---|---|
 | `set_tag`, `remove_tag` | `ids`, `tag` (`display` + `mode`: auto, smooth, flat, wireframe, see_through, bounding_box; `render` + `visible`; `protection` + `position`, `rotation`, `scale`; `look_at` + `target`) or `kind` |
 | `add_layer`, `edit_layer`, `remove_layer`, `assign_layer` | `name`, `ids`, `id`, `color`, `visible`, `render`, `locked`, `layer` |
+| `set_display_color` | `ids`, `color` ([r,g,b] from 0 to 1; none: the material's colour): the viewport only, renders keep the material |
 | `set_user_attr`, `remove_user_attr` | `ids`, `name`, `value` (`{"type":"number","value":2.5}`; types number, switch, text, colour, vector) |
 | `save_preset`, `apply_preset`, `remove_preset` | `from`, `name`, `parts`, `index`, `ids` |
 | `set_pivot`, `pivot_to_center` | `ids`, `pivot` (object space), `keep_in_place` (default true) |
@@ -520,7 +521,7 @@ window's Export Library). Poses are saved with the project.
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
-model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`) and
+model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
 prints one JSON line: device, size, samples, triangles, scene and render seconds, and million
 samples per second.
 
@@ -561,6 +562,33 @@ camera), `motion.X/Y` and `variance`, all 32-bit float. The feature images come 
 With `--frames` (and in the app's render queue), `motion.X/Y` is how far each pixel moved in the
 picture since the frame before, in pixels, from the render camera's movement; objects that move on
 their own do not add to it. A single still has no frame before and its motion is zero.
+
+### Rendering on several machines
+
+`modelcraft-cli render <file|builtin:NAME> -o <out> --nodes HOST[:PORT][,HOST[:PORT]…]` renders
+one picture on other machines as well as this one. Each helper runs
+`modelcraft-cli render-node [--listen ADDR:PORT] [--device auto|cpu|gpu] [--once]`. The picture is
+the one this machine alone renders with the same seed (to the last digit on the CPU, to within
+rounding on GPUs): every machine draws its own range of the same sample sequence and the films
+are added up. The JSON line gains `nodes`: address, device, pieces of work and samples per
+machine, and why a machine stopped early if it did.
+
+| Option | Meaning |
+|---|---|
+| `--nodes A,B` | The helpers; a name without a port uses 47180 |
+| `--no-local` | Leave this machine out of the work |
+| `--chunk N` | Samples per piece of work (default: from the sample count, at most 64) |
+| `--listen ADDR:PORT` (`render-node`) | Where a helper listens; the default, `127.0.0.1:47180`, is reachable from the same machine only |
+| `--once` (`render-node`) | Serve one render, then exit |
+| `--token-file FILE` | Read the shared token from a file instead of the environment variable `MODELCRAFT_FARM_TOKEN` |
+
+Both ends need the same token; a helper answers nobody without it. The connection is not
+encrypted: use a LAN or a VPN. The job carries the render options, the project or model file and
+the `--env` panorama; every machine builds the scene from them and a machine whose scene comes
+out different (a linked file it does not have, another version of the program) is not used.
+`--guiding`, `--splitting` and `--denoise` act on this machine only: learning cannot be shared,
+and the filter runs once on the finished picture. `--frames` and `--restir viewport` are refused.
+A machine that fails or disappears costs only the piece it held.
 
 `modelcraft-cli render-bench [--scenes a,b] [--size N] [--spp 1,4,16] [--seeds N] [--reference N]
 [--device cpu|gpu] [--order z|independent] [--guiding] [--splitting]` measures error against samples and time on the
