@@ -207,7 +207,7 @@ fn open_stream(play: Arc<Mutex<Play>>) -> Result<cpal::Stream, String> {
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = usize::from(supported.channels()).max(1);
     let rate = supported.sample_rate().max(1);
-    let config: cpal::StreamConfig = supported.clone().into();
+    let config: cpal::StreamConfig = supported.into();
     let error = |e: cpal::Error| log::warn!("sound output: {e}");
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_output_stream(
