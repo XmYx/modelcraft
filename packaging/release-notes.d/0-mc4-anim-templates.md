@@ -1,0 +1,1 @@
+- Add Biped Rig and Add Quadruped Rig (Rig menu, Create menu): a ready skeleton with IK legs and arms, controls and a character set.

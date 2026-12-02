@@ -50,7 +50,17 @@ pub fn groups() -> Vec<Group> {
         Group { name: tl!("Lights and cameras"), items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).collect() },
         Group {
             name: tl!("Rig"),
-            items: [RigAction::AddJoint, RigAction::AddIk, RigAction::AddBlendShape, RigAction::AddLattice, RigAction::AddCluster].map(Action::Rig).to_vec(),
+            items: [
+                RigAction::AddJoint,
+                RigAction::AddIk,
+                RigAction::AddBiped,
+                RigAction::AddQuadruped,
+                RigAction::AddBlendShape,
+                RigAction::AddLattice,
+                RigAction::AddCluster,
+            ]
+            .map(Action::Rig)
+            .to_vec(),
         },
         Group { name: tl!("Materials"), items: crate::matgraph_ui::MatAction::ALL.map(Action::Material).to_vec() },
         Group {

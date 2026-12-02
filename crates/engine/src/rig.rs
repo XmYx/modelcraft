@@ -367,6 +367,16 @@ pub enum RigCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Build a starting rig: a named, oriented `kind` skeleton (biped or quadruped) `height`
+    /// tall, IK on its limbs with goals and poles, controls for its body and a character set of
+    /// them all.
+    AddRigTemplate {
+        kind: String,
+        #[serde(default = "person_height")]
+        height: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// Make a character set: attributes of `objects` keyed together (`paths`; their transform
     /// channels without them).
     AddCharacterSet {
@@ -451,6 +461,10 @@ fn two_cells() -> [u32; 3] {
 fn yes() -> bool {
     true
 }
+fn person_height() -> f32 {
+    1.8
+}
+
 fn circle() -> String {
     "circle".into()
 }
@@ -503,6 +517,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
     ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
+    ("add_rig_template", "Build a starting rig with IK limbs, controls and a character set: kind (biped, quadruped), height (default 1.8), name?"),
     ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
     ("remove_character_set", "Remove a character set: index"),
     ("key_character_set", "Key every attribute of a character set: index, frame?"),
@@ -556,6 +571,7 @@ impl RigCommand {
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
             RigCommand::AddControl { .. } => "Add control",
+            RigCommand::AddRigTemplate { .. } => "Add rig template",
             RigCommand::AddCharacterSet { .. } => "Add character set",
             RigCommand::RemoveCharacterSet { .. } => "Remove character set",
             RigCommand::KeyCharacterSet { .. } => "Key character set",
@@ -616,6 +632,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::AddRigTemplate { .. } => return crate::template::apply(doc, cmd, out),
         RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
             return crate::character::apply(doc, cmd, out);
         }

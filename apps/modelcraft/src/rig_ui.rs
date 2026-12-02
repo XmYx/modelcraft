@@ -46,10 +46,12 @@ pub enum RigAction {
     MakeCharacterSet,
     KeyCharacterSet,
     CharacterSets,
+    AddBiped,
+    AddQuadruped,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    pub const ALL: [RigAction; 38] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -86,6 +88,8 @@ impl RigAction {
         RigAction::MakeCharacterSet,
         RigAction::KeyCharacterSet,
         RigAction::CharacterSets,
+        RigAction::AddBiped,
+        RigAction::AddQuadruped,
     ];
 
     pub fn label(self) -> String {
@@ -126,6 +130,8 @@ impl RigAction {
             RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
             RigAction::KeyCharacterSet => tl!("Key Character Set"),
             RigAction::CharacterSets => tl!("Character Sets"),
+            RigAction::AddBiped => tl!("Add Biped Rig"),
+            RigAction::AddQuadruped => tl!("Add Quadruped Rig"),
         }
     }
 
@@ -167,6 +173,8 @@ impl RigAction {
             RigAction::MakeCharacterSet => "rig.make_character_set",
             RigAction::KeyCharacterSet => "rig.key_character_set",
             RigAction::CharacterSets => "rig.character_sets",
+            RigAction::AddBiped => "rig.add_biped",
+            RigAction::AddQuadruped => "rig.add_quadruped",
         }
     }
 
@@ -342,6 +350,18 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             if app.run(Command::Rig(cmd)) {
                 app.status =
                     crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
+            }
+        }
+        RigAction::AddBiped | RigAction::AddQuadruped => {
+            let kind = if a == RigAction::AddBiped { "biped" } else { "quadruped" };
+            let before = app.doc.scene.len();
+            if app.run(Command::Rig(RigCommand::AddRigTemplate { kind: kind.into(), height: 1.8, name: None })) {
+                // The skeleton's top joint is the first object made.
+                if let Some(root) = app.doc.scene.objects().get(before).map(|o| o.id) {
+                    app.selection = vec![root];
+                }
+                app.status =
+                    crate::tlf!("Rig added: {summary}. Move the goals and turn the controls; Key Character Set keys them all", summary = app.status.clone());
             }
         }
         _ => crate::constraint_ui::act(app, a),
