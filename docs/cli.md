@@ -40,6 +40,11 @@ rebuild the history and save it again, as the app does, so the app can still und
 `--no-history`, anywhere on the command line, makes them skip the replay and save without a history
 (for script-built projects whose history nobody will undo).
 
+`export` to `.usda` keeps a file reference to another USD file as a `references` arc to it (written
+relative to the exported file) instead of copying what it holds, where that file is Y up in metres,
+the reference converts nothing and neither does the export (`--up`, `--scale`); every other
+reference is copied and named in a `warning:` line on stderr. A `.usdz` package copies everything.
+
 ## Commands
 
 Every command is JSON with a `cmd` tag; the same values drive the app, the journal and the tests.
