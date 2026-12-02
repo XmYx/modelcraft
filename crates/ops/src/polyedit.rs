@@ -3,14 +3,15 @@
 //!
 //! Like every operation they take a mesh and return a new one built through
 //! [`PolyMesh::build`]. UVs and corner colours travel with the corners; a new corner (the centre
-//! of a poked face) gets the average of the corners around it. Each walk over the mesh is linear
-//! in its size (plus one sort for the quad pairing), and the result size is checked against
+//! of a poked face) gets the average of the corners around it. Edge tags (crease, hard) stay on
+//! the edges that remain, borders included; edges an edit makes are plain. Each walk over the
+//! mesh is linear in its size (plus one sort for the quad pairing), and the result size is checked against
 //! [`MAX_RESULT_FACES`] before anything is allocated.
 
 use std::collections::{HashMap, HashSet};
 
 use glam::{Vec2, Vec3};
-use modelcraft_mesh::NONE;
+use modelcraft_mesh::{EdgeTag, NONE};
 
 use crate::edit::{compact, polys_of};
 use crate::{MAX_RESULT_FACES, OpError, OpResult, PolyMesh, Polygon, clean_selection, rebuild};
@@ -157,6 +158,10 @@ pub fn poke(m: &PolyMesh, faces: &[u32], offset: f32) -> OpResult {
                 let w = modelcraft_mesh::WHITE;
                 t.colors = Some(vec![c.get(i).copied().unwrap_or(w), c.get(j).copied().unwrap_or(w), cc]);
             }
+            // The outer edge keeps its tag; the two spokes are new.
+            if let Some(e) = &p.edges {
+                t.edges = Some(vec![e.get(i).copied().unwrap_or_default(), EdgeTag::default(), EdgeTag::default()]);
+            }
             out.push(t);
         }
     }
@@ -174,19 +179,32 @@ fn average_color(c: &[[f32; 4]]) -> [f32; 4] {
     s.map(|a| a / n)
 }
 
-/// One corner of a polygon with what it carries.
+/// One corner of a polygon with what it carries, and the tag of the edge leaving it in the face
+/// it came from.
 #[derive(Clone, Copy)]
 struct Corner {
     v: u32,
     uv: Option<Vec2>,
     col: Option<[f32; 4]>,
+    tag: EdgeTag,
 }
 
+impl Corner {
+    /// The same corner, leaving along a new (plain) edge.
+    fn plain(self) -> Corner {
+        Corner { tag: EdgeTag::default(), ..self }
+    }
+}
+
+/// A polygon through `cs`; each corner's tag goes on the edge to the next corner, so a corner
+/// must be taken from the face whose edge it leaves along.
 fn polygon(cs: &[Corner], patch: u32, uvs: bool, cols: bool) -> Polygon {
     Polygon {
         verts: cs.iter().map(|c| c.v).collect(),
         uvs: uvs.then(|| cs.iter().map(|c| c.uv.unwrap_or_default()).collect()),
         colors: cols.then(|| cs.iter().map(|c| c.col.unwrap_or(modelcraft_mesh::WHITE)).collect()),
+        edges: cs.iter().any(|c| c.tag != EdgeTag::default()).then(|| cs.iter().map(|c| c.tag).collect()),
+        normals: None,
         patch,
     }
 }
@@ -199,7 +217,12 @@ fn face_from(m: &PolyMesh, polys: &[Polygon], f: u32, h: u32) -> Option<Vec<Corn
     (0..n)
         .map(|i| {
             let k = (start + i) % n;
-            Some(Corner { v: *p.verts.get(k)?, uv: p.uvs.as_ref().and_then(|u| u.get(k).copied()), col: p.colors.as_ref().and_then(|c| c.get(k).copied()) })
+            Some(Corner {
+                v: *p.verts.get(k)?,
+                uv: p.uvs.as_ref().and_then(|u| u.get(k).copied()),
+                col: p.colors.as_ref().and_then(|c| c.get(k).copied()),
+                tag: p.edges.as_ref().and_then(|e| e.get(k).copied()).unwrap_or_default(),
+            })
         })
         .collect()
 }
@@ -245,15 +268,16 @@ pub fn spin_edges(m: &PolyMesh, edges: &[u32]) -> Result<(PolyMesh, usize), OpEr
         if used.contains(&f1) || used.contains(&f2) {
             continue;
         }
-        let (Some(a), Some(b), Some(p1), Some(q1)) = (c1.first(), c1.get(1), c1.get(2), c2.get(2)) else { continue };
+        // `a` from the second face leaves along a–q1, `b` from the first along b–p1.
+        let (Some(a), Some(b), Some(p1), Some(q1)) = (c2.get(1), c1.get(1), c1.get(2), c2.get(2)) else { continue };
         if p1.v == q1.v || m.find_edge(p1.v, q1.v).is_some() {
             continue;
         }
         // Around the joined outline a, q1 .. qm, b, p1 .. pk the new edge runs from q1 to p1.
         let mut fa: Vec<Corner> = c2.get(2..).map(<[Corner]>::to_vec).unwrap_or_default();
-        fa.extend([*b, *p1]);
+        fa.extend([*b, p1.plain()]);
         let mut fb: Vec<Corner> = c1.get(2..).map(<[Corner]>::to_vec).unwrap_or_default();
-        fb.extend([*a, *q1]);
+        fb.extend([*a, q1.plain()]);
         let (patch1, patch2) = (m.patch(f1), m.patch(f2));
         if let Some(slot) = polys.get_mut(f1 as usize) {
             *slot = polygon(&fb, patch1, uvs, cols);
@@ -320,7 +344,9 @@ pub fn quadrangulate(m: &PolyMesh, faces: &[u32], max_angle: f32) -> Result<(Pol
         if gone.contains(&f1) || gone.contains(&f2) {
             continue;
         }
-        let (Some(a), Some(b), Some(p), Some(q)) = (c1.first(), c1.get(1), c1.get(2), c2.get(2)) else { continue };
+        // Each corner from the triangle whose edge it leaves along: a–q and q–b in the second,
+        // b–p and p–a in the first.
+        let (Some(a), Some(b), Some(p), Some(q)) = (c2.get(1), c1.get(1), c1.get(2), c2.get(2)) else { continue };
         quads.push(polygon(&[*a, *q, *b, *p], m.patch(f1), uvs, cols));
         gone.extend([f1, f2]);
     }
@@ -341,6 +367,38 @@ mod tests {
 
     fn cube(segments: u32) -> PolyMesh {
         Primitive::Cube { size: Vec3::ONE, segments }.build().unwrap()
+    }
+
+    #[test]
+    fn edge_tags_stay_on_the_edges_that_remain_borders_included() {
+        use crate::testutil::{tag_all, tags_kept};
+        let plane = tag_all(Primitive::Plane { width: 2.0, depth: 2.0, segments: 3 }.build().unwrap());
+        let all = plane.edge_count();
+        // Poke: every edge, borders too, keeps its tag; the spokes are new and plain.
+        let poked = poke(&plane, &[], 0.0).unwrap();
+        assert_eq!(tags_kept(&plane, &poked), (all, all, 0), "poke");
+        // Spin an inner edge beside the border: the others keep their tags, the turned one is plain.
+        let inner = (0..all as u32)
+            .find(|e| {
+                let (a, b) = plane.edge_vertices(*e);
+                !plane.is_boundary_edge(*e) && (plane.is_boundary_vertex(a) || plane.is_boundary_vertex(b))
+            })
+            .unwrap();
+        let (spun, n) = spin_edges(&plane, &[inner]).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(tags_kept(&plane, &spun), (all - 1, all - 1, 0), "spin");
+        // Triangulated and joined back into quads: the grid's edges come back with their tags.
+        let tris = crate::edit::triangulate(&plane).unwrap();
+        let (found, kept, _) = tags_kept(&plane, &tris);
+        assert_eq!((found, kept), (all, all), "triangulate");
+        let (quads, made) = quadrangulate(&tris, &[], 40.0).unwrap();
+        assert!(made > 0);
+        let (found, kept, _) = tags_kept(&plane, &quads);
+        assert!(found > 0 && kept == found, "quadrangulate: {kept} of {found}");
+        // Collapse an edge: the edges whose ends stay put keep their tags.
+        let collapsed = collapse(&plane, Elements::Edges, &[inner]).unwrap();
+        let (found, kept, _) = tags_kept(&plane, &collapsed);
+        assert!(found > 0 && kept == found, "collapse: {kept} of {found}");
     }
 
     #[test]

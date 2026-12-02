@@ -7,6 +7,7 @@
 use glam::Vec3;
 use modelcraft_ops::primitives::Primitive;
 use modelcraft_scene::generator::{self, Generator};
+use modelcraft_scene::nurbs_object::{self, KnotDirection};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, Transform};
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +20,9 @@ pub const MAX_INPUTS: usize = 1_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ProceduralCommand {
-    /// Make a generator (`kind`: connect, thicken, reduce, boolean) around `inputs`, which move inside it;
+    /// Make a generator (`kind`: connect, thicken, reduce, boolean, fracture, text) around `inputs`, which move inside it;
     /// without any it makes small meshes of its own to work on, so a first click shows something.
+    /// Text takes no inputs.
     AddGenerator {
         kind: String,
         #[serde(default)]
@@ -28,12 +30,64 @@ pub enum ProceduralCommand {
     },
     /// Replace a generator's settings (its `generator` with the fields of that kind).
     SetGenerator { id: ObjectId, generator: Generator },
+    /// Move control point `index` (row-major: u, then v) of a NURBS object to `position` (in the
+    /// object's space) with `weight` (above zero).
+    SetNurbsPoint { id: ObjectId, index: usize, position: [f64; 3], weight: f64 },
+    /// Insert a knot along `direction` (u or v) at `at` (between 0 and 1 across the surface):
+    /// the shape stays, and there is one more row of control points.
+    InsertNurbsKnot {
+        id: ObjectId,
+        #[serde(default)]
+        direction: KnotDirection,
+        at: f64,
+    },
+    /// Trim NURBS object `id` with the closed NURBS spline `spline` projected onto it (both as
+    /// placed in the scene; along `direction` in world space, or to the nearest points): the
+    /// projection is kept as a curve in the surface's parameters, the outline of what stays or, with
+    /// `hole`, a hole. It stays on the surface when the surface's points move.
+    TrimNurbs {
+        id: ObjectId,
+        spline: ObjectId,
+        #[serde(default)]
+        direction: Option<[f64; 3]>,
+        #[serde(default)]
+        hole: bool,
+    },
+    /// Remove trim `index` (in the order they were added) from NURBS object `id`.
+    RemoveTrim { id: ObjectId, index: usize },
+    /// Rebuild NURBS object `id` as a plain B-spline surface of `degree_u` × `degree_v` with
+    /// `count_u` × `count_v` control points (2 to 256 each way) through an even grid of its own
+    /// points; its trims move with it.
+    RebuildNurbs { id: ObjectId, degree_u: usize, degree_v: usize, count_u: usize, count_v: usize },
+    /// Join the meshes of the objects `ids` (as placed in the scene) into one new mesh object, with
+    /// no cracks where their open edges run along each other within `gap` (0: twice the largest
+    /// NURBS tolerance among them); the originals are hidden.
+    StitchNurbs {
+        ids: Vec<ObjectId>,
+        #[serde(default)]
+        gap: f32,
+    },
 }
 
 /// The `op` names of the `procedural` command with one-line descriptions.
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("add_generator", "Add a generator (connect, thicken, reduce, boolean) around inputs? (meshes or generators; none makes its own): kind, inputs?"),
-    ("set_generator", "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op}"),
+    (
+        "add_generator",
+        "Add a generator (connect, thicken, reduce, boolean, fracture, text, metaballs, volume, wireframe, nurbs_sphere, nurbs_cylinder, nurbs_torus, nurbs_patch) around inputs? (meshes or generators; none makes its own; text and NURBS take none): kind, inputs?",
+    ),
+    (
+        "set_generator",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell} | {gen: wireframe, atom_radius, bond_radius, sides, atoms, bonds} | {gen: nurbs, shape, surface, tolerance}",
+    ),
+    ("set_nurbs_point", "Move a NURBS object's control point: id, index (row-major, u then v), position [x, y, z], weight"),
+    ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),
+    ("trim_nurbs", "Trim a NURBS object with a closed NURBS spline projected onto it, as the outline kept or a hole: id, spline, direction? [x, y, z], hole?"),
+    ("remove_trim", "Remove a NURBS object's trim: id, index"),
+    (
+        "rebuild_nurbs",
+        "Rebuild a NURBS object as a plain B-spline surface through its own points, trims kept: id, degree_u, degree_v, count_u, count_v (2 to 256)",
+    ),
+    ("stitch_nurbs", "Join surfaces into one new mesh with no cracks along their shared edges, hiding them: ids, gap? (0: from their tolerances)"),
 ];
 
 impl ProceduralCommand {
@@ -41,6 +95,13 @@ impl ProceduralCommand {
         match self {
             ProceduralCommand::AddGenerator { kind, .. } => format!("Add {kind} generator"),
             ProceduralCommand::SetGenerator { .. } => "Generator settings".into(),
+            ProceduralCommand::SetNurbsPoint { .. } => "Move NURBS point".into(),
+            ProceduralCommand::InsertNurbsKnot { .. } => "Insert knot".into(),
+            ProceduralCommand::TrimNurbs { hole: true, .. } => "Cut hole".into(),
+            ProceduralCommand::TrimNurbs { .. } => "Trim surface".into(),
+            ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
+            ProceduralCommand::RebuildNurbs { .. } => "Rebuild surface".into(),
+            ProceduralCommand::StitchNurbs { .. } => "Stitch surfaces".into(),
         }
     }
 }
@@ -60,7 +121,17 @@ fn title(kind: &str) -> String {
 
 /// The objects a command edits, for the lock check.
 pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), EngineError> {
-    if let ProceduralCommand::SetGenerator { id, .. } = cmd
+    let edited = match cmd {
+        ProceduralCommand::SetGenerator { id, .. }
+        | ProceduralCommand::SetNurbsPoint { id, .. }
+        | ProceduralCommand::InsertNurbsKnot { id, .. }
+        | ProceduralCommand::TrimNurbs { id, .. }
+        | ProceduralCommand::RemoveTrim { id, .. }
+        | ProceduralCommand::RebuildNurbs { id, .. } => Some(id),
+        ProceduralCommand::StitchNurbs { .. } => None,
+        ProceduralCommand::AddGenerator { .. } => None,
+    };
+    if let Some(id) = edited
         && doc.scene.is_locked(*id)
     {
         let name = doc.scene.get(*id).map_or("an object", |o| o.name.as_str());
@@ -76,6 +147,9 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
                 .ok_or_else(|| EngineError::Invalid(format!("unknown generator {kind:?}; use one of {}", generator::KINDS.join(", "))))?;
             if inputs.len() > MAX_INPUTS {
                 return invalid(format!("a generator takes at most {MAX_INPUTS} inputs"));
+            }
+            if !generator.needs_mesh() && !inputs.is_empty() {
+                return invalid(format!("a {kind} generator takes no inputs"));
             }
             if !generator.takes_many() && inputs.len() > 1 {
                 return invalid(format!("a {kind} generator takes one input"));
@@ -106,8 +180,109 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             ObjectKind::Generator { generator: g } => *g = generator.sanitized(),
             _ => return invalid("not a generator"),
         },
+        ProceduralCommand::SetNurbsPoint { id, index, position, weight } => {
+            let at = glam::DVec3::from_array(*position);
+            edit_nurbs(doc, *id, |s| nurbs_object::set_point(s, *index, at, *weight))?;
+        }
+        ProceduralCommand::InsertNurbsKnot { id, direction, at } => {
+            edit_nurbs(doc, *id, |s| nurbs_object::insert_knot(s, *direction, *at))?;
+        }
+        ProceduralCommand::TrimNurbs { id, spline, direction, hole } => trim_nurbs(doc, *id, *spline, *direction, *hole)?,
+        ProceduralCommand::RebuildNurbs { id, degree_u, degree_v, count_u, count_v } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { surface, trims, .. } } => {
+                let rebuilt = surface.rebuild((*degree_u, *degree_v), (*count_u, *count_v)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                // The rebuilt surface runs over 0 to 1 where the old one ran over its own range:
+                // each trim's points move by that map (exact for a curve's control points).
+                let ((u0, u1), (v0, v1)) = surface.domain();
+                let mut moved = Vec::with_capacity(trims.len());
+                for t in trims.iter() {
+                    let points = t.uv.points().iter().map(|p| glam::DVec3::new((p.x - u0) / (u1 - u0), (p.y - v0) / (v1 - v0), 0.0)).collect();
+                    let uv = modelcraft_scene::nurbs_object::NurbsCurve::new(t.uv.degree(), t.uv.knots().to_vec(), points, t.uv.weights().to_vec())
+                        .map_err(|e| EngineError::Invalid(e.to_string()))?;
+                    moved.push(modelcraft_scene::nurbs_trim::Trim { uv, hole: t.hole });
+                }
+                *surface = rebuilt;
+                *trims = moved;
+            }
+            _ => return invalid("only a NURBS object can be rebuilt"),
+        },
+        ProceduralCommand::StitchNurbs { ids, gap } => stitch_nurbs(doc, ids, *gap, out)?,
+        ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
+                trims.remove(*index);
+            }
+            ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => {
+                return invalid(format!("the object has {} trims; there is no trim {index}", trims.len()));
+            }
+            _ => return invalid("not a NURBS object"),
+        },
     }
     Ok(())
+}
+
+/// Add the trim of `TrimNurbs` to NURBS object `id`.
+fn trim_nurbs(doc: &mut Document, id: ObjectId, spline: ObjectId, direction: Option<[f64; 3]>, hole: bool) -> Result<(), EngineError> {
+    use modelcraft_scene::nurbs_object::{NurbsCurve, Surface, project_curve};
+    use modelcraft_scene::splines::SplineSource;
+    let nurbs = |e: modelcraft_scene::nurbs_object::NurbsError| EngineError::Invalid(e.to_string());
+    let surface = match doc.scene.get(id).map(|o| &o.kind) {
+        Some(ObjectKind::Generator { generator: Generator::Nurbs { surface, trims, .. } }) => {
+            if trims.len() >= modelcraft_scene::nurbs_trim::MAX_TRIMS {
+                return invalid(format!("at most {} trims on one surface", modelcraft_scene::nurbs_trim::MAX_TRIMS));
+            }
+            surface.clone()
+        }
+        Some(_) => return invalid("only a NURBS object can be trimmed"),
+        None => return Err(SceneError::NoObject(id).into()),
+    };
+    let curve = match doc.scene.get(spline) {
+        Some(o) => match &o.kind {
+            ObjectKind::Spline { source: SplineSource::Nurbs { curve, .. }, .. } => curve.clone(),
+            _ => return invalid(format!("{} is not a NURBS spline; only a closed NURBS spline can trim a surface", o.name)),
+        },
+        None => return Err(SceneError::NoObject(spline).into()),
+    };
+    // Both in world space (an affine map keeps the surface's parameters): the curve found in the
+    // parameter plane is the surface's own, wherever the object is.
+    let (ms, mc) = (doc.scene.world_matrix(id).as_dmat4(), doc.scene.world_matrix(spline).as_dmat4());
+    let curve =
+        NurbsCurve::new(curve.degree(), curve.knots().to_vec(), curve.points().iter().map(|p| mc.transform_point3(*p)).collect(), curve.weights().to_vec())
+            .map_err(nurbs)?;
+    let (ku, kv) = surface.knots();
+    let placed = Surface::new(
+        surface.degrees(),
+        (ku.to_vec(), kv.to_vec()),
+        surface.counts(),
+        surface.points().iter().map(|p| ms.transform_point3(*p)).collect(),
+        surface.weights().to_vec(),
+    )
+    .map_err(nurbs)?;
+    let direction = match direction.map(glam::DVec3::from_array) {
+        Some(d) if !d.is_finite() || d.length_squared() == 0.0 => return invalid("a projection direction needs a length"),
+        d => d,
+    };
+    let (on, _) = project_curve(&curve, &placed, direction, 0).map_err(nurbs)?;
+    let trim = modelcraft_scene::nurbs_trim::trim_of(&surface, on.uv, hole).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    match &mut doc.scene.edit(id)?.kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => trims.push(trim),
+        _ => return invalid("only a NURBS object can be trimmed"),
+    }
+    Ok(())
+}
+
+/// Replace the surface of NURBS object `id` with `change` of it.
+fn edit_nurbs(
+    doc: &mut Document,
+    id: ObjectId,
+    change: impl FnOnce(&nurbs_object::Surface) -> Result<nurbs_object::Surface, nurbs_object::NurbsError>,
+) -> Result<(), EngineError> {
+    match &mut doc.scene.edit(id)?.kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => {
+            *surface = change(surface).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            Ok(())
+        }
+        _ => invalid("not a NURBS object"),
+    }
 }
 
 /// The meshes a generator made without inputs works on.
@@ -131,7 +306,64 @@ fn add_defaults(doc: &mut Document, parent: ObjectId, kind: &str) -> Result<(), 
             add(doc, "Sphere", Primitive::Sphere { radius: 0.35, segments: 24, rings: 12 }, Vec3::new(0.35, 0.35, 0.35))?;
         }
         "thicken" => add(doc, "Plane", Primitive::Plane { width: 2.0, depth: 2.0, segments: 4 }, Vec3::ZERO)?,
+        "fracture" => add(doc, "Cube", Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }, Vec3::ZERO)?,
+        // Text makes its own letters, and a NURBS object its own surface.
+        "text" | "nurbs_sphere" | "nurbs_cylinder" | "nurbs_torus" | "nurbs_patch" => {}
+        "metaballs" => {
+            let ball = |r: f32| Primitive::Sphere { radius: r, segments: 16, rings: 8 };
+            add(doc, "Ball", ball(0.6), Vec3::new(-0.5, 0.0, 0.0))?;
+            add(doc, "Ball", ball(0.5), Vec3::new(0.5, 0.2, 0.0))?;
+            add(doc, "Ball", ball(0.4), Vec3::new(0.1, 0.7, 0.2))?;
+        }
+        "volume" => {
+            add(doc, "Cube", Primitive::Cube { size: Vec3::splat(1.2), segments: 1 }, Vec3::ZERO)?;
+            add(doc, "Sphere", Primitive::Sphere { radius: 0.5, segments: 24, rings: 12 }, Vec3::new(0.6, 0.6, 0.0))?;
+        }
+        // Atoms and bonds of a small solid: twelve balls and thirty tubes.
+        "wireframe" => match Primitive::default_of("icosahedron") {
+            Some(p) => add(doc, "Icosahedron", p, Vec3::ZERO)?,
+            None => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 8, rings: 4 }, Vec3::ZERO)?,
+        },
         _ => add(doc, "Sphere", Primitive::Sphere { radius: 1.0, segments: 24, rings: 12 }, Vec3::ZERO)?,
     }
+    Ok(())
+}
+
+/// The new mesh object of `StitchNurbs`.
+fn stitch_nurbs(doc: &mut Document, ids: &[ObjectId], gap: f32, out: &mut Outcome) -> Result<(), EngineError> {
+    use modelcraft_scene::Source;
+    if ids.len() < 2 {
+        return invalid("select at least two surfaces to stitch");
+    }
+    let mut tolerance = 0.0f32;
+    for (i, id) in ids.iter().enumerate() {
+        if ids[..i].contains(id) {
+            return invalid("a surface is listed twice");
+        }
+        match doc.scene.get(*id) {
+            None => return Err(SceneError::NoObject(*id).into()),
+            Some(o) if !o.kind.makes_geometry() => return invalid(format!("{} makes no surface to stitch", o.name)),
+            Some(o) => {
+                if let ObjectKind::Generator { generator: Generator::Nurbs { tolerance: t, .. } } = &o.kind {
+                    tolerance = tolerance.max(*t);
+                }
+            }
+        }
+    }
+    let gap = if gap.is_finite() && gap > 0.0 { gap } else { (tolerance * 2.0).max(1e-4) };
+    let meshes: Vec<(std::sync::Arc<modelcraft_ops::PolyMesh>, glam::Mat4)> =
+        ids.iter().map(|id| (doc.eval.evaluate(&doc.scene, *id).mesh, doc.scene.world_matrix(*id))).collect();
+    if let Some(i) = meshes.iter().position(|(m, _)| m.face_count() == 0) {
+        let name = doc.scene.get(ids[i]).map_or(String::new(), |o| o.name.clone());
+        return invalid(format!("{name} has no mesh to stitch"));
+    }
+    let parts: Vec<(&modelcraft_ops::PolyMesh, glam::Mat4)> = meshes.iter().map(|(m, x)| (m.as_ref(), *x)).collect();
+    let mesh = modelcraft_scene::nurbs_stitch::stitch(&parts, gap).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    let name = doc.scene.unique_name("Stitched");
+    let id = doc.scene.add(name, ObjectKind::Mesh { source: Source::Mesh { mesh: std::sync::Arc::new(mesh) }, steps: vec![] }, None)?;
+    for o in ids {
+        doc.scene.edit(*o)?.visible = false;
+    }
+    out.created.push(id);
     Ok(())
 }

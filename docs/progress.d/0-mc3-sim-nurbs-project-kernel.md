@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel projection: interpolation through points, the closest point on a surface (Newton on the distance, with a line search), projection along a direction, and curves on surfaces from projected curves; the app command follows |

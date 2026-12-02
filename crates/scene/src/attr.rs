@@ -83,14 +83,23 @@ pub fn list(o: &Object) -> Vec<(String, f64)> {
         ObjectKind::Skin { skin } => out.push(("dual_quaternion".into(), if skin.dual_quaternion { 1.0 } else { 0.0 })),
         // Hair is data (guides, maps), not attributes.
         ObjectKind::Hair { .. } => {}
-        // A simulation's settings and cache are edited through commands, not keyed.
-        ObjectKind::Sim { .. } => {}
+        // A simulation's settings and cache are edited through commands, not keyed; a force's
+        // strength is the one exception (a gust, a ramp), sampled at every frame of a bake.
+        ObjectKind::Sim { sim } => {
+            if let modelcraft_sim::SimKind::Force(f) = &sim.kind {
+                out.push((FORCE_STRENGTH.into(), f64::from(f.strength)));
+            }
+        }
         // Shapes and control points are data; their weights and positions are named one by one.
         ObjectKind::PointDeformer { deformer } => crate::point_deform::attr_list(deformer, &mut out),
+        kind @ ObjectKind::Deformer { .. } => collect(&*light(kind), "", &mut out),
         kind => collect(kind, "", &mut out),
     }
     out
 }
+
+/// The one keyable number of a force object: its strength (a bake samples it at every frame).
+pub const FORCE_STRENGTH: &str = "force.strength";
 
 /// The value of one attribute.
 pub fn get(o: &Object, path: &str) -> Option<f64> {
@@ -120,8 +129,12 @@ pub fn get(o: &Object, path: &str) -> Option<f64> {
             },
             ObjectKind::Skin { skin } => (path == "dual_quaternion").then_some(if skin.dual_quaternion { 1.0 } else { 0.0 }),
             ObjectKind::Hair { .. } => None,
-            ObjectKind::Sim { .. } => None,
+            ObjectKind::Sim { sim } => match &sim.kind {
+                modelcraft_sim::SimKind::Force(f) if path == FORCE_STRENGTH => Some(f64::from(f.strength)),
+                _ => None,
+            },
             ObjectKind::PointDeformer { deformer } => crate::point_deform::attr_get(deformer, path),
+            kind @ ObjectKind::Deformer { .. } => read(&*light(kind), path),
             kind => read(kind, path),
         },
     }
@@ -189,6 +202,18 @@ pub fn set(o: &mut Object, path: &str, value: f64) -> Result<bool, SceneError> {
                 }
                 Ok(changed)
             }
+            ObjectKind::Sim { sim } if path == FORCE_STRENGTH && matches!(sim.kind, modelcraft_sim::SimKind::Force(_)) => {
+                let s = std::sync::Arc::make_mut(sim);
+                match &mut s.kind {
+                    modelcraft_sim::SimKind::Force(f) => {
+                        let before = f.strength;
+                        f.strength = v;
+                        f.sanitize();
+                        Ok(f.strength != before)
+                    }
+                    _ => Err(invalid(path)),
+                }
+            }
             ObjectKind::Skin { .. } | ObjectKind::Sim { .. } | ObjectKind::Hair { .. } => Err(invalid(path)),
             ObjectKind::PointDeformer { deformer } => crate::point_deform::attr_set(deformer, path, value).ok_or_else(|| invalid(path)),
             // Lights and cameras keep their numbers in range, whatever a curve asks for.
@@ -206,8 +231,50 @@ pub fn set(o: &mut Object, path: &str, value: f64) -> Result<bool, SceneError> {
                 *camera = camera.sanitized();
                 Ok(*camera != before)
             }
+            kind @ ObjectKind::Deformer { .. } => {
+                let bind = take_bind(kind);
+                let painted = take_weights(kind);
+                let r = write(kind, path, value).ok_or_else(|| invalid(path));
+                if let ObjectKind::Deformer { deformer, weights, .. } = kind {
+                    if let crate::Deformer::Wrap { bind: b, .. } = deformer {
+                        *b = bind;
+                    }
+                    *weights = painted;
+                }
+                r
+            }
             kind => write(kind, path, value).ok_or_else(|| invalid(path)),
         },
+    }
+}
+
+/// A wrap deformer's binding is data (a place per point), not attributes: it is left out of the
+/// walk, so keying its strength never copies the binding through JSON.
+fn take_bind(kind: &mut ObjectKind) -> Option<std::sync::Arc<modelcraft_ops::deform::WrapBind>> {
+    match kind {
+        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind, .. }, .. } => bind.take(),
+        _ => None,
+    }
+}
+
+/// A deformer's painted weights are data, like a wrap's binding: left out of the walk.
+fn take_weights(kind: &mut ObjectKind) -> Option<std::sync::Arc<Vec<f32>>> {
+    match kind {
+        ObjectKind::Deformer { weights, .. } => weights.take(),
+        _ => None,
+    }
+}
+
+/// `kind` without a wrap deformer's binding (see [`take_bind`]).
+fn light(kind: &ObjectKind) -> std::borrow::Cow<'_, ObjectKind> {
+    match kind {
+        ObjectKind::Deformer { deformer: crate::Deformer::Wrap { bind: Some(_), .. }, .. } | ObjectKind::Deformer { weights: Some(_), .. } => {
+            let mut k = kind.clone();
+            take_bind(&mut k);
+            take_weights(&mut k);
+            std::borrow::Cow::Owned(k)
+        }
+        _ => std::borrow::Cow::Borrowed(kind),
     }
 }
 

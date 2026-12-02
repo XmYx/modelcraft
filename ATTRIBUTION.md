@@ -37,9 +37,9 @@ Autodesk or any other 3D software vendor.
 
 | Asset | Author | Source | Licence | Used for |
 |---|---|---|---|---|
-| Ubuntu Light, Hack, Noto Emoji, emoji-icon-font | Canonical; Source Foundry; Google; Emil Ernerfeldt | egui's `epaint_default_fonts` | Ubuntu Font Licence 1.0; MIT (DejaVu parts public domain); OFL-1.1; MIT | Interface text |
+| Ubuntu Light, Hack, Noto Emoji, emoji-icon-font | Canonical; Source Foundry; Google; Emil Ernerfeldt | egui's `epaint_default_fonts` | Ubuntu Font Licence 1.0; MIT (DejaVu parts public domain); OFL-1.1; MIT | Interface text; Text generator outlines (Ubuntu Light, Hack) in the app and `modelcraft-cli` |
 
 ## Embedded at build time from craft-fonts (`CRAFT_FONTS_DIR`)
 
-Release builds embed the faces listed in craft-fonts' `fonts/manifest.txt`; their authors and
+Release builds of the app and `modelcraft-cli` embed the faces listed in craft-fonts' `fonts/manifest.txt`; their authors and
 licences are in that repository's ATTRIBUTION.md, and packaging copies each `OFL.txt`.

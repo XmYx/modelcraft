@@ -1,0 +1,1 @@
+| 2026-12-01 | Project Curve onto Surface and Along the View: a NURBS spline projected onto a NURBS object makes a new NURBS spline on it (`spline project_onto`); curves on surfaces and projection are P; the interpolation cap is lowered to what a projection uses (1025 points, solved densely) |

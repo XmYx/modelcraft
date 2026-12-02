@@ -6,13 +6,13 @@
 //! rig when it has none. The camera is the scene's render camera object, else the viewport's.
 //! The path tracer itself lives in the UI-free `craft-render-*` crates.
 
-use craft_render_core::shapes::quad;
+use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
 use craft_render_core::{Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError};
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
-use modelcraft_scene::stage::{LightKind, Placement};
+use modelcraft_scene::stage::{AreaShape, LightKind, Placement};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene};
 use std::sync::Arc;
 
@@ -81,15 +81,104 @@ pub fn trace_mesh(m: &PolyMesh) -> MeshData {
 /// Largest linked material file that is read.
 const MAX_LINKED_BYTES: u64 = 256 << 20;
 
+/// Largest side of a map a linked material's graph is evaluated to.
+const LINKED_MAP_SIDE: u32 = 1024;
+/// Bytes of evaluated linked-material maps kept between renders (the Render View restarts often).
+const LINKED_CACHE_BYTES: usize = 768 << 20;
+
+type LinkedMaps = Arc<std::collections::BTreeMap<craft_sbs_eval::Usage, craft_sbs_eval::Map>>;
+
+/// Evaluated MCMAT v3 materials by file, size and modification time, oldest first.
+static LINKED_CACHE: std::sync::Mutex<Vec<((String, u64, u128), LinkedMaps)>> = std::sync::Mutex::new(Vec::new());
+
+fn map_bytes(maps: &LinkedMaps) -> usize {
+    maps.values().map(|m| m.pixels.len() * 16).sum()
+}
+
+/// The maps of an MCMAT v3 material, evaluated from its SBS graph, or from the cache when the
+/// file has not changed.
+fn linked_v3_maps(path: &str, size: u64, material: &craft_mcmat::Material) -> Result<LinkedMaps, String> {
+    let stamp =
+        std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let key = (path.to_string(), size, stamp);
+    let cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, maps)) = cache.iter().find(|(k, _)| *k == key) {
+        return Ok(maps.clone());
+    }
+    drop(cache);
+    let limits = craft_sbs_eval::Limits { max_side: LINKED_MAP_SIDE, ..craft_sbs_eval::Limits::default() };
+    let maps: LinkedMaps = Arc::new(craft_sbs_eval::evaluate(&material.source, &material.resources, &limits).map_err(|e| e.to_string())?);
+    let mut cache = LINKED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    cache.retain(|(k, _)| k.0 != key.0);
+    cache.push((key, maps.clone()));
+    while cache.iter().map(|(_, m)| map_bytes(m)).sum::<usize>() > LINKED_CACHE_BYTES && cache.len() > 1 {
+        cache.remove(0);
+    }
+    Ok(maps)
+}
+
 /// Read the maps of a linked MaterialCraft material (`.mcmat`) into `builder` and point `material`
-/// at them. Anything unreadable is skipped: the plain parameters still render.
+/// at them. Version 3 holds an SBS graph, evaluated here ([`craft_sbs_eval`]); versions 1 and 2
+/// hold finished maps. Anything unreadable is skipped: the plain parameters still render.
 fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_LINKED_BYTES {
         return Err(format!("{size} bytes is more than the {MAX_LINKED_BYTES} read for a linked material"));
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let limits = craft_mcmat::Limits {
+    match craft_mcmat::Material::open(&bytes, craft_mcmat::Limits::default()) {
+        Ok(v3) => {
+            let maps = linked_v3_maps(path, size, &v3)?;
+            for (usage, map) in maps.iter() {
+                let name = usage.sbs_name();
+                let mut values: Vec<f32> = map.pixels.iter().flat_map(|p| *p).collect();
+                // A base colour graph works in sRGB-encoded values; the renderer's are linear.
+                if *usage == craft_sbs_eval::Usage::BaseColor {
+                    for (i, c) in values.iter_mut().enumerate() {
+                        if i % 4 != 3 {
+                            *c = srgb_to_linear(c.clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                let Ok(image) = Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()) else { continue };
+                if !set_linked_map(name, image, builder, material) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        Err(craft_mcmat::Error::Version(v)) if v < craft_mcmat::VERSION => apply_linked_v2(&bytes, builder, material),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Put `image` in the texture slot `usage` names; `false` when the scene can take no more textures.
+fn set_linked_map(usage: &str, image: Image, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> bool {
+    let slot = match usage {
+        "baseColor" => &mut material.base_color_texture,
+        "roughness" => &mut material.roughness_texture,
+        "metallic" => &mut material.metalness_texture,
+        "normal" => &mut material.normal_texture,
+        "opacity" => &mut material.opacity_texture,
+        "height" => &mut material.bump_texture,
+        _ => return true,
+    };
+    let Ok(id) = builder.add_texture(image) else { return false };
+    *slot = Some(id);
+    match usage {
+        // A map replaces the flat value it stands for.
+        "baseColor" => material.base_color = Vec3::ONE,
+        "roughness" => material.specular_roughness = 1.0,
+        "metallic" => material.base_metalness = 1.0,
+        "height" => material.bump_scale = 0.02,
+        _ => {}
+    }
+    true
+}
+
+/// A version 1 or 2 material: its finished maps, read as they were before version 3.
+fn apply_linked_v2(bytes: &[u8], builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
+    let limits = craft_mcmat_v2::Limits {
         min_version: 1,
         max_version: u32::MAX,
         max_entries: 256,
@@ -98,18 +187,12 @@ fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMate
         max_entry_bytes: 128 << 20,
         max_total_bytes: 512 << 20,
     };
-    let mut archive = craft_mcmat::Material::open(&bytes, limits).map_err(|e| e.to_string())?;
+    let mut archive = craft_mcmat_v2::Material::open(bytes, limits).map_err(|e| e.to_string())?;
     let maps = archive.manifest.maps.clone();
     for map in maps {
-        let slot = match map.usage.as_str() {
-            "baseColor" => &mut material.base_color_texture,
-            "roughness" => &mut material.roughness_texture,
-            "metallic" => &mut material.metalness_texture,
-            "normal" => &mut material.normal_texture,
-            "opacity" => &mut material.opacity_texture,
-            "height" => &mut material.bump_texture,
-            _ => continue,
-        };
+        if !matches!(map.usage.as_str(), "baseColor" | "roughness" | "metallic" | "normal" | "opacity" | "height") {
+            continue;
+        }
         let Ok(encoded) = archive.read(&map.file) else { continue };
         let Ok(decoded) = craft_image_codecs::decode(&encoded) else { continue };
         let integer = matches!(decoded.sample_type(), craft_image_codecs::SampleType::U8 | craft_image_codecs::SampleType::U16);
@@ -123,15 +206,8 @@ fn apply_linked(path: &str, builder: &mut SceneBuilder, material: &mut TraceMate
             }
         }
         let Ok(image) = Image::from_data(rgba.width(), rgba.height(), Kind::Color, values, &Limits::default()) else { continue };
-        let Ok(id) = builder.add_texture(image) else { break };
-        *slot = Some(id);
-        match map.usage.as_str() {
-            // A map replaces the flat value it stands for.
-            "baseColor" => material.base_color = Vec3::ONE,
-            "roughness" => material.specular_roughness = 1.0,
-            "metallic" => material.base_metalness = 1.0,
-            "height" => material.bump_scale = 0.02,
-            _ => {}
+        if !set_linked_map(&map.usage, image, builder, material) {
+            break;
         }
     }
     Ok(())
@@ -268,18 +344,56 @@ fn apply_graph(graph: &modelcraft_matgraph::Graph, read_files: bool, builder: &m
 /// Largest panorama file that is read.
 const MAX_PANORAMA_BYTES: u64 = 1 << 30;
 
-/// Read a Radiance HDR panorama as an environment image.
+/// Largest panorama, in pixels (16384 × 8192).
+const MAX_PANORAMA_PIXELS: u64 = 1 << 27;
+
+/// Read a panorama as an environment image: a Radiance HDR (`.hdr`) or an OpenEXR (`.exr`)
+/// picture, told apart by their first bytes. EXR pixels are linear and kept as they are; the
+/// first part's `R`, `G`, `B` (and `A`, else opaque) channels are read, placed in its display window.
 pub fn load_panorama(path: &str) -> Result<Image, String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
     if size > MAX_PANORAMA_BYTES {
         return Err(format!("{path}: {size} bytes is more than the {MAX_PANORAMA_BYTES} read for a panorama"));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
+        return exr_panorama(&bytes).map_err(|e| format!("{path}: {e}"));
+    }
     if !craft_hdr::sniff(&bytes) {
-        return Err(format!("{path}: not a Radiance HDR (.hdr) picture"));
+        return Err(format!("{path}: not a Radiance HDR (.hdr) or OpenEXR (.exr) picture"));
     }
     let picture = craft_hdr::decode_rgba(&bytes, &craft_hdr::Limits::default()).map_err(|e| format!("{path}: {e}"))?;
     Image::from_data(picture.width, picture.height, Kind::Color, picture.rgba, &Limits::default()).map_err(|e| format!("{path}: {e}"))
+}
+
+/// An OpenEXR picture's colour as an environment image. The size is checked against
+/// [`MAX_PANORAMA_PIXELS`] before any plane is allocated.
+fn exr_panorama(bytes: &[u8]) -> Result<Image, String> {
+    use craft_exr::decode::{Limits as ExrLimits, decode_display_part};
+    let mut limits = ExrLimits::default();
+    limits.max_pixels = MAX_PANORAMA_PIXELS;
+    limits.max_bytes = MAX_PANORAMA_PIXELS * 16;
+    let keep = |name: &str| matches!(name, "R" | "G" | "B" | "A");
+    let fill = |name: &str| if name == "A" { 1.0 } else { 0.0 };
+    let part = decode_display_part(bytes, 0, &keep, &fill, &limits).map_err(|e| e.to_string())?;
+    let window = part.info.display_window;
+    let pixels = usize::try_from(u64::from(window.width) * u64::from(window.height)).map_err(|e| e.to_string())?;
+    let plane = |name: &str| part.channels.iter().find(|c| c.name == name).map(|c| c.samples.as_slice()).filter(|s| s.len() == pixels);
+    let (Some(r), Some(g), Some(b)) = (plane("R"), plane("G"), plane("B")) else {
+        return Err("an OpenEXR panorama needs R, G and B channels".into());
+    };
+    let a = plane("A");
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(pixels.saturating_mul(4)).map_err(|e| e.to_string())?;
+    let finite = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    // Without an alpha plane every pixel is opaque.
+    let alpha = a.unwrap_or_default().iter().chain(std::iter::repeat(&1.0f32));
+    for (((r, g), b), a) in r.iter().zip(g).zip(b).zip(alpha) {
+        // `clamp` keeps a NaN, so alpha is made finite first, like the colours.
+        let alpha = if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 };
+        rgba.extend_from_slice(&[finite(*r), finite(*g), finite(*b), alpha]);
+    }
+    Image::from_data(window.width, window.height, Kind::Color, rgba, &Limits::default()).map_err(|e| e.to_string())
 }
 
 /// The path tracer's material for a scene material (without its linked maps).
@@ -290,6 +404,8 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         specular_roughness: m.roughness,
         specular_ior: m.ior,
         transmission_weight: m.transmission,
+        transmission_color: Vec3::from_array(m.transmission_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 })),
+        transmission_depth: if m.transmission_depth.is_finite() { m.transmission_depth.clamp(0.0, 1.0e6) } else { 0.0 },
         coat_weight: m.coat,
         coat_roughness: m.coat_roughness,
         fuzz_weight: m.sheen,
@@ -310,6 +426,7 @@ pub fn trace_camera(c: &Camera) -> TraceCamera {
         ortho_height: (c.projection == Projection::Orthographic).then(|| 2.0 * c.distance * (c.fov_y * 0.5).tan()),
         aperture_radius: 0.0,
         focus_distance: c.distance,
+        ..TraceCamera::default()
     }
 }
 
@@ -324,6 +441,10 @@ pub fn trace_camera_object(scene: &Scene, id: ObjectId, aspect: f32) -> Option<T
         ortho_height: d.orthographic.then_some(d.ortho_height),
         aperture_radius: d.aperture_radius(),
         focus_distance: d.focus_distance,
+        blades: d.blades,
+        blade_rotation: d.blade_rotation.to_radians(),
+        distortion: d.distortion,
+        white_balance: Vec3::from_array(d.white_balance_gain()),
     })
 }
 
@@ -346,19 +467,22 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::SplineGenerator { .. }
                         | ObjectKind::Instance { .. }
                 )
-            )
+            ) || scene.is_particles(*id)
         })
         .collect()
 }
 
 /// The generators a render shows as instances of one mesh: clone generators and particle systems.
+/// Most tinted materials one instanced object adds to a render.
+const MAX_TINTS: usize = 64;
+
 pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
     scene
         .tree_order()
         .into_iter()
         .map(|(id, _)| id)
         .filter(|id| scene.visible(*id) && !scene.is_cage_input(*id))
-        .filter(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) || scene.is_particles(*id))
+        .filter(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { .. })) || scene.is_instancer(*id))
         .collect()
 }
 
@@ -410,6 +534,10 @@ pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, option
 /// [`export_scene`] without the last step: the returned builder still has to build its
 /// acceleration structure, which a caller can do on another thread.
 pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<SceneBuilder, SceneError> {
+    // Smooth cages with their own render levels evaluate apart from the viewport's cache.
+    if scene.has_render_levels() && !eval.is_render() {
+        return export_builder(scene, &mut Evaluator::for_render(), camera, options);
+    }
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
@@ -444,8 +572,28 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let material = b.add_material(trace_material(&owner.material))?;
         let data = trace_mesh(&inst.source);
         let world = scene.world_matrix(id);
+        // Tinted instances (particles coloured by age or speed): one material per tint, the tints
+        // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
+        let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
         for c in &inst.clones.instances {
-            b.add_mesh(&data, world * c.matrix, material)?;
+            let m = if c.color == [1.0; 4] || tints.len() >= MAX_TINTS {
+                material
+            } else {
+                let key = [0, 1, 2].map(|k| (c.color[k].clamp(0.0, 1.0) * 16.0).round() as u8);
+                match tints.get(&key) {
+                    Some(m) => *m,
+                    None => {
+                        let mut tinted = owner.material.clone();
+                        for k in 0..3 {
+                            tinted.base_color[k] *= f32::from(key[k]) / 16.0;
+                        }
+                        let m = b.add_material(trace_material(&tinted))?;
+                        tints.insert(key, m);
+                        m
+                    }
+                }
+            };
+            b.add_mesh(&data, world * c.matrix, m)?;
         }
     }
     crate::hair_trace::add_hair(&mut b, scene, eval)?;
@@ -491,9 +639,15 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         }
     }
     add_scene_lights(&mut b, scene, &scene_lights, options)?;
-    let from_object = options.scene_camera.then(|| scene.render_camera()).flatten().and_then(|id| trace_camera_object(scene, id, options.aspect));
-    b.set_camera(from_object.unwrap_or_else(|| trace_camera(camera)));
+    b.set_camera(export_camera(scene, camera, options));
     Ok(b)
+}
+
+/// The camera an export with `options` looks through: the scene's render camera when the options
+/// allow it and it has one, otherwise `camera`. Cheap: nothing is evaluated.
+pub fn export_camera(scene: &Scene, camera: &Camera, options: &ExportOptions) -> TraceCamera {
+    let from_object = options.scene_camera.then(|| scene.render_camera()).flatten().and_then(|id| trace_camera_object(scene, id, options.aspect));
+    from_object.unwrap_or_else(|| trace_camera(camera))
 }
 
 /// Scale an environment picture by `power`.
@@ -504,8 +658,12 @@ fn scaled(image: &Image, power: Vec3) -> Image {
     image.try_map(Kind::Color, &Limits::default(), |p| [p[0] * power.x, p[1] * power.y, p[2] * power.z, p[3]]).unwrap_or_else(|_| image.clone())
 }
 
+/// Segments around a disk or sphere area light: round enough that its light differs from a true
+/// circle by under a percent (the inscribed polygon's area is 0.25 % short at 64).
+const AREA_SEGMENTS: u32 = 64;
+
 /// The scene's light objects as engine lights: points, spots and suns as analytic lights, an area
-/// light as a glowing rectangle, a dome as the environment.
+/// light as a glowing rectangle, disk or sphere, a dome as the environment.
 fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], options: &ExportOptions) -> Result<(), SceneError> {
     for id in lights {
         let Some(ObjectKind::Light { light }) = scene.get(*id).map(|o| &o.kind) else { continue };
@@ -524,13 +682,21 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
             })?,
             LightKind::Sun => b.add_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() })?,
             LightKind::Area => {
-                if power.max_element() <= 0.0 || light.size <= 0.0 || light.height <= 0.0 {
+                let flat = light.shape == AreaShape::Rectangle;
+                if power.max_element() <= 0.0 || light.size <= 0.0 || (flat && light.height <= 0.0) {
                     continue;
                 }
-                // The rectangle faces -Z: `e1 × e2` is its front.
-                let (hw, hh) = (light.size * 0.5, light.height * 0.5);
                 let material = b.add_material(TraceMaterial::emitter(power))?;
-                b.add_mesh(&quad(Vec3::new(-hw, -hh, 0.0), Vec3::Y * (2.0 * hh), Vec3::X * (2.0 * hw)), world, material)?;
+                let mesh = match light.shape {
+                    // The rectangle faces -Z: `e1 × e2` is its front.
+                    AreaShape::Rectangle => {
+                        let (hw, hh) = (light.size * 0.5, light.height * 0.5);
+                        quad(Vec3::new(-hw, -hh, 0.0), Vec3::Y * (2.0 * hh), Vec3::X * (2.0 * hw))
+                    }
+                    AreaShape::Disk => disk(Vec3::ZERO, Vec3::NEG_Z, light.size * 0.5, AREA_SEGMENTS),
+                    AreaShape::Sphere => uv_sphere(Vec3::ZERO, light.size * 0.5, AREA_SEGMENTS, AREA_SEGMENTS / 2),
+                };
+                b.add_mesh(&mesh, world, material)?;
             }
             LightKind::Dome => {
                 let picture = light.image.as_deref().filter(|_| options.linked_materials).and_then(|path| match load_panorama(path) {
@@ -556,6 +722,77 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
 
 #[cfg(test)]
 mod tests {
+
+    /// An OpenEXR panorama is read as linear colour; a damaged or oversized one is an error.
+    #[test]
+    fn exr_panorama_is_read_and_hostile_ones_are_refused() {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        let dir = std::env::temp_dir().join(format!("modelcraft-exr-pano-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plane = |name: &str, v: f32| Channel { name: name.into(), samples: Samples::F32(vec![v; 8]) };
+        let bytes = write(4, 2, &[plane("R", 4.0), plane("G", 0.5), plane("B", f32::NAN), plane("Z", 9.0)], Compression::Zip16).unwrap();
+        // A NaN alpha plane reads as opaque, never as NaN.
+        let nan_alpha = write(4, 2, &[plane("R", 1.0), plane("G", 1.0), plane("B", 1.0), plane("A", f32::NAN)], Compression::Zip16).unwrap();
+        let nan_path = dir.join("nan-alpha.exr");
+        std::fs::write(&nan_path, &nan_alpha).unwrap();
+        assert_eq!(load_panorama(nan_path.to_str().unwrap()).unwrap().get(0, 0, false)[3], 1.0);
+        let path = dir.join("sky.exr");
+        std::fs::write(&path, &bytes).unwrap();
+        let image = load_panorama(path.to_str().unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (4, 2));
+        // Radiance above 1 is kept, a NaN becomes black, and no alpha plane means opaque.
+        assert_eq!(image.get(1, 1, false), [4.0, 0.5, 0.0, 1.0]);
+        // Every truncation of the file is an error, never a panic.
+        for cut in (0..bytes.len()).step_by(7) {
+            std::fs::write(&path, &bytes[..cut]).unwrap();
+            assert!(load_panorama(path.to_str().unwrap()).is_err(), "cut at {cut}");
+        }
+        // No colour channels.
+        std::fs::write(&path, write(4, 2, &[plane("Z", 1.0)], Compression::None).unwrap()).unwrap();
+        assert!(load_panorama(path.to_str().unwrap()).unwrap_err().contains("R, G and B"));
+        // A picture over the pixel cap is refused before its planes are allocated.
+        assert!(exr_panorama_with_size(&dir, 1 << 15, 1 << 13).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A material graph's image node reads EXR and HDR textures as linear colour, unchanged.
+    #[test]
+    fn float_textures_are_read_linear() {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        use modelcraft_matgraph::Resolver as _;
+        let dir = std::env::temp_dir().join(format!("modelcraft-exr-tex-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plane = |name: &str, v: f32| Channel { name: name.into(), samples: Samples::F32(vec![v; 4]) };
+        let exr = dir.join("t.exr");
+        std::fs::write(&exr, write(2, 2, &[plane("R", 2.5), plane("G", 0.25), plane("B", 0.0)], Compression::Zip16).unwrap()).unwrap();
+        let picture = FileImages::default().picture(exr.to_str().unwrap()).unwrap();
+        assert_eq!((picture.width, picture.height), (2, 2));
+        assert_eq!(picture.rgb[3], [2.5, 0.25, 0.0]);
+        // Radiance HDR: RGBE of mantissas 128,64,0 and exponent 129 is (1, 0.5, 0).
+        let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        hdr.extend_from_slice(&[128, 64, 0, 129, 128, 64, 0, 129]);
+        let path = dir.join("t.hdr");
+        std::fs::write(&path, &hdr).unwrap();
+        let picture = FileImages::default().picture(path.to_str().unwrap()).unwrap();
+        let p = picture.rgb[1];
+        assert!((p[0] - 1.0).abs() < 0.01 && (p[1] - 0.5).abs() < 0.01 && p[2] == 0.0, "{p:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A tiny EXR whose header claims `w × h` pixels: the data window is patched after writing.
+    fn exr_panorama_with_size(dir: &std::path::Path, w: i32, h: i32) -> Result<Image, String> {
+        use craft_exr::decode::{Channel, Compression, Samples, write};
+        let c = |n: &str| Channel { name: n.into(), samples: Samples::F32(vec![1.0]) };
+        let mut bytes = write(1, 1, &[c("R"), c("G"), c("B")], Compression::None).unwrap();
+        for attr in [&b"dataWindow\0box2i\0"[..], &b"displayWindow\0box2i\0"[..]] {
+            let at = bytes.windows(attr.len()).position(|x| x == attr).unwrap() + attr.len() + 4;
+            bytes[at + 8..at + 12].copy_from_slice(&(w - 1).to_le_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&(h - 1).to_le_bytes());
+        }
+        let path = dir.join("huge.exr");
+        std::fs::write(&path, &bytes).unwrap();
+        load_panorama(path.to_str().unwrap())
+    }
     use super::*;
     use craft_render_core::{RenderSettings, mean_rgb, render_image};
     use modelcraft_scene::{Material, Primitive, Source};
@@ -678,20 +915,20 @@ mod tests {
         }
         let image = craft_image_codecs::Image::from_raw(8, 4, craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::U8, px).unwrap();
         let png = craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
-        let manifest = craft_mcmat::Manifest {
-            format: craft_mcmat::FORMAT.into(),
+        let manifest = craft_mcmat_v2::Manifest {
+            format: craft_mcmat_v2::FORMAT.into(),
             version: 1,
             name: "Two tone".into(),
             graph: String::new(),
             size: [8, 4],
-            maps: vec![craft_mcmat::MapEntry { usage: "baseColor".into(), file: "maps/base.png".into(), extra: Default::default() }],
+            maps: vec![craft_mcmat_v2::MapEntry { usage: "baseColor".into(), file: "maps/base.png".into(), extra: Default::default() }],
             parameters: vec![],
             inputs: vec![],
             presets: vec![],
             source: "source.json".into(),
             extra: Default::default(),
         };
-        let archive = craft_mcmat::write(&manifest, &[("maps/base.png".to_string(), png)], b"{}").unwrap();
+        let archive = craft_mcmat_v2::write(&manifest, &[("maps/base.png".to_string(), png)], b"{}").unwrap();
         let path = dir.join("two-tone.mcmat");
         std::fs::write(&path, archive).unwrap();
 
@@ -715,6 +952,31 @@ mod tests {
         let img = film.mean();
         let (left, right) = (img[16 * 32 + 11], img[16 * 32 + 20]);
         assert!(left[0] > 3.0 * left[1] && right[1] > 3.0 * right[0], "left {left:?} right {right:?}");
+
+        // The same picture in an MCMAT v3 archive: an SBS graph whose bitmap feeds the base colour,
+        // evaluated on export (and taken from the cache the second time).
+        let sbs = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><package><identifier v="t"/><content><graph><identifier v="m"/><uid v="1"/><options><option><name v="defaultParentSize"/><value v="3x3"/></option></options><graphOutputs><graphoutput><identifier v="basecolor"/><uid v="90"/><usages><usage><name v="baseColor"/></usage></usages></graphoutput></graphOutputs><compNodes><compNode><uid v="10"/><compImplementation><compFilter><filter v="bitmap"/><parameters><parameter><name v="bitmapresourcepath"/><paramValue><constantValueString v="pkg:///Resources/asset_1?dependency=1"/></paramValue></parameter></parameters></compFilter></compImplementation></compNode><compNode><uid v="11"/><connections><connection><identifier v="inputNodeOutput"/><connRef v="10"/></connection></connections><compImplementation><compOutputBridge><output v="90"/></compOutputBridge></compImplementation></compNode></compNodes></graph><group><identifier v="Resources"/><content><resource><identifier v="asset_1"/><source><externalcopy><filename v="{file}"/></externalcopy></source></resource></content></group></content></package>"#,
+            file = "resources/two-tone.png"
+        );
+        let png3 = craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+        let v3 = craft_mcmat::write(sbs.as_bytes(), [("resources/two-tone.png", png3.as_slice())]).unwrap();
+        let path3 = dir.join("two-tone-v3.mcmat");
+        std::fs::write(&path3, v3).unwrap();
+        s.edit(id).unwrap().material = Material { linked: Some(path3.display().to_string()), ..Material::default() };
+        for _ in 0..2 {
+            let t = export_scene(&s, &mut eval, &cam, &options).unwrap();
+            assert_eq!((t.textures.len(), t.materials[0].base_color_texture), (1, Some(0)), "the v3 graph's base colour is a texture");
+            let film = render_image(Arc::new(t), RenderSettings { width: 32, height: 32, ..RenderSettings::default() }, 64).unwrap();
+            let img = film.mean();
+            let (left, right) = (img[16 * 32 + 11], img[16 * 32 + 20]);
+            assert!(left[0] > 3.0 * left[1] && right[1] > 3.0 * right[0], "v3: left {left:?} right {right:?}");
+        }
+        // A v3 graph that cannot be read yet falls back to the plain colour, without a texture.
+        let unsupported = sbs.replace(r#"<filter v="bitmap"/>"#, r#"<filter v="fxmaps"/>"#);
+        std::fs::write(&path3, craft_mcmat::write(unsupported.as_bytes(), std::iter::empty()).unwrap()).unwrap();
+        let t = export_scene(&s, &mut eval, &cam, &options).unwrap();
+        assert!(t.textures.is_empty(), "a changed file is evaluated again, and an unsupported graph adds nothing");
 
         // An emissive material becomes a light; a missing link falls back to the plain colour.
         s.edit(id).unwrap().material = Material { linked: Some(dir.join("gone.mcmat").display().to_string()), emission_strength: 5.0, ..Material::default() };
@@ -792,10 +1054,6 @@ mod tests {
         sum / f64::from(n)
     }
 
-    /// One GPU device at a time in this test binary: several opened at once from one process have
-    /// crashed inside a vendor driver on a busy machine (as in craft-render-gpu's own tests).
-    static GPU_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn a_scene_lit_only_by_a_spot_light_matches_the_formula_on_cpu_and_gpu() {
         let mut eval = Evaluator::new();
@@ -808,7 +1066,7 @@ mod tests {
             assert!(matches!(t.lights.analytic[0], craft_render_core::Light::Spot { .. }));
             let settings = RenderSettings { width: 16, height: 16, ..RenderSettings::default() };
             if gpu {
-                let _turn = GPU_TURN.lock().unwrap_or_else(|p| p.into_inner());
+                let _turn = crate::gpu::test_turn();
                 let ctx = craft_render_gpu::GpuContext::new()?;
                 let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
                 r.render(&ctx, 32).unwrap();
@@ -827,6 +1085,49 @@ mod tests {
             Some(gpu) => assert!((gpu - cpu).abs() < 0.03 * cpu, "gpu {gpu} cpu {cpu}"),
             None => eprintln!("skipped the GPU half: no adapter on this machine; the CPU reference covers the formula"),
         }
+    }
+
+    #[test]
+    fn disk_and_sphere_area_lights_match_their_closed_forms() {
+        use modelcraft_scene::Transform;
+        use modelcraft_scene::stage::{AreaShape, CameraData, LightData, LightKind};
+        // A grey floor (albedo 0.5) lit only by one area light of radiance 8 whose centre is 2 m
+        // above the floor point the camera looks at. The floor sends back albedo/π · E, with E
+        // on the axis: a disk of radius r facing down, π·L·r²/(r² + h²); a sphere of radius R
+        // at distance d, π·L·(R/d)² (Lambert's results for those shapes).
+        let render = |shape: AreaShape, size: f32| -> f64 {
+            let mut s = Scene::new();
+            let plane = s
+                .add(
+                    "Floor",
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Plane { width: 20.0, depth: 20.0, segments: 1 } }, steps: vec![] },
+                    None,
+                )
+                .unwrap();
+            s.edit(plane).unwrap().material = Material { base_color: [0.5, 0.5, 0.5, 1.0], metallic: 0.0, roughness: 1.0, ..Material::default() };
+            let down = glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+            let lamp = s.add("Lamp", ObjectKind::Light { light: LightData { size, shape, ..LightData::of(LightKind::Area) } }, None).unwrap();
+            s.edit(lamp).unwrap().transform = Transform { translation: Vec3::new(0.0, 2.0, 0.0), rotation: down, scale: Vec3::ONE };
+            // From the side and low, so the camera's rays pass under the lamp.
+            let eye = Vec3::new(6.0, 0.6, 0.0);
+            let look = glam::Quat::from_rotation_arc(Vec3::NEG_Z, (Vec3::ZERO - eye).normalize());
+            let cam = s.add("Camera", ObjectKind::Camera { camera: CameraData { focal_length: 600.0, ..CameraData::default() } }, None).unwrap();
+            s.edit(cam).unwrap().transform = Transform { translation: eye, rotation: look, scale: Vec3::ONE };
+            s.render.camera = Some(cam);
+            let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+            let t = export_scene(&s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert!(t.lights.analytic.is_empty() && !t.lights.emissive.is_empty(), "{shape:?}: the area light is glowing geometry, no studio rig");
+            centre_value(&render_image(Arc::new(t), RenderSettings { width: 16, height: 16, ..RenderSettings::default() }, 256).unwrap())
+        };
+        let (l, h) = (8.0f64, 2.0f64);
+        let disk = render(AreaShape::Disk, 1.0);
+        let want_disk = 0.5 * l * 0.25 / (0.25 + h * h);
+        assert!((disk - want_disk).abs() < 0.1 * want_disk, "disk {disk} want {want_disk}");
+        let sphere = render(AreaShape::Sphere, 1.0);
+        let want_sphere = 0.5 * l * (0.5f64 / h).powi(2);
+        assert!((sphere - want_sphere).abs() < 0.1 * want_sphere, "sphere {sphere} want {want_sphere}");
+        // A sphere lights the floor more than a disk of the same size, as the formulas say.
+        assert!(sphere > disk);
     }
 
     #[test]
@@ -925,7 +1226,7 @@ mod tests {
             let t = export_scene(&graph_sphere(with_noise), &mut eval, &cam, &options).unwrap();
             assert_eq!(t.textures.len(), usize::from(with_noise), "the noise node becomes one map");
             if gpu {
-                let _turn = GPU_TURN.lock().unwrap_or_else(|p| p.into_inner());
+                let _turn = crate::gpu::test_turn();
                 let ctx = craft_render_gpu::GpuContext::new()?;
                 let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
                 r.render(&ctx, 32).unwrap();
@@ -974,5 +1275,17 @@ mod tests {
         let t = export_scene(&s, &mut eval, &Camera::default(), &ExportOptions::default()).unwrap();
         assert_eq!(t.textures.len(), 0);
         assert!(t.triangle_count() > 0, "the object still renders");
+    }
+
+    #[test]
+    fn the_tint_inside_reaches_the_path_tracer_and_hostile_values_are_clear() {
+        let water = trace_material(&modelcraft_scene::MaterialPreset::Water.material());
+        assert_eq!((water.specular_ior, water.transmission_weight, water.transmission_depth), (1.333, 1.0, 1.0));
+        let a = water.absorption();
+        assert!(a.x > a.y && a.y > a.z && a.z > 0.0, "red is absorbed most: {a:?}");
+        let hostile = Material { transmission: 1.0, transmission_color: [f32::NAN, -3.0, 7.0], transmission_depth: f32::INFINITY, ..Material::default() };
+        let t = trace_material(&hostile);
+        assert_eq!((t.transmission_color, t.transmission_depth), (Vec3::new(1.0, 0.0, 1.0), 0.0));
+        assert!(t.absorption().is_finite());
     }
 }

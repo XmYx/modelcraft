@@ -48,6 +48,8 @@ const CORE: &[&str] = &[
     "modelcraft-hair",
     "modelcraft-clone",
     "modelcraft-spline",
+    "modelcraft-nurbs",
+    "modelcraft-text",
     "modelcraft-sim",
     "modelcraft-scene",
     "modelcraft-sculpt",

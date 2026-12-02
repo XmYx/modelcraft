@@ -27,6 +27,7 @@ mod pacing;
 mod perm;
 pub mod plugin;
 mod session;
+pub mod wasm;
 
 pub use api::events::{Event, EventKind, ToolInfo};
 pub use error::{ErrorKind, ScriptError};

@@ -1,0 +1,1 @@
+| 2026-11-30 | Spline offset and outline (in the curve's own plane, mitred and bevelled corners) and 2D booleans (union, difference, intersection of closed curves through the exact mesh boolean, holes kept) from the Spline menu, Properties and the palette, one undo step each; engine tests and kittest by keyboard |

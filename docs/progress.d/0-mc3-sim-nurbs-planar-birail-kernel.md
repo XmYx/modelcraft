@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel planar and birail: the flat surface inside a closed planar star-shaped outline, and a profile carried along two rails by rotation and uniform scale at each section, lofted through; the app kinds follow |

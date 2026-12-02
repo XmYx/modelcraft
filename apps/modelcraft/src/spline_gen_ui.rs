@@ -18,6 +18,11 @@ pub fn kind_label(kind: &str) -> String {
         "revolve" => tl!("Revolve"),
         "loft" => tl!("Loft"),
         "sweep" => tl!("Sweep"),
+        "nurbs_loft" => tl!("NURBS Loft"),
+        "nurbs_extrude" => tl!("NURBS Extrude"),
+        "nurbs_revolve" => tl!("NURBS Revolve"),
+        "nurbs_planar" => tl!("NURBS Planar"),
+        "nurbs_birail" => tl!("NURBS Birail"),
         _ => kind.to_string(),
     }
 }
@@ -103,6 +108,28 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
             ui.horizontal(|ui| drags.push(drag(ui, &mut o.roll, 0.5, -36_000.0..=36_000.0, tl!("Roll at the start"))));
             discrete |= ui.checkbox(&mut o.caps, tl!("Cap the ends")).changed();
         }
+        SplineGen::NurbsLoft(o) => {
+            let most = modelcraft_engine::scene::nurbs_object::MAX_DEGREE as u32;
+            drags.push(count(ui, &mut o.degree, 1..=most, tl!("Degree across")));
+            let (lo, hi) = modelcraft_engine::scene::nurbs_object::TOLERANCE_RANGE;
+            ui.horizontal(|ui| drags.push(drag(ui, &mut o.tolerance, 0.0005, lo..=hi, tl!("Tolerance"))));
+        }
+        SplineGen::NurbsExtrude(o) => {
+            ui.horizontal(|ui| drags.push(drag(ui, &mut o.distance, 0.01, -1.0e6..=1.0e6, tl!("Distance"))));
+            discrete |= axis_field(ui, id, &mut o.axis, true);
+            nurbs_tolerance(ui, &mut o.tolerance, &mut drags);
+        }
+        SplineGen::NurbsRevolve(o) => {
+            ui.horizontal(|ui| drags.push(drag(ui, &mut o.angle, 0.5, -360.0..=360.0, tl!("Angle"))));
+            discrete |= axis_field(ui, id, &mut o.axis, true);
+            nurbs_tolerance(ui, &mut o.tolerance, &mut drags);
+        }
+        SplineGen::NurbsPlanar(o) => nurbs_tolerance(ui, &mut o.tolerance, &mut drags),
+        SplineGen::NurbsBirail(o) => {
+            let most = modelcraft_engine::scene::nurbs_object::MAX_BIRAIL_SECTIONS as u32;
+            drags.push(count(ui, &mut o.sections, 2..=most, tl!("Sections")));
+            nurbs_tolerance(ui, &mut o.tolerance, &mut drags);
+        }
     }
     if q != *generator && discrete {
         app.run(Command::Spline(SplineCommand::SetGenerator { id, generator: q }));
@@ -122,8 +149,24 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
         SplineGen::Revolve(_) => tl!("Turns the splines inside it about an axis through the origin."),
         SplineGen::Loft(_) => tl!("Blends through the splines inside it, in order."),
         SplineGen::Sweep(_) => tl!("Moves the first spline inside it (the profile) along the second (the path)."),
+        SplineGen::NurbsExtrude(_) => tl!("The exact surface of each NURBS spline inside it, pushed along an axis (Automatic: across the spline's own plane)."),
+        SplineGen::NurbsRevolve(_) => tl!("The exact surface of each NURBS spline inside it, turned about an axis through the origin (Automatic: the Y axis)."),
+        SplineGen::NurbsPlanar(_) => tl!(
+            "The flat surface inside each closed, flat NURBS spline inside it. An outline must be star-shaped around its centre; other shapes need trimming, which is not supported yet."
+        ),
+        SplineGen::NurbsBirail(_) => tl!(
+            "Carries the first NURBS spline inside it (the profile) along the next two (the rails), its ends on the rails, through the given number of sections."
+        ),
+        SplineGen::NurbsLoft(_) => tl!(
+            "The exact surface through the NURBS splines inside it, in order, shown as a mesh within the tolerance. The degree across is at most one less than the number of splines."
+        ),
     };
     ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+}
+
+fn nurbs_tolerance(ui: &mut egui::Ui, tolerance: &mut f32, drags: &mut Vec<egui::Response>) {
+    let (lo, hi) = modelcraft_engine::scene::nurbs_object::TOLERANCE_RANGE;
+    ui.horizontal(|ui| drags.push(drag(ui, tolerance, 0.0005, lo..=hi, tl!("Tolerance"))));
 }
 
 fn problems(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {

@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS splines: NURBS Circle and NURBS Curve spline objects (`SplineSource::Nurbs`) with editable degree, control points, weights and knots, a tolerance, the control polygon on the selection, and the spline generators taking them; NURBS curves are D |

@@ -30,9 +30,11 @@ pub enum SculptAction {
     Tool(RegionTool),
     RegionDialog,
     PlaneDialog,
+    DeformDialog,
     ExtractShell,
     Decimate,
     ProjectDetail,
+    ImportStamp,
 }
 
 /// What a primary-button drag in the viewport does while sculpting.
@@ -44,10 +46,37 @@ pub enum RegionTool {
     LassoMask,
     RectHide,
     LassoHide,
+    /// Drag a line: the plane through it and the view direction clips, trims or splits.
+    ClipLine,
+    TrimLine,
+    SplitLine,
+    /// Drag sideways: bend, twist and the other deforms of the whole mesh (`sculpt_deform_ui`).
+    Deform,
+}
+
+/// What a plane does to the mesh being sculpted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaneKind {
+    /// Move the far side onto the plane (the mask protects).
+    Clip,
+    /// Cut the far side away (a history step).
+    Trim,
+    /// Cut along the plane and keep both sides (a history step).
+    Split,
 }
 
 impl RegionTool {
-    pub const ALL: [RegionTool; 5] = [RegionTool::Brush, RegionTool::RectMask, RegionTool::LassoMask, RegionTool::RectHide, RegionTool::LassoHide];
+    pub const ALL: [RegionTool; 9] = [
+        RegionTool::Brush,
+        RegionTool::RectMask,
+        RegionTool::LassoMask,
+        RegionTool::RectHide,
+        RegionTool::LassoHide,
+        RegionTool::ClipLine,
+        RegionTool::TrimLine,
+        RegionTool::SplitLine,
+        RegionTool::Deform,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -56,10 +85,23 @@ impl RegionTool {
             RegionTool::LassoMask => tl!("Lasso Mask"),
             RegionTool::RectHide => tl!("Rectangle Hide"),
             RegionTool::LassoHide => tl!("Lasso Hide"),
+            RegionTool::ClipLine => tl!("Clip Line"),
+            RegionTool::TrimLine => tl!("Trim Line"),
+            RegionTool::SplitLine => tl!("Split Line"),
+            RegionTool::Deform => tl!("Deform"),
         }
     }
     fn lasso(self) -> bool {
         matches!(self, RegionTool::LassoMask | RegionTool::LassoHide)
+    }
+    /// What a line tool does with its plane (None for the other tools).
+    pub fn plane(self) -> Option<PlaneKind> {
+        match self {
+            RegionTool::ClipLine => Some(PlaneKind::Clip),
+            RegionTool::TrimLine => Some(PlaneKind::Trim),
+            RegionTool::SplitLine => Some(PlaneKind::Split),
+            _ => None,
+        }
     }
     /// The action of a drag, and of a drag with the command key held.
     fn actions(self) -> (RegionAction, RegionAction) {
@@ -71,7 +113,7 @@ impl RegionTool {
 }
 
 impl SculptAction {
-    pub const ALL: [SculptAction; 20] = [
+    pub const ALL: [SculptAction; 26] = [
         SculptAction::PatchesByAngle,
         SculptAction::PatchesByUv,
         SculptAction::PatchesByPart,
@@ -87,11 +129,17 @@ impl SculptAction {
         SculptAction::Tool(RegionTool::LassoMask),
         SculptAction::Tool(RegionTool::RectHide),
         SculptAction::Tool(RegionTool::LassoHide),
+        SculptAction::Tool(RegionTool::ClipLine),
+        SculptAction::Tool(RegionTool::TrimLine),
+        SculptAction::Tool(RegionTool::SplitLine),
+        SculptAction::Tool(RegionTool::Deform),
         SculptAction::RegionDialog,
         SculptAction::PlaneDialog,
+        SculptAction::DeformDialog,
         SculptAction::ExtractShell,
         SculptAction::Decimate,
         SculptAction::ProjectDetail,
+        SculptAction::ImportStamp,
     ];
 
     pub fn label(self) -> String {
@@ -108,10 +156,12 @@ impl SculptAction {
             SculptAction::MaskOcclusion => tl!("Mask Occlusion"),
             SculptAction::Tool(t) => crate::tlf!("{tool} Tool", tool = t.label()),
             SculptAction::RegionDialog => tl!("Region by Numbers…"),
-            SculptAction::PlaneDialog => tl!("Clip or Trim by Plane…"),
+            SculptAction::PlaneDialog => tl!("Clip, Trim or Split by Plane…"),
+            SculptAction::DeformDialog => tl!("Deform by Numbers…"),
             SculptAction::ExtractShell => tl!("Extract Shell from Mask"),
             SculptAction::Decimate => tl!("Decimate"),
             SculptAction::ProjectDetail => tl!("Project Detail"),
+            SculptAction::ImportStamp => tl!("Import Stamp Picture…"),
         }
     }
 
@@ -132,11 +182,17 @@ impl SculptAction {
             SculptAction::Tool(RegionTool::LassoMask) => "sculpt.tool_lasso_mask",
             SculptAction::Tool(RegionTool::RectHide) => "sculpt.tool_rect_hide",
             SculptAction::Tool(RegionTool::LassoHide) => "sculpt.tool_lasso_hide",
+            SculptAction::Tool(RegionTool::ClipLine) => "sculpt.tool_clip_line",
+            SculptAction::Tool(RegionTool::TrimLine) => "sculpt.tool_trim_line",
+            SculptAction::Tool(RegionTool::SplitLine) => "sculpt.tool_split_line",
+            SculptAction::Tool(RegionTool::Deform) => "sculpt.tool_deform",
             SculptAction::RegionDialog => "sculpt.region_numbers",
             SculptAction::PlaneDialog => "sculpt.plane",
+            SculptAction::DeformDialog => "sculpt.deform",
             SculptAction::ExtractShell => "sculpt.extract_shell",
             SculptAction::Decimate => "sculpt.decimate",
             SculptAction::ProjectDetail => "sculpt.project_detail",
+            SculptAction::ImportStamp => "sculpt.import_stamp",
         }
     }
 
@@ -190,19 +246,30 @@ impl Default for RegionDialog {
     }
 }
 
-/// Clip or Trim by Plane: a plane across one axis of the object.
+/// Clip, Trim or Split by Plane: a plane across an axis of the object, along the direction the
+/// active view looks in, or with a normal typed in. It lies `offset` from the object's origin
+/// along its normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaneDialog {
+    /// 0, 1, 2: the X, Y or Z axis; 3: facing the active view; 4: the `normal` below.
     pub axis: usize,
+    pub normal: Vec3,
     pub offset: f32,
     pub flip: bool,
     pub cap: bool,
+    /// Split: keep the two sides apart as separate shells.
+    pub apart: bool,
     focused: bool,
 }
 
+/// The plane dialog's choice of normal that faces the active view.
+pub const PLANE_VIEW: usize = 3;
+/// The plane dialog's choice of a typed normal.
+pub const PLANE_CUSTOM: usize = 4;
+
 impl Default for PlaneDialog {
     fn default() -> Self {
-        PlaneDialog { axis: 1, offset: 0.0, flip: false, cap: true, focused: false }
+        PlaneDialog { axis: 1, normal: Vec3::new(1.0, 1.0, 0.0), offset: 0.0, flip: false, cap: true, apart: false, focused: false }
     }
 }
 
@@ -225,17 +292,24 @@ pub struct State {
     pub thickness: f32,
     /// Share of the triangles Decimate keeps, in percent.
     pub decimate_percent: f32,
+    /// Decimate keeps more triangles where the mask is.
+    pub decimate_keep_masked: bool,
     /// The object Project Detail takes the shape from (none: the first other mesh), and how far
     /// a vertex may move as a share of the object's size, in percent.
     pub project_source: Option<modelcraft_engine::scene::ObjectId>,
     pub project_reach: f32,
     pub region: Option<RegionDialog>,
     pub plane: Option<PlaneDialog>,
+    /// The line tools: close the cut of a trim or a split apart, and keep a split's sides apart.
+    pub line_cap: bool,
+    pub line_apart: bool,
     outline: Option<Outline>,
     rects: [Option<Rect>; 4],
     /// The triangle under the pointer, and the view it is in.
     hover: Option<(usize, u32)>,
     return_focus: Option<egui::Id>,
+    /// The Deform tool and Deform by Numbers.
+    pub deform: crate::sculpt_deform_ui::State,
     rows: (Option<(u64, u64, u64, u64)>, Vec<PatchRow>, usize),
 }
 
@@ -247,14 +321,18 @@ impl Default for State {
             angle: 30.0,
             thickness: 0.05,
             decimate_percent: 25.0,
+            decimate_keep_masked: true,
             project_source: None,
             project_reach: 10.0,
             region: None,
             plane: None,
+            line_cap: true,
+            line_apart: false,
             outline: None,
             rects: [None; 4],
             hover: None,
             return_focus: None,
+            deform: crate::sculpt_deform_ui::State::default(),
             rows: (None, Vec::new(), 0),
         }
     }
@@ -293,8 +371,17 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         app.status = match t {
             RegionTool::Brush => tl!("Brush tool"),
             RegionTool::RectMask | RegionTool::LassoMask => crate::tlf!("{tool}: drag to mask, with Ctrl to clear", tool = t.label()),
+            RegionTool::ClipLine | RegionTool::TrimLine | RegionTool::SplitLine => {
+                crate::tlf!("{tool}: drag a line; the side to its right is affected, with Ctrl the left", tool = t.label())
+            }
+            RegionTool::Deform => tl!("Deform tool: drag sideways to deform the whole mesh; the mask holds vertices"),
             _ => crate::tlf!("{tool}: drag to hide, with Ctrl to keep only the inside", tool = t.label()),
         };
+        return;
+    }
+    // Importing a picture needs no sculpt session: the picture goes to the document.
+    if a == SculptAction::ImportStamp {
+        crate::sculpt_alpha_ui::import_dialog(app);
         return;
     }
     let Some(id) = session(app) else { return };
@@ -341,12 +428,20 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         SculptAction::RegionDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.plane = None;
+            app.sculpt_groups.deform.dialog = None;
             app.sculpt_groups.region = Some(RegionDialog { action: app.sculpt_groups.tool.actions().0, ..RegionDialog::default() });
         }
         SculptAction::PlaneDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.region = None;
+            app.sculpt_groups.deform.dialog = None;
             app.sculpt_groups.plane = Some(PlaneDialog::default());
+        }
+        SculptAction::DeformDialog => {
+            app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
+            app.sculpt_groups.region = None;
+            app.sculpt_groups.plane = None;
+            app.sculpt_groups.deform.dialog = Some(crate::sculpt_deform_ui::Dialog::default());
         }
         SculptAction::ExtractShell => {
             let thickness = app.sculpt_groups.thickness;
@@ -358,6 +453,7 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
         }
         SculptAction::Decimate => decimate(app),
         SculptAction::ProjectDetail => project(app),
+        SculptAction::ImportStamp => {}
         SculptAction::Tool(_) => {}
     }
 }
@@ -367,9 +463,17 @@ fn decimate(app: &mut ModelApp) {
     let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id) else { return };
     let ratio = (app.sculpt_groups.decimate_percent / 100.0).clamp(0.001, 1.0);
     app.doc.sync_sculpt();
-    let before = app.doc.eval.evaluate(&app.doc.scene, id).mesh.triangle_count();
+    let input = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
+    let before = input.triangle_count();
+    // The mask as keep weights, when there is one and it fits the mesh.
+    let keep = match app.doc.sculpt.as_ref().map(|s| &s.mesh.mask) {
+        Some(mask) if app.sculpt_groups.decimate_keep_masked && mask.len() == input.vertex_count() && mask.iter().any(|m| *m > 0.0) => {
+            modelcraft_engine::ops::decimate::encode_keep(mask)
+        }
+        _ => String::new(),
+    };
     let _ = app.doc.execute(Command::EndSculpt);
-    app.run(Command::AddStep { id, op: StepOp::Decimate { ratio } });
+    app.run(Command::AddStep { id, op: StepOp::Decimate { ratio, keep } });
     app.begin_sculpt();
     let after = app.doc.eval.evaluate(&app.doc.scene, id).mesh.triangle_count();
     app.status = crate::tlf!("Decimate: {after} of {before} triangles", after = after, before = before);
@@ -482,7 +586,23 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     });
     ui.checkbox(&mut app.sculpt_groups.front_only, tl!("Front faces only")).on_hover_text(tl!("Rectangles and lassos leave out what faces away from the view"));
-    if app.sculpt_groups.tool != RegionTool::Brush {
+    if let Some(kind) = app.sculpt_groups.tool.plane() {
+        ui.label(
+            RichText::new(tl!(
+                "Drag a line across the object: the plane through it and the view direction acts on the side to its right, with Ctrl on the left."
+            ))
+            .color(theme::TEXT_DIM)
+            .small(),
+        );
+        if kind != PlaneKind::Clip {
+            ui.checkbox(&mut app.sculpt_groups.line_cap, tl!("Close the cut"));
+        }
+        if kind == PlaneKind::Split {
+            ui.checkbox(&mut app.sculpt_groups.line_apart, tl!("Keep the sides apart"));
+        }
+    } else if app.sculpt_groups.tool == RegionTool::Deform {
+        crate::sculpt_deform_ui::panel(app, ui);
+    } else if app.sculpt_groups.tool != RegionTool::Brush {
         let hint = if app.sculpt_groups.tool.actions().0 == RegionAction::Mask {
             tl!("Drag to mask, with Ctrl to clear the mask inside.")
         } else {
@@ -491,7 +611,8 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
     }
     action_button(app, ui, SculptAction::RegionDialog, tl!("Type the rectangle or the outline instead of dragging it"));
-    action_button(app, ui, SculptAction::PlaneDialog, tl!("Flatten one side onto a plane, or cut it away"));
+    action_button(app, ui, SculptAction::PlaneDialog, tl!("Flatten one side onto a plane, cut it away, or cut along the plane and keep both sides"));
+    action_button(app, ui, SculptAction::DeformDialog, tl!("Bend, twist, taper, shear, bulge or squash the whole mesh by a typed amount"));
 
     ui.add_space(8.0);
     ui.label(RichText::new(tl!("Patches")).strong());
@@ -549,6 +670,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         let r = ui.add(egui::DragValue::new(&mut app.sculpt_groups.decimate_percent).speed(0.5).range(0.1..=100.0).suffix(" %").max_decimals(1));
         name(ui, &r, tl!("Triangles to keep"));
     });
+    ui.checkbox(&mut app.sculpt_groups.decimate_keep_masked, tl!("Keep detail where masked")).on_hover_text(tl!("Masked areas keep more of their triangles"));
     ui.add_space(8.0);
     ui.label(RichText::new(tl!("Detail from another mesh")).strong());
     let sources = project_sources(app);
@@ -613,6 +735,9 @@ pub fn viewport_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, 
     if tool == RegionTool::Brush || app.stroke.is_some() {
         return false;
     }
+    if tool == RegionTool::Deform {
+        return crate::sculpt_deform_ui::viewport_input(app, ui, resp, i, rect);
+    }
     let pointer = resp.interact_pointer_pos();
     if resp.drag_started_by(egui::PointerButton::Primary)
         && !crate::viewport::is_nav(app, ui)
@@ -639,6 +764,15 @@ pub fn viewport_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, 
     }
     if resp.drag_stopped() || !ui.input(|inp| inp.pointer.primary_down()) {
         let Some(o) = app.sculpt_groups.outline.take() else { return true };
+        if let Some(kind) = tool.plane() {
+            if let (Some(a), Some(b)) = (o.points.first(), o.points.get(1))
+                && a.distance(*b) >= 3.0
+            {
+                let flip = ui.input(|inp| inp.modifiers.command);
+                line_tool(app, i, rect, crate::viewport::ndc(rect, *a), crate::viewport::ndc(rect, *b), kind, flip);
+            }
+            return true;
+        }
         let screen: Vec<Pos2> = if tool.lasso() {
             o.points
         } else {
@@ -668,7 +802,19 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, i: usize) {
     let Some(o) = app.sculpt_groups.outline.as_ref().filter(|o| o.view == i) else { return };
     let line = Stroke::new(1.5, theme::ACCENT);
     let fill = Color32::from_rgba_unmultiplied(232, 138, 60, 28);
-    if app.sculpt_groups.tool.lasso() {
+    if app.sculpt_groups.tool.plane().is_some() {
+        if let (Some(a), Some(b)) = (o.points.first().copied(), o.points.get(1).copied()) {
+            painter.line_segment([a, b], line);
+            // Ticks on the side that is affected (to the right of the line, left with Ctrl).
+            let d = (b - a).normalized();
+            let flip = painter.ctx().input(|i| i.modifiers.command);
+            let side = if flip { egui::vec2(d.y, -d.x) } else { egui::vec2(-d.y, d.x) };
+            for k in 1..4 {
+                let p = a + (b - a) * (k as f32 / 4.0);
+                painter.line_segment([p, p + side * 10.0], line);
+            }
+        }
+    } else if app.sculpt_groups.tool.lasso() {
         let mut pts = o.points.clone();
         if let Some(first) = pts.first().copied() {
             pts.push(first);
@@ -699,9 +845,15 @@ fn percent_to_ndc(x: f32, y: f32) -> Vec2 {
     Vec2::new(x / 50.0 - 1.0, 1.0 - y / 50.0)
 }
 
+/// Close this module's dialogs and give focus back to where it was.
+pub fn close_dialogs(app: &mut ModelApp, ctx: &egui::Context) {
+    close(app, ctx);
+}
+
 fn close(app: &mut ModelApp, ctx: &egui::Context) {
     app.sculpt_groups.region = None;
     app.sculpt_groups.plane = None;
+    app.sculpt_groups.deform.dialog = None;
     if let Some(id) = app.sculpt_groups.return_focus.take() {
         ctx.memory_mut(|m| m.request_focus(id));
     }
@@ -709,7 +861,12 @@ fn close(app: &mut ModelApp, ctx: &egui::Context) {
 
 /// Esc closes this module's dialogs. Returns true when it did.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
-    if (app.sculpt_groups.region.is_some() || app.sculpt_groups.plane.is_some()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if app.sculpt_groups.deform.dragging() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return crate::sculpt_deform_ui::cancel(app);
+    }
+    if (app.sculpt_groups.region.is_some() || app.sculpt_groups.plane.is_some() || app.sculpt_groups.deform.dialog.is_some())
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
         close(app, ctx);
         return true;
     }
@@ -729,10 +886,13 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     if app.doc.sculpt.is_none() {
         app.sculpt_groups.region = None;
         app.sculpt_groups.plane = None;
+        app.sculpt_groups.deform.dialog = None;
+        crate::sculpt_deform_ui::cancel(app);
         return;
     }
     region_dialog(app, ctx);
     plane_dialog(app, ctx);
+    crate::sculpt_deform_ui::dialog(app, ctx);
 }
 
 fn region_dialog(app: &mut ModelApp, ctx: &egui::Context) {
@@ -810,68 +970,130 @@ fn region_dialog(app: &mut ModelApp, ctx: &egui::Context) {
     }
 }
 
-/// Trim: a history step after the sculpt layer; sculpting carries on on the result.
-fn trim(app: &mut ModelApp, point: Vec3, normal: Vec3, cap: bool) {
+/// A plane from a line drawn in view `view`: the line tools.
+fn line_tool(app: &mut ModelApp, view: usize, rect: Rect, a: Vec2, b: Vec2, kind: PlaneKind, flip: bool) {
+    let Some(s) = app.doc.sculpt.as_ref() else { return };
+    let Some(cam) = app.views.get(view).map(|v| v.camera) else { return };
+    let vp = cam.view_proj(rect.aspect_ratio()) * app.doc.scene.world_matrix(s.id);
+    let Some((point, normal)) = modelcraft_engine::sculpt::groups::line_plane(vp, a, b) else {
+        app.status = tl!("Draw a longer line");
+        return;
+    };
+    let normal = if flip { -normal } else { normal };
+    let (cap, apart) = (app.sculpt_groups.line_cap, app.sculpt_groups.line_apart);
+    apply_plane(app, kind, point, normal, cap, apart);
+}
+
+/// Clip, trim or split the mesh being sculpted by a plane in object space. Trim and split are
+/// history steps after the sculpt layer; sculpting carries on on the result.
+pub fn apply_plane(app: &mut ModelApp, kind: PlaneKind, point: Vec3, normal: Vec3, cap: bool, apart: bool) {
     let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id) else { return };
+    if kind == PlaneKind::Clip {
+        let before = app.doc.undo.len();
+        if app.run(Command::SculptClip { id, point, normal }) && app.doc.undo.len() == before {
+            app.status = tl!("Nothing lies on that side of the plane");
+        }
+        return;
+    }
     app.doc.sync_sculpt();
     let mesh = app.doc.eval.evaluate(&app.doc.scene, id).mesh;
-    match modelcraft_engine::ops::trim::trim_plane(&mesh, point, normal, cap) {
-        Err(e) => app.status = crate::tlf!("{action} failed: {error}", action = tl!("Trim by plane"), error = e),
-        Ok(out) if out.face_count() == mesh.face_count() && out.vertex_count() == mesh.vertex_count() => app.status = tl!("The plane does not cut the mesh"),
-        Ok(_) => {
-            let _ = app.doc.execute(Command::EndSculpt);
-            app.run(Command::AddStep { id, op: StepOp::TrimPlane { point, normal, cap } });
-            app.begin_sculpt();
-            app.status = crate::tlf!("Trim by plane: {count} faces", count = app.doc.eval.evaluate(&app.doc.scene, id).mesh.face_count());
+    let (label, op, result) = if kind == PlaneKind::Trim {
+        (tl!("Trim by plane"), StepOp::TrimPlane { point, normal, cap }, modelcraft_engine::ops::trim::trim_plane(&mesh, point, normal, cap))
+    } else {
+        (tl!("Split by plane"), StepOp::SplitPlane { point, normal, apart, cap }, modelcraft_engine::ops::split::split_plane(&mesh, point, normal, apart, cap))
+    };
+    match result {
+        Err(e) => app.status = crate::tlf!("{action} failed: {error}", action = label, error = e),
+        Ok(out) if kind == PlaneKind::Trim && out.face_count() == mesh.face_count() && out.vertex_count() == mesh.vertex_count() => {
+            app.status = tl!("The plane does not cut the mesh")
         }
+        Ok(_) => {
+            // The step and the sculpt layer that sculpting resumes on undo together.
+            app.doc.begin_group(&label);
+            let _ = app.doc.execute(Command::EndSculpt);
+            app.run(Command::AddStep { id, op });
+            app.begin_sculpt();
+            app.doc.end_group(false);
+            app.status = crate::tlf!("{action}: {count} faces", action = label, count = app.doc.eval.evaluate(&app.doc.scene, id).mesh.face_count());
+        }
+    }
+}
+
+/// The unit normal the plane dialog stands for, in the sculpted object's space.
+pub fn dialog_normal(app: &ModelApp, d: &PlaneDialog) -> Option<Vec3> {
+    match d.axis {
+        0..=2 => [Vec3::X, Vec3::Y, Vec3::Z].get(d.axis).copied(),
+        PLANE_VIEW => {
+            let id = app.doc.sculpt.as_ref()?.id;
+            let back = app.views.get(app.active_view)?.camera.back();
+            app.doc.scene.world_matrix(id).inverse().transform_vector3(back).try_normalize()
+        }
+        _ => d.normal.is_finite().then(|| d.normal.try_normalize()).flatten(),
     }
 }
 
 fn plane_dialog(app: &mut ModelApp, ctx: &egui::Context) {
     let Some(mut d) = app.sculpt_groups.plane else { return };
     let mut open = true;
-    let mut run: Option<bool> = None;
-    egui::Window::new(tl!("Clip or Trim by Plane")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
-        ctx,
-        |ui| {
-            ui.label(tl!("A plane across one axis of the object. The side the axis points to is affected."));
-            ui.horizontal(|ui| {
-                ui.label(tl!("Axis"));
-                for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                    let r = ui.radio_value(&mut d.axis, k, *axis);
-                    name(ui, &r, crate::tlf!("{axis} axis of the plane", axis = axis));
+    let mut run: Option<PlaneKind> = None;
+    egui::Window::new(tl!("Clip, Trim or Split by Plane"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(tl!("A plane across an axis of the object, facing the view, or with a normal you type. The side the normal points to is affected."));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tl!("Normal"));
+                let choices = [("X".to_string(), 0), ("Y".to_string(), 1), ("Z".to_string(), 2), (tl!("View"), PLANE_VIEW), (tl!("Custom"), PLANE_CUSTOM)];
+                for (k, (label, value)) in choices.iter().enumerate() {
+                    let r = ui.radio_value(&mut d.axis, *value, label.as_str());
+                    name(ui, &r, crate::tlf!("{axis} axis of the plane", axis = label));
                     if k == 0 && !d.focused {
                         d.focused = true;
                         r.request_focus();
                     }
                 }
             });
+            if d.axis == PLANE_CUSTOM {
+                ui.horizontal(|ui| {
+                    for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                        ui.label(*axis);
+                        let r = ui.add(egui::DragValue::new(&mut d.normal[k]).speed(0.01).range(-1000.0..=1000.0).max_decimals(3));
+                        name(ui, &r, crate::tlf!("Normal {axis}", axis = axis));
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label(tl!("Offset"));
                 let r = ui.add(egui::DragValue::new(&mut d.offset).speed(0.01).max_decimals(3));
                 name(ui, &r, tl!("Offset of the plane"));
             });
             ui.checkbox(&mut d.flip, tl!("Other side"));
-            ui.checkbox(&mut d.cap, tl!("Close the cut (trim)"));
+            ui.checkbox(&mut d.cap, tl!("Close the cut"));
+            ui.checkbox(&mut d.apart, tl!("Split: keep the sides apart"));
             ui.horizontal(|ui| {
                 if ui.button(tl!("Clip to Plane")).on_hover_text(tl!("Move that side onto the plane; the mask protects")).clicked() {
-                    run = Some(false);
+                    run = Some(PlaneKind::Clip);
                 }
                 if ui.button(tl!("Trim at Plane")).on_hover_text(tl!("Cut that side away as a history step")).clicked() {
-                    run = Some(true);
+                    run = Some(PlaneKind::Trim);
+                }
+                if ui.button(tl!("Split at Plane")).on_hover_text(tl!("Cut along the plane and keep both sides; that side gets patches of its own")).clicked() {
+                    run = Some(PlaneKind::Split);
                 }
             });
-        },
-    );
-    if let Some(trim_it) = run {
-        let axis = [Vec3::X, Vec3::Y, Vec3::Z].get(d.axis).copied().unwrap_or(Vec3::Y);
-        let (point, normal) = (axis * d.offset, if d.flip { -axis } else { axis });
-        if trim_it {
-            trim(app, point, normal, d.cap);
-        } else if let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id) {
-            let before = app.doc.undo.len();
-            if app.run(Command::SculptClip { id, point, normal }) && app.doc.undo.len() == before {
-                app.status = tl!("Nothing lies on that side of the plane");
+        });
+    if let Some(kind) = run {
+        match dialog_normal(app, &d) {
+            Some(n) => {
+                let normal = if d.flip { -n } else { n };
+                apply_plane(app, kind, n * d.offset, normal, d.cap, d.apart);
+            }
+            None => {
+                app.status = tl!("The normal needs a length");
+                app.sculpt_groups.plane = Some(d);
+                return;
             }
         }
         close(app, ctx);

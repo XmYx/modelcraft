@@ -63,6 +63,10 @@ pub enum SplineEdit {
     Fillet { knots: Vec<KnotRef>, radius: f32 },
     /// Turn every segment into a polyline of the points the tessellation gives.
     ToPolygon { tess: Tessellation },
+    /// Move every segment `distance` sideways in its plane (to its left; negative to its right).
+    Offset { distance: f32 },
+    /// Replace every segment with a closed outline `distance` either side of it.
+    Outline { distance: f32 },
 }
 
 impl Spline {
@@ -150,6 +154,8 @@ impl Spline {
                 self.cut(knots, Cut::Fillet(*radius))?;
             }
             SplineEdit::ToPolygon { tess } => *self = self.to_polygon(*tess)?,
+            SplineEdit::Offset { distance } => *self = self.offset(*distance)?,
+            SplineEdit::Outline { distance } => *self = self.outline(*distance)?,
             SplineEdit::RemoveSegment { segment } => {
                 if *segment >= self.segments.len() {
                     return Err(SplineError::Invalid(format!("there is no segment {segment}")));

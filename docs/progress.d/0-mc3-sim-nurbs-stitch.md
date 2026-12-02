@@ -1,0 +1,1 @@
+| 2026-12-01 | Stitch Selected Surfaces: surfaces joined into one new mesh with no cracks along their shared edges (points of one mesh along the other open edges put into its faces, then welded), `procedural stitch_nurbs`, originals hidden |

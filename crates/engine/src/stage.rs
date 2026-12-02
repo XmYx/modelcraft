@@ -45,6 +45,10 @@ pub enum StageCommand {
     },
     /// Change what renders of the project use: size, frames, format, passes, region, quality.
     SetRenderSettings { config: RenderConfig },
+    /// Keep a viewport camera under a name (replacing a saved view of that name).
+    SaveView { view: modelcraft_scene::views::SavedView },
+    /// Forget the saved view of this name.
+    RemoveView { name: String },
 }
 
 impl StageCommand {
@@ -56,6 +60,8 @@ impl StageCommand {
             StageCommand::SetCamera { .. } => "Camera settings",
             StageCommand::SetRenderCamera { .. } => "Render camera",
             StageCommand::SetRenderSettings { .. } => "Render settings",
+            StageCommand::SaveView { .. } => "Save view",
+            StageCommand::RemoveView { .. } => "Remove saved view",
         }
         .into()
     }
@@ -132,6 +138,14 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
             config.camera = config.camera.filter(|c| doc.scene.camera_data(*c).is_some());
             doc.scene.render = config;
         }
+        StageCommand::SaveView { view } => modelcraft_scene::views::save(&mut doc.scene.views, view).map_err(EngineError::Invalid)?,
+        StageCommand::RemoveView { name } => {
+            let before = doc.scene.views.len();
+            doc.scene.views.retain(|v| v.name != *name);
+            if doc.scene.views.len() == before {
+                return Err(EngineError::Invalid(format!("no saved view called {name:?}")));
+            }
+        }
     }
     Ok(())
 }
@@ -149,15 +163,20 @@ pub fn check_unlocked(doc: &Document, cmd: &StageCommand) -> Result<(), EngineEr
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("add_light", "Add a light: kind (point, spot, area, sun, dome), name?, parent?, transform?; it shines along its own -Z"),
-    ("set_light", "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?}"),
+    (
+        "set_light",
+        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights)}",
+    ),
     ("add_camera", "Add a camera looking along its own -Z: name?, parent?, transform?"),
     (
         "set_camera",
-        "Change a camera: id, camera {focal_length (mm), sensor_width, sensor_height, near, far, focus_distance, f_stop (0: no blur), orthographic, ortho_height}",
+        "Change a camera: id, camera {focal_length (mm), sensor_width, sensor_height, near, far, focus_distance, f_stop (0: no blur), orthographic, ortho_height, blades (0 round, 3-16), blade_rotation (degrees), distortion (-0.5..0.5, + barrel), white_balance (kelvin, 6500 neutral)}",
     ),
     ("set_render_camera", "Choose the camera renders look through: id? (none: the viewport's view)"),
     (
         "set_render_settings",
-        "Change the project's render settings: config {camera?, width, height, samples, bounces, frame_start, frame_end, frame_step, format (png, exr), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, output}",
+        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output}",
     ),
+    ("save_view", "Keep a viewport camera under a name, replacing one of that name: view {name, target [x,y,z], yaw, pitch, distance, fov_y, orthographic}"),
+    ("remove_view", "Forget a saved view: name"),
 ];

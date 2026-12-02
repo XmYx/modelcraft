@@ -107,12 +107,37 @@ pub fn pose_key(scene: &Scene, mesh: ObjectId) -> u64 {
 /// The meshes the shrink-wrap deformers of a mesh object pull onto, by object, already evaluated.
 pub type Targets = std::collections::HashMap<ObjectId, std::sync::Arc<PolyMesh>>;
 
+/// The curves the along-spline deformers of a mesh object follow, by spline object: points of its
+/// first polyline in the spline object's own space.
+pub type Curves = std::collections::HashMap<ObjectId, std::sync::Arc<Vec<Vec3>>>;
+
+/// The deformers that reach `mesh_id` from the groups around it (their "whole group" setting
+/// on), nearest group first. The walk up is bounded by the number of objects.
+pub fn group_deformers(scene: &Scene, mesh_id: ObjectId) -> Vec<ObjectId> {
+    let mut out = Vec::new();
+    let mut at = scene.get(mesh_id).and_then(|o| o.parent);
+    for _ in 0..scene.len() {
+        let Some(g) = at.and_then(|g| scene.get(g)) else { break };
+        if matches!(g.kind, ObjectKind::Group) {
+            out.extend(
+                scene
+                    .children(g.id)
+                    .into_iter()
+                    .filter(|c| scene.get(*c).is_some_and(|o| o.visible && matches!(&o.kind, ObjectKind::Deformer { limits, .. } if limits.whole_group))),
+            );
+        }
+        at = g.parent;
+    }
+    out
+}
+
 /// The objects the deformer stack of `mesh_id` reads besides its own mesh: the targets of its
-/// shrink-wraps.
+/// shrink-wraps and along-spline deformers, its own and its groups'.
 pub fn stack_targets(scene: &Scene, mesh_id: ObjectId) -> Vec<ObjectId> {
     let mut v: Vec<ObjectId> = scene
         .children(mesh_id)
         .into_iter()
+        .chain(group_deformers(scene, mesh_id))
         .filter_map(|c| scene.get(c))
         .filter(|o| o.visible)
         .filter_map(|o| match &o.kind {
@@ -139,7 +164,7 @@ pub fn target_reaches(scene: &Scene, from: ObjectId, goal: ObjectId) -> bool {
             if member == goal {
                 return true;
             }
-            for c in scene.children(member) {
+            for c in scene.children(member).into_iter().chain(group_deformers(scene, member)) {
                 if let Some(ObjectKind::Deformer { deformer, target: Some(t), .. }) = scene.get(c).map(|x| &x.kind)
                     && deformer.needs_target()
                     && scene.get(*t).is_some()
@@ -167,38 +192,74 @@ pub fn target_closure(scene: &Scene, mesh_id: ObjectId) -> Vec<ObjectId> {
 
 /// Run the deformer stack of a mesh object on its evaluated mesh: its visible parametric
 /// deformers (bend, shrink-wrap…), blend-shape, lattice, cluster and skin children, in child
-/// order ([`crate::point_deform`]). Returns the deformed mesh (`None` when nothing ran) and
+/// order ([`crate::point_deform`]), then the deformers of the groups around it that reach every
+/// mesh inside ([`group_deformers`]). Returns the deformed mesh (`None` when nothing ran) and
 /// messages for what could not run. `targets` holds the evaluated meshes of [`stack_targets`].
-pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &Targets) -> (Option<PolyMesh>, Vec<String>) {
-    let stack: Vec<&crate::Object> = scene
+pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &Targets, curves: &Curves) -> (Option<PolyMesh>, Vec<String>) {
+    let mut stack: Vec<&crate::Object> = scene
         .objects()
         .iter()
         .filter(|o| {
             o.parent == Some(mesh_id) && o.visible && matches!(o.kind, ObjectKind::Skin { .. } | ObjectKind::PointDeformer { .. } | ObjectKind::Deformer { .. })
         })
         .collect();
+    stack.extend(group_deformers(scene, mesh_id).into_iter().filter_map(|d| scene.get(d)));
     if stack.is_empty() {
         return (None, Vec::new());
     }
     let mut errors = Vec::new();
     let to_mesh = scene.world_matrix(mesh_id).inverse();
+    // Mesh space into a deformer's frame: its own deformers sit in it; a group's is placed by
+    // the two world matrices, so every mesh of the group meets the same frame.
+    let frame = |o: &crate::Object| {
+        if o.parent == Some(mesh_id) { o.local_matrix().inverse() } else { scene.world_matrix(o.id).inverse() * scene.world_matrix(mesh_id) }
+    };
     let mut positions: Vec<Vec3> = mesh.positions().to_vec();
     let rest = positions.clone();
     let mut out = Vec::new();
     let mut changed = false;
+    // Deformers that change the mesh's points run after the rest, in order.
+    let mut explosions: Vec<&crate::Object> = Vec::new();
     for o in stack {
         let s = match &o.kind {
-            ObjectKind::Deformer { deformer, limits, target } => {
+            ObjectKind::Deformer { deformer, .. } if deformer.changes_topology() => {
+                explosions.push(o);
+                continue;
+            }
+            ObjectKind::Deformer { deformer, limits, target, weights } => {
+                let own = o.parent == Some(mesh_id);
+                if !own && weights.is_some() {
+                    errors.push(format!("{} has painted weights, which belong to one mesh: clear them to deform the whole group", o.name));
+                    continue;
+                }
+                // Painted weights belong to the points they were painted on.
+                if let Some(w) = weights
+                    && w.len() != positions.len()
+                {
+                    errors.push(format!(
+                        "{}'s painted weights are for {} points but the mesh now has {}: paint them again or clear them",
+                        o.name,
+                        w.len(),
+                        positions.len()
+                    ));
+                    continue;
+                }
                 let fields = scene.field_stack(o.id);
                 let weight = |p: Vec3| fields.weight(p);
                 let one = |_: Vec3| 1.0;
                 let weigh: &dyn Fn(Vec3) -> f32 = if fields.is_empty() { &one } else { &weight };
                 // The shrink-wrap target, in this mesh's space.
-                let bvh = target.filter(|_| deformer.needs_target()).and_then(|t| {
+                let bvh = target.filter(|_| deformer.needs_target() && !deformer.needs_curve()).and_then(|t| {
                     let m = targets.get(&t)?;
                     Some(modelcraft_ops::bvh::TriBvh::from_mesh(m, to_mesh * scene.world_matrix(t)))
                 });
-                if deformer.needs_target() && bvh.is_none() {
+                // The curve an along-spline deformer follows, in this mesh's space.
+                let curve: Option<Vec<Vec3>> = target.filter(|_| deformer.needs_curve()).and_then(|t| {
+                    let c = curves.get(&t)?;
+                    let m = to_mesh * scene.world_matrix(t);
+                    m.is_finite().then(|| c.iter().map(|p| m.transform_point3(*p)).collect())
+                });
+                if deformer.needs_target() && bvh.is_none() && curve.is_none() {
                     errors.push(format!("{} needs a target object: choose one in the Properties panel", o.name));
                     continue;
                 }
@@ -207,16 +268,32 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
                     continue;
                 }
                 // Smoothing and displacement read the mesh's connections; its points are `positions`.
+                let to_local = frame(o);
+                if !to_local.is_finite() {
+                    errors.push(format!("{} was skipped: its frame cannot be inverted", o.name));
+                    continue;
+                }
+                // A group's deformer works over its own box, the same for every mesh.
+                let limits = if own { *limits } else { modelcraft_ops::deform::Limits { fit_to_parent: false, ..*limits } };
                 let cx = modelcraft_ops::deform::Context {
-                    to_local: o.local_matrix().inverse(),
-                    limits: *limits,
+                    to_local,
+                    limits,
                     weight: weigh,
                     topology: Some(mesh),
                     rest: Some(&rest),
                     target: bvh.as_ref(),
                     time: modelcraft_ops::deform::Time { frame: scene.anim.frame, seconds: scene.anim.frame / scene.anim.time.fps.max(1e-6) },
+                    curve: curve.as_deref(),
                 };
+                let before = weights.as_ref().map(|_| positions.clone());
                 deformer.apply_points(&mut positions, &cx);
+                // Each point takes its painted share of the move.
+                if let (Some(w), Some(before)) = (weights, before) {
+                    for ((p, b), k) in positions.iter_mut().zip(&before).zip(w.iter()) {
+                        let k = if k.is_finite() { k.clamp(0.0, 1.0) } else { 0.0 };
+                        *p = *b + (*p - *b) * k;
+                    }
+                }
                 changed = true;
                 continue;
             }
@@ -252,17 +329,29 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
         std::mem::swap(&mut positions, &mut out);
         changed = true;
     }
-    if !changed {
-        return (None, errors);
-    }
-    let mut deformed = mesh.clone();
-    match deformed.set_positions(&positions) {
-        Ok(()) => (Some(deformed), errors),
-        Err(e) => {
+    let mut deformed = if changed {
+        let mut m = mesh.clone();
+        if let Err(e) = m.set_positions(&positions) {
             errors.push(e.to_string());
-            (None, errors)
+            return (None, errors);
+        }
+        Some(m)
+    } else {
+        None
+    };
+    for o in explosions {
+        let ObjectKind::Deformer { deformer, .. } = &o.kind else { continue };
+        let fields = scene.field_stack(o.id);
+        let weight = |p: Vec3| if fields.is_empty() { 1.0 } else { fields.weight(p) };
+        let from = deformed.as_ref().unwrap_or(mesh);
+        match modelcraft_ops::deform::explode(deformer, from, frame(o), &weight) {
+            Some(m) => deformed = Some(m),
+            None => {
+                errors.push(format!("{} was skipped: the mesh has more than {} corners to break apart", o.name, modelcraft_ops::deform::MAX_EXPLODE_CORNERS))
+            }
         }
     }
+    (deformed, errors)
 }
 
 /// Repair the rig parts of a scene read from a file: unusable skins become empty ones.

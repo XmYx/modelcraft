@@ -12,7 +12,8 @@ fn sculpting(kind: &str) -> (Document, ObjectId) {
 }
 
 fn front() -> Mat4 {
-    Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0) * Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
+    glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0)
+        * glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
 }
 
 fn patches(d: &mut Document, id: ObjectId) -> Vec<u32> {
@@ -272,7 +273,7 @@ fn decimate_is_a_history_step_and_projection_brings_the_detail_back() {
     let full = d.eval.evaluate(&d.scene, detailed).mesh;
     // A copy of it, decimated to a fifth: the low mesh.
     let low = d.execute(Command::Duplicate { id: detailed }).unwrap().created[0];
-    d.execute(Command::AddStep { id: low, op: StepOp::Decimate { ratio: 0.2 } }).unwrap();
+    d.execute(Command::AddStep { id: low, op: StepOp::Decimate { ratio: 0.2, keep: String::new() } }).unwrap();
     let e = d.eval.evaluate(&d.scene, low);
     assert!(e.errors.is_empty(), "{:?}", e.errors);
     assert!(e.mesh.face_count() <= full.triangle_count() / 4, "{} of {}", e.mesh.face_count(), full.triangle_count());
@@ -322,4 +323,56 @@ fn decimate_is_a_history_step_and_projection_brings_the_detail_back() {
     ] {
         assert!(serde_json::from_str::<Command>(j).is_ok(), "{j}");
     }
+}
+
+#[test]
+fn a_sculpt_deform_is_one_undo_step_that_replays_and_refuses_other_kinds() {
+    use modelcraft_ops::deform::Deformer;
+    let run = |cmds: &[Command]| {
+        let (mut d, id) = sculpting("cube");
+        for c in cmds {
+            let mut c = c.clone();
+            if let Command::SculptDeform { id: x, .. } = &mut c {
+                *x = id;
+            }
+            d.execute(c).unwrap();
+        }
+        (d, id)
+    };
+    let (mut d, id) = run(&[]);
+    let before = d.sculpt.as_ref().unwrap().mesh.positions.clone();
+    let undo = d.undo.len();
+    let twist = Command::SculptDeform { id, deformer: Deformer::Twist { angle: 45.0 }, axis: None, center: None };
+    d.execute(twist.clone()).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
+    let after = d.sculpt.as_ref().unwrap().mesh.positions.clone();
+    assert!(before.iter().zip(&after).any(|(p, q)| p.distance(*q) > 0.05), "the top turned");
+    // Undo and redo, and a replay of the same command elsewhere gives the same points.
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.sculpt.as_ref().unwrap().mesh.positions, before);
+    d.execute(Command::Redo).unwrap();
+    assert_eq!(d.sculpt.as_ref().unwrap().mesh.positions, after);
+    let json = serde_json::to_string(&twist).unwrap();
+    let back: Command = serde_json::from_str(&json).unwrap();
+    let (again, _) = run(&[back]);
+    assert_eq!(again.sculpt.as_ref().unwrap().mesh.positions, after);
+    // The result survives ending the session.
+    d.execute(Command::EndSculpt).unwrap();
+    let m = d.eval.evaluate(&d.scene, id).mesh;
+    assert!(m.positions().iter().zip(&after).all(|(p, q)| p.distance(*q) < 1e-5));
+    // Refusals leave no step.
+    d.execute(Command::BeginSculpt { id }).unwrap();
+    let undo = d.undo.len();
+    for bad in [
+        Command::SculptDeform { id, deformer: Deformer::Smooth { iterations: 2, strength: 0.5 }, axis: None, center: None },
+        Command::SculptDeform { id, deformer: Deformer::Bend { angle: 30.0 }, axis: Some(Vec3::ZERO), center: None },
+        Command::SculptDeform { id, deformer: Deformer::Bend { angle: 30.0 }, axis: None, center: Some(Vec3::splat(f32::NAN)) },
+    ] {
+        assert!(d.execute(bad).is_err());
+    }
+    assert_eq!(d.undo.len(), undo);
+    let parsed: Command =
+        serde_json::from_str(&format!(r#"{{"cmd":"sculpt_deform","id":{},"deformer":{{"kind":"bend","angle":40}},"axis":[1,0,0]}}"#, id.0)).unwrap();
+    d.execute(parsed).unwrap();
+    assert_eq!(d.undo.len(), undo + 1);
 }

@@ -20,21 +20,30 @@
 
 pub mod anim;
 pub mod attr;
+pub mod attr_graph;
 pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
+pub mod links;
+pub mod liquid_surface;
+pub mod nurbs_object;
+pub mod nurbs_stitch;
+pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
+pub mod pose;
 pub mod rig;
 mod rle;
 pub mod sim;
 pub mod snap;
+pub mod sound;
 pub mod spline_gen;
 pub mod splines;
 pub mod stage;
 pub mod variants;
+pub mod views;
 
 use std::sync::Arc;
 
@@ -70,6 +79,9 @@ pub const MAX_OBJECTS: usize = 100_000;
 #[serde(transparent)]
 pub struct ObjectId(pub u64);
 
+/// How far a rotation's squared length may be from 1 and still count as unit (a few f32 ulps).
+const ROTATION_UNIT_TOLERANCE: f32 = 8.0 * f32::EPSILON;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transform {
     pub translation: Vec3,
@@ -95,7 +107,12 @@ impl Transform {
         if !self.rotation.is_finite() || self.rotation.length() < 1e-6 {
             self.rotation = Quat::IDENTITY;
         }
-        self.rotation = self.rotation.normalize();
+        // Normalize only a rotation that is off unit length by more than rounding: in f32 a
+        // normalized quaternion can measure a few ulps from 1, and normalizing it again moves it,
+        // so a load or a re-solve would change a pose that was saved as it is.
+        if (self.rotation.length_squared() - 1.0).abs() > ROTATION_UNIT_TOLERANCE {
+            self.rotation = self.rotation.normalize();
+        }
         if !self.scale.is_finite() {
             self.scale = Vec3::ONE;
         }
@@ -141,6 +158,14 @@ pub struct Material {
     pub transmission: f32,
     #[serde(default = "default_ior", skip_serializing_if = "is_default_ior")]
     pub ior: f32,
+    /// The colour light inside a transmissive object takes after travelling
+    /// `transmission_depth` (water, tinted glass); white keeps it clear.
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub transmission_color: [f32; 3],
+    /// Distance in scene units at which light inside reaches `transmission_color`; 0 means no
+    /// absorption by distance.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub transmission_depth: f32,
     /// A node graph that makes the surface's maps (noise, ramps, mixes, pictures); where it links
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,7 +202,56 @@ impl Default for Material {
             sheen: 0.0,
             transmission: 0.0,
             ior: default_ior(),
+            transmission_color: white(),
+            transmission_depth: 0.0,
             graph: None,
+        }
+    }
+}
+
+/// Ready-made materials. Values are physical where a measurement exists: water's index of
+/// refraction is 1.333 and pure water absorbs red light most (it loses about a third of the red
+/// over a metre and very little blue); sea water also absorbs and scatters towards green.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialPreset {
+    Water,
+    SeaWater,
+    ClearGlass,
+}
+
+impl MaterialPreset {
+    pub const ALL: [MaterialPreset; 3] = [MaterialPreset::Water, MaterialPreset::SeaWater, MaterialPreset::ClearGlass];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "water",
+            MaterialPreset::SeaWater => "sea_water",
+            MaterialPreset::ClearGlass => "clear_glass",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<MaterialPreset> {
+        MaterialPreset::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// English name (the interface translates it).
+    pub fn name(self) -> &'static str {
+        match self {
+            MaterialPreset::Water => "Water",
+            MaterialPreset::SeaWater => "Sea water",
+            MaterialPreset::ClearGlass => "Clear glass",
+        }
+    }
+
+    /// The preset as a whole material: every optical setting is replaced, and a linked file or
+    /// a material graph is dropped (it would override the preset's numbers).
+    pub fn material(self) -> Material {
+        let clear = Material { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.0, transmission: 1.0, ..Material::default() };
+        match self {
+            MaterialPreset::Water => Material { ior: 1.333, transmission_color: [0.65, 0.94, 0.97], transmission_depth: 1.0, ..clear },
+            MaterialPreset::SeaWater => Material { ior: 1.34, roughness: 0.02, transmission_color: [0.32, 0.78, 0.74], transmission_depth: 1.0, ..clear },
+            MaterialPreset::ClearGlass => Material { ior: 1.5, ..clear },
         }
     }
 }
@@ -225,6 +299,10 @@ pub struct SculptLayer {
     /// everything shows.
     #[serde(default, skip_serializing_if = "arc_vec_is_empty", with = "rle::hidden")]
     pub hidden: Arc<Vec<bool>>,
+    /// The morph target: positions the Restore brush brings vertices back to (empty: none).
+    /// One per vertex of the level it was stored at; dropped when the level changes.
+    #[serde(default, skip_serializing_if = "arc_is_empty")]
+    pub morph: Arc<Vec<Vec3>>,
 }
 
 fn arc_vec_is_empty<T>(v: &Arc<Vec<T>>) -> bool {
@@ -342,6 +420,15 @@ pub enum StepOp {
         erase: bool,
         #[serde(default)]
         falloff: modelcraft_sculpt::brush::Falloff,
+        /// Pen pressure at each point, 0 to 1 (empty: full pressure everywhere).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pressure: Vec<f32>,
+    },
+    /// Give every corner its own colour: RGBA8 (sRGB colour) as eight hex digits a corner, in
+    /// corner order (made by reading a picture through the UVs). A list that no longer fits the
+    /// mesh is a step error.
+    CornerColors {
+        rgba: String,
     },
     /// Set the colour of the corners at the listed vertices (all when empty).
     FillColor {
@@ -352,6 +439,55 @@ pub enum StepOp {
     /// Join the listed vertices across the faces that have them as corners.
     Connect {
         verts: Vec<u32>,
+    },
+    /// Join two runs of border edges with `segments` rows of quads (a lone edge stands for its
+    /// whole border loop).
+    BridgeLoops {
+        edges: Vec<u32>,
+        #[serde(default = "one", skip_serializing_if = "u32_is_one")]
+        segments: u32,
+    },
+    /// Close the hole bordered by the edges with a grid of quads; `offset` turns the corners.
+    GridFill {
+        edges: Vec<u32>,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        offset: u32,
+    },
+    /// Give the listed edges a subdivision crease (0 smooth; 1 sharp for one level; 10 or more
+    /// sharp at every level).
+    SetCrease {
+        edges: Vec<u32>,
+        crease: f32,
+    },
+    /// Mark the listed edges hard (shading breaks across them) or soft again.
+    SetHard {
+        edges: Vec<u32>,
+        hard: bool,
+    },
+    /// Slide edges across their faces, or vertices along edge number `rail` (see
+    /// `modelcraft_ops::slide::slide`).
+    Slide {
+        of: modelcraft_ops::slide::SlideOf,
+        ids: Vec<u32>,
+        amount: f32,
+        #[serde(default, skip_serializing_if = "u32_is_zero")]
+        rail: u32,
+    },
+    /// Smooth or relax the listed vertices (all when empty).
+    SmoothVertices {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        verts: Vec<u32>,
+        #[serde(flatten)]
+        options: modelcraft_ops::slide::SmoothOptions,
+    },
+    /// Set the custom shading normals of the corners at a selection (vertices, edges or faces;
+    /// the whole mesh when `ids` is empty): harden, average, average by face area or reset (see
+    /// `modelcraft_ops::normals::set_normals`).
+    SetNormals {
+        mode: modelcraft_ops::normals::NormalMode,
+        elements: modelcraft_ops::polyedit::Elements,
+        #[serde(default)]
+        ids: Vec<u32>,
     },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
@@ -463,16 +599,37 @@ pub enum StepOp {
     EvenRemesh {
         cell: f32,
     },
+    /// Fill every hole with at most `max_edges` border edges (0: every hole), making the mesh
+    /// closed; the fills continue the neighbouring UVs and colours and share a new patch.
+    CloseHoles {
+        #[serde(default)]
+        max_edges: u32,
+    },
     /// Cut away everything on the side of a plane its normal points to; `cap` closes the cut.
     TrimPlane {
         point: Vec3,
         normal: Vec3,
         cap: bool,
     },
+    /// Cut with a plane and keep both sides: joined along the cut with the side the normal points
+    /// to in patches of its own, or (`apart`) as two shells, each closed when `cap` is set.
+    SplitPlane {
+        point: Vec3,
+        normal: Vec3,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        apart: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        cap: bool,
+    },
     /// Reduce the mesh to about `ratio` of its triangles (0..1), keeping the shape, the UVs and
     /// the patches. The result is triangles.
     Decimate {
         ratio: f32,
+        /// How much detail to keep at each vertex of the step's input, two hex digits (0..255)
+        /// a vertex (made from the sculpt mask): collapses near high values cost more. Empty, or
+        /// a list for another vertex count: even everywhere.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keep: String,
     },
     /// Flatten the surface into UVs: cut along `seams` (and along every edge sharper than
     /// `angle` degrees), solve a least-squares conformal map per island and lay the islands out
@@ -568,6 +725,17 @@ pub enum StepOp {
     /// its own UVs and the step reports an error.
     SetUvs {
         uvs: Arc<Vec<[f32; 2]>>,
+    },
+    /// Set the position of every point (in point order), as computed by a transfer from another
+    /// mesh. A mesh with another number of points keeps its own and the step reports an error.
+    SetPositions {
+        positions: Arc<Vec<[f32; 3]>>,
+    },
+    /// Set the custom normal of every corner (in corner order, zero for automatic shading), as
+    /// computed by a transfer from another mesh. A mesh with another number of corners keeps its
+    /// own and the step reports an error.
+    SetCornerNormals {
+        normals: Arc<Vec<[f32; 3]>>,
     },
     /// Lay the selected chains of UV edges on the line between their ends.
     StraightenUvs {
@@ -681,12 +849,27 @@ impl StepOp {
             StepOp::SlicePlane { .. } => "Slice by plane",
             StepOp::CutLine { .. } => "Knife cut",
             StepOp::Connect { .. } => "Connect vertices",
+            StepOp::BridgeLoops { .. } => "Bridge edge loops",
+            StepOp::GridFill { .. } => "Grid fill",
+            StepOp::SetCrease { .. } => "Edge crease",
+            StepOp::SetHard { hard: true, .. } => "Hard edges",
+            StepOp::SetHard { .. } => "Soft edges",
+            StepOp::Slide { .. } => "Slide",
+            StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
+            StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
+            StepOp::SetNormals { mode, .. } => match mode {
+                modelcraft_ops::normals::NormalMode::Harden => "Harden normals",
+                modelcraft_ops::normals::NormalMode::Average => "Average normals",
+                modelcraft_ops::normals::NormalMode::AreaWeighted => "Average normals by face area",
+                modelcraft_ops::normals::NormalMode::Reset => "Reset normals",
+            },
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
             StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
+            StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::LoopCut { .. } => "Loop cut",
@@ -707,7 +890,9 @@ impl StepOp {
             StepOp::CleanUp { .. } => "Clean up",
             StepOp::Sculpt { .. } => "Sculpt layer",
             StepOp::EvenRemesh { .. } => "Even remesh",
+            StepOp::CloseHoles { .. } => "Close holes",
             StepOp::TrimPlane { .. } => "Trim by plane",
+            StepOp::SplitPlane { .. } => "Split by plane",
             StepOp::Decimate { .. } => "Decimate",
             StepOp::Unwrap { .. } => "Unwrap UVs",
             StepOp::PackUvs { .. } => "Pack UV islands",
@@ -718,6 +903,8 @@ impl StepOp {
             StepOp::StitchUvs { .. } => "Weld UVs",
             StepOp::RelaxUvs { .. } => "Relax UVs",
             StepOp::SetUvs { .. } => "Transfer UVs",
+            StepOp::SetPositions { .. } => "Transfer positions",
+            StepOp::SetCornerNormals { .. } => "Transfer normals",
             StepOp::StraightenUvs { .. } => "Straighten UVs",
         }
     }
@@ -730,7 +917,11 @@ impl StepOp {
             | StepOp::Flip { faces }
             | StepOp::SetPatch { faces, .. } => faces.len() * 4,
             StepOp::Bevel { edges, .. } | StepOp::ExtrudeEdges { edges, .. } | StepOp::DeleteEdges { edges } => edges.len() * 4,
-            StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
+            StepOp::BridgeLoops { edges, .. } | StepOp::GridFill { edges, .. } => edges.len() * 4,
+            StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
+            StepOp::Slide { ids, .. } => ids.len() * 4,
+            StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
+            StepOp::CollapseToPoint { ids, .. } | StepOp::SetNormals { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
@@ -740,8 +931,11 @@ impl StepOp {
             StepOp::StitchUvs { edges, .. } => edges.len() * 4,
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
+            StepOp::SetPositions { positions } => positions.len() * 12,
+            StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
-            StepOp::PaintStroke { points, .. } => points.len() * 12,
+            StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
+            StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
@@ -778,6 +972,9 @@ pub enum ObjectKind {
     /// Shows its first mesh child subdivided `levels` times.
     SmoothCage {
         levels: u32,
+        /// Levels for final renders when they differ from the viewport's (none: the same).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_levels: Option<u32>,
     },
     Deformer {
         deformer: Deformer,
@@ -787,6 +984,10 @@ pub enum ObjectKind {
         /// The object a shrink-wrap pulls onto.
         #[serde(default)]
         target: Option<ObjectId>,
+        /// How much of the deformer's move each point of the mesh takes (0..1, by point index):
+        /// painted or set per point. `None` is full strength everywhere ([`rig::apply_stack`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weights: Option<Arc<Vec<f32>>>,
     },
     /// Shows real copies of its first mesh child joined into one mesh, in a row or a ring.
     Array {
@@ -945,6 +1146,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The file this object's contents come from: set on the group of a file reference
+    /// ([`links`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Box<links::FileLink>>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -995,6 +1200,9 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Deformer { deformer, weights, .. } => {
+                weights.as_ref().map_or(0, |w| w.len() * 4) + if let Deformer::Wrap { bind: Some(b), .. } = deformer { b.heap_bytes() } else { 0 }
+            }
             _ => 0,
         };
         256 + self.name.len()
@@ -1044,13 +1252,30 @@ pub struct Scene {
     /// Saved attribute sets ([`organize::AttributePreset`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<AttributePreset>,
+    /// The pose library ([`pose`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<pose::Pose>,
     /// Scene variants: overrides over the main scene ([`variants`]).
     #[serde(default, skip_serializing_if = "variants::Variants::is_empty")]
     pub variants: variants::Variants,
+    /// The attribute graph: drivers, math, remap and driven attributes ([`attr_graph`]).
+    #[serde(default, skip_serializing_if = "attr_graph::AttrGraph::is_empty")]
+    pub attr_graph: attr_graph::AttrGraph,
     /// What renders of the project use: the camera object, and (with the render settings) the rest
     /// ([`stage::RenderConfig`]).
     #[serde(default, skip_serializing_if = "stage::RenderConfig::is_default")]
     pub render: stage::RenderConfig,
+    /// Saved viewport cameras ([`views`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<views::SavedView>,
+    /// Imported sculpt stamp pictures; strokes name them by id. Shared, so copying the scene for
+    /// history does not copy the pictures.
+    #[serde(default, skip_serializing_if = "stamps_empty")]
+    pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+}
+
+fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
+    s.is_empty()
 }
 
 #[allow(clippy::borrowed_box)]
@@ -1139,17 +1364,21 @@ impl Scene {
         self.reindex();
         self.anim.repair(|id| ids.contains(&id));
         self.constraints.repair(|id| ids.contains(&id));
+        self.attr_graph.repair(|id| ids.contains(&id));
         rig::repair(&mut self);
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        self.stamps = std::sync::Arc::new(modelcraft_sculpt::alpha::repaired(&self.stamps));
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
         self.repair_organization();
+        pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
+        views::repair(&mut self.views);
         Ok(self)
     }
 
@@ -1234,6 +1463,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            link: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
@@ -1290,6 +1520,7 @@ impl Scene {
         for (_, o) in &out {
             self.anim.remove_object(o.id);
             self.constraints.remove_object(o.id);
+            self.attr_graph.remove_object(o.id);
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
@@ -1408,7 +1639,7 @@ impl Scene {
             Some(ObjectKind::SmoothCage { .. }) => true,
             Some(ObjectKind::Array { .. } | ObjectKind::Symmetry { .. } | ObjectKind::Cloner { .. }) => self.generator_input(parent) == Some(id),
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
-            Some(ObjectKind::Sim { .. }) => self.is_particles(parent) && self.generator_input(parent) == Some(id),
+            Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
         }
     }
@@ -1421,6 +1652,12 @@ impl Scene {
 
     /// The inputs of a [`generator::Generator`]: every child that makes geometry for a generator
     /// that joins them, the first one for the others.
+    /// Whether a final render evaluates differently from the viewport (a smooth cage with its
+    /// own render levels).
+    pub fn has_render_levels(&self) -> bool {
+        self.objects.iter().any(|o| matches!(o.kind, ObjectKind::SmoothCage { levels, render_levels: Some(r) } if r != levels))
+    }
+
     pub fn generator_inputs(&self, id: ObjectId, generator: &generator::Generator) -> Vec<ObjectId> {
         let all = self.children(id).into_iter().filter(|c| self.get(*c).is_some_and(|o| o.kind.makes_geometry()));
         if generator.takes_many() { all.take(MAX_GENERATOR_INPUTS).collect() } else { all.take(1).collect() }

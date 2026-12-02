@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use modelcraft_engine::Document;
-use modelcraft_engine::scene::stage::{OutputFormat, Pass, RenderConfig};
+use modelcraft_engine::scene::stage::{OutputFormat, Pass, RenderConfig, ViewTransform};
 use modelcraft_render::batch;
 use modelcraft_render::pathtrace::integrator::IntegratorSettings;
 use modelcraft_render::pathtrace::{DenoiseMode, RestirMode, RestirSettings};
@@ -17,15 +17,21 @@ use modelcraft_render::{Camera, Projection};
 
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
-                                    interior, night-street, studio, showcase, furnace, campfire (fire and
-                                    smoke), mist (a room of fog). A .exr output also holds
+                                    interior, night-street, studio, showcase, water, furnace, campfire
+                                    (fire and smoke), mist (a room of fog). A .exr output also holds
                                     the feature images (albedo, normal, depth, motion, variance)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
+      --diffuse-bounces N --glossy-bounces N --transmission-bounces N
+                                    most bounces of each kind within the total (default: no own limit;
+                                    0 keeps only the direct light of that kind)
+      --clamp X                     upper bound on one indirect sample's brightness (default 0: none)
       --device auto|cpu|gpu         auto uses a hardware GPU when there is one
       --yaw DEG --pitch DEG --fov DEG   camera around the framed scene; --ortho for no perspective
       --exposure EV                 brightness in stops (default 0)
+      --view standard|film        how a PNG turns light into colours: the sRGB curve, or a film-like
+                                    curve that rolls highlights off instead of clipping (default standard)
       --guiding --splitting         learn where light comes from and sample that way; end or
                                     multiply paths by their expected contribution (CPU only)
       --restir MODE                 resampled direct light at the first surface (ReSTIR DI):
@@ -43,7 +49,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     form (faster on the CPU, not on the GPU; see docs/performance.md)
       --sky R,G,B                   uniform sky light instead of the studio light; --no-ground
       --sun ELEVATION[,AZIMUTH]     daylight: a physical sky with the sun at these angles (degrees)
-      --env FILE.hdr [--env-rotation DEG]  light the scene with a Radiance HDR panorama
+      --env FILE.hdr [--env-rotation DEG]  light the scene with an HDR or EXR panorama
       --variant N                   render scene variant N (see `variant` in `modelcraft-cli commands`); the
                                     file is not changed
       --camera NAME|ID              look through this camera object (by default the project's render
@@ -52,6 +58,8 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     (out_0001.png, or the # signs of the name: out_####.png)
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance or none
                                     (default all)
+      --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
+      --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance)
       --seed N";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,9 +75,15 @@ pub struct RenderArgs {
     pub height: u32,
     pub samples: u32,
     pub depth: u32,
+    /// Most diffuse, glossy and transmitted bounces.
+    pub lobe_bounces: [u32; 3],
+    /// Upper bound on one indirect sample (0: none).
+    pub clamp: f32,
     pub seed: u32,
     pub device: Device,
     pub exposure: f32,
+    /// How a PNG turns light into colours.
+    pub view: ViewTransform,
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub fov: Option<f32>,
@@ -97,6 +111,10 @@ pub struct RenderArgs {
     pub frames: Option<(i32, i32, u32)>,
     /// The EXR layers besides the picture; `None` keeps all of them.
     pub passes: Option<Vec<Pass>>,
+    /// Write EXR colour layers as 16-bit floats.
+    pub half: bool,
+    /// Write an EXR with one part per layer.
+    pub multi_part: bool,
 }
 
 impl Default for RenderArgs {
@@ -106,9 +124,12 @@ impl Default for RenderArgs {
             height: 540,
             samples: 64,
             depth: 12,
+            lobe_bounces: [IntegratorSettings::default().max_bounces_by_lobe[0]; 3],
+            clamp: 0.0,
             seed: 0,
             device: Device::Auto,
             exposure: 0.0,
+            view: ViewTransform::Standard,
             yaw: None,
             pitch: None,
             fov: None,
@@ -129,6 +150,8 @@ impl Default for RenderArgs {
             no_camera: false,
             frames: None,
             passes: None,
+            half: false,
+            multi_part: false,
         }
     }
 }
@@ -173,6 +196,16 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         height: number(a, "--height")?.unwrap_or(d.height),
         samples: number::<u32>(a, "--samples")?.unwrap_or(d.samples).max(1),
         depth: number(a, "--depth")?.unwrap_or(d.depth),
+        lobe_bounces: [
+            number(a, "--diffuse-bounces")?.unwrap_or(d.lobe_bounces[0]),
+            number(a, "--glossy-bounces")?.unwrap_or(d.lobe_bounces[1]),
+            number(a, "--transmission-bounces")?.unwrap_or(d.lobe_bounces[2]),
+        ],
+        clamp: match number::<f32>(a, "--clamp")? {
+            Some(x) if !(x.is_finite() && x >= 0.0) => return Err(format!("--clamp: expected a number of 0 or more, found {x}")),
+            Some(x) => x,
+            None => d.clamp,
+        },
         seed: number(a, "--seed")?.unwrap_or(d.seed),
         device: match value(a, "--device") {
             None | Some("auto") => Device::Auto,
@@ -181,6 +214,10 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
             Some(other) => return Err(format!("--device: expected auto, cpu or gpu, found {other:?}")),
         },
         exposure: number(a, "--exposure")?.unwrap_or(d.exposure),
+        view: match value(a, "--view") {
+            None => d.view,
+            Some(v) => ViewTransform::from_id(v).ok_or_else(|| format!("--view: expected standard or film, found {v:?}"))?,
+        },
         yaw: number(a, "--yaw")?,
         pitch: number(a, "--pitch")?,
         fov: number(a, "--fov")?,
@@ -193,6 +230,8 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         denoise: parse_denoise(a)?,
         wide_bvh: parse_bvh(a)?,
         hardware_rays: a.iter().any(|x| x == "--hardware-rays"),
+        half: a.iter().any(|x| x == "--half"),
+        multi_part: a.iter().any(|x| x == "--multipart"),
         variant: number(a, "--variant")?,
         camera: value(a, "--camera").map(str::to_string),
         no_camera: a.iter().any(|x| x == "--no-camera"),
@@ -339,6 +378,8 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         height: args.height,
         samples: args.samples,
         bounces: args.depth,
+        lobe_bounces: args.lobe_bounces.map(|n| n.min(64)),
+        clamp: args.clamp,
         frame_start: first,
         frame_end: last,
         frame_step: step,
@@ -346,6 +387,9 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         passes: args.passes.clone().unwrap_or_else(|| Pass::ALL.to_vec()),
         denoise: args.denoise != DenoiseMode::Off,
         exposure: args.exposure,
+        exr_half: args.half,
+        exr_parts: args.multi_part,
+        view: args.view,
         output: out.to_string(),
         ..d.scene.render.clone()
     };
@@ -395,6 +439,8 @@ pub fn render_settings(args: &RenderArgs) -> RenderSettings {
         height: args.height,
         integrator: IntegratorSettings {
             max_depth: args.depth,
+            max_bounces_by_lobe: args.lobe_bounces,
+            clamp_indirect: args.clamp,
             guiding: args.guiding,
             adaptive_splitting: args.splitting,
             restir: args.restir,
@@ -439,15 +485,21 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
     Ok(Report { film: r.film().clone(), device: format!("cpu: {threads} threads"), seconds: t.elapsed().as_secs_f64(), denoised: None })
 }
 
-pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposure: f32) -> Result<(), String> {
-    modelcraft_render::output::write_png(path, film, denoised, exposure, None)
+pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform) -> Result<(), String> {
+    modelcraft_render::output::write_png(path, film, denoised, exposure, view, None)
 }
 
-/// Write the film as one OpenEXR part of 32-bit float channels: `R G B` (linear radiance, not
-/// exposed or tone-mapped), then the passes in the customary layer names (`albedo.R/G/B`,
-/// `N.X/Y/Z`, `Z`, `motion.X/Y`, `variance`).
-pub fn write_exr(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, passes: &[Pass]) -> Result<(), String> {
-    modelcraft_render::output::write_exr(path, film, denoised, passes, None)
+/// Write the film as an OpenEXR of float channels (see [`modelcraft_render::output::write_exr`]):
+/// linear radiance and the passes, in one part or one part per layer, with the render's facts as
+/// text attributes.
+pub fn write_exr(
+    path: &Path,
+    film: &Film,
+    denoised: Option<&[[f32; 3]]>,
+    passes: &[Pass],
+    options: &modelcraft_render::output::ExrOptions,
+) -> Result<(), String> {
+    modelcraft_render::output::write_exr(path, film, denoised, passes, None, options)
 }
 
 /// The whole command: load or build the scene, render, write the image, describe the run.
@@ -485,9 +537,14 @@ pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize
     }
     let filtered = report.denoised.as_ref().map(|(image, _)| image.as_slice());
     if lower.ends_with(".exr") {
-        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL))?;
+        let options = modelcraft_render::output::ExrOptions {
+            half: args.half,
+            multi_part: args.multi_part,
+            attributes: vec![("renderSeconds".into(), format!("{:.3}", report.seconds)), ("renderDevice".into(), report.device.clone())],
+        };
+        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), &options)?;
     } else {
-        write_png(Path::new(out), &report.film, filtered, args.exposure)?;
+        write_png(Path::new(out), &report.film, filtered, args.exposure, args.view)?;
     }
     let pixels = f64::from(report.film.width) * f64::from(report.film.height);
     Ok(serde_json::json!({
@@ -524,6 +581,15 @@ mod tests {
             (64, 48, 1, Device::Cpu, Some([0.5; 3]), false, Some(30.0), true)
         );
         assert_eq!(parse(&[]).unwrap(), RenderArgs::default());
+        let kinds = parse(&args(&["--diffuse-bounces", "2", "--transmission-bounces", "0"])).unwrap();
+        assert_eq!(kinds.lobe_bounces, [2, RenderArgs::default().lobe_bounces[1], 0]);
+        assert!(parse(&args(&["--glossy-bounces", "-1"])).is_err());
+        assert!(parse(&args(&["--half"])).unwrap().half && !RenderArgs::default().half);
+        assert!(parse(&args(&["--multipart"])).unwrap().multi_part && !RenderArgs::default().multi_part);
+        assert_eq!(parse(&args(&["--view", "film"])).unwrap().view, ViewTransform::FilmCurve);
+        assert!(parse(&args(&["--view", "sepia"])).is_err());
+        assert_eq!(parse(&args(&["--clamp", "8"])).unwrap().clamp, 8.0);
+        assert!(parse(&args(&["--clamp", "-1"])).is_err() && parse(&args(&["--clamp", "NaN"])).is_err());
         assert!(parse(&args(&["--width", "wide"])).is_err());
         assert!(parse(&args(&["--device", "abacus"])).is_err());
         assert!(parse(&args(&["--sky", "1,2"])).is_err());

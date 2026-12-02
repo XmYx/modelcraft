@@ -1,0 +1,1 @@
+| 2026-11-30 | Parts and arrangement: Detach and Duplicate Faces into an object in place, Separate Shells, Combine Objects, and Align (low, centre, high on X, Y, Z) and Distribute objects by world bounds, as one `parts` command each (one undo step), from Mesh ▸ Parts and Arrangement and the palette; engine tests and kittest by keyboard |

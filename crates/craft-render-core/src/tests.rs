@@ -670,3 +670,83 @@ fn ranges_of_samples_merge_into_the_whole_render() {
     assert!(late.render(4, &go));
     assert_eq!(late.film().samples, 0);
 }
+
+#[test]
+fn the_water_scene_is_closed_tinted_and_finite() {
+    let scene = scenes::water().unwrap();
+    // Water tints what is seen through it towards blue: the same scene with clear water is redder.
+    let tinted = render(scenes::water().unwrap(), 48, 32, 16, IntegratorSettings::default());
+    let mut clear_scene = scenes::water().unwrap();
+    for m in &mut clear_scene.materials {
+        m.transmission_depth = 0.0;
+    }
+    let clear = render(clear_scene, 48, 32, 16, IntegratorSettings::default());
+    let (t, c) = (mean_rgb(&tinted.mean()), mean_rgb(&clear.mean()));
+    assert!(t.iter().chain(c.iter()).all(|v| v.is_finite() && *v > 0.0), "{t:?} {c:?}");
+    assert!(t[2] / t[0] > c[2] / c[0] * 1.01, "tinted {t:?} clear {c:?}");
+    assert!(t[0] < c[0], "red is absorbed");
+    assert!(scene.accel.tris.len() > 8000);
+    // The pool is one closed, consistently wound surface: every directed edge appears once and
+    // its reverse once, so light inside always finds its way out through a face pointing out.
+    let slab = scenes::wavy_slab(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.5, 1.0), 6);
+    let mut edges = std::collections::HashMap::new();
+    for t in &slab.indices {
+        for k in 0..3 {
+            *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0u32) += 1;
+        }
+    }
+    assert!(edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1)));
+    // Outward: the signed volume is positive and equals the box's, give or take the waves.
+    let p = &slab.positions;
+    let vol: f32 = slab.indices.iter().map(|t| p[t[0] as usize].dot(p[t[1] as usize].cross(p[t[2] as usize])) / 6.0).sum();
+    assert!((vol - 2.0).abs() < 0.2, "volume {vol}");
+}
+
+#[test]
+fn a_diffuse_bounce_limit_equals_the_total_limit_in_a_diffuse_scene() {
+    // Every surface of the Cornell box is diffuse, so k diffuse bounces end each path exactly
+    // where a total of k + 1 bounces does: the light the last direction finds is kept, nothing
+    // after it. Same samples, so the images are identical.
+    for k in [0u32, 1, 3] {
+        let by_kind = IntegratorSettings { max_bounces_by_lobe: [k, 64, 64], ..IntegratorSettings::default() };
+        let total = IntegratorSettings { max_depth: k + 1, ..IntegratorSettings::default() };
+        let a = render(scenes::cornell_box().unwrap(), 24, 24, 8, by_kind);
+        let b = render(scenes::cornell_box().unwrap(), 24, 24, 8, total);
+        assert_eq!(a.sum, b.sum, "{k} diffuse bounces");
+    }
+    // Limits on the kinds the box does not have change nothing.
+    let none = IntegratorSettings { max_bounces_by_lobe: [crate::integrator::MAX_DEPTH, 0, 0], ..IntegratorSettings::default() };
+    let a = render(scenes::cornell_box().unwrap(), 24, 24, 8, none);
+    let b = render(scenes::cornell_box().unwrap(), 24, 24, 8, IntegratorSettings::default());
+    assert_eq!(a.sum, b.sum);
+}
+
+#[test]
+fn glossy_and_transmission_limits_darken_only_what_they_limit() {
+    // The showcase has metal, coated and glass objects: no glossy or transmitted bounces loses
+    // the light they carried, so the picture gets darker, and never brighter.
+    let full = render(scenes::showcase().unwrap(), 32, 24, 16, IntegratorSettings::default());
+    let lum = |f: &Film| {
+        let m = mean_rgb(&f.mean());
+        m[0] + m[1] + m[2]
+    };
+    for limits in [[64, 0, 64], [64, 64, 0], [0, 0, 0]] {
+        let cut = render(scenes::showcase().unwrap(), 32, 24, 16, IntegratorSettings { max_bounces_by_lobe: limits, ..IntegratorSettings::default() });
+        assert!(cut.sum != full.sum, "{limits:?} changed nothing");
+        assert!(lum(&cut) < lum(&full) * 1.001, "{limits:?}: {} vs {}", lum(&cut), lum(&full));
+    }
+}
+
+#[test]
+fn white_balance_scales_every_sample_by_its_gain() {
+    // Same samples, so the gained film is the plain one times the gain, channel by channel.
+    let plain = render(scenes::cornell_box().unwrap(), 16, 16, 4, IntegratorSettings::default());
+    let mut scene = scenes::cornell_box().unwrap();
+    scene.camera.white_balance = Vec3::new(2.0, 1.0, 0.5);
+    let warm = render(scene, 16, 16, 4, IntegratorSettings::default());
+    for (a, b) in warm.sum.iter().zip(&plain.sum) {
+        for (k, g) in [2.0f32, 1.0, 0.5].into_iter().enumerate() {
+            assert!((a[k] - b[k] * g).abs() <= 1e-4 * (1.0 + b[k].abs()), "{a:?} vs {b:?}");
+        }
+    }
+}

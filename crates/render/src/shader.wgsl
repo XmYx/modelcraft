@@ -5,6 +5,8 @@
 struct Camera {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,
+    // x: the look (0 studio, 1 clay, 2 red wax, 3 chrome, 4 toon, 5 normals).
+    look: vec4<f32>,
 };
 
 struct Draw {
@@ -87,6 +89,32 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     let spec = pow(max(dot(n, h), 0.0), shin) * (1.0 - rough) * 0.35;
     let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
     var c = base * (diff + hemi) + vec3<f32>(spec) + vec3<f32>(rim);
+    // A fixed look replaces the studio shading (the vertex colour still tints it).
+    let look = i32(cam.look.x + 0.5);
+    let tint = i.color.rgb;
+    if (look == 1) {
+        let d = max(dot(n, key), 0.0) * 0.7 + max(dot(n, fill), 0.0) * 0.15;
+        let warm = mix(vec3<f32>(0.12, 0.10, 0.09), vec3<f32>(0.30, 0.28, 0.26), n.y * 0.5 + 0.5);
+        c = vec3<f32>(0.78, 0.66, 0.58) * tint * (d + warm) + vec3<f32>(pow(max(dot(n, h), 0.0), 12.0) * 0.06);
+    } else if (look == 2) {
+        let wrap = max((dot(n, key) + 0.45) / 1.45, 0.0);
+        c = vec3<f32>(0.62, 0.12, 0.10) * tint * (wrap * 0.8 + 0.15) + vec3<f32>(pow(max(dot(n, h), 0.0), 40.0) * 0.35)
+            + vec3<f32>(0.75, 0.15, 0.12) * rim;
+    } else if (look == 3) {
+        let r = reflect(-v, n);
+        let sky = mix(vec3<f32>(0.55, 0.60, 0.68), vec3<f32>(0.95, 0.97, 1.0), clamp(r.y * 2.0, 0.0, 1.0));
+        let ground = mix(vec3<f32>(0.18, 0.17, 0.16), vec3<f32>(0.05, 0.05, 0.05), clamp(-r.y * 3.0, 0.0, 1.0));
+        c = select(ground, sky, r.y > 0.0) * 0.9 * tint + vec3<f32>(pow(max(dot(n, h), 0.0), 200.0));
+    } else if (look == 4) {
+        let d = dot(n, key);
+        let band = select(select(0.35, 0.65, d > 0.1), 1.0, d > 0.6);
+        c = vec3<f32>(0.85, 0.85, 0.88) * tint * band;
+        if (dot(n, v) < 0.22) {
+            c = vec3<f32>(0.04, 0.04, 0.05);
+        }
+    } else if (look == 5) {
+        c = n * 0.5 + vec3<f32>(0.5);
+    }
     if (draw.flags.y > 0.5) {
         c = mix(c, c * vec3<f32>(0.25, 0.27, 0.32), clamp(i.mask, 0.0, 1.0));
     }

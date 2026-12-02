@@ -40,6 +40,18 @@ pub enum DetailOp {
     Down,
 }
 
+/// The morph target of the mesh being sculpted: the shape the Restore brush brings it back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphOp {
+    /// Keep the current shape as the target.
+    Store,
+    /// Forget the target.
+    Clear,
+    /// Swap the current shape and the target.
+    Switch,
+}
+
 /// Edit the shape layers of a sculpt layer (named offsets, each blended with its own strength).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +178,12 @@ pub enum Command {
         id: ObjectId,
         levels: u32,
     },
+    /// Give a smooth cage its own subdivision levels for final renders (none: the viewport's).
+    SetCageRenderLevels {
+        id: ObjectId,
+        #[serde(default)]
+        levels: Option<u32>,
+    },
     SetDeformer {
         id: ObjectId,
         deformer: Deformer,
@@ -178,6 +196,18 @@ pub enum Command {
         /// Take the target away.
         #[serde(default)]
         clear_target: bool,
+    },
+    /// Bind a wrap deformer to its target as both are now: each point of the mesh keeps where it
+    /// sits from the target surface from then on.
+    BindWrap {
+        id: ObjectId,
+    },
+    /// Paint, fill, set, invert, smooth or clear a deformer's per-point weights
+    /// ([`crate::deformer_weights`]).
+    DeformerWeights {
+        id: ObjectId,
+        #[serde(flatten)]
+        op: crate::deformer_weights::WeightsOp,
     },
     SetArray {
         id: ObjectId,
@@ -233,6 +263,12 @@ pub enum Command {
     Collapse {
         id: ObjectId,
     },
+    /// Replace a generator (generator, spline generator, array, symmetry, smooth cage or clone
+    /// generator) with a mesh object of what it shows. The inputs it used are removed; its
+    /// other children, name, transform and material stay.
+    BakeToMesh {
+        id: ObjectId,
+    },
     /// Protect objects from edits (or allow them again).
     SetLocked {
         ids: Vec<ObjectId>,
@@ -250,6 +286,18 @@ pub enum Command {
     },
     RemoveSelectionSet {
         index: usize,
+    },
+    /// Add an imported sculpt stamp picture to the document: `side * side` grey values (0..255,
+    /// row by row from the top). Strokes name it by its id (`Stamp::Picture`), a hash of the
+    /// values; adding the same picture again only renames it.
+    AddStampPicture {
+        name: String,
+        side: u32,
+        pixels: Vec<u8>,
+    },
+    /// Remove the imported stamp picture with this id (strokes that name it keep their result).
+    RemoveStampPicture {
+        id: u32,
     },
     /// Import a glTF/GLB/OBJ/STL/PLY file as new objects.
     Import {
@@ -281,6 +329,11 @@ pub enum Command {
     SculptShape {
         id: ObjectId,
         op: ShapeOp,
+    },
+    /// Store, clear or switch the morph target of the mesh being sculpted.
+    SculptMorph {
+        id: ObjectId,
+        op: MorphOp,
     },
     /// Make patches on the mesh being sculpted.
     SculptGroups {
@@ -322,6 +375,24 @@ pub enum Command {
         #[serde(default = "yes")]
         per_island: bool,
     },
+    /// Give the mesh object `id` the point positions and/or shading normals of the mesh object
+    /// `source`, as history steps on `id` (one undo step). `sample` `closest` (the default) looks
+    /// each point up at the closest point of the source's surface in world space, so the objects
+    /// may sit anywhere and differ in topology; points further than `max_distance` (world units)
+    /// keep their values. `order` copies point by point and corner by corner in object space,
+    /// for meshes of the same topology.
+    TransferAttributes {
+        id: ObjectId,
+        source: ObjectId,
+        #[serde(default)]
+        positions: bool,
+        #[serde(default)]
+        normals: bool,
+        #[serde(default)]
+        sample: modelcraft_ops::transfer::Sample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_distance: Option<f32>,
+    },
     /// Move the vertices of the mesh being sculpted onto the surface of another object, no
     /// further than `reach` (in the sculpted object's units; a tenth of its size when left out).
     SculptProject {
@@ -329,6 +400,18 @@ pub enum Command {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<f32>,
+    },
+    /// Bend, twist, taper, shear, bulge or squash the mesh being sculpted, as far as the mask
+    /// allows (hidden vertices stay put). The deformer's Y axis is `axis` (the object's Y when
+    /// left out) through `center` (the middle of the mesh's box when left out), over the box that
+    /// fits the mesh in that frame.
+    SculptDeform {
+        id: ObjectId,
+        deformer: Deformer,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<glam::Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        center: Option<glam::Vec3>,
     },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
@@ -369,12 +452,30 @@ pub enum Command {
     /// Procedural generators: `{"cmd":"procedural","op":"add_generator","kind":"thicken"}`
     /// ([`crate::procedural::ProceduralCommand`]).
     Procedural(crate::procedural::ProceduralCommand),
+    /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
+    /// ([`crate::parts::PartsCommand`]).
+    Parts(crate::parts::PartsCommand),
     /// Lights and cameras: `{"cmd":"stage","op":"add_light","kind":"spot"}` ([`crate::stage::StageCommand`]).
     Stage(crate::stage::StageCommand),
     /// Splines: `{"cmd":"spline","op":"add","kind":"circle"}` ([`crate::spline::SplineCommand`]).
     Spline(crate::spline::SplineCommand),
     /// Scene variants: `{"cmd":"variant","op":"switch","id":1}` ([`crate::variants::VariantCommand`]).
     Variant(crate::variants::VariantCommand),
+    /// Splines through a clone generator's clones: their paths over a range of frames, or one
+    /// spline through them now ([`crate::trace`]).
+    TraceClones {
+        cloner: ObjectId,
+        #[serde(flatten)]
+        mode: crate::trace::TraceMode,
+    },
+    /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
+    /// ([`crate::attr_graph::GraphCommand`]).
+    AttrGraph(crate::attr_graph::GraphCommand),
+    /// The pose library: `{"cmd":"pose","op":"save","name":"Wave","ids":[3]}`
+    /// ([`crate::pose::PoseCommand`]).
+    Pose(crate::pose::PoseCommand),
+    /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
+    Link(crate::links::LinkCommand),
 }
 
 fn default_axis() -> u32 {
@@ -405,9 +506,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_symmetry", "Add a symmetry generator around input? mirrored across axis (0 X, 1 Y, 2 Z)"),
     (
         "add_deformer",
-        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, displace, shrink_wrap, formula) under target",
+        "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
     ),
-    ("add_cloner", "Add a clone generator (linear, radial, grid, scatter, surface, vertices) around input?; clones are instances of the input"),
+    (
+        "trace_clones",
+        "Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now)",
+    ),
+    ("add_cloner", "Add a clone generator (linear, radial, grid, honeycomb, scatter, surface, vertices) around input?; clones are instances of the input"),
     ("add_clone_modifier", "Add a clone modifier (plain, random, noise, step, delay, target) inside the clone generator cloner"),
     (
         "add_field",
@@ -422,27 +527,42 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_material", "Set base_color, metallic, roughness: id, material"),
     ("set_primitive", "Change a primitive's parameters: id, primitive"),
     ("set_cage_levels", "Change a smooth cage's levels: id, levels"),
+    ("set_cage_render_levels", "Give a smooth cage its own levels for final renders (none or null: the viewport's): id, levels?"),
     (
         "set_deformer",
-        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or shrink-wrap target: id, deformer, limits?, target?, clear_target?",
+        "Change a deformer's parameters, limits (mode limited / unlimited / within_box, fit_to_parent, size) or target (shrink-wrap, collide, wrap): id, deformer, limits?, target?, clear_target?",
+    ),
+    ("bind_wrap", "Bind a wrap deformer to its target as both are now: id"),
+    (
+        "deformer_weights",
+        "A deformer's weight per point of its mesh: id, op paint (center, radius, strength) | fill (value) | set (points, value) | invert | smooth (passes) | clear",
     ),
     ("set_array", "Change an array's layout, copies and steps: id, array"),
     ("set_symmetry", "Change a symmetry's axis and join distance: id, axis, weld"),
     ("set_field", "Change a falloff field (shape, remap curve, invert, strength, blend, opacity, enabled): id, field"),
-    ("set_clone_modifier", "Change a clone modifier (mode, strength, position, rotation, scale, tint) and its target object: id, modifier, target?"),
+    (
+        "set_clone_modifier",
+        "Change a clone modifier (mode, strength, position, rotation, scale, tint, weights per clone) and its target object: id, modifier, target?",
+    ),
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
-        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, trim_plane {point, normal, cap}, decimate {ratio}): id, op",
+        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}, set_normals {mode, elements, ids?}): id, op",
     ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
     ("remove_step", "Remove a history step: id, index"),
     ("collapse", "Bake an object's history into its mesh: id"),
+    ("bake_to_mesh", "Replace a generator, array, symmetry, smooth cage or clone generator with a mesh of what it shows (its inputs are removed): id"),
     ("set_locked", "Protect objects from edits or allow them again: ids, locked"),
     ("set_template", "Show objects for reference only (not picked in the viewport): ids, template"),
     ("add_selection_set", "Remember a selection: name, ids"),
     ("remove_selection_set", "Forget a selection set: index"),
+    (
+        "add_stamp_picture",
+        "Add an imported sculpt stamp picture: name, side (4 to 256), pixels (side × side grey values 0..255, rows from the top); strokes name it with stamp {kind: picture, id, turn}",
+    ),
+    ("remove_stamp_picture", "Remove an imported stamp picture: id"),
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
@@ -459,9 +579,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("sculpt_clip", "Move what lies on the normal's side of a plane onto it: id, point, normal"),
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
+    (
+        "transfer_attributes",
+        "Give a mesh the point positions and/or normals of another, as history steps: id, source, positions?, normals?, sample? (closest, order), max_distance?",
+    ),
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
+    ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
+    ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
         "Edit shape layers: id, op (add {name?}, remove {index}, merge {index}, strength {index, strength}, select {index or null}, rename {index, name})",
@@ -499,7 +625,10 @@ impl Command {
             Command::SetMaterial { .. } => "Material".into(),
             Command::SetPrimitive { .. } => "Primitive settings".into(),
             Command::SetCageLevels { .. } => "Smooth cage levels".into(),
+            Command::SetCageRenderLevels { .. } => "Smooth cage render levels".into(),
             Command::SetDeformer { .. } => "Deformer settings".into(),
+            Command::BindWrap { .. } => "Bind wrap".into(),
+            Command::DeformerWeights { .. } => "Deformer weights".into(),
             Command::SetArray { .. } => "Array settings".into(),
             Command::SetSymmetry { .. } => "Symmetry settings".into(),
             Command::SetField { .. } => "Field settings".into(),
@@ -510,11 +639,14 @@ impl Command {
             Command::EnableStep { .. } => "Toggle step".into(),
             Command::RemoveStep { .. } => "Remove step".into(),
             Command::Collapse { .. } => "Collapse history".into(),
+            Command::BakeToMesh { .. } => "Bake to mesh".into(),
             Command::SetLocked { locked: true, .. } => "Lock".into(),
             Command::SetLocked { .. } => "Unlock".into(),
             Command::SetTemplate { .. } => "Reference only".into(),
             Command::AddSelectionSet { .. } => "Add selection set".into(),
             Command::RemoveSelectionSet { .. } => "Remove selection set".into(),
+            Command::AddStampPicture { .. } => "Import stamp picture".into(),
+            Command::RemoveStampPicture { .. } => "Remove stamp picture".into(),
             Command::Import { .. } => "Import".into(),
             Command::BeginSculpt { .. } => "Start sculpting".into(),
             Command::EndSculpt => "Stop sculpting".into(),
@@ -529,6 +661,12 @@ impl Command {
                 ShapeOp::Strength { .. } => "Shape layer strength",
                 ShapeOp::Select { .. } => "Select shape layer",
                 ShapeOp::Rename { .. } => "Rename shape layer",
+            }
+            .into(),
+            Command::SculptMorph { op, .. } => match op {
+                MorphOp::Store => "Store morph target",
+                MorphOp::Clear => "Clear morph target",
+                MorphOp::Switch => "Switch with morph target",
             }
             .into(),
             Command::SculptGroups { op, .. } => match op {
@@ -558,7 +696,9 @@ impl Command {
             Command::SculptClip { .. } => "Clip to plane".into(),
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
+            Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
+            Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
             Command::SetPositions { .. } => "Set positions".into(),
             Command::Batch { label, .. } => label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "Batch".into()),
@@ -570,9 +710,14 @@ impl Command {
             Command::Hair(h) => h.label(),
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
+            Command::Parts(c) => c.label(),
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
+            Command::TraceClones { .. } => "Trace clones".into(),
+            Command::AttrGraph(c) => c.label(),
+            Command::Pose(c) => c.label(),
+            Command::Link(c) => c.label(),
         }
     }
 }

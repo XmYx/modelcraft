@@ -36,6 +36,30 @@ fn settle(layer: &mut SculptLayer) {
     reanchor(layer);
 }
 
+/// Store, clear or switch the morph target. The target shares the positions' storage until one
+/// of them changes, so storing costs nothing up front.
+fn morph(layer: &mut SculptLayer, op: crate::MorphOp) -> Result<(), EngineError> {
+    match op {
+        crate::MorphOp::Store => layer.morph = Arc::clone(&layer.positions),
+        crate::MorphOp::Clear => {
+            if layer.morph.is_empty() {
+                return invalid("there is no morph target");
+            }
+            layer.morph = Arc::default();
+        }
+        crate::MorphOp::Switch => {
+            if layer.morph.len() != layer.positions.len() {
+                return invalid("store a morph target at this detail level first");
+            }
+            if !layer.shapes.is_empty() {
+                return invalid("merge or remove the shape layers before switching with the morph target");
+            }
+            std::mem::swap(&mut layer.morph, &mut layer.positions);
+        }
+    }
+    Ok(())
+}
+
 /// Start measuring what is sculpted into the active shape layer from the current positions.
 fn reanchor(layer: &mut SculptLayer) {
     layer.anchor = if layer.active_shape.is_some() { Arc::clone(&layer.positions) } else { Arc::default() };
@@ -52,6 +76,8 @@ fn clean_name(name: &str, fallback: usize) -> String {
 
 fn detail(layer: &mut SculptLayer, input: &PolyMesh, op: DetailOp) -> Result<(), EngineError> {
     settle(layer);
+    // A morph target holds one position per vertex of its level.
+    layer.morph = Arc::default();
     let bad = |e: detail::DetailError| EngineError::Invalid(e.to_string());
     match op {
         DetailOp::Up => {
@@ -173,6 +199,29 @@ impl Document {
         }
     }
 
+    /// The smooth surface the sculpt layer of `id` was sculpted on (its input subdivided to the
+    /// level shown, with its UVs) and the sculpted positions of that surface's vertices: what a
+    /// vector displacement bake lays out. Refused when the object has no sculpt layer or live
+    /// detail has changed its triangles (they have no smooth surface or UVs to bake onto).
+    pub fn sculpted_offsets(&mut self, id: ObjectId) -> Result<(PolyMesh, Arc<Vec<glam::Vec3>>), EngineError> {
+        self.sync_sculpt();
+        let o = self.scene.get(id).ok_or(modelcraft_scene::SceneError::NoObject(id))?;
+        let last = o.steps().len().saturating_sub(1);
+        let Some(Step { op: StepOp::Sculpt { layer }, .. }) = o.steps().last() else {
+            return invalid("the object has no sculpt layer");
+        };
+        if layer.topology.is_some() {
+            return invalid("live detail has changed the triangles: there is no smooth surface with UVs to bake onto");
+        }
+        let (level, positions) = (layer.level, Arc::clone(&layer.positions));
+        let input = self.eval.steps_output(&self.scene, id, last).mesh;
+        let smooth = level_mesh(&input, level)?;
+        if positions.len() != smooth.vertex_count() {
+            return invalid("the sculpt layer no longer matches the mesh (an earlier step changed the vertex count)");
+        }
+        Ok((smooth, positions))
+    }
+
     fn edit_sculpt_layer(&mut self, id: ObjectId, f: impl FnOnce(&mut SculptLayer, &PolyMesh) -> Result<(), EngineError>) -> Result<(), EngineError> {
         let last = self.scene.get(id).map(|o| o.steps().len()).unwrap_or(0).saturating_sub(1);
         let input = self.eval.steps_output(&self.scene, id, last).mesh;
@@ -192,5 +241,9 @@ impl Document {
 
     pub(crate) fn apply_shape(&mut self, id: ObjectId, op: &ShapeOp) -> Result<(), EngineError> {
         self.edit_sculpt_layer(id, |layer, _| shapes(layer, op))
+    }
+
+    pub(crate) fn apply_morph(&mut self, id: ObjectId, op: crate::MorphOp) -> Result<(), EngineError> {
+        self.edit_sculpt_layer(id, |layer, _| morph(layer, op))
     }
 }

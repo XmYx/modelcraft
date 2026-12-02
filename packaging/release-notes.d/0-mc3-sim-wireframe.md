@@ -1,0 +1,1 @@
+- New Wireframe generator: put a mesh inside it to get a ball on every point and a tube along every edge, for molecules, lattices and space frames. Balls and tubes are separate patches, so each can have its own material.

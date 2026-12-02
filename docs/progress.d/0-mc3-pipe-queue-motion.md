@@ -1,0 +1,1 @@
+| 2026-12-01 | Frame ranges (`render --frames`, the app's render queue) set the previous frame's camera, so the EXR `motion.X/Y` pass holds the camera's movement in pixels per frame instead of zeros |

@@ -70,6 +70,9 @@ struct Shared {
     seconds: f64,
     done: bool,
     error: Option<String>,
+    /// The finished film (kept only once the render is done: copying it every pass would cost
+    /// as much as the pass), for saving as EXR.
+    film: Option<Arc<modelcraft_render::pathtrace::Film>>,
 }
 
 struct Job {
@@ -152,6 +155,18 @@ fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Stores what the worker has made, unless the render was cancelled. Stop marks the render done
+/// under this lock; a pass that ends after that must not mark it running again, so the check is
+/// made with the lock held.
+fn store(shared: &Mutex<Shared>, cancel: &AtomicBool, update: impl FnOnce(&mut Shared)) -> bool {
+    let mut s = lock(shared);
+    if cancel.load(Ordering::Relaxed) {
+        return false;
+    }
+    update(&mut s);
+    true
+}
+
 fn mix(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23)
 }
@@ -163,6 +178,7 @@ fn worker(
     target: u32,
     device: Device,
     denoise: bool,
+    view: modelcraft_engine::scene::stage::ViewTransform,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -178,18 +194,21 @@ fn worker(
             (true, true) => DenoiseMode::Nfor,
         };
         let pixels = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::pathtrace::Film::image_to_srgb8(&image, 0.0),
-            _ => film.to_srgb8(0.0),
+            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
+            _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
-        let mut s = lock(&shared);
-        s.pixels = pixels;
-        s.samples = film.samples;
-        s.generation += 1;
-        s.device = label.to_string();
-        s.seconds = start.elapsed().as_secs_f64();
-        s.done = done;
-        drop(s);
-        ctx.request_repaint();
+        let stored = store(&shared, &cancel, |s| {
+            s.pixels = pixels;
+            s.samples = film.samples;
+            s.generation += 1;
+            s.device = label.to_string();
+            s.seconds = start.elapsed().as_secs_f64();
+            s.done = done;
+            s.film = done.then(|| Arc::new(film.clone()));
+        });
+        if stored {
+            ctx.request_repaint();
+        }
     };
     let fail = |message: String| {
         let mut s = lock(&shared);
@@ -267,6 +286,12 @@ impl RenderView {
         }
     }
 
+    /// The finished film, once the render is done.
+    pub fn film(&self) -> Option<Arc<modelcraft_render::pathtrace::Film>> {
+        let j = self.job.as_ref()?;
+        lock(&j.shared).film.clone()
+    }
+
     /// The latest image as sRGB bytes with its size, if a pass has finished.
     pub fn image(&self) -> Option<(Vec<u8>, [u32; 2])> {
         let j = self.job.as_ref()?;
@@ -303,6 +328,8 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
+    // The view transform is drawn into the picture, so changing it redraws.
+    h = mix(h, app.doc.scene.render.view as u64);
     h
 }
 
@@ -336,8 +363,10 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let target = v.samples.clamp(1, 1 << 20);
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let view = app.doc.scene.render.view;
+    let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, c, s, repaint));
+    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, view, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -373,7 +402,22 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     false
 }
 
-fn save_image(app: &mut ModelApp, path: &Path) {
+/// Save the picture: an `.exr` name writes the finished film's linear radiance and every
+/// feature layer, any other name the picture as shown, as PNG.
+pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exr")) {
+        let Some(film) = app.render_view.film() else {
+            app.status = tl!("An EXR can be saved once the render has finished");
+            return;
+        };
+        let passes: Vec<modelcraft_engine::scene::stage::Pass> =
+            modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &modelcraft_render::output::ExrOptions::default()) {
+            Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
+            Err(e) => crate::tlf!("Save failed: {error}", error = e),
+        };
+        return;
+    }
     let Some((pixels, [w, h])) = app.render_view.image() else { return };
     let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
     app.status = match crate::viewport::save_png(path, &img) {
@@ -453,7 +497,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 app.render_view.stop();
             }
             if ui.add_enabled(app.render_view.image().is_some(), egui::Button::new(tl!("Save Image…"))).clicked() {
-                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("render.png").save_file();
+                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).add_filter("OpenEXR", &["exr"]).set_file_name("render.png").save_file();
             }
             if ui.button(tl!("Settings…")).clicked() {
                 let ctx = ui.ctx().clone();
@@ -500,7 +544,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
                 ui.label(RichText::new(shown).color(theme::TEXT_DIM));
                 if ui.button(tl!("Choose Panorama…")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("Radiance HDR"), &["hdr"]).pick_file()
+                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
                     let path = path.display().to_string();
                     match modelcraft_render::trace::load_panorama(&path) {
@@ -576,6 +620,26 @@ mod tests {
         app.render_view = RenderView { width: 64, height: 48, samples: 4, device: Device::Cpu, ..RenderView::default() };
         app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
         Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    }
+
+    /// A pass that finishes after Stop leaves the render stopped (it used to mark it running
+    /// again, so the view showed "Rendering" for a render nothing was doing).
+    #[test]
+    fn a_pass_ending_after_stop_does_not_restart_the_render() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut view = RenderView { job: Some(Job { cancel: cancel.clone(), shared: shared.clone(), size: [4, 4], target: 8 }), ..RenderView::default() };
+        assert!(store(&shared, &cancel, |s| s.samples = 1));
+        assert!(view.rendering());
+        view.stop();
+        assert!(!view.rendering());
+        // The worker was in the middle of a pass when Stop came; now it publishes it.
+        assert!(!store(&shared, &cancel, |s| {
+            s.samples = 2;
+            s.done = false;
+        }));
+        assert!(!view.rendering(), "a stopped render stays stopped");
+        assert_eq!(view.progress(), (1, 8), "the picture is the one shown when Stop was pressed");
     }
 
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {
@@ -718,13 +782,19 @@ mod tests {
         wait_until_done(&mut h);
         let red = centre(&h);
         assert!(red[0] > red[1].saturating_add(40) && grey[0].abs_diff(grey[1]) < 30, "grey {grey:?} then red {red:?}");
-        // With live update off the image stays until Render is pressed.
+        // With live update off the image stays until Render is pressed. A render still finishing
+        // from before the switch is waited out first (on a busy machine it can take more than a
+        // frame or two); then an edit starts nothing and leaves the picture as it was.
         h.state_mut().render_view.live = false;
+        wait_until_done(&mut h);
+        let before = centre(&h);
         recolour(&mut h, 0.05);
-        h.step();
-        h.step();
-        assert!(!h.state().render_view.rendering());
-        assert_eq!(centre(&h), red);
+        for _ in 0..5 {
+            h.step();
+            assert!(!h.state().render_view.rendering(), "an edit with live update off starts no render");
+        }
+        assert_eq!(centre(&h), before);
+        assert_eq!(before, red, "the picture is still the red one");
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);

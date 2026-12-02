@@ -1,0 +1,1 @@
+| 2026-12-01 | USD export writes the scene variants as a variant set (`modelcraft_variant`, `Main` selected), with the values a variant changes (transforms, points, colours, hidden objects) authored inside every variant so another application can switch them; the importer skips invisible prims |

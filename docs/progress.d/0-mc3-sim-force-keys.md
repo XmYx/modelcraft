@@ -1,0 +1,1 @@
+| 2026-12-01 | Force strength is keyable: `force.strength` is an attribute path (key marker in the Simulation panel, the timeline, `anim set_key`), one undo step per key, sampled at every frame of a bake and part of its staleness key |

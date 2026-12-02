@@ -17,6 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 rhai = { workspace = true }
 craft-atomic = { workspace = true }
+wasmi = { workspace = true }
 
 [dev-dependencies]
+wat = { workspace = true }
 proptest = { workspace = true }

@@ -19,6 +19,10 @@ pub const MAX_RENDER_STRANDS: usize = 1_000_000;
 pub fn add_hair(builder: &mut SceneBuilder, scene: &Scene, eval: &mut Evaluator) -> Result<(), SceneError> {
     for o in scene.objects().iter().filter(|o| scene.visible(o.id)) {
         let (ObjectKind::Hair { hair }, Some(emitter)) = (&o.kind, o.parent) else { continue };
+        // Instanced fur renders its copies (as instances), not strands.
+        if hair.fur.is_some() {
+            continue;
+        }
         // A baked hair is drawn as it is at the scene's current frame.
         let hair = hair.at_frame(scene.anim.frame);
         let mesh = eval.evaluate(scene, emitter).mesh;
@@ -117,6 +121,7 @@ mod tests {
     fn the_gpu_path_tracer_declines_hair_so_the_cpu_is_used() {
         let scene = head_with_hair(50);
         let exported = export_scene(&scene, &mut modelcraft_scene::Evaluator::default(), &Camera::default(), &options()).unwrap();
+        let _turn = crate::gpu::test_turn();
         let Some(ctx) = craft_render_gpu::GpuContext::new() else { return };
         let r = craft_render_gpu::GpuRenderer::new(&ctx, &exported, RenderSettings::default());
         assert!(matches!(r, Err(craft_render_gpu::GpuError::Unsupported(_))));

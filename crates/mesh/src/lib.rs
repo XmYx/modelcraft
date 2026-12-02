@@ -43,14 +43,81 @@ pub struct Polygon {
     /// polygons without get white.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Vec<[f32; 4]>>,
+    /// Per-corner tags of the edge from this corner to the next (crease, hard). A mesh keeps
+    /// them when any polygon has them; the polygons without get untagged edges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<EdgeTag>>,
+    /// Per-corner custom shading normals; a zero vector means "shade automatically". A mesh
+    /// keeps them when any polygon has a non-zero one; the polygons without shade automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normals: Option<Vec<Vec3>>,
+}
+
+/// What an edge carries besides its ends: how sharp subdivision keeps it, and whether shading
+/// breaks across it. An edge's two half-edges may differ; the edge reads the stronger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EdgeTag {
+    /// Subdivision sharpness: 0 smooth, 1 sharp for one level, 10 or more sharp at every level.
+    #[serde(default, skip_serializing_if = "f32_is_zero")]
+    pub crease: f32,
+    /// Shading normals split across the edge.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hard: bool,
+}
+
+fn f32_is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Highest crease sharpness kept (anything above is sharp at every level in practice).
+pub const MAX_CREASE: f32 = 100.0;
+
+impl EdgeTag {
+    /// Clamp the crease into 0..=[`MAX_CREASE`] (a non-finite one becomes 0).
+    pub fn sanitized(self) -> EdgeTag {
+        EdgeTag { crease: if self.crease.is_finite() { self.crease.clamp(0.0, MAX_CREASE) } else { 0.0 }, hard: self.hard }
+    }
+    /// The stronger of two tags (an edge read from both of its sides).
+    pub fn max(self, o: EdgeTag) -> EdgeTag {
+        EdgeTag { crease: self.crease.max(o.crease), hard: self.hard || o.hard }
+    }
+    pub fn is_plain(self) -> bool {
+        self.crease == 0.0 && !self.hard
+    }
 }
 
 impl Polygon {
     pub fn new(verts: Vec<u32>) -> Self {
-        Polygon { verts, uvs: None, patch: 0, colors: None }
+        Polygon { verts, uvs: None, patch: 0, colors: None, edges: None, normals: None }
     }
     pub fn with_uvs(verts: Vec<u32>, uvs: Vec<Vec2>) -> Self {
-        Polygon { verts, uvs: Some(uvs), patch: 0, colors: None }
+        Polygon { verts, uvs: Some(uvs), patch: 0, colors: None, edges: None, normals: None }
+    }
+    /// Turn the polygon around: the corners in reverse order, with their UVs, colours and custom
+    /// normals (which turn round with the face), and each edge tag kept on the same edge (it now
+    /// leaves the corner it used to arrive at).
+    pub fn reverse(&mut self) {
+        self.verts.reverse();
+        if let Some(u) = self.uvs.as_mut() {
+            u.reverse();
+        }
+        if let Some(c) = self.colors.as_mut() {
+            c.reverse();
+        }
+        if let Some(n) = self.normals.as_mut() {
+            n.reverse();
+            for v in n.iter_mut() {
+                *v = -*v;
+            }
+        }
+        if let Some(t) = self.edges.as_mut() {
+            t.reverse();
+            let k = 1.min(t.len());
+            t.rotate_left(k);
+        }
     }
 }
 
@@ -98,9 +165,19 @@ pub struct PolyMesh {
     he_uv: Vec<Vec2>,
     /// Per half-edge RGBA like `he_uv`: empty when the mesh has no colours.
     he_color: Vec<[f32; 4]>,
+    /// Per half-edge edge tags (crease, hard): empty when no edge is tagged.
+    he_tag: Vec<EdgeTag>,
+    /// Per half-edge custom shading normals (unit length, or zero for "automatic"): empty when
+    /// no corner has one.
+    he_normal: Vec<Vec3>,
     face_he: Vec<u32>,
     face_patch: Vec<u32>,
     edge_he: Vec<u32>,
+}
+
+/// A unit custom normal, or zero ("automatic") for a non-finite or zero-length one.
+fn sanitized_normal(v: Vec3) -> Vec3 {
+    if v.is_finite() { v.normalize_or_zero() } else { Vec3::ZERO }
 }
 
 fn idx(i: u32) -> usize {
@@ -137,6 +214,8 @@ impl PolyMesh {
         }
         let has_uvs = !polygons.is_empty() && polygons.iter().all(|p| p.uvs.as_ref().is_some_and(|u| u.len() == p.verts.len()));
         let has_colors = polygons.iter().any(|p| p.colors.is_some());
+        let has_tags = polygons.iter().any(|p| p.edges.as_ref().is_some_and(|e| e.iter().any(|t| !t.sanitized().is_plain())));
+        let has_normals = polygons.iter().any(|p| p.normals.as_ref().is_some_and(|n| n.iter().any(|v| v.is_finite() && *v != Vec3::ZERO)));
         let nverts = positions.len();
 
         // 1. Clean each polygon: indices in range, no consecutive duplicates, no repeats.
@@ -155,6 +234,22 @@ impl PolyMesh {
             } else {
                 Vec::new()
             };
+            let mut tags = if has_tags {
+                match poly.edges.take() {
+                    Some(t) if t.len() == poly.verts.len() => t.into_iter().map(EdgeTag::sanitized).collect(),
+                    _ => vec![EdgeTag::default(); poly.verts.len()],
+                }
+            } else {
+                Vec::new()
+            };
+            let mut normals = if has_normals {
+                match poly.normals.take() {
+                    Some(n) if n.len() == poly.verts.len() => n.into_iter().map(sanitized_normal).collect(),
+                    _ => vec![Vec3::ZERO; poly.verts.len()],
+                }
+            } else {
+                Vec::new()
+            };
             let mut i = 0;
             while poly.verts.len() >= 2 && i < poly.verts.len() {
                 let j = (i + 1) % poly.verts.len();
@@ -165,6 +260,16 @@ impl PolyMesh {
                     }
                     if j < colors.len() {
                         colors.remove(j);
+                    }
+                    if j < normals.len() {
+                        normals.remove(j);
+                    }
+                    // The edge from i to j had no length; the edge leaving j now leaves i.
+                    if i < tags.len() {
+                        tags.remove(i);
+                        if j == 0 && !tags.is_empty() {
+                            tags.rotate_left(1);
+                        }
                     }
                 } else {
                     i += 1;
@@ -178,6 +283,8 @@ impl PolyMesh {
             }
             poly.uvs = has_uvs.then_some(uvs);
             poly.colors = has_colors.then_some(colors);
+            poly.edges = has_tags.then_some(tags);
+            poly.normals = has_normals.then_some(normals);
             clean.push(poly);
         }
 
@@ -203,6 +310,12 @@ impl PolyMesh {
                 }
                 if let Some(c) = poly.colors.as_mut() {
                     c.reverse();
+                }
+                // Edge k ran from corner k to k + 1; reversed, it leaves the corner that was k + 1.
+                if let Some(t) = poly.edges.as_mut() {
+                    t.reverse();
+                    let k = 1.min(t.len());
+                    t.rotate_left(k);
                 }
                 report.flipped += 1;
                 for e in edges_of(&poly.verts) {
@@ -238,6 +351,8 @@ impl PolyMesh {
             he_edge: Vec::new(),
             he_uv: Vec::new(),
             he_color: Vec::new(),
+            he_tag: Vec::new(),
+            he_normal: Vec::new(),
             face_he: Vec::with_capacity(clean.len()),
             face_patch: Vec::with_capacity(clean.len()),
             edge_he: Vec::new(),
@@ -263,6 +378,12 @@ impl PolyMesh {
             }
             if has_colors {
                 m.he_color.extend(poly.colors.iter().flatten().copied());
+            }
+            if has_tags {
+                m.he_tag.extend(poly.edges.iter().flatten().copied());
+            }
+            if has_normals {
+                m.he_normal.extend(poly.normals.iter().flatten().copied());
             }
             m.face_he.push(first);
             m.face_patch.push(poly.patch);
@@ -294,6 +415,12 @@ impl PolyMesh {
             }
             if has_colors {
                 m.he_color.push(WHITE);
+            }
+            if has_tags {
+                m.he_tag.push(EdgeTag::default());
+            }
+            if has_normals {
+                m.he_normal.push(Vec3::ZERO);
             }
             set(&mut m.he_twin, h, b);
         }
@@ -367,6 +494,18 @@ impl PolyMesh {
         }
         if self.he_color.iter().any(|c| c.iter().any(|x| !x.is_finite())) {
             return bad("a colour is not a number".into());
+        }
+        if !self.he_normal.is_empty() && self.he_normal.len() != nh {
+            return bad("normal array does not match the half-edges".into());
+        }
+        if self.he_normal.iter().any(|n| !n.is_finite()) {
+            return bad("a custom normal is not a number".into());
+        }
+        if !self.he_tag.is_empty() && self.he_tag.len() != nh {
+            return bad("edge tag array does not match the half-edges".into());
+        }
+        if self.he_tag.iter().any(|t| !(0.0..=MAX_CREASE).contains(&t.crease)) {
+            return bad("a crease is out of range".into());
         }
         if self.face_he.len() != self.face_patch.len() || self.vert_he.len() != self.positions.len() {
             return bad("face or vertex arrays differ in length".into());
@@ -513,6 +652,77 @@ impl PolyMesh {
     /// Remove the colours.
     pub fn clear_colors(&mut self) {
         self.he_color = Vec::new();
+    }
+    /// Whether any corner has a custom shading normal.
+    pub fn has_custom_normals(&self) -> bool {
+        !self.he_normal.is_empty()
+    }
+    /// The custom normal of a corner, `None` where it shades automatically.
+    pub fn custom_normal(&self, h: u32) -> Option<Vec3> {
+        self.he_normal.get(idx(h)).copied().filter(|n| *n != Vec3::ZERO)
+    }
+    /// The custom normal of every corner, in corner order (zero: automatic; empty when the mesh
+    /// has none).
+    pub fn corner_normals(&self) -> &[Vec3] {
+        self.he_normal.get(..self.corner_count()).unwrap_or(&[])
+    }
+    /// Replace the custom normals: one per corner, in corner order, zero for "automatic". Each is
+    /// normalized; a non-finite or zero-length one shades automatically. All zero drops them.
+    pub fn set_custom_normals(&mut self, corner_normals: &[Vec3]) -> Result<(), MeshError> {
+        let n = self.corner_count();
+        if corner_normals.len() != n {
+            return Err(MeshError::Topology(format!("{} normals for {n} corners", corner_normals.len())));
+        }
+        let mut out: Vec<Vec3> = corner_normals.iter().map(|v| sanitized_normal(*v)).collect();
+        if out.iter().all(|v| *v == Vec3::ZERO) {
+            self.he_normal = Vec::new();
+            return Ok(());
+        }
+        out.resize(self.he_origin.len(), Vec3::ZERO);
+        self.he_normal = out;
+        Ok(())
+    }
+    /// Remove the custom normals: every corner shades automatically again.
+    pub fn clear_custom_normals(&mut self) {
+        self.he_normal = Vec::new();
+    }
+    /// Whether any edge carries a crease or a hard flag.
+    pub fn has_edge_tags(&self) -> bool {
+        !self.he_tag.is_empty()
+    }
+    /// The tag of a half-edge (untagged when the mesh has none).
+    pub fn half_edge_tag(&self, h: u32) -> EdgeTag {
+        self.he_tag.get(idx(h)).copied().unwrap_or_default()
+    }
+    /// The tag of an edge: the stronger of its two sides.
+    pub fn edge_tag(&self, e: u32) -> EdgeTag {
+        let h = self.edge_half_edge(e);
+        self.half_edge_tag(h).max(self.half_edge_tag(self.twin(h)))
+    }
+    pub fn edge_crease(&self, e: u32) -> f32 {
+        self.edge_tag(e).crease
+    }
+    pub fn edge_hard(&self, e: u32) -> bool {
+        self.edge_tag(e).hard
+    }
+    /// Change the tags of the listed edges (both sides); out-of-range edges are skipped. Tags
+    /// are dropped again when no edge keeps one.
+    pub fn update_edge_tags(&mut self, edges: &[u32], mut f: impl FnMut(&mut EdgeTag)) {
+        if self.he_tag.is_empty() {
+            self.he_tag = vec![EdgeTag::default(); self.he_origin.len()];
+        }
+        for &e in edges {
+            let Some(&h) = self.edge_he.get(idx(e)) else { continue };
+            for k in [h, get(&self.he_twin, h)] {
+                if let Some(t) = self.he_tag.get_mut(idx(k)) {
+                    f(t);
+                    *t = t.sanitized();
+                }
+            }
+        }
+        if self.he_tag.iter().all(|t| t.is_plain()) {
+            self.he_tag = Vec::new();
+        }
     }
     pub fn position(&self, v: u32) -> Vec3 {
         self.positions.get(idx(v)).copied().unwrap_or(Vec3::ZERO)
@@ -720,6 +930,8 @@ impl PolyMesh {
                 uvs: self.has_uvs().then(|| self.face_half_edges(f).map(|h| self.uv(h)).collect()),
                 patch: self.patch(f),
                 colors: self.has_colors().then(|| self.face_half_edges(f).map(|h| self.color(h)).collect()),
+                edges: self.has_edge_tags().then(|| self.face_half_edges(f).map(|h| self.half_edge_tag(h)).collect()),
+                normals: self.has_custom_normals().then(|| self.face_half_edges(f).map(|h| self.custom_normal(h).unwrap_or(Vec3::ZERO)).collect()),
             })
             .collect()
     }
@@ -750,6 +962,8 @@ impl PolyMesh {
             + self.he_origin.len() * 24
             + self.he_uv.len() * 8
             + self.he_color.len() * 16
+            + self.he_tag.len() * 8
+            + self.he_normal.len() * 12
             + self.face_he.len() * 8
             + self.edge_he.len() * 4
     }
