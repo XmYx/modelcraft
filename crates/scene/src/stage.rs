@@ -605,9 +605,11 @@ mod tests {
             softness: 9.0,
             image: None,
             shape: AreaShape::Disk,
+            haze: f32::NAN,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
+        assert_eq!(s.haze, 1.0, "a haze that is not a number becomes a clear day");
         assert_eq!((s.intensity, s.size, s.height, s.spread, s.softness), (300.0, 0.0, MAX_SIZE, 1.0, 1.0));
         let c = CameraData {
             focal_length: f32::NAN,

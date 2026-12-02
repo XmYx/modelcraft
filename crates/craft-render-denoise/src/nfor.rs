@@ -51,7 +51,16 @@ pub struct NforSettings {
 
 impl Default for NforSettings {
     fn default() -> Self {
-        NforSettings { radius: 8, patch: 1, bandwidth: 0.5, ridge: 1e-2, normal_power: 16.0, depth_tolerance: 0.25, albedo_floor: crate::DEFAULT_ALBEDO_FLOOR, firefly_ratio: 6.0 }
+        NforSettings {
+            radius: 8,
+            patch: 1,
+            bandwidth: 0.5,
+            ridge: 1e-2,
+            normal_power: 16.0,
+            depth_tolerance: 0.25,
+            albedo_floor: crate::DEFAULT_ALBEDO_FLOOR,
+            firefly_ratio: 6.0,
+        }
     }
 }
 

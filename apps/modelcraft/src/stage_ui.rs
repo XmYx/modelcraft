@@ -575,7 +575,9 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
         }
         LightKind::Sky => {
             ui.horizontal(|ui| drags.push(drag(ui, &mut q.haze, 0.05, 0.0..=modelcraft_engine::scene::stage::MAX_HAZE, tl!("Haze"))));
-            ui.label(RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::TEXT_DIM));
+            ui.label(
+                RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::TEXT_DIM),
+            );
         }
         LightKind::Point => {}
     }

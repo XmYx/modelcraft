@@ -611,7 +611,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         if mesh.face_count() == 0 {
             continue;
         }
-        let material = b.add_material(full_material(object, options, &mut b))?;
+        let converted = full_material(object, options, &mut b);
+        let material = b.add_material(converted)?;
         b.add_mesh(&trace_mesh(&mesh), scene.world_matrix(id), material)?;
     }
     // Clones and particles: the one source mesh placed once per instance.
@@ -1258,7 +1259,9 @@ mod tests {
         s.set_frame(0.0);
         let noon = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         assert!(noon.lights.env_map.is_some(), "the sky lights the scene");
-        let [craft_render_core::Light::Sun { direction, irradiance, .. }] = noon.lights.analytic.as_slice() else { panic!("one sun: {:?}", noon.lights.analytic) };
+        let [craft_render_core::Light::Sun { direction, irradiance, .. }] = noon.lights.analytic.as_slice() else {
+            panic!("one sun: {:?}", noon.lights.analytic)
+        };
         assert!((direction.y - 60f32.to_radians().sin()).abs() < 1e-3 && direction.z > 0.4, "the sun is 60° up, behind the arrow: {direction:?}");
         assert!(irradiance.x > 0.5 && irradiance.x > irradiance.z * 0.8, "white-ish noon sun: {irradiance:?}");
         let film = render_image(Arc::new(noon), RenderSettings { width: 16, height: 16, ..RenderSettings::default() }, 16).unwrap();
@@ -1443,7 +1446,11 @@ mod tests {
         let mut s = Scene::new();
         let gen_id = s.add("Clones", ObjectKind::Cloner { cloner: Cloner::default_of("linear").unwrap(), target: None }, None).unwrap();
         let src = s
-            .add("Book", ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] }, Some(gen_id))
+            .add(
+                "Book",
+                ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] },
+                Some(gen_id),
+            )
             .unwrap();
         let mut g = Graph::with_surface();
         let surface = g.surface().map(|n| n.id).unwrap();

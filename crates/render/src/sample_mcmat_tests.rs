@@ -89,7 +89,14 @@ fn tile_source() -> String {
 }
 
 fn tile_png() -> Vec<u8> {
-    let image = craft_image_codecs::Image::from_raw(SIDE as u32, SIDE as u32, craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::U8, tile_picture()).unwrap();
+    let image = craft_image_codecs::Image::from_raw(
+        SIDE as u32,
+        SIDE as u32,
+        craft_image_codecs::ChannelLayout::Rgba,
+        craft_image_codecs::SampleType::U8,
+        tile_picture(),
+    )
+    .unwrap();
     craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap()
 }
 
