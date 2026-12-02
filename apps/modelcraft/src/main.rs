@@ -188,6 +188,8 @@ mod properties_nav;
 mod properties_nav_tests;
 mod radial;
 #[cfg(test)]
+mod radial_tests;
+#[cfg(test)]
 mod render_mc3_ui_tests;
 mod render_ui;
 #[cfg(test)]

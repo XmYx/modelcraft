@@ -59,10 +59,12 @@ pub struct PrefsWindow {
     focus: bool,
     /// Filter of the shelf list.
     filter: String,
+    /// The radial menu ring being edited (index into `crate::radial::Ring::ALL`).
+    ring: usize,
 }
 
 pub fn open(app: &mut ModelApp) {
-    app.prefs_window = PrefsWindow { open: true, focus: true, filter: String::new() };
+    app.prefs_window = PrefsWindow { open: true, focus: true, ..Default::default() };
 }
 
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -187,6 +189,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     }
                 });
             });
+            egui::CollapsingHeader::new(tl!("Radial Menus")).default_open(false).show(ui, |ui| radial_section(app, ui));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let k = ui.button(Action::KeyboardShortcuts.label());
@@ -217,5 +220,61 @@ mod tests {
         }
         assert!((Unit::In.per_metre() - 39.370_08).abs() < 1e-3);
         assert_eq!(Unit::Mm.per_metre(), 1000.0);
+    }
+}
+
+/// Preferences ▸ Radial Menus: pick a ring, then the action of each of its eight slices. A ring
+/// left with no entries goes back to its defaults.
+fn radial_section(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use crate::radial::{Ring, SLOTS};
+    ui.label(
+        RichText::new(tl!("Choose the action of each slice. Empty slices are left out; a ring with none goes back to its own actions."))
+            .color(theme::TEXT_DIM)
+            .small(),
+    );
+    let cur = Ring::ALL[app.prefs_window.ring.min(Ring::ALL.len() - 1)];
+    row(ui, &tl!("Ring"), |ui| {
+        let r = egui::ComboBox::from_id_salt("radial-ring").selected_text(cur.label()).width(220.0).show_ui(ui, |ui| {
+            for (i, ring) in Ring::ALL.iter().enumerate() {
+                ui.selectable_value(&mut app.prefs_window.ring, i, ring.label());
+            }
+        });
+        named(ui, &r.response, tl!("Radial menu ring"));
+    });
+    let mut slots: Vec<Option<Action>> = crate::radial::ring_items(app, cur).into_iter().map(Some).collect();
+    slots.resize(SLOTS, None);
+    let all = actions::all();
+    let mut changed = false;
+    for (n, slot) in slots.iter_mut().enumerate() {
+        let name = crate::tlf!("Slice {number}", number = n + 1);
+        row(ui, &name, |ui| {
+            let shown = slot.map(|a| a.label()).unwrap_or_else(|| tl!("Empty"));
+            let r = egui::ComboBox::from_id_salt(("radial-slot", n)).selected_text(shown).width(220.0).show_ui(ui, |ui| {
+                if ui.selectable_label(slot.is_none(), tl!("Empty")).clicked() {
+                    *slot = None;
+                    changed = true;
+                }
+                for a in &all {
+                    if ui.selectable_label(*slot == Some(*a), a.label()).clicked() {
+                        *slot = Some(*a);
+                        changed = true;
+                    }
+                }
+            });
+            named(ui, &r.response, crate::tlf!("Slice {number} of the {ring} radial menu", number = n + 1, ring = cur.label()));
+        });
+    }
+    if changed {
+        let ids: Vec<String> = slots.iter().flatten().map(|a| a.id()).collect();
+        if ids.is_empty() {
+            app.radial_custom.remove(cur.key());
+        } else {
+            app.radial_custom.insert(cur.key().to_string(), ids);
+        }
+        app.status = crate::tlf!("Radial menu ({ring}) changed", ring = cur.label());
+    }
+    if ui.button(tl!("Restore Default Slices")).clicked() {
+        app.radial_custom.remove(cur.key());
+        app.status = crate::tlf!("Radial menu ({ring}) back to its own actions", ring = cur.label());
     }
 }

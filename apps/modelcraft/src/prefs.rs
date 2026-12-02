@@ -27,6 +27,8 @@ pub struct Prefs {
     pub allow_agents: bool,
     /// Action ids on the shelf.
     pub shelf: Vec<String>,
+    /// Radial menu entries per ring, by action id (`crate::radial::Custom`).
+    pub radial: std::collections::BTreeMap<String, Vec<String>>,
     pub show_grid: bool,
     pub show_axes: bool,
     pub show_wire: bool,
@@ -57,6 +59,7 @@ impl Default for Prefs {
             layouts: Default::default(),
             allow_agents: false,
             shelf: Vec::new(),
+            radial: Default::default(),
             show_grid: true,
             show_axes: true,
             show_wire: true,

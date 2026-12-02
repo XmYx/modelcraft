@@ -121,7 +121,10 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         .exact_size(HEIGHT)
         .resizable(false)
         .frame(egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3)))
-        .show(ui, |ui| bar(app, ui));
+        .show(ui, |ui| {
+            crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
+            bar(app, ui)
+        });
 }
 
 fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {

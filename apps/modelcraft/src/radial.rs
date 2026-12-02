@@ -1,7 +1,12 @@
-//! The radial menu: eight actions around the pointer, chosen for what is being done (adding
-//! objects, editing components, sculpting, switching workspace). Opened with Shift+Q (a
-//! rebindable action). Every slice is a button with its name: click it, press its number 1–8,
-//! move with Tab and press Enter, or flick the pointer towards it and click; Esc closes.
+//! The radial menu: eight actions around the pointer, chosen for where it opens and what is being
+//! done: in the view, adding objects, editing components, sculpting or (other workspaces)
+//! switching; over the time bar or the Animation panel, playback and keys. Opened with Shift+Q (a
+//! rebindable action).
+//!
+//! Hold the keys, point at a slice and let go to pick it (hold and release); tap the keys to leave
+//! it open, then click a slice (click-click). Every slice is also a button with its name: press
+//! its number 1–8, move with Tab and press Enter; Esc closes. The entries of every ring can be
+//! changed in Preferences ▸ Radial Menus (saved by action id).
 
 use egui::{Pos2, Vec2};
 
@@ -14,35 +19,171 @@ pub struct Radial {
     hover: Option<usize>,
     /// Focus the first slice when it opens.
     focus_first: bool,
+    /// Which ring of actions it shows (chosen where it was opened).
+    pub ring: Ring,
+    /// The keys held when it opened. Releasing them over a slice picks that slice (hold and
+    /// release); releasing them at once leaves the menu open for a click (click-click).
+    held: Vec<egui::Key>,
+    /// When it opened, in egui's input time (seconds).
+    opened: f64,
 }
+
+/// A release this soon after opening is a tap: the menu stays open for a click.
+pub const TAP_SECONDS: f64 = 0.3;
 
 /// Radius of the ring of slices, in points.
 const RING: f32 = 110.0;
+/// Most slices in a ring.
+pub const SLOTS: usize = 8;
 
-/// The actions for the current context, at most eight, clockwise from the top.
-pub fn items(app: &ModelApp) -> Vec<Action> {
-    use modelcraft_engine::sculpt::BrushKind::*;
-    match (app.workspace, app.mode) {
-        (Workspace::Sculpt, _) => [Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease].into_iter().map(Action::Brush).collect(),
-        (ws, SelectMode::Object) if ws.models() => {
-            let mut v: Vec<Action> = ["cube", "sphere", "cylinder", "torus", "plane", "cone"].into_iter().map(Action::AddPrimitive).collect();
-            v.extend([Action::AddCage, Action::AddGroup]);
-            v
+/// The rings of actions: one per place the menu opens in, and in the view one per kind of work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ring {
+    /// The view, adding objects.
+    Objects,
+    /// The view, editing points, edges or polygons.
+    Components,
+    /// The view while sculpting.
+    Sculpt,
+    /// Any other workspace.
+    General,
+    /// The time bar and the Animation panel.
+    Timeline,
+}
+
+impl Ring {
+    pub const ALL: [Ring; 5] = [Ring::Objects, Ring::Components, Ring::Sculpt, Ring::General, Ring::Timeline];
+
+    pub fn label(self) -> String {
+        match self {
+            Ring::Objects => tl!("View: objects"),
+            Ring::Components => tl!("View: points, edges and polygons"),
+            Ring::Sculpt => tl!("View: sculpting"),
+            Ring::General => tl!("Other workspaces"),
+            Ring::Timeline => tl!("Timeline"),
         }
-        (ws, _) if ws.models() => {
-            vec![Action::Extrude, Action::Inset, Action::Bevel, Action::LoopCut, Action::Merge, Action::Bridge, Action::FillHole, Action::Subdivide]
-        }
-        (_, _) => vec![
-            Action::Workspace(Workspace::Model),
-            Action::Workspace(Workspace::Sculpt),
-            Action::Frame,
-            Action::ToggleQuad,
-            Action::Undo,
-            Action::Redo,
-            Action::Palette,
-            Action::RenderView,
-        ],
     }
+    /// The key it is saved under in the preferences.
+    pub fn key(self) -> &'static str {
+        match self {
+            Ring::Objects => "objects",
+            Ring::Components => "components",
+            Ring::Sculpt => "sculpt",
+            Ring::General => "general",
+            Ring::Timeline => "timeline",
+        }
+    }
+
+    /// The actions a ring starts with (and goes back to when its entries are reset).
+    pub fn defaults(self) -> Vec<Action> {
+        use crate::anim_ui::AnimAction;
+        use modelcraft_engine::sculpt::BrushKind::*;
+        match self {
+            Ring::Sculpt => [Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease].into_iter().map(Action::Brush).collect(),
+            Ring::Objects => {
+                let mut v: Vec<Action> = ["cube", "sphere", "cylinder", "torus", "plane", "cone"].into_iter().map(Action::AddPrimitive).collect();
+                v.extend([Action::AddCage, Action::AddGroup]);
+                v
+            }
+            Ring::Components => {
+                vec![Action::Extrude, Action::Inset, Action::Bevel, Action::LoopCut, Action::Merge, Action::Bridge, Action::FillHole, Action::Subdivide]
+            }
+            Ring::General => vec![
+                Action::Workspace(Workspace::Model),
+                Action::Workspace(Workspace::Sculpt),
+                Action::Frame,
+                Action::ToggleQuad,
+                Action::Undo,
+                Action::Redo,
+                Action::Palette,
+                Action::RenderView,
+            ],
+            Ring::Timeline => [
+                AnimAction::PlayPause,
+                AnimAction::KeyTransform,
+                AnimAction::NextKey,
+                AnimAction::LastFrame,
+                AnimAction::DeleteKeys,
+                AnimAction::AutoKey,
+                AnimAction::PrevKey,
+                AnimAction::FirstFrame,
+            ]
+            .map(Action::Anim)
+            .to_vec(),
+        }
+    }
+}
+
+/// The user's own entries per ring (Preferences ▸ Radial Menus), by action id; a ring without
+/// entries uses its defaults.
+pub type Custom = std::collections::BTreeMap<String, Vec<String>>;
+
+/// Keep only rings that exist and ids of actions that exist, at most [`SLOTS`] per ring.
+pub fn cleaned(c: &Custom) -> Custom {
+    Ring::ALL
+        .iter()
+        .filter_map(|r| {
+            let ids: Vec<String> = c.get(r.key())?.iter().filter(|id| crate::shelf::action(id).is_some()).take(SLOTS).cloned().collect();
+            (!ids.is_empty()).then(|| (r.key().to_string(), ids))
+        })
+        .collect()
+}
+
+/// The actions of a ring: the user's entries, or the defaults.
+pub fn ring_items(app: &ModelApp, ring: Ring) -> Vec<Action> {
+    match app.radial_custom.get(ring.key()) {
+        Some(ids) if !ids.is_empty() => ids.iter().filter_map(|id| crate::shelf::action(id)).take(SLOTS).collect(),
+        _ => ring.defaults(),
+    }
+}
+
+/// The ring for the view in the current workspace and mode.
+pub fn view_ring(app: &ModelApp) -> Ring {
+    match (app.workspace, app.mode) {
+        (Workspace::Sculpt, _) => Ring::Sculpt,
+        (ws, SelectMode::Object) if ws.models() => Ring::Objects,
+        (ws, _) if ws.models() => Ring::Components,
+        _ => Ring::General,
+    }
+}
+
+/// The actions of the open menu (or, closed, of the view's ring), at most eight, clockwise from
+/// the top.
+pub fn items(app: &ModelApp) -> Vec<Action> {
+    let ring = app.radial.as_ref().map(|r| r.ring).unwrap_or_else(|| view_ring(app));
+    ring_items(app, ring)
+}
+
+/// Places other than the view that have their own ring. Each records where it is drawn every
+/// frame ([`note_zone`]); the menu opens with that ring when the pointer (or the keyboard focus)
+/// is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Zone {
+    Timeline,
+}
+
+fn zone_id(z: Zone) -> egui::Id {
+    egui::Id::unique(("radial-zone", z))
+}
+
+/// Record that `z` is drawn in `rect` this frame.
+pub fn note_zone(ctx: &egui::Context, z: Zone, rect: egui::Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let e: &mut Vec<(egui::Rect, u64)> = d.get_temp_mut_or_default(zone_id(z));
+        if e.first().is_none_or(|(_, f)| *f != frame) {
+            e.clear();
+        }
+        e.push((rect, frame));
+    });
+}
+
+/// The zone at `p`, among those drawn in the last frame or this one.
+fn zone_at(ctx: &egui::Context, p: Pos2) -> Option<Zone> {
+    let frame = ctx.cumulative_frame_nr();
+    [Zone::Timeline].into_iter().find(|z| {
+        ctx.data(|d| d.get_temp::<Vec<(egui::Rect, u64)>>(zone_id(*z))).is_some_and(|v| v.iter().any(|(r, f)| frame.saturating_sub(*f) <= 1 && r.contains(p)))
+    })
 }
 
 /// Where slice `i` of `n` sits, clockwise from the top.
@@ -62,11 +203,20 @@ pub fn sector(offset: Vec2, n: usize) -> Option<usize> {
     Some((((a + step / 2.0) / step) as usize) % n)
 }
 
-/// Open around the pointer, or the middle of the window when opened without one.
+/// Open around the pointer, or the middle of the window when opened without one. The ring is
+/// the timeline's over the time bar or the Animation panel (by the pointer, else by the focused
+/// widget), the view's elsewhere.
 pub fn open(app: &mut ModelApp, ctx: &egui::Context) {
-    let center = ctx.pointer_latest_pos().unwrap_or_else(|| ctx.content_rect().center());
-    app.radial = Some(Radial { center, hover: None, focus_first: true });
-    app.status = tl!("Radial menu: pick with 1–8, Tab and Enter, or the pointer; Esc closes");
+    let pointer = ctx.pointer_latest_pos();
+    let focus = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).map(|r| r.rect.center());
+    let center = pointer.or(focus).unwrap_or_else(|| ctx.content_rect().center());
+    let ring = match pointer.and_then(|p| zone_at(ctx, p)).or_else(|| focus.and_then(|p| zone_at(ctx, p))) {
+        Some(Zone::Timeline) => Ring::Timeline,
+        None => view_ring(app),
+    };
+    let (held, opened) = ctx.input(|i| (i.keys_down.iter().copied().collect::<Vec<_>>(), i.time));
+    app.radial = Some(Radial { center, hover: None, focus_first: true, ring, held, opened });
+    app.status = crate::tlf!("Radial menu ({ring}): release over a slice, or pick with 1–8, Tab and Enter, or a click; Esc closes", ring = ring.label());
 }
 
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
@@ -93,9 +243,20 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     });
     let pointer = ctx.pointer_latest_pos();
     let hover = pointer.and_then(|p| sector(p - center, n));
+    // Hold and release: letting go of the keys that opened it picks the slice under the pointer;
+    // a quick tap leaves it open for a click; a long hold released over nothing closes it.
+    let (released, now) = ctx.input(|i| (app.radial.as_ref().is_some_and(|r| !r.held.is_empty() && r.held.iter().all(|k| !i.keys_down.contains(k))), i.time));
     if let Some(r) = &mut app.radial {
         r.hover = hover;
         r.focus_first = false;
+        if released {
+            r.held.clear();
+            match hover {
+                Some(i) => chosen = actions.get(i).copied(),
+                None if now - r.opened < TAP_SECONDS => {}
+                None => close = true,
+            }
+        }
     }
     let area = egui::Area::new(egui::Id::unique("radial-menu")).order(egui::Order::Foreground).fixed_pos(center - Vec2::splat(RING + 70.0));
     let resp = area.show(ctx, |ui| {
