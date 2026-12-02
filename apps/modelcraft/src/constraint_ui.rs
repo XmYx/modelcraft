@@ -7,8 +7,9 @@
 //! available to scripts.
 
 use egui::RichText;
+use modelcraft_engine::ik_options::LimitSpec;
 use modelcraft_engine::scene::anim::TRANSFORM_PATHS;
-use modelcraft_engine::scene::constraint::{Constraint, ConstraintKind, IkSolver};
+use modelcraft_engine::scene::constraint::{Constraint, ConstraintKind, IkSolver, JointLimit};
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::{Command, RigCommand};
 
@@ -34,7 +35,7 @@ fn ik_of(app: &ModelApp, id: ObjectId) -> Option<u32> {
         .constraints
         .list()
         .iter()
-        .find(|c| matches!(c.kind, ConstraintKind::Ik { .. }) && (c.target == id || scene.constraint_drives(c).contains(&id)))
+        .find(|c| matches!(c.kind, ConstraintKind::Ik { .. } | ConstraintKind::SplineIk { .. }) && (c.target == id || scene.constraint_drives(c).contains(&id)))
         .map(|c| c.id)
 }
 
@@ -77,6 +78,30 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             let goal = app.selection.iter().copied().find(|id| *id != end && !is_joint(id) && app.doc.scene.get(*id).is_some());
             if app.run(Command::Rig(RigCommand::AddIk { end, goal, pole: None, bones: 2, solver: IkSolver::Auto, name: None })) {
                 app.status = tl!("IK added: move the goal and the two joints above the end joint follow");
+            }
+        }
+        RigAction::AddSplineIk => {
+            let is_joint = |id: &ObjectId| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Joint { .. }));
+            let is_spline = |id: &ObjectId| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Spline { .. }));
+            let end = app.active().filter(is_joint);
+            let spline = app.selection.iter().copied().find(is_spline);
+            let (Some(end), Some(spline)) = (end, spline) else {
+                app.status = tl!("Select the spline, then the end joint of the chain to lay along it");
+                return;
+            };
+            // The whole chain of joints above the end joint.
+            let mut bones = 0u32;
+            let mut at = end;
+            while let Some(p) = app.doc.scene.get(at).and_then(|o| o.parent).filter(is_joint) {
+                bones += 1;
+                at = p;
+                if bones as usize >= modelcraft_engine::scene::MAX_DEPTH {
+                    break;
+                }
+            }
+            let cmd = RigCommand::AddSplineIk { end, spline, bones: bones.max(1), start: 0.0, stretch: false, twist: 0.0, name: None };
+            if app.run(Command::Rig(cmd)) && app.doc.scene.constraints.problems().is_empty() {
+                app.status = crate::tlf!("{count} bones laid along the spline; set start, stretch and twist in Properties", count = bones);
             }
         }
         RigAction::MatchFk | RigAction::MatchIk => {
@@ -158,6 +183,7 @@ fn kind_label(k: &ConstraintKind) -> String {
         ConstraintKind::Parent { .. } => tl!("As child"),
         ConstraintKind::Aim { .. } => tl!("Look at"),
         ConstraintKind::Ik { .. } => tl!("IK"),
+        ConstraintKind::SplineIk { .. } => tl!("Spline IK"),
         ConstraintKind::Path { .. } => tl!("Follow spline"),
         ConstraintKind::Driven { .. } => tl!("Driven key"),
         ConstraintKind::Expression { .. } => tl!("Formula"),
@@ -195,6 +221,7 @@ fn follows(app: &ModelApp, c: &Constraint) -> String {
         }
         ConstraintKind::Expression { path, .. } => crate::tlf!("Drives {path}", path = path),
         ConstraintKind::Path { spline, .. } => crate::tlf!("Follows the spline {name}", name = name_of(app, *spline)),
+        ConstraintKind::SplineIk { spline, bones, .. } => crate::tlf!("{bones} bones along {spline}", bones = bones, spline = name_of(app, *spline)),
         k => crate::tlf!("Follows {names}", names = k.sources().iter().map(|s| name_of(app, s.object)).collect::<Vec<_>>().join(", ")),
     }
 }
@@ -346,8 +373,10 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                                 }));
                             }
                         });
+                        ik_rows(app, ui, c);
                     }
                     ConstraintKind::Path { position, follow, loops, .. } => path_rows(app, ui, id, c, *position, *follow, *loops),
+                    ConstraintKind::SplineIk { start, stretch, twist, .. } => spline_ik_rows(app, ui, c, *start, *stretch, *twist),
                     ConstraintKind::Expression { path, expr } => {
                         ui.horizontal(|ui| {
                             let key = ui.scope_id().with("formula");
@@ -373,6 +402,108 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         }
         add_rows(app, ui, id);
     });
+}
+
+fn set_ik(id: u32) -> RigCommand {
+    RigCommand::SetIk { id, stretch: None, start: None, twist: None, limit: None, clear_limit: None }
+}
+
+/// An IK constraint's stretch switch and the turn limits of the joints it turns.
+fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
+    let ConstraintKind::Ik { stretch, limits, bones, .. } = &c.kind else { return };
+    let cid = c.id;
+    let mut s = *stretch;
+    if ui.checkbox(&mut s, crate::tlf!("{name}: stretch to reach", name = c.name)).changed() {
+        app.run(Command::Rig(RigCommand::SetIk { stretch: Some(s), ..set_ik(cid) }));
+    }
+    let chain = app.doc.scene.ik_chain(c.target, *bones);
+    let turned: Vec<ObjectId> = chain.iter().copied().take(chain.len().saturating_sub(1)).collect();
+    egui::CollapsingHeader::new(crate::tlf!("{name}: joint limits ({count})", name = c.name, count = limits.len())).id_salt(("limits", cid)).show(ui, |ui| {
+        for j in turned {
+            let joint = name_of(app, j);
+            let current = limits.iter().find(|l| l.joint == j).copied();
+            ui.push_id(("limit", j.0), |ui| {
+                let mut on = current.is_some();
+                if ui.checkbox(&mut on, crate::tlf!("Limit {joint}", joint = joint)).changed() {
+                    let cmd = if on {
+                        RigCommand::SetIk { limit: Some(LimitSpec { joint: j, min: [-45.0; 3], max: [45.0; 3] }), ..set_ik(cid) }
+                    } else {
+                        RigCommand::SetIk { clear_limit: Some(j), ..set_ik(cid) }
+                    };
+                    app.run(Command::Rig(cmd));
+                }
+                let Some(l) = current else { return };
+                for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let (mut lo, mut hi) = (l.min[axis], l.max[axis]);
+                        let a =
+                            crate::panels::drag(ui, &mut lo, 0.5, -360.0..=360.0, crate::tlf!("{joint} least turn about {axis}", joint = joint, axis = label));
+                        let b =
+                            crate::panels::drag(ui, &mut hi, 0.5, -360.0..=360.0, crate::tlf!("{joint} most turn about {axis}", joint = joint, axis = label));
+                        for r in [a, b] {
+                            let mut next = l;
+                            next.min[axis] = lo;
+                            next.max[axis] = hi;
+                            let next = next.sanitized();
+                            commit(
+                                app,
+                                &r,
+                                |app| {
+                                    if let Some(ConstraintKind::Ik { limits, .. }) = app.doc.scene.constraints.get_mut(cid).map(|c| &mut c.kind) {
+                                        if let Some(slot) = limits.iter_mut().find(|x| x.joint == j) {
+                                            *slot = next;
+                                        }
+                                    }
+                                },
+                                || RigCommand::SetIk { limit: Some(limit_spec(next)), ..set_ik(cid) },
+                            );
+                        }
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn limit_spec(l: JointLimit) -> LimitSpec {
+    LimitSpec { joint: l.joint, min: l.min.to_array(), max: l.max.to_array() }
+}
+
+/// A spline IK constraint's start along the curve, stretch and twist.
+fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: f32, stretch: bool, twist: f32) {
+    let cid = c.id;
+    ui.horizontal(|ui| {
+        let mut v = start;
+        let r = crate::panels::drag(ui, &mut v, 0.005, 0.0..=1.0, crate::tlf!("{name} start along the spline", name = c.name));
+        commit(
+            app,
+            &r,
+            |app| {
+                if let Some(ConstraintKind::SplineIk { start, .. }) = app.doc.scene.constraints.get_mut(cid).map(|c| &mut c.kind) {
+                    *start = v;
+                }
+            },
+            || RigCommand::SetIk { start: Some(v), ..set_ik(cid) },
+        );
+    });
+    ui.horizontal(|ui| {
+        let mut v = twist;
+        let r = crate::panels::drag(ui, &mut v, 1.0, -3600.0..=3600.0, crate::tlf!("{name} twist", name = c.name));
+        commit(
+            app,
+            &r,
+            |app| {
+                if let Some(ConstraintKind::SplineIk { twist, .. }) = app.doc.scene.constraints.get_mut(cid).map(|c| &mut c.kind) {
+                    *twist = v;
+                }
+            },
+            || RigCommand::SetIk { twist: Some(v), ..set_ik(cid) },
+        );
+    });
+    let mut s = stretch;
+    if ui.checkbox(&mut s, crate::tlf!("{name}: stretch to the end of the spline", name = c.name)).changed() {
+        app.run(Command::Rig(RigCommand::SetIk { stretch: Some(s), ..set_ik(cid) }));
+    }
 }
 
 /// A path constraint's position (a keyable attribute, so one undo step per edit) and switches.
