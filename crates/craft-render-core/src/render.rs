@@ -131,6 +131,46 @@ impl Film {
         Some((a, b))
     }
 
+    /// Add the samples of `other`, a film of the same size holding other samples of the same
+    /// render (rendered on another machine, say). Fails, changing nothing, when the sizes differ,
+    /// `other` is not a whole film or the two together hold more than [`MAX_SAMPLES`] samples.
+    pub fn merge(&mut self, other: &Film) -> Result<(), SceneError> {
+        let n = self.sum.len();
+        let whole = |f: &Film| {
+            f.sum.len() == n
+                && f.albedo.len() == n
+                && f.normal.len() == n
+                && f.depth.len() == n
+                && f.motion.len() == n
+                && f.luminance_sq.len() == n
+                && f.odd.len() == n
+        };
+        let fits = self.samples.checked_add(other.samples).is_some_and(|total| total <= MAX_SAMPLES);
+        if other.width != self.width || other.height != self.height || !whole(self) || !whole(other) || !fits {
+            return Err(SceneError::BadImageSize(other.width, other.height));
+        }
+        fn add<const N: usize>(into: &mut [[f32; N]], from: &[[f32; N]]) {
+            for (a, b) in into.iter_mut().zip(from) {
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x += *y;
+                }
+            }
+        }
+        add(&mut self.sum, &other.sum);
+        add(&mut self.albedo, &other.albedo);
+        add(&mut self.normal, &other.normal);
+        add(&mut self.motion, &other.motion);
+        add(&mut self.odd, &other.odd);
+        for (a, b) in self.depth.iter_mut().zip(&other.depth) {
+            *a += *b;
+        }
+        for (a, b) in self.luminance_sq.iter_mut().zip(&other.luminance_sq) {
+            *a += *b;
+        }
+        self.samples += other.samples;
+        Ok(())
+    }
+
     /// A feature image divided by the sample count.
     pub fn mean_of(&self, sums: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
@@ -176,6 +216,8 @@ pub struct Renderer {
     next_update: u32,
     /// Resampled direct lighting, when the settings ask for it (and the image is small enough).
     restir: Option<crate::restir::RestirState>,
+    /// Number of the first sample this renderer draws (see [`Renderer::set_first_sample`]).
+    first_sample: u32,
 }
 
 /// What one pass adds to one pixel.
@@ -227,14 +269,23 @@ impl Renderer {
         let camera = scene.camera.prepare(settings.width as f32 / settings.height as f32);
         let scratch = vec![PixelSums::default(); film.sum.len()];
         let previous = settings.previous_camera.map(|c| c.prepare(settings.width as f32 / settings.height as f32));
-        // The guided and resampling estimators do not trace hair fibres, so a scene with hair uses the plain one.
-        let no_hair = scene.curves.is_empty();
+        // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
+        // uses the plain one.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
         let restir = (no_hair && settings.integrator.restir.active(&settings.integrator, film.sum.len()))
             .then(|| crate::restir::RestirState::new(settings.width, settings.height));
         // Learned sampling and resampled direct lighting are separate estimators; the latter wins.
         let learns = (settings.integrator.guiding || settings.integrator.adaptive_splitting) && restir.is_none() && no_hair;
         let guide = learns.then(|| Guide::new(scene.bounds.min, scene.bounds.max, GuideConfig::default()));
-        Ok(Renderer { scene, settings, camera, film, previous, scratch, guide, reference: Vec::new(), next_update: 1, restir })
+        Ok(Renderer { scene, settings, camera, film, previous, scratch, guide, reference: Vec::new(), next_update: 1, restir, first_sample: 0 })
+    }
+
+    /// Start at sample number `first` instead of zero: this renderer then draws the samples
+    /// `first..` of every pixel, the ones a single render would draw after its first `first`.
+    /// Several machines that each render their own range of one seed produce films whose sum
+    /// ([`Film::merge`]) is the render of all the samples. Call it before the first pass.
+    pub fn set_first_sample(&mut self, first: u32) {
+        self.first_sample = first.min(MAX_SAMPLES);
     }
 
     pub fn film(&self) -> &Film {
@@ -256,7 +307,7 @@ impl Renderer {
     /// pass finished; the film then holds what it held before (with guiding or adaptive
     /// splitting: plus the learning passes that had finished).
     pub fn render(&mut self, samples: u32, cancel: &AtomicBool) -> bool {
-        let mut left = samples.min(MAX_SAMPLES - self.film.samples);
+        let mut left = samples.min(MAX_SAMPLES.saturating_sub(self.first_sample).saturating_sub(self.film.samples));
         if self.guide.is_none() {
             return left == 0 || self.pass(left, cancel);
         }
@@ -281,7 +332,7 @@ impl Renderer {
 
     fn pass(&mut self, samples: u32, cancel: &AtomicBool) -> bool {
         let (w, h) = (self.film.width as usize, self.film.height as usize);
-        let first = self.film.samples;
+        let first = self.first_sample + self.film.samples;
         if let Some(state) = &mut self.restir {
             // One sample at a time: reuse needs the whole image's reservoirs of one sample.
             self.scratch.iter_mut().for_each(|p| *p = PixelSums::default());
