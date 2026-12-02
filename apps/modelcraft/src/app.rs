@@ -1116,6 +1116,10 @@ impl ModelApp {
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
+            StackedLayout => {
+                *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
+                self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };

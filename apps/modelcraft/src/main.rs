@@ -286,6 +286,8 @@ mod spline_points_ui;
 mod spline_ui;
 #[cfg(test)]
 mod spline_ui_tests;
+#[cfg(test)]
+mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
