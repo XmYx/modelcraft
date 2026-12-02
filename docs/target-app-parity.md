@@ -620,7 +620,7 @@ Weight: 3
 | Never-panic policy, hostile-input tests | | X | S | Lints deny panics; proptests for mesh ops and formats |
 | Bounded undo memory | | D | S | 1 GiB budget, oldest dropped |
 | Undo history kept across sessions | M Z | D | M | Saves store a base scene and the history's commands; open replays and checks them (`undo_history_survives_save_and_open`) |
-| Multithreaded dabs, evaluation and BVH build | C M Z | P | M | Skinning and the viewport's mesh data run on several cores (bit-identical to one core, tested; measured in performance.md) and the render BVH is built in parallel; sculpt dabs and the rest of the graph's evaluation are single-threaded |
+| Multithreaded dabs, evaluation and BVH build | C M Z | P | M | Skinning and the viewport's mesh data run on several cores (bit-identical to one core, tested; measured in performance.md) and the render BVH is built in parallel; the step chains of different objects are evaluated on several threads before a scene is drawn, rendered or listed (`Evaluator::prepare`, the same results as one at a time, 1.6–1.7× on the showcase gallery project); sculpt dabs and the steps inside one object's chain are single-threaded |
 
 ## UI parity with the reference layout
 

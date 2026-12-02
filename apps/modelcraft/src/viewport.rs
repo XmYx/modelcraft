@@ -919,6 +919,11 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     // modes), and the CPU does not subdivide them.
     let gpu_subdivide = app.gpu_subdivision && app.gpu.is_some();
     let mut cages: Vec<(usize, crate::gpu_cage::Cage)> = Vec::new();
+    // Objects whose step chains went stale (an opened project, an undo, a new frame) are brought
+    // up to date on several threads first; not while sculpting, where the session draws itself.
+    if session.is_none() {
+        app.doc.eval.prepare(&app.doc.scene, &ids);
+    }
     for id in &ids {
         let w = app.doc.scene.world_matrix(*id);
         if Some(*id) == session {

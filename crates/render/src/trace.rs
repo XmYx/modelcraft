@@ -488,6 +488,7 @@ pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
 
 /// World-space bounds of everything [`renderable`] and [`instanced`], or `None` for an empty scene.
 pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)> {
+    eval.prepare(scene, &renderable(scene));
     let mut bounds: Option<(Vec3, Vec3)> = None;
     for id in renderable(scene) {
         let mesh = eval.evaluate(scene, id).mesh;
@@ -538,6 +539,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     if scene.has_render_levels() && !eval.is_render() {
         return export_builder(scene, &mut Evaluator::for_render(), camera, options);
     }
+    eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
