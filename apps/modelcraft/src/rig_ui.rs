@@ -42,10 +42,14 @@ pub enum RigAction {
     CopyWeights,
     ImportMotion,
     Retarget,
+    AddControl,
+    MakeCharacterSet,
+    KeyCharacterSet,
+    CharacterSets,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 32] = [
+    pub const ALL: [RigAction; 36] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -78,6 +82,10 @@ impl RigAction {
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
+        RigAction::AddControl,
+        RigAction::MakeCharacterSet,
+        RigAction::KeyCharacterSet,
+        RigAction::CharacterSets,
     ];
 
     pub fn label(self) -> String {
@@ -114,6 +122,10 @@ impl RigAction {
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
+            RigAction::AddControl => tl!("Add Control to Joint"),
+            RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
+            RigAction::KeyCharacterSet => tl!("Key Character Set"),
+            RigAction::CharacterSets => tl!("Character Sets"),
         }
     }
 
@@ -151,6 +163,10 @@ impl RigAction {
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
+            RigAction::AddControl => "rig.add_control",
+            RigAction::MakeCharacterSet => "rig.make_character_set",
+            RigAction::KeyCharacterSet => "rig.key_character_set",
+            RigAction::CharacterSets => "rig.character_sets",
         }
     }
 
@@ -265,6 +281,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();

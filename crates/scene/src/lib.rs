@@ -21,6 +21,7 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod character;
 pub mod constraint;
 mod eval;
 pub mod generator;
@@ -1246,6 +1247,9 @@ pub struct Scene {
     /// Named selections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<SelectionSet>,
+    /// Attributes of several objects keyed together ([`character`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub character_sets: Vec<character::CharacterSet>,
     /// Display and render layers ([`organize::DisplayLayer`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<DisplayLayer>,
@@ -1375,6 +1379,7 @@ impl Scene {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
+        character::repair_all(&mut self.character_sets, |id| ids.contains(&id));
         self.repair_organization();
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
@@ -1524,6 +1529,9 @@ impl Scene {
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
+        }
+        for s in &mut self.character_sets {
+            s.members.retain(|m| !doomed.contains(&m.object));
         }
         self.prune_organization();
         out

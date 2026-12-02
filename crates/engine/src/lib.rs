@@ -10,6 +10,7 @@
 
 pub mod anim;
 pub mod attr_graph;
+pub mod character;
 mod command;
 mod constraints;
 pub mod control;
@@ -88,6 +89,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod character_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]

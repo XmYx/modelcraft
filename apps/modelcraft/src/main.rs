@@ -39,6 +39,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod character_ui;
+#[cfg(test)]
+mod character_ui_tests;
 mod clone_pick_ui;
 mod clone_ui;
 #[cfg(test)]
