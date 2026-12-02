@@ -193,4 +193,6 @@ mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
 #[cfg(test)]
+mod wind_melt_tests;
+#[cfg(test)]
 mod wireframe_tests;

@@ -46,6 +46,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Relax (deformer) | a volume-keeping smoothing deformer | Generic word | Use |
 | Pick Clones | picking clones into a clone selection | Generic words | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
+| Wind, Melt, Inflate (deformers); Wavelength, Speed, Flutter, Spread | a travelling-wave wind deformer, a melt deformer and an inflate (push along normals) deformer | Generic weather and physical words; no product names | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
 | Connect, Thicken, Reduce, Boolean (generators); Union, Subtract, Intersect; Join distance, Thickness, Grow, Keep, Operation | joining, solidify, polygon reduction and boolean generators | Plain geometry words; the reference product's generator names are not used as labels beyond these generic verbs | Use |
 | Round (deformer) | spherify | Generic | Use |

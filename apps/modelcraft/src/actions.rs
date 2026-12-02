@@ -320,6 +320,9 @@ pub fn deformer_label(d: &str) -> String {
         "along_spline" => tl!("Along Spline"),
         "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
+        "wind" => tl!("Wind"),
+        "melt" => tl!("Melt"),
+        "inflate" => tl!("Inflate"),
         _ => d.to_string(),
     }
 }

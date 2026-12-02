@@ -82,6 +82,9 @@ fn one() -> f32 {
 fn half() -> f32 {
     0.5
 }
+fn tenth() -> f32 {
+    0.1
+}
 fn y_axis() -> Along {
     Along::Y
 }
@@ -349,6 +352,36 @@ pub enum Deformer {
         #[serde(default)]
         seed: u32,
     },
+    /// Wave the mesh like a flag or grass in the wind: points move along the deformer's Z by
+    /// `amplitude`, growing from nothing at the bottom of the box to full at the top, in waves
+    /// `wavelength` long running along X at `speed` units per second, with a faster `flutter`
+    /// (a fraction of the amplitude) on top.
+    Wind {
+        #[serde(default = "tenth")]
+        amplitude: f32,
+        #[serde(default = "one")]
+        wavelength: f32,
+        #[serde(default = "one")]
+        speed: f32,
+        #[serde(default)]
+        flutter: f32,
+    },
+    /// Melt the mesh onto the bottom of its box: by `amount` (0 to 1, keyable) points sink
+    /// toward the floor, unevenly by seeded noise, and spread outward there by `spread`.
+    Melt {
+        #[serde(default = "half")]
+        amount: f32,
+        #[serde(default = "half")]
+        spread: f32,
+        #[serde(default)]
+        seed: u32,
+    },
+    /// Push every point out along its normal by `amount` (in by a negative amount), so the mesh
+    /// swells or thins evenly.
+    Inflate {
+        #[serde(default = "tenth")]
+        amount: f32,
+    },
     /// Move each point `amount` times the value of `expr` along `along`. The formula reads `x`,
     /// `y`, `z` (the point in the deformer's frame), `r` (its distance from the deformer's
     /// origin), `t` (its height through the box, 0 at the bottom and 1 at the top), `i` and `n`
@@ -382,6 +415,9 @@ pub const KINDS: &[&str] = &[
     "along_spline",
     "explode",
     "formula",
+    "wind",
+    "melt",
+    "inflate",
 ];
 
 impl Deformer {
@@ -405,6 +441,9 @@ impl Deformer {
             "along_spline" => Deformer::AlongSpline { axis: Along::Y, offset: 0.0, stretch: true, roll: 0.0 },
             "explode" => Deformer::Explode { strength: 0.5, distance: 1.0, spin: 90.0, gravity: 0.0, seed: 1 },
             "formula" => Deformer::Formula { expr: default_formula(), along: Along::Normal, amount: 1.0 },
+            "wind" => Deformer::Wind { amplitude: 0.1, wavelength: 1.0, speed: 1.0, flutter: 0.0 },
+            "melt" => Deformer::Melt { amount: 0.5, spread: 0.5, seed: 1 },
+            "inflate" => Deformer::Inflate { amount: 0.1 },
             _ => return None,
         })
     }
@@ -429,6 +468,9 @@ impl Deformer {
             Deformer::AlongSpline { .. } => "along_spline",
             Deformer::Explode { .. } => "explode",
             Deformer::Formula { .. } => "formula",
+            Deformer::Wind { .. } => "wind",
+            Deformer::Melt { .. } => "melt",
+            Deformer::Inflate { .. } => "inflate",
         }
     }
 
@@ -478,6 +520,7 @@ impl Deformer {
         match self {
             // A text scan, not a parse: this runs on every cache-key check.
             Deformer::Formula { expr, .. } => modelcraft_anim::expr::mentions(expr, "time") || modelcraft_anim::expr::mentions(expr, "frame"),
+            Deformer::Wind { speed, .. } => *speed != 0.0,
             _ => false,
         }
     }
@@ -534,6 +577,7 @@ impl Deformer {
             // Runs on the whole mesh after the stack ([`explode`]).
             Deformer::Explode { .. } => {}
             Deformer::Formula { expr, along, amount } => formula(pts, cx, expr, *along, *amount),
+            Deformer::Inflate { amount } => inflate(pts, cx, *amount),
             _ => self.pointwise(pts, cx),
         }
     }
@@ -550,6 +594,7 @@ impl Deformer {
         let h = (hi.y - lo.y).max(1e-6);
         let mean_r = local.iter().map(|p| p.length()).sum::<f32>() / local.len() as f32;
         let mid_y = (lo.y + hi.y) * 0.5;
+        let seconds = if cx.time.seconds.is_finite() { (cx.time.seconds % 1.0e6) as f32 } else { 0.0 };
         let f = |p: Vec3| -> Vec3 {
             let t_raw = (p.y - lo.y) / h;
             let t = if limits.mode == LimitMode::Unlimited { t_raw } else { t_raw.clamp(0.0, 1.0) };
@@ -594,6 +639,22 @@ impl Deformer {
                     let a = finite(amount).clamp(-0.95, 10.0);
                     let side = 1.0 / (1.0 + a).sqrt();
                     Vec3::new(p.x * side, mid_y + (p.y - mid_y) * (1.0 + a), p.z * side)
+                }
+                Deformer::Wind { amplitude, wavelength, speed, flutter } => {
+                    let len = finite(wavelength).abs().max(1e-3);
+                    let phase = std::f32::consts::TAU * (p.x / len - finite(speed) * seconds / len);
+                    let wave = phase.sin() + finite(flutter) * (phase * 3.7 + p.y * 2.3).sin();
+                    p + Vec3::Z * (finite(amplitude) * t.max(0.0) * wave)
+                }
+                Deformer::Melt { amount, spread, seed } => {
+                    let a = finite(amount).clamp(0.0, 1.0);
+                    // Each point sinks by its own share: between 60 % and 100 % of the amount.
+                    let sink = (a * (0.6 + 0.4 * fbm(p * 1.7, 2, seed))).clamp(0.0, 1.0);
+                    let y = lo.y + (p.y - lo.y) * (1.0 - sink);
+                    // Spread most where the point ends up near the floor.
+                    let low = 1.0 - ((y - lo.y) / h).clamp(0.0, 1.0);
+                    let k = 1.0 + finite(spread).clamp(0.0, 100.0) * a * low;
+                    Vec3::new(p.x * k, y, p.z * k)
                 }
                 // The smoothing, displacement and wrapping deformers never reach here.
                 _ => p,
@@ -802,6 +863,29 @@ fn displace(pts: &mut [Vec3], cx: &Context, amplitude: f32, scale: f32, octaves:
             DisplaceSource::Field => (w, 1.0),
         };
         *p += normals[i] * (height * amplitude * mask);
+    }
+}
+
+/// The inflate deformer: every point moves `amount` along its normal (as the points are now),
+/// weighted by the fields and the box.
+fn inflate(pts: &mut [Vec3], cx: &Context, amount: f32) {
+    let amount = finite(amount);
+    let normals: Vec<Vec3> = match cx.topology {
+        Some(m) if m.vertex_count() == pts.len() => {
+            let mut tmp = m.clone();
+            if tmp.set_positions(pts).is_ok() { tmp.vertex_normals() } else { radial(pts) }
+        }
+        _ => radial(pts),
+    };
+    let w = weights(pts, cx);
+    // Normals are in mesh space; the amount is in the deformer's units, so scale it by how the
+    // deformer's frame sizes things (its average axis scale).
+    let back = cx.to_local.inverse();
+    let unit = (back.x_axis.truncate().length() + back.y_axis.truncate().length() + back.z_axis.truncate().length()) / 3.0;
+    let unit = if unit.is_finite() { unit } else { 1.0 };
+    for (i, p) in pts.iter_mut().enumerate() {
+        let n = normals.get(i).copied().unwrap_or(Vec3::ZERO);
+        *p += n * (amount * unit * w.get(i).copied().unwrap_or(0.0));
     }
 }
 
@@ -1356,6 +1440,79 @@ mod tests {
     }
 
     #[test]
+    fn wind_waves_the_top_and_leaves_the_base_and_runs_with_the_time() {
+        let m = cylinder();
+        let at = |seconds: f64| {
+            let mut pts = m.positions().to_vec();
+            let one = |_: Vec3| 1.0;
+            let d = Deformer::Wind { amplitude: 0.2, wavelength: 2.0, speed: 1.0, flutter: 0.0 };
+            d.apply_points(
+                &mut pts,
+                &Context {
+                    to_local: Mat4::IDENTITY,
+                    limits: Limits::default(),
+                    weight: &one,
+                    topology: Some(&m),
+                    rest: None,
+                    target: None,
+                    time: Time { frame: seconds * 24.0, seconds },
+                    curve: None,
+                },
+            );
+            pts
+        };
+        let (lo, hi) = m.positions().iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+        let now = at(0.0);
+        for (p, q) in m.positions().iter().zip(&now) {
+            // Only Z moves, by at most the amplitude times the height through the box.
+            assert!((p.x - q.x).abs() < 1e-6 && (p.y - q.y).abs() < 1e-6);
+            let t = (p.y - lo) / (hi - lo);
+            assert!((q.z - p.z).abs() <= 0.2 * t + 1e-5);
+            if (p.y - lo).abs() < 1e-6 {
+                assert!((q.z - p.z).abs() < 1e-6, "the base stays put");
+            }
+        }
+        assert!(now.iter().zip(m.positions()).any(|(q, p)| (q.z - p.z).abs() > 0.05), "the top moves");
+        // Half a wavelength later (one second at speed 1 over wavelength 2) the wave has flipped.
+        let later = at(1.0);
+        for ((a, b), p) in now.iter().zip(&later).zip(m.positions()) {
+            assert!(((a.z - p.z) + (b.z - p.z)).abs() < 1e-4);
+        }
+        assert!(Deformer::Wind { amplitude: 0.1, wavelength: 1.0, speed: 1.0, flutter: 0.0 }.is_time_dependent());
+        assert!(!Deformer::Wind { amplitude: 0.1, wavelength: 1.0, speed: 0.0, flutter: 0.0 }.is_time_dependent());
+    }
+
+    #[test]
+    fn melt_sinks_points_to_the_floor_and_spreads_them_there() {
+        let m = cylinder();
+        let (lo, hi) = m.positions().iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+        let half = run(Deformer::Melt { amount: 0.5, spread: 1.0, seed: 3 }, &m, Limits::default());
+        let full = run(Deformer::Melt { amount: 1.0, spread: 1.0, seed: 3 }, &m, Limits::default());
+        let none = run(Deformer::Melt { amount: 0.0, spread: 1.0, seed: 3 }, &m, Limits::default());
+        assert_eq!(none, m.positions().to_vec(), "no amount, no melt");
+        let top = |pts: &[Vec3]| pts.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!(top(&half) < hi - 0.1 && top(&half) > lo, "half melted sinks");
+        assert!(top(&full) < top(&half), "more melts further");
+        // Nothing goes below the floor, and the bottom spreads wider than it was.
+        assert!(full.iter().all(|p| p.y >= lo - 1e-5));
+        let width = |pts: &[Vec3]| pts.iter().map(|p| Vec2::new(p.x, p.z).length()).fold(0.0, f32::max);
+        assert!(width(&full) > width(m.positions()) + 0.1);
+        // The same seed melts the same way.
+        assert_eq!(full, run(Deformer::Melt { amount: 1.0, spread: 1.0, seed: 3 }, &m, Limits::default()));
+    }
+
+    #[test]
+    fn inflate_moves_every_point_along_its_normal() {
+        let m = Primitive::Sphere { radius: 1.0, segments: 16, rings: 8 }.build().unwrap();
+        let out = run(Deformer::Inflate { amount: 0.25 }, &m, Limits::default());
+        for q in &out {
+            assert!((q.length() - 1.25).abs() < 0.05, "{}", q.length());
+        }
+        let thin = run(Deformer::Inflate { amount: -0.25 }, &m, Limits::default());
+        assert!(thin.iter().all(|q| (q.length() - 0.75).abs() < 0.05));
+    }
+
+    #[test]
     fn bulge_swells_the_middle_by_its_formula_and_leaves_the_ends() {
         let m = cylinder();
         let out = run(Deformer::Bulge { amount: 0.5 }, &m, Limits::default());
@@ -1639,7 +1796,7 @@ mod tests {
         /// Whatever the numbers, a deformer leaves every point finite and the topology alone.
         #[test]
         fn any_deformer_with_any_numbers_keeps_points_finite(
-            kind in 0usize..13, a in any_f32(), b in any_f32(), n in any::<u32>(), seed in any::<u32>(),
+            kind in 0usize..16, a in any_f32(), b in any_f32(), n in any::<u32>(), seed in any::<u32>(),
             mode in 0usize..3, fit in any::<bool>(), size in any_f32(), w in any_f32(),
         ) {
             let m = Primitive::Sphere { radius: 1.0, segments: 8, rings: 6 }.build().unwrap();
@@ -1656,6 +1813,9 @@ mod tests {
                 9 => Deformer::DeltaSmooth { iterations: n % 200, strength: a },
                 10 => Deformer::Displace { amplitude: a, scale: b, octaves: n, seed, source: if n % 2 == 0 { DisplaceSource::Noise } else { DisplaceSource::Field } },
                 11 => Deformer::ShrinkWrap { mode: if n % 2 == 0 { WrapMode::Closest } else { WrapMode::Project }, offset: a },
+                13 => Deformer::Wind { amplitude: a, wavelength: b, speed: a * b, flutter: b },
+                14 => Deformer::Melt { amount: a, spread: b, seed },
+                15 => Deformer::Inflate { amount: a },
                 _ => Deformer::Formula { expr: format!("x / (y - {b}) * {a} + i / n"), along: Along::ALL[n as usize % 5], amount: a },
             };
             let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size), whole_group: false };
@@ -1663,7 +1823,7 @@ mod tests {
             let weight = move |_: Vec3| w;
             let mut pts = m.positions().to_vec();
             let rest = pts.clone();
-            d.apply_points(&mut pts, &Context { to_local: Mat4::IDENTITY, limits, weight: &weight, topology: Some(&m), rest: Some(&rest), target: Some(&target), time: Time::default(), curve: None });
+            d.apply_points(&mut pts, &Context { to_local: Mat4::IDENTITY, limits, weight: &weight, topology: Some(&m), rest: Some(&rest), target: Some(&target), time: Time { frame: f64::from(b) * 24.0, seconds: f64::from(b) }, curve: None });
             prop_assert!(pts.iter().all(|p| p.is_finite()), "{d:?}");
             let mut out = m.clone();
             prop_assert!(out.set_positions(&pts).is_ok());

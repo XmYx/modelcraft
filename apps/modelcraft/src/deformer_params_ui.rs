@@ -107,6 +107,24 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             }
             Deformer::Wrap { strength, .. } => vec![drag_k(ui, "deformer.strength", strength, 0.01, -10.0..=10.0, tl!("Strength"))],
             Deformer::Formula { amount, .. } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -1000.0..=1000.0, tl!("Amount"))],
+            Deformer::Wind { amplitude, wavelength, speed, flutter } => vec![
+                drag_k(ui, "deformer.amplitude", amplitude, 0.005, -1000.0..=1000.0, tl!("Amplitude")),
+                drag_k(ui, "deformer.wavelength", wavelength, 0.01, 0.001..=1000.0, tl!("Wavelength")),
+                drag_k(ui, "deformer.speed", speed, 0.01, -1000.0..=1000.0, tl!("Speed")),
+                drag_k(ui, "deformer.flutter", flutter, 0.01, 0.0..=10.0, tl!("Flutter")),
+            ],
+            Deformer::Melt { amount, spread, seed } => {
+                let mut v = vec![
+                    drag_k(ui, "deformer.amount", amount, 0.005, 0.0..=1.0, tl!("Amount")),
+                    drag_k(ui, "deformer.spread", spread, 0.01, 0.0..=100.0, tl!("Spread")),
+                ];
+                ui.label(tl!("Seed"));
+                let r = ui.add(egui::DragValue::new(seed).speed(0.2));
+                set_name(ui, &r, tl!("Seed"));
+                v.push(r);
+                v
+            }
+            Deformer::Inflate { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.005, -1000.0..=1000.0, tl!("Amount"))],
             Deformer::AlongSpline { offset, roll, .. } => {
                 vec![
                     drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")),
