@@ -6,6 +6,7 @@
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::uvfill::{self, StripEdge};
 use crate::{MAX_RESULT_FACES, OpError, OpResult, PolyMesh, Polygon, rebuild};
 
 /// Largest thickness accepted.
@@ -59,7 +60,7 @@ pub fn thicken(m: &PolyMesh, amount: f32, direction: Direction) -> OpResult {
     positions.extend(m.positions().iter().zip(&normals).map(|(p, n)| *p - *n * in_by));
     let has_uvs = m.has_uvs();
     let mut polys: Vec<Polygon> = Vec::with_capacity(m.face_count() * 2);
-    let mut rim: Vec<(u32, u32, Vec2, Vec2, u32)> = Vec::new();
+    let mut rim: Vec<(StripEdge, u32)> = Vec::new();
     for f in 0..m.face_count() as u32 {
         let hes: Vec<u32> = m.face_half_edges(f).collect();
         let verts: Vec<u32> = hes.iter().map(|h| m.origin(*h)).collect();
@@ -73,21 +74,34 @@ pub fn thicken(m: &PolyMesh, amount: f32, direction: Direction) -> OpResult {
         polys.push(make(verts.clone(), uvs.clone()));
         // The inner wall faces the other way: the same corners, in reverse, on the inner copy.
         polys.push(make(verts.iter().rev().map(|v| v + nv).collect(), uvs.iter().rev().copied().collect()));
-        for (k, h) in hes.iter().enumerate() {
+        for h in &hes {
             if m.is_boundary_edge(m.edge_of(*h)) {
-                let next = (k + 1) % hes.len();
-                let (ua, ub) = if has_uvs { (uvs[k], uvs[next]) } else { (Vec2::ZERO, Vec2::ZERO) };
-                rim.push((m.origin(*h), m.dest(*h), ua, ub, patch));
+                rim.push((StripEdge::of_corner(m, *h), patch));
             }
         }
     }
     // Rim strips: outer copy to inner copy along every border edge, facing away from the sheet.
-    for (a, b, ua, ub, patch) in rim {
+    // Their UVs start on the border face's edge and unfold away from it by the rim's width.
+    let strips: Vec<StripEdge> = rim.iter().map(|r| r.0).collect();
+    let density = if has_uvs { uvfill::density_or_default(m) } else { 1.0 };
+    let dirs = if has_uvs { uvfill::strip_dirs(&strips, density) } else { Vec::new() };
+    let width = |v: u32| {
+        let at = |i: u32| positions.get(i as usize).copied().unwrap_or_default();
+        let w = at(v).distance(at(v + nv));
+        if w.is_finite() { w } else { 0.0 }
+    };
+    let mut rim_polys = Vec::with_capacity(rim.len());
+    for (k, (e, patch)) in rim.iter().enumerate() {
+        let (a, b) = (e.a, e.b);
         let verts = vec![a, a + nv, b + nv, b];
-        let mut p = if has_uvs { Polygon::with_uvs(verts, vec![ua, ua, ub, ub]) } else { Polygon::new(verts) };
-        p.patch = patch;
-        polys.push(p);
+        let mut p = match dirs.get(k) {
+            Some(d) => Polygon::with_uvs(verts, vec![e.ua, e.ua + d.0 * width(a), e.ub + d.1 * width(b), e.ub]),
+            None => Polygon::new(verts),
+        };
+        p.patch = *patch;
+        rim_polys.push(p);
     }
+    polys.extend(rim_polys);
     if polys.len() > MAX_RESULT_FACES {
         return Err(OpError::TooLarge(polys.len()));
     }
@@ -170,5 +184,25 @@ mod tests {
             prop_assert!(closed(&t), "{}", p.kind());
             prop_assert!(t.face_count() >= m.face_count() * 2);
         }
+    }
+
+    #[test]
+    fn rims_unfold_from_the_border_with_square_cells() {
+        let p = Primitive::Plane { width: 2.0, depth: 2.0, segments: 2 }.build().unwrap();
+        let t = thicken(&p, 0.3, Direction::Outward).unwrap();
+        assert!(crate::testutil::uvs_usable(&t));
+        // The rims come after both sheets and run along the border, then across it.
+        for f in 2 * p.face_count() as u32..t.face_count() as u32 {
+            assert!(t.face_len(f) == 4 && crate::testutil::square_cells(&t, f, 0.02), "rim {f}");
+        }
+    }
+
+    #[test]
+    fn rims_of_degenerate_uvs_stay_finite() {
+        let mut p = Primitive::Plane { width: 2.0, depth: 2.0, segments: 1 }.build().unwrap();
+        let n = p.corner_count();
+        p.set_uvs(&vec![Vec2::ZERO; n]).unwrap();
+        let t = thicken(&p, f32::INFINITY, Direction::Both).unwrap();
+        assert!(t.corner_uvs().iter().all(|u| u.is_finite()));
     }
 }

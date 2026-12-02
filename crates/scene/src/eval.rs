@@ -649,6 +649,19 @@ fn same_step(a: &Step, b: &Step) -> bool {
 
 /// Run one history step, collecting in `warnings` what went less well than asked (see
 /// [`Evaluated::warnings`]).
+/// Even remesh that keeps a textured mesh textured: the new quads take their UVs from the closest
+/// points of the old surface, one source UV island per quad (so a quad never straddles a seam).
+/// A source too large for the transfer gives the quads without UVs, as the remesh itself does.
+pub fn even_remesh_keeping_uvs(m: &PolyMesh, cell: f32) -> Result<PolyMesh, OpError> {
+    let mut out = modelcraft_ops::remesh::even_remesh(m, cell)?;
+    if m.has_uvs()
+        && let Ok((uvs, _)) = modelcraft_uv::transfer_uvs(m, &out, &modelcraft_uv::TransferOptions::default())
+    {
+        out.set_uvs(&uvs)?;
+    }
+    Ok(out)
+}
+
 fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Result<PolyMesh, OpError> {
     let (nv, ne, nf) = (m.vertex_count(), m.edge_count(), m.face_count());
     match op {
@@ -925,7 +938,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             }
             Ok(out)
         }
-        StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
+        StepOp::EvenRemesh { cell } => even_remesh_keeping_uvs(m, *cell),
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),

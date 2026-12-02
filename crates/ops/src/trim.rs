@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3};
 
-use crate::{OpError, OpResult, PolyMesh, Polygon, rebuild};
+use crate::{OpError, OpResult, PolyMesh, Polygon, rebuild, uvfill};
 
 /// Signed distances closer to the plane than this share of the mesh size count as on it.
 const ON_PLANE: f32 = 1e-6;
@@ -120,6 +120,8 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
     }
     if cap {
         let patch = (0..m.face_count() as u32).map(|f| m.patch(f)).max().unwrap_or(0).saturating_add(1);
+        let density = uvfill::density_or_default(m);
+        let mut placer = uvfill::Placer::beside(m);
         let mut starts: Vec<u32> = next.keys().copied().collect();
         starts.sort_unstable();
         let mut seen: HashMap<u32, ()> = HashMap::with_capacity(next.len());
@@ -145,10 +147,24 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
             if !closed || ring.len() < 3 {
                 continue;
             }
+            // UVs: each cap is a new island, projected onto its plane at the mesh's texel
+            // density and placed beside the existing UVs (the centre's UV last).
+            let centre = ring.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).sum::<Vec3>() / ring.len() as f32;
+            let mut cap_uv: HashMap<u32, Vec2> = HashMap::new();
+            let mut centre_uv = Vec2::ZERO;
+            if uv_mode {
+                let outline: Vec<Vec3> = ring.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+                let mut points = outline.clone();
+                points.push(centre);
+                let mut uvs = uvfill::planar(&outline, &points, density);
+                placer.place(&mut uvs);
+                centre_uv = uvs.pop().unwrap_or_default();
+                cap_uv.extend(ring.iter().copied().zip(uvs));
+            }
             let mut add = |verts: Vec<u32>| {
                 let k = verts.len();
                 let mut p = Polygon::new(verts);
-                p.uvs = uv_mode.then(|| vec![Vec2::ZERO; k]);
+                p.uvs = uv_mode.then(|| p.verts.iter().map(|v| cap_uv.get(v).copied().unwrap_or(centre_uv)).collect());
                 // Caps are new faces: white, as `PolyMesh` gives new faces.
                 p.colors = color_mode.then(|| vec![[1.0; 4]; k]);
                 p.patch = patch;
@@ -158,7 +174,6 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
                 add(ring);
                 continue;
             }
-            let centre = ring.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).sum::<Vec3>() / ring.len() as f32;
             pos.push(centre);
             let c = (pos.len() - 1) as u32;
             for i in 0..ring.len() {
@@ -263,5 +278,22 @@ mod tests {
         assert_eq!(out.has_uvs(), m.has_uvs());
         let most = (0..m.face_count() as u32).map(|f| m.patch(f)).max().unwrap();
         assert_eq!((0..out.face_count() as u32).map(|f| out.patch(f)).max().unwrap(), most + 1);
+    }
+
+    #[test]
+    fn caps_get_a_planar_island_at_the_texel_density() {
+        let m = ball();
+        let want = crate::uvfill::texel_density(&m).unwrap().powi(2);
+        let out = trim_plane(&m, Vec3::new(0.0, 0.2, 0.0), Vec3::Y, true).unwrap();
+        assert!(crate::testutil::uvs_usable(&out));
+        let cap = (0..out.face_count() as u32).map(|f| out.patch(f)).max().unwrap();
+        let caps: Vec<u32> = (0..out.face_count() as u32).filter(|f| out.patch(*f) == cap).collect();
+        assert!(!caps.is_empty());
+        let (_, hi) = crate::uvfill::uv_bounds(&m).unwrap();
+        for f in caps {
+            let r = crate::testutil::uv_ratio(&out, f);
+            assert!((r / want - 1.0).abs() < 0.02, "cap face {f}: {r} against {want}");
+            assert!(out.face_half_edges(f).all(|h| out.uv(h).x > hi.x), "beside the old UVs");
+        }
     }
 }

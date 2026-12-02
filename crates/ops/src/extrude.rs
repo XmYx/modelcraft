@@ -7,6 +7,7 @@ use glam::{Vec2, Vec3};
 use modelcraft_mesh::NONE;
 
 use crate::edit::{polys_of, push};
+use crate::uvfill::{self, StripEdge};
 use crate::{OpError, OpResult, PolyMesh, Polygon, clean_selection, rebuild};
 
 /// Most rows a wall may be divided into.
@@ -72,6 +73,7 @@ pub fn extrude_faces_with(m: &PolyMesh, faces: &[u32], opts: &ExtrudeOptions) ->
     let in_sel: HashSet<u32> = sel.iter().copied().collect();
     let (mut pos, mut polys) = polys_of(m);
     let uv_mode = m.has_uvs();
+    let density = if uv_mode { uvfill::density_or_default(m) } else { 1.0 };
     // Ring r (0 = the original, rows = the end) of every extruded vertex: `rings[v][r]`.
     // Individual mode keys by (face, corner) instead, so it builds its own table.
     if o.individual {
@@ -105,14 +107,21 @@ pub fn extrude_faces_with(m: &PolyMesh, faces: &[u32], opts: &ExtrudeOptions) ->
             cap.patch = m.patch(f);
             cap_polys.push((f, cap));
             let nn = hs.len();
+            // The walls of this face unfold from its own UVs (each face on its own: the faces
+            // around it get walls of their own).
+            let strips: Vec<StripEdge> = hs.iter().map(|h| StripEdge::of_corner(m, *h)).collect();
+            let dirs = if uv_mode { uvfill::strip_dirs(&strips, density) } else { Vec::new() };
+            let len = |c: &Vec<u32>| wall_length(&pos, c);
+            let lens: Vec<f32> = table.iter().map(len).collect();
             for i in 0..nn {
                 let j = (i + 1) % nn;
                 let (Some(ci), Some(cj)) = (table.get(i), table.get(j)) else { continue };
                 for r in 0..rows {
                     let (Some(&a0), Some(&b0), Some(&b1), Some(&a1)) = (ci.get(r), cj.get(r), cj.get(r + 1), ci.get(r + 1)) else { continue };
                     let mut w = Polygon::new(vec![a0, b0, b1, a1]);
-                    if uv_mode {
-                        w.uvs = Some(wall_uvs(m, hs.get(i).copied().unwrap_or(0), r, rows));
+                    if let (true, Some(e), Some(d)) = (uv_mode, strips.get(i), dirs.get(i)) {
+                        let (la, lb) = (lens.get(i).copied().unwrap_or(0.0), lens.get(j).copied().unwrap_or(0.0));
+                        w.uvs = Some(wall_uvs(e, *d, (la, lb), r, rows));
                     }
                     w.patch = m.patch(f);
                     walls.push(w);
@@ -186,34 +195,49 @@ pub fn extrude_faces_with(m: &PolyMesh, faces: &[u32], opts: &ExtrudeOptions) ->
         }
     }
     polys.retain(|p| p.verts.len() >= 3);
-    for &f in &sel {
-        for h in m.face_half_edges(f) {
-            let other = m.face_of(m.twin(h));
-            if other != NONE && in_sel.contains(&other) {
-                continue;
+    // The border of the region: every half-edge of a selected face whose other side is not
+    // selected gets a wall.
+    let border: Vec<(u32, u32)> = sel
+        .iter()
+        .flat_map(|&f| m.face_half_edges(f).map(move |h| (h, f)))
+        .filter(|(h, _)| {
+            let other = m.face_of(m.twin(*h));
+            other == NONE || !in_sel.contains(&other)
+        })
+        .collect();
+    let strips: Vec<StripEdge> = border.iter().map(|(h, _)| StripEdge::of_corner(m, *h)).collect();
+    let dirs = if uv_mode { uvfill::strip_dirs(&strips, density) } else { Vec::new() };
+    for (k, (h, f)) in border.iter().enumerate() {
+        let (a, b) = (m.origin(*h), m.dest(*h));
+        let (Some(ca), Some(cb)) = (table.get(&a), table.get(&b)) else { continue };
+        let lens = (wall_length(&pos, ca), wall_length(&pos, cb));
+        for r in 0..rows {
+            let (Some(&a0), Some(&b0), Some(&b1), Some(&a1)) = (ca.get(r), cb.get(r), cb.get(r + 1), ca.get(r + 1)) else { continue };
+            let mut p = Polygon::new(vec![a0, b0, b1, a1]);
+            if let (true, Some(e), Some(d)) = (uv_mode, strips.get(k), dirs.get(k)) {
+                p.uvs = Some(wall_uvs(e, *d, lens, r, rows));
             }
-            let (a, b) = (m.origin(h), m.dest(h));
-            let (Some(ca), Some(cb)) = (table.get(&a), table.get(&b)) else { continue };
-            for r in 0..rows {
-                let (Some(&a0), Some(&b0), Some(&b1), Some(&a1)) = (ca.get(r), cb.get(r), cb.get(r + 1), ca.get(r + 1)) else { continue };
-                let mut p = Polygon::new(vec![a0, b0, b1, a1]);
-                if uv_mode {
-                    p.uvs = Some(wall_uvs(m, h, r, rows));
-                }
-                p.patch = m.patch(f);
-                polys.push(p);
-            }
+            p.patch = m.patch(*f);
+            polys.push(p);
         }
     }
     rebuild(pos, polys)
 }
 
-/// UVs of wall row `r` of `rows` along half-edge `h`: the edge's own UVs, stepping down.
-fn wall_uvs(m: &PolyMesh, h: u32, r: usize, rows: usize) -> Vec<Vec2> {
-    let (ua, ub) = (m.uv(h), m.uv(m.next(h)));
-    let step = Vec2::new(0.0, 0.05 / rows as f32);
-    let (lo, hi) = (step * r as f32, step * (r + 1) as f32);
-    vec![ua - lo, ub - lo, ub - hi, ua - hi]
+/// How far the column of ring points `col` (the original point first, the end last) reaches.
+fn wall_length(pos: &[Vec3], col: &[u32]) -> f32 {
+    let at = |i: Option<&u32>| i.and_then(|v| pos.get(*v as usize)).copied().unwrap_or_default();
+    let l = at(col.first()).distance(at(col.last()));
+    if l.is_finite() { l } else { 0.0 }
+}
+
+/// UVs of wall row `r` of `rows` (row `rows` is the end, next to the cap) along border edge `e`:
+/// the end row takes the cap's own edge UVs, and the wall unfolds away from the cap in UV space
+/// by its length in the model (`dirs` carry the UV step per model unit), so a checker keeps its
+/// squares.
+fn wall_uvs(e: &StripEdge, dirs: (Vec2, Vec2), lens: (f32, f32), r: usize, rows: usize) -> Vec<Vec2> {
+    let at = |base: Vec2, dir: Vec2, len: f32, row: usize| base + dir * (len * (rows - row.min(rows)) as f32 / rows.max(1) as f32);
+    vec![at(e.ua, dirs.0, lens.0, r), at(e.ub, dirs.1, lens.1, r), at(e.ub, dirs.1, lens.1, r + 1), at(e.ua, dirs.0, lens.0, r + 1)]
 }
 
 /// Extrude edges on the border of an open mesh: each gets a new quad wall and the edge moves
@@ -275,14 +299,21 @@ pub fn extrude_edges(m: &PolyMesh, edges: &[u32], distance: f32, lift: f32) -> O
         let p = m.position(v) + d * distance / cos + n.normalize_or_zero() * lift;
         copy.insert(v, push(&mut pos, p));
     }
-    for (a, b, f, hf) in walls {
+    let density = uvfill::density_or_default(m);
+    // hf runs b → a along the face: its strip edge starts at b.
+    let strips: Vec<StripEdge> = if m.has_uvs() { walls.iter().map(|w| StripEdge::of_corner(m, w.3)).collect() } else { Vec::new() };
+    let dirs = uvfill::strip_dirs(&strips, density);
+    for (k, (a, b, f, _)) in walls.into_iter().enumerate() {
         let (Some(&a2), Some(&b2)) = (copy.get(&a), copy.get(&b)) else { continue };
         let mut p = Polygon::new(vec![a, b, b2, a2]);
-        if m.has_uvs() {
-            let (ub, ua) = (m.uv(hf), m.uv(m.next(hf)));
-            // hf runs b → a; the wall runs a → b.
-            let down = Vec2::new(0.0, 0.05);
-            p.uvs = Some(vec![ua, ub, ub - down, ua - down]);
+        if let (Some(e), Some(d)) = (strips.get(k), dirs.get(k)) {
+            // The strip runs b → a along the face; the wall's base a → b is the same edge, and
+            // the wall grows away from the face from length 0 (its base) to the pushed edge.
+            let len = |v: u32, v2: u32| {
+                let l = pos.get(v as usize).copied().unwrap_or_default().distance(pos.get(v2 as usize).copied().unwrap_or_default());
+                if l.is_finite() { l } else { 0.0 }
+            };
+            p.uvs = Some(vec![e.ub, e.ua, e.ua + d.0 * len(b, b2), e.ub + d.1 * len(a, a2)]);
         }
         p.patch = m.patch(f);
         polys.push(p);
@@ -426,5 +457,57 @@ mod tests {
         let m = extrude_edges(&g, &border, 0.3, 0.0).unwrap();
         let open = (0..m.edge_count() as u32).filter(|e| m.is_boundary_edge(*e)).count();
         assert_eq!(open, 8, "the new border has the same number of edges");
+    }
+
+    #[test]
+    fn walls_unfold_from_the_cap_with_square_cells() {
+        let c = cube();
+        for opts in [
+            ExtrudeOptions { distance: 1.0, ..Default::default() },
+            ExtrudeOptions { distance: 0.7, subdivisions: 3, ..Default::default() },
+            ExtrudeOptions { distance: 1.0, individual: true, ..Default::default() },
+        ] {
+            let m = extrude_faces_with(&c, &[0], &opts).unwrap();
+            assert!(uvs_usable(&m), "{opts:?}");
+            // The walls (the new faces) unfold at the cap edge's own UV density: a checker keeps
+            // square cells on them instead of a thin strip.
+            for f in c.face_count() as u32..m.face_count() as u32 {
+                assert!(square_cells(&m, f, 0.02), "{opts:?}: wall {f}");
+            }
+        }
+        // The wall rows that meet the cap use the cap's own edge UVs: no seam between cap and wall.
+        let m = extrude_faces_with(&c, &[0], &ExtrudeOptions { distance: 1.0, ..Default::default() }).unwrap();
+        let cap = 0u32;
+        for h in m.face_half_edges(cap) {
+            let wall = m.twin(h);
+            let (a, b) = (m.origin(h), m.dest(h));
+            let at = |f_h: u32, v: u32| m.face_half_edges(m.face_of(f_h)).find(|x| m.origin(*x) == v).map(|x| m.uv(x)).unwrap();
+            assert!(at(wall, a).distance(m.uv(h)) < 1e-5 && at(wall, b).distance(m.uv(m.next(h))) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn border_edge_walls_unfold_with_square_cells() {
+        let g = grid();
+        let border: Vec<u32> = (0..g.edge_count() as u32).filter(|e| g.is_boundary_edge(*e)).collect();
+        let m = extrude_edges(&g, &border[..2], 0.5, 0.0).unwrap();
+        assert!(uvs_usable(&m));
+        for f in g.face_count() as u32..m.face_count() as u32 {
+            assert!(square_cells(&m, f, 0.02), "wall {f}");
+        }
+    }
+
+    #[test]
+    fn hostile_uvs_give_finite_walls() {
+        // All UVs zero (no texel density) and huge ones: the walls still get finite UVs.
+        for v in [0.0f32, 1e30] {
+            let mut c = cube();
+            let n = c.corner_count();
+            c.set_uvs(&vec![glam::Vec2::splat(v); n]).unwrap();
+            for o in [ExtrudeOptions { distance: 1.0, ..Default::default() }, ExtrudeOptions { distance: 1.0, individual: true, ..Default::default() }] {
+                let m = extrude_faces_with(&c, &[0, 1], &o).unwrap();
+                assert!(m.corner_uvs().iter().all(|u| u.is_finite()), "{v}");
+            }
+        }
     }
 }

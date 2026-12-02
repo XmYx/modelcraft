@@ -440,3 +440,29 @@ fn a_plate_with_a_grid_of_holes_has_the_right_volume() {
     acc.validate().unwrap();
     assert!((vol(&acc) - (100.0 - hole_volume)).abs() < 1e-2, "{} vs {}", vol(&acc), 100.0 - hole_volume);
 }
+
+#[test]
+fn a_boolean_with_one_uv_less_input_keeps_uvs() {
+    let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+    let mut ball = Primitive::Sphere { radius: 1.2, segments: 16, rings: 8 }.build().unwrap();
+    ball.clear_uvs();
+    let want = crate::uvfill::texel_density(&cube).unwrap().powi(2);
+    for (a, b) in [(&cube, &ball), (&ball, &cube)] {
+        for op in [BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect] {
+            let m = combine(a, b, op).unwrap();
+            assert!(m.has_uvs(), "{op:?}");
+            assert!(m.corner_uvs().iter().all(|u| u.is_finite()));
+            // Most of the surface keeps the cube's texel density (the ball's box projection too).
+            let (mut good, mut total) = (0.0f32, 0.0f32);
+            for f in 0..m.face_count() as u32 {
+                let area = crate::uvfill::face_area(&m, f);
+                total += area;
+                let r = crate::uvfill::face_uv_area(&m, f) / area.max(1e-12);
+                if r > want * 0.3 && r < want * 1.01 {
+                    good += area;
+                }
+            }
+            assert!(good > total * 0.95, "{op:?}: {good} of {total}");
+        }
+    }
+}

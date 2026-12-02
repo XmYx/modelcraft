@@ -383,7 +383,9 @@ pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> O
     }
     let mut poly = Polygon::new(ids);
     if m.has_uvs() {
-        poly.uvs = Some(vec![Vec2::ZERO; poly.verts.len()]);
+        // A new island: the polygon projected onto its plane at the mesh's texel density.
+        let pts: Vec<Vec3> = poly.verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+        poly.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), &mut crate::uvfill::Placer::beside(m)));
     }
     polys.push(poly);
     rebuild(pos, polys)
@@ -597,5 +599,15 @@ mod tests {
         assert!(add_polygon(&c, &[nan, nan, nan], None).is_err());
         let many: Vec<PenPoint> = (0..MAX_PEN_POINTS + 1).map(|i| PenPoint::Position { p: Vec3::new(i as f32, 0.0, 0.0) }).collect();
         assert!(add_polygon(&c, &many, None).is_err());
+    }
+
+    #[test]
+    fn a_pen_face_gets_a_planar_island() {
+        let c = crate::edit::delete_faces(&cube(), &[0]).unwrap();
+        let e = (0..c.edge_count() as u32).find(|e| c.is_boundary_edge(*e)).unwrap();
+        let lp = crate::select::boundary_loop(&c, e).unwrap();
+        let pts: Vec<PenPoint> = lp.iter().map(|v| PenPoint::Vertex { v: *v }).collect();
+        let m = add_polygon(&c, &pts, None).unwrap();
+        assert!(crate::testutil::uvs_usable(&m));
     }
 }

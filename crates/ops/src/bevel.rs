@@ -212,7 +212,7 @@ pub fn bevel_edges_with(m: &PolyMesh, edges: &[u32], opts: &BevelOptions) -> OpR
             expand_edges(p, &expand);
         }
     }
-    fill_new_holes(&mut polys, orig_verts, &touched, uv_mode);
+    fill_new_holes(&mut polys, &pos, orig_verts, &touched, uv_mode.then(|| (crate::uvfill::density_or_default(m), crate::uvfill::Placer::beside(m))));
     compact(pos, polys)
 }
 
@@ -286,13 +286,14 @@ pub fn bevel_vertices(m: &PolyMesh, verts: &[u32], width: f32) -> OpResult {
         polys.push(p);
     }
     // The ring of new points around each cut vertex is the only open border: close it.
-    fill_new_holes(&mut polys, orig_verts, &HashSet::new(), uv_mode);
+    fill_new_holes(&mut polys, &pos, orig_verts, &HashSet::new(), uv_mode.then(|| (crate::uvfill::density_or_default(m), crate::uvfill::Placer::beside(m))));
     compact(pos, polys)
 }
 
 /// Close boundary loops made only of vertices created by the operation (index ≥ `first_new`)
-/// or vertices it touched.
-fn fill_new_holes(polys: &mut Vec<Polygon>, first_new: u32, touched: &HashSet<u32>, uv_mode: bool) {
+/// or vertices it touched. With `uv` (the texel density and where to put new islands) each fill
+/// gets a planar UV island.
+fn fill_new_holes(polys: &mut Vec<Polygon>, pos: &[Vec3], first_new: u32, touched: &HashSet<u32>, mut uv: Option<(f32, crate::uvfill::Placer)>) {
     let mut directed: HashSet<(u32, u32)> = HashSet::new();
     for p in polys.iter() {
         let n = p.verts.len();
@@ -334,7 +335,11 @@ fn fill_new_holes(polys: &mut Vec<Polygon>, first_new: u32, touched: &HashSet<u3
         }
         if ok && lp.len() >= 3 && lp.iter().any(|v| *v >= first_new) && lp.iter().all(|v| *v >= first_new || touched.contains(v)) {
             let mut p = Polygon::new(lp.clone());
-            p.uvs = uv_mode.then(|| vec![Vec2::ZERO; lp.len()]);
+            // A new island: the corner projected onto its plane at the mesh's texel density.
+            p.uvs = uv.as_mut().map(|(density, placer)| {
+                let pts: Vec<Vec3> = lp.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+                crate::uvfill::planar_island(&pts, *density, placer)
+            });
             polys.push(p);
         }
     }
@@ -454,5 +459,18 @@ mod tests {
         let g = Primitive::Plane { width: 2.0, depth: 2.0, segments: 2 }.build().unwrap();
         let border = (0..g.vertex_count() as u32).find(|v| g.is_boundary_vertex(*v)).unwrap();
         assert_eq!(bevel_vertices(&g, &[border], 0.1).unwrap(), g);
+    }
+
+    #[test]
+    fn bevel_corners_get_a_planar_island() {
+        let c = cube();
+        let m = bevel_vertices(&c, &[0], 0.4).unwrap();
+        assert!(crate::testutil::uvs_usable(&m), "the corner triangle has UV area");
+        // Beveling every edge: the corner triangles are filled holes and get an island each.
+        let all: Vec<u32> = (0..c.edge_count() as u32).collect();
+        let m = crate::edit::bevel_edges(&c, &all, 0.2).unwrap();
+        let corners: Vec<u32> = (0..m.face_count() as u32).filter(|f| m.face_len(*f) == 3).collect();
+        assert_eq!(corners.len(), 8);
+        assert!(corners.iter().all(|f| crate::uvfill::face_uv_area(&m, *f) > 1e-6));
     }
 }
