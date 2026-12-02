@@ -1771,7 +1771,7 @@ mod tests {
         assert!(top(&full) < top(&half), "more melts further");
         // Nothing goes below the floor, and the bottom spreads wider than it was.
         assert!(full.iter().all(|p| p.y >= lo - 1e-5));
-        let width = |pts: &[Vec3]| pts.iter().map(|p| Vec2::new(p.x, p.z).length()).fold(0.0, f32::max);
+        let width = |pts: &[Vec3]| pts.iter().map(|p| glam::Vec2::new(p.x, p.z).length()).fold(0.0, f32::max);
         assert!(width(&full) > width(m.positions()) + 0.1);
         // The same seed melts the same way.
         assert_eq!(full, run(Deformer::Melt { amount: 1.0, spread: 1.0, seed: 3 }, &m, Limits::default()));
