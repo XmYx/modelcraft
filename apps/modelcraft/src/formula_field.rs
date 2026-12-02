@@ -116,6 +116,7 @@ pub(crate) fn number(ui: &mut Ui, path: &str, name: &str, value: &mut f32, speed
             }
         };
         let r = drag(ui, value, Some(&parser));
+        key_marker::field_menu(ui, &r, path, *value);
         let typed: Option<String> = ui.data(|d| d.get_temp(pending));
         if let Some(text) = typed
             && !r.has_focus()
@@ -160,6 +161,7 @@ pub(crate) fn number(ui: &mut Ui, path: &str, name: &str, value: &mut f32, speed
         n.set_description(desc);
     });
     r = r.on_hover_text(description);
+    key_marker::field_menu(ui, &r, path, *value);
     if r.has_focus() {
         ui.data_mut(|d| d.insert_temp(eid, text.clone()));
     } else {
