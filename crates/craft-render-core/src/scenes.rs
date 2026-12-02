@@ -1,12 +1,15 @@
 //! Built-in scenes, made in code, for tests and benchmarks. None of them comes from another
 //! renderer's sample files.
 
+use std::sync::Arc;
+
 use craft_texture::{Image, Kind};
 use glam::{Mat4, Vec3};
 
 use crate::camera::Camera;
 use crate::light::Light;
 use crate::material::Material;
+use crate::medium::{Field, Grid, Medium};
 use crate::scene::{Scene, SceneBuilder, SceneError};
 use crate::shapes::{MeshData, cuboid, quad, uv_sphere};
 use crate::sky::Sky;
@@ -253,6 +256,164 @@ pub fn studio() -> Result<Scene, SceneError> {
     Ok(b.build())
 }
 
+/// A repeatable value in `0..1` for a lattice point.
+fn lattice(x: i32, y: i32, z: i32) -> f32 {
+    let h = crate::sampler::hash_combine(crate::sampler::hash_combine(x as u32, y as u32), z as u32);
+    (h >> 8) as f32 * (1.0 / 16_777_216.0)
+}
+
+/// Smooth noise in `0..1`: lattice values blended with a smooth step, four octaves (the
+/// fractal sum of Perlin, "An Image Synthesizer", 1985, over value noise).
+fn turbulence(p: Vec3) -> f32 {
+    let (mut sum, mut scale, mut q) = (0.0, 0.5, p);
+    for _ in 0..4 {
+        let base = q.floor();
+        let f = q - base;
+        let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+        let (x, y, z) = (base.x as i32, base.y as i32, base.z as i32);
+        let corner = |dx: i32, dy: i32, dz: i32| lattice(x.wrapping_add(dx), y.wrapping_add(dy), z.wrapping_add(dz));
+        let along_x = |dy: i32, dz: i32| corner(0, dy, dz) + (corner(1, dy, dz) - corner(0, dy, dz)) * f.x;
+        let along_y = |dz: i32| along_x(0, dz) + (along_x(1, dz) - along_x(0, dz)) * f.y;
+        sum += scale * (along_y(0) + (along_y(1) - along_y(0)) * f.z);
+        scale *= 0.5;
+        q = q * 2.03 + Vec3::splat(17.0);
+    }
+    sum / 0.9375
+}
+
+/// The fields of a small fire in a box one unit wide and two high, with its base in the middle
+/// of the floor of the box: where it burns, how hot, and the smoke above it. Shapes and numbers
+/// are our own; nothing is simulated.
+fn fire_fields(resolution: u32) -> Result<(Field, Field, Field), SceneError> {
+    let n = resolution.clamp(8, 256);
+    let dims = [n, 2 * n, n];
+    // Height above the base and distance from the axis, the axis swaying with height.
+    let place = |i: u32, j: u32, k: u32| {
+        let p = (Vec3::new(i as f32, j as f32, k as f32) + 0.5) / n as f32 - Vec3::new(0.5, 0.0, 0.5);
+        let sway = Vec3::new(turbulence(Vec3::new(p.y * 3.0, 1.5, 0.0)) - 0.5, 0.0, turbulence(Vec3::new(4.5, p.y * 3.0, 2.5)) - 0.5) * (0.25 * p.y);
+        let r = Vec3::new(p.x - sway.x, 0.0, p.z - sway.z).length();
+        (p, r)
+    };
+    // Tongues of flame: a cone that narrows upwards, its edge broken up by noise that rises.
+    let burning = |i: u32, j: u32, k: u32| {
+        let (p, r) = place(i, j, k);
+        let height = 0.75 + 0.2 * turbulence(Vec3::new(p.x * 9.0, 3.5, p.z * 9.0));
+        if p.y >= height {
+            return 0.0;
+        }
+        let radius = 0.2 * (1.0 - p.y / height).powf(0.7) + 0.02;
+        let edge = 0.55 + 0.9 * turbulence(Vec3::new(p.x * 11.0, p.y * 6.0 - 2.0, p.z * 11.0));
+        (1.0 - r / (radius * edge)).clamp(0.0, 1.0)
+    };
+    let flame = Grid::from_fn(dims, |i, j, k| burning(i, j, k).powf(0.6))?;
+    // Hottest in the core near the base, cooling towards the tips and the edge.
+    let temperature = Grid::from_fn(dims, |i, j, k| {
+        let core = burning(i, j, k);
+        if core <= 0.0 { 0.0 } else { 1150.0 + 800.0 * core * (1.0 - 0.5 * place(i, j, k).0.y) }
+    })?;
+    // Smoke starts above the flame and spreads as it rises.
+    let smoke = Grid::from_fn(dims, |i, j, k| {
+        let (p, r) = place(i, j, k);
+        if p.y < 0.45 {
+            return 0.0;
+        }
+        let radius = 0.07 + 0.2 * (p.y - 0.45);
+        let wisps = turbulence(Vec3::new(p.x * 7.0, p.y * 4.0, p.z * 7.0));
+        let column = (1.0 - r / radius).clamp(0.0, 1.0) * ((p.y - 0.45) / 0.3).min(1.0) * ((2.0 - p.y) / 0.4).clamp(0.0, 1.0);
+        (column * (wisps * 2.2 - 0.5)).max(0.0)
+    })?;
+    Ok((Field::Grid(Arc::new(flame)), Field::Grid(Arc::new(temperature)), Field::Grid(Arc::new(smoke))))
+}
+
+/// A camp fire at dusk: logs on the ground, flames coloured by their temperature and a column of
+/// smoke, lit by the fire and a dim sky. `resolution` is the number of voxels across the fire.
+pub fn campfire(resolution: u32) -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    b.set_environment(Vec3::new(0.012, 0.016, 0.03));
+    let ground = b.add_material(Material { base_color: Vec3::new(0.32, 0.27, 0.2), specular_roughness: 0.9, ..Material::default() })?;
+    let wood = b.add_material(Material { base_color: Vec3::new(0.18, 0.1, 0.05), specular_roughness: 0.8, ..Material::default() })?;
+    let stone = b.add_material(Material { base_color: Vec3::splat(0.35), specular_roughness: 0.7, ..Material::default() })?;
+    b.add_mesh(&quad(Vec3::new(-20.0, 0.0, -20.0), Vec3::Z * 40.0, Vec3::X * 40.0), Mat4::IDENTITY, ground)?;
+    let log = cuboid(Vec3::new(-0.45, 0.0, -0.06), Vec3::new(0.45, 0.12, 0.06));
+    for i in 0..5 {
+        let turn = Mat4::from_rotation_y(i as f32 * 1.256) * Mat4::from_rotation_z(0.22);
+        b.add_mesh(&log, Mat4::from_translation(Vec3::new(0.0, 0.01, 0.0)) * turn, wood)?;
+    }
+    let rock = uv_sphere(Vec3::ZERO, 0.16, 24, 12);
+    for i in 0..9 {
+        let a = i as f32 * 0.698;
+        let squash = Mat4::from_scale(Vec3::new(1.0, 0.6 + 0.3 * lattice(i, 1, 0), 0.8 + 0.4 * lattice(i, 2, 0)));
+        b.add_mesh(&rock, Mat4::from_translation(Vec3::new(a.cos() * 0.75, 0.07, a.sin() * 0.75)) * squash, stone)?;
+    }
+    let (flame, temperature, smoke) = fire_fields(resolution)?;
+    let fire_box = Mat4::from_translation(Vec3::new(-0.6, 0.05, -0.6)) * Mat4::from_scale(Vec3::new(1.2, 2.4, 1.2));
+    // The flames: glowing gas with a little soot in it.
+    b.add_medium(&Medium {
+        placement: fire_box,
+        density: flame.clone(),
+        absorption: Vec3::splat(0.6),
+        scattering: Vec3::splat(0.2),
+        anisotropy: 0.0,
+        emission: Vec3::splat(40.0),
+        flame,
+        temperature: Some(temperature),
+        blackbody_reference: 1700.0,
+    })?;
+    // The smoke: dark, and scattering a little more blue than red as fine soot does.
+    b.add_medium(&Medium {
+        placement: fire_box,
+        density: smoke,
+        absorption: Vec3::splat(5.0),
+        scattering: Vec3::new(5.0, 5.5, 6.5),
+        anisotropy: 0.3,
+        ..Medium::in_box(Vec3::ZERO, Vec3::ONE)
+    })?;
+    b.set_camera(Camera { eye: Vec3::new(0.0, 1.1, 4.2), target: Vec3::new(0.0, 0.9, 0.0), fov_y: 36f32.to_radians(), ..Camera::default() });
+    Ok(b.build())
+}
+
+/// The Cornell box filled with a thin mist, so the light's cone and the blocks' shadows show in
+/// the air.
+pub fn misty_box() -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let white = b.add_material(Material::diffuse(Vec3::splat(0.73)))?;
+    let red = b.add_material(Material::diffuse(Vec3::new(0.63, 0.065, 0.05)))?;
+    let green = b.add_material(Material::diffuse(Vec3::new(0.14, 0.45, 0.09)))?;
+    let light = b.add_material(Material::emitter(Vec3::new(34.0, 24.0, 8.0)))?;
+    let shade = b.add_material(Material::diffuse(Vec3::splat(0.05)))?;
+    let id = Mat4::IDENTITY;
+    let (x, y, z) = (Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z * 2.0);
+    let o = Vec3::new(-1.0, 0.0, -1.0);
+    b.add_mesh(&quad(o, z, x), id, white)?;
+    b.add_mesh(&quad(o + y, x, z), id, white)?;
+    b.add_mesh(&quad(o, x, y), id, white)?;
+    b.add_mesh(&quad(o, y, z), id, red)?;
+    b.add_mesh(&quad(o + x, z, y), id, green)?;
+    b.add_mesh(&quad(Vec3::new(-0.25, 1.998, -0.25), Vec3::X * 0.5, Vec3::Z * 0.5), id, light)?;
+    // A shade around the light narrows it to a cone.
+    for (corner, along) in [
+        (Vec3::new(-0.3, 1.6, -0.3), Vec3::X),
+        (Vec3::new(0.3, 1.6, 0.3), -Vec3::X),
+        (Vec3::new(0.3, 1.6, -0.3), Vec3::Z),
+        (Vec3::new(-0.3, 1.6, 0.3), -Vec3::Z),
+    ] {
+        b.add_mesh(&quad(corner, along * 0.6, Vec3::Y * 0.4), id, shade)?;
+    }
+    let ball = b.add_material(Material { transmission_weight: 1.0, specular_roughness: 0.0, ..Material::default() })?;
+    b.add_mesh(&uv_sphere(Vec3::new(0.35, 0.35, 0.3), 0.35, 64, 32), id, ball)?;
+    let block = cuboid(Vec3::new(-0.3, 0.0, -0.3), Vec3::new(0.3, 1.0, 0.3));
+    b.add_mesh(&block, Mat4::from_translation(Vec3::new(-0.35, 0.0, -0.3)) * Mat4::from_rotation_y(0.3) * Mat4::from_scale(Vec3::new(1.0, 1.2, 1.0)), white)?;
+    b.add_medium(&Medium { scattering: Vec3::splat(0.35), anisotropy: 0.2, ..Medium::in_box(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0)) })?;
+    b.set_camera(Camera {
+        eye: Vec3::new(0.0, 1.0, 4.6),
+        target: Vec3::new(0.0, 1.0, 0.0),
+        fov_y: 36f32.to_radians(),
+        focus_distance: 4.6,
+        ..Camera::default()
+    });
+    Ok(b.build())
+}
+
 /// A pool of water on a tiled floor in sunlight: a closed slab of water whose top carries small
 /// waves (so the floor shows caustics), seen at an angle so both the refracted floor and the
 /// depth tint read, beside a glass of water. The water test scene.
@@ -344,6 +505,8 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         "studio" => studio(),
         "water" => water(),
         "furnace" => furnace(Material::metal(Vec3::ONE, 0.5)),
+        "campfire" => campfire(64),
+        "mist" => misty_box(),
         _ => return None,
     })
 }
