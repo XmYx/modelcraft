@@ -608,16 +608,7 @@ fn apply_modifiers(scene: &Scene, id: ObjectId, seed: u32, set: &mut modelcraft_
             continue;
         }
         // The fields inside the modifier weigh each clone, seen in the generator's space.
-        let mut stack = modelcraft_field::FieldStack::new();
-        let to_modifier = o.transform.matrix().inverse();
-        for c in scene.children(m) {
-            if let Some(f) = scene.get(c)
-                && f.visible
-                && let ObjectKind::Field { field } = &f.kind
-            {
-                stack.push(f.transform.matrix().inverse() * to_modifier, field.clone());
-            }
-        }
+        let stack = scene.field_stack_from(m, o.transform.matrix().inverse());
         if let Some(problem) = modifier.problem(set.instances.len()) {
             problems.push(format!("{} was skipped: {problem}", o.name));
             continue;
