@@ -133,6 +133,8 @@ mod path_follow_tests;
 #[cfg(test)]
 mod picture_effector_tests;
 #[cfg(test)]
+mod playback_tests;
+#[cfg(test)]
 mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
