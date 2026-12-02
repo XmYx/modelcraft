@@ -122,6 +122,9 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+mod lattice_pick_ui;
+#[cfg(test)]
+mod lattice_pick_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
