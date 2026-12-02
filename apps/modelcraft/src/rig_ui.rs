@@ -46,10 +46,12 @@ pub enum RigAction {
     MakeCharacterSet,
     KeyCharacterSet,
     CharacterSets,
+    AddFaceRig,
+    AddShapeSliders,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    pub const ALL: [RigAction; 38] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -86,6 +88,8 @@ impl RigAction {
         RigAction::MakeCharacterSet,
         RigAction::KeyCharacterSet,
         RigAction::CharacterSets,
+        RigAction::AddFaceRig,
+        RigAction::AddShapeSliders,
     ];
 
     pub fn label(self) -> String {
@@ -126,6 +130,8 @@ impl RigAction {
             RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
             RigAction::KeyCharacterSet => tl!("Key Character Set"),
             RigAction::CharacterSets => tl!("Character Sets"),
+            RigAction::AddFaceRig => tl!("Add Face Rig to Head Joint"),
+            RigAction::AddShapeSliders => tl!("Add Sliders for Blend Shapes"),
         }
     }
 
@@ -167,6 +173,8 @@ impl RigAction {
             RigAction::MakeCharacterSet => "rig.make_character_set",
             RigAction::KeyCharacterSet => "rig.key_character_set",
             RigAction::CharacterSets => "rig.character_sets",
+            RigAction::AddFaceRig => "rig.add_face_rig",
+            RigAction::AddShapeSliders => "rig.add_shape_sliders",
         }
     }
 
@@ -342,6 +350,24 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             if app.run(Command::Rig(cmd)) {
                 app.status =
                     crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
+            }
+        }
+        RigAction::AddFaceRig => {
+            let Some(head) = app.active().filter(|id| is_joint(app, *id)) else {
+                app.status = tl!("Select the head joint to add a face rig under it");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddFaceRig { head, size: None })) {
+                app.status = tl!("Face rig added: move the eyes target to aim the eyes, turn the jaw control to open the mouth");
+            }
+        }
+        RigAction::AddShapeSliders => {
+            let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
+                app.status = tl!("Select a mesh with blend shapes to add sliders for them");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddShapeSliders { mesh, size: None })) {
+                app.status = crate::tlf!("Sliders added beside the mesh ({summary}): raise a knob to turn its shape on", summary = app.status.clone());
             }
         }
         _ => crate::constraint_ui::act(app, a),

@@ -17,6 +17,7 @@ pub mod control;
 pub mod deformer_weights;
 mod deformers;
 mod document;
+pub mod face;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -101,6 +102,8 @@ mod copy_weights_tests;
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
+#[cfg(test)]
+mod face_tests;
 #[cfg(test)]
 mod formats_tests;
 #[cfg(test)]
