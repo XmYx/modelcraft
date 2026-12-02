@@ -525,6 +525,7 @@ fn a_smoothing_tag_sets_the_shading_normals_and_removing_it_gives_them_back() {
     assert_eq!(d.scene.smoothing_angle(a), Some(modelcraft_scene::organize::MAX_SMOOTHING_ANGLE));
     run(&mut d, &format!(r#"{{"cmd":"organize","op":"remove_tag","ids":[{}],"kind":"smoothing"}}"#, a.0));
     assert!(!d.eval.evaluate(&d.scene, a).mesh.has_custom_normals(), "without the tag the mesh shades automatically again");
+}
 
 #[test]
 fn a_display_colour_is_clamped_saved_and_cleared() {
