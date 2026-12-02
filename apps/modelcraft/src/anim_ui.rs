@@ -130,10 +130,11 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    EditMotionPath,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 20] = [
+    pub const ALL: [AnimAction; 21] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -154,6 +155,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::EditMotionPath,
     ];
 
     pub fn label(self) -> String {
@@ -178,6 +180,7 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::EditMotionPath => tl!("Edit Motion Path"),
         }
     }
 
@@ -203,6 +206,7 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::EditMotionPath => "anim.edit_motion_path",
         }
     }
 
@@ -227,7 +231,8 @@ impl AnimAction {
             | AnimAction::SelectAllKeys
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
-            | AnimAction::CapturePreview => return None,
+            | AnimAction::CapturePreview
+            | AnimAction::EditMotionPath => return None,
         })
     }
 }
@@ -329,6 +334,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
@@ -470,6 +476,7 @@ fn ghost_lines(app: &ModelApp, out: &mut Vec<([f32; 3], [f32; 3], [f32; 4])>) {
                             out.push((a.to_array(), b.to_array(), color));
                         }
                     }
+                    None if crate::motion_path_ui::mesh_ghost(app, id, frame, color, out) => {}
                     None => {
                         for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
                             let d = world.transform_vector3(axis) * 0.25;

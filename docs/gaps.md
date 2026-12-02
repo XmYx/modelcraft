@@ -231,8 +231,10 @@ Limits of what exists:
   saved as JSON, not as a blob.
 - Animation layers: the Key Sheet and Curve Editor show the active layer only; a layer's weight
   curve is keyed and cleared from the panel but has no row in the editors.
-- Motion paths are drawn, not edited. Ghosts come from the curves (constraints do not show in
-  them) and draw joints as bones and other objects as axis crosses, not as meshes.
+- Motion paths are edited at their position keys (numbers in the Motion Path window, or by
+  dragging a key mark); points between keys follow the curves. Ghosts come from the curves
+  (constraints do not show in them); a mesh ghost is the mesh's current shape, placed by the
+  object's transform on that frame, so a mesh that changes shape over time is ghosted rigidly.
 - Pasting keys with one other object selected goes onto that object; there is no paste that
   replaces a time range or ripples later keys.
 - The Curve Editor's value range is fitted to the shown curves or set by hand (numbers, zoom

@@ -417,12 +417,12 @@ fn layer_solo_lock_keyed_weight_value_zoom_and_ghosts() {
     h.get_by_role_and_label(Role::Button, "Fit Values").click();
     h.run();
     assert!(h.state().anim.value_range.is_none());
-    // Ghosts: three before and three after, a cross of three lines each.
+    // Ghosts: three before and three after; a mesh is drawn by its edges (a cube has 12).
     h.state_mut().anim.show_paths = false;
     assert!(crate::anim_ui::path_lines(h.state()).is_empty());
     palette(&mut h, "Show Ghosts");
     assert_eq!(h.state().status, "Ghosts shown for selected moving objects");
-    assert_eq!(crate::anim_ui::path_lines(h.state()).len(), 6 * 3);
+    assert_eq!(crate::anim_ui::path_lines(h.state()).len(), 6 * 12);
     palette(&mut h, "Show Ghosts");
     assert!(crate::anim_ui::path_lines(h.state()).is_empty());
 }

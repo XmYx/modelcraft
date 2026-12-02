@@ -53,6 +53,13 @@ pub enum AnimCommand {
         #[serde(default)]
         value: Option<f64>,
     },
+    /// Move a point of an object's motion path: key its position at `frame` so that its origin
+    /// is at `position` (world space) on that frame, through its animated parents.
+    SetPathPoint {
+        id: ObjectId,
+        frame: f64,
+        position: [f32; 3],
+    },
     /// Key position, rotation and scale of objects at once.
     KeyTransform {
         ids: Vec<ObjectId>,
@@ -293,6 +300,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("key_layer_weight", "Key a layer's weight: layer, frame?, value?, clear? (removes its weight keys)"),
     ("move_layer", "Move a layer up or down the stack: layer, delta"),
     ("set_attr", "Set a numeric attribute by path without keying it: id, path, value"),
+    ("set_path_point", "Move a motion-path point: key the position at frame so the origin is at position [x,y,z] in world space"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -307,6 +315,7 @@ impl AnimCommand {
     pub fn label(&self) -> String {
         match self {
             AnimCommand::SetKey { .. } => "Set key",
+            AnimCommand::SetPathPoint { .. } => "Move path point",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
@@ -375,6 +384,25 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
                 return Err(SceneError::NoObject(*id).into());
             }
             scene.set_key(*id, path, frame.unwrap_or(now), *value)?;
+        }
+        AnimCommand::SetPathPoint { id, frame, position } => {
+            let p = glam::Vec3::from_array(*position);
+            if !frame.is_finite() || !p.is_finite() {
+                return invalid("a path point needs a finite frame and position");
+            }
+            let t = scene.transform_at(*id, *frame).ok_or(SceneError::NoObject(*id))?;
+            let o = scene.get(*id).ok_or(SceneError::NoObject(*id))?;
+            let parent = o.parent.map_or(glam::Mat4::IDENTITY, |q| scene.world_matrix_at(q, *frame));
+            let to_parent = parent.inverse();
+            // The origin sits at translation + (rotation, scale) applied to minus the pivot.
+            let offset = glam::Mat4::from_scale_rotation_translation(t.scale, t.rotation, glam::Vec3::ZERO).transform_point3(-o.pivot);
+            let local = to_parent.transform_point3(p) - offset;
+            if !to_parent.is_finite() || !local.is_finite() {
+                return invalid("the parent has no size on that frame");
+            }
+            for (path, v) in ["translate.x", "translate.y", "translate.z"].into_iter().zip(local.to_array()) {
+                scene.set_key(*id, path, *frame, Some(f64::from(v)))?;
+            }
         }
         AnimCommand::KeyTransform { ids, frame, translate, rotate, scale } => {
             if ids.is_empty() {
