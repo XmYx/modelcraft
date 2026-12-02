@@ -10,6 +10,7 @@ use modelcraft_render::buffers::LineVertex;
 use modelcraft_render::buffers::{self, MeshVertex};
 use modelcraft_render::gpu::{DrawItem, Frame, GpuMesh, GpuTexture, Renderer, Target};
 use modelcraft_render::hair_gpu::{GpuHair, HairDraw};
+use modelcraft_render::subdiv_gpu::{GpuSubdivision, StencilTable};
 
 /// One object to draw: a cached mesh (`key`) or the sculpt mesh (`None`).
 pub struct DrawSpec {
@@ -53,6 +54,18 @@ struct HairEntry {
     used: u64,
 }
 
+/// The high bit marks a key of a GPU-subdivided Smooth Cage (the rest is its object id); other
+/// keys are mesh allocations, which never have it set.
+const CAGE_KEY: usize = 1 << (usize::BITS - 1);
+
+/// A Smooth Cage subdivided on the GPU.
+struct CageEntry {
+    topo: u64,
+    change: Option<u64>,
+    gpu: GpuSubdivision,
+    used: u64,
+}
+
 pub struct GpuState {
     pub rs: egui_wgpu::RenderState,
     pub renderer: Renderer,
@@ -66,6 +79,9 @@ pub struct GpuState {
     /// Base-colour textures of material graphs, by the graph's address (kept alive here), with
     /// the frame they were last used; `None` when the graph has no base-colour map.
     textures: HashMap<usize, (Arc<modelcraft_engine::scene::matgraph::Graph>, Option<GpuTexture>, u64)>,
+    /// Smooth Cages subdivided on the GPU, by object: the cage topology, the last cage drawn and
+    /// the GPU's refined mesh.
+    cages: HashMap<u64, CageEntry>,
     frame: u64,
     /// Time of the last sculpt upload, milliseconds (status bar and benchmarks).
     pub upload_ms: f32,
@@ -84,6 +100,7 @@ impl GpuState {
             sculpt_view: (0, Vec::new()),
             hairs: HashMap::new(),
             textures: HashMap::new(),
+            cages: HashMap::new(),
             frame: 0,
             upload_ms: 0.0,
             uploaded_vertices: 0,
@@ -96,6 +113,7 @@ impl GpuState {
         // Drop meshes no view drew for a while.
         self.meshes.retain(|_, (_, _, used)| f.saturating_sub(*used) < 30);
         self.hairs.retain(|_, e| f.saturating_sub(e.used) < 30);
+        self.cages.retain(|_, e| f.saturating_sub(e.used) < 30);
         self.textures.retain(|_, e| f.saturating_sub(e.2) < 120);
     }
 
@@ -191,6 +209,50 @@ impl GpuState {
         key
     }
 
+    /// Draw the Smooth Cage `object` by GPU subdivision: returns the key of its refined mesh, or
+    /// `None` when the GPU cannot take it (the caller draws the CPU's mesh). The stencils are
+    /// built when the cage's topology or level count changes; otherwise a changed cage only
+    /// uploads its points.
+    pub fn subdivided(&mut self, object: u64, cage: &crate::gpu_cage::Cage) -> Option<usize> {
+        let f = self.frame;
+        let topo = crate::gpu_cage::topology_key(&cage.mesh, cage.levels);
+        let (device, queue) = (&self.rs.device, &self.rs.queue);
+        if self.cages.get(&object).is_none_or(|e| e.topo != topo) {
+            // A new cage, or one whose faces, creases or levels changed: new stencils.
+            self.cages.remove(&object);
+            let (refined, s) = modelcraft_engine::ops::subdivide_stencil::stencils(&cage.mesh, cage.levels).ok()?;
+            let table = StencilTable { offsets: &s.offsets, indices: &s.indices, weights: &s.weights, cage_points: s.cage_points };
+            let gpu = GpuSubdivision::new(device, &refined, &table).ok()?;
+            self.cages.insert(object, CageEntry { topo, change: None, gpu, used: f });
+        }
+        let entry = self.cages.get_mut(&object)?;
+        if entry.change != Some(cage.change) {
+            if !entry.gpu.update(device, queue, cage.mesh.positions()) {
+                return None;
+            }
+            entry.change = Some(cage.change);
+        }
+        entry.used = f;
+        Some(CAGE_KEY | object as usize)
+    }
+
+    /// Smooth Cages currently subdivided on the GPU (tests).
+    #[cfg(test)]
+    pub fn gpu_cages(&self) -> usize {
+        self.cages.len()
+    }
+
+    /// The GPU's refined vertices of the Smooth Cage `object`, read back (tests).
+    #[cfg(test)]
+    pub fn cage_vertices(&self, object: u64) -> Option<Vec<modelcraft_render::MeshVertex>> {
+        self.cages.get(&object)?.gpu.read_vertices(&self.rs.device, &self.rs.queue)
+    }
+
+    /// The look the next views are shaded with.
+    pub fn set_look(&mut self, look: modelcraft_render::gpu::Look) {
+        self.renderer.set_look(look);
+    }
+
     /// Render a view into its target; returns the texture to show.
     pub fn draw(
         &mut self,
@@ -205,12 +267,13 @@ impl GpuState {
         hair: &[HairSpec],
     ) -> Option<egui::TextureId> {
         self.target(view, size)?;
-        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, rs, .. } = self;
+        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, cages, rs, .. } = self;
         let (target, id) = targets.get(&view)?;
         let draws = specs
             .iter()
             .filter_map(|s| {
                 let mesh = match s.key {
+                    Some(k) if k & CAGE_KEY != 0 => cages.get(&((k & !CAGE_KEY) as u64)).map(|e| e.gpu.mesh()),
                     Some(k) => meshes.get(&k).map(|e| &e.1),
                     None => sculpt.as_ref().map(|x| &x.3),
                 }?;
@@ -302,6 +365,19 @@ pub fn sculpt_view(mesh: &modelcraft_engine::sculpt::SculptMesh) -> (Vec<u32>, V
         indices.extend((0..3).filter_map(|j| tri.get((k + j) % 3).copied()));
     }
     (indices, claim.iter().map(|c| c.unwrap_or(0) as f32).collect())
+}
+
+/// One real GPU device at a time in the app's test binary. Tests that open a device (the
+/// display-mode pictures, the GPU subdivision check) hold this from before the device is made
+/// until after it is dropped: several devices made or dropped at once from one process have
+/// crashed inside a vendor driver on a busy machine (a SIGSEGV that kills the whole test binary,
+/// as `modelcraft-render`'s and craft-render-gpu's tests found too). Do not remove it to speed
+/// the tests up.
+#[cfg(test)]
+pub(crate) fn gpu_test_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed while holding it leaves it poisoned; the next one still takes its turn.
+    TURN.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 #[cfg(test)]

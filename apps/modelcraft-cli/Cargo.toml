@@ -38,3 +38,8 @@ craft-atomic = { workspace = true }
 wgpu = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-exr = { workspace = true }
+craft-fonts-build = { workspace = true }
+epaint_default_fonts = { workspace = true }
+
+[build-dependencies]
+craft-fonts-build = { workspace = true }

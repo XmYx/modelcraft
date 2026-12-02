@@ -86,7 +86,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             }
             Deformer::Bulge { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -10.0..=10.0, tl!("Amount"))],
             Deformer::Squash { amount } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -0.95..=10.0, tl!("Amount"))],
-            Deformer::Smooth { iterations, strength } | Deformer::DeltaSmooth { iterations, strength } => {
+            Deformer::Smooth { iterations, strength } | Deformer::DeltaSmooth { iterations, strength } | Deformer::Relax { iterations, strength } => {
                 vec![int(ui, iterations, 0..=MAX_SMOOTH_ITERATIONS, tl!("Passes")), drag_k(ui, "deformer.strength", strength, 0.01, 0.0..=1.0, tl!("Strength"))]
             }
             Deformer::Displace { amplitude, scale, octaves, seed, .. } => {
@@ -107,6 +107,25 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             }
             Deformer::Wrap { strength, .. } => vec![drag_k(ui, "deformer.strength", strength, 0.01, -10.0..=10.0, tl!("Strength"))],
             Deformer::Formula { amount, .. } => vec![drag_k(ui, "deformer.amount", amount, 0.01, -1000.0..=1000.0, tl!("Amount"))],
+            Deformer::AlongSpline { offset, roll, .. } => {
+                vec![
+                    drag_k(ui, "deformer.offset", offset, 0.005, -10.0..=10.0, tl!("Start on the spline")),
+                    drag_k(ui, "deformer.roll", roll, 0.5, -36_000.0..=36_000.0, tl!("Roll")),
+                ]
+            }
+            Deformer::Explode { strength, distance, spin, gravity, seed } => {
+                let mut v = vec![
+                    drag_k(ui, "deformer.strength", strength, 0.005, 0.0..=1.0, tl!("Strength")),
+                    drag_k(ui, "deformer.distance", distance, 0.01, -100_000.0..=100_000.0, tl!("Distance")),
+                    drag_k(ui, "deformer.spin", spin, 0.5, -36_000.0..=36_000.0, tl!("Spin")),
+                    drag_k(ui, "deformer.gravity", gravity, 0.01, -100_000.0..=100_000.0, tl!("Fall")),
+                ];
+                ui.label(tl!("Seed"));
+                let r = ui.add(egui::DragValue::new(seed).speed(0.2));
+                set_name(ui, &r, tl!("Seed"));
+                v.push(r);
+                v
+            }
         })
         .inner;
 
@@ -130,6 +149,37 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 discrete = true;
             }
         }
+        Deformer::AlongSpline { axis, stretch, .. } => {
+            let opts = [Along::X, Along::Y, Along::Z];
+            let labels: Vec<String> = opts.iter().map(|a| along_label(*a)).collect();
+            let cur = opts.iter().position(|a| a == axis).unwrap_or(1);
+            if let Some(i) = pick(ui, ("spline-axis", id.0), tl!("Along the spline"), cur, &labels) {
+                *axis = opts[i];
+                discrete = true;
+            }
+            discrete |= ui.checkbox(stretch, tl!("Fit to the spline's length")).changed();
+            // The target: a spline object.
+            let candidates: Vec<(ObjectId, String)> =
+                app.doc.scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Spline { .. })).map(|o| (o.id, o.name.clone())).collect();
+            let mut names = vec![tl!("None")];
+            names.extend(candidates.iter().map(|(_, n)| n.clone()));
+            let cur = tgt.and_then(|t| candidates.iter().position(|(i, _)| *i == t)).map_or(0, |p| p + 1);
+            if let Some(i) = pick(ui, ("spline-target", id.0), tl!("Spline"), cur, &names) {
+                if i == 0 {
+                    tgt = None;
+                    cleared = true;
+                } else {
+                    tgt = candidates.get(i - 1).map(|(c, _)| *c);
+                }
+                discrete = true;
+            }
+            if tgt.is_none() {
+                ui.label(RichText::new(tl!("Choose the spline to follow.")).color(theme::TEXT_DIM).small());
+            }
+        }
+        Deformer::Explode { .. } => {
+            ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::TEXT_DIM).small());
+        }
         Deformer::Collide { side, .. } => {
             let opts = [CollideSide::Outside, CollideSide::Inside];
             let labels: Vec<String> = opts.iter().map(|m| side_label(*m)).collect();
@@ -141,7 +191,8 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
         }
         _ => {}
     }
-    if q.needs_target() {
+    // The mesh a deformer works against (an along-spline deformer picks its spline above).
+    if q.needs_target() && !q.needs_curve() {
         // The target: any other mesh that is not inside this one.
         let mesh = app.doc.scene.get(id).and_then(|o| o.parent);
         let candidates: Vec<(ObjectId, String)> = app
@@ -210,9 +261,23 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
         }
     }
 
+    // Inside a group it may reach every mesh of the group (off, as before, it does nothing there).
+    let in_group = app.doc.scene.get(id).and_then(|o| o.parent).and_then(|p| app.doc.scene.get(p)).is_some_and(|p| matches!(p.kind, ObjectKind::Group));
+    if in_group {
+        let r = ui.checkbox(&mut lim.whole_group, tl!("Deform every mesh in the group"));
+        discrete |= r.changed();
+        if lim.whole_group {
+            ui.label(
+                RichText::new(tl!("Each mesh is deformed in this deformer's frame over its box size, so the group moves as one."))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+        }
+    }
+    let group_box = in_group && lim.whole_group;
     // The box and how far the deformer reaches.
     let mut box_drags: Vec<egui::Response> = Vec::new();
-    egui::CollapsingHeader::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(false).show(ui, |ui| {
+    egui::CollapsingHeader::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(group_box).show(ui, |ui| {
         let modes: Vec<String> = LIMIT_MODES.iter().map(|m| limit_label(m)).collect();
         let cur = LIMIT_MODES.iter().position(|m| *m == lim.mode.name()).unwrap_or(0);
         if let Some(i) = pick(ui, ("deformer-mode", id.0), tl!("Mode"), cur, &modes)
@@ -221,9 +286,11 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             lim.mode = m;
             discrete = true;
         }
-        let r = ui.checkbox(&mut lim.fit_to_parent, tl!("Fit to parent"));
-        discrete |= r.changed();
-        if !lim.fit_to_parent {
+        if !group_box {
+            let r = ui.checkbox(&mut lim.fit_to_parent, tl!("Fit to parent"));
+            discrete |= r.changed();
+        }
+        if group_box || !lim.fit_to_parent {
             let mut size: Vec3 = lim.size;
             box_drags.extend(vec3_row(ui, &tl!("Box size"), &mut size, 0.01));
             lim.size = size;
@@ -251,4 +318,5 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             id,
         );
     }
+    crate::deformer_weights_ui::section(app, ui, id);
 }

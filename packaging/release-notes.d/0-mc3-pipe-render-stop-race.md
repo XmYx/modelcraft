@@ -1,0 +1,1 @@
+- Render View: Stop now always stops; a pass finishing at that moment could leave the view showing a render in progress.

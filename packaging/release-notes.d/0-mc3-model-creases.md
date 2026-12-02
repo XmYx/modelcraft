@@ -1,0 +1,1 @@
+- Edges can be creased (they stay sharp when subdivided, fully or partly) and marked hard (the shading breaks across them): Mesh ▸ Set Crease, Mark Hard Edges.

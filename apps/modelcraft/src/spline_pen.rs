@@ -78,13 +78,15 @@ pub struct SplineUi {
     pub segment: usize,
     /// How big a chamfer or fillet is (scene units).
     pub corner: f32,
+    /// How far Offset moves a curve and how wide Outline makes it (scene units).
+    pub offset: f32,
     owner: Option<ObjectId>,
     drag: Option<Drag>,
 }
 
 impl Default for SplineUi {
     fn default() -> Self {
-        SplineUi { pen: None, selected: Vec::new(), segment: 0, corner: 0.2, owner: None, drag: None }
+        SplineUi { pen: None, selected: Vec::new(), segment: 0, corner: 0.2, offset: 0.1, owner: None, drag: None }
     }
 }
 

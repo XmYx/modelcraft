@@ -1,0 +1,1 @@
+- Plugin modules written in compiled languages can now read the scene and change it, within the permissions you granted the plugin; each change is one undo step.

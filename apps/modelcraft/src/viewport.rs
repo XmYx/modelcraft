@@ -85,7 +85,10 @@ pub(crate) fn world_ray(cam: &Camera, rect: Rect, p: Pos2) -> Ray {
 }
 
 /// Objects drawn as surfaces: meshes, cages, clone generators and particle systems, not cage inputs, groups or deformers.
-fn drawables(app: &ModelApp) -> Vec<ObjectId> {
+fn drawables(app: &ModelApp, i: usize) -> Vec<ObjectId> {
+    if !crate::view_header::shows(app, i, crate::view_header::Part::Geometry) {
+        return Vec::new();
+    }
     let scene = &app.doc.scene;
     scene
         .tree_order()
@@ -125,10 +128,15 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         let half = full.size() * 0.5;
         for i in 0..4 {
             let min = full.min + egui::vec2(if i % 2 == 1 { half.x } else { 0.0 }, if i >= 2 { half.y } else { 0.0 });
-            view_ui(app, ui, i, Rect::from_min_size(min, half).shrink(1.0));
+            let rect = Rect::from_min_size(min, half).shrink(1.0);
+            if i == app.active_view.min(3) {
+                crate::capture_ui::note_view(app, rect);
+            }
+            view_ui(app, ui, i, rect);
         }
     } else {
         let i = app.active_view.min(3);
+        crate::capture_ui::note_view(app, full);
         view_ui(app, ui, i, full);
     }
 }
@@ -488,7 +496,13 @@ fn apply_drag(app: &ModelApp, scene: &mut Scene, t: Vec3, r: Quat, s: Vec3, pivo
 fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) {
     // A rig tool (placing joints, painting weights) takes the pointer while it is on.
     if !is_nav(app, ui)
-        && (crate::rig_tools::input(app, ui, resp, i, rect) || crate::cut_ui::input(app, ui, resp, i, rect) || crate::paint_ui::input(app, ui, resp, i, rect))
+        && (crate::rig_tools::input(app, ui, resp, i, rect)
+            || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
+            || crate::clone_pick_ui::input(app, ui, resp, i, rect)
+            || crate::cut_ui::input(app, ui, resp, i, rect)
+            || crate::paint_ui::input(app, ui, resp, i, rect)
+            || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
@@ -638,7 +652,9 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     // A curve under the pointer is picked before the surfaces: splines have no surface to hit.
-    if let Some(spline) = crate::spline_ui::pick_curve(app, i, rect, at) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::Splines)
+        && let Some(spline) = crate::spline_ui::pick_curve(app, i, rect, at)
+    {
         if add {
             match app.selection.iter().position(|s| *s == spline) {
                 Some(p) => {
@@ -652,7 +668,9 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     // Lights and cameras are picked by their drawings, like joints.
-    if let Some(stage) = crate::stage_ui::pick(app, i, rect, at) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::LightsAndCameras)
+        && let Some(stage) = crate::stage_ui::pick(app, i, rect, at)
+    {
         if add {
             match app.selection.iter().position(|s| *s == stage) {
                 Some(p) => {
@@ -666,7 +684,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         return;
     }
     let mut best: Option<(f32, ObjectId)> = None;
-    for id in drawables(app) {
+    for id in drawables(app, i) {
         if app.doc.scene.get(id).is_some_and(|o| o.template) {
             continue;
         }
@@ -732,7 +750,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
         if app.mode == SelectMode::Object { app.selection.clear() } else { app.components.clear() }
     }
     if app.mode == SelectMode::Object {
-        for id in drawables(app) {
+        for id in drawables(app, i) {
             if app.doc.scene.get(id).is_some_and(|o| o.template) {
                 continue;
             }
@@ -769,7 +787,7 @@ fn box_select(app: &mut ModelApp, i: usize, rect: Rect, sel: Rect, add: bool) {
 
 // ---------------------------------------------------------------- sculpt input
 
-fn pressure(ui: &egui::Ui) -> f32 {
+pub(crate) fn pressure(ui: &egui::Ui) -> f32 {
     ui.input(|i| {
         i.raw.events.iter().rev().find_map(|e| match e {
             egui::Event::Touch { force: Some(f), .. } => Some(*f),
@@ -863,6 +881,21 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         }
     }
     if active && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
+        // A curve stroke lays its dabs now, each put back on the surface along its view
+        // direction (the smoothed line can cut a little under or over it).
+        let curve = if app.brush.kind.drags() { Vec::new() } else { app.stroke.as_mut().map(|st| st.maker.finish().dabs).unwrap_or_default() };
+        let reach = app.brush.radius * 4.0;
+        for mut d in curve {
+            if let Some(s) = &app.doc.sculpt
+                && let Some((t, _, _)) = s.mesh.raycast(d.center - d.view_dir * reach, d.view_dir)
+                && t <= reach * 2.0
+            {
+                let c = d.center - d.view_dir * reach + d.view_dir * t;
+                d.grab_delta += c - d.center;
+                d.center = c;
+            }
+            app.doc.stroke_dab(d);
+        }
         app.doc.stroke_end();
         app.stroke = None;
     }
@@ -876,16 +909,23 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     if i == app.active_view && aspect.is_finite() && aspect > 0.0 {
         app.uv.view_aspect = aspect;
     }
-    let ids = drawables(app);
+    let ids = drawables(app, i);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
     // Evaluate first (the GPU borrow below must not overlap the document's).
     let mut items: Vec<Item> = Vec::new();
+    // Smooth Cages the GPU subdivides: their item carries the cage (for overlays and display
+    // modes), and the CPU does not subdivide them.
+    let gpu_subdivide = app.gpu_subdivision && app.gpu.is_some();
+    let mut cages: Vec<(usize, crate::gpu_cage::Cage)> = Vec::new();
     for id in &ids {
         let w = app.doc.scene.world_matrix(*id);
         if Some(*id) == session {
             items.push((*id, None, w, WHITE));
+        } else if gpu_subdivide && let Some(cage) = crate::gpu_cage::cage_of(&app.doc.scene, &mut app.doc.eval, *id) {
+            items.push((*id, Some(cage.mesh.clone()), w, WHITE));
+            cages.push((items.len() - 1, cage));
         } else {
             let e = app.doc.eval.evaluate(&app.doc.scene, *id);
             match e.instances {
@@ -902,6 +942,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     lines.extend(extras.lines);
     overlay.extend(extras.overlay);
     let modes = extras.modes;
+    let look = app.views[i].options.look;
     let Some(g) = &mut app.gpu else {
         cpu_view(app, ui, i, rect, &items, &lines);
         return;
@@ -915,7 +956,20 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         if !crate::display_modes::is_solid(mode) {
             continue;
         }
-        let key = if mode == DisplayMode::Flat { m.as_ref().map(|m| g.mesh_flat(m)) } else { m.as_ref().map(|m| g.mesh(m)) };
+        let cage = cages.iter().find(|(i, _)| *i == n).map(|(_, c)| c);
+        let key = match cage {
+            // Smooth shading straight from the GPU's subdivision; flat shading, or a cage the GPU
+            // declines, draws the CPU's subdivided mesh.
+            Some(c) => match (mode != DisplayMode::Flat).then(|| g.subdivided(id.0, c)).flatten() {
+                Some(k) => Some(k),
+                None => {
+                    let cpu = app.doc.eval.evaluate(&app.doc.scene, *id).mesh;
+                    Some(if mode == DisplayMode::Flat { g.mesh_flat(&cpu) } else { g.mesh(&cpu) })
+                }
+            },
+            None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
+            None => m.as_ref().map(|m| g.mesh(m)),
+        };
         let material = &material_source(&app.doc.scene, o).material;
         // A material graph with a base-colour map shows its texture (in white light), else the colour.
         let texture = material.graph.as_ref().and_then(|graph| g.texture_for(graph));
@@ -933,6 +987,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         });
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
+    g.set_look(look);
     if let Some(tex) = g.draw(i, size, cam.view_proj(aspect), cam.eye(), theme::VIEWPORT_BG, &specs, &lines, &overlay, &hair) {
         ui.painter_at(rect).image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
@@ -964,25 +1019,41 @@ fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
     if app.views[i].preset == ViewPreset::Front || app.views[i].preset == ViewPreset::Right || !crate::view_header::grid_of(app, i) {
         out.clear();
     }
-    for (a, b, color) in crate::rig_ui::bone_lines(app) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::Bones) {
+        for (a, b, color) in crate::rig_ui::bone_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    for (a, b, color) in crate::anim_ui::path_lines(app) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::MotionPaths) {
+        for (a, b, color) in crate::anim_ui::path_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    for (a, b, color) in crate::hair_ui::guide_lines(app) {
+    if crate::view_header::shows(app, i, crate::view_header::Part::HairGuides) {
+        for (a, b, color) in crate::hair_ui::guide_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
+    }
+    for (a, b, color) in crate::sim_ui::force_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
     for (a, b, color) in crate::sim_joints_ui::joint_lines(app) {
         out.extend(line(a.into(), b.into(), color));
     }
-    for (a, b, color) in crate::stage_ui::lines(app, i) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::LightsAndCameras) {
+        for (a, b, color) in crate::stage_ui::lines(app, i) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    for (a, b, color) in crate::spline_ui::curve_lines(app) {
-        out.extend(line(a.into(), b.into(), color));
+    if crate::view_header::shows(app, i, crate::view_header::Part::Splines) {
+        for (a, b, color) in crate::spline_ui::curve_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
+        for (a, b, color) in crate::nurbs_ui::net_lines(app) {
+            out.extend(line(a.into(), b.into(), color));
+        }
     }
-    if app.workspace == Workspace::Sculpt {
+    if app.workspace == Workspace::Sculpt || !crate::view_header::shows(app, i, crate::view_header::Part::Wireframes) {
         return out;
     }
     let wire = [0.55, 0.58, 0.62, 0.55];
@@ -1159,6 +1230,14 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         gizmo(app, &painter, i, rect);
     }
     crate::sculpt_groups_ui::overlay(app, &painter, i);
+    // A curve stroke being drawn: the line so far.
+    if let Some(st) = app.stroke.as_ref().filter(|st| st.view == i) {
+        let w = app.doc.scene.world_matrix(st.object);
+        let pts: Vec<Pos2> = st.maker.curve_points().filter_map(|p| to_screen(&cam, rect, w.transform_point3(p))).collect();
+        if pts.len() > 1 {
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, theme::ACCENT)));
+        }
+    }
     if app.workspace == Workspace::Sculpt
         && app.sculpt_groups.tool == crate::sculpt_groups_ui::RegionTool::Brush
         && let Some(at) = resp.hover_pos()

@@ -1,0 +1,1 @@
+- Slide moves selected edges or vertices along the surface, and Smooth Vertices and Relax Vertices even out a selection or the whole mesh. All three show the result live while you type the numbers.

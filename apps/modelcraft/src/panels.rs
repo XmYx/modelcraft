@@ -49,6 +49,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for a in [Action::Save, Action::SaveAs, Action::SaveIncremental, Action::Import] {
                     action_button(app, ui, a);
                 }
+                crate::links_ui::menu(app, ui);
                 ui.menu_button(tl!("Asset Library"), |ui| {
                     for o in crate::assets_ui::ALL {
                         action_button(app, ui, Action::Assets(o));
@@ -101,39 +102,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
             crate::create_menu::menu(app, ui);
-            ui.menu_button(tl!("Mesh"), |ui| {
-                for a in [
-                    Action::Extrude,
-                    Action::Inset,
-                    Action::Bevel,
-                    Action::LoopCut,
-                    Action::Merge,
-                    Action::Bridge,
-                    Action::FillHole,
-                    Action::Mirror(0),
-                    Action::Mirror(1),
-                    Action::Mirror(2),
-                    Action::Subdivide,
-                    Action::Triangulate,
-                    Action::Flip,
-                    Action::Collapse,
-                ] {
-                    action_button(app, ui, a);
-                }
-                ui.separator();
-                for o in crate::cut_ui::ALL {
-                    action_button(app, ui, Action::Cut(o));
-                }
-                ui.separator();
-                for o in crate::poly_ui::ALL {
-                    action_button(app, ui, Action::Poly(o));
-                }
-                ui.menu_button(tl!("Patches and Cleanup"), |ui| {
-                    for t in crate::mesh_tools::ALL {
-                        action_button(app, ui, Action::MeshTool(*t));
-                    }
-                });
-            });
+            crate::menus::mesh_menu(app, ui);
             ui.menu_button(tl!("Sculpt"), |ui| {
                 for k in modelcraft_engine::sculpt::brush::KINDS {
                     action_button(app, ui, Action::Brush(*k));
@@ -166,6 +135,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::CoordinatePanel,
                     Action::VariantsPanel,
                     Action::SceneNodes,
+                    Action::AttributeNodes,
                     Action::IconPalettes,
                     Action::TimeBar,
                     Action::RadialMenu,
@@ -208,6 +178,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
             crate::spline_ui::menu(app, ui);
             crate::organize_ui::menu(app, ui);
             crate::hair_ui::menu(app, ui);
+            crate::menus::window_menu(app, ui);
             ui.menu_button(tl!("Help"), |ui| {
                 action_button(app, ui, Action::Palette);
                 action_button(app, ui, Action::KeyboardShortcuts);
@@ -251,7 +222,8 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     (Tool::Rotate, Action::ToolRotate, tl!("Rotate")),
                     (Tool::Scale, Action::ToolScale, tl!("Scale")),
                 ] {
-                    if tab(ui, app.tool == t, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
+                    let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
+                    if tab(ui, app.tool == t, l, tip) {
                         app.act(&ctx, a);
                     }
                 }
@@ -448,6 +420,10 @@ pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let status = ui.label(RichText::new(&app.status).color(theme::TEXT));
             ui.ctx().accesskit_node_builder(status.id, |n| n.set_live(egui::accesskit::Live::Polite));
+            if let Some(hint) = crate::tool_hints::hint(app) {
+                ui.separator();
+                ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dim = |s: String| RichText::new(s).color(theme::TEXT_DIM).small();
                 let ft: Vec<f32> = app.frame_times.iter().copied().collect();
@@ -828,15 +804,37 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => {
             egui::CollapsingHeader::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
         }
-        ObjectKind::SmoothCage { levels } => {
+        ObjectKind::SmoothCage { levels, render_levels } => {
+            let render_levels = *render_levels;
             egui::CollapsingHeader::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
                 let mut l = *levels;
                 ui.horizontal(|ui| {
                     ui.label(tl!("Levels"));
                     let r = ui.add(egui::DragValue::new(&mut l).range(0..=6));
                     set_name(ui, &r, tl!("Smooth cage levels"));
-                    commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l }, || Command::SetCageLevels { id, levels: l }, id);
+                    commit_edit(app, &r, |o| o.kind = ObjectKind::SmoothCage { levels: l, render_levels }, || Command::SetCageLevels { id, levels: l }, id);
                 });
+                // Final renders may subdivide further (or less) than the viewport.
+                let mut own = render_levels.is_some();
+                let r = ui.checkbox(&mut own, tl!("Own render levels"));
+                set_name(ui, &r, tl!("Own render levels"));
+                if r.changed() {
+                    app.run(Command::SetCageRenderLevels { id, levels: own.then_some(l) });
+                }
+                if let Some(mut rl) = render_levels {
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Render levels"));
+                        let r = ui.add(egui::DragValue::new(&mut rl).range(0..=6));
+                        set_name(ui, &r, tl!("Smooth cage render levels"));
+                        commit_edit(
+                            app,
+                            &r,
+                            |o| o.kind = ObjectKind::SmoothCage { levels: l, render_levels: Some(rl) },
+                            || Command::SetCageRenderLevels { id, levels: Some(rl) },
+                            id,
+                        );
+                    });
+                }
                 ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::TEXT_DIM).small());
             });
         }
@@ -871,7 +869,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         ObjectKind::Cloner { cloner, target } => {
             egui::CollapsingHeader::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
         }
-        ObjectKind::Deformer { deformer, limits, target } => {
+        ObjectKind::Deformer { deformer, limits, target, .. } => {
             egui::CollapsingHeader::new(actions::deformer_label(deformer.kind()))
                 .default_open(true)
                 .show(ui, |ui| crate::deformer_params_ui::fields(app, ui, id, deformer.clone(), *limits, *target));
@@ -943,6 +941,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::constraint_ui::properties(app, ui, id);
     crate::organize_ui::properties(app, ui, id);
     crate::hair_ui::properties(app, ui, id);
+    crate::links_ui::properties(app, ui, id);
     if let Some(target) = app.edit_target() {
         history(app, ui, target);
         crate::mesh_tools::section(app, ui);
@@ -1024,7 +1023,7 @@ fn step_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, i: usize, op
                 set_name(ui, &r, tl!("Largest hole (edges, 0 for all)"));
                 Some(r)
             }
-            StepOp::Decimate { ratio } => Some(drag(ui, ratio, 0.005, 0.001..=1.0, tl!("Share of triangles kept"))),
+            StepOp::Decimate { ratio, .. } => Some(drag(ui, ratio, 0.005, 0.001..=1.0, tl!("Share of triangles kept"))),
             StepOp::Subdivide { levels } => {
                 ui.label(tl!("Levels"));
                 let r = ui.add(egui::DragValue::new(levels).range(1..=4));
@@ -1323,7 +1322,10 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
     crate::scene_nodes_ui::show(app, ctx);
+    crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
+    crate::pose_ui::show(app, ctx);
+    crate::capture_ui::show(app, ctx);
     crate::picture_viewer::show(app, ctx);
     crate::script_ui::show(app, ctx);
     crate::plugin_ui::show(app, ctx);

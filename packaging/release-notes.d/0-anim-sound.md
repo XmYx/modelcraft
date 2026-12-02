@@ -1,0 +1,1 @@
+- Add Sound (Animation panel): link a sound file to the timeline; its waveform shows under the ruler and it plays with the animation, one frame at a time when you step, for lip sync.

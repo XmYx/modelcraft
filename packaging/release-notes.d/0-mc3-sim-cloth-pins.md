@@ -1,0 +1,1 @@
+- Cloth pins can be painted: Simulate > Paint Pin Weights brushes how firmly each part of a cloth is held (Cmd or Ctrl paints it away), Cloth Pins sets the weight of the selected vertices by typing, and Pin Sculpt-Masked Cloth Vertices pins whatever the sculpt mask covers.

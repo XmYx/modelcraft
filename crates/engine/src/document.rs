@@ -134,7 +134,18 @@ impl Document {
     /// stored base scene; if the replay does not reproduce the saved scene exactly, the history is
     /// dropped, the saved scene opens as it is, and `history_note` says why.
     pub fn open(path: &Path) -> Result<Document, EngineError> {
-        let (scene, history) = project::open_with_history::<Command>(path)?;
+        Self::open_with(path, true)
+    }
+
+    /// Open a project as it was saved, without rebuilding its stored undo history: the history
+    /// is not read or replayed, so a file with thousands of steps opens as fast as one without.
+    /// Undo starts at the open. Batch tools that only read or render use this.
+    pub fn open_without_history(path: &Path) -> Result<Document, EngineError> {
+        Self::open_with(path, false)
+    }
+
+    fn open_with(path: &Path, with_history: bool) -> Result<Document, EngineError> {
+        let (scene, history) = if with_history { project::open_with_history::<Command>(path)? } else { (project::open(path)?, project::HistoryRead::None) };
         let mut d = match history {
             project::HistoryRead::None => Document::from_scene(scene),
             project::HistoryRead::Dropped(why) => {
@@ -693,6 +704,28 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptDeform { id, deformer, axis, center } => {
+                let id = *id;
+                self.ensure_session(id)?;
+                if !crate::sculpt_deform::fits(deformer) {
+                    return invalid(format!("a sculpt deform takes one of: {}", crate::sculpt_deform::KINDS.join(", ")));
+                }
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                let center = center.unwrap_or_else(|| s.mesh.bounds_center());
+                let Some(frame) = crate::sculpt_deform::frame(axis.unwrap_or(glam::Vec3::Y), center) else {
+                    return invalid("the axis must be a direction and the centre a point");
+                };
+                let targets = crate::sculpt_deform::targets(&s.mesh.positions, deformer, frame);
+                let change = s.mesh.move_to(&targets);
+                s.unsynced = true;
+                if !change.is_empty() {
+                    self.undo.push(UndoEntry::Sculpt { label: cmd.label(), cmd: Box::new(cmd.clone()), id, change });
+                }
+                Outcome::default()
+            }
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -748,10 +781,14 @@ impl Document {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
                     modelcraft_scene::anim::auto_key(&before, &mut self.scene);
                 }
+                // A graph's formulas follow objects and attributes that came or went.
+                if !self.scene.attr_graph.is_empty() {
+                    crate::attr_graph::sync(self);
+                }
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes();
+                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -897,6 +934,7 @@ impl Document {
             Command::Duplicate { .. } | Command::SetVisible { .. } | Command::SetLocked { .. } | Command::SetTemplate { .. } => return Ok(()),
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
+            Command::Parts(p) => return crate::parts::check_unlocked(self, p),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -912,8 +950,10 @@ impl Document {
             | Command::SetMaterial { id, .. }
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
+            | Command::SetCageRenderLevels { id, .. }
             | Command::SetDeformer { id, .. }
             | Command::BindWrap { id }
+            | Command::DeformerWeights { id, .. }
             | Command::SetArray { id, .. }
             | Command::SetSymmetry { id, .. }
             | Command::SetField { id, .. }
@@ -921,10 +961,13 @@ impl Document {
             | Command::SetCloner { id, .. }
             | Command::AddStep { id, .. }
             | Command::TransferUvs { id, .. }
+            | Command::TransferAttributes { id, .. }
             | Command::SetStep { id, .. }
             | Command::EnableStep { id, .. }
             | Command::RemoveStep { id, .. }
-            | Command::Collapse { id } => vec![*id],
+            | Command::Collapse { id }
+            | Command::BakeToMesh { id } => vec![*id],
+            Command::Link(l) => crate::links::targets(l),
             _ => return Ok(()),
         };
         for id in ids {
@@ -953,7 +996,7 @@ impl Document {
             Command::AddSmoothCage { input, levels } => {
                 let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Smooth cage");
-                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6) }, parent)?;
+                let cage = self.scene.add(name, ObjectKind::SmoothCage { levels: (*levels).min(6), render_levels: None }, parent)?;
                 if let Some(i) = input {
                     self.scene.reparent(*i, Some(cage))?;
                 }
@@ -989,11 +1032,15 @@ impl Document {
             }
             Command::AddDeformer { kind, target } => {
                 let deformer = Deformer::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown deformer {kind:?}")))?;
-                if !matches!(self.scene.get(*target).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
-                    return invalid("deformers go under a mesh object");
-                }
+                // Under a mesh it deforms that mesh; under a group, every mesh inside the group,
+                // over its own box (the box a mesh would fit is per mesh, so it is not used).
+                let limits = match self.scene.get(*target).map(|o| &o.kind) {
+                    Some(ObjectKind::Mesh { .. }) => modelcraft_ops::deform::Limits::default(),
+                    Some(ObjectKind::Group) => modelcraft_ops::deform::Limits { whole_group: true, fit_to_parent: false, ..Default::default() },
+                    _ => return invalid("deformers go under a mesh object or a group"),
+                };
                 let name = self.scene.unique_name(&title(kind));
-                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits: Default::default(), target: None }, Some(*target))?);
+                out.created.push(self.scene.add(name, ObjectKind::Deformer { deformer, limits, target: None, weights: None }, Some(*target))?);
             }
             Command::AddCloneModifier { kind, cloner } => {
                 let modifier = Modifier::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone modifier {kind:?}")))?;
@@ -1069,7 +1116,11 @@ impl Document {
                 _ => return invalid("not a primitive"),
             },
             Command::SetCageLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
-                ObjectKind::SmoothCage { levels: l } => *l = (*levels).min(6),
+                ObjectKind::SmoothCage { levels: l, .. } => *l = (*levels).min(6),
+                _ => return invalid("not a smooth cage"),
+            },
+            Command::SetCageRenderLevels { id, levels } => match &mut self.scene.edit(*id)?.kind {
+                ObjectKind::SmoothCage { render_levels, .. } => *render_levels = levels.map(|l| l.min(6)),
                 _ => return invalid("not a smooth cage"),
             },
             Command::SetArray { id, array } => match &mut self.scene.edit(*id)?.kind {
@@ -1090,13 +1141,19 @@ impl Document {
                 {
                     return invalid("the target must be another object, not the mesh being deformed or anything inside it");
                 }
+                if let Some(t) = target
+                    && deformer.needs_curve()
+                    && !self.scene.is_spline(*t)
+                {
+                    return invalid("an along-spline deformer follows a spline object");
+                }
                 if let (Some(t), Some(m)) = (target, mesh)
                     && modelcraft_scene::rig::target_reaches(&self.scene, *t, m)
                 {
                     return invalid("that target is itself shrink-wrapped to this mesh: the wraps would form a loop");
                 }
                 match &mut self.scene.edit(*id)?.kind {
-                    ObjectKind::Deformer { deformer: d, limits: l, target: tg } => {
+                    ObjectKind::Deformer { deformer: d, limits: l, target: tg, .. } => {
                         let old_bind = match d {
                             Deformer::Wrap { bind, .. } => bind.take(),
                             _ => None,
@@ -1123,6 +1180,7 @@ impl Document {
                     _ => return invalid("not a deformer"),
                 }
             }
+            Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
@@ -1224,6 +1282,53 @@ impl Document {
                 let e = self.eval.evaluate(&self.scene, id);
                 out.warnings.extend(e.errors.iter().map(|e| e.message.clone()));
             }
+            Command::TransferAttributes { id, source, positions, normals, sample, max_distance } => {
+                use modelcraft_ops::transfer::{Sample, TransferOptions};
+                let (id, source) = (*id, *source);
+                if source == id {
+                    return invalid("an object cannot take attributes from itself");
+                }
+                let is_mesh = |o: ObjectId| matches!(self.scene.get(o).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }));
+                if !is_mesh(source) || !is_mesh(id) {
+                    return invalid("transfer attributes between two mesh objects");
+                }
+                let from = self.eval.evaluate(&self.scene, source).mesh;
+                let to = self.eval.evaluate(&self.scene, id).mesh;
+                if to.face_count() == 0 {
+                    return invalid("the target must be a mesh object with faces");
+                }
+                // By closest point the source is moved into the target's space (normals by the
+                // inverse transpose) and the limit scaled into it; by order both stay as they are.
+                let (world_to, world_from) = (self.scene.world_matrix(id), self.scene.world_matrix(source));
+                let to_target = world_to.inverse() * world_from;
+                let mut moved = (*from).clone();
+                let mut limit = *max_distance;
+                if *sample == Sample::Closest {
+                    moved.map_positions(|_, p| to_target.transform_point3(p));
+                    if moved.has_custom_normals() {
+                        let nmat = glam::Mat3::from_mat4(to_target).inverse().transpose();
+                        let ns: Vec<glam::Vec3> = moved.corner_normals().iter().map(|n| nmat * *n).collect();
+                        moved.set_custom_normals(&ns).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                    }
+                    let scale = world_to.transform_vector3(glam::Vec3::X).length().max(1e-12);
+                    limit = limit.map(|d| d / scale);
+                }
+                let opts = TransferOptions { positions: *positions, normals: *normals, sample: *sample, max_distance: limit };
+                let t = modelcraft_ops::transfer::transfer(&moved, &to, &opts).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let steps = [
+                    t.positions.map(|p| StepOp::SetPositions { positions: std::sync::Arc::new(p.iter().map(|v| v.to_array()).collect()) }),
+                    t.normals.map(|n| StepOp::SetCornerNormals { normals: std::sync::Arc::new(n.iter().map(|v| v.to_array()).collect()) }),
+                ];
+                for op in steps.into_iter().flatten() {
+                    let sid = self.scene.fresh_id();
+                    self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                }
+                if t.too_far > 0 {
+                    out.warnings.push(format!("{} of {} points were further than the distance limit and kept their values", t.too_far, to.vertex_count()));
+                }
+                let e = self.eval.evaluate(&self.scene, id);
+                out.warnings.extend(e.errors.iter().map(|e| e.message.clone()));
+            }
             Command::SetStep { id, index, op } => {
                 let steps = self.mesh_steps(*id)?;
                 let s = steps.get_mut(*index).ok_or_else(|| EngineError::Invalid(format!("no step {index}")))?;
@@ -1243,9 +1348,11 @@ impl Document {
                 steps.remove(*index);
             }
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
+            Command::BakeToMesh { id } => self.bake_to_mesh(*id)?,
             Command::Import { path, up, scale } => {
                 let p = Path::new(path);
-                let kind = Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file")))?;
+                let kind =
+                    Kind::from_path(p).ok_or_else(|| EngineError::Invalid(format!("{path}: not a glTF, GLB, OBJ, STL, PLY, FBX, 3MF, USD or Alembic file")))?;
                 let meta = std::fs::metadata(p).map_err(|e| FormatError::io(p, e))?;
                 if meta.len() > MAX_IMPORT_BYTES {
                     return invalid(format!("{path} is too large"));
@@ -1253,12 +1360,12 @@ impl Document {
                 let bytes = std::fs::read(p).map_err(|e| FormatError::io(p, e))?;
                 let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
                 let mut resolve = |name: &str| -> Option<Vec<u8>> {
-                    // Only plain sibling file names: no directories, no escaping the folder.
-                    let file = Path::new(name).file_name()?;
-                    if file != std::ffi::OsStr::new(name) {
+                    // Only relative paths inside the file's folder: no root, no `..`.
+                    let rel = Path::new(name);
+                    if name.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
                         return None;
                     }
-                    let q = dir.join(file);
+                    let q = dir.join(rel);
                     (std::fs::metadata(&q).ok()?.len() <= MAX_IMPORT_BYTES).then(|| std::fs::read(q).ok()).flatten()
                 };
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Import").to_string();
@@ -1327,9 +1434,14 @@ impl Document {
             Command::Hair(h) => crate::hair::apply(self, h, &mut out)?,
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
+            Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
+            Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
+            Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
+            Command::Link(c) => crate::links::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1391,6 +1503,7 @@ impl Document {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
+            | Command::SculptDeform { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
@@ -1573,17 +1686,82 @@ impl Document {
     /// with skins, blend shapes, curves or constraints is written with them (joints, weights,
     /// morph targets and one clip of the playback range) instead of as the posed mesh.
     pub fn export_report(&mut self, path: &Path, convert: exchange::Convert) -> Result<Vec<String>, EngineError> {
-        let kind =
-            Kind::from_path(path).filter(|k| k.can_write()).ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf or .usda".into()))?;
+        let kind = Kind::from_path(path)
+            .filter(|k| k.can_write())
+            .ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf, .usda or .usdz".into()))?;
         if kind == Kind::Glb && convert == exchange::Convert::default() && modelcraft_formats::gltf_rig::scene_has_rig(&self.scene) {
             self.sync_sculpt();
             let (bytes, warnings) = modelcraft_formats::gltf_rig::export_glb(&self.scene)?;
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
         }
-        let bytes = exchange::export_with(&self.export_items(), kind, convert)?;
+        let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
+            self.usd_with_variants(convert)?
+        } else {
+            exchange::export_with(&self.export_items(), kind, convert)?
+        };
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
+            bytes = modelcraft_formats::usd::package(&bytes)?;
+        }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
+    }
+
+    /// USD text with the scene variants as a variant set: the main scene and each variant applied
+    /// to a copy of the scene, exported the same way ([`exchange::export_usd_variants`]).
+    fn usd_with_variants(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+        self.sync_sculpt();
+        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<Vec<Item>, EngineError> {
+            let mut s = scene.clone();
+            s.switch_variant(which)?;
+            Ok(Document::from_scene(s).export_items())
+        };
+        let main = items_with(&self.scene, None)?;
+        let mut variants = Vec::new();
+        for v in self.scene.variants.list.clone() {
+            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
+        }
+        Ok(exchange::export_usd_variants(&main, &variants, convert)?)
+    }
+
+    /// Replace a generator with a mesh object of what it shows ([`Command::BakeToMesh`]). Refused
+    /// for anything that is not a generator, for a generator with errors (what it shows is not
+    /// what it would make) and for instanced clones (they are not part of its mesh).
+    fn bake_to_mesh(&mut self, id: ObjectId) -> Result<(), EngineError> {
+        let o = self.scene.get(id).ok_or(SceneError::NoObject(id))?;
+        let name = o.name.clone();
+        let spline_gen = matches!(o.kind, ObjectKind::SplineGenerator { .. });
+        match o.kind {
+            ObjectKind::Generator { .. }
+            | ObjectKind::SplineGenerator { .. }
+            | ObjectKind::Array { .. }
+            | ObjectKind::Symmetry { .. }
+            | ObjectKind::SmoothCage { .. }
+            | ObjectKind::Cloner { .. } => {}
+            ObjectKind::Mesh { .. } => return invalid(format!("{name} is a mesh already: Collapse History bakes its steps")),
+            _ => return invalid(format!("{name} is not a generator: only a generator, array, symmetry, smooth cage or clone generator bakes into a mesh")),
+        }
+        let e = self.eval.evaluate(&self.scene, id);
+        if let Some(err) = e.errors.first() {
+            return invalid(format!("{name} cannot be baked while it has an error: {}", err.message));
+        }
+        if e.instances.is_some() {
+            return invalid(format!("{name}'s clones are instances: turn instancing off to bake them into one mesh"));
+        }
+        if e.mesh.face_count() == 0 {
+            return invalid(format!("{name} shows no mesh to bake"));
+        }
+        // The inputs it used: those shown through it, and a spline generator's splines.
+        let mut inputs: Vec<ObjectId> = self.scene.children(id).into_iter().filter(|c| self.scene.is_cage_input(*c)).collect();
+        if spline_gen {
+            inputs.extend(self.scene.spline_children(id));
+        }
+        crate::organize::realize_instances_of(self, &inputs);
+        for c in &inputs {
+            self.scene.remove(*c);
+        }
+        self.scene.edit(id)?.kind = ObjectKind::Mesh { source: Source::Mesh { mesh: e.mesh.clone() }, steps: Vec::new() };
+        Ok(())
     }
 
     /// Bake the vertices of one object over a run of frames: its final mesh (history, deformers,

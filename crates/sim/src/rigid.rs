@@ -24,6 +24,9 @@ use rapier3d::prelude::{
 };
 use serde::{Deserialize, Serialize};
 
+use std::sync::Arc;
+
+use crate::cloth::ColliderMesh;
 use crate::{MAX_POINTS, SimError, Solver, StepContext};
 
 /// Most bodies in one world.
@@ -286,6 +289,15 @@ pub struct RigidWorld {
     inner: Option<Inner>,
     /// Frames since the start, for animated passive bodies.
     frame: usize,
+    /// Force objects of the scene that act on the active bodies.
+    forces: crate::forces::ForceSet,
+    /// Seconds since the start, for turbulence.
+    time: f32,
+    seed: u32,
+    /// Every body's triangles, shared with the cloths that collide with it.
+    tri_arcs: Vec<Arc<Vec<[u32; 3]>>>,
+    /// The world-space shape of every body that never moves (a passive body without motion).
+    fixed_meshes: Vec<Option<ColliderMesh>>,
 }
 
 fn rv(v: Vec3) -> rapier3d::math::Vector {
@@ -301,6 +313,13 @@ fn pose_of(t: Vec3, r: Quat) -> rapier3d::math::Pose {
 }
 
 impl RigidWorld {
+    /// Let the scene's force objects act on the active bodies, at each body's centre of mass (at
+    /// most [`crate::forces::MAX_FORCES`]).
+    pub fn set_forces(&mut self, mut forces: crate::forces::ForceSet) {
+        forces.tracks.truncate(crate::forces::MAX_FORCES);
+        self.forces = forces;
+    }
+
     /// Check the description and prepare the world. Fails on non-finite points, too many bodies
     /// or points, and a mesh shape on an active body.
     pub fn new(desc: WorldDesc) -> Result<RigidWorld, SimError> {
@@ -338,7 +357,76 @@ impl RigidWorld {
         if total > MAX_POINTS {
             return Err(SimError::Invalid(format!("{total} points is more than the {MAX_POINTS} a simulation may have")));
         }
-        Ok(RigidWorld { desc, local, centres, active, ranges, inner: None, frame: 0 })
+        let tri_arcs: Vec<Arc<Vec<[u32; 3]>>> = desc.bodies.iter().map(|b| Arc::new(b.triangles.clone())).collect();
+        let fixed_meshes = desc
+            .bodies
+            .iter()
+            .zip(&tri_arcs)
+            .map(|(b, t)| {
+                (b.settings.role == BodyRole::Passive && b.motion.len() <= 1)
+                    .then(|| ColliderMesh { positions: Arc::new(b.points.clone()), triangles: t.clone() })
+            })
+            .collect();
+        Ok(RigidWorld {
+            desc,
+            local,
+            centres,
+            active,
+            ranges,
+            inner: None,
+            frame: 0,
+            forces: crate::forces::ForceSet::default(),
+            time: 0.0,
+            seed: 0,
+            tri_arcs,
+            fixed_meshes,
+        })
+    }
+
+    /// The scene ids of every body, active and passive, in body order.
+    pub fn body_ids(&self) -> Vec<u64> {
+        self.desc.bodies.iter().map(|b| b.id).collect()
+    }
+
+    /// Body `i`'s mesh where the world has it now, in world space (`None` for a body without
+    /// triangles or an index past the end).
+    pub fn body_mesh(&self, i: usize) -> Option<ColliderMesh> {
+        let tris = self.tri_arcs.get(i)?;
+        if tris.is_empty() {
+            return None;
+        }
+        if let Some(Some(m)) = self.fixed_meshes.get(i) {
+            return Some(m.clone());
+        }
+        let local = self.local.get(i)?;
+        let pose = self.inner.as_ref().and_then(|n| n.handles.get(i).and_then(|h| n.world.bodies.get(*h))).map(|b| *b.position());
+        let centre = self.centres.get(i).copied().unwrap_or(Vec3::ZERO);
+        let positions: Vec<Vec3> = match pose {
+            Some(p) => local.iter().map(|q| from_rv(p.transform_point(rv(*q)))).collect(),
+            None => local.iter().map(|q| *q + centre).collect(),
+        };
+        Some(ColliderMesh { positions: Arc::new(positions), triangles: tris.clone() })
+    }
+
+    /// Give active body `i` an impulse (N·s) whose moment about the world origin is `moment`
+    /// (the sum of point × impulse over where it acted). Passive bodies and non-finite impulses
+    /// are ignored.
+    pub fn apply_impulse(&mut self, i: usize, impulse: Vec3, moment: Vec3) {
+        if !impulse.is_finite() || !moment.is_finite() || impulse == Vec3::ZERO {
+            return;
+        }
+        if self.desc.bodies.get(i).is_none_or(|b| b.settings.role != BodyRole::Active) {
+            return;
+        }
+        let Some(inner) = self.inner.as_mut() else { return };
+        let Some(body) = inner.handles.get(i).and_then(|h| inner.world.bodies.get_mut(*h)) else { return };
+        // The moment about the centre of mass: about the origin, less the centre's own share.
+        let com = from_rv(body.center_of_mass());
+        let torque = moment - com.cross(impulse);
+        body.apply_impulse(rv(impulse), true);
+        if torque.is_finite() {
+            body.apply_torque_impulse(rv(torque), true);
+        }
     }
 
     /// The active bodies' scene ids with the range of the output each one's points occupy.
@@ -524,9 +612,11 @@ impl Solver for RigidWorld {
         self.ranges.last().map_or(0, |r| r.end)
     }
 
-    fn reset(&mut self, _seed: u64) {
+    fn reset(&mut self, seed: u64) {
         self.inner = Some(self.build());
         self.frame = 0;
+        self.time = 0.0;
+        self.seed = (seed ^ (seed >> 32)) as u32;
     }
 
     fn begin_frame(&mut self, _frame: f64) {
@@ -546,6 +636,19 @@ impl Solver for RigidWorld {
                 let (t, r) = (t0.lerp(t1, a), r0.slerp(r1, a));
                 if let Some(body) = inner.handles.get(i).and_then(|h| inner.world.bodies.get_mut(*h)) {
                     body.set_next_kinematic_position(pose_of(t, r));
+                }
+            }
+        }
+        self.time += ctx.dt;
+        if !self.forces.is_empty() {
+            let forces = self.forces.at(self.frame.saturating_sub(1), ctx.alpha());
+            for i in &self.active {
+                let Some(body) = inner.handles.get(*i).and_then(|h| inner.world.bodies.get_mut(*h)) else { continue };
+                let (p, v) = (from_rv(body.center_of_mass()), from_rv(body.linvel()));
+                let a = crate::forces::ForceSet::sum(&forces, p, v, self.time, self.seed);
+                body.reset_forces(false);
+                if a != Vec3::ZERO {
+                    body.add_force(rv(a * body.mass()), false);
                 }
             }
         }

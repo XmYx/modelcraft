@@ -141,6 +141,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 ui.checkbox(&mut app.show_axes, tl!("Show the axis triad"));
                 ui.checkbox(&mut app.show_wire, tl!("Wireframe on Selection"));
                 ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
+                ui.checkbox(&mut app.gpu_subdivision, tl!("Subdivide Smooth Cages on the GPU"));
+                ui.label(
+                    RichText::new(tl!(
+                        "A moving cage then costs one upload a frame instead of a new subdivision; flat shading and a machine without a GPU use the CPU."
+                    ))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+                );
             });
             egui::CollapsingHeader::new(tl!("Snapping and brushes")).default_open(false).show(ui, |ui| {
                 let (mut mv, mut rot, mut sc) = app.snap_steps;

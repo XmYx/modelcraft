@@ -1,0 +1,1 @@
+- Import reads binary USD files (`.usdc`), on their own, referenced from a `.usda` layer or inside a `.usdz` package.

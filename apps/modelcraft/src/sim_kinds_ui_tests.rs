@@ -1,0 +1,197 @@
+//! Keyboard and accessibility-tree tests of liquids, ropes, smoke, fire and particle colours in
+//! the Simulation panel (egui_kittest).
+
+use egui::accesskit::Role;
+use egui::{Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use modelcraft_engine::scene::{ObjectId, ObjectKind};
+use modelcraft_engine::simulation::SimKind;
+use modelcraft_engine::simulation::particles::ColorBy;
+
+use crate::app::ModelApp;
+use crate::ui_tests::{harness, palette};
+
+fn kind(h: &Harness<'static, ModelApp>, id: ObjectId) -> SimKind {
+    match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::Sim { sim } => sim.kind.clone(),
+        _ => panic!("not a simulation"),
+    }
+}
+
+/// Add `object`, then the simulation `action` on it from the palette, and show the panel.
+fn add(object: &str, action: &str) -> (Harness<'static, ModelApp>, ObjectId) {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, object);
+    palette(&mut h, action);
+    let sim = *h.state().selection.first().expect("the simulation is selected");
+    assert!(matches!(h.state().doc.scene.get(sim).unwrap().kind, ObjectKind::Sim { .. }), "{}", h.state().status);
+    palette(&mut h, "Simulation Panel");
+    h.run();
+    (h, sim)
+}
+
+/// Focus a check box and press Space.
+fn toggle(h: &mut Harness<'static, ModelApp>, name: &str) {
+    h.get_by_role_and_label(Role::CheckBox, name).focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+}
+
+#[test]
+fn a_liquid_is_added_from_the_palette_and_its_settings_are_named_and_undone() {
+    let (mut h, sim) = add("Add Cube", "Add Liquid");
+    let SimKind::Liquid(before) = kind(&h, sim) else { panic!("not a liquid") };
+    h.get_by_role_and_label(Role::ComboBox, "Liquid comes from");
+    for name in ["Particle spacing", "Most particles", "Viscosity", "Swirl", "Iterations per substep", "Domain size"] {
+        h.get_by_role_and_label(Role::SpinButton, name);
+    }
+    h.get_by_role_and_label(Role::CheckBox, "Ground plane");
+    h.get_by_role_and_label(Role::Button, "Bake Simulation");
+    // Space on the named check box switches the surface; one undo step takes it back.
+    toggle(&mut h, "Show as a surface");
+    let SimKind::Liquid(after) = kind(&h, sim) else { panic!("not a liquid") };
+    assert_eq!(after.surface, !before.surface);
+    h.get_by_role_and_label(Role::SpinButton, "Viscosity").set_value_accesskit(0.25);
+    h.run();
+    h.run();
+    let SimKind::Liquid(l) = kind(&h, sim) else { panic!("not a liquid") };
+    assert_eq!(l.viscosity, 0.25);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    let SimKind::Liquid(l) = kind(&h, sim) else { panic!("not a liquid") };
+    assert_eq!((l.surface, l.viscosity), (before.surface, before.viscosity));
+}
+
+#[test]
+fn a_rope_is_added_to_a_spline_and_its_settings_are_named() {
+    let (mut h, sim) = add("Add Arc Spline", "Add Rope");
+    let SimKind::Rope(before) = kind(&h, sim) else { panic!("not a rope") };
+    for name in ["Stretch stiffness", "Bend stiffness", "Damping", "Thickness", "Friction", "Gravity Y"] {
+        h.get_by_role_and_label(Role::SpinButton, name);
+    }
+    h.get_by_role_and_label(Role::CheckBox, "Pin the end");
+    toggle(&mut h, "Pin the start");
+    let SimKind::Rope(r) = kind(&h, sim) else { panic!("not a rope") };
+    assert_eq!(r.pin_start, !before.pin_start);
+    h.get_by_role_and_label(Role::SpinButton, "Thickness").set_value_accesskit(0.05);
+    h.run();
+    h.run();
+    let SimKind::Rope(r) = kind(&h, sim) else { panic!("not a rope") };
+    assert_eq!(r.thickness, 0.05);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    let SimKind::Rope(r) = kind(&h, sim) else { panic!("not a rope") };
+    assert_eq!(r.thickness, before.thickness);
+}
+
+#[test]
+fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
+    let (mut h, smoke) = add("Add Cube", "Add Smoke");
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!(s.fuel_rate, 0.0, "smoke burns no fuel");
+    for name in ["Grid resolution", "Smoke rate", "Heat rate", "Fuel rate (fire)", "Buoyancy", "Swirl", "Cooling", "Pressure iterations"] {
+        h.get_by_role_and_label(Role::SpinButton, name);
+    }
+    h.get_by_role_and_label(Role::SpinButton, "Smoke rate").set_value_accesskit(2.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!(s.smoke_rate, 2.0);
+    // A mesh holds one simulation: on the same cube, Add Fire says so; on a new cube it adds fire.
+    palette(&mut h, "Add Fire");
+    assert_eq!(h.state().selection, vec![smoke], "{}", h.state().status);
+    palette(&mut h, "Add Cube");
+    palette(&mut h, "Add Fire");
+    let fire = *h.state().selection.first().expect("the fire is selected");
+    assert_ne!(fire, smoke);
+    let SimKind::Smoke(f) = kind(&h, fire) else { panic!("not fire") };
+    assert!(f.fuel_rate > 0.0, "fire burns fuel");
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Burn rate");
+    h.get_by_role_and_label(Role::SpinButton, "Ignition heat");
+}
+
+#[test]
+fn particles_are_coloured_by_age_from_a_named_combo_box() {
+    let (mut h, sim) = add("Add Cube", "Add Particles");
+    let SimKind::Particles(p) = kind(&h, sim) else { panic!("not particles") };
+    assert_eq!(p.color_by, ColorBy::None);
+    h.get_by_role_and_label(Role::SpinButton, "Size at death");
+    // Open the combo box by keyboard and pick Age.
+    h.get_by_role_and_label(Role::ComboBox, "Colour by").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Age").click();
+    h.run();
+    let SimKind::Particles(p) = kind(&h, sim) else { panic!("not particles") };
+    assert_eq!(p.color_by, ColorBy::Age);
+    // The colours appear: each is a control named like its visible label.
+    h.run();
+    for name in ["Start colour", "End colour"] {
+        assert!(h.query_all_by_label(name).any(|n| n.accesskit_node().role() != Role::Label), "{name} is a control");
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    let SimKind::Particles(p) = kind(&h, sim) else { panic!("not particles") };
+    assert_eq!(p.color_by, ColorBy::None);
+}
+
+#[test]
+fn cloth_tearing_is_a_named_check_box_and_its_stretch_is_typed_and_undone() {
+    let (mut h, sim) = add("Add Plane", "Add Cloth");
+    let tear = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Cloth(c) => c.tear,
+        other => panic!("not cloth: {other:?}"),
+    };
+    assert_eq!(tear(&h), 0.0);
+    // The stretch field shows only while tearing is on.
+    assert!(h.query_by_role_and_label(Role::SpinButton, "Tears at stretch").is_none());
+    toggle(&mut h, "Tearing");
+    assert_eq!(tear(&h), 2.0, "{}", h.state().status);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Tears at stretch").set_value_accesskit(1.5);
+    h.run();
+    h.run();
+    assert_eq!(tear(&h), 1.5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(tear(&h), 2.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(tear(&h), 0.0);
+}
+
+#[test]
+fn pushes_rigid_bodies_is_a_named_check_box_shown_while_the_cloth_collides() {
+    let (mut h, sim) = add("Add Plane", "Add Cloth");
+    let cloth = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Cloth(c) => (c.collide, c.push),
+        other => panic!("not cloth: {other:?}"),
+    };
+    assert_eq!(cloth(&h), (true, false));
+    toggle(&mut h, "Pushes rigid bodies");
+    assert_eq!(cloth(&h), (true, true), "{}", h.state().status);
+    // A cloth that collides with nothing pushes nothing: the box goes away with collisions.
+    toggle(&mut h, "Collide with other objects");
+    assert_eq!(cloth(&h), (false, true));
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Pushes rigid bodies").is_none());
+    for expected in [(true, true), (true, false)] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(cloth(&h), expected);
+    }
+}
+
+#[test]
+fn every_new_kind_is_in_the_simulation_actions() {
+    use crate::sim_ui::SimAction;
+    for a in [SimAction::AddLiquid, SimAction::AddRope, SimAction::AddSmoke, SimAction::AddFire] {
+        assert!(SimAction::ALL.contains(&a));
+    }
+}

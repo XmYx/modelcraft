@@ -117,6 +117,8 @@ mod tests {
     fn picture(mode: DisplayMode, mesh: PolyMesh) -> Option<Vec<u8>> {
         use modelcraft_render::buffers;
         use modelcraft_render::gpu::{DrawItem, Frame, GpuMesh, Renderer, Target};
+        // Declared before the device, so it is released after the device is dropped.
+        let _turn = crate::gpu::gpu_test_turn();
         let Some((device, queue, _)) = modelcraft_render::gpu::headless() else {
             eprintln!("no GPU adapter: the display-mode picture test is skipped");
             return None;

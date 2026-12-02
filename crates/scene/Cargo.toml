@@ -20,6 +20,8 @@ modelcraft-clone = { workspace = true }
 modelcraft-hair = { workspace = true }
 modelcraft-sculpt = { workspace = true }
 modelcraft-spline = { workspace = true }
+modelcraft-text = { workspace = true }
+modelcraft-nurbs = { workspace = true }
 modelcraft-matgraph = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }

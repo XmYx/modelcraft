@@ -23,6 +23,20 @@ pub struct GpuMesh {
 
 impl GpuMesh {
     pub fn new(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::empty())
+    }
+
+    /// A mesh whose vertices a compute pass may write and read back (GPU subdivision).
+    pub fn new_writable(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC)
+    }
+
+    /// The vertex buffer (`MeshVertex` after `MeshVertex`).
+    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
+        &self.vbuf
+    }
+
+    fn with_usage(device: &wgpu::Device, data: &MeshData, extra: wgpu::BufferUsages) -> GpuMesh {
         let verts: &[MeshVertex] = if data.vertices.is_empty() {
             &[MeshVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], mask: 0.0, patch: 0.0, uv: [0.0; 2], color: crate::buffers::WHITE }]
         } else {
@@ -32,7 +46,7 @@ impl GpuMesh {
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh vertices"),
             contents: bytemuck::cast_slice(verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | extra,
         });
         let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh indices"),
@@ -145,11 +159,42 @@ pub struct Frame<'a> {
     pub hair: Vec<HairDraw<'a>>,
 }
 
+/// How the viewport shades surfaces: the studio light on each object's own colour, or one of a
+/// library of fixed looks for judging form (sculpting) whatever the materials are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Studio,
+    Clay,
+    Wax,
+    Chrome,
+    Toon,
+    Normals,
+}
+
+impl Look {
+    pub const ALL: [Look; 6] = [Look::Studio, Look::Clay, Look::Wax, Look::Chrome, Look::Toon, Look::Normals];
+
+    /// The number the shader reads.
+    fn index(self) -> f32 {
+        match self {
+            Look::Studio => 0.0,
+            Look::Clay => 1.0,
+            Look::Wax => 2.0,
+            Look::Chrome => 3.0,
+            Look::Toon => 4.0,
+            Look::Normals => 5.0,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraU {
     view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
+    /// x: the [`Look`].
+    look: [f32; 4],
 }
 
 #[repr(C)]
@@ -180,6 +225,7 @@ pub struct Renderer {
     white: GpuTexture,
     white_texture: wgpu::Texture,
     white_ready: bool,
+    look: Look,
 }
 
 fn uniform_layout(device: &wgpu::Device, dynamic: bool, label: &str) -> wgpu::BindGroupLayout {
@@ -350,6 +396,7 @@ impl Renderer {
             white,
             white_texture,
             white_ready: false,
+            look: Look::Studio,
         }
     }
 
@@ -425,6 +472,11 @@ impl Renderer {
         }
     }
 
+    /// The look the next frames are shaded with.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
     /// Render a frame into `target` and submit it.
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &Target, frame: &Frame<'_>) {
         if !self.white_ready {
@@ -436,7 +488,7 @@ impl Renderer {
             );
             self.white_ready = true;
         }
-        let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array() };
+        let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array(), look: [self.look.index(), 0.0, 0.0, 0.0] };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
         let n = (frame.draws.len() + frame.hair.len()) as u64;
         if n > self.draw_cap {
@@ -567,6 +619,17 @@ pub fn headless() -> Option<(wgpu::Device, wgpu::Queue, String)> {
     Some((device, queue, name))
 }
 
+/// One GPU device at a time in this crate's test binary. Every test that opens a device holds
+/// this from before the device is made until after it is dropped: several devices made or dropped
+/// at once from one process have crashed inside a vendor driver on a busy machine (a SIGSEGV that
+/// kills the whole test binary). Do not remove it to speed the tests up.
+#[cfg(test)]
+pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed while holding it leaves it poisoned; the next one still takes its turn.
+    TURN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,7 +637,59 @@ mod tests {
     use modelcraft_mesh::{PolyMesh, Polygon};
 
     #[test]
+    fn every_look_shades_the_quad_its_own_way_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
+        let Some((device, queue, _)) = headless() else { return };
+        let m = PolyMesh::build(
+            vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
+            vec![Polygon::new(vec![0, 1, 2, 3])],
+        )
+        .unwrap()
+        .0;
+        let mesh = GpuMesh::new(&device, &crate::buffers::mesh_data(&m));
+        let target = Target::new(&device, [32, 32]);
+        let mut r = Renderer::new(&device);
+        let cam = Camera { yaw: 0.0, pitch: 0.0, distance: 3.0, ..Default::default() };
+        let mut centres = Vec::new();
+        for look in Look::ALL {
+            r.set_look(look);
+            let frame = Frame {
+                view_proj: cam.view_proj(1.0),
+                eye: cam.eye(),
+                clear: [0.0, 0.0, 0.0, 1.0],
+                draws: vec![DrawItem {
+                    mesh: &mesh,
+                    model: Mat4::IDENTITY,
+                    color: [0.8, 0.8, 0.8, 1.0],
+                    selected: false,
+                    show_mask: false,
+                    patch_tint: false,
+                    uv_checker: false,
+                    roughness: 0.5,
+                    texture: None,
+                }],
+                lines: &[],
+                overlay: &[],
+                hair: Vec::new(),
+            };
+            r.render(&device, &queue, &target, &frame);
+            let px = Renderer::readback(&device, &queue, &target).unwrap();
+            let c = (16 * 32 + 16) * 4;
+            centres.push([px[c], px[c + 1], px[c + 2]]);
+        }
+        for a in 0..centres.len() {
+            for b in a + 1..centres.len() {
+                assert_ne!(centres[a], centres[b], "{:?} and {:?} look the same", Look::ALL[a], Look::ALL[b]);
+            }
+        }
+        // The normals look shows the quad's normal (+Z) as blue.
+        let n = centres[5];
+        assert!(n[2] > n[0] && n[2] > n[1], "{n:?}");
+    }
+
+    #[test]
     fn a_texture_is_drawn_through_the_uvs_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let mut m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
@@ -620,6 +735,7 @@ mod tests {
     #[test]
     fn renders_a_quad_when_a_gpu_is_present() {
         // CI machines without an adapter skip the GPU half (the CPU data path is tested in buffers).
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
@@ -659,6 +775,7 @@ mod tests {
 
     #[test]
     fn a_uv_checker_draws_two_tones_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let mut m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],

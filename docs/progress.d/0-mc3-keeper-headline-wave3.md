@@ -1,0 +1,1 @@
+| 2026-12-01 | Parity headline refreshed after pass 3, wave 3 (`cargo xtask parity --write` on staging f9e6258 plus #223): 380 in-scope rows (240 D, 7 X, 79 P, 54 M), row parity 75.4 %, weighted 68.5 %, UI parity 64.1 %; 2,018 tests in the last full gate |

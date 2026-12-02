@@ -155,6 +155,18 @@ fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Stores what the worker has made, unless the render was cancelled. Stop marks the render done
+/// under this lock; a pass that ends after that must not mark it running again, so the check is
+/// made with the lock held.
+fn store(shared: &Mutex<Shared>, cancel: &AtomicBool, update: impl FnOnce(&mut Shared)) -> bool {
+    let mut s = lock(shared);
+    if cancel.load(Ordering::Relaxed) {
+        return false;
+    }
+    update(&mut s);
+    true
+}
+
 fn mix(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23)
 }
@@ -166,6 +178,7 @@ fn worker(
     target: u32,
     device: Device,
     denoise: bool,
+    view: modelcraft_engine::scene::stage::ViewTransform,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -181,19 +194,21 @@ fn worker(
             (true, true) => DenoiseMode::Nfor,
         };
         let pixels = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::pathtrace::Film::image_to_srgb8(&image, 0.0),
-            _ => film.to_srgb8(0.0),
+            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
+            _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
-        let mut s = lock(&shared);
-        s.pixels = pixels;
-        s.samples = film.samples;
-        s.generation += 1;
-        s.device = label.to_string();
-        s.seconds = start.elapsed().as_secs_f64();
-        s.done = done;
-        s.film = done.then(|| Arc::new(film.clone()));
-        drop(s);
-        ctx.request_repaint();
+        let stored = store(&shared, &cancel, |s| {
+            s.pixels = pixels;
+            s.samples = film.samples;
+            s.generation += 1;
+            s.device = label.to_string();
+            s.seconds = start.elapsed().as_secs_f64();
+            s.done = done;
+            s.film = done.then(|| Arc::new(film.clone()));
+        });
+        if stored {
+            ctx.request_repaint();
+        }
     };
     let fail = |message: String| {
         let mut s = lock(&shared);
@@ -313,6 +328,8 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
+    // The view transform is drawn into the picture, so changing it redraws.
+    h = mix(h, app.doc.scene.render.view as u64);
     h
 }
 
@@ -346,8 +363,10 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let target = v.samples.clamp(1, 1 << 20);
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let view = app.doc.scene.render.view;
+    let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, c, s, repaint));
+    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, view, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -393,7 +412,7 @@ pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
         };
         let passes: Vec<modelcraft_engine::scene::stage::Pass> =
             modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
-        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, false) {
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &modelcraft_render::output::ExrOptions::default()) {
             Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
             Err(e) => crate::tlf!("Save failed: {error}", error = e),
         };
@@ -603,6 +622,26 @@ mod tests {
         Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
+    /// A pass that finishes after Stop leaves the render stopped (it used to mark it running
+    /// again, so the view showed "Rendering" for a render nothing was doing).
+    #[test]
+    fn a_pass_ending_after_stop_does_not_restart_the_render() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut view = RenderView { job: Some(Job { cancel: cancel.clone(), shared: shared.clone(), size: [4, 4], target: 8 }), ..RenderView::default() };
+        assert!(store(&shared, &cancel, |s| s.samples = 1));
+        assert!(view.rendering());
+        view.stop();
+        assert!(!view.rendering());
+        // The worker was in the middle of a pass when Stop came; now it publishes it.
+        assert!(!store(&shared, &cancel, |s| {
+            s.samples = 2;
+            s.done = false;
+        }));
+        assert!(!view.rendering(), "a stopped render stays stopped");
+        assert_eq!(view.progress(), (1, 8), "the picture is the one shown when Stop was pressed");
+    }
+
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {
         // `step`, not `run`: a running render asks for repaints, which `run` would wait out.
         for _ in 0..1500 {
@@ -743,13 +782,19 @@ mod tests {
         wait_until_done(&mut h);
         let red = centre(&h);
         assert!(red[0] > red[1].saturating_add(40) && grey[0].abs_diff(grey[1]) < 30, "grey {grey:?} then red {red:?}");
-        // With live update off the image stays until Render is pressed.
+        // With live update off the image stays until Render is pressed. A render still finishing
+        // from before the switch is waited out first (on a busy machine it can take more than a
+        // frame or two); then an edit starts nothing and leaves the picture as it was.
         h.state_mut().render_view.live = false;
+        wait_until_done(&mut h);
+        let before = centre(&h);
         recolour(&mut h, 0.05);
-        h.step();
-        h.step();
-        assert!(!h.state().render_view.rendering());
-        assert_eq!(centre(&h), red);
+        for _ in 0..5 {
+            h.step();
+            assert!(!h.state().render_view.rendering(), "an edit with live update off starts no render");
+        }
+        assert_eq!(centre(&h), before);
+        assert_eq!(before, red, "the picture is still the red one");
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);

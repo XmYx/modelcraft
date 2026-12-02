@@ -1,0 +1,1 @@
+- `modelcraft-cli` renders, exports and inspects projects without replaying their undo history, so scripted projects open quickly; `--no-history` also saves them without one.

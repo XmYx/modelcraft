@@ -1,0 +1,1 @@
+- Paint how strongly each deformer acts on each point of a mesh, or set it on selected points.

@@ -1,0 +1,1 @@
+- Rigid bodies: joint motors now turn and slide their own body in the joint's positive direction and reach their speed in about a twentieth of a second, and hinge limits and spring targets measure the owning body's own turn. Older projects with a joint motor, or with a hinge limit that is not symmetric about zero, will move differently: check their motor speeds and limits.

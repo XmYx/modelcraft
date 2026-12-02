@@ -18,18 +18,51 @@ mod args;
 mod assets_ui;
 #[cfg(test)]
 mod assets_ui_tests;
+mod attr_nodes_ui;
+#[cfg(test)]
+mod attr_nodes_ui_tests;
+#[cfg(test)]
+mod bake_attach_ui_tests;
+#[cfg(test)]
+mod bake_mesh_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+#[cfg(test)]
+mod bake_vector_ui_tests;
+mod bridge_ui;
+#[cfg(test)]
+mod bridge_ui_tests;
+#[cfg(test)]
+mod cage_ui_tests;
+mod capture;
+mod capture_ui;
+#[cfg(test)]
+mod capture_ui_tests;
+mod clone_pick_ui;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
+mod clone_weights_ui;
+#[cfg(test)]
+mod clone_weights_ui_tests;
+mod cloth_grab_ui;
+#[cfg(test)]
+mod cloth_grab_ui_tests;
+mod cloth_pins_ui;
+#[cfg(test)]
+mod cloth_pins_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
 mod coord_ui;
 #[cfg(test)]
 mod coord_ui_tests;
+#[cfg(test)]
+mod copy_weights_ui_tests;
+mod crease_ui;
+#[cfg(test)]
+mod crease_ui_tests;
 mod create_menu;
 #[cfg(test)]
 mod create_menu_tests;
@@ -42,6 +75,9 @@ mod deform_ui_tests;
 mod deformer_params_ui;
 #[cfg(test)]
 mod deformer_params_ui_tests;
+mod deformer_weights_ui;
+#[cfg(test)]
+mod deformer_weights_ui_tests;
 mod demo;
 mod display_modes;
 mod dock;
@@ -58,26 +94,48 @@ mod formula_field_tests;
 mod formula_modes_ui;
 #[cfg(test)]
 mod formula_modes_ui_tests;
+#[cfg(test)]
+mod fracture_ui_tests;
 mod generator_ui;
 #[cfg(test)]
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
 mod gpu;
+mod gpu_cage;
+#[cfg(test)]
+mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+#[cfg(test)]
+mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+mod image_field_ui;
+#[cfg(test)]
+mod image_field_ui_tests;
+#[cfg(test)]
+mod implicit_ui_tests;
 mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+#[cfg(test)]
+mod light_mc3_ui_tests;
+mod links_ui;
+#[cfg(test)]
+mod links_ui_tests;
+#[cfg(test)]
+mod material_mc3_ui_tests;
 mod material_ui;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+mod menus;
+#[cfg(test)]
+mod menus_tests;
 mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
@@ -85,15 +143,26 @@ mod modeling_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+#[cfg(test)]
+mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
+mod normals_ui;
+#[cfg(test)]
+mod normals_ui_tests;
+mod nurbs_ui;
+#[cfg(test)]
+mod nurbs_ui_tests;
 mod object_manager;
 mod organize_ui;
 mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+mod parts_ui;
+#[cfg(test)]
+mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
@@ -103,6 +172,9 @@ mod plugin_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
+mod pose_ui;
+#[cfg(test)]
+mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
 mod proc_ui;
@@ -124,12 +196,17 @@ mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
 mod render_view;
+#[cfg(test)]
+mod retarget_ui_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
 mod rig_ui;
 #[cfg(test)]
 mod rig_ui_tests;
+mod saved_views;
+#[cfg(test)]
+mod saved_views_tests;
 mod scene_nodes_ui;
 #[cfg(test)]
 mod scene_nodes_ui_tests;
@@ -151,6 +228,15 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+#[cfg(test)]
+mod sculpt_cloth_ui_tests;
+#[cfg(test)]
+mod sculpt_curve_ui_tests;
+#[cfg(test)]
+mod sculpt_decimate_ui_tests;
+mod sculpt_deform_ui;
+#[cfg(test)]
+mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -163,16 +249,34 @@ mod sculpt_ui;
 mod sculpt_ui_tests;
 mod shelf;
 mod shot_state;
+#[cfg(test)]
+mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;
+#[cfg(test)]
+mod sim_keys_ui_tests;
+#[cfg(test)]
+mod sim_kinds_ui_tests;
+#[cfg(test)]
+mod sim_soft_ui_tests;
 mod sim_ui;
 #[cfg(test)]
 mod sim_ui_tests;
+mod slide_ui;
+#[cfg(test)]
+mod slide_ui_tests;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
 mod soft_ui_tests;
+mod sound_ui;
+#[cfg(test)]
+mod sound_ui_tests;
+#[cfg(test)]
+mod spline_bool_ui_tests;
+#[cfg(test)]
+mod spline_explode_ui_tests;
 mod spline_gen_ui;
 #[cfg(test)]
 mod spline_gen_ui_tests;
@@ -188,10 +292,19 @@ mod spline_ui_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+#[cfg(test)]
+mod text_outline_ui_tests;
+mod text_ui;
+#[cfg(test)]
+mod text_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+mod tool_hints;
+mod transfer_ui;
+#[cfg(test)]
+mod transfer_ui_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
@@ -204,13 +317,21 @@ mod ux_ui_tests;
 mod variants_ui;
 #[cfg(test)]
 mod variants_ui_tests;
+#[cfg(test)]
+mod vcol_texture_ui_tests;
 mod view_extras;
 #[cfg(test)]
 mod view_extras_tests;
+#[cfg(test)]
+mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+#[cfg(test)]
+mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wireframe_ui_tests;
 
 use args::{Cli, Launch};
 

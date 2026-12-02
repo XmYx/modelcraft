@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS trims: a closed NURBS spline projected onto a NURBS object trims it (outline kept or a hole, `procedural trim_nurbs`, `remove_trim`), kept live as a curve on the surface and meshed exactly along it; curves on surfaces are D, trimmed NURBS P (rebuild, stitch and fillet to come) |

@@ -23,6 +23,8 @@ modelcraft-matgraph = { workspace = true }
 craft-render-core = { workspace = true }
 craft-render-gpu = { workspace = true }
 craft-mcmat = { workspace = true }
+craft-mcmat-v2 = { workspace = true }
+craft-sbs-eval = { workspace = true }
 craft-hdr = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-exr = { workspace = true }

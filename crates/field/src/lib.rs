@@ -12,6 +12,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use modelcraft_anim::expr::Expr;
 use serde::{Deserialize, Serialize};
@@ -227,10 +229,46 @@ pub enum Shape {
     /// A formula over `x`, `y`, `z` (the point in the field's frame) and `r` (its distance from
     /// the origin), clamped to 0..1. It uses the expression language of the animation crate.
     Formula { expr: String },
+    /// A grey picture (`side` × `side` values, 0 black .. 255 white, row by row from the top)
+    /// laid across the field's XY plane, `size` wide and tall and centred on the origin, seen
+    /// along its Z axis: the value is the picture's brightness there, read smoothly between
+    /// pixels. Outside the picture it is 0, or the picture repeats when `tile` is on.
+    Image {
+        side: u32,
+        pixels: Arc<Vec<u8>>,
+        #[serde(default = "two")]
+        size: f32,
+        #[serde(default)]
+        tile: bool,
+    },
+}
+
+fn two() -> f32 {
+    2.0
+}
+
+/// Largest side of an image field's picture.
+pub const MAX_IMAGE_SIDE: u32 = 512;
+
+/// The brightness of a `side` × `side` grey picture at `(u, v)` (0..1 across, 0..1 down), read
+/// between the four nearest pixels.
+fn image_value(side: u32, pixels: &[u8], u: f32, v: f32) -> f32 {
+    let n = side as usize;
+    if n == 0 || pixels.len() != n * n || !(u.is_finite() && v.is_finite()) {
+        return 0.0;
+    }
+    let (x, y) = ((u * n as f32 - 0.5).clamp(0.0, (n - 1) as f32), (v * n as f32 - 0.5).clamp(0.0, (n - 1) as f32));
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let at = |i: usize, j: usize| f32::from(pixels.get(j * n + i).copied().unwrap_or(0)) / 255.0;
+    let top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
+    let bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
+    unit(top + (bottom - top) * fy)
 }
 
 /// The shape names, in menu order.
-pub const SHAPES: &[&str] = &["sphere", "box", "linear", "noise", "radial", "cylinder", "cone", "capsule", "torus", "random", "formula"];
+pub const SHAPES: &[&str] = &["sphere", "box", "linear", "noise", "radial", "cylinder", "cone", "capsule", "torus", "random", "formula", "image"];
 
 /// Longest formula kept (the expression language's own limit).
 pub const MAX_FORMULA: usize = modelcraft_anim::expr::MAX_SOURCE;
@@ -249,6 +287,8 @@ impl Shape {
             "torus" => Shape::Torus { radius: 1.0, tube: 0.4, inner: 0.0 },
             "random" => Shape::Random { scale: 2.0, seed: 1 },
             "formula" => Shape::Formula { expr: "1 - r / 2".into() },
+            // A 2 × 2 checker until a picture is loaded.
+            "image" => Shape::Image { side: 2, pixels: Arc::new(vec![255, 0, 0, 255]), size: 2.0, tile: false },
             _ => return None,
         })
     }
@@ -266,6 +306,7 @@ impl Shape {
             Shape::Torus { .. } => "torus",
             Shape::Random { .. } => "random",
             Shape::Formula { .. } => "formula",
+            Shape::Image { .. } => "image",
         }
     }
 
@@ -289,6 +330,11 @@ impl Shape {
             Shape::Torus { radius, tube, inner } => Shape::Torus { radius: len(radius), tube: len(tube), inner: unit(inner).min(0.999) },
             Shape::Random { scale, seed } => Shape::Random { scale: finite(scale, 1.0).clamp(-MAX_LEN, MAX_LEN), seed },
             Shape::Formula { ref expr } => Shape::Formula { expr: expr.chars().take(MAX_FORMULA).collect() },
+            // A picture whose size does not match its pixels (a hostile file) is dropped.
+            Shape::Image { side, ref pixels, size, tile } => {
+                let ok = side <= MAX_IMAGE_SIDE && pixels.len() == (side as usize) * (side as usize);
+                Shape::Image { side: if ok { side } else { 0 }, pixels: if ok { pixels.clone() } else { Arc::new(Vec::new()) }, size: len(size), tile }
+            }
         }
     }
 
@@ -338,6 +384,15 @@ impl Shape {
             Shape::Random { scale, seed } => {
                 let q = (p * scale).floor();
                 lattice(q.x as i64, q.y as i64, q.z as i64, seed)
+            }
+            Shape::Image { side, ref pixels, size, tile } => {
+                let (mut u, mut v) = (p.x / size + 0.5, 0.5 - p.y / size);
+                if tile {
+                    (u, v) = (u.rem_euclid(1.0), v.rem_euclid(1.0));
+                } else if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                    return 0.0;
+                }
+                image_value(side, pixels, u, v)
             }
             Shape::Formula { .. } => expr.map_or(0.0, |e| {
                 let r = p.length();

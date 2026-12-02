@@ -1,0 +1,1 @@
+- Plugins and scripts can call compiled WebAssembly modules for heavy work such as mesh deformers; modules run sandboxed, with no access to files or the network.
