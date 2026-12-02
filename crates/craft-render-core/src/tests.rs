@@ -631,6 +631,47 @@ fn a_sun_in_a_mirror_is_found_by_the_path_and_weighted_against_aiming_at_it() {
 }
 
 #[test]
+fn ranges_of_samples_merge_into_the_whole_render() {
+    let scene = Arc::new(scenes::cornell_box().unwrap());
+    let settings = RenderSettings { width: 20, height: 20, ..RenderSettings::default() };
+    let whole = render_image(scene.clone(), settings, 9).unwrap();
+    let go = AtomicBool::new(false);
+    let part = |first: u32, n: u32| {
+        let mut r = Renderer::new(scene.clone(), settings).unwrap();
+        r.set_first_sample(first);
+        assert!(r.render(n, &go));
+        r.film().clone()
+    };
+    // Three machines, three ranges of the same sequence: the sum is the render of all nine samples.
+    let mut sum = part(0, 4);
+    sum.merge(&part(4, 3)).unwrap();
+    sum.merge(&part(7, 2)).unwrap();
+    assert_eq!(sum.samples, 9);
+    assert!(mse(&sum.mean(), &whole.mean()) < 1e-10);
+    let (halves, expected) = (sum.halves().unwrap(), whole.halves().unwrap());
+    assert!(mse(&halves.0, &expected.0) < 1e-10 && mse(&halves.1, &expected.1) < 1e-10);
+    assert!(mse(&sum.mean_of(&sum.normal), &whole.mean_of(&whole.normal)) < 1e-10);
+    // Another range is another picture.
+    assert!(mse(&part(4, 4).mean(), &part(0, 4).mean()) > 1e-6);
+    // A film of another size, one that is not whole, and more samples than a film holds are
+    // refused and change nothing.
+    let before = sum.clone();
+    assert!(sum.merge(&Film::new(21, 20).unwrap()).is_err());
+    let mut broken = Film::new(20, 20).unwrap();
+    broken.depth.pop();
+    assert!(sum.merge(&broken).is_err());
+    let mut full = Film::new(20, 20).unwrap();
+    full.samples = crate::render::MAX_SAMPLES;
+    assert!(sum.merge(&full).is_err());
+    assert_eq!(sum, before);
+    // Past the last sample there is nothing to draw.
+    let mut late = Renderer::new(scene, settings).unwrap();
+    late.set_first_sample(u32::MAX);
+    assert!(late.render(4, &go));
+    assert_eq!(late.film().samples, 0);
+}
+
+#[test]
 fn the_water_scene_is_closed_tinted_and_finite() {
     let scene = scenes::water().unwrap();
     // Water tints what is seen through it towards blue: the same scene with clear water is redder.
