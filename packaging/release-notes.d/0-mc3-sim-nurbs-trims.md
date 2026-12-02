@@ -1,0 +1,1 @@
+- New Trim Surface with Curve and Cut Hole with Curve: select a NURBS object, then a closed NURBS spline, to keep only what is inside the curve or cut it out as a hole, as seen from the view. Trims stay on the surface when you reshape it, and Properties lists them with a button to remove each.

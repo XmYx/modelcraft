@@ -37,7 +37,7 @@ fn the_palette_retargets_from_the_first_selected_skeleton_to_the_active_one() {
     // A child joint of each is enough: the action walks up to the top joints.
     app.select_only(src[1]);
     app.selection.push(dst[1]);
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     palette(&mut h, "Retarget Motion to Selected Skeleton");
     assert!(h.state().status.contains("2 joints paired"), "{}", h.state().status);
@@ -54,7 +54,7 @@ fn one_skeleton_alone_says_what_to_select() {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let src = chain(&mut app, 0.0, ["Spine", "Neck"]);
     app.select_only(src[1]);
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     palette(&mut h, "Retarget Motion to Selected Skeleton");
     assert!(h.state().status.contains("Select a joint of the moving skeleton"), "{}", h.state().status);

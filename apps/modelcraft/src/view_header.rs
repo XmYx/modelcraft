@@ -169,7 +169,7 @@ pub fn header(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
         menu(ui, app, tl!("Filter"), &|ui, app| filter_menu(ui, app, i));
         menu(ui, app, tl!("Panel"), &|ui, app| panel_menu(ui, app, i));
         ui.add_space(6.0);
-        ui.label(RichText::new(view.clone()).color(if active { theme::ACCENT } else { theme::TEXT_DIM }).size(12.0));
+        ui.label(RichText::new(view.clone()).color(if active { theme::accent() } else { theme::text_dim() }).size(12.0));
     });
 }
 
@@ -329,11 +329,11 @@ pub fn stats_overlay(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
     let text = lines.join("\n");
     let font = FontId::monospace(11.0);
     let origin = rect.min + vec2(8.0, HEADER_H + 4.0);
-    let galley = ui.painter().layout(text.clone(), font, theme::TEXT, 260.0);
+    let galley = ui.painter().layout(text.clone(), font, theme::text(), 260.0);
     let area = Rect::from_min_size(origin, galley.size()).expand2(vec2(6.0, 3.0));
     let p = ui.painter_at(rect);
     p.rect_filled(area, 3.0, Color32::from_rgba_unmultiplied(12, 13, 15, 170));
-    p.galley(origin, galley, theme::TEXT);
+    p.galley(origin, galley, theme::text());
     let resp = ui.interact(area, Id::unique(("view-statistics", i)), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
     ui.ctx().accesskit_node_builder(resp.id, |n| n.set_live(egui::accesskit::Live::Polite));

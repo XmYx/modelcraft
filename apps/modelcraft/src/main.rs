@@ -8,8 +8,10 @@
 
 #[macro_use]
 mod i18n;
+mod framework;
 mod actions;
 mod agents;
+mod appearance;
 mod anim_ui;
 #[cfg(test)]
 mod anim_ui_tests;
@@ -148,6 +150,12 @@ mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
+mod normals_ui;
+#[cfg(test)]
+mod normals_ui_tests;
+mod nurbs_ui;
+#[cfg(test)]
+mod nurbs_ui_tests;
 mod object_manager;
 mod organize_ui;
 mod paint_ui;
@@ -293,6 +301,9 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod transfer_ui;
+#[cfg(test)]
+mod transfer_ui_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
@@ -324,7 +335,7 @@ mod wireframe_ui_tests;
 use args::{Cli, Launch};
 
 /// Reverse-DNS app id: Linux `.desktop` file, hicolor icon name and Wayland app id.
-const APP_ID: &str = "ai.storyteller.modelcraft";
+pub const APP_ID: &str = "ai.storyteller.modelcraft";
 
 fn main() -> eframe::Result {
     let cli = match args::parse(std::env::args().skip(1)) {

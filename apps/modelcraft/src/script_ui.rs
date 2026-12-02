@@ -803,24 +803,27 @@ fn name_node(ui: &egui::Ui, r: &egui::Response, label: String) {
 
 pub fn token_color(k: TokenKind) -> Color32 {
     match k {
-        TokenKind::Keyword => theme::ACCENT,
-        TokenKind::Constant => Color32::from_rgb(0xF0, 0xC6, 0x6B),
-        TokenKind::Number => Color32::from_rgb(0xC9, 0xA6, 0xF2),
-        TokenKind::Text => Color32::from_rgb(0x9C, 0xD6, 0x7A),
-        TokenKind::Comment => Color32::from_rgb(0x8E, 0x95, 0x9E),
-        TokenKind::Api => Color32::from_rgb(0x6C, 0xC4, 0xE4),
-        TokenKind::Ident | TokenKind::Space => theme::TEXT,
-        TokenKind::Punct => theme::TEXT_DIM,
+        TokenKind::Keyword => theme::readable(theme::accent_text()),
+        TokenKind::Constant => theme::readable(Color32::from_rgb(0xF0, 0xC6, 0x6B)),
+        TokenKind::Number => theme::readable(Color32::from_rgb(0xC9, 0xA6, 0xF2)),
+        TokenKind::Text => theme::readable(Color32::from_rgb(0x9C, 0xD6, 0x7A)),
+        TokenKind::Comment => theme::readable(Color32::from_rgb(0x8E, 0x95, 0x9E)),
+        TokenKind::Api => theme::readable(Color32::from_rgb(0x6C, 0xC4, 0xE4)),
+        TokenKind::Ident | TokenKind::Space => theme::text(),
+        TokenKind::Punct => theme::text_dim(),
     }
 }
 
-const ERROR_RED: Color32 = Color32::from_rgb(0xFF, 0x7B, 0x72);
+/// Error text: the theme's status colour, readable on the panels.
+fn error_red() -> Color32 {
+    theme::readable(theme::palette().bad)
+}
 
 /// The coloured layout of a script.
 pub fn highlight_job(text: &str, font: egui::FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
     if text.len() > HIGHLIGHT_LIMIT {
-        job.append(text, 0.0, TextFormat::simple(font, theme::TEXT));
+        job.append(text, 0.0, TextFormat::simple(font, theme::text()));
         return job;
     }
     for t in tokenize(text) {
@@ -879,7 +882,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
         let entries = app.script.entries.clone();
         let r = egui::ComboBox::from_id_salt("script-files").selected_text(tl!("Scripts folder")).show_ui(ui, |ui| {
             if entries.is_empty() {
-                ui.label(RichText::new(tl!("No scripts in the scripts folder")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tl!("No scripts in the scripts folder")).color(theme::text_dim()));
             }
             for e in &entries {
                 let label = match &e.folder {
@@ -927,13 +930,13 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
         } else {
             crate::tlf!("Scripts can write in: {folders}", folders = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", "))
         };
-        let l = ui.label(RichText::new(text).color(theme::SELECT).small());
+        let l = ui.label(RichText::new(text).color(theme::select()).small());
         ui.ctx().accesskit_node_builder(l.id, |n| n.set_live(egui::accesskit::Live::Polite));
     }
 
     if let Some(t) = app.script.confirm.clone() {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::tlf!("{script} has unsaved changes.", script = app.script.name())).color(theme::SELECT));
+            ui.label(RichText::new(crate::tlf!("{script} has unsaved changes.", script = app.script.name())).color(theme::select()));
             let save_btn = ui.button(tl!("Save and Continue"));
             if std::mem::take(&mut app.script.focus_pending) {
                 save_btn.request_focus();
@@ -953,7 +956,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
 
     let title = format!("{}{}", app.script.name(), if app.script.modified() { tl!(" (modified)") } else { String::new() });
-    let file_line = ui.label(RichText::new(title.clone()).color(theme::TEXT_DIM));
+    let file_line = ui.label(RichText::new(title.clone()).color(theme::text_dim()));
     ui.ctx().accesskit_node_builder(file_line.id, |n| n.set_label(crate::tlf!("Script file: {name}", name = title)));
 
     let total = ui.available_height();
@@ -964,7 +967,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         let (l, c) = app.script.cursor;
         let lines = app.script.text.lines().count().max(1);
-        ui.label(RichText::new(crate::tlf!("Line {line}, column {column} of {lines}", line = l, column = c, lines = lines)).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(crate::tlf!("Line {line}, column {column} of {lines}", line = l, column = c, lines = lines)).color(theme::text_dim()).small());
     });
     ui.label(RichText::new(tl!("Output")).strong().small());
     console(app, ui, console_h);
@@ -1008,7 +1011,7 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, height: f32) {
             for (i, row) in out.galley.rows.iter().enumerate() {
                 let y = out.galley_pos.y + row.pos.y;
                 let is_err = error_line == Some(i + 1);
-                let color = if is_err { ERROR_RED } else { theme::TEXT_DIM };
+                let color = if is_err { error_red() } else { theme::text_dim() };
                 painter.text(egui::pos2(gutter.min.x + gutter_w - 8.0, y), egui::Align2::RIGHT_TOP, (i + 1).to_string(), font.clone(), color);
                 if is_err {
                     let r = row.rect().translate(out.galley_pos.to_vec2());
@@ -1061,15 +1064,15 @@ fn console(app: &mut ModelApp, ui: &mut egui::Ui, height: f32) {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             if app.script.console.is_empty() {
-                ui.label(RichText::new(tl!("Nothing yet. Run a script to see its output here.")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tl!("Nothing yet. Run a script to see its output here.")).color(theme::text_dim()));
             }
             for l in &app.script.console {
                 let color = match l.kind {
-                    ConsoleKind::Note => theme::TEXT_DIM,
-                    ConsoleKind::Print => theme::TEXT,
-                    ConsoleKind::Debug => Color32::from_rgb(0x6C, 0xC4, 0xE4),
-                    ConsoleKind::Warning => theme::SELECT,
-                    ConsoleKind::Error => ERROR_RED,
+                    ConsoleKind::Note => theme::text_dim(),
+                    ConsoleKind::Print => theme::text(),
+                    ConsoleKind::Debug => theme::readable(Color32::from_rgb(0x6C, 0xC4, 0xE4)),
+                    ConsoleKind::Warning => theme::select(),
+                    ConsoleKind::Error => error_red(),
                 };
                 let text = RichText::new(l.text.as_str()).monospace().color(color);
                 match (l.kind, l.line) {
@@ -1122,10 +1125,10 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.checkbox(&mut app.script.show_quick, tl!("Show Quick Scripts"));
     match &app.script.dir {
         Some(d) => {
-            ui.label(RichText::new(crate::tlf!("Scripts folder: {folder}", folder = d.display())).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tlf!("Scripts folder: {folder}", folder = d.display())).color(theme::text_dim()).small());
         }
         None => {
-            ui.label(RichText::new(tl!("No scripts folder on this system")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("No scripts folder on this system")).color(theme::text_dim()).small());
         }
     }
     ui.separator();
@@ -1133,7 +1136,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     let tools = app.script.session.as_ref().map(|s| s.tools()).unwrap_or_default();
     if !tools.is_empty() {
         ui.separator();
-        ui.label(RichText::new(tl!("Scripted Tools")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Scripted Tools")).color(theme::text_dim()).small());
         for t in &tools {
             let b = ui.button(&t.label);
             let b = if t.tip.is_empty() { b } else { b.on_hover_text(&t.tip) };
@@ -1145,7 +1148,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     ui.separator();
     if app.script.entries.is_empty() {
-        ui.label(RichText::new(tl!("No scripts in the scripts folder")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No scripts in the scripts folder")).color(theme::text_dim()));
         return;
     }
     let entries = app.script.entries.clone();
@@ -1189,7 +1192,7 @@ pub fn quick_strip(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut run = None;
     egui::Panel::top("quick-scripts").show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(tl!("Quick Scripts")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Quick Scripts")).color(theme::text_dim()).small());
             for e in &quick {
                 let b = ui.button(&e.label);
                 let b = if e.tip.is_empty() { b } else { b.on_hover_text(&e.tip) };
@@ -1218,7 +1221,7 @@ mod tests {
     fn harness() -> Harness<'static, ModelApp> {
         let ctx = egui::Context::default();
         let app = ModelApp::with_context(&ctx, Cli::default());
-        Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -1544,11 +1547,11 @@ mod tests {
             TokenKind::Ident,
             TokenKind::Punct,
         ] {
-            for bg in [theme::PANEL_DEEP, theme::PANEL] {
+            for bg in [theme::panel_deep(), theme::panel()] {
                 assert!(theme::contrast(token_color(k), bg) >= 4.5, "{k:?} on {bg:?}: {}", theme::contrast(token_color(k), bg));
             }
         }
-        assert!(theme::contrast(ERROR_RED, theme::PANEL_DEEP) >= 4.5);
+        assert!(theme::contrast(error_red(), theme::panel_deep()) >= 4.5);
         // A huge script is left uncoloured but intact.
         let big = "x ".repeat(HIGHLIGHT_LIMIT);
         assert_eq!(highlight_job(&big, egui::FontId::monospace(12.0)).sections.len(), 1);

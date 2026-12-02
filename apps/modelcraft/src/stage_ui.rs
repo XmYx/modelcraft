@@ -540,7 +540,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
         LightKind::Dome => {
             ui.horizontal(|ui| {
                 ui.label(tl!("Picture"));
-                ui.label(RichText::new(q.image.as_deref().unwrap_or(&tl!("none"))).color(theme::TEXT_DIM));
+                ui.label(RichText::new(q.image.as_deref().unwrap_or(&tl!("none"))).color(theme::text_dim()));
                 if ui.button(tl!("Choose Picture…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
@@ -563,7 +563,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
     }
     ui.label(
         RichText::new(tl!("The light shines along its own blue (Z) axis, away from where it faces. Move and turn the object to aim it."))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
 }
@@ -615,14 +615,14 @@ pub fn camera_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, camera
             app.run(Command::Stage(StageCommand::SetRenderCamera { id: Some(id) }));
         }
         if used {
-            ui.label(RichText::new(tl!("Renders look through this camera.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Renders look through this camera.")).color(theme::text_dim()).small());
         } else if app.doc.scene.render_camera().is_some() && ui.button(tl!("Render From the View Instead")).clicked() {
             app.run(Command::Stage(StageCommand::SetRenderCamera { id: None }));
         }
     });
     ui.label(
         RichText::new(tl!("The camera looks along its own Z axis, toward the negative end. The picture is as wide as the sensor."))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
 }

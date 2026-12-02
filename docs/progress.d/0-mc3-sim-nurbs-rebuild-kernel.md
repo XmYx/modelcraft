@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel rebuild: a surface re-approximated as a non-rational B-spline of a chosen degree and control-point count each way (tensor interpolation of an even grid of samples); the app command follows the trims |

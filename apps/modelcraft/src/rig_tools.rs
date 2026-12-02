@@ -258,7 +258,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             }
             // The brush: a ring at the pointer.
             if let Some(at) = resp.hover_pos() {
-                ui.painter_at(rect).circle_stroke(at, 14.0, egui::Stroke::new(1.5, if subtract { theme::AXIS_Z } else { theme::ACCENT }));
+                ui.painter_at(rect).circle_stroke(at, 14.0, egui::Stroke::new(1.5, if subtract { theme::axis_z() } else { theme::accent() }));
             }
         }
         RigTool::None => {}
@@ -293,7 +293,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
             crate::panels::drag(ui, &mut strength, 0.01, 0.01..=1.0, tl!("Brush strength"));
         });
         ui.label(
-            egui::RichText::new(tl!("Marks on the mesh show the joint's weight: none where it is 0, cool to warm up to 1.")).color(theme::TEXT_DIM).small(),
+            egui::RichText::new(tl!("Marks on the mesh show the joint's weight: none where it is 0, cool to warm up to 1.")).color(theme::text_dim()).small(),
         );
         stop_now = ui.button(tl!("Stop Painting")).clicked();
     });

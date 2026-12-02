@@ -13,7 +13,7 @@ use crate::args::Cli;
 fn harness() -> Harness<'static, ModelApp> {
     let ctx = egui::Context::default();
     let app = ModelApp::with_context(&ctx, Cli::default());
-    Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {

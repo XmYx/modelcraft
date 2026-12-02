@@ -627,7 +627,7 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
                     if off.length_squared() > 1e-12
                         && let Some(q) = screen(&cam, rect, w, k.pos + off)
                     {
-                        let c = if selected { theme::SELECT } else { theme::TEXT_DIM };
+                        let c = if selected { theme::select() } else { theme::text_dim() };
                         painter.line_segment([p, q], Stroke::new(1.0, c.gamma_multiply(0.7)));
                         painter.circle_filled(q, 3.0, c);
                     }
@@ -640,7 +640,7 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
             let half = if selected { 4.5 } else { 3.5 };
             let r = Rect::from_center_size(p, egui::vec2(half * 2.0, half * 2.0));
             if selected {
-                painter.rect_filled(r, 0.0, theme::SELECT);
+                painter.rect_filled(r, 0.0, theme::select());
             } else {
                 painter.rect_filled(r, 0.0, egui::Color32::from_rgb(30, 32, 35));
                 painter.rect_stroke(r, 0.0, Stroke::new(1.2, egui::Color32::from_rgb(220, 225, 230)), egui::StrokeKind::Inside);
@@ -655,7 +655,7 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
             {
                 line.push(*f);
             }
-            painter.add(egui::Shape::line(line, Stroke::new(1.0, theme::TEXT_DIM.gamma_multiply(0.6))));
+            painter.add(egui::Shape::line(line, Stroke::new(1.0, theme::text_dim().gamma_multiply(0.6))));
         }
     }
     // The pen: the handle being pulled and the line to the pointer.
@@ -664,9 +664,9 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
         && let Some(now) = painter.ctx().input(|i| i.pointer.hover_pos())
         && press.at.distance(now) > HANDLE_DRAG
     {
-        painter.line_segment([press.at, now], Stroke::new(1.0, theme::ACCENT));
-        painter.circle_filled(now, 3.0, theme::ACCENT);
+        painter.line_segment([press.at, now], Stroke::new(1.0, theme::accent()));
+        painter.circle_filled(now, 3.0, theme::accent());
         let mirrored = press.at + (press.at - now);
-        painter.circle_filled(mirrored, 3.0, theme::ACCENT.gamma_multiply(0.7));
+        painter.circle_filled(mirrored, 3.0, theme::accent().gamma_multiply(0.7));
     }
 }

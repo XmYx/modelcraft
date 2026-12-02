@@ -1,0 +1,1 @@
+| 2026-12-01 | NURBS kernel loft: degree elevation that keeps the shape, compatible curves (one range, degree and knot vector) and a skinned surface through any number of sections up to 256, from the published equations; the app object follows |

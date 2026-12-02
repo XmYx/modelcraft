@@ -131,10 +131,20 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Detach Faces, Duplicate Faces, Separate Shells, Combine Objects, Align, Distribute (Parts and Arrangement) | detach/extract, separate, combine and align/distribute tools | Plain verbs | Use |
 | Bridge Edge Loops, Grid Fill | bridge-loop and grid-fill tools | Generic modeling terms | Use |
 | Set Crease, Clear Crease, Mark Hard Edges, Mark Soft Edges | edge crease / sharpness and hard-edge tools | Generic modeling terms | Use |
+| Harden Normals, Average Normals, Average Normals by Face Area, Reset Normals | custom per-corner shading normals | Generic modeling terms | Use |
+| Transfer Positions, Transfer Normals, Copy Positions by Point Order | copying point positions and normals from one mesh to another | Generic modeling terms | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
 | Wireframe (generator); Atoms, Atom radius, Bonds, Bond radius, Sides | balls on the points and tubes along the edges of a mesh | Generic geometry words; no reference product's generator name | Use |
+| NURBS Sphere, NURBS Cylinder, NURBS Torus, NURBS Patch; Control point, Point X, Point Y, Point Z, Point weight, Knot direction, Along U, Along V, Knot position, Insert Knot, Tolerance | NURBS surface objects, their control points, weights and knots | NURBS is the generic name of the mathematics (non-uniform rational B-splines), not a product; the rest are plain geometry words | Use |
+| NURBS Circle, NURBS Curve (spline kinds); Degree | NURBS spline objects and the degree of their control points | NURBS is the generic name of the mathematics; Degree is the plain mathematical word | Use |
+| NURBS Loft (spline generator); Degree across | the exact surface through NURBS splines | "Loft" is the generic shipbuilding and drafting term; NURBS the generic mathematics | Use |
+| NURBS Extrude, NURBS Revolve, NURBS Planar, NURBS Birail (spline generators); Sections | exact NURBS surfaces from NURBS splines | Generic geometry words ("birail" is the descriptive term for a sweep along two rails); NURBS the generic mathematics | Use |
+| Project Curve onto Surface, Project Curve Along the View | a NURBS spline projected onto a NURBS object | Plain geometry words | Use |
+| Trim Surface with Curve, Cut Hole with Curve, Remove Trim; Trim (outline kept, a hole) | trimmed NURBS objects | Generic geometry words; "trim" is the plain word for cutting a surface back | Use |
+| Rebuild Surface; Rebuild degree U, Rebuild degree V, Rebuild points U, Rebuild points V | a NURBS surface re-approximated to a chosen degree and point count | "Rebuild" is the plain word for making it again from its own points | Use |
+| Stitch Selected Surfaces | surfaces joined into one mesh without cracks | "Stitch" is the plain word for joining along an edge | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |

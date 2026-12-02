@@ -19,7 +19,7 @@ fn the_whole_group_checkbox_toggles_by_keyboard_as_one_undo_step() {
     let rod = app.doc.execute(Command::AddPrimitive { kind: "cylinder".into(), name: None, parent: Some(g) }).unwrap().created[0];
     let bend = app.doc.execute(Command::AddDeformer { kind: "bend".into(), target: g }).unwrap().created[0];
     app.selection = vec![bend];
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     let whole = |h: &Harness<'static, ModelApp>| match &h.state().doc.scene.get(bend).unwrap().kind {
         ObjectKind::Deformer { limits, .. } => limits.whole_group,

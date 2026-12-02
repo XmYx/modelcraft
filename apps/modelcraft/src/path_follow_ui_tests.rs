@@ -24,7 +24,7 @@ fn harness() -> (Harness<'static, ModelApp>, ObjectId, ObjectId) {
     app.doc.execute(Command::Anim(AnimCommand::SetTimeRange { start: Some(0.0), end: Some(20.0), fps: None })).unwrap();
     app.select_only(s);
     app.selection.push(c);
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     (h, s, c)
 }

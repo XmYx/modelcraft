@@ -124,6 +124,8 @@ pub enum Action {
     Parts(crate::parts_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
+    Normals(crate::normals_ui::Op),
+    Transfer(crate::transfer_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
@@ -201,6 +203,8 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
+    v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
+    v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
@@ -484,6 +488,8 @@ impl Action {
             Parts(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
+            Normals(o) => o.label(),
+            Transfer(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
@@ -642,6 +648,8 @@ impl Action {
             Cut(o) => o.id(),
             BridgeOp(o) => o.id(),
             Crease(o) => o.id(),
+            Normals(o) => o.id(),
+            Transfer(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
@@ -798,7 +806,7 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
-            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Slide(_) | Poly(_) => "Mesh",
+            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

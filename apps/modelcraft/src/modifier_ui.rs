@@ -227,19 +227,19 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
 
     crate::clone_weights_ui::section(app, ui, id, &modifier, target);
     let fields = app.doc.scene.field_stack(id).len();
-    ui.label(RichText::new(crate::tlf!("{count} falloff fields limit where it acts", count = fields)).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(crate::tlf!("{count} falloff fields limit where it acts", count = fields)).color(theme::text_dim()).small());
     if modifier.is_time_dependent() {
-        ui.label(RichText::new(tl!("Follows the timeline: move the current frame to see it change.")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Follows the timeline: move the current frame to see it change.")).color(theme::text_dim()).small());
     }
     if let Some(parent) = app.doc.scene.get(id).and_then(|o| o.parent) {
         let e = app.doc.eval.evaluate(&app.doc.scene, parent);
         for err in e.errors.iter().filter(|e| e.message.contains("target")) {
-            ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
         }
     }
     ui.label(
         RichText::new(tl!("Acts on the clones of the generator it sits in. Add a falloff field inside it to limit where. Modifiers apply in order."))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
 }

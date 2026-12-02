@@ -136,6 +136,9 @@ pub struct ForceTrack {
     pub settings: ForceSettings,
     /// World matrices, one per frame from the start frame; the last one holds after the end.
     pub motion: Vec<Mat4>,
+    /// The strength at every frame from the start frame when it is keyed (the last one holds
+    /// after the end); empty: `settings.strength` throughout.
+    pub strengths: Vec<f32>,
 }
 
 /// A force at one instant: where it is and which way it points.
@@ -157,7 +160,13 @@ impl ForceTrack {
         let x = a.transform_vector3(Vec3::X).lerp(b.transform_vector3(Vec3::X), alpha).normalize_or(Vec3::X);
         let y = a.transform_vector3(Vec3::Y).lerp(b.transform_vector3(Vec3::Y), alpha).normalize_or(Vec3::Y);
         let ok = centre.is_finite() && x.is_finite() && y.is_finite();
-        Force { settings: self.settings, centre: if ok { centre } else { Vec3::ZERO }, x: if ok { x } else { Vec3::X }, y: if ok { y } else { Vec3::Y } }
+        let mut settings = self.settings;
+        if let Some(last) = self.strengths.len().checked_sub(1) {
+            let (s0, s1) = (self.strengths[i.min(last)], self.strengths[(i + 1).min(last)]);
+            let s = s0 + (s1 - s0) * alpha.clamp(0.0, 1.0);
+            settings.strength = if s.is_finite() { s.clamp(-MAX_STRENGTH, MAX_STRENGTH) } else { 0.0 };
+        }
+        Force { settings, centre: if ok { centre } else { Vec3::ZERO }, x: if ok { x } else { Vec3::X }, y: if ok { y } else { Vec3::Y } }
     }
 }
 

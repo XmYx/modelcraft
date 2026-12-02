@@ -119,6 +119,10 @@ mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
+mod nurbs_curve_tests;
+#[cfg(test)]
+mod nurbs_object_tests;
+#[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
 mod paint_tests;

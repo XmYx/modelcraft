@@ -11,8 +11,12 @@ use crate::args::Cli;
 
 pub(crate) fn harness() -> Harness<'static, ModelApp> {
     let ctx = egui::Context::default();
-    let app = ModelApp::with_context(&ctx, Cli::default());
-    Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    let mut app = ModelApp::with_context(&ctx, Cli::default());
+    // Renders started by a test run on the processor: "Automatic" would open a GPU device on a
+    // worker thread that `crate::gpu::gpu_test_turn` cannot cover, and devices opened at once in
+    // one test binary have crashed a vendor driver. A test may still choose the GPU on purpose.
+    app.render_view.device = crate::render_view::Device::Cpu;
+    Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 /// Open the command palette with Ctrl+K, type, press Enter.
@@ -435,7 +439,7 @@ fn panels_dock_tab_and_hide_without_dragging() {
     h.run();
     h.get_by_label("Tab With Properties").click();
     h.run();
-    let loc = format!("{:?}", h.state().layouts.get(ws).location(&Pane::History));
+    let loc = format!("{:?}", h.state().layouts.get(ws).layout().location(&Pane::History));
     assert!(loc.contains("anchor: Some(Properties), placement: Tab"), "{loc}");
     assert!(h.state().status.contains("Undo History moved"), "announced: {}", h.state().status);
     // Hide it from View > Panels, then show it again.
@@ -457,7 +461,7 @@ fn panels_dock_tab_and_hide_without_dragging() {
     let saved = h.state().layouts.to_saved();
     let back = crate::dock::Layouts::from_saved(&saved);
     assert_eq!(back.get(ws), h.state().layouts.get(ws));
-    assert!(back.get(ws).contains(&Pane::Viewport));
+    assert!(back.get(ws).layout().contains(&Pane::Viewport));
 }
 
 #[test]

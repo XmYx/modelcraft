@@ -43,6 +43,11 @@ craft-keymap = { workspace = true, features = ["egui"] }
 craft-settings = { workspace = true }
 craft-ui = { workspace = true }
 craft-menu = { workspace = true }
+craft-theme = { workspace = true }
+craft-theme-store = { workspace = true, features = ["ui"] }
+craft-behavior = { workspace = true }
+craft-host = { workspace = true }
+craft-window = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }
@@ -52,4 +57,5 @@ craft-fonts-build = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }
+craft-ui = { workspace = true, features = ["testing"] }
 wat = { workspace = true }

@@ -8,43 +8,66 @@
 //! quad joining the four cells around it, turned so it faces out of the liquid. No lookup tables
 //! are needed, and the quads come out evenly sized.
 //!
-//! The grid is capped at [`MAX_CELLS`] before anything is allocated; a liquid too large for it
-//! at its spacing is an error asking for a larger spacing (the drops still show).
+//! The grid is capped at [`MAX_CELLS`] before anything is allocated. A liquid that spreads too
+//! far for that grid at half its spacing (a spray, drops thrown wide) gets a coarser grid that
+//! fits, with a note, as long as the cells stay finer than [`COARSEST`] of a particle's reach;
+//! beyond that (particles kilometres apart) it is an error and the drops still show.
 
 use glam::Vec3;
 use modelcraft_mesh::{PolyMesh, Polygon};
 
 /// Most grid cells one surface may use.
 pub const MAX_CELLS: usize = 4_000_000;
+/// The coarsest grid cell, as a share of a particle's reach: coarser, the bumps fall between
+/// the samples and the surface breaks up.
+pub const COARSEST: f32 = 0.75;
 /// The field value the surface is drawn at (a lone particle's bump reaches it at about 0.6 of
 /// its radius; inside a full liquid the field is far above it).
 const ISO: f32 = 0.25;
 
-/// The surface around `points` (world space), drawn for particles `spacing` apart.
-pub fn surface(points: &[Vec3], spacing: f32) -> Result<PolyMesh, String> {
+/// The surface around `points` (world space), drawn for particles `spacing` apart, with a note
+/// when the grid had to be coarser than half the spacing.
+pub fn surface(points: &[Vec3], spacing: f32) -> Result<(PolyMesh, Option<String>), String> {
     if points.is_empty() {
-        return Ok(PolyMesh::default());
+        return Ok((PolyMesh::default(), None));
     }
     if spacing.is_nan() || spacing <= 0.0 {
         return Err("the liquid's spacing must be above zero".into());
     }
     let radius = spacing * 2.0;
-    let cell = spacing * 0.5;
+    let mut cell = spacing * 0.5;
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for p in points.iter().filter(|p| p.is_finite()) {
         lo = lo.min(*p);
         hi = hi.max(*p);
     }
     if !lo.is_finite() || !hi.is_finite() {
-        return Ok(PolyMesh::default());
+        return Ok((PolyMesh::default(), None));
+    }
+    let count = |cell: f32| {
+        let n = ((hi - lo) / cell + Vec3::splat(2.0 * (radius + cell) / cell)).ceil();
+        (n, f64::from(n.x) * f64::from(n.y) * f64::from(n.z))
+    };
+    let (mut n, mut cells) = count(cell);
+    let mut note = None;
+    if cells > MAX_CELLS as f64 {
+        // Grow the cell until the grid fits (the padding grows with it, so step a little past).
+        let wanted = cell * ((cells / MAX_CELLS as f64).cbrt() as f32) * 1.01;
+        let finest = spacing * 0.5;
+        cell = wanted;
+        (n, cells) = count(cell);
+        while cells > MAX_CELLS as f64 && cell <= radius * COARSEST {
+            cell *= 1.05;
+            (n, cells) = count(cell);
+        }
+        if cells > MAX_CELLS as f64 || cell > radius * COARSEST {
+            return Err(format!(
+                "the liquid has spread too far for its surface ({cells:.0} grid cells even at a coarse grid, more than {MAX_CELLS}): make its spacing larger or show drops"
+            ));
+        }
+        note = Some(format!("the liquid has spread wide, so its surface is drawn on a coarser grid ({cell:.4} instead of {finest:.4})"));
     }
     lo -= Vec3::splat(radius + cell);
-    hi += Vec3::splat(radius + cell);
-    let n = ((hi - lo) / cell).ceil();
-    let cells = f64::from(n.x) * f64::from(n.y) * f64::from(n.z);
-    if cells > MAX_CELLS as f64 {
-        return Err(format!("the liquid's surface would need {cells:.0} grid cells, more than {MAX_CELLS}: make its spacing larger or show drops"));
-    }
     let (nx, ny, nz) = (n.x as usize, n.y as usize, n.z as usize);
     // Field samples at the grid corners.
     let (cx, cy, cz) = (nx + 1, ny + 1, nz + 1);
@@ -153,7 +176,7 @@ pub fn surface(points: &[Vec3], spacing: f32) -> Result<PolyMesh, String> {
             }
         }
     }
-    PolyMesh::build(positions, polygons).map(|(m, _)| m).map_err(|e| e.to_string())
+    PolyMesh::build(positions, polygons).map(|(m, _)| (m, note)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -180,7 +203,7 @@ mod tests {
     #[test]
     fn a_ball_of_particles_gives_a_closed_round_surface_facing_out() {
         let pts = ball(0.5, 0.05);
-        let m = surface(&pts, 0.05).unwrap();
+        let (m, _) = surface(&pts, 0.05).unwrap();
         assert!(m.face_count() > 100);
         // Every vertex sits near a sphere a little larger than the particles' ball.
         let radii: Vec<f32> = m.positions().iter().map(|p| p.length()).collect();
@@ -193,14 +216,35 @@ mod tests {
 
     #[test]
     fn empty_far_apart_and_hostile_input_is_handled() {
-        assert_eq!(surface(&[], 0.05).unwrap().face_count(), 0);
+        assert_eq!(surface(&[], 0.05).unwrap().0.face_count(), 0);
         assert!(surface(&[Vec3::ZERO], 0.0).is_err());
         assert!(surface(&[Vec3::ZERO], f32::NAN).is_err());
-        assert_eq!(surface(&[Vec3::NAN], 0.05).unwrap().face_count(), 0);
+        assert_eq!(surface(&[Vec3::NAN], 0.05).unwrap().0.face_count(), 0);
         // Two particles a kilometre apart would need a huge grid: refused, not allocated.
         let err = surface(&[Vec3::ZERO, Vec3::splat(1000.0)], 0.05).unwrap_err();
         assert!(err.contains("grid cells"), "{err}");
         // A lone drop still shows.
-        assert!(surface(&[Vec3::ONE], 0.1).unwrap().face_count() > 4);
+        assert!(surface(&[Vec3::ONE], 0.1).unwrap().0.face_count() > 4);
+    }
+
+    #[test]
+    fn a_liquid_spread_wide_is_drawn_on_a_coarser_grid_not_lost() {
+        // A dense pool at the film's spacing with drops thrown over a box about 1.5 m wide: at half
+        // the spacing that grid is far over the cap, which used to leave no surface at all.
+        let spacing = 0.016;
+        let mut points = ball(0.12, spacing);
+        let mut seed: u32 = 7;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for _ in 0..200 {
+            points.push(Vec3::new(next() * 1.5 - 0.75, next() * 1.5, next() * 1.5 - 0.75));
+        }
+        let (m, note) = surface(&points, spacing).unwrap();
+        assert!(m.face_count() > 100, "{} faces", m.face_count());
+        assert!(note.is_some_and(|n| n.contains("coarser grid")));
+        // A small pool still uses the fine grid, with no note.
+        assert!(surface(&ball(0.12, spacing), spacing).unwrap().1.is_none());
     }
 }

@@ -26,7 +26,7 @@ fn harness_with(commands: Vec<Command>) -> (Harness<'static, ModelApp>, ObjectId
         }
     }
     app.select_only(id);
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     (h, id)
 }
@@ -150,7 +150,7 @@ fn every_kind_of_field_has_a_marker_named_after_it() {
         let cube = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
         let d = app.doc.execute(Command::AddDeformer { kind: "twist".into(), target: cube }).unwrap().created[0];
         app.select_only(d);
-        let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+        let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
         h.run();
         (h, d)
     };

@@ -750,6 +750,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(ids, len, what)?;
             modelcraft_ops::polyedit::collapse(m, *elements, ids)
         }
+        StepOp::SetNormals { mode, elements, ids } => {
+            use modelcraft_ops::polyedit::Elements;
+            let (len, what) = match elements {
+                Elements::Vertices => (nv, "vertex"),
+                Elements::Edges => (ne, "edge"),
+                Elements::Faces => (nf, "face"),
+            };
+            edit::check_selection(ids, len, what)?;
+            modelcraft_ops::normals::set_normals(m, *mode, *elements, ids)
+        }
         StepOp::Poke { faces, offset } => {
             edit::check_selection(faces, nf, "face")?;
             modelcraft_ops::polyedit::poke(m, faces, *offset)
@@ -850,6 +860,22 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             }
             let mut out = m.clone();
             out.set_uvs(&uvs.iter().map(|u| glam::Vec2::from(*u)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetPositions { positions } => {
+            if positions.len() != m.vertex_count() {
+                return Err(OpError::Invalid(format!("these positions are for a mesh of {} points, this one has {}", positions.len(), m.vertex_count())));
+            }
+            let mut out = m.clone();
+            out.set_positions(&positions.iter().map(|p| glam::Vec3::from(*p)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetCornerNormals { normals } => {
+            if normals.len() != m.corner_count() {
+                return Err(OpError::Invalid(format!("these normals are for a mesh of {} corners, this one has {}", normals.len(), m.corner_count())));
+            }
+            let mut out = m.clone();
+            out.set_custom_normals(&normals.iter().map(|n| glam::Vec3::from(*n)).collect::<Vec<_>>())?;
             Ok(out)
         }
         StepOp::RelaxUvs { corners, iterations, mode } => {

@@ -5,7 +5,10 @@
 
 mod bake_cmd;
 mod bench_cmd;
+mod fonts;
 mod hair_cmd;
+#[cfg(test)]
+mod history_tests;
 mod macro_cmd;
 mod render_cmd;
 mod script_cmd;
@@ -19,6 +22,7 @@ mod viewport_cmd;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use glam::Vec3;
@@ -69,6 +73,11 @@ Commands:
   uv-bench [--segments N] [--shape S] [--method lscm|abf|both] [--cut auto|meridian] [--relax N]
                                     unwrap a sphere (or tube, cone, torus, roundcube): time and distortion
   -h, --help | -V, --version
+
+Commands that only read a project (render, viewport, info, validate, uv, export to another
+format, bake, bake-maps, hair-export) open it as saved, without replaying its stored undo history.
+Commands that can save a project keep the history, as the app does; --no-history (anywhere on the
+line) makes them skip the replay too and save without a history.
 ";
 
 fn usage() -> String {
@@ -85,8 +94,21 @@ fn usage() -> String {
     )
 }
 
+/// `--no-history`: commands that save open and save projects without their undo history.
+static NO_HISTORY: AtomicBool = AtomicBool::new(false);
+
+fn keep_history() -> bool {
+    !NO_HISTORY.load(Ordering::Relaxed)
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|x| x == "--no-history") {
+        NO_HISTORY.store(true, Ordering::Relaxed);
+        args.retain(|x| x != "--no-history");
+    }
+    // Text generators need the app's fonts (scripts, renders and projects made in the window).
+    fonts::register();
     let r = match args.first().map(String::as_str) {
         None | Some("-h" | "--help") => {
             print!("{}", usage());
@@ -119,11 +141,26 @@ fn is_project(p: &Path) -> bool {
     p.extension().is_some_and(|e| e == modelcraft_engine::formats::project::EXTENSION)
 }
 
-/// Open a project, or import any other readable file into a new document.
+/// Open a project, or import any other readable file into a new document, for a command that
+/// may save it: the stored undo history is rebuilt and saved again, unless `--no-history`.
 pub(crate) fn load(path: &str) -> Result<Document, String> {
+    load_with(path, keep_history())
+}
+
+/// Open a file for a command that never saves a project: the stored undo history is not replayed
+/// (nothing is saved, so nothing of it is lost).
+pub(crate) fn load_read_only(path: &str) -> Result<Document, String> {
+    load_with(path, false)
+}
+
+/// [`load`], choosing whether a project's stored undo history is rebuilt. Rebuilding replays
+/// every stored command (bakes and simulations included), which a script-made project with
+/// thousands of steps spends most of its open time on. Without it, saves store no history.
+pub(crate) fn load_with(path: &str, keep_history: bool) -> Result<Document, String> {
     let p = Path::new(path);
     if is_project(p) {
-        let mut d = Document::open(p).map_err(|e| e.to_string())?;
+        let mut d = if keep_history { Document::open(p) } else { Document::open_without_history(p) }.map_err(|e| e.to_string())?;
+        d.keep_history = keep_history;
         if let Some(n) = d.history_note.take() {
             eprintln!("note: {n}");
         }
@@ -134,6 +171,7 @@ pub(crate) fn load(path: &str) -> Result<Document, String> {
         Ok(d)
     } else {
         let mut d = Document::new();
+        d.keep_history = keep_history;
         let out = d.execute(Command::Import { path: path.to_string(), up: Default::default(), scale: None }).map_err(|e| e.to_string())?;
         for w in out.warnings {
             eprintln!("warning: {w}");
@@ -165,6 +203,9 @@ fn save(d: &mut Document, out: &str) -> Result<(), String> {
 fn save_with(d: &mut Document, out: &str, convert: modelcraft_engine::formats::exchange::Convert) -> Result<(), String> {
     let p = Path::new(out);
     if is_project(p) {
+        if !keep_history() {
+            d.keep_history = false;
+        }
         d.save_as(p).map_err(|e| e.to_string())?;
     } else {
         // What the format could not keep (a rigged .glb says so) goes to stderr.
@@ -226,11 +267,11 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         }
         "new" => save(&mut Document::new(), arg(a, 0, "output file")?),
         "info" => {
-            let mut d = load(arg(a, 0, "file")?)?;
+            let mut d = load_read_only(arg(a, 0, "file")?)?;
             info(&mut d);
             Ok(())
         }
-        "validate" => validate(&mut load(arg(a, 0, "file")?)?),
+        "validate" => validate(&mut load_read_only(arg(a, 0, "file")?)?),
         "run" | "exec" => {
             let project = arg(a, 0, "project")?;
             let mut d = if Path::new(project).exists() { load(project)? } else { Document::new() };
@@ -248,10 +289,13 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         }
         "export" => {
             let c = convert_flags(a)?;
-            save_with(&mut load(arg(a, 0, "project")?)?, arg(a, 1, "output")?, c)
+            let out = arg(a, 1, "output")?;
+            // Exporting to a project is a save; other formats keep no history.
+            let mut d = if is_project(Path::new(out)) { load(arg(a, 0, "project")?)? } else { load_read_only(arg(a, 0, "project")?)? };
+            save_with(&mut d, out, c)
         }
         "export-uv" => {
-            let mut d = load(arg(a, 0, "project")?)?;
+            let mut d = load_read_only(arg(a, 0, "project")?)?;
             let size = flag(a, "--size").and_then(|v| v.parse().ok()).unwrap_or(1024);
             let object = flag(a, "--object").and_then(|v| v.parse().ok()).map(modelcraft_engine::scene::ObjectId);
             if a.iter().any(|x| x == "--udim") {
@@ -312,13 +356,13 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         "batch-script" => script_cmd::batch(a, load, save),
         "render" => {
             let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", render_cmd::USAGE))?;
-            let report = render_cmd::run(arg(a, 0, "file or builtin:NAME")?, &out, &render_cmd::parse(a)?, load)?;
+            let report = render_cmd::run(arg(a, 0, "file or builtin:NAME")?, &out, &render_cmd::parse(a)?, load_read_only)?;
             println!("{report}");
             Ok(())
         }
         "viewport" => {
             let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", viewport_cmd::USAGE))?;
-            let report = viewport_cmd::run(arg(a, 0, "file")?, &out, &viewport_cmd::parse(a)?, load)?;
+            let report = viewport_cmd::run(arg(a, 0, "file")?, &out, &viewport_cmd::parse(a)?, load_read_only)?;
             println!("{report}");
             Ok(())
         }
@@ -345,10 +389,10 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             mcp::serve(backend)
         }
         "bench" if a.iter().any(|x| x == "--groups") => bench_groups(flag(a, "--polys").and_then(|v| v.parse().ok()).unwrap_or(1_000_000)),
-        "uv" => uv_report(&mut load(arg(a, 0, "file")?)?),
-        "bake-maps" => bake_cmd::run(a, load),
+        "uv" => uv_report(&mut load_read_only(arg(a, 0, "file")?)?),
+        "bake-maps" => bake_cmd::run(a, load_read_only),
         "hair-bench" => hair_cmd::bench(a),
-        "hair-export" => hair_cmd::export(a, load),
+        "hair-export" => hair_cmd::export(a, load_read_only),
         "sim-bench" => sim_cmd::bench(a),
         "uv-bench" => uv_bench(
             flag(a, "--segments").and_then(|v| v.parse().ok()).unwrap_or(64),
@@ -368,7 +412,7 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
 
 /// `bake`: write the vertices of one object at every sampled frame to a `.mcpc` point cache.
 fn bake(a: &[String]) -> Result<(), String> {
-    let mut d = load(arg(a, 0, "project")?)?;
+    let mut d = load_read_only(arg(a, 0, "project")?)?;
     let which = arg(a, 1, "object id or name")?;
     let out = arg(a, 2, "output .mcpc")?;
     let id = d

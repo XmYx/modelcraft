@@ -1,0 +1,1 @@
+- New Stitch Selected Surfaces: with several NURBS surfaces selected, join them into one mesh without cracks along the edges they share.

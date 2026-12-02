@@ -22,6 +22,17 @@ pub enum SplineSource {
     Curve { spline: Arc<Spline> },
     /// The outlines of the letters of a text in a font, rebuilt when the text or a number changes.
     Text { outline: TextOutline },
+    /// A NURBS curve (degree, knots, weighted control points; checked when read), drawn and
+    /// handed to generators as points within `tolerance` scene units of the exact curve.
+    Nurbs {
+        curve: crate::nurbs_object::NurbsCurve,
+        #[serde(default = "nurbs_tolerance")]
+        tolerance: f32,
+    },
+}
+
+fn nurbs_tolerance() -> f32 {
+    crate::nurbs_object::CURVE_TOLERANCE
 }
 
 /// A text outline: each letter's closed curves (holes included) in a registered font, on the XY
@@ -88,6 +99,11 @@ impl SplineSource {
             SplineSource::Primitive { primitive } => Arc::new(primitive.build()),
             SplineSource::Curve { spline } => spline.clone(),
             SplineSource::Text { outline } => Arc::new(outline.build().unwrap_or_default()),
+            SplineSource::Nurbs { curve, tolerance } => {
+                let (points, closed) = crate::nurbs_object::curve_samples(curve, *tolerance);
+                let points: Vec<glam::Vec3> = points.iter().map(|p| p.as_vec3()).collect();
+                Arc::new(Spline::single(modelcraft_spline::Segment::polyline(&points, closed)))
+            }
         }
     }
 
@@ -96,6 +112,7 @@ impl SplineSource {
             SplineSource::Primitive { .. } => 0,
             SplineSource::Curve { spline } => spline.knot_count() * 40 + spline.segments.len() * 32,
             SplineSource::Text { outline } => outline.text.len() + outline.font.len(),
+            SplineSource::Nurbs { curve, .. } => curve.points().len() * 32 + curve.knots().len() * 8,
         }
     }
 }

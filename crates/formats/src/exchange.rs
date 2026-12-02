@@ -27,8 +27,10 @@ pub enum Kind {
     Ply,
     Fbx,
     ThreeMf,
-    /// USD in its text form.
+    /// USD in its text form (and `.usdz` packages).
     Usda,
+    /// USD's binary form (`.usdc`), read only: it composes like `.usda`, through craft-usd.
+    Usdc,
     /// Alembic (Ogawa), read only: transforms and meshes at their first sample, through craft-mesh.
     Abc,
 }
@@ -90,6 +92,7 @@ impl Kind {
             "fbx" => Kind::Fbx,
             "3mf" => Kind::ThreeMf,
             "usda" | "usd" | "usdz" => Kind::Usda,
+            "usdc" => Kind::Usdc,
             "abc" => Kind::Abc,
             _ => return None,
         })
@@ -137,7 +140,7 @@ pub fn import_with(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Op
             let m = cm::threemf::read_model(bytes, &limits).map_err(mesh_err)?;
             (m.scene, Some(z_to_y()), Some(m.unit.metres() as f32))
         }
-        Kind::Usda => {
+        Kind::Usda | Kind::Usdc => {
             let (scene, stage) = crate::usd::read_with(bytes, &limits, resolve)?;
             (scene, stage.z_up.then(z_to_y), stage.metres_per_unit.map(|m| m as f32))
         }
@@ -164,7 +167,7 @@ fn read_scene(bytes: &[u8], kind: Kind, resolve: &mut dyn FnMut(&str) -> Option<
         Kind::Stl => cm::stl::read(bytes, &limits),
         Kind::Ply => cm::ply::read(bytes, &limits),
         Kind::Abc => cm::abc::read(bytes, &limits),
-        Kind::Usda => return crate::usd::read_with(bytes, &limits, resolve).map(|(s, _)| s),
+        Kind::Usda | Kind::Usdc => return crate::usd::read_with(bytes, &limits, resolve).map(|(s, _)| s),
     }
     .map_err(mesh_err)
 }
@@ -234,7 +237,7 @@ fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
             let uvs: Option<Vec<Vec2>> =
                 uvset.and_then(|s| face.iter().map(|c| s.get(c.uv as usize).map(|uv| Vec2::new(uv[0], uv[1]))).collect::<Option<Vec<Vec2>>>());
             let colors = point_colors.map(|cs| face.iter().map(|c| cs.get(c.position as usize).copied().unwrap_or([1.0; 4])).collect());
-            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None });
+            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None, normals: None });
         }
     }
     let mut warnings = Vec::new();
@@ -363,6 +366,7 @@ pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u
         Kind::ThreeMf => crate::threemf_write::write_in(items, crate::threemf_write::unit_name(scale).unwrap_or("meter")),
         Kind::Usda => crate::usd::write_in(items, z, scale),
         Kind::Abc => Err(FormatError::Unsupported("writing Alembic".into())),
+        Kind::Usdc => Err(FormatError::Unsupported("writing binary USD (.usdc); export .usda or .usdz".into())),
         Kind::Glb => cm::gltf::write_glb(&neutral(items), &limits).map_err(mesh_err),
         Kind::Obj | Kind::Stl => {
             let world = flatten(items);
@@ -538,7 +542,7 @@ mod tests {
 
     #[test]
     fn garbage_is_an_error() {
-        for kind in [Kind::Glb, Kind::Gltf, Kind::Obj, Kind::Stl, Kind::Ply, Kind::Fbx, Kind::ThreeMf, Kind::Usda, Kind::Abc] {
+        for kind in [Kind::Glb, Kind::Gltf, Kind::Obj, Kind::Stl, Kind::Ply, Kind::Fbx, Kind::ThreeMf, Kind::Usda, Kind::Usdc, Kind::Abc] {
             let _ = import(b"\x00\x01garbage", kind, &mut |_| None);
         }
         assert!(import(b"", Kind::Glb, &mut |_| None).is_err());

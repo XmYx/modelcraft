@@ -27,6 +27,9 @@ pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod nurbs_object;
+pub mod nurbs_stitch;
+pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;
 pub mod point_deform;
@@ -477,6 +480,15 @@ pub enum StepOp {
         #[serde(flatten)]
         options: modelcraft_ops::slide::SmoothOptions,
     },
+    /// Set the custom shading normals of the corners at a selection (vertices, edges or faces;
+    /// the whole mesh when `ids` is empty): harden, average, average by face area or reset (see
+    /// `modelcraft_ops::normals::set_normals`).
+    SetNormals {
+        mode: modelcraft_ops::normals::NormalMode,
+        elements: modelcraft_ops::polyedit::Elements,
+        #[serde(default)]
+        ids: Vec<u32>,
+    },
     /// Collapse each connected part of a selection (vertices, edges or faces) to its centre.
     CollapseToPoint {
         elements: modelcraft_ops::polyedit::Elements,
@@ -714,6 +726,17 @@ pub enum StepOp {
     SetUvs {
         uvs: Arc<Vec<[f32; 2]>>,
     },
+    /// Set the position of every point (in point order), as computed by a transfer from another
+    /// mesh. A mesh with another number of points keeps its own and the step reports an error.
+    SetPositions {
+        positions: Arc<Vec<[f32; 3]>>,
+    },
+    /// Set the custom normal of every corner (in corner order, zero for automatic shading), as
+    /// computed by a transfer from another mesh. A mesh with another number of corners keeps its
+    /// own and the step reports an error.
+    SetCornerNormals {
+        normals: Arc<Vec<[f32; 3]>>,
+    },
     /// Lay the selected chains of UV edges on the line between their ends.
     StraightenUvs {
         #[serde(default)]
@@ -835,6 +858,12 @@ impl StepOp {
             StepOp::SmoothVertices { options, .. } if options.relax => "Relax vertices",
             StepOp::SmoothVertices { .. } => "Smooth vertices",
             StepOp::CollapseToPoint { .. } => "Collapse to point",
+            StepOp::SetNormals { mode, .. } => match mode {
+                modelcraft_ops::normals::NormalMode::Harden => "Harden normals",
+                modelcraft_ops::normals::NormalMode::Average => "Average normals",
+                modelcraft_ops::normals::NormalMode::AreaWeighted => "Average normals by face area",
+                modelcraft_ops::normals::NormalMode::Reset => "Reset normals",
+            },
             StepOp::Poke { .. } => "Poke faces",
             StepOp::SpinEdges { .. } => "Spin edges",
             StepOp::Quadrangulate { .. } => "Quadrangulate",
@@ -874,6 +903,8 @@ impl StepOp {
             StepOp::StitchUvs { .. } => "Weld UVs",
             StepOp::RelaxUvs { .. } => "Relax UVs",
             StepOp::SetUvs { .. } => "Transfer UVs",
+            StepOp::SetPositions { .. } => "Transfer positions",
+            StepOp::SetCornerNormals { .. } => "Transfer normals",
             StepOp::StraightenUvs { .. } => "Straighten UVs",
         }
     }
@@ -890,7 +921,7 @@ impl StepOp {
             StepOp::SetCrease { edges, .. } | StepOp::SetHard { edges, .. } => edges.len() * 4,
             StepOp::Slide { ids, .. } => ids.len() * 4,
             StepOp::SmoothVertices { verts, .. } => verts.len() * 4,
-            StepOp::CollapseToPoint { ids, .. } => ids.len() * 4,
+            StepOp::CollapseToPoint { ids, .. } | StepOp::SetNormals { ids, .. } => ids.len() * 4,
             StepOp::Poke { faces, .. } | StepOp::Quadrangulate { faces, .. } => faces.len() * 4,
             StepOp::SpinEdges { edges } => edges.len() * 4,
             StepOp::Unwrap { seams, pins, .. } => seams.len() * 8 + pins.len() * 12,
@@ -900,6 +931,8 @@ impl StepOp {
             StepOp::StitchUvs { edges, .. } => edges.len() * 4,
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
+            StepOp::SetPositions { positions } => positions.len() * 12,
+            StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),

@@ -13,7 +13,7 @@ use crate::args::Cli;
 fn harness() -> Harness<'static, ModelApp> {
     let ctx = egui::Context::default();
     let app = ModelApp::with_context(&ctx, Cli::default());
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     h
 }
@@ -131,7 +131,7 @@ fn every_workspace_has_a_valid_layout_and_older_saved_layouts_still_load() {
     let l = crate::dock::Layouts::default();
     for ws in crate::dock::WORKSPACES {
         assert!(l.get(ws).validate().is_ok());
-        assert!(l.get(ws).contains(&crate::dock::Pane::Viewport));
+        assert!(l.get(ws).layout().contains(&crate::dock::Pane::Viewport));
     }
     let mut old = std::collections::BTreeMap::new();
     let model = l.to_saved()["model"].clone();

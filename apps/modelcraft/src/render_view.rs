@@ -155,6 +155,18 @@ fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Stores what the worker has made, unless the render was cancelled. Stop marks the render done
+/// under this lock; a pass that ends after that must not mark it running again, so the check is
+/// made with the lock held.
+fn store(shared: &Mutex<Shared>, cancel: &AtomicBool, update: impl FnOnce(&mut Shared)) -> bool {
+    let mut s = lock(shared);
+    if cancel.load(Ordering::Relaxed) {
+        return false;
+    }
+    update(&mut s);
+    true
+}
+
 fn mix(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23)
 }
@@ -185,16 +197,18 @@ fn worker(
             Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
             _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
-        let mut s = lock(&shared);
-        s.pixels = pixels;
-        s.samples = film.samples;
-        s.generation += 1;
-        s.device = label.to_string();
-        s.seconds = start.elapsed().as_secs_f64();
-        s.done = done;
-        s.film = done.then(|| Arc::new(film.clone()));
-        drop(s);
-        ctx.request_repaint();
+        let stored = store(&shared, &cancel, |s| {
+            s.pixels = pixels;
+            s.samples = film.samples;
+            s.generation += 1;
+            s.device = label.to_string();
+            s.seconds = start.elapsed().as_secs_f64();
+            s.done = done;
+            s.film = done.then(|| Arc::new(film.clone()));
+        });
+        if stored {
+            ctx.request_repaint();
+        }
     };
     let fail = |message: String| {
         let mut s = lock(&shared);
@@ -528,7 +542,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             }
             if v.light == Light::Panorama {
                 let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
-                ui.label(RichText::new(shown).color(theme::TEXT_DIM));
+                ui.label(RichText::new(shown).color(theme::text_dim()));
                 if ui.button(tl!("Choose Panorama…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
@@ -552,10 +566,10 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         });
         let (done, target) = app.render_view.progress();
         ui.horizontal(|ui| {
-            let state = ui.label(RichText::new(&app.render_view.state).color(theme::TEXT));
+            let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
             ui.ctx().accesskit_node_builder(state.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if app.render_view.rendering() {
-                ui.label(RichText::new(crate::tlf!("{done} of {target} samples", done = done, target = target)).color(theme::TEXT_DIM));
+                ui.label(RichText::new(crate::tlf!("{done} of {target} samples", done = done, target = target)).color(theme::text_dim()));
             }
         });
         match &app.render_view.texture {
@@ -572,7 +586,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 });
             }
             None => {
-                ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::text_dim()));
             }
         }
         let layer = ui.layer_id();
@@ -605,7 +619,27 @@ mod tests {
         // Small and on the CPU, so the test is quick and the same everywhere.
         app.render_view = RenderView { width: 64, height: 48, samples: 4, device: Device::Cpu, ..RenderView::default() };
         app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
-        Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    }
+
+    /// A pass that finishes after Stop leaves the render stopped (it used to mark it running
+    /// again, so the view showed "Rendering" for a render nothing was doing).
+    #[test]
+    fn a_pass_ending_after_stop_does_not_restart_the_render() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut view = RenderView { job: Some(Job { cancel: cancel.clone(), shared: shared.clone(), size: [4, 4], target: 8 }), ..RenderView::default() };
+        assert!(store(&shared, &cancel, |s| s.samples = 1));
+        assert!(view.rendering());
+        view.stop();
+        assert!(!view.rendering());
+        // The worker was in the middle of a pass when Stop came; now it publishes it.
+        assert!(!store(&shared, &cancel, |s| {
+            s.samples = 2;
+            s.done = false;
+        }));
+        assert!(!view.rendering(), "a stopped render stays stopped");
+        assert_eq!(view.progress(), (1, 8), "the picture is the one shown when Stop was pressed");
     }
 
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {

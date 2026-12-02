@@ -28,7 +28,7 @@ fn harness() -> (Harness<'static, ModelApp>, ObjectId, ObjectId) {
         .execute(Command::Rig(RigCommand::BindSkin { mesh: body, joints: vec![j], method: BindMethod::Distance, influences: 4, dual_quaternion: false }))
         .unwrap();
     let shirt = app.doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Shirt".into()), parent: None }).unwrap().created[0];
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     (h, body, shirt)
 }

@@ -134,7 +134,18 @@ impl Document {
     /// stored base scene; if the replay does not reproduce the saved scene exactly, the history is
     /// dropped, the saved scene opens as it is, and `history_note` says why.
     pub fn open(path: &Path) -> Result<Document, EngineError> {
-        let (scene, history) = project::open_with_history::<Command>(path)?;
+        Self::open_with(path, true)
+    }
+
+    /// Open a project as it was saved, without rebuilding its stored undo history: the history
+    /// is not read or replayed, so a file with thousands of steps opens as fast as one without.
+    /// Undo starts at the open. Batch tools that only read or render use this.
+    pub fn open_without_history(path: &Path) -> Result<Document, EngineError> {
+        Self::open_with(path, false)
+    }
+
+    fn open_with(path: &Path, with_history: bool) -> Result<Document, EngineError> {
+        let (scene, history) = if with_history { project::open_with_history::<Command>(path)? } else { (project::open(path)?, project::HistoryRead::None) };
         let mut d = match history {
             project::HistoryRead::None => Document::from_scene(scene),
             project::HistoryRead::Dropped(why) => {
@@ -950,6 +961,7 @@ impl Document {
             | Command::SetCloner { id, .. }
             | Command::AddStep { id, .. }
             | Command::TransferUvs { id, .. }
+            | Command::TransferAttributes { id, .. }
             | Command::SetStep { id, .. }
             | Command::EnableStep { id, .. }
             | Command::RemoveStep { id, .. }
@@ -1266,6 +1278,53 @@ impl Document {
                 self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op: StepOp::SetUvs { uvs: std::sync::Arc::new(uvs) } });
                 if report.too_far > 0 {
                     out.warnings.push(format!("{} of {} corners were further than the distance limit and kept their UVs", report.too_far, report.corners));
+                }
+                let e = self.eval.evaluate(&self.scene, id);
+                out.warnings.extend(e.errors.iter().map(|e| e.message.clone()));
+            }
+            Command::TransferAttributes { id, source, positions, normals, sample, max_distance } => {
+                use modelcraft_ops::transfer::{Sample, TransferOptions};
+                let (id, source) = (*id, *source);
+                if source == id {
+                    return invalid("an object cannot take attributes from itself");
+                }
+                let is_mesh = |o: ObjectId| matches!(self.scene.get(o).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }));
+                if !is_mesh(source) || !is_mesh(id) {
+                    return invalid("transfer attributes between two mesh objects");
+                }
+                let from = self.eval.evaluate(&self.scene, source).mesh;
+                let to = self.eval.evaluate(&self.scene, id).mesh;
+                if to.face_count() == 0 {
+                    return invalid("the target must be a mesh object with faces");
+                }
+                // By closest point the source is moved into the target's space (normals by the
+                // inverse transpose) and the limit scaled into it; by order both stay as they are.
+                let (world_to, world_from) = (self.scene.world_matrix(id), self.scene.world_matrix(source));
+                let to_target = world_to.inverse() * world_from;
+                let mut moved = (*from).clone();
+                let mut limit = *max_distance;
+                if *sample == Sample::Closest {
+                    moved.map_positions(|_, p| to_target.transform_point3(p));
+                    if moved.has_custom_normals() {
+                        let nmat = glam::Mat3::from_mat4(to_target).inverse().transpose();
+                        let ns: Vec<glam::Vec3> = moved.corner_normals().iter().map(|n| nmat * *n).collect();
+                        moved.set_custom_normals(&ns).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                    }
+                    let scale = world_to.transform_vector3(glam::Vec3::X).length().max(1e-12);
+                    limit = limit.map(|d| d / scale);
+                }
+                let opts = TransferOptions { positions: *positions, normals: *normals, sample: *sample, max_distance: limit };
+                let t = modelcraft_ops::transfer::transfer(&moved, &to, &opts).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let steps = [
+                    t.positions.map(|p| StepOp::SetPositions { positions: std::sync::Arc::new(p.iter().map(|v| v.to_array()).collect()) }),
+                    t.normals.map(|n| StepOp::SetCornerNormals { normals: std::sync::Arc::new(n.iter().map(|v| v.to_array()).collect()) }),
+                ];
+                for op in steps.into_iter().flatten() {
+                    let sid = self.scene.fresh_id();
+                    self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                }
+                if t.too_far > 0 {
+                    out.warnings.push(format!("{} of {} points were further than the distance limit and kept their values", t.too_far, to.vertex_count()));
                 }
                 let e = self.eval.evaluate(&self.scene, id);
                 out.warnings.extend(e.errors.iter().map(|e| e.message.clone()));

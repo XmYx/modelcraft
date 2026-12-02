@@ -19,7 +19,7 @@ fn harness() -> (Harness<'static, ModelApp>, modelcraft_engine::scene::ObjectId)
     let low = app.doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Low".into()), parent: None }).unwrap().created[0];
     app.doc.execute(Command::SetPrimitive { id: low, primitive: Primitive::Sphere { radius: 1.0, segments: 8, rings: 4 } }).unwrap();
     app.selection = vec![low];
-    (Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app), low)
+    (Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app), low)
 }
 
 /// Runs a command from the palette. A bake in the background keeps repainting (its progress), so

@@ -1,0 +1,1 @@
+- New NURBS objects: add a NURBS Sphere, Cylinder, Torus or Patch from the Create menu or the palette (Ctrl+K). Pick any control point by number to move it or change its weight, insert knots for more detail without changing the shape, and set the tolerance the exact surface is meshed to. Bake to Mesh turns one into an editable mesh.

@@ -1,0 +1,1 @@
+- The strength of a force can now be keyed: press the key marker by its field in the Simulation panel (or key `force.strength` from a script) for gusts and ramps; a bake follows it frame by frame.
