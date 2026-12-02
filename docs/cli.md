@@ -40,6 +40,10 @@ rebuild the history and save it again, as the app does, so the app can still und
 `--no-history`, anywhere on the command line, makes them skip the replay and save without a history
 (for script-built projects whose history nobody will undo).
 
+`export` to `.abc` writes an Alembic archive. A scene with keys or simulations is sampled at every
+frame of the playback range (each object's transform, and the points of meshes that move; their
+polygons must stay the same), a still scene as one sample.
+
 ## Commands
 
 Every command is JSON with a `cmd` tag; the same values drive the app, the journal and the tests.
@@ -611,7 +615,7 @@ The same requests reach a document four ways (`crates/engine/src/control.rs`):
 | `document.info` | — | `{path, dirty, revision, objects: [{id, name, type, depth, parent, visible, faces, steps}], undo, redo}` |
 | `document.revision` | — | `{document_id, revision}` |
 | `document.save` | `{path?}` | `{path}` |
-| `document.export` | `{path}` (.glb, .obj, .stl) | `{path}` |
+| `document.export` | `{path}` (.glb, .obj, .stl, .abc and the other export formats) | `{path}` |
 | `script.run` | `{source, name?, args?}` | the script's report: `{ok, value, output, commands, operations, seconds, error, selection?}` ([scripting.md](scripting.md#over-the-control-channel)) |
 
 Every reply is `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`.
