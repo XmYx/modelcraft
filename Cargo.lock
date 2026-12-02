@@ -1181,6 +1181,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-render-farm"
+version = "0.1.0"
+dependencies = [
+ "craft-render-core",
+ "log",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-render-gpu"
 version = "0.1.0"
 dependencies = [
@@ -1200,6 +1209,14 @@ dependencies = [
  "glam 0.33.12",
  "proptest",
  "rayon",
+]
+
+[[package]]
+name = "craft-render-substances"
+version = "0.1.0"
+dependencies = [
+ "craft-render-core",
+ "glam 0.33.12",
 ]
 
 [[package]]
@@ -2933,6 +2950,7 @@ dependencies = [
  "craft-fonts-build",
  "craft-image-codecs",
  "craft-mcp-server",
+ "craft-render-farm",
  "epaint_default_fonts",
  "glam 0.33.12",
  "modelcraft-bake",
