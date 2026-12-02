@@ -60,6 +60,12 @@ pub enum OrganizeCommand {
         #[serde(default)]
         layer: Option<u32>,
     },
+    /// Draw objects in this colour in the viewport (`null`: their material's colour).
+    SetDisplayColor {
+        ids: Vec<ObjectId>,
+        #[serde(default)]
+        color: Option<[f32; 3]>,
+    },
     /// Give objects a user attribute (or change its value).
     SetUserAttr {
         ids: Vec<ObjectId>,
@@ -120,6 +126,7 @@ impl OrganizeCommand {
             OrganizeCommand::EditLayer { .. } => "Edit layer",
             OrganizeCommand::RemoveLayer { .. } => "Remove layer",
             OrganizeCommand::AssignLayer { .. } => "Assign layer",
+            OrganizeCommand::SetDisplayColor { .. } => "Display colour",
             OrganizeCommand::SetUserAttr { .. } => "Set user attribute",
             OrganizeCommand::RemoveUserAttr { .. } => "Remove user attribute",
             OrganizeCommand::SavePreset { .. } => "Save attribute preset",
@@ -139,6 +146,7 @@ impl OrganizeCommand {
             OrganizeCommand::SetTag { ids, .. }
             | OrganizeCommand::RemoveTag { ids, .. }
             | OrganizeCommand::AssignLayer { ids, .. }
+            | OrganizeCommand::SetDisplayColor { ids, .. }
             | OrganizeCommand::SetUserAttr { ids, .. }
             | OrganizeCommand::RemoveUserAttr { ids, .. }
             | OrganizeCommand::ApplyPreset { ids, .. }
@@ -285,6 +293,13 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
             }
             for id in ids {
                 doc.scene.edit(*id)?.layer = *layer;
+            }
+        }
+        OrganizeCommand::SetDisplayColor { ids, color } => {
+            check_ids(doc, ids)?;
+            let color = color.map(|c| c.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 }));
+            for id in ids {
+                doc.scene.edit(*id)?.display_color = color;
             }
         }
         OrganizeCommand::SetUserAttr { ids, name, value } => {
@@ -470,6 +485,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("edit_layer", "Change a layer: id, name?, color?, visible?, render?, locked?"),
     ("remove_layer", "Delete a layer (its objects stay): id"),
     ("assign_layer", "Put objects on a layer: ids, layer? (none: off any layer)"),
+    ("set_display_color", "Draw objects in a colour in the viewport: ids, color? [r,g,b] 0..1 (none: the material colour)"),
     ("set_user_attr", "Give objects a named value: ids, name, value {type: number | switch | text | colour | vector, value}"),
     ("remove_user_attr", "Remove a user attribute: ids, name"),
     ("save_preset", "Save an object's attributes as a preset: from, name, parts? {transform, material, visible, tags, user}"),
