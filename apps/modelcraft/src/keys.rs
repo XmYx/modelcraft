@@ -82,9 +82,11 @@ pub fn dispatch(app: &mut ModelApp, ctx: &egui::Context) -> Vec<Action> {
     // before the frame starts, so the field is the one that had it at the end of the last frame.
     let typed_before = ctx.data(|d| d.get_temp::<egui::Id>(text_focus_id())).is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id)));
     let escape = |c: &craft_keymap::Chord| c.is_plain() && c.key == craft_keymap::Key::Escape;
+    // Escape with a menu or popup open closes that, and nothing else.
+    let popup = egui::Popup::is_any_open(ctx);
     let hits = ctx.input_mut(|i| {
         dispatcher.dispatch_filtered(i, keymap, &active, |hit| {
-            !(control && widget_key(&hit.trigger.chord)) && !((typing || typed_before) && escape(&hit.trigger.chord))
+            !(control && widget_key(&hit.trigger.chord)) && !((typing || typed_before || popup) && escape(&hit.trigger.chord))
         })
     });
     hits.iter().filter_map(|h| action_of(&h.command)).collect()

@@ -394,7 +394,13 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     move_to = Some((row, 1));
                 }
             }
-            r.context_menu(|ui| {
+            // A right click or the Menu key on a row that is not selected selects it first, so the
+            // menu acts on the row it was opened on.
+            let req = crate::context_menu::requested(ui, &r);
+            if req != crate::context_menu::Request::None && !app.selection.contains(id) {
+                app.select_only(*id);
+            }
+            crate::context_menu::show(ui, &r, req, |ui| {
                 if ui.button(Action::Rename.label()).clicked() {
                     app.rename = Some((*id, name.clone()));
                     ui.close();
@@ -433,6 +439,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.act(&ctx, Action::Delete);
                     ui.close();
                 }
+                // Everything else that applies to the selected objects, as in the viewport's menu.
+                ui.separator();
+                let more: Vec<_> = crate::view_menu::object_groups(app).into_iter().skip(1).collect();
+                crate::view_menu::fill(app, ui, more);
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
             tag_column(ui, &o);

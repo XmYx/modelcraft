@@ -55,6 +55,9 @@ mod cloth_pins_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 mod coord_ui;
 #[cfg(test)]
 mod coord_ui_tests;
@@ -326,6 +329,7 @@ mod view_header;
 mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
+mod view_menu;
 mod viewport;
 #[cfg(test)]
 mod wireframe_ui_tests;
