@@ -1385,10 +1385,10 @@ impl Scene {
             let target = first.lerp(root_at, blend);
             let to_parent = self.get(*root).and_then(|o| o.parent).map_or(Mat4::IDENTITY, |p| self.world_matrix(p)).inverse();
             let local = to_parent.transform_point3(target);
-            if local.is_finite() {
-                if let Some(t) = self.local_mut(*root) {
-                    t.translation = local;
-                }
+            if local.is_finite()
+                && let Some(t) = self.local_mut(*root)
+            {
+                t.translation = local;
             }
         }
         let factor = if stretch && reach > 1e-6 && room > 1e-6 { 1.0 + (room / reach - 1.0) * blend } else { 1.0 };

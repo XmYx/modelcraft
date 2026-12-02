@@ -404,8 +404,18 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     });
 }
 
-fn set_ik(id: u32) -> RigCommand {
-    RigCommand::SetIk { id, stretch: None, start: None, twist: None, limit: None, clear_limit: None }
+/// One IK option change; the fields not named stay as they are.
+#[derive(Default)]
+struct IkEdit {
+    stretch: Option<bool>,
+    start: Option<f32>,
+    twist: Option<f32>,
+    limit: Option<LimitSpec>,
+    clear_limit: Option<ObjectId>,
+}
+
+fn set_ik(id: u32, e: IkEdit) -> RigCommand {
+    RigCommand::SetIk { id, stretch: e.stretch, start: e.start, twist: e.twist, limit: e.limit, clear_limit: e.clear_limit }
 }
 
 /// An IK constraint's stretch switch and the turn limits of the joints it turns.
@@ -414,7 +424,7 @@ fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
     let cid = c.id;
     let mut s = *stretch;
     if ui.checkbox(&mut s, crate::tlf!("{name}: stretch to reach", name = c.name)).changed() {
-        app.run(Command::Rig(RigCommand::SetIk { stretch: Some(s), ..set_ik(cid) }));
+        app.run(Command::Rig(set_ik(cid, IkEdit { stretch: Some(s), ..IkEdit::default() })));
     }
     let chain = app.doc.scene.ik_chain(c.target, *bones);
     let turned: Vec<ObjectId> = chain.iter().copied().take(chain.len().saturating_sub(1)).collect();
@@ -426,9 +436,9 @@ fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
                 let mut on = current.is_some();
                 if ui.checkbox(&mut on, crate::tlf!("Limit {joint}", joint = joint)).changed() {
                     let cmd = if on {
-                        RigCommand::SetIk { limit: Some(LimitSpec { joint: j, min: [-45.0; 3], max: [45.0; 3] }), ..set_ik(cid) }
+                        set_ik(cid, IkEdit { limit: Some(LimitSpec { joint: j, min: [-45.0; 3], max: [45.0; 3] }), ..IkEdit::default() })
                     } else {
-                        RigCommand::SetIk { clear_limit: Some(j), ..set_ik(cid) }
+                        set_ik(cid, IkEdit { clear_limit: Some(j), ..IkEdit::default() })
                     };
                     app.run(Command::Rig(cmd));
                 }
@@ -449,13 +459,13 @@ fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
                                 app,
                                 &r,
                                 |app| {
-                                    if let Some(ConstraintKind::Ik { limits, .. }) = app.doc.scene.constraints.get_mut(cid).map(|c| &mut c.kind) {
-                                        if let Some(slot) = limits.iter_mut().find(|x| x.joint == j) {
-                                            *slot = next;
-                                        }
+                                    if let Some(ConstraintKind::Ik { limits, .. }) = app.doc.scene.constraints.get_mut(cid).map(|c| &mut c.kind)
+                                        && let Some(slot) = limits.iter_mut().find(|x| x.joint == j)
+                                    {
+                                        *slot = next;
                                     }
                                 },
-                                || RigCommand::SetIk { limit: Some(limit_spec(next)), ..set_ik(cid) },
+                                || set_ik(cid, IkEdit { limit: Some(limit_spec(next)), ..IkEdit::default() }),
                             );
                         }
                     });
@@ -483,7 +493,7 @@ fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: 
                     *start = v;
                 }
             },
-            || RigCommand::SetIk { start: Some(v), ..set_ik(cid) },
+            || set_ik(cid, IkEdit { start: Some(v), ..IkEdit::default() }),
         );
     });
     ui.horizontal(|ui| {
@@ -497,12 +507,12 @@ fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: 
                     *twist = v;
                 }
             },
-            || RigCommand::SetIk { twist: Some(v), ..set_ik(cid) },
+            || set_ik(cid, IkEdit { twist: Some(v), ..IkEdit::default() }),
         );
     });
     let mut s = stretch;
     if ui.checkbox(&mut s, crate::tlf!("{name}: stretch to the end of the spline", name = c.name)).changed() {
-        app.run(Command::Rig(RigCommand::SetIk { stretch: Some(s), ..set_ik(cid) }));
+        app.run(Command::Rig(set_ik(cid, IkEdit { stretch: Some(s), ..IkEdit::default() })));
     }
 }
 
