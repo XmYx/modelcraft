@@ -1,0 +1,15 @@
+[package]
+name = "craft-render-substances"
+description = "Measured optical constants of real substances for the Craft render engine: metals, glasses, crystals, liquids, plastics and scattering materials, each from its published measurement, turned into engine materials and media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-render-core = { workspace = true }
+glam = { workspace = true }
