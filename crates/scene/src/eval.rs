@@ -298,6 +298,15 @@ impl Evaluator {
                 let mut out = Evaluated::default();
                 match scene.generator_input(id) {
                     None => errors.push(StepError { step: usize::MAX, message: "the clone generator needs a source object inside it".into() }),
+                    Some(c) if matches!(cloner.layout, modelcraft_clone::Layout::Pieces { .. }) => {
+                        let inner = self.evaluate_depth(scene, c, depth + 1);
+                        errors.extend(inner.errors);
+                        let local = scene.get(c).map(|o| o.local_matrix()).unwrap_or(Mat4::IDENTITY);
+                        self.runs += 1;
+                        let (mesh, problems) = move_pieces(scene, id, cloner, &inner.mesh, local);
+                        errors.extend(problems.into_iter().map(|message| StepError { step: usize::MAX, message }));
+                        out.mesh = Arc::new(mesh);
+                    }
                     Some(c) => {
                         let inner = self.evaluate_depth(scene, c, depth + 1);
                         errors.extend(inner.errors);
@@ -596,6 +605,48 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
         c = *of;
     }
     key
+}
+
+/// The Pieces layout: the source (placed by `local`) with each group of its patches moved by the
+/// clone modifiers of generator `id` about the group's centre. A point shared by two groups
+/// follows the first. Returns the moved mesh and what went wrong.
+fn move_pieces(scene: &Scene, id: ObjectId, cloner: &crate::Cloner, source: &PolyMesh, local: Mat4) -> (PolyMesh, Vec<String>) {
+    let mut m = source.clone();
+    m.map_positions(|_, p| local.transform_point3(p));
+    let modelcraft_clone::Layout::Pieces { by } = cloner.layout else { return (m, Vec::new()) };
+    let groups = modelcraft_clone::piece_groups(&m, by);
+    if groups.is_empty() {
+        return (m, vec!["the source has no faces to move as pieces".into()]);
+    }
+    let mut set = modelcraft_clone::CloneSet::default();
+    set.instances = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| modelcraft_clone::CloneInstance { matrix: Mat4::from_translation(g.centre), color: [1.0; 4], index: i as u32 })
+        .collect();
+    let problems = apply_modifiers(scene, id, cloner.seed, &mut set);
+    let rest = m.positions().to_vec();
+    let mut pts = rest.clone();
+    let mut done = vec![false; pts.len()];
+    for (g, inst) in groups.iter().zip(&set.instances) {
+        let t = inst.matrix * Mat4::from_translation(-g.centre);
+        if !t.is_finite() {
+            continue;
+        }
+        for f in &g.faces {
+            for v in m.face_vertices(*f) {
+                let v = v as usize;
+                if let (Some(d), Some(r), Some(p)) = (done.get_mut(v), rest.get(v), pts.get_mut(v))
+                    && !*d
+                {
+                    *d = true;
+                    *p = t.transform_point3(*r);
+                }
+            }
+        }
+    }
+    let _ = m.set_positions(&pts);
+    (m, problems)
 }
 
 /// Run the clone modifiers inside generator `id`, in order, on the freshly laid out clones (in the

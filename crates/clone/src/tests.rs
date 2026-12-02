@@ -367,3 +367,39 @@ proptest! {
         }
     }
 }
+
+/// Flat squares (one patch each) of side 1 at the given lower-left corners: letters of a text.
+fn letters(at: &[(f32, f32)]) -> PolyMesh {
+    let mut pos = Vec::new();
+    let mut polys = Vec::new();
+    for (i, (x, y)) in at.iter().enumerate() {
+        let b = pos.len() as u32;
+        pos.extend([Vec3::new(*x, *y, 0.0), Vec3::new(x + 1.0, *y, 0.0), Vec3::new(x + 1.0, y + 1.0, 0.0), Vec3::new(*x, y + 1.0, 0.0)]);
+        polys.push(modelcraft_mesh::Polygon { verts: vec![b, b + 1, b + 2, b + 3], patch: i as u32, ..Default::default() });
+    }
+    PolyMesh::build(pos, polys).expect("letters").0
+}
+
+#[test]
+fn pieces_group_by_letter_word_and_line_in_reading_order() {
+    // "AB C" on the top line (a word space between B and C), "DE" below.
+    let m = letters(&[(0.0, 2.0), (1.1, 2.0), (2.8, 2.0), (0.0, 0.0), (1.1, 0.0)]);
+    let pieces = piece_groups(&m, PieceGroup::Piece);
+    assert_eq!(pieces.len(), 5);
+    assert!((pieces[0].centre - Vec3::new(0.5, 2.5, 0.0)).length() < 1e-5);
+    let words = piece_groups(&m, PieceGroup::Word);
+    assert_eq!(words.len(), 3, "AB, C, DE");
+    assert_eq!(words[0].faces, vec![0, 1]);
+    assert_eq!(words[1].faces, vec![2]);
+    assert_eq!(words[2].faces, vec![3, 4]);
+    let lines = piece_groups(&m, PieceGroup::Line);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].faces, vec![0, 1, 2], "the top line first");
+    assert!((lines[1].centre - Vec3::new(1.05, 0.5, 0.0)).length() < 1e-5);
+    // The layout itself is laid out from the source, not by generate.
+    let c = Cloner::default_of("pieces").expect("pieces");
+    assert!(c.moves_pieces());
+    assert_eq!(c.generate(None), Err(CloneError::NeedsPieces));
+    let back: Cloner = serde_json::from_str(r#"{"mode":"pieces","by":"word"}"#).expect("json");
+    assert_eq!(back.layout, Layout::Pieces { by: PieceGroup::Word });
+}

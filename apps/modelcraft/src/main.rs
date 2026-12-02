@@ -41,6 +41,8 @@ mod capture_ui;
 mod capture_ui_tests;
 mod clone_pick_ui;
 #[cfg(test)]
+mod clone_pieces_ui_tests;
+#[cfg(test)]
 mod clone_spline_ui_tests;
 mod clone_ui;
 #[cfg(test)]

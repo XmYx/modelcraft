@@ -187,6 +187,8 @@ mod stamp_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]
+mod text_pieces_tests;
+#[cfg(test)]
 mod text_tests;
 #[cfg(test)]
 mod trace_tests;

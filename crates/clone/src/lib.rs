@@ -121,6 +121,110 @@ pub enum Layout {
         #[serde(default = "yes")]
         align: bool,
     },
+    /// No copies: the source's own pieces (its patches, such as a text's letters or a
+    /// fracture's pieces), grouped `by` piece, word or line, are each one clone, moved by the
+    /// clone modifiers about its own centre.
+    Pieces {
+        #[serde(default)]
+        by: PieceGroup,
+    },
+}
+
+/// How the Pieces layout groups the source's patches into clones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PieceGroup {
+    /// Every patch on its own (every letter of a text).
+    #[default]
+    Piece,
+    /// Patches side by side with less than a word space between them (the words of a text).
+    Word,
+    /// Patches at about the same height (the lines of a text).
+    Line,
+}
+
+impl PieceGroup {
+    pub const ALL: [PieceGroup; 3] = [PieceGroup::Piece, PieceGroup::Word, PieceGroup::Line];
+    pub fn name(self) -> &'static str {
+        match self {
+            PieceGroup::Piece => "piece",
+            PieceGroup::Word => "word",
+            PieceGroup::Line => "line",
+        }
+    }
+}
+
+/// One clone of the Pieces layout: the faces it moves and the centre it turns and grows about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PieceSet {
+    pub faces: Vec<u32>,
+    pub centre: Vec3,
+}
+
+/// A patch's faces and the corners of its bounds.
+type Patch = (Vec<u32>, Vec3, Vec3);
+
+/// The source's patches grouped `by` piece, word or line, in order: by patch number for pieces;
+/// for words and lines, lines from the top down and, within a line, left to right. Two patches
+/// are on one line when their centres are less than half the typical piece height apart, and in
+/// one word when the gap between them is under 0.3 of it (about a word space in a text). At most
+/// [`MAX_CLONES`] groups; patches past that are left out.
+pub fn piece_groups(mesh: &PolyMesh, by: PieceGroup) -> Vec<PieceSet> {
+    use std::collections::BTreeMap;
+    let pos = mesh.positions();
+    let mut patches: BTreeMap<u32, Patch> = BTreeMap::new();
+    for f in 0..mesh.face_count() as u32 {
+        let patch = mesh.patch(f);
+        if patches.len() >= MAX_CLONES && !patches.contains_key(&patch) {
+            continue;
+        }
+        let e = patches.entry(patch).or_insert_with(|| (Vec::new(), Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)));
+        e.0.push(f);
+        for v in mesh.face_vertices(f) {
+            let p = pos.get(v as usize).copied().unwrap_or(Vec3::ZERO);
+            e.1 = e.1.min(p);
+            e.2 = e.2.max(p);
+        }
+    }
+    let mut list: Vec<Patch> = patches.into_values().filter(|(f, lo, hi)| !f.is_empty() && lo.is_finite() && hi.is_finite()).collect();
+    let set = |(faces, lo, hi): Patch| PieceSet { faces, centre: (lo + hi) * 0.5 };
+    if by == PieceGroup::Piece {
+        return list.into_iter().map(set).collect();
+    }
+    let mut heights: Vec<f32> = list.iter().map(|(_, lo, hi)| hi.y - lo.y).collect();
+    heights.sort_by(f32::total_cmp);
+    let typical = heights.get(heights.len() / 2).copied().unwrap_or(1.0).max(1e-6);
+    // Lines: from the top down, a new line where the centre drops by half a piece height.
+    list.sort_by(|a, b| (b.1.y + b.2.y).total_cmp(&(a.1.y + a.2.y)));
+    let mut lines: Vec<Vec<Patch>> = Vec::new();
+    let mut line_y = f32::MAX;
+    for p in list {
+        let y = (p.1.y + p.2.y) * 0.5;
+        match lines.last_mut() {
+            Some(line) if line_y - y < typical * 0.5 => line.push(p),
+            _ => {
+                lines.push(vec![p]);
+                line_y = y;
+            }
+        }
+    }
+    let mut out: Vec<PieceSet> = Vec::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        let mut groups: Vec<Patch> = Vec::new();
+        for (faces, lo, hi) in line {
+            match groups.last_mut() {
+                Some(g) if by == PieceGroup::Line || lo.x - g.2.x < typical * 0.3 => {
+                    g.0.extend(faces);
+                    g.1 = g.1.min(lo);
+                    g.2 = g.2.max(hi);
+                }
+                _ => groups.push((faces, lo, hi)),
+            }
+        }
+        out.extend(groups.into_iter().map(set));
+    }
+    out
 }
 
 fn one() -> f32 {
@@ -143,7 +247,7 @@ pub struct Path<'a> {
 }
 
 /// The layout names, in menu order.
-pub const KINDS: &[&str] = &["linear", "radial", "grid", "honeycomb", "scatter", "surface", "vertices", "spline"];
+pub const KINDS: &[&str] = &["linear", "radial", "grid", "honeycomb", "scatter", "surface", "vertices", "spline", "pieces"];
 
 impl Layout {
     pub fn default_of(kind: &str) -> Option<Layout> {
@@ -156,6 +260,7 @@ impl Layout {
             "surface" => Layout::Surface { count: 60, align: true },
             "vertices" => Layout::Vertices { align: true },
             "spline" => Layout::Spline { count: 10, start: 0.0, end: 1.0, align: true },
+            "pieces" => Layout::Pieces { by: PieceGroup::Piece },
             _ => return None,
         })
     }
@@ -170,6 +275,7 @@ impl Layout {
             Layout::Surface { .. } => "surface",
             Layout::Vertices { .. } => "vertices",
             Layout::Spline { .. } => "spline",
+            Layout::Pieces { .. } => "pieces",
         }
     }
 
@@ -208,6 +314,7 @@ impl Layout {
             Layout::Scatter { count, extent } => Layout::Scatter { count: cap(count), extent: v3(extent).abs() },
             Layout::Surface { count, align } => Layout::Surface { count: cap(count), align },
             Layout::Vertices { align } => Layout::Vertices { align },
+            Layout::Pieces { by } => Layout::Pieces { by },
             Layout::Spline { count, start, end, align } => {
                 let f = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
                 Layout::Spline { count: cap(count), start: f(start), end: if end.is_finite() { end.clamp(0.0, 1.0) } else { 1.0 }, align }
@@ -226,6 +333,8 @@ impl Layout {
             Layout::Grid { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
             Layout::Honeycomb { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
             Layout::Vertices { .. } => target_vertices as u64,
+            // The pieces are counted from the source, never more than the cap.
+            Layout::Pieces { .. } => 0,
         }
     }
 }
@@ -247,6 +356,12 @@ impl Cloner {
 
     pub fn kind(&self) -> &'static str {
         self.layout.kind()
+    }
+
+    /// True for the Pieces layout, which moves the source's own pieces and makes a mesh rather
+    /// than instances.
+    pub fn moves_pieces(&self) -> bool {
+        matches!(self.layout, Layout::Pieces { .. })
     }
 
     pub fn sanitized(self) -> Cloner {
@@ -368,6 +483,7 @@ impl Cloner {
                 }
             }
             Layout::Spline { .. } => return Err(CloneError::NeedsSpline),
+            Layout::Pieces { .. } => return Err(CloneError::NeedsPieces),
         }
         // Counts past the cap on the row layouts were clamped by `sanitized`; flag any layout that
         // asked for more than it got.
@@ -480,6 +596,8 @@ pub enum CloneError {
     EmptySpline,
     #[error("the target spline has more points than clones can follow")]
     PathTooLong,
+    #[error("the Pieces layout moves the source's own pieces, so it is laid out from the source")]
+    NeedsPieces,
 }
 
 /// One clone: where it is (relative to the generator), its colour tint and its position in the

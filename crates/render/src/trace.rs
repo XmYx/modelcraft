@@ -468,6 +468,8 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Instance { .. }
                 )
             ) || scene.is_particles(*id)
+                // A clone generator moving its source's own pieces makes a mesh, not instances.
+                || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { cloner, .. }) if cloner.moves_pieces())
         })
         .collect()
 }
