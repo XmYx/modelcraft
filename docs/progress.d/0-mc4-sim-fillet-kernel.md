@@ -1,0 +1,1 @@
+| 2026-12-02 | NURBS kernel rolling-ball fillet (T4b): the ball centres at the radius from two intersecting surfaces traced by Newton from a seed both ways, exact circular cross-sections interpolated into one rational surface tangent to both, with the contact curves for trimming; the app command follows |
