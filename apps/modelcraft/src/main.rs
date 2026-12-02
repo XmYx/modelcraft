@@ -303,6 +303,8 @@ mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
 #[cfg(test)]
+mod tags_ui_tests;
+#[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;

@@ -35,6 +35,7 @@ pub const ALL: &[Op] = &[
     Op::AddTag(TagKind::Display),
     Op::AddTag(TagKind::Render),
     Op::AddTag(TagKind::LookAt),
+    Op::AddTag(TagKind::Smoothing),
 ];
 
 impl Op {
@@ -61,6 +62,7 @@ impl Op {
             Op::AddTag(TagKind::Render) => "organize.tag_render",
             Op::AddTag(TagKind::Protection) => "organize.tag_protection",
             Op::AddTag(TagKind::LookAt) => "organize.tag_look_at",
+            Op::AddTag(TagKind::Smoothing) => "organize.tag_smoothing",
         }
     }
 }
@@ -93,6 +95,7 @@ pub(crate) fn tag_label(k: TagKind) -> String {
         TagKind::Render => tl!("Render"),
         TagKind::Protection => tl!("Protection"),
         TagKind::LookAt => tl!("Look At"),
+        TagKind::Smoothing => tl!("Smoothing"),
     }
 }
 
@@ -259,10 +262,32 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
                     });
                     set_name(ui, &r.response, tl!("Display tag mode"));
                 }
-                Tag::Render { visible } => {
-                    let mut v = *visible;
-                    if ui.checkbox(&mut v, tl!("Renders")).changed() {
-                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Render { visible: v } });
+                Tag::Render { visible, camera, reflections, shadows, matte, object_id } => {
+                    ui.label(tag_label(TagKind::Render));
+                    // Each switch changes one field and keeps the others.
+                    let mut f = [*visible, *camera, *reflections, *shadows, *matte];
+                    let names = [tl!("Renders"), tl!("Seen by the Camera"), tl!("Seen in Reflections"), tl!("Casts Shadows"), tl!("Matte")];
+                    let mut changed = false;
+                    for (k, name) in names.iter().enumerate() {
+                        changed |= ui.checkbox(&mut f[k], name.clone()).changed();
+                    }
+                    let mut oid = *object_id;
+                    ui.label(tl!("Object ID"));
+                    let r = ui.add(egui::DragValue::new(&mut oid).range(0..=modelcraft_engine::scene::organize::MAX_OBJECT_ID));
+                    set_name(ui, &r, tl!("Object ID"));
+                    changed |= (r.changed() && !r.dragged()) || r.drag_stopped();
+                    if changed {
+                        let tag = Tag::Render { visible: f[0], camera: f[1], reflections: f[2], shadows: f[3], matte: f[4], object_id: oid };
+                        org(app, O::SetTag { ids: targets(app, id), tag });
+                    }
+                }
+                Tag::Smoothing { angle } => {
+                    ui.label(tag_label(TagKind::Smoothing));
+                    let mut a = *angle;
+                    let r = ui.add(egui::DragValue::new(&mut a).range(0.0..=modelcraft_engine::scene::organize::MAX_SMOOTHING_ANGLE).suffix("°").speed(0.5));
+                    set_name(ui, &r, tl!("Smoothing angle"));
+                    if (r.changed() && !r.dragged()) || r.drag_stopped() {
+                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Smoothing { angle: a } });
                     }
                 }
                 Tag::Protection { position, rotation, scale } => {
