@@ -431,7 +431,7 @@ lists the operations.
 
 | `op` | Fields |
 |---|---|
-| `add_light` | `kind` (point, spot, area, sun, dome), `name`, `parent`, `transform` |
+| `add_light` | `kind` (point, spot, area, sun, dome, sky: a physical sky whose sun shines along the object's -Z), `name`, `parent`, `transform` |
 | `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`) |
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |

@@ -698,6 +698,15 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
                 };
                 b.add_mesh(&mesh, world, material)?;
             }
+            LightKind::Sky => {
+                // The sun comes from where the object's arrow points away from.
+                let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
+                let tint = Vec3::from_array(light.color);
+                b.set_environment_map(scaled(&sky.bake(256), tint), 0.0);
+                if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
+                    b.add_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius })?;
+                }
+            }
             LightKind::Dome => {
                 let picture = light.image.as_deref().filter(|_| options.linked_materials).and_then(|path| match load_panorama(path) {
                     Ok(image) => Some(image),
@@ -1174,6 +1183,37 @@ mod tests {
         // Switched off (a viewport render), the viewport camera is used again.
         let off = export_scene(&s, &mut eval, &viewport, &ExportOptions { ground: false, scene_camera: false, ..ExportOptions::default() }).unwrap();
         assert_eq!(off.camera.eye, viewport.eye());
+    }
+
+    /// The physical sky used to be a command-line flag only; as a light object its sun follows
+    /// the object's keyed rotation, and below the horizon the sun is gone.
+    #[test]
+    fn a_physical_sky_light_puts_its_sun_where_the_keyed_object_points() {
+        use modelcraft_scene::stage::{LightData, LightKind};
+        let mut s = Scene::new();
+        let sky = s.add("Sky", ObjectKind::Light { light: LightData::of(LightKind::Sky) }, None).unwrap();
+        s.set_key(sky, "rotate.x", 0.0, Some(-60.0)).unwrap();
+        s.set_key(sky, "rotate.x", 10.0, Some(10.0)).unwrap();
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        s.set_frame(0.0);
+        let noon = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert!(noon.lights.env_map.is_some(), "the sky lights the scene");
+        let [craft_render_core::Light::Sun { direction, irradiance, .. }] = noon.lights.analytic.as_slice() else { panic!("one sun: {:?}", noon.lights.analytic) };
+        assert!((direction.y - 60f32.to_radians().sin()).abs() < 1e-3 && direction.z > 0.4, "the sun is 60° up, behind the arrow: {direction:?}");
+        assert!(irradiance.x > 0.5 && irradiance.x > irradiance.z * 0.8, "white-ish noon sun: {irradiance:?}");
+        let film = render_image(Arc::new(noon), RenderSettings { width: 16, height: 16, ..RenderSettings::default() }, 16).unwrap();
+        let m = mean_rgb(&film.mean());
+        assert!(m[2] > m[0] && m[2] > 0.05, "a blue sky behind the cube: {m:?}");
+        // Keyed below the horizon at frame 10: night, no sun, and still a valid export.
+        s.set_frame(10.0);
+        let night = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert!(night.lights.analytic.is_empty());
+        // Haze is keyable and kept in range.
+        s.set_key(sky, "light.haze", 0.0, Some(1e9)).unwrap();
+        s.set_frame(0.0);
+        let Some(ObjectKind::Light { light }) = s.get(sky).map(|o| &o.kind) else { panic!() };
+        assert_eq!(light.haze, modelcraft_scene::stage::MAX_HAZE);
     }
 
     #[test]
