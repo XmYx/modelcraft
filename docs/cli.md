@@ -222,7 +222,7 @@ none, it starts with example splines). **Extrude** and **revolve** use every spl
 closed spline inside another is a hole); **loft** blends through the splines in order (all closed
 or all open); **sweep** moves the first spline (the profile: its origin rides the path) along the
 second (the path) without twisting it. `set_generator` changes the options, which are different for
-each kind: extrude `{distance, axis (auto, x, y, z), steps, cap_start, cap_end}`, revolve
+each kind: extrude `{distance, axis (auto, x, y, z), steps, cap_start, cap_end, bevel}`, revolve
 `{angle (degrees, 360 is a full turn), steps, axis, caps}`, loft `{steps (between curves), smooth,
 caps, points (0: the most any curve has)}`, sweep `{end_scale, twist, roll (degrees), caps}`.
 The surface follows the splines: moving a point of a child re-evaluates the generator, and a
@@ -230,6 +230,17 @@ generator can sit inside an array, a symmetry or a smooth cage. Faces point outw
 splines were drawn, with UVs, and closed curves get caps (holes and concave outlines included).
 A request that would build more than 2,000,000 faces, or a cap of more than 30,000 points, is an
 error before anything is built. The exported mesh of a scene holds the generator's surface.
+
+`bevel` (optional; extrude, and the text generator's `bevel`) cuts the edges of the caps:
+`{"width": 0.05, "segments": 3, "shape": "chamfer" | "round", "ends": "both" | "start" | "end"}`
+(for text, `start` is the back and `end` the front). A width of 0, the default, is no bevel and
+builds exactly what a project without the field built. The outline is offset into the solid ring
+by ring (holes grow), so the bevel is quads and the cap is filled at the innermost ring. The width
+is limited three ways, and a note says when it was narrowed or left out: to 45 % of the depth per
+bevelled end (90 % with one end), to 80 % of the inset at which an edge of the outline would shrink
+to nothing, and halved until no ring crosses itself or another (a hole and its outline across a thin
+stroke). Segments run from 1 to 64. A chamfer's rims are hard edges; a round bevel carries custom
+normals, tangent to the side and the cap, so smooth shading shows no crease.
 
 A **text** generator (`add_generator` with `kind` `text`) uses the same fonts in `modelcraft-cli`
 as in the app: egui's bundled faces (`Ubuntu-Light`, the default, `Hack`, `egui-icons`) and the
