@@ -1,0 +1,1 @@
+| 2026-11-30 | Properties in pages: a tab row (All, Basic, Coordinates, Object, Material, Rig, Tags, History) and a Basic page with name, layer, visibility, in renders, see-through and a viewport display colour |
