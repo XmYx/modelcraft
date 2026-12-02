@@ -27,6 +27,7 @@ pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod muscle;
 pub mod nurbs_object;
 pub mod nurbs_stitch;
 pub mod nurbs_trim;

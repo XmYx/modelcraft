@@ -90,6 +90,19 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
                 app.status = crate::tlf!("Corrective shape added, driven by the pose of {joint}; set its cone in Properties", joint = name);
             }
         }
+        RigAction::AddMuscle => {
+            // The muscle's two ends (origin first), then the mesh it bulges (active).
+            let mesh = app.active().filter(|id| is_mesh(app, *id));
+            let ends: Vec<ObjectId> = app.selection.iter().copied().filter(|id| Some(*id) != mesh && !is_mesh(app, *id)).take(2).collect();
+            let (Some(mesh), [origin, insertion]) = (mesh, ends.as_slice()) else {
+                app.status = tl!("Select the muscle's origin and insertion (joints), then the mesh it bulges");
+                return;
+            };
+            let cmd = RigCommand::AddMuscle { mesh, origin: *origin, insertion: *insertion, radius: None, bulge: 1.0, slide: 0.5, name: None };
+            if app.run(Command::Rig(cmd)) {
+                app.status = tl!("Muscle added: the skin bulges over it as its ends come closer; set its thickness in Properties");
+            }
+        }
         RigAction::AddLattice => {
             let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
                 app.status = tl!("Select a mesh to put a lattice around");
@@ -155,6 +168,41 @@ fn commit(app: &mut ModelApp, resp: &egui::Response, target: ObjectId, path: &st
         }
         app.run(Command::Rig(cmd()));
     }
+}
+
+/// A muscle's rows: its ends and how far apart they are, thickness, bulge, slide, rest length.
+fn muscle_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, m: modelcraft_engine::scene::muscle::Muscle) {
+    let scene = &app.doc.scene;
+    let name = |o: ObjectId| scene.get(o).map(|x| x.name.clone()).unwrap_or_else(|| tl!("missing"));
+    let at = |o: ObjectId| scene.world_matrix(o).transform_point3(glam::Vec3::ZERO);
+    let now = at(m.origin).distance(at(m.insertion));
+    let pct = if m.rest_length > 0.0 { (now / m.rest_length * 100.0).round() } else { 100.0 };
+    let summary = crate::tlf!("From {origin} to {insertion}, now {pct}% of its rest length", origin = name(m.origin), insertion = name(m.insertion), pct = pct);
+    egui::CollapsingHeader::new(tl!("Muscle")).id_salt("muscle").default_open(true).show(ui, |ui| {
+        ui.label(summary);
+        let set = |app: &mut ModelApp, radius: Option<f32>, bulge: Option<f32>, slide: Option<f32>, rest_now: bool| {
+            app.run(Command::Rig(RigCommand::SetMuscle { id, radius, bulge, slide, rest_now }));
+        };
+        let mut v = [m.radius, m.bulge, m.slide];
+        let fields = [(tl!("Muscle thickness"), 0.005, 0.0001..=1e4), (tl!("Muscle bulge"), 0.01, 0.0..=10.0), (tl!("Muscle slide"), 0.01, 0.0..=1.0)];
+        for (i, (label, speed, range)) in fields.into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                let Some(slot) = v.get_mut(i) else { return };
+                let r = crate::panels::drag(ui, slot, speed, range, label);
+                if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                    let x = Some(*slot);
+                    match i {
+                        0 => set(app, x, None, None, false),
+                        1 => set(app, None, x, None, false),
+                        _ => set(app, None, None, x, false),
+                    }
+                }
+            });
+        }
+        if ui.button(tl!("Use Current Length as Rest")).clicked() {
+            set(app, None, None, None, true);
+        }
+    });
 }
 
 /// A corrective shape's rows: what drives it and how strongly now, its cone, its pose.
@@ -285,6 +333,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 ui.label(crate::tlf!("{count} points follow this object. Move, rotate or scale it.", count = points.len()));
             });
         }
+        PointDeformer::Muscle { muscle } => muscle_rows(app, ui, id, muscle),
         PointDeformer::BlendShapes { .. } => {}
     }
 }
@@ -294,6 +343,26 @@ pub fn lattice_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
     let scene = &app.doc.scene;
     let mut out = Vec::new();
     for o in scene.objects().iter().filter(|o| scene.visible(o.id)) {
+        if let ObjectKind::PointDeformer { deformer: PointDeformer::Muscle { muscle } } = &o.kind {
+            // The muscle's line and a ring at its middle as thick as it is now.
+            let at = |id: ObjectId| scene.world_matrix(id).transform_point3(glam::Vec3::ZERO);
+            let (a, b) = (at(muscle.origin), at(muscle.insertion));
+            let color = if app.selection.contains(&o.id) { [1.0, 0.65, 0.3, 1.0] } else { [0.9, 0.45, 0.45, 0.8] };
+            out.push((a.to_array(), b.to_array(), color));
+            let axis = (b - a).normalize_or_zero();
+            let side = axis.any_orthonormal_vector();
+            let up = axis.cross(side);
+            let r = muscle.radius * muscle.swell(a.distance(b));
+            let mid = (a + b) * 0.5;
+            let ring = |k: usize| {
+                let t = k as f32 / 16.0 * std::f32::consts::TAU;
+                (mid + (side * t.cos() + up * t.sin()) * r).to_array()
+            };
+            for k in 0..16 {
+                out.push((ring(k), ring(k + 1), color));
+            }
+            continue;
+        }
         let ObjectKind::PointDeformer { deformer: PointDeformer::Lattice { divisions, points, .. } } = &o.kind else { continue };
         let [nx, ny, nz] = modelcraft_engine::animation::deform::lattice_counts(*divisions);
         if points.len() != nx * ny * nz || out.len() > 60_000 {

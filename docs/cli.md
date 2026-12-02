@@ -395,6 +395,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
 | `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
 | `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |
+| `add_muscle` | `mesh`, `origin`, `insertion` (usually joints), `radius?` (15% of its length), `bulge` (default 1), `slide` (default 0.5), `name?`: a muscle in the mesh's stack that bulges the skin as its ends come closer |
+| `set_muscle` | `id`, `radius?`, `bulge?`, `slide?`, `rest_now?` (its ends' distance now becomes its rest length) |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute
