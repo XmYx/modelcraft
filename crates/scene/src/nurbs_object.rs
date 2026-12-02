@@ -7,6 +7,7 @@
 use glam::DVec3;
 use modelcraft_nurbs::Curve;
 pub use modelcraft_nurbs::{Curve as NurbsCurve, MAX_BIRAIL_SECTIONS, MAX_DEGREE, MAX_REBUILD_POINTS, NurbsError, Surface, project_curve};
+pub use modelcraft_nurbs::{Edge as SurfaceEdge, blend as blend_surfaces};
 use modelcraft_ops::{OpError, PolyMesh};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,8 @@ pub enum NurbsShape {
     Cylinder,
     Torus,
     Patch,
+    /// A blend between two surfaces' edges (made by `blend_nurbs`, not from the Create menu).
+    Blend,
 }
 
 impl NurbsShape {
@@ -42,6 +45,7 @@ impl NurbsShape {
             NurbsShape::Cylinder => "nurbs_cylinder",
             NurbsShape::Torus => "nurbs_torus",
             NurbsShape::Patch => "nurbs_patch",
+            NurbsShape::Blend => "nurbs_blend",
         }
     }
 
@@ -55,6 +59,7 @@ impl NurbsShape {
     pub fn surface(self) -> Result<Surface, NurbsError> {
         let s = std::f64::consts::FRAC_1_SQRT_2;
         match self {
+            NurbsShape::Blend => Err(NurbsError::Invalid("a blend is made between two surfaces".into())),
             NurbsShape::Sphere => {
                 // A half circle from the south pole round +X to the north pole.
                 let points = vec![DVec3::NEG_Y, DVec3::new(1.0, -1.0, 0.0), DVec3::X, DVec3::new(1.0, 1.0, 0.0), DVec3::Y];

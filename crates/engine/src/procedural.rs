@@ -59,6 +59,19 @@ pub enum ProceduralCommand {
     /// `count_u` × `count_v` control points (2 to 256 each way) through an even grid of its own
     /// points; its trims move with it.
     RebuildNurbs { id: ObjectId, degree_u: usize, degree_v: usize, count_u: usize, count_v: usize },
+    /// A new NURBS object blending NURBS object `a`'s edge `edge_a` into `b`'s edge `edge_b` (both
+    /// as placed in the scene), tangent to both; `tension` above zero (1: round). Without edges,
+    /// the pair whose middles are closest.
+    BlendNurbs {
+        a: ObjectId,
+        #[serde(default)]
+        edge_a: Option<modelcraft_scene::nurbs_object::SurfaceEdge>,
+        b: ObjectId,
+        #[serde(default)]
+        edge_b: Option<modelcraft_scene::nurbs_object::SurfaceEdge>,
+        #[serde(default = "one")]
+        tension: f64,
+    },
     /// Join the meshes of the objects `ids` (as placed in the scene) into one new mesh object, with
     /// no cracks where their open edges run along each other within `gap` (0: twice the largest
     /// NURBS tolerance among them); the originals are hidden.
@@ -87,6 +100,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "rebuild_nurbs",
         "Rebuild a NURBS object as a plain B-spline surface through its own points, trims kept: id, degree_u, degree_v, count_u, count_v (2 to 256)",
     ),
+    (
+        "blend_nurbs",
+        "A new NURBS surface between two NURBS objects' edges, tangent to both: a, edge_a? (u0, u1, v0, v1; default the nearest pair), b, edge_b?, tension? (1)",
+    ),
     ("stitch_nurbs", "Join surfaces into one new mesh with no cracks along their shared edges, hiding them: ids, gap? (0: from their tolerances)"),
 ];
 
@@ -102,6 +119,7 @@ impl ProceduralCommand {
             ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
             ProceduralCommand::RebuildNurbs { .. } => "Rebuild surface".into(),
             ProceduralCommand::StitchNurbs { .. } => "Stitch surfaces".into(),
+            ProceduralCommand::BlendNurbs { .. } => "Blend surfaces".into(),
         }
     }
 }
@@ -128,7 +146,7 @@ pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), Eng
         | ProceduralCommand::TrimNurbs { id, .. }
         | ProceduralCommand::RemoveTrim { id, .. }
         | ProceduralCommand::RebuildNurbs { id, .. } => Some(id),
-        ProceduralCommand::StitchNurbs { .. } => None,
+        ProceduralCommand::StitchNurbs { .. } | ProceduralCommand::BlendNurbs { .. } => None,
         ProceduralCommand::AddGenerator { .. } => None,
     };
     if let Some(id) = edited
@@ -207,6 +225,7 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             _ => return invalid("only a NURBS object can be rebuilt"),
         },
         ProceduralCommand::StitchNurbs { ids, gap } => stitch_nurbs(doc, ids, *gap, out)?,
+        ProceduralCommand::BlendNurbs { a, edge_a, b, edge_b, tension } => blend_nurbs(doc, (*a, *edge_a), (*b, *edge_b), *tension, out)?,
         ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
                 trims.remove(*index);
@@ -364,6 +383,69 @@ fn stitch_nurbs(doc: &mut Document, ids: &[ObjectId], gap: f32, out: &mut Outcom
     for o in ids {
         doc.scene.edit(*o)?.visible = false;
     }
+    out.created.push(id);
+    Ok(())
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// A NURBS object's surface as placed in the scene (an affine map moves control points exactly).
+fn placed_surface(doc: &Document, id: ObjectId) -> Result<modelcraft_scene::nurbs_object::Surface, EngineError> {
+    use modelcraft_scene::nurbs_object::Surface;
+    let surface = match doc.scene.get(id) {
+        Some(o) => match &o.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => surface.clone(),
+            _ => return invalid(format!("{} is not a NURBS object", o.name)),
+        },
+        None => return Err(SceneError::NoObject(id).into()),
+    };
+    let m = doc.scene.world_matrix(id).as_dmat4();
+    let (ku, kv) = surface.knots();
+    Surface::new(
+        surface.degrees(),
+        (ku.to_vec(), kv.to_vec()),
+        surface.counts(),
+        surface.points().iter().map(|p| m.transform_point3(*p)).collect(),
+        surface.weights().to_vec(),
+    )
+    .map_err(|e| EngineError::Invalid(e.to_string()))
+}
+
+/// The new NURBS object of `BlendNurbs`.
+fn blend_nurbs(
+    doc: &mut Document,
+    (a, edge_a): (ObjectId, Option<modelcraft_scene::nurbs_object::SurfaceEdge>),
+    (b, edge_b): (ObjectId, Option<modelcraft_scene::nurbs_object::SurfaceEdge>),
+    tension: f64,
+    out: &mut Outcome,
+) -> Result<(), EngineError> {
+    use modelcraft_scene::nurbs_object::{NurbsShape, SurfaceEdge, blend_surfaces};
+    if a == b {
+        return invalid("a blend joins two different surfaces");
+    }
+    let (sa, sb) = (placed_surface(doc, a)?, placed_surface(doc, b)?);
+    // Unnamed edges: the pair whose middles are closest.
+    let middle = |s: &modelcraft_scene::nurbs_object::Surface, e: SurfaceEdge| s.edge_sample(e, 0.5).0;
+    let nearest = |fixed_a: Option<SurfaceEdge>, fixed_b: Option<SurfaceEdge>| {
+        let mut best = (SurfaceEdge::U0, SurfaceEdge::U0, f64::INFINITY);
+        for ea in fixed_a.map_or(SurfaceEdge::ALL.to_vec(), |e| vec![e]) {
+            for eb in fixed_b.map_or(SurfaceEdge::ALL.to_vec(), |e| vec![e]) {
+                let d = middle(&sa, ea).distance(middle(&sb, eb));
+                if d < best.2 {
+                    best = (ea, eb, d);
+                }
+            }
+        }
+        (best.0, best.1)
+    };
+    let (edge_a, edge_b) = nearest(edge_a, edge_b);
+    let tension = if tension.is_finite() { tension.clamp(0.01, 10.0) } else { 1.0 };
+    let surface = blend_surfaces(&sa, edge_a, &sb, edge_b, tension, 48).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    let name = doc.scene.unique_name("NURBS Blend");
+    let generator = Generator::Nurbs { shape: NurbsShape::Blend, surface, tolerance: generator::NURBS_TOLERANCE, trims: Vec::new() };
+    let id = doc.scene.add(name, ObjectKind::Generator { generator }, None)?;
     out.created.push(id);
     Ok(())
 }

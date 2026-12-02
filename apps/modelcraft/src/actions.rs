@@ -106,6 +106,7 @@ pub enum Action {
     Anim(crate::anim_ui::AnimAction),
     Rig(crate::rig_ui::RigAction),
     Sim(crate::sim_ui::SimAction),
+    Nurbs(crate::nurbs_ui::NurbsAction),
     Stage(crate::stage_ui::StageAction),
     Render(crate::render_ui::RenderAction),
     Bake(crate::bake_ui::BakeAction),
@@ -264,6 +265,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::anim_ui::AnimAction::ALL.map(Anim));
     v.extend(crate::rig_ui::RigAction::ALL.map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
+    v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
     v.extend(crate::stage_ui::StageAction::ALL.map(Stage));
     v.extend(crate::render_ui::RenderAction::ALL.map(Render));
     v.extend(crate::bake_ui::BakeAction::ALL.map(Bake));
@@ -522,6 +524,7 @@ impl Action {
             Anim(a) => a.label(),
             Rig(a) => a.label(),
             Sim(a) => a.label(),
+            Nurbs(a) => a.label(),
             Stage(a) => a.label(),
             Render(a) => a.label(),
             Bake(a) => a.label(),
@@ -662,6 +665,7 @@ impl Action {
             Anim(a) => a.id(),
             Rig(a) => a.id(),
             Sim(a) => a.id(),
+            Nurbs(a) => a.id(),
             Stage(a) => a.id(),
             Render(a) => a.id(),
             Bake(a) => a.id(),
@@ -779,6 +783,7 @@ impl Action {
             Anim(a) => return a.default_binding(),
             Rig(a) => return a.default_binding(),
             Sim(a) => return a.default_binding(),
+            Nurbs(_) => return None,
             Stage(a) => return a.default_binding(),
             Render(a) => return a.default_binding(),
             Spline(a) => return a.default_binding(),
@@ -816,6 +821,7 @@ impl Action {
             Anim(_) => "Animate",
             Rig(_) => "Rig",
             Sim(_) => "Simulate",
+            Nurbs(_) => "Create",
             Stage(a) => a.menu(),
             Render(_) => "Render",
             Bake(_) => "UV",

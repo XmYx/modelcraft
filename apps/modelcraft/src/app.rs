@@ -894,6 +894,7 @@ impl ModelApp {
             Anim(a) => crate::anim_ui::act(self, a),
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
+            Nurbs(a) => crate::nurbs_ui::act(self, a),
             Stage(a) => crate::stage_ui::act(self, a),
             Render(a) => crate::render_ui::act(self, ctx, a),
             Bake(a) => crate::bake_ui::act(self, ctx, a),

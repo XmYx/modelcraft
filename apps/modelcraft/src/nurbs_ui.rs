@@ -7,7 +7,7 @@
 use egui::RichText;
 use modelcraft_engine::scene::Tessellation;
 use modelcraft_engine::scene::generator::Generator;
-use modelcraft_engine::scene::nurbs_object::{self, KnotDirection, NurbsCurve};
+use modelcraft_engine::scene::nurbs_object::{self, KnotDirection, NurbsCurve, SurfaceEdge};
 use modelcraft_engine::scene::splines::SplineSource;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::{Command, ProceduralCommand, SplineCommand};
@@ -93,6 +93,30 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
         let [degree_u, degree_v, count_u, count_v] = r.map(|x| x as usize);
         app.run(Command::Procedural(ProceduralCommand::RebuildNurbs { id, degree_u, degree_v, count_u, count_v }));
         ui.data_mut(|d| d.remove::<[u32; 4]>(rebuild_key));
+    }
+    // Blend to another selected NURBS object: a surface between an edge of each, tangent to both.
+    if let Some(other) = other_nurbs(app, id) {
+        let key = egui::Id::unique(("nurbs-blend", id.0));
+        let (mut mine, mut theirs, mut tension) = ui.data(|d| d.get_temp::<(usize, usize, f32)>(key)).unwrap_or((0, 0, 1.0));
+        let labels = [tl!("Nearest"), tl!("U start"), tl!("U end"), tl!("V start"), tl!("V end")];
+        if let Some(i) = pick(ui, ("nurbs-blend-mine", id.0), tl!("This edge"), mine, &labels) {
+            mine = i;
+        }
+        if let Some(i) = pick(ui, ("nurbs-blend-theirs", id.0), tl!("Other edge"), theirs, &labels) {
+            theirs = i;
+        }
+        ui.horizontal(|ui| drag(ui, &mut tension, 0.01, 0.01..=10.0, tl!("Tension")));
+        ui.data_mut(|d| d.insert_temp(key, (mine, theirs, tension)));
+        if ui.button(tl!("Blend Surfaces")).clicked() {
+            let edge = |i: usize| i.checked_sub(1).and_then(|k| SurfaceEdge::ALL.get(k).copied());
+            app.run(Command::Procedural(ProceduralCommand::BlendNurbs {
+                a: id,
+                edge_a: edge(mine),
+                b: other,
+                edge_b: edge(theirs),
+                tension: f64::from(tension),
+            }));
+        }
     }
     // Trims: each one listed, with a button that removes it.
     if !trims.is_empty() {
@@ -268,4 +292,51 @@ pub fn net_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
         }
     }
     out
+}
+
+/// Another selected NURBS object than `id` (the last selected first).
+fn other_nurbs(app: &ModelApp, id: ObjectId) -> Option<ObjectId> {
+    app.selection.iter().rev().copied().find(|o| *o != id && is_nurbs(app, *o))
+}
+
+fn is_nurbs(app: &ModelApp, id: ObjectId) -> bool {
+    app.doc.scene.get(id).is_some_and(|o| matches!(o.kind, ObjectKind::Generator { generator: Generator::Nurbs { .. } }))
+}
+
+/// NURBS actions for the menus and the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NurbsAction {
+    /// A surface between the two selected NURBS objects' nearest edges, tangent to both.
+    Blend,
+}
+
+impl NurbsAction {
+    pub const ALL: [NurbsAction; 1] = [NurbsAction::Blend];
+
+    pub fn label(self) -> String {
+        match self {
+            NurbsAction::Blend => tl!("Blend NURBS Surfaces"),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            NurbsAction::Blend => "nurbs.blend",
+        }
+    }
+}
+
+pub fn act(app: &mut ModelApp, a: NurbsAction) {
+    match a {
+        NurbsAction::Blend => {
+            let picked: Vec<ObjectId> = app.selection.iter().copied().filter(|o| is_nurbs(app, *o)).collect();
+            match picked.as_slice() {
+                [.., first, second] => {
+                    let (a, b) = (*first, *second);
+                    app.run(Command::Procedural(ProceduralCommand::BlendNurbs { a, edge_a: None, b, edge_b: None, tension: 1.0 }));
+                }
+                _ => app.status = tl!("Select two NURBS objects to blend between"),
+            }
+        }
+    }
 }
