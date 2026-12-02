@@ -9,6 +9,7 @@ use crate::hair::{CurveSet, FibreHit, HairParams, SharedCurves, leave_fibre};
 pub use crate::light::{EmissiveTri, EnvMap, Light, LightSample, LightSampling, Lights};
 use crate::material::Material;
 use crate::math::Frame;
+use crate::medium::{MAX_MEDIA, Medium, MediumError, Volume};
 use crate::shapes::MeshData;
 
 /// Most triangles a scene may hold.
@@ -35,6 +36,10 @@ pub enum SceneError {
     BadIndex(u32),
     #[error("the scene has more than {MAX_CURVE_SETS} curve sets or {} curve segments", craft_render_bvh::curves::MAX_SEGMENTS)]
     TooManyCurves,
+    #[error("the scene has more than {MAX_MEDIA} media")]
+    TooManyMedia,
+    #[error(transparent)]
+    Medium(#[from] MediumError),
     #[error("the image size {0}×{1} is outside 1..={max}", max = crate::render::MAX_IMAGE_SIDE)]
     BadImageSize(u32, u32),
 }
@@ -74,6 +79,8 @@ pub struct Scene {
     pub bounds: Aabb,
     /// Hair and fibres: round-cone curves with their own scattering model ([`crate::hair`]).
     pub curves: Vec<SharedCurves>,
+    /// Smoke, fog and fire: boxes of participating media ([`crate::medium`]).
+    pub media: Vec<Volume>,
 }
 
 impl Scene {
@@ -176,6 +183,13 @@ impl Scene {
             ray.dir = to / len;
         }
         self.blocked(&ray)
+    }
+
+    /// Whether a surface blocks the segment from `p`, a point in open space (inside a medium, say),
+    /// along `dir` up to `distance`.
+    pub fn occluded_from_point(&self, p: Vec3A, dir: Vec3A, distance: f32) -> bool {
+        let tmax = if distance.is_finite() { distance * (1.0 - 2e-4) - 1e-5 } else { f32::INFINITY };
+        tmax > 0.0 && self.blocked(&Ray { origin: p, dir, tmin: 0.0, tmax })
     }
 
     /// Whether triangles (cut-outs by opacity) or fibres lie inside the ray's interval.
@@ -302,6 +316,15 @@ impl SceneBuilder {
         Ok(s.curves.len() - 1)
     }
 
+    /// Add a box of smoke, fog or fire. Returns the medium's index.
+    pub fn add_medium(&mut self, medium: &Medium) -> Result<u32, SceneError> {
+        if self.scene.media.len() >= MAX_MEDIA {
+            return Err(SceneError::TooManyMedia);
+        }
+        self.scene.media.push(Volume::new(medium)?);
+        Ok(self.scene.media.len() as u32 - 1)
+    }
+
     pub fn add_light(&mut self, light: Light) -> Result<(), SceneError> {
         if self.scene.lights.analytic.len() >= MAX_LIGHTS {
             return Err(SceneError::TooManyLights);
@@ -370,6 +393,9 @@ impl SceneBuilder {
         s.bounds = s.accel.bvh.bounds();
         for c in &s.curves {
             s.bounds = s.bounds.union(c.bounds());
+        }
+        for m in &s.media {
+            s.bounds = s.bounds.union(m.bounds);
         }
         s.lights.emissive.clear();
         for (i, t) in s.positions.iter().enumerate() {
