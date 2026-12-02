@@ -1011,16 +1011,19 @@ impl Document {
             }
             Command::AddCloner { kind, input } => {
                 let cloner = Cloner::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone layout {kind:?}")))?;
+                // A spline given to the Spline layout is the path the clones follow, not their source.
+                let path = input.filter(|i| cloner.layout.needs_spline() && self.scene.is_spline(*i));
+                let input = input.filter(|_| path.is_none());
                 if let Some(i) = input
-                    && !matches!(self.scene.get(*i).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }))
+                    && !self.scene.get(i).is_some_and(|o| o.kind.makes_geometry())
                 {
-                    return invalid("clones need a mesh or smooth cage as their source");
+                    return invalid("clones need an object that makes geometry as their source: a mesh, smooth cage, generator or spline generator");
                 }
-                let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
+                let parent = input.or(path).and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Clones");
-                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: None }, parent)?;
+                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: path }, parent)?;
                 match input {
-                    Some(i) => self.scene.reparent(*i, Some(id))?,
+                    Some(i) => self.scene.reparent(i, Some(id))?,
                     None => {
                         let primitive = Primitive::Cube { size: glam::Vec3::splat(0.5), segments: 1 };
                         let name = self.scene.unique_name("Clone source");
@@ -1228,6 +1231,9 @@ impl Document {
             Command::SetCloner { id, cloner, target } => {
                 if target.is_some_and(|t| t == *id || self.scene.get(t).is_none()) {
                     return invalid("the target must be another object in the scene");
+                }
+                if cloner.layout.needs_spline() && target.is_some_and(|t| !self.scene.is_spline(t)) {
+                    return invalid("the Spline layout follows a spline object; choose a spline as its target");
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Cloner { cloner: c, target: t } => {

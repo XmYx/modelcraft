@@ -302,16 +302,26 @@ impl Evaluator {
                         let inner = self.evaluate_depth(scene, c, depth + 1);
                         errors.extend(inner.errors);
                         let local = scene.get(c).map(|o| o.local_matrix()).unwrap_or(Mat4::IDENTITY);
-                        // The surface and vertices layouts sit on the target, seen from this generator.
-                        let target_mesh = match target.filter(|t| *t != id && cloner.layout.needs_target()) {
-                            Some(t) if scene.get(t).is_some() => {
-                                let m = self.evaluate_depth(scene, t, depth + 1).mesh;
-                                Some((m, target_frame(scene, id, t)))
+                        let target = target.filter(|t| *t != id && cloner.layout.needs_target() && scene.get(*t).is_some());
+                        // The Spline layout follows the target spline's curves; the surface and
+                        // vertices layouts sit on the target's mesh, seen from this generator.
+                        let generated = if cloner.layout.needs_spline() {
+                            let curves = target.filter(|t| scene.is_spline(*t)).and_then(|t| self.spline(scene, t).map(|s| (s, target_frame(scene, id, t))));
+                            self.runs += 1;
+                            match curves {
+                                Some((s, frame)) => {
+                                    let paths: Vec<modelcraft_clone::Path<'_>> =
+                                        s.lines.iter().map(|l| modelcraft_clone::Path { points: &l.points, closed: l.closed }).collect();
+                                    cloner.generate_along(&paths, frame)
+                                }
+                                None => Err(modelcraft_clone::CloneError::NeedsSpline),
                             }
-                            _ => None,
+                        } else {
+                            let target_mesh = target.map(|t| (self.evaluate_depth(scene, t, depth + 1).mesh, target_frame(scene, id, t)));
+                            self.runs += 1;
+                            cloner.generate_in(target_mesh.as_ref().map(|(m, _)| m.as_ref()), target_mesh.as_ref().map_or(Mat4::IDENTITY, |(_, f)| *f))
                         };
-                        self.runs += 1;
-                        match cloner.generate_in(target_mesh.as_ref().map(|(m, _)| m.as_ref()), target_mesh.as_ref().map_or(Mat4::IDENTITY, |(_, f)| *f)) {
+                        match generated {
                             Ok(mut set) => {
                                 errors.extend(
                                     apply_modifiers(scene, id, cloner.seed, &mut set).into_iter().map(|message| StepError { step: usize::MAX, message }),

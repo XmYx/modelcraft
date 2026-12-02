@@ -109,10 +109,41 @@ pub enum Layout {
     Surface { count: u32, align: bool },
     /// One clone on every vertex of the target object; `align` follows the vertex normal.
     Vertices { align: bool },
+    /// `count` clones spread evenly by length along the target spline's curves, from `start` to
+    /// `end` (fractions of the whole length, 0 to 1); `align` turns each clone's +X along the
+    /// curve, its +Y carried along from the world's up by a frame that never flips.
+    Spline {
+        count: u32,
+        #[serde(default)]
+        start: f32,
+        #[serde(default = "one")]
+        end: f32,
+        #[serde(default = "yes")]
+        align: bool,
+    },
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The most points read from a target spline's curves (the tessellation is capped well below).
+pub const MAX_PATH_POINTS: usize = 1_000_000;
+
+/// One curve of a target spline, as a polyline in the target's own space. A closed polyline does
+/// not repeat its first point.
+#[derive(Clone, Copy, Debug)]
+pub struct Path<'a> {
+    pub points: &'a [Vec3],
+    pub closed: bool,
 }
 
 /// The layout names, in menu order.
-pub const KINDS: &[&str] = &["linear", "radial", "grid", "honeycomb", "scatter", "surface", "vertices"];
+pub const KINDS: &[&str] = &["linear", "radial", "grid", "honeycomb", "scatter", "surface", "vertices", "spline"];
 
 impl Layout {
     pub fn default_of(kind: &str) -> Option<Layout> {
@@ -124,6 +155,7 @@ impl Layout {
             "scatter" => Layout::Scatter { count: 30, extent: Vec3::splat(4.0) },
             "surface" => Layout::Surface { count: 60, align: true },
             "vertices" => Layout::Vertices { align: true },
+            "spline" => Layout::Spline { count: 10, start: 0.0, end: 1.0, align: true },
             _ => return None,
         })
     }
@@ -137,12 +169,18 @@ impl Layout {
             Layout::Scatter { .. } => "scatter",
             Layout::Surface { .. } => "surface",
             Layout::Vertices { .. } => "vertices",
+            Layout::Spline { .. } => "spline",
         }
     }
 
     /// True when the layout needs a target object to lay clones on.
     pub fn needs_target(&self) -> bool {
-        matches!(self, Layout::Surface { .. } | Layout::Vertices { .. })
+        matches!(self, Layout::Surface { .. } | Layout::Vertices { .. } | Layout::Spline { .. })
+    }
+
+    /// True when the target is a spline object (its curves), not a mesh.
+    pub fn needs_spline(&self) -> bool {
+        matches!(self, Layout::Spline { .. })
     }
 
     /// True when the layout draws random numbers (the seed matters).
@@ -170,15 +208,21 @@ impl Layout {
             Layout::Scatter { count, extent } => Layout::Scatter { count: cap(count), extent: v3(extent).abs() },
             Layout::Surface { count, align } => Layout::Surface { count: cap(count), align },
             Layout::Vertices { align } => Layout::Vertices { align },
+            Layout::Spline { count, start, end, align } => {
+                let f = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+                Layout::Spline { count: cap(count), start: f(start), end: if end.is_finite() { end.clamp(0.0, 1.0) } else { 1.0 }, align }
+            }
         }
     }
 
     /// How many clones the layout asks for before the cap (for the Properties readout).
     pub fn requested(&self, target_vertices: usize) -> u64 {
         match *self {
-            Layout::Linear { count, .. } | Layout::Radial { count, .. } | Layout::Scatter { count, .. } | Layout::Surface { count, .. } => {
-                u64::from(count.max(1))
-            }
+            Layout::Linear { count, .. }
+            | Layout::Radial { count, .. }
+            | Layout::Scatter { count, .. }
+            | Layout::Surface { count, .. }
+            | Layout::Spline { count, .. } => u64::from(count.max(1)),
             Layout::Grid { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
             Layout::Honeycomb { count, .. } => count.iter().fold(1u64, |a, c| a.saturating_mul(u64::from((*c).max(1)))),
             Layout::Vertices { .. } => target_vertices as u64,
@@ -323,12 +367,99 @@ impl Cloner {
                     set.push(Mat4::from_rotation_translation(rot, frame.transform_point3(*p)));
                 }
             }
+            Layout::Spline { .. } => return Err(CloneError::NeedsSpline),
         }
         // Counts past the cap on the row layouts were clamped by `sanitized`; flag any layout that
         // asked for more than it got.
         set.truncated |= self.layout.requested(target.map_or(0, PolyMesh::vertex_count)) > set.instances.len() as u64;
         Ok(set)
     }
+}
+
+impl Cloner {
+    /// Lay out the Spline layout along `paths` (the target spline's curves) seen through `frame`
+    /// (the target's space into the generator's). Other layouts ignore the paths and need a mesh
+    /// target, so they go through [`Cloner::generate_in`] without one.
+    pub fn generate_along(&self, paths: &[Path<'_>], frame: Mat4) -> Result<CloneSet, CloneError> {
+        let Layout::Spline { count, start, end, align } = self.layout.sanitized() else { return self.generate_in(None, frame) };
+        let frame = if frame.is_finite() && frame.determinant().abs() > 1e-20 { frame } else { Mat4::IDENTITY };
+        if paths.iter().map(|p| p.points.len()).fold(0usize, usize::saturating_add) > MAX_PATH_POINTS {
+            return Err(CloneError::PathTooLong);
+        }
+        // Every edge in the generator's space, with the length before it and a normal carried
+        // along its curve (rotated from edge to edge by the turn between them, so it never flips).
+        struct Edge {
+            a: Vec3,
+            b: Vec3,
+            normal: Vec3,
+            before: f32,
+        }
+        let mut edges: Vec<Edge> = Vec::new();
+        let mut total = 0.0f32;
+        let mut all_closed = !paths.is_empty();
+        for path in paths {
+            let pts: Vec<Vec3> = path.points.iter().map(|p| frame.transform_point3(*p)).filter(|p| p.is_finite()).collect();
+            let closed = path.closed && pts.len() > 2;
+            all_closed &= closed;
+            let n = pts.len();
+            let count_edges = if closed { n } else { n.saturating_sub(1) };
+            let mut normal: Option<Vec3> = None;
+            let mut prev_dir: Option<Vec3> = None;
+            for i in 0..count_edges {
+                let (Some(a), Some(b)) = (pts.get(i).copied(), pts.get((i + 1) % n).copied()) else { continue };
+                let len = (b - a).length();
+                if !(len.is_finite() && len > 1e-9) {
+                    continue;
+                }
+                let dir = (b - a) / len;
+                let nrm = match (normal, prev_dir) {
+                    (Some(nm), Some(pd)) => Quat::from_rotation_arc(pd, dir) * nm,
+                    _ => first_normal(dir),
+                };
+                normal = Some(nrm);
+                prev_dir = Some(dir);
+                edges.push(Edge { a, b, normal: nrm, before: total });
+                total += len;
+            }
+        }
+        if edges.is_empty() || !(total.is_finite() && total > 0.0) {
+            return Err(CloneError::EmptySpline);
+        }
+        let span = end - start;
+        // Round a closed curve the last clone must not land on the first.
+        let steps = if count <= 1 {
+            1
+        } else if all_closed && span >= 1.0 - 1e-6 {
+            count
+        } else {
+            count - 1
+        };
+        let mut set = CloneSet::default();
+        for i in 0..count {
+            let u = ((start + span * i as f32 / steps as f32) * total).clamp(0.0, total);
+            let k = edges.partition_point(|e| e.before <= u).saturating_sub(1);
+            let Some(e) = edges.get(k) else { continue };
+            let len = (e.b - e.a).length();
+            let f = ((u - e.before) / len).clamp(0.0, 1.0);
+            let p = e.a.lerp(e.b, f);
+            let rot = if align {
+                let t = (e.b - e.a) / len;
+                let n = (e.normal - t * e.normal.dot(t)).normalize_or(first_normal(t));
+                Quat::from_mat3(&Mat3::from_cols(t, n, t.cross(n))).normalize()
+            } else {
+                Quat::IDENTITY
+            };
+            set.push(Mat4::from_rotation_translation(rot, p));
+        }
+        set.truncated |= self.layout.requested(0) > set.instances.len() as u64;
+        Ok(set)
+    }
+}
+
+/// A normal across `dir`, as close to the world's up (+Y) as it can be; +Z for a vertical `dir`.
+fn first_normal(dir: Vec3) -> Vec3 {
+    let up = if dir.cross(Vec3::Y).length_squared() > 1e-6 { Vec3::Y } else { Vec3::Z };
+    (up - dir * up.dot(dir)).normalize_or(Vec3::Y)
 }
 
 /// The rotation that stands the +Y axis on `normal` (identity for a degenerate normal).
@@ -343,6 +474,12 @@ pub enum CloneError {
     NeedsTarget,
     #[error("the target object has no surface to place clones on")]
     EmptyTarget,
+    #[error("the Spline layout needs a spline object as its target: choose one in the Properties panel")]
+    NeedsSpline,
+    #[error("the target spline has no length to place clones along")]
+    EmptySpline,
+    #[error("the target spline has more points than clones can follow")]
+    PathTooLong,
 }
 
 /// One clone: where it is (relative to the generator), its colour tint and its position in the

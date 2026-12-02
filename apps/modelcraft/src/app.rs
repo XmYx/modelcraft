@@ -994,10 +994,13 @@ impl ModelApp {
                 }
             }
             AddCloner(kind) => {
-                // The selected mesh (or smooth cage) becomes the source; with none, a small cube is made.
-                let input = self
-                    .active()
-                    .filter(|id| matches!(self.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. })));
+                // The selected object that makes geometry (a mesh, smooth cage or generator) becomes
+                // the source; a selected spline is the path of the Spline layout; with neither, a
+                // small cube is made.
+                let input = self.active().filter(|id| {
+                    let scene = &self.doc.scene;
+                    scene.get(*id).is_some_and(|o| o.kind.makes_geometry()) || (kind == "spline" && scene.is_spline(*id))
+                });
                 self.run(Command::AddCloner { kind: kind.into(), input });
             }
             AddCloneModifier(kind) => {

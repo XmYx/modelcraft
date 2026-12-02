@@ -89,6 +89,8 @@ mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod clone_source_tests;
+#[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
