@@ -44,10 +44,10 @@ mod spline_bool;
 pub mod stage;
 pub mod trace;
 mod undo;
-pub mod variants;
 mod usd_refs;
 #[cfg(test)]
 mod usd_refs_tests;
+pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
 pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, MorphOp, Outcome, ShapeOp};

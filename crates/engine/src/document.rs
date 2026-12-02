@@ -1727,11 +1727,12 @@ impl Document {
     /// references ([`crate::usd_refs`]); `notes` gets why others were copied.
     fn usd_with_variants(&mut self, convert: exchange::Convert, referencing: Option<&Path>, notes: &mut Vec<String>) -> Result<Vec<u8>, EngineError> {
         self.sync_sculpt();
-        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<(Vec<Item>, std::collections::HashMap<ObjectId, usize>), EngineError> {
-            let mut s = scene.clone();
-            s.switch_variant(which)?;
-            Ok(Document::from_scene(s).export_items_indexed())
-        };
+        let items_with =
+            |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<(Vec<Item>, std::collections::HashMap<ObjectId, usize>), EngineError> {
+                let mut s = scene.clone();
+                s.switch_variant(which)?;
+                Ok(Document::from_scene(s).export_items_indexed())
+            };
         let (main, index) = items_with(&self.scene, None)?;
         let mut variants = Vec::new();
         for v in self.scene.variants.list.clone() {
