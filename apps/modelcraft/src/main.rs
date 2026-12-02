@@ -244,6 +244,9 @@ mod sculpt_split_ui_tests;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
+mod sequencer_ui;
+#[cfg(test)]
+mod sequencer_ui_tests;
 mod shelf;
 mod shot_state;
 #[cfg(test)]
