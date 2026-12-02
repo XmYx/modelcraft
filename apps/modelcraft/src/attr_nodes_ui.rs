@@ -31,6 +31,29 @@ pub struct AttrNodesUi {
     /// Where each node sits (view only).
     pub positions: HashMap<u64, [f32; 2]>,
     had_focus: bool,
+    /// Nodes copied on the canvas: their settings, the links among them and their places.
+    pub clip: Option<Clip>,
+}
+
+/// Copied nodes, kept to paste.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub nodes: Vec<NodeKind>,
+    /// `[from, output, to, input]`, indices into `nodes`.
+    pub links: Vec<[usize; 4]>,
+    pub places: Vec<Option<[f32; 2]>>,
+}
+
+/// Copies of the nodes `ids` of `graph` and the links among them.
+fn copy(graph: &AttrGraph, ids: &[u64], positions: &HashMap<u64, [f32; 2]>) -> Clip {
+    let kept: Vec<u64> = graph.nodes.iter().map(|n| n.id).filter(|n| ids.contains(n)).collect();
+    let index = |id: u64| kept.iter().position(|k| *k == id);
+    let links = graph.links.iter().filter_map(|l| Some([index(l.from)?, l.output, index(l.to)?, l.input])).collect();
+    Clip {
+        nodes: kept.iter().filter_map(|id| graph.node(*id).map(|n| n.kind.clone())).collect(),
+        links,
+        places: kept.iter().map(|id| positions.get(id).copied()).collect(),
+    }
 }
 
 /// A node kind's label (our own words, `docs/feature-names.md`).
@@ -106,6 +129,7 @@ struct Source<'a> {
     names: &'a HashMap<ObjectId, String>,
     problems: &'a BTreeMap<u64, String>,
     positions: &'a HashMap<u64, [f32; 2]>,
+    can_paste: bool,
 }
 
 impl Source<'_> {
@@ -148,6 +172,10 @@ impl GraphSource for Source<'_> {
 
     fn can_link(&self, l: &Link) -> bool {
         self.graph.check_link(&GraphLink { from: l.from, output: l.output, to: l.to, input: l.input }).is_ok()
+    }
+
+    fn can_paste(&self) -> bool {
+        self.can_paste
     }
 
     fn catalog(&self) -> Vec<Entry> {
@@ -204,7 +232,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         let live: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
         s.positions.retain(|id, _| live.contains(id));
         let placed = {
-            let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
+            let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions, can_paste: s.clip.is_some() };
             let nodes = src.nodes();
             if nodes.iter().any(|n| n.pos.is_none()) { crate::node_editor::layout(&nodes, &src.links()) } else { HashMap::new() }
         };
@@ -214,7 +242,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         // The selected node's settings, above the canvas.
         settings = node_settings(&app.doc.scene, ui, s.editor.selected);
         ui.separator();
-        let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
+        let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions, can_paste: s.clip.is_some() };
         edits = s.editor.show(ui, SALT, &src, Limits { max_nodes: MAX_NODES, max_links: MAX_LINKS });
         let layer = ui.layer_id();
         s.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
@@ -225,9 +253,45 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if let Some(c) = settings {
         app.run(c);
     }
+    // One action of the editor (removing a selection, a cut) is one undo step.
+    let mut batch = Vec::new();
     for e in edits {
-        apply(app, e);
+        apply(app, e, &mut batch);
     }
+    match batch.len() {
+        0 => {}
+        1 => {
+            if let Some(c) = batch.pop() {
+                app.run(c);
+            }
+        }
+        _ => app.run(Command::Batch { label: Some(tl!("Edit graph nodes")), commands: batch }),
+    }
+}
+
+/// Paste `clip` as one step, its top left at `at` (or beside where it was), and select the new
+/// nodes.
+fn paste(app: &mut ModelApp, clip: Clip, at: Option<[f32; 2]>) {
+    let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
+    app.run(Command::AttrGraph(GraphCommand::Paste { nodes: clip.nodes.clone(), links: clip.links.clone() }));
+    // New ids are handed out in order.
+    let mut new: Vec<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).filter(|id| !before.contains(id)).collect();
+    new.sort_unstable();
+    if new.len() != clip.nodes.len() {
+        return;
+    }
+    let corner = clip.places.iter().flatten().fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(*p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
+    let shift = match (at, corner) {
+        (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
+        _ => [40.0, 40.0],
+    };
+    for (id, place) in new.iter().zip(&clip.places) {
+        if let Some(p) = place {
+            app.attr_nodes.positions.insert(*id, [p[0] + shift[0], p[1] + shift[1]]);
+        }
+    }
+    app.attr_nodes.editor.selected = new.first().copied();
+    app.attr_nodes.editor.selection = new.iter().skip(1).copied().collect();
 }
 
 /// A number field that reports a finished edit (released or typed), not every drag step.
@@ -327,8 +391,8 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
     (done && k != node.kind).then_some(Command::AttrGraph(GraphCommand::Set { id, node: k }))
 }
 
-/// Apply one editor edit as an `attr_graph` command.
-fn apply(app: &mut ModelApp, e: Edit) {
+/// Apply one editor edit: removing and linking go into `batch`, the rest run at once.
+fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
     match e {
         Edit::Add { kind, pos } => {
             let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
@@ -338,17 +402,21 @@ fn apply(app: &mut ModelApp, e: Edit) {
                 app.attr_nodes.editor.selected = Some(new);
             }
         }
-        Edit::Remove(id) => {
-            app.run(Command::AttrGraph(GraphCommand::Remove { id }));
-        }
-        Edit::Link(l) => {
-            app.run(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input }));
-        }
-        Edit::Unlink { to, input } => {
-            app.run(Command::AttrGraph(GraphCommand::Unlink { to, input }));
-        }
+        Edit::Remove(id) => batch.push(Command::AttrGraph(GraphCommand::Remove { id })),
+        Edit::Link(l) => batch.push(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input })),
+        Edit::Unlink { to, input } => batch.push(Command::AttrGraph(GraphCommand::Unlink { to, input })),
         Edit::Move { node, pos } => {
             app.attr_nodes.positions.insert(node, pos);
+        }
+        Edit::Copy(ids) => app.attr_nodes.clip = Some(copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions)),
+        Edit::Paste { pos } => {
+            if let Some(clip) = app.attr_nodes.clip.clone() {
+                paste(app, clip, Some(pos));
+            }
+        }
+        Edit::Duplicate(ids) => {
+            let clip = copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions);
+            paste(app, clip, None);
         }
     }
 }

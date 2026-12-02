@@ -489,7 +489,9 @@ cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), 
 in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
 greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
 `number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
-node), `link` (from, output?, to, input?) and `unlink` (to, input?). An input with no link uses the
+node), `link` (from, output?, to, input?), `unlink` (to, input?) and `paste` (nodes: a list of
+node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
+step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,
 ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
 links, and links never make a loop. The Attribute Nodes window edits the same graph.

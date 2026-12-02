@@ -19,9 +19,21 @@
 //! - On an input port: Delete removes its link.
 //! - Shift+A (on the canvas or a node) or the Add Node button opens the node browser: type to
 //!   search, Up and Down to choose, Enter to add, Esc to close.
+//! - Shift+Enter on a node adds it to the selection or takes it out; Ctrl+A selects every node.
+//!   Delete, the arrow keys, Ctrl+C (copy), Ctrl+X (cut), Ctrl+D (duplicate) act on the whole
+//!   selection when the focused node is in it; Ctrl+V pastes at the pointer or the view's middle.
+//! - Shift+F10 or the Menu key opens the context menu of the focused node, port or canvas: Up
+//!   and Down choose, Enter runs, Esc closes and gives the focus back.
 //!
-//! **Mouse:** drag a node to move it, drag from an output port to an input port to link them,
-//! drag the background (or scroll) to pan, Ctrl+scroll to zoom, right-click an input to unlink.
+//! **Mouse:** drag a node to move it (with the rest of the selection), Ctrl- or Shift-click to add
+//! to the selection, Shift-drag the background to select by a box, drag from an output port to
+//! an input port to link them, drag the background (or scroll) to pan, Ctrl+scroll to zoom,
+//! right-click a node, port or the background for its context menu.
+//!
+//! **One action, one step.** The edits one call of [`NodeEditor::show`] returns are one user
+//! action (deleting a selection gives a `Remove` per node); a host applies them as one undo step.
+//! Copying and pasting go through the host: the editor says which nodes to copy and where to
+//! paste, and the host keeps the copied nodes in its own form.
 //!
 //! **Limits.** The editor refuses an add past [`Limits::max_nodes`] or a new link past
 //! [`Limits::max_links`] before it emits the edit, so a host never allocates past them.
@@ -75,6 +87,18 @@ pub trait GraphSource {
     fn can_link(&self, link: &Link) -> bool;
     /// The kinds of node the browser offers.
     fn catalog(&self) -> Vec<Entry>;
+    /// Whether the host has copied nodes to paste.
+    fn can_paste(&self) -> bool {
+        false
+    }
+    /// Whether the node may be copied, cut or duplicated (a graph's one output node may not).
+    fn can_copy(&self, _node: u64) -> bool {
+        true
+    }
+    /// Whether a cut can be pasted back later (not where copies refer to what was cut).
+    fn can_cut(&self) -> bool {
+        true
+    }
 }
 
 /// An edit the user asked for; the host applies it as one undoable step.
@@ -98,6 +122,14 @@ pub enum Edit {
         node: u64,
         pos: [f32; 2],
     },
+    /// Keep copies of these nodes (and the links among them) for a later paste.
+    Copy(Vec<u64>),
+    /// Add copies of the kept nodes with the top left of their layout at `pos` (canvas units).
+    Paste {
+        pos: [f32; 2],
+    },
+    /// Add copies of these nodes (and the links among them) beside them.
+    Duplicate(Vec<u64>),
 }
 
 /// The most a host lets the graph hold.
@@ -133,6 +165,42 @@ pub enum Part {
     Input(u64, usize),
     Output(u64, usize),
     Search,
+    /// The `k`th entry of the open context menu.
+    MenuItem(usize),
+}
+
+/// What a context-menu entry does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MenuAct {
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Delete,
+    SelectAll,
+    AddNode,
+    ResetView,
+    /// Take away the link into this input.
+    Unlink(u64, usize),
+    /// Start a link from this output.
+    StartLink(u64, usize),
+    /// Take away every link from this output.
+    UnlinkOutput(u64, usize),
+}
+
+/// The context menu while it is open.
+#[derive(Clone, Copy, Debug)]
+struct Menu {
+    /// What it was opened on.
+    target: Part,
+    /// Where it shows (screen).
+    at: Pos2,
+    /// The entry that has the focus.
+    cursor: usize,
+    /// Give the first entry the focus (opened from the keyboard).
+    focus_first: bool,
+    /// Shown for the first time this frame (the press that opened it does not close it).
+    new: bool,
 }
 
 /// The node browser while it is open.
@@ -150,8 +218,10 @@ pub struct NodeEditor {
     /// The canvas point at the top left of the view.
     pub pan: Vec2,
     pub zoom: f32,
-    /// The node shown selected.
+    /// The node shown selected: the one the host shows the settings of.
     pub selected: Option<u64>,
+    /// Other nodes selected with it (Shift- or Ctrl-click, Shift+Enter, a box, Ctrl+A).
+    pub selection: std::collections::BTreeSet<u64>,
     /// An output port a link is being made from.
     pub pending: Option<(u64, usize)>,
     browser: Option<Browser>,
@@ -159,13 +229,28 @@ pub struct NodeEditor {
     moving: Option<(u64, Vec2)>,
     /// What gets the focus next frame.
     focus: Option<Part>,
+    /// Where a box selection started (screen), while Shift-dragging the background.
+    boxing: Option<Pos2>,
+    menu: Option<Menu>,
     /// The last announcement, read by screen readers from a live region.
     pub announcement: String,
 }
 
 impl Default for NodeEditor {
     fn default() -> NodeEditor {
-        NodeEditor { pan: Vec2::ZERO, zoom: 1.0, selected: None, pending: None, browser: None, moving: None, focus: None, announcement: String::new() }
+        NodeEditor {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+            selected: None,
+            selection: Default::default(),
+            pending: None,
+            browser: None,
+            moving: None,
+            focus: None,
+            boxing: None,
+            menu: None,
+            announcement: String::new(),
+        }
     }
 }
 
@@ -254,9 +339,54 @@ impl NodeEditor {
         self.focus = Some(part);
     }
 
-    /// Whether Esc belongs to the editor (a link being made, or the browser open).
+    /// Whether Esc belongs to the editor (a link being made, the browser or a menu open).
     pub fn wants_escape(&self) -> bool {
-        self.pending.is_some() || self.browser.is_some()
+        self.pending.is_some() || self.browser.is_some() || self.menu.is_some()
+    }
+
+    /// Every selected node: the shown one first, then the others in id order.
+    pub fn chosen(&self) -> Vec<u64> {
+        let mut out: Vec<u64> = self.selected.into_iter().collect();
+        out.extend(self.selection.iter().copied().filter(|n| Some(*n) != self.selected));
+        out
+    }
+
+    fn is_chosen(&self, n: u64) -> bool {
+        self.selected == Some(n) || self.selection.contains(&n)
+    }
+
+    /// Select only `n`.
+    fn select_only(&mut self, n: u64) {
+        self.selected = Some(n);
+        self.selection.clear();
+    }
+
+    /// Add `n` to the selection, or take it out.
+    fn toggle(&mut self, n: u64, title: &str) {
+        if self.is_chosen(n) {
+            self.selection.remove(&n);
+            if self.selected == Some(n) {
+                self.selected = self.selection.iter().next().copied();
+                if let Some(s) = self.selected {
+                    self.selection.remove(&s);
+                }
+            }
+            self.say(crate::tlf!("{title} taken out of the selection, {n} selected", title = title, n = self.chosen().len()));
+        } else {
+            if let Some(s) = self.selected.replace(n) {
+                self.selection.insert(s);
+            }
+            self.say(crate::tlf!("{title} added to the selection, {n} selected", title = title, n = self.chosen().len()));
+        }
+    }
+
+    /// The nodes a command on `focused` acts on: the selection when it holds `focused`, else
+    /// `focused` alone (or the selection, with no node focused).
+    fn targets(&self, focused: Option<u64>) -> Vec<u64> {
+        match focused {
+            Some(n) if !self.is_chosen(n) => vec![n],
+            _ => self.chosen(),
+        }
     }
 
     /// The id egui gives `part` of an editor shown with `salt`.
@@ -319,13 +449,28 @@ impl NodeEditor {
         painter.rect_filled(rect, CornerRadius::ZERO, visuals.extreme_bg_color);
         self.grid(&painter, rect, visuals.weak_text_color().gamma_multiply(0.4));
 
-        // The canvas: drag or scroll to pan, Ctrl+scroll to zoom, keys while it has the focus.
-        if canvas.dragged() && self.moving.is_none() {
+        // Forget selected nodes that are gone.
+        let live: std::collections::HashSet<u64> = nodes.iter().map(|n| n.id).collect();
+        self.selection.retain(|n| live.contains(n));
+        if self.selected.is_some_and(|n| !live.contains(&n)) {
+            self.selected = None;
+        }
+        // The canvas: drag or scroll to pan, Shift-drag to select by a box, Ctrl+scroll to zoom,
+        // keys while it has the focus.
+        if canvas.drag_started() && ui.input(|i| i.modifiers.shift) {
+            self.boxing = canvas.interact_pointer_pos();
+        }
+        if canvas.dragged() && self.moving.is_none() && self.boxing.is_none() {
             self.pan -= canvas.drag_delta() / self.zoom;
         }
         if canvas.clicked() {
             self.selected = None;
+            self.selection.clear();
             canvas.request_focus();
+        }
+        if canvas.secondary_clicked() {
+            canvas.request_focus();
+            self.open_menu(Part::Canvas, canvas.interact_pointer_pos().unwrap_or(rect.center()), false);
         }
         if ui.rect_contains_pointer(rect) {
             let (scroll, zoom, pointer) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
@@ -352,10 +497,13 @@ impl NodeEditor {
 
         let view = self.view(rect);
         let moving = self.moving;
+        let chosen_now: std::collections::HashSet<u64> = self.chosen().into_iter().collect();
+        // A dragged node takes the rest of the selection with it.
+        let moves_with = |m: u64, n: u64| m == n || (chosen_now.contains(&m) && chosen_now.contains(&n));
         let place = |n: u64| -> [f32; 2] {
             let p = positions.get(&n).copied().unwrap_or([0.0, 0.0]);
             match moving {
-                Some((m, d)) if m == n => [p[0] + d.x, p[1] + d.y],
+                Some((m, d)) if moves_with(m, n) => [p[0] + d.x, p[1] + d.y],
                 _ => p,
             }
         };
@@ -387,7 +535,7 @@ impl NodeEditor {
             let node_rect = Rect::from_min_size(view.screen(p), Vec2::new(NODE_WIDTH, node_height(n)) * view.zoom);
             let nid = id(Part::Node(n.id));
             let r = ui.interact(node_rect.intersect(rect), nid, Sense::click_and_drag());
-            let selected = self.selected == Some(n.id);
+            let selected = self.is_chosen(n.id);
             name(ui, nid, Role::Group, crate::tlf!("{title}, {kind} node", title = n.title, kind = n.kind), |a| a.set_selected(selected));
             let fill = if selected { visuals.selection.bg_fill.gamma_multiply(0.35) } else { visuals.widgets.noninteractive.bg_fill };
             let edge = if r.has_focus() || selected { visuals.selection.stroke.color } else { visuals.widgets.noninteractive.bg_stroke.color };
@@ -396,8 +544,19 @@ impl NodeEditor {
             painter.text(node_rect.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &n.title, font.clone(), visuals.strong_text_color());
             painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), visuals.weak_text_color());
             if r.clicked() {
-                self.selected = Some(n.id);
+                if ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+                    self.toggle(n.id, &n.title);
+                } else {
+                    self.select_only(n.id);
+                }
                 r.request_focus();
+            }
+            if r.secondary_clicked() {
+                if !self.is_chosen(n.id) {
+                    self.select_only(n.id);
+                }
+                r.request_focus();
+                self.open_menu(Part::Node(n.id), r.interact_pointer_pos().unwrap_or(node_rect.center()), false);
             }
             if r.drag_started() {
                 self.moving = Some((n.id, Vec2::ZERO));
@@ -413,25 +572,29 @@ impl NodeEditor {
                 && m == n.id
                 && d != Vec2::ZERO
             {
-                edits.push(Edit::Move { node: n.id, pos: [base[0] + d.x, base[1] + d.y] });
+                for t in nodes.iter().map(|x| x.id).filter(|x| moves_with(m, *x)) {
+                    let b = positions.get(&t).copied().unwrap_or([0.0, 0.0]);
+                    edits.push(Edit::Move { node: t, pos: [b[0] + d.x, b[1] + d.y] });
+                }
             }
             if r.has_focus() {
                 ui.memory_mut(|m| m.set_focus_lock_filter(nid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
                 let d = arrows(ui) * NUDGE;
                 if d != Vec2::ZERO {
-                    edits.push(Edit::Move { node: n.id, pos: [base[0] + d.x, base[1] + d.y] });
+                    for t in self.targets(Some(n.id)) {
+                        let b = positions.get(&t).copied().unwrap_or([0.0, 0.0]);
+                        edits.push(Edit::Move { node: t, pos: [b[0] + d.x, b[1] + d.y] });
+                    }
                 }
-                if key(ui, Key::Enter) {
-                    self.selected = Some(n.id);
+                if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
+                    self.toggle(n.id, &n.title);
+                } else if key(ui, Key::Enter) {
+                    self.select_only(n.id);
                     self.say(crate::tlf!("{title} selected", title = n.title));
                 }
                 if key(ui, Key::Delete) || key(ui, Key::Backspace) {
-                    edits.push(Edit::Remove(n.id));
-                    if self.selected == Some(n.id) {
-                        self.selected = None;
-                    }
-                    self.focus = Some(Part::Canvas);
-                    self.say(crate::tlf!("{title} removed", title = n.title));
+                    let gone = self.targets(Some(n.id));
+                    self.remove(&gone, &titles, &mut edits);
                 }
             }
             // Inputs on the left edge, outputs on the right.
@@ -453,7 +616,11 @@ impl NodeEditor {
                 if pointer.is_some_and(|h| hit.contains(h)) {
                     hovered_input = Some((n.id, k));
                 }
-                let unlink = (pr.secondary_clicked() || (pr.has_focus() && (key(ui, Key::Delete) || key(ui, Key::Backspace)))) && source.is_some();
+                if pr.secondary_clicked() {
+                    pr.request_focus();
+                    self.open_menu(Part::Input(n.id, k), pr.interact_pointer_pos().unwrap_or(c), false);
+                }
+                let unlink = pr.has_focus() && (key(ui, Key::Delete) || key(ui, Key::Backspace)) && source.is_some();
                 if unlink {
                     edits.push(Edit::Unlink { to: n.id, input: k });
                     self.say(crate::tlf!("{input} of {title} unlinked", input = input, title = n.title));
@@ -497,6 +664,10 @@ impl NodeEditor {
                         title = n.title
                     ));
                 }
+                if pr.secondary_clicked() {
+                    pr.request_focus();
+                    self.open_menu(Part::Output(n.id, k), pr.interact_pointer_pos().unwrap_or(c), false);
+                }
                 if pr.drag_started() {
                     self.pending = Some((n.id, k));
                 }
@@ -527,15 +698,81 @@ impl NodeEditor {
             self.pending = None;
             self.say(tl!("Link cancelled"));
         }
-        let ours = ui.memory(|m| m.focused()).is_some_and(|f| f == canvas_id || nodes.iter().any(|n| f == id(Part::Node(n.id))));
-        if ours && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::A)) {
-            self.open_browser(rect);
+        // A box selection let go selects the nodes it touches.
+        if let Some(start) = self.boxing {
+            let end = ui.input(|i| i.pointer.interact_pos()).unwrap_or(start);
+            let b = Rect::from_two_pos(start, end);
+            painter.rect(
+                b,
+                CornerRadius::ZERO,
+                visuals.selection.bg_fill.gamma_multiply(0.15),
+                Stroke::new(1.0, visuals.selection.stroke.color),
+                StrokeKind::Inside,
+            );
+            if canvas.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+                self.boxing = None;
+                let hit: Vec<u64> = nodes
+                    .iter()
+                    .filter(|n| Rect::from_min_size(view.screen(place(n.id)), Vec2::new(NODE_WIDTH, node_height(n)) * view.zoom).intersects(b))
+                    .map(|n| n.id)
+                    .collect();
+                self.selected = hit.first().copied();
+                self.selection = hit.iter().skip(1).copied().collect();
+                self.say(crate::tlf!("{n} nodes selected", n = hit.len()));
+            }
         }
+        // Which part has the focus, for the keys below.
+        let focused = ui.memory(|m| m.focused());
+        let focused_part = focused.and_then(|f| {
+            if f == canvas_id {
+                return Some(Part::Canvas);
+            }
+            nodes.iter().find_map(|n| {
+                if f == id(Part::Node(n.id)) {
+                    return Some(Part::Node(n.id));
+                }
+                (0..n.inputs.len()).map(|k| Part::Input(n.id, k)).chain((0..n.outputs.len()).map(|k| Part::Output(n.id, k))).find(|p| f == id(*p))
+            })
+        });
+        let on_node = match focused_part {
+            Some(Part::Node(n)) => Some(n),
+            _ => None,
+        };
+        if matches!(focused_part, Some(Part::Canvas | Part::Node(_))) {
+            if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::A)) {
+                self.open_browser(rect);
+            }
+            let pointer_at = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p)).unwrap_or(rect.center());
+            for (k, act) in
+                [(Key::C, MenuAct::Copy), (Key::X, MenuAct::Cut), (Key::V, MenuAct::Paste), (Key::D, MenuAct::Duplicate), (Key::A, MenuAct::SelectAll)]
+            {
+                if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, k)) {
+                    self.run(act, on_node, pointer_at, rect, graph, &nodes, &links, &titles, limits, &mut edits);
+                }
+            }
+        }
+        if let Some(part) = focused_part
+            && (ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)) || key(ui, Key::Menu))
+        {
+            let at = match part {
+                Part::Node(n) => view.screen(place(n)) + Vec2::new(20.0, HEADER) * view.zoom,
+                Part::Input(n, k) => view.input(place(n), k),
+                Part::Output(n, k) => view.output(place(n), k),
+                _ => rect.center(),
+            };
+            self.open_menu(part, at, true);
+        }
+        self.menu_ui(ui, salt, rect, graph, &nodes, &links, &titles, limits, &mut edits);
         self.browser_ui(ui, salt, rect, graph, nodes.len(), limits, &mut edits);
+        // Tell the app's shortcuts which widget is ours, so its chords stay with the editor.
+        if let Some(f) = focused.filter(|_| focused_part.is_some()) {
+            ui.ctx().data_mut(|d| d.insert_temp(focus_key(), f));
+        }
 
         if let Some(part) = self.focus.take() {
             let fid = match part {
                 Part::Canvas => canvas_id,
+                Part::MenuItem(_) => id(part),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if !by_id.contains_key(&n) => canvas_id,
                 p => id(p),
             };
@@ -583,6 +820,261 @@ impl NodeEditor {
         } else {
             edits.push(Edit::Link(link));
             self.say(crate::tlf!("{input} of {to} linked from {from}", input = input, to = to, from = from));
+        }
+    }
+
+    fn open_menu(&mut self, target: Part, at: Pos2, from_keyboard: bool) {
+        self.menu = Some(Menu { target, at, cursor: 0, focus_first: from_keyboard, new: true });
+        self.browser = None;
+    }
+
+    /// Remove `ids` (one edit each, one action for the host) and say so.
+    fn remove(&mut self, ids: &[u64], titles: &HashMap<u64, String>, edits: &mut Vec<Edit>) {
+        for n in ids {
+            edits.push(Edit::Remove(*n));
+        }
+        self.selected = None;
+        self.selection.clear();
+        self.focus = Some(Part::Canvas);
+        match ids {
+            [one] => self.say(crate::tlf!("{title} removed", title = titles.get(one).cloned().unwrap_or_default())),
+            _ => self.say(crate::tlf!("{n} nodes removed", n = ids.len())),
+        }
+    }
+
+    /// The entries of the context menu on `target`: only what applies there.
+    fn menu_entries(
+        &self,
+        target: Part,
+        graph: &dyn GraphSource,
+        nodes: &[NodeInfo],
+        links: &[Link],
+    ) -> Vec<(String, Option<egui::KeyboardShortcut>, MenuAct)> {
+        use egui::KeyboardShortcut as K;
+        let cmd = |k: Key| Some(K::new(Modifiers::COMMAND, k));
+        let mut out = Vec::new();
+        match target {
+            Part::Node(n) => {
+                let copyable = self.targets(Some(n)).into_iter().any(|t| graph.can_copy(t));
+                if copyable {
+                    out.push((tl!("Copy"), cmd(Key::C), MenuAct::Copy));
+                    if graph.can_cut() {
+                        out.push((tl!("Cut"), cmd(Key::X), MenuAct::Cut));
+                    }
+                    out.push((tl!("Duplicate"), cmd(Key::D), MenuAct::Duplicate));
+                }
+                if graph.can_paste() {
+                    out.push((tl!("Paste"), cmd(Key::V), MenuAct::Paste));
+                }
+                out.push((tl!("Delete"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::Delete));
+                out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
+            }
+            Part::Canvas => {
+                out.push((tl!("Add Node…"), Some(K::new(Modifiers::SHIFT, Key::A)), MenuAct::AddNode));
+                if graph.can_paste() {
+                    out.push((tl!("Paste"), cmd(Key::V), MenuAct::Paste));
+                }
+                if !nodes.is_empty() {
+                    out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
+                }
+                out.push((tl!("Reset View"), Some(K::new(Modifiers::NONE, Key::Num0)), MenuAct::ResetView));
+            }
+            Part::Input(n, k) => {
+                if links.iter().any(|l| l.to == n && l.input == k) {
+                    out.push((tl!("Remove Link"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::Unlink(n, k)));
+                }
+            }
+            Part::Output(n, k) => {
+                out.push((tl!("Start Link"), Some(K::new(Modifiers::NONE, Key::Enter)), MenuAct::StartLink(n, k)));
+                if links.iter().any(|l| l.from == n && l.output == k) {
+                    out.push((tl!("Remove Links"), None, MenuAct::UnlinkOutput(n, k)));
+                }
+            }
+            Part::Search | Part::MenuItem(_) => {}
+        }
+        out
+    }
+
+    /// Run a menu entry or its shortcut. `on_node` is the focused node, `at` where a paste goes
+    /// (screen).
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &mut self,
+        act: MenuAct,
+        on_node: Option<u64>,
+        at: Pos2,
+        rect: Rect,
+        graph: &dyn GraphSource,
+        nodes: &[NodeInfo],
+        links: &[Link],
+        titles: &HashMap<u64, String>,
+        limits: Limits,
+        edits: &mut Vec<Edit>,
+    ) {
+        let copyable = || -> Vec<u64> { self.targets(on_node).into_iter().filter(|t| graph.can_copy(*t)).collect() };
+        match act {
+            MenuAct::Cut if !graph.can_cut() => self.say(tl!("Cut is not available here: copy, then delete")),
+            MenuAct::Copy | MenuAct::Cut => {
+                let ids = copyable();
+                if ids.is_empty() {
+                    self.say(tl!("Nothing to copy: select nodes first"));
+                    return;
+                }
+                edits.push(Edit::Copy(ids.clone()));
+                if act == MenuAct::Cut {
+                    self.remove(&ids, titles, edits);
+                    self.say(crate::tlf!("{n} nodes cut", n = ids.len()));
+                } else {
+                    self.say(crate::tlf!("{n} nodes copied", n = ids.len()));
+                }
+            }
+            MenuAct::Paste => {
+                if !graph.can_paste() {
+                    self.say(tl!("Nothing to paste: copy nodes first"));
+                } else if nodes.len() >= limits.max_nodes {
+                    self.say(crate::tlf!("Not pasted: a graph holds at most {n} nodes", n = limits.max_nodes));
+                } else {
+                    let c = self.view(rect).canvas(at);
+                    edits.push(Edit::Paste { pos: [c.x, c.y] });
+                    self.say(tl!("Pasted"));
+                }
+            }
+            MenuAct::Duplicate => {
+                let ids = copyable();
+                if ids.is_empty() {
+                    self.say(tl!("Nothing to duplicate: select nodes first"));
+                } else if nodes.len() + ids.len() > limits.max_nodes {
+                    self.say(crate::tlf!("Not duplicated: a graph holds at most {n} nodes", n = limits.max_nodes));
+                } else {
+                    edits.push(Edit::Duplicate(ids.clone()));
+                    self.say(crate::tlf!("{n} nodes duplicated", n = ids.len()));
+                }
+            }
+            MenuAct::Delete => {
+                let ids = self.targets(on_node);
+                if !ids.is_empty() {
+                    self.remove(&ids, titles, edits);
+                }
+            }
+            MenuAct::SelectAll => {
+                self.selected = nodes.first().map(|n| n.id);
+                self.selection = nodes.iter().skip(1).map(|n| n.id).collect();
+                self.say(crate::tlf!("{n} nodes selected", n = nodes.len()));
+            }
+            MenuAct::AddNode => self.open_browser(rect),
+            MenuAct::ResetView => (self.pan, self.zoom) = (Vec2::ZERO, 1.0),
+            MenuAct::Unlink(to, input) => {
+                edits.push(Edit::Unlink { to, input });
+                self.say(tl!("Link removed"));
+            }
+            MenuAct::StartLink(n, k) => {
+                self.pending = Some((n, k));
+                self.focus = Some(Part::Output(n, k));
+                self.say(tl!("Linking: go to an input and press Enter, or Esc to cancel"));
+            }
+            MenuAct::UnlinkOutput(n, k) => {
+                let gone: Vec<&Link> = links.iter().filter(|l| l.from == n && l.output == k).collect();
+                for l in &gone {
+                    edits.push(Edit::Unlink { to: l.to, input: l.input });
+                }
+                self.say(crate::tlf!("{n} links removed", n = gone.len()));
+            }
+        }
+    }
+
+    /// The context menu, while it is open: a popup of buttons named in the tree as menu items.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        salt: impl Hash + std::fmt::Debug + Copy,
+        rect: Rect,
+        graph: &dyn GraphSource,
+        nodes: &[NodeInfo],
+        links: &[Link],
+        titles: &HashMap<u64, String>,
+        limits: Limits,
+        edits: &mut Vec<Edit>,
+    ) {
+        let Some(mut m) = self.menu.take() else { return };
+        let entries = self.menu_entries(m.target, graph, nodes, links);
+        if entries.is_empty() {
+            self.say(tl!("No actions here"));
+            self.focus = Some(m.target);
+            return;
+        }
+        m.cursor = m.cursor.min(entries.len() - 1);
+        let item = |k: usize| NodeEditor::part_id(salt, Part::MenuItem(k));
+        let mut chosen: Option<MenuAct> = None;
+        let mut close = false;
+        let fresh = std::mem::take(&mut m.focus_first);
+        let new = std::mem::take(&mut m.new);
+        let shown = egui::Area::new(Id::unique((salt, "node-menu"))).order(egui::Order::Foreground).fixed_pos(m.at).show(ui.ctx(), |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(170.0);
+                for (k, (label, shortcut, act)) in entries.iter().enumerate() {
+                    let mut b = egui::Button::new(label.clone());
+                    let text = shortcut.map(|s| ui.ctx().format_shortcut(&s));
+                    if let Some(t) = &text {
+                        b = b.shortcut_text(t.clone());
+                    }
+                    let r = ui.push_id(k, |ui| ui.add_sized([ui.available_width(), 0.0], b)).inner;
+                    // Our own id, so the keyboard can move between the entries.
+                    let r = ui.interact(r.rect, item(k), Sense::click()).union(r);
+                    ui.ctx().accesskit_node_builder(item(k), |n| {
+                        n.set_role(Role::MenuItem);
+                        n.set_label(label.clone());
+                        if let Some(t) = &text {
+                            n.set_keyboard_shortcut(t.clone());
+                        }
+                    });
+                    if r.clicked() || (ui.memory(|mem| mem.has_focus(item(k))) && (key(ui, Key::Enter) || key(ui, Key::Space))) {
+                        chosen = Some(*act);
+                    }
+                }
+            });
+        });
+        ui.ctx().accesskit_node_builder(shown.response.id, |n| {
+            n.set_role(Role::Menu);
+            n.set_label(tl!("Node editor menu"));
+        });
+        let focus_in = (0..entries.len()).find(|k| ui.memory(|mem| mem.has_focus(item(*k))));
+        if fresh {
+            ui.memory_mut(|mem| mem.request_focus(item(0)));
+        } else if let Some(k) = focus_in {
+            ui.memory_mut(|mem| mem.set_focus_lock_filter(item(k), EventFilter { vertical_arrows: true, escape: true, ..Default::default() }));
+            let next = if key(ui, Key::ArrowDown) {
+                Some((k + 1) % entries.len())
+            } else if key(ui, Key::ArrowUp) {
+                Some((k + entries.len() - 1) % entries.len())
+            } else {
+                None
+            };
+            if let Some(n) = next {
+                m.cursor = n;
+                ui.memory_mut(|mem| mem.request_focus(item(n)));
+                self.say(entries[n].0.clone());
+            }
+        }
+        if key(ui, Key::Escape) {
+            close = true;
+            self.focus = Some(m.target);
+        }
+        // A press anywhere else closes the menu.
+        if !new && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p))) {
+            close = true;
+        }
+        if let Some(act) = chosen {
+            close = true;
+            self.focus = Some(m.target);
+            let on_node = match m.target {
+                Part::Node(n) => Some(n),
+                _ => None,
+            };
+            self.run(act, on_node, m.at, rect, graph, nodes, links, titles, limits, edits);
+        }
+        if !close {
+            self.menu = Some(m);
         }
     }
 
@@ -669,6 +1161,18 @@ impl NodeEditor {
             self.browser = Some(b);
         }
     }
+}
+
+fn focus_key() -> Id {
+    Id::new("node-editor-focus")
+}
+
+/// Whether a node editor's canvas, node or port has the keyboard focus: then the editor answers
+/// copy, cut, paste, duplicate, select all and Shift+A itself, and the app's shortcuts leave
+/// them alone.
+pub fn has_focus(ctx: &egui::Context) -> bool {
+    let ours = ctx.data(|d| d.get_temp::<Id>(focus_key()));
+    ours.is_some_and(|o| ctx.memory(|m| m.focused() == Some(o)))
 }
 
 /// The arrow keys pressed this frame, with no modifier, as a direction.

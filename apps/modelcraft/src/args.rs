@@ -15,7 +15,8 @@ Options:
                              open the UV Editor with this heat map
   --screenshot <PNG>         render the window once to PNG and quit
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
-                             scripts, plugins, preferences, shortcuts, palette, layers, statistics or icon-palettes
+                             scripts, plugins, preferences, shortcuts, palette, layers, statistics,
+                             icon-palettes, scene-nodes, attribute-nodes or material-nodes
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit
