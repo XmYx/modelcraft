@@ -384,3 +384,55 @@ fn an_image_field_reads_its_picture_across_the_xy_plane() {
     stack.push(Mat4::IDENTITY, Field { shape: d, ..Field::default_of("sphere").unwrap() });
     assert!(stack.weight(Vec3::new(-0.5, 0.5, 0.0)) > 0.99, "top-left of the checker is white");
 }
+
+#[test]
+fn time_modes_name_themselves_and_pick_their_moments() {
+    for k in TIME_MODES {
+        assert_eq!(TimeMode::default_of(k).expect("default").kind(), *k);
+    }
+    assert!(TimeMode::default_of("rewind").is_none());
+    assert_eq!(TimeMode::Now.moments(2.0), (vec![2.0], Reduce::Average));
+    assert_eq!(TimeMode::Freeze { at: 1.5 }.moments(9.0), (vec![1.5], Reduce::Average));
+    assert_eq!(TimeMode::Delay { seconds: 0.5, smooth: 0.0 }.moments(2.0), (vec![1.5], Reduce::Average));
+    let (soft, r) = TimeMode::Delay { seconds: 1.0, smooth: 1.0 }.moments(3.0);
+    assert_eq!(r, Reduce::Average);
+    assert!((soft[0] - 1.0).abs() < 1e-9 && (soft[soft.len() - 1] - 2.0).abs() < 1e-9 && soft.len() <= MAX_TIME_SAMPLES);
+    let (trail, r) = TimeMode::Trail { since: 0.0 }.moments(4.0);
+    assert_eq!(r, Reduce::Largest);
+    assert_eq!(trail.len(), MAX_TIME_SAMPLES);
+    assert!((trail[0]).abs() < 1e-9 && (trail[MAX_TIME_SAMPLES - 1] - 4.0).abs() < 1e-9);
+    // Before the trail starts it is the field as it is now.
+    assert_eq!(TimeMode::Trail { since: 5.0 }.moments(4.0), (vec![4.0], Reduce::Largest));
+    // Hostile numbers give finite moments.
+    for t in [TimeMode::Delay { seconds: f32::NAN, smooth: f32::INFINITY }, TimeMode::Trail { since: f32::NEG_INFINITY }, TimeMode::Freeze { at: f32::NAN }] {
+        let (m, _) = t.moments(f64::NAN);
+        assert!(!m.is_empty() && m.len() <= MAX_TIME_SAMPLES && m.iter().all(|v| v.is_finite()), "{t:?}");
+    }
+    // Only a timed field is written with its time mode.
+    let plain = serde_json::to_string(&Field::default_of("sphere").expect("sphere")).expect("json");
+    assert!(!plain.contains("time"));
+    let timed = Field { time: TimeMode::Trail { since: 1.0 }, ..Field::default_of("sphere").expect("sphere") };
+    let back: Field = serde_json::from_str(&serde_json::to_string(&timed).expect("json")).expect("back");
+    assert_eq!(back, timed);
+}
+
+#[test]
+fn a_timed_field_averages_or_keeps_the_largest_reading() {
+    let sphere = Field { shape: Shape::Sphere { radius: 1.0, inner: 0.99 }, ..Field::default_of("sphere").expect("sphere") };
+    // The field at x = 0 and at x = 4: a point at x = 4 is inside only the second.
+    let frames = [Mat4::IDENTITY, Mat4::from_translation(Vec3::new(-4.0, 0.0, 0.0))];
+    let mut largest = FieldStack::new();
+    largest.push_timed(&frames, Reduce::Largest, sphere.clone());
+    assert!((largest.weight(Vec3::new(4.0, 0.0, 0.0)) - 1.0).abs() < 1e-5);
+    assert!((largest.weight(Vec3::ZERO) - 1.0).abs() < 1e-5);
+    let mut average = FieldStack::new();
+    average.push_timed(&frames, Reduce::Average, sphere.clone());
+    assert!((average.weight(Vec3::new(4.0, 0.0, 0.0)) - 0.5).abs() < 1e-5);
+    // No frames adds nothing; a singular frame reads 0.
+    let mut none = FieldStack::new();
+    none.push_timed(&[], Reduce::Largest, sphere.clone());
+    assert!(none.is_empty());
+    let mut flat = FieldStack::new();
+    flat.push_timed(&[Mat4::ZERO], Reduce::Largest, sphere);
+    assert_eq!(flat.weight(Vec3::ZERO), 0.0);
+}
