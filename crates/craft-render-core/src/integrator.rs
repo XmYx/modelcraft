@@ -112,6 +112,8 @@ pub struct Features {
     pub depth: f32,
     /// World position of the first surface, if any.
     pub position: Option<Vec3A>,
+    /// The object (as the scene numbers them) the first surface belongs to, if any.
+    pub object: Option<u32>,
     /// The path's radiance in three parts that add up to it, for the light passes.
     pub light: LightParts,
 }
@@ -339,7 +341,14 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         }
         if depth == max_depth || last {
             if first {
-                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
+                features = Features {
+                    albedo: Vec3A::from(material.base_color),
+                    normal: sf.frame.n,
+                    depth: hit.t,
+                    position: Some(sf.p),
+                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    ..Features::default()
+                };
             }
             break;
         }
@@ -349,7 +358,14 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         let params = material.params(sf.uv, &scene.textures);
         if first {
             first = false;
-            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
+            features = Features {
+                albedo: params.base,
+                normal: sf.frame.n,
+                depth: hit.t,
+                position: Some(sf.p),
+                object: scene.tri_object.get(hit.prim as usize).copied(),
+                ..Features::default()
+            };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
 
