@@ -1799,7 +1799,13 @@ pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
     }
     let mut v = vec![AnimAction::KeyTransform];
     if sel.iter().any(|id| scene.moves(*id)) {
-        v.extend([AnimAction::MotionPaths, AnimAction::Ghosts, AnimAction::EulerFilter]);
+        v.extend([AnimAction::MotionPaths, AnimAction::EditMotionPath, AnimAction::Ghosts, AnimAction::EulerFilter, AnimAction::MakeClip]);
+        if app.active().is_some_and(|id| matches!(scene.get(id).map(|o| &o.kind), Some(modelcraft_engine::scene::ObjectKind::Mesh { .. }))) {
+            v.push(AnimAction::ExportPointCache);
+        }
+    }
+    if sel.iter().any(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(modelcraft_engine::scene::ObjectKind::Camera { .. }))) {
+        v.push(AnimAction::CameraSequencer);
     }
     vec![(None, v.into_iter().map(crate::actions::Action::Anim).collect())]
 }

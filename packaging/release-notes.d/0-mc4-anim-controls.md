@@ -1,0 +1,2 @@
+- Add Control to Joint (Rig menu): curve controls that joints follow.
+- Character sets (Rig menu, Character Sets window): key the attributes of several objects in one step.

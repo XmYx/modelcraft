@@ -90,7 +90,8 @@ fn a_clone_generator_s_entry_runs_from_the_view_menu_by_keyboard() {
     h.run();
     assert!(egui::Popup::is_any_open(&h.ctx), "Shift+F10 opens the menu");
     let label = Action::Proc(ProcAction::ConnectClones).label();
-    for _ in 0..40 {
+    // Other areas add their entries before these; the limit only stops a runaway loop.
+    for _ in 0..200 {
         if focused_label(&h).is_some_and(|l| l.starts_with(&label)) {
             break;
         }
