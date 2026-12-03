@@ -83,7 +83,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Learn where light comes from (Render View) | path guiding, light cache or irradiance-map style options (the references use product-specific names) | A plain description of what it does; no product name used | Use |
 | Resample direct light (Render View) | reservoir-based many-light options (the references use product-specific names for theirs) | A plain description of what it does; "ReSTIR" appears only in engineering notes as the name of the published technique, not in the interface | Use |
 | Denoise (Render View, `--denoise`) | denoiser options (the references name theirs after vendors) | A plain verb; the filters are named after their published papers in engineering notes only | Use |
-| Studio, Daylight, Panorama image (Render View lighting) | dome lights, physical sun-and-sky systems, HDRI lighting | Generic words; the references' product names for their skies and domes avoided | Use |
+| Studio, Daylight, Panorama image (Render View lighting); Physical sky (light object) | dome lights, physical sun-and-sky systems, HDRI lighting | Generic words; the references' product names for their skies and domes avoided | Use |
 | Mask, Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease | sculpt brushes | Generic sculpting verbs used across tools; no product-specific brush names (with trademarks or prefixes) used | Use |
 | Bend, Twist, Taper | deformers | Generic | Use |
 | Extrude, Inset, Bevel, Loop Cut, Merge, Weld, Subdivide, Triangulate | polygon tools | Generic modeling terms | Use |
@@ -105,7 +105,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
 | Paint Pin Weights, Cloth Pins, Brush radius, Brush strength, Pin weight, Set Weight of Selected Vertices, Pin Sculpt-Masked Cloth Vertices, Release Sculpt-Masked Cloth Vertices | holding cloth vertices softly or firmly, painted or typed | Plain verbs and nouns; no reference product's pin or weight tool names | Use |
 | Pushes rigid bodies | cloth that moves the rigid bodies it touches (two-way coupling) | Plain description; no reference product's coupling setting names | Use |
-| Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
+| Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution, Render density, Glow | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
 | Liquid, Fills the mesh, Pours from the surface, Particle spacing, Viscosity, Swirl, Show as a surface | liquid simulation | Generic words; the references' fluid product and module names are not used | Use |
 | Soft Body, Keep volume, Keep shape, Inflate | soft-body simulation | Generic physical words; the references' soft-body tag and setting names are not used | Use |
