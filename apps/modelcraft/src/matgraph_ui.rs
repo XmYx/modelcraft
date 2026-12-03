@@ -45,7 +45,7 @@ pub enum MatAction {
 }
 
 impl MatAction {
-    pub const ALL: [MatAction; 8] = [
+    pub const ALL: [MatAction; 12] = [
         MatAction::Window,
         MatAction::AddGraph,
         MatAction::RemoveGraph,
@@ -54,6 +54,10 @@ impl MatAction {
         MatAction::Preset(MaterialPreset::Water),
         MatAction::Preset(MaterialPreset::SeaWater),
         MatAction::Preset(MaterialPreset::ClearGlass),
+        MatAction::Preset(MaterialPreset::Skin),
+        MatAction::Preset(MaterialPreset::Marble),
+        MatAction::Preset(MaterialPreset::Milk),
+        MatAction::Preset(MaterialPreset::JadeWax),
     ];
 
     pub fn label(self) -> String {
@@ -77,6 +81,10 @@ impl MatAction {
             MatAction::Preset(MaterialPreset::Water) => "render.preset_water",
             MatAction::Preset(MaterialPreset::SeaWater) => "render.preset_sea_water",
             MatAction::Preset(MaterialPreset::ClearGlass) => "render.preset_clear_glass",
+            MatAction::Preset(MaterialPreset::Skin) => "render.preset_skin",
+            MatAction::Preset(MaterialPreset::Marble) => "render.preset_marble",
+            MatAction::Preset(MaterialPreset::Milk) => "render.preset_milk",
+            MatAction::Preset(MaterialPreset::JadeWax) => "render.preset_jade_wax",
         }
     }
 }
@@ -107,6 +115,10 @@ pub fn preset_name(p: MaterialPreset) -> String {
         MaterialPreset::Water => tl!("Water"),
         MaterialPreset::SeaWater => tl!("Sea water"),
         MaterialPreset::ClearGlass => tl!("Clear glass"),
+        MaterialPreset::Skin => tl!("Skin"),
+        MaterialPreset::Marble => tl!("Marble"),
+        MaterialPreset::Milk => tl!("Milk"),
+        MaterialPreset::JadeWax => tl!("Jade wax"),
     }
 }
 
