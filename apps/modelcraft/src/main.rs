@@ -86,6 +86,8 @@ mod demo;
 mod display_modes;
 mod dock;
 mod exchange_ui;
+#[cfg(test)]
+mod extrude_path_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
@@ -308,6 +310,8 @@ mod spline_points_ui;
 mod spline_ui;
 #[cfg(test)]
 mod spline_ui_tests;
+#[cfg(test)]
+mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;

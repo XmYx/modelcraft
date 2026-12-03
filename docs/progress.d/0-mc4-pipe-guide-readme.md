@@ -1,0 +1,1 @@
+| 2026-12-03 | A user guide (`docs/user-guide.md`, fifteen sections from getting started to accessibility, with screenshots of the app) and a README that describes the app as it is on staging, with run and build instructions and measured numbers |
