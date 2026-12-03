@@ -98,3 +98,40 @@ fn the_context_entries_offer_only_tags_that_apply_and_remove_works_from_the_pale
     h.state_mut().selection.clear();
     assert!(context_entries(h.state()).is_empty(), "no selection, no entries");
 }
+
+#[test]
+fn a_face_selection_is_stored_in_a_tag_and_selected_again() {
+    let mut h = organizing();
+    let id = h.state().selection[0];
+    h.state_mut().mode = crate::app::SelectMode::Face;
+    h.state_mut().components = [0u32, 2].into_iter().collect();
+    h.run();
+    let undo = h.state().doc.undo.len();
+    palette(&mut h, "Store Selection in Tag");
+    match h.state().doc.scene.tag(id, TagKind::Selection) {
+        Some(modelcraft_engine::scene::Tag::Selection { sets }) => {
+            assert_eq!(sets.len(), 1);
+            assert_eq!(sets[0].indices, vec![0, 2]);
+            assert_eq!(sets[0].kind, modelcraft_engine::scene::organize::ComponentKind::Face);
+        }
+        other => panic!("no selection tag: {other:?}"),
+    }
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+    h.get_by_label("Selection tag");
+    // Back to object mode with nothing picked; the stored set selects the faces again.
+    h.state_mut().mode = crate::app::SelectMode::Object;
+    h.state_mut().components.clear();
+    h.run();
+    h.get_by_label("Select Selection 1").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().mode, crate::app::SelectMode::Face);
+    assert_eq!(h.state().components.iter().copied().collect::<Vec<_>>(), vec![0, 2]);
+    // Removing the set leaves the tag empty.
+    h.get_by_label("Remove Selection 1").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(matches!(h.state().doc.scene.tag(id, TagKind::Selection), Some(modelcraft_engine::scene::Tag::Selection { sets }) if sets.is_empty()));
+}

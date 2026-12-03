@@ -454,6 +454,33 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             // The shading normal sent the direction to the other side of the real surface.
             break;
         }
+        if bs.walk {
+            // Into the object: the path goes on where the light comes out (a diffuse bounce).
+            if depth == 0 {
+                route = Route::Diffuse;
+            }
+            last = !bounces.take(Lobe::Diffuse, &cfg.max_bounces_by_lobe);
+            throughput *= bs.weight;
+            let Some(inside) = material.subsurface() else { break };
+            let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, sampler, &mut throughput) else { break };
+            let (direct, next) = crate::subsurface::leave(scene, &exit, sampler, cfg);
+            add(throughput * direct, depth + 1, route);
+            let Some((next, pdf)) = next else { break };
+            prev_pdf = pdf;
+            if depth >= cfg.roulette_start {
+                let q = throughput.max_element().min(0.95);
+                if q <= 0.0 || sampler.next1() >= q {
+                    break;
+                }
+                throughput /= q;
+            }
+            if !throughput.is_finite() {
+                break;
+            }
+            ray = next;
+            depth += 1;
+            continue;
+        }
         if side < 0.0 {
             // Crossed the surface: entering sets the object's absorption, leaving clears it.
             medium = if sf.front { Some(material.absorption()).filter(|s| s.max_element() > 0.0) } else { None };

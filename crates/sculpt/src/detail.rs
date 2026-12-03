@@ -143,6 +143,27 @@ impl Refine {
         (0..self.fine_count()).map(|i| self.row(i, src)).collect()
     }
 
+    /// The transpose of [`Refine::apply`]: every fine value spread back onto the coarse vertices
+    /// it was blended from, with the same weights (a least-squares fit needs it).
+    pub(crate) fn apply_transpose<T: Blend>(&self, fine: &[T]) -> Vec<T> {
+        let mut out = vec![T::default(); self.coarse];
+        for (i, v) in fine.iter().enumerate().take(self.fine_count()) {
+            let a = self.start.get(i).copied().unwrap_or(0) as usize;
+            let b = self.start.get(i + 1).copied().unwrap_or(0) as usize;
+            for (j, w) in self.idx.get(a..b).unwrap_or_default().iter().zip(self.w.get(a..b).unwrap_or_default()) {
+                if let Some(o) = out.get_mut(*j as usize) {
+                    *o = *o + *v * *w;
+                }
+            }
+        }
+        out
+    }
+
+    /// Stored weights: the cost of one [`Refine::apply`].
+    pub(crate) fn weight_count(&self) -> usize {
+        self.w.len()
+    }
+
     /// Only the fine values that sit on the old vertices.
     fn apply_old<T: Blend>(&self, src: &[T]) -> Vec<T> {
         (0..self.coarse.min(self.fine_count())).map(|i| self.row(i, src)).collect()
