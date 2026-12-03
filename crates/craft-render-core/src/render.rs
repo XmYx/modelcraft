@@ -312,6 +312,31 @@ impl Film {
             .count()
     }
 
+    /// [`Film::unconverged`] over the pixels of `region` only (the whole film for `None`): a
+    /// region render leaves the pixels outside it without samples, and they must not keep it
+    /// going.
+    pub fn unconverged_in(&self, adaptive: &AdaptiveSampling, region: Option<Tile>) -> usize {
+        let Some(r) = region.map(|r| r.clipped(self.width, self.height)) else { return self.unconverged(adaptive) };
+        if !adaptive.active() {
+            return r.width as usize * r.height as usize;
+        }
+        let w = self.width as usize;
+        (r.y as usize..(r.y + r.height) as usize)
+            .into_par_iter()
+            .map(|y| {
+                (r.x as usize..(r.x + r.width) as usize)
+                    .filter(|&x| {
+                        let i = y * w + x;
+                        match (self.sum.get(i), self.odd.get(i), self.luminance_sq.get(i)) {
+                            (Some(s), Some(o), Some(q)) => !adaptive.converged(self.count(i), self.odd_count(i), *s, *o, *q),
+                            _ => false,
+                        }
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
     /// Add the samples of `other`, a film of the same size holding other samples of the same
     /// render (rendered on another machine, say). Fails, changing nothing, when the sizes differ,
     /// `other` is not a whole film or the two together hold more than [`MAX_SAMPLES`] samples.
@@ -689,6 +714,32 @@ impl Renderer {
         self.film.compact_counts();
         self.unconverged = self.film.unconverged(&self.adaptive);
         finished
+    }
+
+    /// Render `samples` more samples of the pixels inside `region` only; the pixels outside it
+    /// take none (their counts stay where they are, zero in a fresh film). [`Film::samples`]
+    /// rises by `samples`, as in a bucket render, and the counts say which pixels hold them. A
+    /// region that covers the whole film, is empty, or a render that cannot go by buckets
+    /// ([`Renderer::renders_buckets`]: guiding and resampled light need whole-image passes)
+    /// renders every pixel, as [`Renderer::render`] does. Each pixel draws the samples it would
+    /// draw in a whole-image render, so the region's pixels match that render. Returns `false`
+    /// when cancelled.
+    pub fn render_region(&mut self, samples: u32, region: Tile, cancel: &AtomicBool) -> bool {
+        let region = region.clipped(self.film.width, self.film.height);
+        let whole = region.x == 0 && region.y == 0 && region.width == self.film.width && region.height == self.film.height;
+        if whole || region.is_empty() || !self.renders_buckets() {
+            return self.render(samples, cancel);
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.first_sample).saturating_sub(self.film.samples));
+        if left == 0 {
+            return true;
+        }
+        self.film.own_counts();
+        self.film.samples += left;
+        let done = self.pass(Some(region), left, cancel);
+        self.film.compact_counts();
+        self.unconverged = self.film.unconverged_in(&self.adaptive, Some(region));
+        done
     }
 
     /// Add up to `samples` samples to each pixel of `region` (every pixel for `None`): adaptive

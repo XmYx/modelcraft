@@ -113,6 +113,15 @@ impl Tile {
         Tile { x, y, width: self.width.min(width - x), height: self.height.min(height - y) }
     }
 
+    /// The part of this tile that `other` also covers (empty when they do not meet).
+    pub fn intersect(&self, other: &Tile) -> Tile {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = self.x.saturating_add(self.width).min(other.x.saturating_add(other.width));
+        let y1 = self.y.saturating_add(self.height).min(other.y.saturating_add(other.height));
+        Tile { x: x0, y: y0, width: x1.saturating_sub(x0), height: y1.saturating_sub(y0) }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
     }

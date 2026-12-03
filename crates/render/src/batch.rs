@@ -92,6 +92,8 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
     if job.write && config.output.trim().is_empty() {
         return Err("choose where the frames are written first".into());
     }
+    // The colour config and look files are read once, before the first frame.
+    let colour = crate::colour::Colour::of(&config)?;
     let mut written = Vec::new();
     for frame in frames {
         if cancel.load(Ordering::Relaxed) {
@@ -139,7 +141,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let filtered = if config.denoise { film.denoise(DenoiseMode::Nfor).ok() } else { None };
         let path = if job.write {
             let path = output::numbered(Path::new(&config.output), frame, config.format);
-            output::write_picture(&path, &film, filtered.as_deref(), &config).map_err(|e| format!("frame {frame}: {e}"))?;
+            output::write_picture_in(&path, &film, filtered.as_deref(), &config, &colour).map_err(|e| format!("frame {frame}: {e}"))?;
             written.push(path.clone());
             Some(path)
         } else {
@@ -148,7 +150,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let rect = output::crop_rect(film.width, film.height, config.region);
         // The picture shown carries the contour lines the file does.
         let drawn = crate::style::with_contours(&film, filtered.as_deref(), &config.contours);
-        let pixels = output::display_pixels(&film, drawn.as_deref().or(filtered.as_deref()), config.exposure, config.view);
+        let pixels = output::display_pixels_in(&film, drawn.as_deref().or(filtered.as_deref()), config.exposure, &colour);
         let picture = Picture {
             label: format!("Frame {frame} ({label})"),
             size: [rect.2, rect.3],
@@ -218,6 +220,21 @@ mod tests {
 
     fn small(frames: (i32, i32), output: &str) -> RenderConfig {
         RenderConfig { width: 32, height: 24, samples: 2, frame_start: frames.0, frame_end: frames.1, output: output.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_queue_renders_only_its_region_and_refuses_a_missing_look() {
+        // The pixels outside the region are never rendered: the picture holds only the region.
+        let mut j =
+            job(RenderConfig { region: Some([0.5, 0.5, 1.0, 1.0]), view: modelcraft_scene::stage::ViewTransform::AcesStyle, ..small((0, 0), "") }, false);
+        let mut pictures = Vec::new();
+        run(&j, &AtomicBool::new(false), &Progress::default(), &mut |f| pictures.push(f.picture)).unwrap();
+        assert_eq!(pictures[0].size, [16, 12]);
+        // A look the project names but that is not there stops the queue before any frame.
+        j.config.look = "/nonexistent/look.cube".into();
+        let mut frames = 0;
+        let e = run(&j, &AtomicBool::new(false), &Progress::default(), &mut |_| frames += 1).unwrap_err();
+        assert!(e.contains("look.cube") && frames == 0, "{e}");
     }
 
     #[test]

@@ -60,6 +60,8 @@ craft-exr = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-materialx = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
+# colour management: matrices from primaries, .cube look files, 3D LUT sampling
+craft-cms = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 # viewport preview capture to H.264 MP4: the encoder alone, and the MP4 muxer
 craft-video = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0", default-features = false, features = ["h264-encode"] }
 craft-media = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
@@ -95,6 +97,8 @@ glam = { version = "0.33", features = ["serde"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+# the colour config file (MIT OR Apache-2.0)
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 proptest = "1"
