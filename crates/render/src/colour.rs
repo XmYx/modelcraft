@@ -248,14 +248,14 @@ pub struct ColourConfig {
 struct FileConfig {
     version: u32,
     #[serde(default)]
-    space: Vec<FileSpace>,
+    space: Vec<ConfigSpaceEntry>,
     #[serde(default)]
     view: Vec<FileView>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileSpace {
+struct ConfigSpaceEntry {
     name: String,
     primaries: [[f64; 2]; 3],
     white: [f64; 2],

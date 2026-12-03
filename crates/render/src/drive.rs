@@ -241,7 +241,8 @@ fn on_cpu(
     }
     let mut hit = false;
     while r.film().samples < target && !r.converged() {
-        if !pass(&mut r, pass_size(r.film().samples, 16, target)) {
+        let size = pass_size(r.film().samples, 16, target);
+        if !pass(&mut r, size) {
             break;
         }
         hit = timed_out(plan, start) && r.film().samples < target;
@@ -322,7 +323,8 @@ fn on_gpu(
     }
     let (mut hit, mut converged) = (false, false);
     while r.samples() < target && !cancel.load(Ordering::Relaxed) {
-        pass(&mut r, pass_size(r.samples(), 64, target))?;
+        let size = pass_size(r.samples(), 64, target);
+        pass(&mut r, size)?;
         hit = timed_out(plan, start) && r.samples() < target;
         // Convergence needs the film; read it back only when something looks at it.
         let film = if adaptive || watch.is_some() { Some(r.film(ctx).map_err(|e| e.to_string())?) } else { None };
