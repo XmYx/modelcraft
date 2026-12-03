@@ -13,6 +13,8 @@ mod abc_anim;
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+#[cfg(test)]
+mod bool_faces_tests;
 pub mod character;
 pub mod clone_dynamics;
 mod command;
@@ -169,6 +171,8 @@ mod parts_tests;
 mod path_follow_tests;
 #[cfg(test)]
 mod picture_effector_tests;
+#[cfg(test)]
+mod playback_tests;
 #[cfg(test)]
 mod pose_tests;
 #[cfg(test)]

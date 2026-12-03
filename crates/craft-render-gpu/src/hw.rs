@@ -87,6 +87,10 @@ pub(crate) fn build(ctx: &GpuContext, scene: &Scene) -> Result<Accel, GpuError> 
     if scene.has_cutouts {
         return Err(GpuError::Unsupported("hardware ray queries on a scene with cut-outs"));
     }
+    if scene.has_shadow_skips {
+        // Shadow rays must look at each hit's object; the opaque hardware query cannot.
+        return Err(GpuError::Unsupported("hardware ray queries on a scene with objects that cast no shadow"));
+    }
     if n as u64 > u64::from(ctx.caps.max_blas_primitives) || (n as u64) * 3 > u64::from(u32::MAX) {
         return Err(GpuError::TooLarge { what: "acceleration structure primitives", needed: n as u64, allowed: u64::from(ctx.caps.max_blas_primitives) });
     }
