@@ -273,7 +273,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some((_, skin)) = skin_of(&app.doc.scene, mesh) else { return };
     let name = |id: ObjectId| app.doc.scene.get(id).map(|o| o.name.clone()).unwrap_or_default();
     let mut stop_now = false;
-    egui::CollapsingHeader::new(tl!("Weight Brush")).id_salt("weight-brush").default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Weight Brush")).id_salt("weight-brush").default_open(true).show(ui, |ui| {
         ui.horizontal(|ui| {
             let label = ui.label(tl!("Paint for joint"));
             egui::ComboBox::from_id_salt("paint-joint")

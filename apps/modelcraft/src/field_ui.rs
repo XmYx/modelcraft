@@ -209,7 +209,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
     discrete |= r.changed();
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.remap.strength, 0.01, 0.0..=1.0, tl!("Strength"))));
 
-    egui::CollapsingHeader::new(tl!("Curve points")).default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Curve points")).default_open(false).show(ui, |ui| {
         let mut remove = None;
         let n = q.remap.curve.points.len();
         for (i, pt) in q.remap.curve.points.iter_mut().enumerate() {
