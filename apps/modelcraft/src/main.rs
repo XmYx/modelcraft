@@ -108,6 +108,9 @@ mod deformer_weights_ui;
 #[cfg(test)]
 mod deformer_weights_ui_tests;
 mod demo;
+mod displacement_ui;
+#[cfg(test)]
+mod displacement_ui_tests;
 mod display_modes;
 mod dock;
 mod exchange_ui;

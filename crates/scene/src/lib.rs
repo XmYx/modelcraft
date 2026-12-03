@@ -24,6 +24,7 @@ pub mod attr_graph;
 pub mod character;
 pub mod clips;
 pub mod constraint;
+pub mod displacement;
 mod eval;
 pub mod generator;
 pub mod hair;
@@ -193,6 +194,9 @@ pub struct Material {
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<Arc<matgraph::Graph>>,
+    /// Render-time displacement by the material's height map ([`displacement`]).
+    #[serde(default, skip_serializing_if = "displacement::Displacement::is_default")]
+    pub displacement: displacement::Displacement,
     /// How the render places and filters the material's image maps (a linked `.mcmat`'s, the
     /// graph's and painted ones).
     #[serde(default, skip_serializing_if = "MapSettings::is_default")]
@@ -338,6 +342,7 @@ impl Default for Material {
             subsurface_radius_scale: default_subsurface_scale(),
             subsurface_anisotropy: 0.0,
             graph: None,
+            displacement: displacement::Displacement::default(),
             maps: MapSettings::default(),
         }
     }
