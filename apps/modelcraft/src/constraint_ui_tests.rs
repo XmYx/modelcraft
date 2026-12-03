@@ -206,14 +206,14 @@ fn shake_from_the_palette_moves_the_object_and_its_fields_change_it() {
         .collect();
     assert!(moved.iter().all(|x| x.abs() <= 1.0 + 1e-4));
     assert!(moved.iter().any(|x| x.abs() > 0.1), "{moved:?}");
-    for name in ["Shake turn about Y", "Shake size change", "Shake changes a second", "Another pattern for Shake"] {
-        h.get_by_label(name);
+    for name in ["Shake turn about Y", "Shake size change", "Shake changes a second"] {
+        h.get_by_role_and_label(Role::SpinButton, name);
     }
     let before = match h.state().doc.scene.constraints.list()[0].kind {
         ConstraintKind::Shake { seed, .. } => seed,
         _ => unreachable!(),
     };
-    h.get_by_label("Another pattern for Shake").focus();
+    h.get_by_role_and_label(Role::Button, "Another pattern for Shake").focus();
     h.run();
     h.key_press(Key::Enter);
     h.run();
