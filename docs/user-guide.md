@@ -1476,6 +1476,12 @@ with every pass.
   Panorama… for an HDR picture, with a turn). A scene with light objects is lit by them alone.
 - **Device**: Automatic, Processor (CPU) or Graphics card (GPU).
 - **Samples**, **Width** and **Height**.
+- **Exposure (stops)** and **View** change the finished picture at once, without rendering again.
+- **Render region:** drag on the picture to render only that part; drag inside the region to move
+  it, outside to draw a new one, and **Clear Region** to render the whole picture again. In a
+  viewport, **Draw Render Region** (Rendering menu) draws it in the render frame (Esc cancels).
+  Only the region's pixels are rendered, on the CPU and the GPU.
+- While you sculpt with the Render View open, the render restarts as the stroke goes.
 - **Denoise** smooths the noise away while keeping edges and textures.
 - **Learn where light comes from** gives cleaner pictures of rooms lit indirectly (on the CPU).
 - **Resample direct light** gives cleaner pictures with many lights.
@@ -1572,19 +1578,25 @@ the GPU, so a scene of a million clones does not hold a million meshes. A render
 
 ### Render Settings and the frame queue
 
-**Render Settings…** (Ctrl+Shift+F9) has eight pages; each change is one undo step saved with the
+**Render Settings…** (Ctrl+Shift+F9) has nine pages; each change is one undo step saved with the
 project:
 
-- **Output**: width, height, the camera, exposure in stops, and the view transform: Standard, or
-  Film curve (highlights roll off into white).
+- **Output**: width, height, the camera, exposure in stops, and the view (see Colour below).
 - **Save**: the format (PNG 8-bit, or EXR float, with half floats and one part per layer as
   options) and where frames are written (a name such as `shot_####.png`).
 - **Passes**: the layers an EXR holds beside the picture: albedo, normal, depth, motion, variance,
   and the diffuse, specular and emission light passes, which add up to the picture; light groups.
   Every EXR also holds an alpha channel and an Object ID layer (the ID of the object each pixel
   shows) for compositing masks.
-- **Region**: keep only a region of the picture. The whole picture is still rendered and the saved
-  picture is cut to it.
+- **Region**: render only a region of the picture, set by numbers or with **Draw in Viewport**.
+  PNG pictures are cut to it; EXR files keep its place in the whole picture.
+- **Colour**: the **Working colour space** (Linear Rec. 709, or ACEScg) that EXR files are
+  written in and labelled with; the **View** that turns light into screen colours: Standard (sRGB),
+  Rec. 709 display, Display P3, Film curve (highlights roll off into white) or ACES-style filmic;
+  a **Look file** (a `.cube` 3D LUT applied after the view, **Choose Look File…**); and a **Colour
+  config** of your own working spaces and views (**Choose Colour Config…**,
+  [colour-config.md](colour-config.md)). Light is traced with Rec. 709 primaries and converted
+  afterwards; other programs' colour config files are not read.
 - **Quality**: samples per pixel, light bounces by kind, the brightest indirect sample, and
   Denoise finished pictures.
 - **Sampling**: motion blur, adaptive sampling, the time limit and buckets (see above).
@@ -1605,8 +1617,8 @@ two pictures side by side (Split), by difference, or by numbers.
 window. It writes PNG or EXR, renders frame ranges (`--frames 1-24`), picks a camera (`--camera`),
 a device (`--device cpu|gpu`), a panorama (`--env`), daylight (`--sun`) and denoising
 (`--denoise`). The render features above have options too: `--motion-blur`, `--adaptive`,
-`--noise-threshold`, `--min-samples`, `--time-limit`, `--buckets`, `--bucket-order`, `--toon` and
-`--contours`. `--nodes` shares one render across several machines running
+`--noise-threshold`, `--min-samples`, `--time-limit`, `--buckets`, `--bucket-order`, `--toon`,
+`--contours`, `--region`, `--view`, `--working-space`, `--look` and `--colour-config`. `--nodes` shares one render across several machines running
 `modelcraft-cli render-node`; the connection is not encrypted, so use it on a trusted network only.
 See [cli.md](cli.md#rendering) for every option.
 

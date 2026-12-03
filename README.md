@@ -87,9 +87,10 @@ The [user guide](docs/user-guide.md) covers each area in full. In short:
 - **Rendering.** A path tracer on the CPU and the GPU with the same picture on both: hair, smoke
   and fire, subsurface scattering, render-time displacement, instancing of shared meshes, fog
   volumes, motion blur, light linking and light groups, render tags (holdouts, visibility, object
-  IDs), adaptive sampling, time limits and buckets, toon shading and
-  contour lines, render passes (EXR), denoising, a render queue for frame ranges, and the Render
-  View. The viewport shows roughness, metallic, normal and emission maps.
+  IDs), adaptive sampling, time limits and buckets, render regions, colour management (ACEScg,
+  Display P3, filmic views, `.cube` looks), toon shading and contour lines, render passes (EXR),
+  denoising, a render queue for frame ranges, and the Render View. The viewport
+  shows roughness, metallic, normal and emission maps.
 - **Files and exchange.** Crash-safe `.modelcraft` projects with a journal and autosave;
   glTF/GLB, OBJ, STL, FBX, 3MF, USD (`.usda`, `.usdz`; `.usdc` read) and Alembic (`.abc`, with
   animation, and point caches) in and out, PLY and MaterialX in; file references with proxies,
