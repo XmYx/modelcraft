@@ -39,14 +39,18 @@ pub enum MatAction {
     CopyToSelection,
     /// Give every selected object a ready-made material, in one undo step.
     Preset(MaterialPreset),
+    /// Save the active object's material into the first Asset Library folder, to use in any
+    /// project.
+    SaveToLibrary,
 }
 
 impl MatAction {
-    pub const ALL: [MatAction; 7] = [
+    pub const ALL: [MatAction; 8] = [
         MatAction::Window,
         MatAction::AddGraph,
         MatAction::RemoveGraph,
         MatAction::CopyToSelection,
+        MatAction::SaveToLibrary,
         MatAction::Preset(MaterialPreset::Water),
         MatAction::Preset(MaterialPreset::SeaWater),
         MatAction::Preset(MaterialPreset::ClearGlass),
@@ -58,6 +62,7 @@ impl MatAction {
             MatAction::AddGraph => tl!("Add Material Graph"),
             MatAction::RemoveGraph => tl!("Remove Material Graph"),
             MatAction::CopyToSelection => tl!("Copy Material to Selection"),
+            MatAction::SaveToLibrary => tl!("Save Material to Library"),
             MatAction::Preset(p) => crate::tlf!("Material Preset: {name}", name = preset_name(p)),
         }
     }
@@ -68,6 +73,7 @@ impl MatAction {
             MatAction::AddGraph => "render.add_material_graph",
             MatAction::RemoveGraph => "render.remove_material_graph",
             MatAction::CopyToSelection => "render.copy_material",
+            MatAction::SaveToLibrary => "render.save_material_library",
             MatAction::Preset(MaterialPreset::Water) => "render.preset_water",
             MatAction::Preset(MaterialPreset::SeaWater) => "render.preset_sea_water",
             MatAction::Preset(MaterialPreset::ClearGlass) => "render.preset_clear_glass",
@@ -90,6 +96,7 @@ pub fn act(app: &mut ModelApp, a: MatAction) {
             None => app.status = tl!("Select an object first"),
         },
         MatAction::CopyToSelection => copy_to_selection(app),
+        MatAction::SaveToLibrary => save_to_library(app),
         MatAction::Preset(p) => apply_preset(app, p),
     }
 }
@@ -140,6 +147,8 @@ pub struct MaterialUi {
     message: String,
     /// Nodes copied on the canvas, to paste into this or another material's graph.
     pub clip: Vec<modelcraft_engine::scene::matgraph::Node>,
+    /// The Channels view's state (the chosen channel, the preview ball).
+    pub editor: crate::material_editor::EditorState,
 }
 
 /// How the Material Nodes window shows the graph.
@@ -150,6 +159,8 @@ pub enum MatView {
     Canvas,
     /// One card per node, inputs chosen from lists.
     Cards,
+    /// The material as a list of channels beside a rendered preview ([`crate::material_editor`]).
+    Channels,
 }
 
 /// The thumbnails of one graph, kept while the graph does not change.
@@ -197,6 +208,35 @@ fn add_graph(app: &mut ModelApp) {
     };
     if g.add(kind).is_ok() {
         set_graph(app, id, Some(g));
+    }
+}
+
+/// Write the active object's material, named after the object, into the first library folder
+/// (a number is added when the name is taken), then rescan the library so it shows up.
+fn save_to_library(app: &mut ModelApp) {
+    let Some(obj) = app.active().and_then(|id| app.doc.scene.get(id)).cloned() else {
+        app.status = tl!("Select an object whose material to save");
+        return;
+    };
+    // The first kept folder, or this session's (`--asset-folder`).
+    let Some(folder) = app.assets.folders.first().cloned().or_else(|| app.assets.session.clone()) else {
+        app.status = tl!("Add a folder to the Asset Library first (File ▸ Asset Library)");
+        return;
+    };
+    use modelcraft_engine::formats::material_file;
+    let base = material_file::file_name(&obj.name);
+    let stem = base.trim_end_matches(&format!(".{}", material_file::EXTENSION)).to_string();
+    let path = (1..=999).map(|k| if k == 1 { folder.join(&base) } else { folder.join(material_file::file_name(&format!("{stem} {k}"))) }).find(|p| !p.exists());
+    let Some(path) = path else {
+        app.status = tl!("Too many materials of that name in the library folder");
+        return;
+    };
+    match material_file::save(&obj.material, &path) {
+        Ok(()) => {
+            app.assets.rescan();
+            app.status = crate::tlf!("Saved {file} to the Asset Library", file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+        }
+        Err(e) => app.status = crate::tlf!("Not saved: {error}", error = e),
     }
 }
 
@@ -527,6 +567,20 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         return;
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
+    let view = app.materials.view;
+    ui.horizontal(|ui| {
+        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
+            let r = ui.selectable_label(view == v, label.clone());
+            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
+            if r.clicked() {
+                app.materials.view = v;
+            }
+        }
+    });
+    if view == MatView::Channels {
+        crate::material_editor::show(app, ui, ctx, id, &obj);
+        return;
+    }
     let Some(graph) = obj.material.graph.clone() else {
         ui.label(RichText::new(crate::tlf!("{name} has a plain material.", name = obj.name)).color(theme::text_dim()));
         let r = ui.button(tl!("Add Material Graph"));
@@ -542,16 +596,7 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     thumbnails(app, ctx, id, &graph);
     let mut g = (*graph).clone();
     let mut error: Option<GraphError> = None;
-    let view = app.materials.view;
     ui.horizontal(|ui| {
-        for (v, label) in [(MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
-            let r = ui.selectable_label(view == v, label.clone());
-            set_name(ui, &r, crate::tlf!("Show the graph as {view}", view = label));
-            if r.clicked() {
-                app.materials.view = v;
-            }
-        }
-        ui.separator();
         if view == MatView::Cards {
             let r = ui.button(tl!("Add Node…"));
             if std::mem::take(&mut app.materials.focus_pending) {
@@ -575,6 +620,8 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut discrete = g != *graph;
     let mut remove = None;
     match view {
+        // Shown above, before the graph.
+        MatView::Channels => {}
         MatView::Cards => {
             let ids: Vec<NodeId> = g.nodes.iter().map(|n| n.id).collect();
             egui::ScrollArea::both().id_salt("material-cards").show(ui, |ui| {
