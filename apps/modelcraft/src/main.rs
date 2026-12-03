@@ -49,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clips_ui;
+#[cfg(test)]
+mod clips_ui_tests;
 #[cfg(test)]
 mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
@@ -239,7 +242,12 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+mod quad_remesh_ui;
+#[cfg(test)]
+mod quad_remesh_ui_tests;
 mod radial;
+#[cfg(test)]
+mod radial_tests;
 mod reference_image;
 #[cfg(test)]
 mod reference_image_tests;
@@ -286,6 +294,7 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+mod sculpt_bool_ui;
 #[cfg(test)]
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
@@ -301,6 +310,8 @@ mod sculpt_holes_ui_tests;
 mod sculpt_insert_ui;
 #[cfg(test)]
 mod sculpt_insert_ui_tests;
+#[cfg(test)]
+mod sculpt_live_bool_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 mod sculpt_reconstruct_ui;
