@@ -27,7 +27,8 @@ fn focus_viewport(h: &mut Harness<'static, ModelApp>) {
 /// Press Down until the focused entry is `label` (at most 40 presses).
 fn down_to(h: &mut Harness<'static, ModelApp>, label: &str) {
     for _ in 0..40 {
-        if focused_label(h).as_deref() == Some(label) {
+        // An entry's name starts with its label; its shortcut follows.
+        if focused_label(h).is_some_and(|l| l.starts_with(label)) {
             return;
         }
         h.key_press(Key::ArrowDown);
@@ -45,7 +46,7 @@ fn shift_f10_on_the_view_opens_its_menu_on_the_first_entry_and_enter_runs_it() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     h.run();
     h.run();
-    assert_eq!(focused_label(&h).as_deref(), Some(Action::Rename.label().as_str()), "the first entry takes the focus");
+    assert!(focused_label(&h).is_some_and(|l| l.starts_with(&Action::Rename.label())), "the first entry takes the focus: {:?}", focused_label(&h));
     down_to(&mut h, &Action::Duplicate.label());
     h.key_press(Key::Enter);
     h.run();
@@ -117,7 +118,8 @@ fn a_right_click_on_the_view_opens_the_menu_and_keeps_a_selection_on_empty_space
     h.run();
     assert!(egui::Popup::is_any_open(&h.ctx), "a right click opens the menu");
     assert_eq!(h.state().selection, cube, "a right click on empty space keeps the selection");
-    h.get_by_role_and_label(Role::Button, &Action::Delete.label());
+    let delete = Action::Delete.label();
+    assert!(h.get_all_by_role(Role::Button).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&delete))), "the object entries are in the menu");
 }
 
 #[test]
@@ -138,7 +140,7 @@ fn the_menu_key_on_a_tree_row_selects_it_and_offers_the_object_actions() {
     h.key_press(Key::Enter);
     h.run();
     h.run();
-    assert!(!crate::view_extras::shown(h.state(), cube[0]), "Hide Selected ran on the cube from its row's menu");
+    assert!(h.state().doc.scene.get(cube[0]).is_some_and(|o| !o.visible), "Hide Selected ran on the cube from its row's menu");
     h.run();
     assert_eq!(focused_label(&h).as_deref(), Some("Cube"), "the focus is back on the row");
 }

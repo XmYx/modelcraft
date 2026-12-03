@@ -28,10 +28,25 @@ fn open_on(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, key: Key,
     assert!(egui::Popup::is_any_open(&h.ctx), "the menu of {name} opened");
 }
 
+/// Open the context menu of the widget whose name is `name`, whatever its role.
+fn open_on_label(h: &mut Harness<'static, ModelApp>, name: &str, key: Key, shift: bool) {
+    h.get_by_label(name).focus();
+    h.run();
+    if shift {
+        h.key_press_modifiers(Modifiers::SHIFT, key);
+    } else {
+        h.key_press(key);
+    }
+    h.run();
+    h.run();
+    assert!(egui::Popup::is_any_open(&h.ctx), "the menu of {name} opened");
+}
+
 /// Press Down until the focused entry is `label`, then Enter.
 fn pick(h: &mut Harness<'static, ModelApp>, label: &str) {
     for _ in 0..30 {
-        if focused_label(h).as_deref() == Some(label) {
+        // An entry's name starts with its label; its shortcut follows.
+        if focused_label(h).is_some_and(|l| l.starts_with(label)) {
             h.key_press(Key::Enter);
             h.run();
             h.run();
@@ -53,7 +68,7 @@ fn a_field_is_keyed_and_its_value_copied_and_pasted_from_its_menu() {
     h.run();
     h.run();
     open_on(&mut h, Role::SpinButton, "Position X", Key::F10, true);
-    assert_eq!(focused_label(&h).as_deref(), Some("Set Key"), "the first entry has the focus");
+    assert!(focused_label(&h).is_some_and(|l| l.starts_with("Set Key")), "the first entry has the focus");
     pick(&mut h, "Set Key");
     assert_eq!(crate::key_marker::state_of(&h.state().doc.scene, id, "translate.x"), KeyState::Keyed, "keyed from the field's menu");
     open_on(&mut h, Role::SpinButton, "Position X", Key::Menu, false);
@@ -82,13 +97,19 @@ fn a_layer_is_hidden_and_a_selection_set_removed_from_their_menus() {
     palette(&mut h, "New Layer from Selection");
     palette(&mut h, "Layers…");
     let layer = h.state().doc.scene.layers[0].name.clone();
-    open_on(&mut h, Role::TextInput, &format!("Layer name: {layer}"), Key::F10, true);
+    open_on_label(&mut h, &format!("Layer name: {layer}"), Key::F10, true);
     pick(&mut h, "Hide Layer");
     assert!(!h.state().doc.scene.layers[0].visible, "the layer is hidden from its menu");
     h.key_press(Key::Escape);
     h.run();
     palette(&mut h, "Save Selection as Set");
     let set = h.state().doc.scene.sets[0].name.clone();
+    // The section was shown empty, so it is folded: open it by keyboard.
+    h.get_by_label("Selection Sets").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     open_on(&mut h, Role::Button, &format!("Select set {set}"), Key::Menu, false);
     pick(&mut h, "Remove Set");
     assert!(h.state().doc.scene.sets.is_empty(), "the set is removed from its menu");

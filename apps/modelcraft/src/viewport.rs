@@ -1309,19 +1309,6 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapping_rounds_each_part() {
-        let (t, r, s) = snapped(Vec3::new(0.3, -0.62, 0.0), Quat::from_rotation_y(20f32.to_radians()), Vec3::new(1.0, 1.26, 1.0), (0.25, 15.0, 0.1));
-        assert!((t - Vec3::new(0.25, -0.5, 0.0)).length() < 1e-5);
-        assert!((r.to_axis_angle().1.to_degrees() - 15.0).abs() < 1e-3);
-        assert!((s.y - 1.3).abs() < 1e-5 && s.x == 1.0);
-    }
-}
-
 /// The view's context menu: a right click (which first selects what is under the pointer, unless
 /// it is already selected) or the Menu key / Shift+F10 on the focused view. It offers what applies
 /// to the selection and the mode ([`crate::view_menu`]).
@@ -1346,4 +1333,17 @@ fn context_menu(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         }
     }
     crate::context_menu::show(ui, resp, req, |ui| crate::view_menu::items(app, ui, i));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapping_rounds_each_part() {
+        let (t, r, s) = snapped(Vec3::new(0.3, -0.62, 0.0), Quat::from_rotation_y(20f32.to_radians()), Vec3::new(1.0, 1.26, 1.0), (0.25, 15.0, 0.1));
+        assert!((t - Vec3::new(0.25, -0.5, 0.0)).length() < 1e-5);
+        assert!((r.to_axis_angle().1.to_degrees() - 15.0).abs() < 1e-3);
+        assert!((s.y - 1.3).abs() < 1e-5 && s.x == 1.0);
+    }
 }
