@@ -119,7 +119,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     };
     let digits: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
     let body = digits.strip_suffix(b"==").or_else(|| digits.strip_suffix(b"=")).unwrap_or(&digits);
-    if body.contains(&b'=') || body.len() % 4 == 1 || (digits.len() != body.len() && digits.len() % 4 != 0) {
+    if body.contains(&b'=') || body.len() % 4 == 1 || (digits.len() != body.len() && !digits.len().is_multiple_of(4)) {
         return None;
     }
     let mut out = Vec::with_capacity(body.len() / 4 * 3 + 2);

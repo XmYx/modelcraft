@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use modelcraft_ops::texpaint::project::{ImageBytes, Overlay, PaintImage, ProjectMode, Projection};
 use modelcraft_ops::texpaint::{Channel, TexturePaint};
 use modelcraft_scene::ObjectId;
@@ -26,7 +26,7 @@ fn checker_pixels() -> Vec<u8> {
     let mut px = Vec::new();
     for y in 0..16u32 {
         for x in 0..16u32 {
-            px.extend(if (x / 4 + y / 4) % 2 == 0 { [255u8, 255, 255, 255] } else { [0, 0, 0, 255] });
+            px.extend(if (x / 4 + y / 4).is_multiple_of(2) { [255u8, 255, 255, 255] } else { [0, 0, 0, 255] });
         }
     }
     px
@@ -42,8 +42,8 @@ fn add_checker(d: &mut Document) -> u64 {
 /// Looking straight down, 4 units across a 400-unit view: a point lands at
 /// ((x + 2) × 100, (z + 2) × 100); the checker at 25 units per pixel covers the plane.
 fn from_above(image: u64, mode: ProjectMode) -> Projection {
-    let view = Mat4::look_at_rh(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
-    let clip = Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view;
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    let clip = glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view;
     Projection {
         image,
         clip: clip.to_cols_array(),
@@ -102,7 +102,7 @@ fn a_projected_checker_lands_on_the_plane_as_one_undo_step() {
             let (x, y) = square(i, j);
             let px = t.get(x, y);
             assert_eq!(px[3], 255);
-            if (i + j) % 2 == 0 {
+            if (i + j).is_multiple_of(2) {
                 assert!(px[0] > 250 && px[1] > 250 && px[2] > 250, "square {i},{j} white: {px:?}");
             } else {
                 assert_eq!(&px[..3], &[0, 0, 0], "square {i},{j} black");
@@ -158,8 +158,8 @@ fn projection_commands_replay_from_the_journal_bit_for_bit() {
     let image = PaintImage::new("Checker", 16, 16, px.clone()).unwrap().id;
     run(&mut d, Command::TexturePaint(T::AddImage { name: "Checker".into(), width: 16, height: 16, rgba: ImageBytes(px) }));
     // A turned, off-centre projection from a slanted perspective view.
-    let view = Mat4::look_at_rh(Vec3::new(1.0, 4.0, 3.0), Vec3::ZERO, Vec3::Y);
-    let clip = Mat4::perspective_rh(0.8, 1.5, 0.1, 50.0) * view;
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(1.0, 4.0, 3.0), Vec3::ZERO, Vec3::Y);
+    let clip = glam::camera::rh::proj::directx::perspective(0.8, 1.5, 0.1, 50.0) * view;
     let slanted = Projection {
         image,
         clip: clip.to_cols_array(),

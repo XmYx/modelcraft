@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use modelcraft_mesh::{PolyMesh, Polygon};
 
 use super::brush::{Mask, Surface, dabs};
@@ -23,13 +23,13 @@ fn plane() -> PolyMesh {
 /// Looking straight down (screen right is +x, screen up is −z), 4 units across the view, so a
 /// point lands at viewport ((x + 2) × 100, (z + 2) × 100).
 fn from_above() -> [f32; 16] {
-    let view = Mat4::look_at_rh(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
-    (Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view).to_cols_array()
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    (glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view).to_cols_array()
 }
 
 fn from_below() -> [f32; 16] {
-    let view = Mat4::look_at_rh(Vec3::new(0.0, -5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
-    (Mat4::orthographic_rh(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view).to_cols_array()
+    let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, -5.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    (glam::camera::rh::proj::directx::orthographic(-2.0, 2.0, -2.0, 2.0, 0.1, 10.0) * view).to_cols_array()
 }
 
 /// 16 × 16 pixels in squares of 4: white where the square's column plus row is even.
@@ -37,7 +37,7 @@ fn checker() -> PaintImage {
     let mut px = Vec::new();
     for y in 0..16u32 {
         for x in 0..16u32 {
-            px.extend(if (x / 4 + y / 4) % 2 == 0 { [255u8, 255, 255, 255] } else { [0, 0, 0, 255] });
+            px.extend(if (x / 4 + y / 4).is_multiple_of(2) { [255u8, 255, 255, 255] } else { [0, 0, 0, 255] });
         }
     }
     PaintImage::new("checker", 16, 16, Arc::new(px)).unwrap()
@@ -73,7 +73,7 @@ fn a_checker_seen_from_above_lands_on_the_plane_where_the_camera_puts_it() {
             let (x, y) = texel_of_square(i, j);
             let px = out.get(x, y);
             assert_eq!(px[3], 255, "square {i},{j} is covered");
-            if (i + j) % 2 == 0 {
+            if (i + j).is_multiple_of(2) {
                 assert!(px[0] > 250 && px[1] > 250 && px[2] > 250, "square {i},{j} is white: {px:?}");
             } else {
                 assert_eq!(&px[..3], &[0, 0, 0], "square {i},{j} is black");

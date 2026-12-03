@@ -37,7 +37,7 @@ fn checker_png(name: &str) -> std::path::PathBuf {
     use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
     let side = 32u32;
     let raw: Vec<u8> =
-        (0..side * side).flat_map(|i| if ((i % side) / 8 + (i / side) / 8) % 2 == 0 { [255u8, 255, 255, 255] } else { [220, 30, 30, 255] }).collect();
+        (0..side * side).flat_map(|i| if ((i % side) / 8 + (i / side) / 8).is_multiple_of(2) { [255u8, 255, 255, 255] } else { [220, 30, 30, 255] }).collect();
     let image = Image::from_raw(side, side, ChannelLayout::Rgba, SampleType::U8, raw).unwrap();
     let bytes = craft_image_codecs::encode(&image, Format::Png, &EncodeOptions::default()).unwrap();
     let dir = std::env::temp_dir().join(format!("mc-projpaint-{name}-{}", std::process::id()));
