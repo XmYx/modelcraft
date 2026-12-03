@@ -37,11 +37,26 @@ pub struct Camera {
     /// Vertical field of view (perspective).
     pub fov_y: f32,
     pub projection: Projection,
+    /// Turn about the view axis, radians (a camera object looked through may be rolled; the
+    /// orbit camera itself stays level).
+    pub roll: f32,
+    /// The near and far planes of a camera object looked through; `None` picks them from the
+    /// distance.
+    pub clip: Option<[f32; 2]>,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { target: Vec3::ZERO, yaw: 0.6, pitch: 0.45, distance: 8.0, fov_y: 40f32.to_radians(), projection: Projection::Perspective }
+        Camera {
+            target: Vec3::ZERO,
+            yaw: 0.6,
+            pitch: 0.45,
+            distance: 8.0,
+            fov_y: 40f32.to_radians(),
+            projection: Projection::Perspective,
+            roll: 0.0,
+            clip: None,
+        }
     }
 }
 
@@ -76,10 +91,29 @@ impl Camera {
     pub fn eye(&self) -> Vec3 {
         self.target + self.back() * self.distance
     }
-    pub fn view(&self) -> Mat4 {
-        glam::camera::rh::view::look_at_mat4(self.eye(), self.target, Vec3::Y)
+    /// The up direction on screen: world up, turned by [`Camera::roll`] about the view axis.
+    pub fn up(&self) -> Vec3 {
+        let forward = -self.back();
+        if self.roll == 0.0 || !self.roll.is_finite() {
+            return Vec3::Y;
+        }
+        let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = right.cross(forward);
+        glam::Quat::from_axis_angle(forward, -self.roll) * up
     }
-    fn near_far(&self) -> (f32, f32) {
+    pub fn view(&self) -> Mat4 {
+        glam::camera::rh::view::look_at_mat4(self.eye(), self.target, self.up())
+    }
+    /// The near and far planes: a looked-through camera's own when valid, else from the distance.
+    pub fn near_far(&self) -> (f32, f32) {
+        if let Some([n, f]) = self.clip
+            && n.is_finite()
+            && f.is_finite()
+            && n > 0.0
+            && f > n * 1.0001
+        {
+            return (n, f);
+        }
         let d = self.distance.max(1e-3);
         (d * 0.01, d * 100.0 + 100.0)
     }
@@ -156,6 +190,28 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_clip_range_is_used_when_valid() {
+        let mut c = Camera::default();
+        let auto = c.near_far();
+        c.clip = Some([0.5, 40.0]);
+        assert_eq!(c.near_far(), (0.5, 40.0));
+        for bad in [[0.0, 10.0], [5.0, 1.0], [f32::NAN, 3.0], [1.0, f32::INFINITY]] {
+            c.clip = Some(bad);
+            assert_eq!(c.near_far(), auto, "{bad:?} falls back");
+        }
+    }
+
+    #[test]
+    fn roll_turns_the_picture_about_the_view_axis() {
+        let mut c = Camera { yaw: 0.0, pitch: 0.0, ..Default::default() };
+        assert!((c.up() - Vec3::Y).length() < 1e-5);
+        c.roll = std::f32::consts::FRAC_PI_2;
+        let up = c.up();
+        assert!(up.y.abs() < 1e-5 && (up.length() - 1.0).abs() < 1e-5, "a quarter turn lays up sideways: {up:?}");
+        assert!(up.dot(-c.back()).abs() < 1e-5, "up stays across the view");
+    }
 
     #[test]
     fn rays_go_through_projected_points() {

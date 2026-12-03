@@ -1,0 +1,1 @@
+- Fillet NURBS Surfaces rounds the corner where two NURBS surfaces cross with a rolling ball of the radius you choose, on whichever side you choose, and trims both surfaces back to the fillet. Find it in the command palette or in the NURBS object's Properties.

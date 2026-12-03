@@ -1,0 +1,1 @@
+- Attribute Nodes gains vector nodes: read an attribute's X, Y and Z, add, subtract, cross, scale or normalize vectors, and measure a length or a dot product.

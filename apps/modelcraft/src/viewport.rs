@@ -506,6 +506,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
             || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
+            || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
@@ -985,7 +986,11 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         let material = &material_source(&app.doc.scene, o).material;
         // A display colour wins in the viewport; else a material graph with a base-colour map shows
         // its texture (in white light), else the material colour.
-        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
+        let painted = app.doc.scene.paint(*id).filter(|_| o.display_color.is_none()).and_then(|p| {
+            let c = material.base_color;
+            g.paint_texture(id.0, p, [c[0], c[1], c[2]])
+        });
+        let texture = if o.display_color.is_some() { None } else { painted.or_else(|| material.graph.as_ref().and_then(|graph| g.texture_for(graph))) };
         let base = match o.display_color {
             Some([r, g, b]) => [r, g, b, 1.0],
             None if texture.is_some() => [1.0; 4],
@@ -1185,6 +1190,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     let cam = app.views[i].camera;
     crate::snap_ui::overlay(app, &painter, &cam, rect);
     crate::cut_ui::overlay(app, &painter, i, rect, resp.hover_pos());
+    crate::retopo_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::spline_pen::overlay(app, &painter, i, rect);
     // Focus/active outline (the view's name is in its header).
     let active = app.active_view == i;
