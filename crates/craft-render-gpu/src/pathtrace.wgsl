@@ -49,6 +49,7 @@ struct Params {
     max_transmission: u32,
     lens: vec4<f32>,          // x: aperture blades (0: round), y: blade turn, z: radial distortion
     white_balance: vec4<f32>, // rgb: gain on every sample
+    hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
 }
 
 struct Tri {
@@ -451,7 +452,7 @@ fn spawn_origin(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 fn occluded(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>, distance: f32) -> bool {
     let o = spawn_origin(p, ng, dir);
     if distance >= INF {
-        return trace_any(o, dir, INF);
+        return blocked(o, dir, INF);
     }
     // Aim from the offset origin at the point on the light and stop just short of it.
     let to = p + dir * distance - o;
@@ -460,7 +461,7 @@ fn occluded(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>, distance: f32) -> bool 
     if tmax <= 0.0 {
         return false;
     }
-    return trace_any(o, to / len, tmax);
+    return blocked(o, to / len, tmax);
 }
 
 // ---- surface model ----------------------------------------------------------------------
@@ -1433,6 +1434,46 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             break;
         }
         let hit = trace_closest(o, d);
+        // A hair fibre in front of the surface (hair.wgsl).
+        if params.hair.x > 0u {
+            let ch = curves_closest(o, d, hit.t);
+            if ch.slot != NO_HIT {
+                let fb = fibre_at(ch, o, d);
+                if first {
+                    first = false;
+                    let at = words[params.hair.y + ch.cset * 4u + 3u];
+                    f_albedo = exp(-blob[at].xyz);
+                    f_normal = fb.normal;
+                    f_depth = ch.t;
+                    f_position = fb.p;
+                    f_has_position = true;
+                }
+                if depth == params.max_depth || last {
+                    break;
+                }
+                let step = fibre_step(ch.cset, fb, d);
+                total += min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
+                if !(step.pdf > 0.0) {
+                    break;
+                }
+                throughput *= step.weight;
+                prev_pdf = step.pdf;
+                if depth >= params.roulette_start {
+                    let q = min(max3(throughput), 0.95);
+                    if q <= 0.0 || next1() >= q {
+                        break;
+                    }
+                    throughput /= q;
+                }
+                if !finite3(throughput) {
+                    break;
+                }
+                o = step.o;
+                d = step.d;
+                depth += 1u;
+                continue;
+            }
+        }
         if hit.slot == NO_HIT {
             if first {
                 f_albedo = min(env_radiance(d), vec3<f32>(1.0));
