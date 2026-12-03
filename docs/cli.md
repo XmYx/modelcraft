@@ -13,6 +13,7 @@ modelcraft-cli convert in.obj out.glb
 modelcraft-cli recover scene.modelcraft       # replay the crash journal and save
 modelcraft-cli control [scene.modelcraft]     # JSON-lines channel on stdin/stdout
 modelcraft-cli bake scene.modelcraft Cube out.mcpc --start 0 --end 48 --step 1 --world
+modelcraft-cli bake scene.modelcraft Cube out.abc --world   # the same as an Alembic point cache
                                               # an object's vertices per frame (point cache)
 modelcraft-cli cache-info out.mcpc            # a point cache's header and bounds
 modelcraft-cli run-script scene.modelcraft tool.rhai -o out.modelcraft   # a script over a project

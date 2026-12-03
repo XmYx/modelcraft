@@ -130,10 +130,11 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    ExportPointCache,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 20] = [
+    pub const ALL: [AnimAction; 21] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -154,6 +155,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::ExportPointCache,
     ];
 
     pub fn label(self) -> String {
@@ -178,6 +180,7 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::ExportPointCache => tl!("Export Point Cache…"),
         }
     }
 
@@ -203,6 +206,7 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::ExportPointCache => "anim.export_point_cache",
         }
     }
 
@@ -227,7 +231,8 @@ impl AnimAction {
             | AnimAction::SelectAllKeys
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
-            | AnimAction::CapturePreview => return None,
+            | AnimAction::CapturePreview
+            | AnimAction::ExportPointCache => return None,
         })
     }
 }
@@ -329,6 +334,20 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::ExportPointCache => {
+            if app.active().is_none() {
+                app.status = tl!("Select the object whose points to cache");
+                return;
+            }
+            let path = rfd::FileDialog::new()
+                .add_filter(tl!("Alembic"), &["abc"])
+                .add_filter(tl!("ModelCraft point cache"), &["mcpc"])
+                .set_file_name("cache.abc")
+                .save_file();
+            if let Some(path) = path {
+                export_point_cache(app, &path);
+            }
+        }
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
@@ -413,6 +432,27 @@ fn shown_objects(app: &ModelApp) -> Vec<ObjectId> {
 // ---------------------------------------------------------------- playback
 
 /// Advance playback; called once per drawn frame.
+/// Write the active object's points over the playback range to `path`: an Alembic archive for
+/// `.abc` (in world space, for other applications), else a `.mcpc` cache in the object's space.
+pub fn export_point_cache(app: &mut ModelApp, path: &std::path::Path) {
+    let Some(id) = app.active() else {
+        app.status = tl!("Select the object whose points to cache");
+        return;
+    };
+    let time = app.doc.scene.anim.time;
+    let abc = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("abc"));
+    let bytes = if abc {
+        app.doc.bake_points_abc(id, time.start, time.end, 1.0, true)
+    } else {
+        app.doc.bake_points(id, time.start, time.end, 1.0, false).and_then(|c| c.to_bytes().map_err(|e| modelcraft_engine::EngineError::Invalid(e.to_string())))
+    };
+    app.status = match bytes.map(|b| craft_atomic::atomic_write(path, &b).map(|_| b.len())) {
+        Ok(Ok(n)) => crate::tlf!("Point cache written to {path} ({kb} KB)", path = path.display().to_string(), kb = n / 1024),
+        Ok(Err(e)) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+        Err(e) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+    };
+}
+
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     crate::sound_ui::tick(app);
     // Keys that no longer exist (undo, deleted objects) leave the selection.
