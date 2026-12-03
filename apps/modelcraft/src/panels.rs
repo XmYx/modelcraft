@@ -123,7 +123,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 ui.separator();
-                for a in [Action::DetailUp, Action::DetailDown, Action::ShapeAdd, Action::LiveDetail, Action::EvenRemesh] {
+                for a in [Action::DetailUp, Action::DetailDown, Action::DetailReconstruct, Action::ShapeAdd, Action::LiveDetail, Action::EvenRemesh] {
                     action_button(app, ui, a);
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
@@ -1410,6 +1410,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::spline_points_ui::show(app, ctx);
     crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);
