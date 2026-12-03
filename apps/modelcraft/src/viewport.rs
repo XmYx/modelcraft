@@ -950,8 +950,16 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             }
         }
     }
+    // A boolean part being sculpted is hidden inside its boolean: drawn whole while a stroke runs.
+    if let Some(part) = crate::sculpt_bool_ui::drawn_part(app) {
+        items.push((part, None, app.doc.scene.world_matrix(part), WHITE));
+    }
     let patches = crate::view_header::patches_of(app, i);
     let mut lines = scene_lines(app, i);
+    // ... and outlined between strokes.
+    for (a, b, color) in crate::sculpt_bool_ui::outline(app, cam.eye()) {
+        lines.extend(line(a, b, color));
+    }
     let mut overlay = face_overlay(app);
     let extras = crate::display_modes::plan(&app.doc.scene, crate::view_header::display_of(app, i), &|id| app.selection.contains(&id), &items);
     lines.extend(extras.lines);
