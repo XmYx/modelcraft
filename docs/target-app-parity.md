@@ -609,7 +609,7 @@ Weight: 4
 | Tool options bar | C M Z | D | S | |
 | Command palette, shortcut for every action | C M | D | S | Ctrl+K |
 | Customisable shortcuts | C M Z | D | S | Suite Keyboard Shortcuts dialog (craft-keymap): conflicts, saved sets, per-workspace contexts |
-| Radial and marking menus | C M Z | D | M | Radial Menu (Shift+Q): eight context actions (add objects, component tools, brushes); numbers 1–8, Tab and Enter, or the pointer |
+| Radial and marking menus | C M Z | D | M | Radial Menu (Shift+Q, rebindable): eight actions around the pointer, a ring per place: the view (objects, components, sculpting, other workspaces) and the timeline (over the time bar or the Animation panel: playback and keys). Hold the keys, flick towards a slice and let go to pick it; let go with none aimed at and it stays open for a click; numbers 1–8, Tab and Enter, Esc. Preferences ▸ Radial Menus sets each ring's eight slices from any command, saved by id, with Restore Default Slices (`radial_tests`). A node-editor ring follows the node editor's command seam (mc4-nodes) |
 | User palettes and shelves | C M Z | D | M | Quick Bar: any command as a button, edited in Preferences or from its context menu, saved in the preferences |
 | Undo history panel (jump to any step) | M Z | D | S | |
 | Open Recent, incremental save | C M Z | D | S | |

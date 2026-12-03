@@ -3,8 +3,8 @@
 //! switching; over the time bar or the Animation panel, playback and keys. Opened with Shift+Q (a
 //! rebindable action).
 //!
-//! Hold the keys, point at a slice and let go to pick it (hold and release); tap the keys to leave
-//! it open, then click a slice (click-click). Every slice is also a button with its name: press
+//! Hold the keys, flick the pointer towards a slice and let go to pick it (hold and release); let
+//! go without aiming at one (a tap) and it stays open for a click on a slice (click-click). Every slice is also a button with its name: press
 //! its number 1–8, move with Tab and press Enter; Esc closes. The entries of every ring can be
 //! changed in Preferences ▸ Radial Menus (saved by action id).
 
@@ -21,15 +21,13 @@ pub struct Radial {
     focus_first: bool,
     /// Which ring of actions it shows (chosen where it was opened).
     pub ring: Ring,
-    /// The keys held when it opened. Releasing them over a slice picks that slice (hold and
-    /// release); releasing them at once leaves the menu open for a click (click-click).
+    /// Where the pointer was when it opened. Slices are aimed at from here (a flick towards a
+    /// slice), so a ring moved in from the window's edge still starts with nothing aimed at.
+    origin: Pos2,
+    /// The keys held when it opened. Releasing them while a slice is aimed at picks it (hold and
+    /// release); releasing them with none aimed at leaves the menu open for a click (click-click).
     held: Vec<egui::Key>,
-    /// When it opened, in egui's input time (seconds).
-    opened: f64,
 }
-
-/// A release this soon after opening is a tap: the menu stays open for a click.
-pub const TAP_SECONDS: f64 = 0.3;
 
 /// Radius of the ring of slices, in points.
 const RING: f32 = 110.0;
@@ -214,14 +212,14 @@ pub fn open(app: &mut ModelApp, ctx: &egui::Context) {
         Some(Zone::Timeline) => Ring::Timeline,
         None => view_ring(app),
     };
-    let (held, opened) = ctx.input(|i| (i.keys_down.iter().copied().collect::<Vec<_>>(), i.time));
-    app.radial = Some(Radial { center, hover: None, focus_first: true, ring, held, opened });
+    let held = ctx.input(|i| i.keys_down.iter().copied().collect::<Vec<_>>());
+    app.radial = Some(Radial { center, hover: None, focus_first: true, ring, origin: center, held });
     app.status = crate::tlf!("Radial menu ({ring}): release over a slice, or pick with 1–8, Tab and Enter, or a click; Esc closes", ring = ring.label());
 }
 
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     let Some(r) = &app.radial else { return };
-    let (center, focus_first) = (r.center, r.focus_first);
+    let (center, focus_first, origin) = (r.center, r.focus_first, r.origin);
     let actions = items(app);
     let n = actions.len();
     let bounds = ctx.content_rect().shrink(RING + 60.0);
@@ -242,19 +240,17 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
     });
     let pointer = ctx.pointer_latest_pos();
-    let hover = pointer.and_then(|p| sector(p - center, n));
-    // Hold and release: letting go of the keys that opened it picks the slice under the pointer;
-    // a quick tap leaves it open for a click; a long hold released over nothing closes it.
-    let (released, now) = ctx.input(|i| (app.radial.as_ref().is_some_and(|r| !r.held.is_empty() && r.held.iter().all(|k| !i.keys_down.contains(k))), i.time));
+    let hover = pointer.and_then(|p| sector(p - origin, n));
+    // Hold and release: letting go of the keys that opened it picks the slice aimed at; with none
+    // aimed at (a tap, or a hold without a flick) it stays open for a click or a key.
+    let released = ctx.input(|i| app.radial.as_ref().is_some_and(|r| !r.held.is_empty() && r.held.iter().all(|k| !i.keys_down.contains(k))));
     if let Some(r) = &mut app.radial {
         r.hover = hover;
         r.focus_first = false;
         if released {
             r.held.clear();
-            match hover {
-                Some(i) => chosen = actions.get(i).copied(),
-                None if now - r.opened < TAP_SECONDS => {}
-                None => close = true,
+            if let Some(i) = hover {
+                chosen = actions.get(i).copied();
             }
         }
     }

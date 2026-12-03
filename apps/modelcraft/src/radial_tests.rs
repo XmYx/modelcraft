@@ -55,7 +55,7 @@ fn a_tap_leaves_it_open_for_a_click() {
     h.key_up_modifiers(Modifiers::SHIFT, Key::Q);
     h.run();
     h.run();
-    assert!(h.state().radial.is_some(), "a quick release over the centre keeps it open");
+    assert!(h.state().radial.is_some(), "letting go with no slice aimed at keeps it open");
     h.get_by_role_and_label(Role::MenuItem, &Action::AddPrimitive("torus").label()).click();
     h.run();
     assert!(h.state().radial.is_none());

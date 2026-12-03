@@ -208,21 +208,6 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn units_convert_both_ways() {
-        for u in Unit::ALL {
-            let shown = 1.25 * u.per_metre();
-            assert!((shown / u.per_metre() - 1.25).abs() < 1e-5);
-        }
-        assert!((Unit::In.per_metre() - 39.370_08).abs() < 1e-3);
-        assert_eq!(Unit::Mm.per_metre(), 1000.0);
-    }
-}
-
 /// Preferences ▸ Radial Menus: pick a ring, then the action of each of its eight slices. A ring
 /// left with no entries goes back to its defaults.
 fn radial_section(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -276,5 +261,20 @@ fn radial_section(app: &mut ModelApp, ui: &mut egui::Ui) {
     if ui.button(tl!("Restore Default Slices")).clicked() {
         app.radial_custom.remove(cur.key());
         app.status = crate::tlf!("Radial menu ({ring}) back to its own actions", ring = cur.label());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn units_convert_both_ways() {
+        for u in Unit::ALL {
+            let shown = 1.25 * u.per_metre();
+            assert!((shown / u.per_metre() - 1.25).abs() < 1e-5);
+        }
+        assert!((Unit::In.per_metre() - 39.370_08).abs() < 1e-3);
+        assert_eq!(Unit::Mm.per_metre(), 1000.0);
     }
 }
