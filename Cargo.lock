@@ -3973,6 +3973,7 @@ dependencies = [
  "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "craft-render-core",
  "craft-render-gpu",
+ "craft-render-substances",
  "craft-sbs-eval",
  "glam 0.33.12",
  "log",

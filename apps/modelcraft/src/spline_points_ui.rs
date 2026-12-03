@@ -130,6 +130,20 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 }
             }
         });
+        // The selection without the pointer: all, none, the others, and a numeric move.
+        ui.horizontal_wrapped(|ui| {
+            use crate::spline_pen::Which;
+            for (which, label) in [(Which::All, tl!("Select All")), (Which::None, tl!("Select None")), (Which::Invert, tl!("Invert Selection"))] {
+                let r = ui.button(label.clone());
+                set_name(ui, &r, crate::tlf!("{action} points", action = label));
+                if r.clicked() {
+                    crate::spline_pen::select_points(app, which);
+                }
+            }
+            if ui.button(tl!("Move Points…")).clicked() {
+                crate::spline_ui::act(app, crate::spline_ui::SplineAction::MovePoints);
+            }
+        });
         if seg.knots.len() > MAX_ROWS {
             ui.label(RichText::new(crate::tlf!("The first {count} points are listed.", count = MAX_ROWS)).color(theme::text_dim()).small());
         }
@@ -207,4 +221,39 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             }
         });
     });
+}
+
+/// The Move Points by Numbers window: an offset for the selected points, in the spline's own
+/// space. Enter (or Apply) moves them as one undo step; Escape or Cancel closes it.
+pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
+    let Some(mut w) = app.spline.move_by.take() else { return };
+    let (mut apply, mut cancel) = (false, false);
+    let count = app.spline.selected.len();
+    egui::Window::new(tl!("Move Points by Numbers")).collapsible(false).resizable(false).anchor(egui::Align2::RIGHT_TOP, [-12.0, 60.0]).show(ctx, |ui| {
+        ui.label(crate::tlf!("Moves the {count} selected points by this offset.", count = count));
+        let rs = vec3_row(ui, &tl!("Move by"), &mut w.by, 0.01);
+        if w.focus_pending
+            && let Some(first) = rs.first()
+        {
+            first.request_focus();
+            w.focus_pending = false;
+        }
+        ui.horizontal(|ui| {
+            apply |= ui.button(tl!("Apply")).clicked();
+            cancel |= ui.button(tl!("Cancel")).clicked();
+        });
+        // Enter applies once the typing in a field is committed (Shift+Enter from inside a field).
+        let committed = rs.iter().any(|r| r.lost_focus());
+        let nothing_focused = ui.ctx().memory(|m| m.focused()).is_none();
+        if ui.input(|i| i.key_pressed(egui::Key::Enter) && (i.modifiers.shift || (nothing_focused && !committed))) {
+            apply = true;
+        }
+    });
+    if cancel {
+        return;
+    }
+    if apply && crate::spline_pen::move_points(app, w.by) {
+        return;
+    }
+    app.spline.move_by = Some(w);
 }

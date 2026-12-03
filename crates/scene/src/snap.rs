@@ -119,6 +119,43 @@ pub fn surface_point(meshes: &[Placed<'_>], ray: &Ray) -> Option<Vec3> {
     meshes.iter().filter_map(|(w, m)| surface_in(*w, m, ray)).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(p, _)| p)
 }
 
+/// `p` on the grid of `step`: each axis is rounded to the nearest multiple of `step`, except an
+/// axis `keep` points along (the axis a drawing plane faces, so a point stays on its plane). A
+/// step that is not a positive finite number, or a point that is not finite, is left alone.
+pub fn to_grid(p: Vec3, step: f32, keep: Option<Vec3>) -> Vec3 {
+    if !p.is_finite() || !step.is_finite() || step <= 1e-6 {
+        return p;
+    }
+    let keep = keep.filter(|k| k.is_finite()).map(|k| k.normalize_or_zero()).unwrap_or(Vec3::ZERO);
+    let round = |v: f32, along: f32| {
+        if along.abs() > 0.999 {
+            return v;
+        }
+        let r = (v / step).round() * step;
+        if r.is_finite() { r } else { v }
+    };
+    Vec3::new(round(p.x, keep.x), round(p.y, keep.y), round(p.z, keep.z))
+}
+
+/// The nearest of `points` (world space) to `cursor` on screen, within `radius` pixels, as a
+/// vertex snap. Over [`BUDGET`] points they are sampled evenly.
+pub fn nearest_point(points: &[Vec3], project: &dyn Fn(Vec3) -> Option<Vec2>, cursor: Vec2, radius: f32) -> Option<SnapHit> {
+    let stride = points.len().div_ceil(BUDGET).max(1);
+    let mut best: Option<SnapHit> = None;
+    for p in points.iter().step_by(stride) {
+        if !p.is_finite() {
+            continue;
+        }
+        if let Some(s) = project(*p) {
+            let d = s.distance(cursor);
+            if d <= radius && best.is_none_or(|b| d < b.pixels) {
+                best = Some(SnapHit { point: *p, kind: SnapKind::Vertex, pixels: d });
+            }
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use modelcraft_ops::primitives::Primitive;
@@ -193,5 +230,34 @@ mod tests {
         // Each visited vertex projects once and each visited edge twice.
         assert!(counted.get() <= 3 * BUDGET, "{} projections for {elements} elements", counted.get());
         assert!(counted.get() > 0);
+    }
+
+    #[test]
+    fn the_grid_rounds_every_axis_but_the_plane_s_own() {
+        let p = Vec3::new(0.37, 1.12, -0.63);
+        assert_eq!(to_grid(p, 0.25, None), Vec3::new(0.25, 1.0, -0.75));
+        // On a ground plane the height stays.
+        assert_eq!(to_grid(p, 0.25, Some(Vec3::Y)), Vec3::new(0.25, 1.12, -0.75));
+        assert_eq!(to_grid(p, 0.5, Some(Vec3::new(0.0, 0.0, -3.0))), Vec3::new(0.5, 1.0, -0.63));
+    }
+
+    #[test]
+    fn the_grid_and_the_point_snap_survive_hostile_numbers() {
+        let p = Vec3::new(0.37, 1.12, -0.63);
+        for step in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-9] {
+            assert_eq!(to_grid(p, step, None), p, "{step}");
+        }
+        let nan = Vec3::NAN;
+        assert!(to_grid(nan, 1.0, None).is_nan());
+        assert_eq!(to_grid(p, 0.25, Some(Vec3::NAN)), Vec3::new(0.25, 1.0, -0.75));
+        // A tiny step on a huge value stays finite.
+        assert!(to_grid(Vec3::splat(f32::MAX), 1e-3, None).is_finite());
+        // Points: the nearest within reach; NaN points and a NaN cursor find nothing.
+        let pts = [Vec3::NAN, Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.05, 0.0, 1.0)];
+        let h = nearest_point(&pts, &top, Vec2::new(104.0, 100.0), 8.0).unwrap();
+        assert!((h.point.x - 1.05).abs() < 1e-6 && h.kind == SnapKind::Vertex);
+        assert!(nearest_point(&pts, &top, Vec2::new(300.0, 100.0), 8.0).is_none());
+        assert!(nearest_point(&pts, &top, Vec2::NAN, 8.0).is_none());
+        assert!(nearest_point(&[], &top, Vec2::ZERO, 8.0).is_none());
     }
 }

@@ -19,9 +19,11 @@ use modelcraft_render::{Camera, Projection};
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
                                     interior, night-street, studio, showcase, water, furnace, campfire
-                                    (fire and smoke), mist (a room of fog), fur (a ball of hair). A .exr
+                                    (fire and smoke), mist (a room of fog), fur (a ball of hair),
+                                    subsurface (translucent spheres). A .exr
                                     output also holds the feature images (albedo, normal, depth, motion,
-                                    variance) and the light passes (diffuse, specular, emission)
+                                    variance, object_id), alpha and the light passes (diffuse, specular,
+                                    emission)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -59,11 +61,11 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --frames FIRST-LAST[:STEP]    render a range of frames of the project to numbered files
                                     (out_0001.png, or the # signs of the name: out_####.png)
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,
-                                    diffuse,specular,emission or none
+                                    diffuse,specular,emission,object_id or none
                                     (default all)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
-                                    specular, emission)
+                                    specular, emission, object_id)
       --adaptive                    adaptive sampling: after --min-samples (default 16), a pixel whose
                                     estimated relative error is below --noise-threshold (default 0.01)
                                     takes no more samples; --samples is then the most a pixel takes
@@ -313,7 +315,7 @@ pub fn parse_frames(a: &[String]) -> Result<Option<(i32, i32, u32)>, String> {
     Ok(Some((first, last, step)))
 }
 
-/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission` (or `none`): the EXR layers to keep.
+/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` (or `none`): the EXR layers to keep.
 pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     let Some(v) = value(a, "--passes") else { return Ok(None) };
     if v == "none" {
@@ -322,7 +324,7 @@ pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     v.split(',')
         .map(|p| {
             Pass::from_id(p.trim())
-                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, or none)"))
+                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, or none)"))
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -371,7 +373,7 @@ pub fn parse_restir(a: &[String]) -> Result<RestirSettings, String> {
 /// A built-in scene by name.
 pub fn builtin(name: &str) -> Result<Scene, String> {
     scenes::by_name(name)
-        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, water, furnace, campfire, mist, fur)", scenes::BENCHMARKS.join(", ")))?
+        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, water, furnace, campfire, mist, fur, subsurface)", scenes::BENCHMARKS.join(", ")))?
         .map_err(|e| e.to_string())
 }
 
@@ -907,7 +909,7 @@ mod tests {
         run("builtin:cornell", out.to_str().unwrap(), &small, |_| Err("not used".into())).unwrap();
         let bytes = std::fs::read(&out).unwrap();
         let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::none()).unwrap();
-        for name in ["R", "G", "B", "albedo.R", "N.X", "Z", "motion.X", "variance"] {
+        for name in ["R", "G", "B", "A", "albedo.R", "N.X", "Z", "motion.X", "variance", "object_id"] {
             assert_eq!(part.channel(name).map(|c| c.samples.len()), Some(40 * 30), "{name}");
         }
         // The back wall's normal faces the camera (+z) and its depth is the room's.

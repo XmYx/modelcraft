@@ -52,10 +52,12 @@ pub enum RigAction {
     CharacterSets,
     AddBiped,
     AddQuadruped,
+    AddMuscle,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 42] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[RigAction] = &[
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -98,6 +100,7 @@ impl RigAction {
         RigAction::CharacterSets,
         RigAction::AddBiped,
         RigAction::AddQuadruped,
+        RigAction::AddMuscle,
     ];
 
     pub fn label(self) -> String {
@@ -144,6 +147,7 @@ impl RigAction {
             RigAction::CharacterSets => tl!("Character Sets"),
             RigAction::AddBiped => tl!("Add Biped Rig"),
             RigAction::AddQuadruped => tl!("Add Quadruped Rig"),
+            RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
 
@@ -191,6 +195,7 @@ impl RigAction {
             RigAction::CharacterSets => "rig.character_sets",
             RigAction::AddBiped => "rig.add_biped",
             RigAction::AddQuadruped => "rig.add_quadruped",
+            RigAction::AddMuscle => "rig.add_muscle",
         }
     }
 
@@ -305,7 +310,8 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater
         | RigAction::PosedCopy
-        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
+        | RigAction::AddCorrective
+        | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
         RigAction::AddBiped | RigAction::AddQuadruped => {
@@ -388,7 +394,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Rig"), |ui| {
-        for a in RigAction::ALL {
+        for &a in RigAction::ALL {
             if a == RigAction::AddIk || a == RigAction::AddBlendShape {
                 ui.separator();
             }
