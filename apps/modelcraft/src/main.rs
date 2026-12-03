@@ -207,6 +207,9 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+mod quad_remesh_ui;
+#[cfg(test)]
+mod quad_remesh_ui_tests;
 mod radial;
 mod reference_image;
 #[cfg(test)]

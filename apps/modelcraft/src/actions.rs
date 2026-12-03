@@ -73,6 +73,7 @@ pub enum Action {
     LiveDetail,
     EvenRemesh,
     CloseHoles,
+    QuadRemesh,
     ViewPerspective,
     ViewFront,
     ViewRight,
@@ -260,6 +261,7 @@ pub fn all() -> Vec<Action> {
         LiveDetail,
         EvenRemesh,
         CloseHoles,
+        QuadRemesh,
         ViewPerspective,
         ViewFront,
         ViewRight,
@@ -496,6 +498,7 @@ impl Action {
             LiveDetail => tl!("Live Detail"),
             EvenRemesh => tl!("Even Remesh"),
             CloseHoles => tl!("Close Holes"),
+            QuadRemesh => tl!("Quad Remesh…"),
             ViewPerspective => tl!("Perspective View"),
             ViewFront => tl!("Front View"),
             ViewRight => tl!("Right View"),
@@ -662,6 +665,7 @@ impl Action {
             LiveDetail => "sculpt.live_detail",
             EvenRemesh => "sculpt.even_remesh",
             CloseHoles => "sculpt.close_holes",
+            QuadRemesh => "mesh.quad_remesh",
             ViewPerspective => "view.perspective",
             ViewFront => "view.front",
             ViewRight => "view.right",
@@ -844,7 +848,7 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
-            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
+            | BakeToMesh | QuadRemesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

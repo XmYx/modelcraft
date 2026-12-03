@@ -19,6 +19,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
+| Quad Remesh | automatic quad retopology products and their remesher names | Generic words; the reference products' remesher names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
 | Deform tool, Deform by Numbers | gizmo deformers while sculpting | Generic words; the reference products' gizmo names avoided | Use |

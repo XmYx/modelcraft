@@ -314,6 +314,8 @@ pub struct ModelApp {
     pub materials: crate::matgraph_ui::MaterialUi,
     /// Hair grooming: brush, symmetry, the stroke in progress.
     pub groom: crate::hair_ui::GroomUi,
+    /// The Quad Remesh window, while it is open.
+    pub quad_remesh: Option<crate::quad_remesh_ui::Dialog>,
     pub agents: crate::agents::Agents,
     /// The allow-agents preference.
     pub allow_agents: bool,
@@ -512,6 +514,7 @@ impl ModelApp {
             spline: Default::default(),
             materials: Default::default(),
             groom: Default::default(),
+            quad_remesh: None,
             agents: Default::default(),
             allow_agents: false,
             uv: Default::default(),
@@ -1127,6 +1130,7 @@ impl ModelApp {
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
             CloseHoles => crate::sculpt_ui::close_holes(self),
+            QuadRemesh => crate::quad_remesh_ui::open(self),
             ShapeAdd => self.sculpt_layer_command(|id| Command::SculptShape { id, op: modelcraft_engine::ShapeOp::Add { name: None } }),
             ViewPerspective => self.set_view(ViewPreset::Perspective),
             ViewFront => self.set_view(ViewPreset::Front),
@@ -1590,6 +1594,7 @@ impl ModelApp {
         crate::agents::tick(self);
         // Before the shortcuts, so Escape stops a running bake instead of clearing the selection.
         crate::sim_ui::tick(self, &ctx);
+        crate::quad_remesh_ui::window(self, &ctx);
         crate::render_ui::tick(self, &ctx);
         crate::bake_ui::tick(self, &ctx);
         self.shortcuts(&ctx);

@@ -231,6 +231,7 @@ impl Shared {
             | Command::SculptRegion { .. }
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
+            | Command::QuadRemesh { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
             | Command::TransferUvs { .. }
