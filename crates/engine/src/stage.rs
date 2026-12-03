@@ -4,7 +4,7 @@
 //! `{"cmd":"stage","op":"add_light","kind":"spot"}`, `{"cmd":"stage","op":"set_camera","id":4,"camera":{"focal_length":85}}`
 
 use glam::{Quat, Vec3};
-use modelcraft_scene::stage::{CameraData, LightData, LightKind, RenderConfig};
+use modelcraft_scene::stage::{CameraData, LightData, LightKind, LinkMode, RenderConfig};
 use modelcraft_scene::{ObjectId, ObjectKind, Transform};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,16 @@ pub enum StageCommand {
     },
     /// Change a light's settings.
     SetLight { id: ObjectId, light: LightData },
+    /// Light linking: which objects a light reaches (`all`, `include` or `exclude` the listed
+    /// objects).
+    LinkLight {
+        id: ObjectId,
+        mode: String,
+        #[serde(default)]
+        objects: Vec<ObjectId>,
+    },
+    /// Put a light in a light group (empty: none).
+    SetLightGroup { id: ObjectId, group: String },
     /// Add a camera, at `transform` or in front of the origin looking at it.
     AddCamera {
         #[serde(default)]
@@ -56,6 +66,8 @@ impl StageCommand {
         match self {
             StageCommand::AddLight { kind, .. } => return format!("Add {kind} light"),
             StageCommand::SetLight { .. } => "Light settings",
+            StageCommand::LinkLight { .. } => "Light linking",
+            StageCommand::SetLightGroup { .. } => "Light group",
             StageCommand::AddCamera { .. } => "Add camera",
             StageCommand::SetCamera { .. } => "Camera settings",
             StageCommand::SetRenderCamera { .. } => "Render camera",
@@ -69,7 +81,10 @@ impl StageCommand {
     /// The objects the command changes, to check them for protection.
     pub(crate) fn targets(&self) -> Vec<ObjectId> {
         match self {
-            StageCommand::SetLight { id, .. } | StageCommand::SetCamera { id, .. } => vec![*id],
+            StageCommand::SetLight { id, .. }
+            | StageCommand::LinkLight { id, .. }
+            | StageCommand::SetLightGroup { id, .. }
+            | StageCommand::SetCamera { id, .. } => vec![*id],
             _ => vec![],
         }
     }
@@ -113,6 +128,24 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
         }
         StageCommand::SetLight { id, light } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Light { light: slot } => *slot = light.sanitized(),
+            _ => return Err(EngineError::Invalid("that object is not a light".into())),
+        },
+        StageCommand::LinkLight { id, mode, objects } => {
+            let mode = LinkMode::from_id(mode).ok_or_else(|| EngineError::Invalid(format!("no link mode {mode:?}: all, include or exclude")))?;
+            if let Some(missing) = objects.iter().find(|o| doc.scene.get(**o).is_none()) {
+                return Err(EngineError::Invalid(format!("there is no object {}", missing.0)));
+            }
+            match &mut doc.scene.edit(*id)?.kind {
+                ObjectKind::Light { light } => {
+                    light.link = mode;
+                    light.link_objects = if mode == LinkMode::All { Vec::new() } else { objects.iter().copied().filter(|o| o != id).collect() };
+                    *light = light.sanitized();
+                }
+                _ => return Err(EngineError::Invalid("that object is not a light".into())),
+            }
+        }
+        StageCommand::SetLightGroup { id, group } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Light { light } => light.group = modelcraft_scene::stage::group_name(group),
             _ => return Err(EngineError::Invalid("that object is not a light".into())),
         },
         StageCommand::AddCamera { name, parent, transform } => {
@@ -166,8 +199,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_light", "Add a light: kind (point, spot, area, sun, dome), name?, parent?, transform?; it shines along its own -Z"),
     (
         "set_light",
-        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights)}",
+        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights), link (all, include, exclude), link_objects [ids], group}",
     ),
+    ("link_light", "Light linking: id, mode (all, include, exclude), objects [ids]: the light reaches only, or all but, the listed objects"),
+    ("set_light_group", "Put a light in a light group (its own picture in an EXR with the light_groups pass): id, group (empty: none)"),
     ("add_camera", "Add a camera looking along its own -Z: name?, parent?, transform?"),
     (
         "set_camera",

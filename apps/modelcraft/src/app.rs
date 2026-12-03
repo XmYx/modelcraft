@@ -960,6 +960,10 @@ impl ModelApp {
                 self.status = tl!("Redo");
             }
             Anim(a) => crate::anim_ui::act(self, a),
+            NodeEdit(c) => match crate::node_editor::active_mut(self, ctx) {
+                Some(editor) => editor.command(c),
+                None => self.status = tl!("Open a node editor first (Scene, Attribute or Material Nodes)"),
+            },
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
             Nurbs(a) => crate::nurbs_ui::act(self, a),

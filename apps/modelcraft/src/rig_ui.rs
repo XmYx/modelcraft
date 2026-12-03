@@ -464,13 +464,42 @@ pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
     let constrained = sel.iter().any(|id| scene.constraints.of(*id).next().is_some());
     let mut v: Vec<RigAction> = Vec::new();
     if joint {
-        v.extend([RigAction::AddJoint, RigAction::AddIk, RigAction::AddSplineIk, RigAction::OrientJoints, RigAction::MirrorJoints]);
+        v.extend([RigAction::AddJoint, RigAction::AddIk, RigAction::AddSplineIk, RigAction::OrientJoints, RigAction::MirrorJoints, RigAction::AddControl]);
+        if app.active().is_some_and(|id| is_joint(app, id)) {
+            v.push(RigAction::AddFaceRig);
+        }
         if mesh && !skinned {
             v.push(RigAction::BindSkin);
         }
     }
     if skinned {
         v.extend([RigAction::PaintWeights, RigAction::NormalizeWeights, RigAction::MirrorWeights, RigAction::ToggleDualQuaternion, RigAction::UnbindSkin]);
+        // A corrective starts from a posed copy; with the sculpted copy also selected, it is made.
+        v.push(if sel.iter().filter(|id| is_mesh(app, **id)).count() > 1 { RigAction::AddCorrective } else { RigAction::PosedCopy });
+    }
+    // Sliders for the active mesh's blend shapes.
+    let shaped = app.active().is_some_and(|id| {
+        is_mesh(app, id)
+            && scene.children(id).into_iter().any(|c| {
+                matches!(
+                    scene.get(c).map(|o| &o.kind),
+                    Some(ObjectKind::PointDeformer { deformer: modelcraft_engine::scene::point_deform::PointDeformer::BlendShapes { .. } })
+                )
+            })
+    });
+    if shaped {
+        v.push(RigAction::AddShapeSliders);
+    }
+    // Several objects key together as a character set; members of one key it.
+    if sel.len() > 1 {
+        v.push(RigAction::MakeCharacterSet);
+    }
+    if !crate::character_ui::sets_of_selection(app).is_empty() {
+        v.push(RigAction::KeyCharacterSet);
+    }
+    // A muscle runs between two selected ends (joints) over the active mesh.
+    if app.active().is_some_and(|id| is_mesh(app, id)) && sel.iter().filter(|id| !is_mesh(app, **id)).count() >= 2 {
+        v.push(RigAction::AddMuscle);
     }
     if spline && sel.len() > 1 {
         v.push(RigAction::FollowSpline);

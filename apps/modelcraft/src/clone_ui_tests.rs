@@ -171,7 +171,8 @@ fn a_huge_request_is_capped_and_said_so() {
     h.run();
     palette(&mut h, "Add Grid Clones");
     let id = h.state().selection[0];
-    let cloner = Cloner { layout: Layout::Grid { count: [200, 200, 1], spacing: glam::Vec3::ONE }, seed: 1 };
+    // 1,010,000 asked for: just past MAX_CLONES.
+    let cloner = Cloner { layout: Layout::Grid { count: [101, 100, 100], spacing: glam::Vec3::ONE }, seed: 1 };
     h.state_mut().run(Command::SetCloner { id, cloner, target: None });
     h.run();
     h.run();
