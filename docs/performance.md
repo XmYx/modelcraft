@@ -333,10 +333,13 @@ GPU million paths per second, RTX 4090, best of two runs; the fixed build is PR 
 | Dense sphere, 1280×720, 64 spp | 308 | 50.3 | 247 |
 | Material showcase, 960×540, 256 spp | 305 | 33.4 | 279 |
 
-With the fix, the GPU is about 6–15 % below before pass 4 on these scenes. Part of that is noise:
-the machine was loaded (load average 8–9), and Cornell's two runs gave 246.7 and 342.6. The rest is the
-cost of the features compiled into every scene: light passes, adaptive sampling counts, ray cones
-for mip levels and a larger hit record. A tighter fix can follow after v0.1.0.
+With the fix, the GPU is about 5–15 % below before pass 4 on the Cornell box, material row and
+showcase. The dense sphere measured 16–27 % below. These figures are uncertain: the machine was
+loaded and another app was rendering on the same GPU. In a back-to-back recheck the pre-pass-4 build
+alone ranged from 216 to 382 M paths/s on one scene. The cost that remains comes from the features
+compiled into every scene (light passes, adaptive sampling counts, ray cones for mip levels and a
+larger hit record), and it is largest on the traversal-heavy dense sphere. A clean measurement on an
+idle GPU and a tighter fix can follow after v0.1.0.
 
 | Measurement (after only) | Command | Result |
 |---|---|---|
