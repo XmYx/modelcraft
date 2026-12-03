@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use modelcraft_render::pathtrace::{DenoiseMode, Film, PixelOrder, RenderSettings, Renderer, RestirSettings, Scene, relative_mse, scenes};
+use modelcraft_render::pathtrace::{AdaptiveSampling, DenoiseMode, Film, PixelOrder, RenderSettings, Renderer, RestirSettings, Scene, relative_mse, scenes};
 use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions, GpuRenderer};
 
 pub const USAGE: &str = "  render-bench [options]            error against time on the benchmark scenes (JSON lines, then a table)
@@ -27,6 +27,9 @@ pub const USAGE: &str = "  render-bench [options]            error against time 
       --restir-candidates N --restir-neighbors N
       --hardware-rays               trace through the GPU's ray-query hardware when built and available
       --bvh binary|wide             trace through the binary tree or its 8-wide form
+      --adaptive X                  adaptive sampling with noise threshold X (a relative error; each budget is
+                                    then the most samples a pixel takes; rows report the mean taken)
+      --min-samples N               samples before adaptive sampling may stop a pixel (default 16)
       --flip                        also report the FLIP difference to the reference (display-referred,
                                     exposure 0, clamped to [0, 1]; 67 pixels per degree)
       --denoise [svgf|nfor]         also filter each image and report its error and the filter's time
@@ -47,6 +50,8 @@ pub struct BenchArgs {
     pub wide_bvh: bool,
     pub hardware_rays: bool,
     pub flip: bool,
+    /// Adaptive sampling for the technique under test (off: every pixel takes every sample).
+    pub adaptive: AdaptiveSampling,
 }
 
 fn value<'a>(a: &'a [String], name: &str) -> Option<&'a str> {
@@ -86,6 +91,16 @@ pub fn parse(a: &[String]) -> Result<BenchArgs, String> {
         wide_bvh: crate::render_cmd::parse_bvh(a)?,
         hardware_rays: a.iter().any(|x| x == "--hardware-rays"),
         flip: a.iter().any(|x| x == "--flip"),
+        adaptive: match value(a, "--adaptive") {
+            None => AdaptiveSampling::OFF,
+            Some(v) => {
+                let t: f32 = v.parse().map_err(|_| format!("--adaptive: {v:?} is not a number"))?;
+                if !(t.is_finite() && t > 0.0) {
+                    return Err(format!("--adaptive: expected a noise threshold above 0, found {v:?}"));
+                }
+                AdaptiveSampling::new(t, number("--min-samples", 16)?)
+            }
+        },
     })
 }
 
@@ -143,6 +158,7 @@ pub fn bench_scene(name: &str, args: &BenchArgs, gpu: Option<&GpuContext>) -> Re
         s.integrator.guiding = args.guiding;
         s.integrator.adaptive_splitting = args.splitting;
         s.integrator.restir = args.restir;
+        s.adaptive = args.adaptive;
         s
     };
     // The reference: two independent halves, compared and then averaged.
@@ -158,8 +174,10 @@ pub fn bench_scene(name: &str, args: &BenchArgs, gpu: Option<&GpuContext>) -> Re
         let (mut errors, mut seconds) = (Vec::new(), Vec::new());
         let (mut filtered_errors, mut filter_seconds) = (Vec::new(), Vec::new());
         let (mut flips, mut filtered_flips) = (Vec::new(), Vec::new());
+        let mut taken = Vec::new();
         for seed in 0..args.seeds {
             let (film, s) = run(&scene, gpu, tested(seed + 1), *spp, args.hardware_rays)?;
+            taken.push(film.total_samples() as f64 / film.sum.len().max(1) as f64);
             errors.push(relative_mse(&film.mean(), &reference));
             if args.flip {
                 flips.push(flip_of(args.size, &film.mean(), &reference));
@@ -185,6 +203,7 @@ pub fn bench_scene(name: &str, args: &BenchArgs, gpu: Option<&GpuContext>) -> Re
             "denoised_rel_mse_median": denoised.map(|d| d.1),
             "denoise_seconds": denoised.map(|d| d.2),
             "spp": spp,
+            "mean_spp": mean(&taken),
             "seconds": s,
             "rel_mse": e,
             "rel_mse_median": median(&errors),
@@ -201,6 +220,7 @@ pub fn bench_scene(name: &str, args: &BenchArgs, gpu: Option<&GpuContext>) -> Re
         "splitting": args.splitting,
         "restir": format!("{:?}", args.restir.mode),
         "denoise": format!("{:?}", args.denoise),
+        "adaptive": args.adaptive.active().then(|| serde_json::json!({ "noise_threshold": args.adaptive.threshold, "min_samples": args.adaptive.min_samples })),
         "bvh": if args.wide_bvh { "wide" } else { "binary" },
         "triangles": scene.triangle_count(),
         "build_seconds": build_seconds,
@@ -255,11 +275,13 @@ pub fn run_all(args: &BenchArgs) -> Result<(), String> {
                 let reach = time_to(&rows, 0.01).map_or_else(|| "not within these budgets".to_string(), |s| format!("{s:.2}"));
                 for (i, r) in rows.iter().enumerate() {
                     let f = |k: &str| r[k].as_f64().unwrap_or(0.0);
+                    // With adaptive sampling the budget is a cap: the mean taken follows it.
+                    let spp = if args.adaptive.active() { format!("{} (mean {:.1})", r["spp"], f("mean_spp")) } else { r["spp"].to_string() };
                     table.push_str(&format!(
                         "| {} | {} | {} | {:.3} | {:.4} ({:.4}–{:.4}) | {:.4} | {} | {:.1} | {} |\n",
                         if i == 0 { name.as_str() } else { "" },
                         if i == 0 { report["triangles"].to_string() } else { String::new() },
-                        r["spp"],
+                        spp,
                         f("seconds"),
                         f("rel_mse"),
                         f("rel_mse_min"),

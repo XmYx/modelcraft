@@ -1,17 +1,18 @@
 //! `modelcraft-cli render`: a path-traced image of a project, model file or built-in scene.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use modelcraft_engine::Document;
-use modelcraft_engine::scene::stage::{OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{BucketOrder, OutputFormat, Pass, RenderConfig, ViewTransform};
 use modelcraft_render::batch;
+use modelcraft_render::drive::{Plan, drive};
+use modelcraft_render::pathtrace::AdaptiveSampling;
 use modelcraft_render::pathtrace::integrator::IntegratorSettings;
 use modelcraft_render::pathtrace::{DenoiseMode, RestirMode, RestirSettings};
-use modelcraft_render::pathtrace::{Film, RenderSettings, Renderer, Scene, scenes};
-use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions, GpuRenderer};
+use modelcraft_render::pathtrace::{Film, RenderSettings, Scene, scenes};
+use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions};
 use modelcraft_render::trace::{ExportOptions, Lighting, export_scene, load_panorama, scene_bounds};
 use modelcraft_render::{Camera, Projection};
 
@@ -64,6 +65,16 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
                                     specular, emission, object_id)
+      --adaptive                    adaptive sampling: after --min-samples (default 16), a pixel whose
+                                    estimated relative error is below --noise-threshold (default 0.01)
+                                    takes no more samples; --samples is then the most a pixel takes
+      --noise-threshold X           the relative error at which a pixel stops (0.0001 to 1; implies --adaptive)
+      --min-samples N               samples every pixel takes before it may stop (default 16)
+      --time-limit SECONDS          stop at the end of the pass running when this much time has passed
+                                    (each frame with --frames); the report says whether it was reached
+      --buckets SIZE                render the picture in square buckets of SIZE pixels (16 to 4096), one
+                                    after another; the same picture as without them
+      --bucket-order spiral|rows    the buckets outward from the centre (default) or row by row
       --seed N";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +130,15 @@ pub struct RenderArgs {
     pub half: bool,
     /// Write an EXR with one part per layer.
     pub multi_part: bool,
+    /// Adaptive sampling, its noise threshold (a relative error) and the samples before it may stop a pixel.
+    pub adaptive: bool,
+    pub noise_threshold: f32,
+    pub min_samples: u32,
+    /// Seconds after which the render stops at the end of its pass.
+    pub time_limit: Option<f64>,
+    /// Bucket side in pixels, when the picture renders bucket by bucket.
+    pub buckets: Option<u32>,
+    pub bucket_order: BucketOrder,
 }
 
 impl Default for RenderArgs {
@@ -156,6 +176,12 @@ impl Default for RenderArgs {
             passes: None,
             half: false,
             multi_part: false,
+            adaptive: false,
+            noise_threshold: 0.01,
+            min_samples: 16,
+            time_limit: None,
+            buckets: None,
+            bucket_order: BucketOrder::Spiral,
         }
     }
 }
@@ -241,6 +267,32 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         no_camera: a.iter().any(|x| x == "--no-camera"),
         frames: parse_frames(a)?,
         passes: parse_passes(a)?,
+        adaptive: a.iter().any(|x| x == "--adaptive" || x == "--noise-threshold"),
+        noise_threshold: match number::<f32>(a, "--noise-threshold")? {
+            Some(x) if !(x.is_finite() && (1e-4..=1.0).contains(&x)) => {
+                return Err(format!("--noise-threshold: expected a relative error from 0.0001 to 1, found {x}"));
+            }
+            Some(x) => x,
+            None => d.noise_threshold,
+        },
+        min_samples: match number::<u32>(a, "--min-samples")? {
+            Some(n) if n < 1 => return Err("--min-samples: expected 1 or more".into()),
+            Some(n) => n,
+            None => d.min_samples,
+        },
+        time_limit: match number::<f64>(a, "--time-limit")? {
+            Some(t) if !(t.is_finite() && t > 0.0) => return Err(format!("--time-limit: expected a number of seconds above 0, found {t}")),
+            Some(t) => Some(t.min(modelcraft_render::pathtrace::sampling::MAX_TIME_LIMIT)),
+            None => None,
+        },
+        buckets: match number::<u32>(a, "--buckets")? {
+            Some(n) if !(16..=4096).contains(&n) => return Err(format!("--buckets: expected a bucket side from 16 to 4096 pixels, found {n}")),
+            n => n,
+        },
+        bucket_order: match value(a, "--bucket-order") {
+            None => d.bucket_order,
+            Some(v) => BucketOrder::from_id(v).ok_or_else(|| format!("--bucket-order: expected spiral or rows, found {v:?}"))?,
+        },
     })
 }
 
@@ -398,6 +450,13 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         exr_parts: args.multi_part,
         view: args.view,
         output: out.to_string(),
+        adaptive: args.adaptive,
+        noise_threshold: args.noise_threshold,
+        min_samples: args.min_samples,
+        time_limit: args.time_limit.map_or(0.0, |t| t as f32),
+        buckets: args.buckets.is_some(),
+        bucket_size: args.buckets.unwrap_or(d.scene.render.bucket_size),
+        bucket_order: args.bucket_order,
         ..d.scene.render.clone()
     };
     let device = match args.device {
@@ -423,6 +482,12 @@ pub struct Report {
     pub seconds: f64,
     /// The filtered image (mean radiance) and the seconds the filter took, when asked for.
     pub denoised: Option<(Vec<[f32; 3]>, f64)>,
+    /// The time limit ended the render before its samples.
+    pub time_limit_hit: bool,
+    /// Adaptive sampling stopped every pixel before the samples ran out.
+    pub converged: bool,
+    /// Buckets finished and buckets in all, in a bucket render.
+    pub buckets: Option<(usize, usize)>,
 }
 
 /// The GPU: one with ray-query hardware when asked for (and built for), else the usual one.
@@ -454,6 +519,7 @@ pub fn render_settings(args: &RenderArgs) -> RenderSettings {
             ..IntegratorSettings::default()
         },
         seed: args.seed,
+        adaptive: if args.adaptive { AdaptiveSampling::new(args.noise_threshold, args.min_samples) } else { AdaptiveSampling::OFF },
         ..RenderSettings::default()
     }
 }
@@ -469,27 +535,31 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
         Device::Gpu => Some(open_gpu(args.hardware_rays).ok_or("no GPU adapter is available; use --device cpu")?),
         Device::Auto => open_gpu(args.hardware_rays).filter(|c| !c.caps.software),
     };
-    if let Some(ctx) = gpu {
-        let attempt = (|| -> Result<Report, String> {
-            let mut r = GpuRenderer::with_options(&ctx, &scene, settings, GpuOptions { hardware_rays: args.hardware_rays }).map_err(|e| e.to_string())?;
-            let rays = if r.uses_hardware() { ", ray queries" } else { "" };
-            let t = Instant::now();
-            r.render(&ctx, args.samples).map_err(|e| e.to_string())?;
-            let film = r.film(&ctx).map_err(|e| e.to_string())?;
-            Ok(Report { film, device: format!("gpu: {} ({}{rays})", ctx.caps.adapter, ctx.caps.backend), seconds: t.elapsed().as_secs_f64(), denoised: None })
-        })();
-        match attempt {
-            Ok(report) => return Ok(report),
-            // An explicit request for the GPU fails loudly; `auto` falls back to the CPU.
-            Err(e) if args.device == Device::Gpu => return Err(e),
-            Err(e) => eprintln!("note: the GPU could not render this ({e}); using the CPU"),
-        }
+    let plan = Plan {
+        samples: args.samples,
+        time_limit: args.time_limit.and_then(modelcraft_render::pathtrace::sampling::time_limit),
+        buckets: args.buckets.map(|size| (size, args.bucket_order)),
+        single_pass: true,
+    };
+    let backend = gpu.as_ref().map(|c| c.caps.backend.clone()).unwrap_or_default();
+    let options = GpuOptions { hardware_rays: args.hardware_rays };
+    let done = drive(scene, settings, &plan, gpu.as_ref(), options, args.device == Device::Auto, &AtomicBool::new(false), None)?;
+    if let Some(e) = &done.fallback {
+        eprintln!("note: the GPU could not render this ({e}); using the CPU");
     }
-    let mut r = Renderer::new(Arc::new(scene), settings).map_err(|e| e.to_string())?;
-    let t = Instant::now();
-    r.render(args.samples, &AtomicBool::new(false));
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    Ok(Report { film: r.film().clone(), device: format!("cpu: {threads} threads"), seconds: t.elapsed().as_secs_f64(), denoised: None })
+    let device = match &done.gpu {
+        Some(name) => format!("gpu: {name} ({backend}{})", if done.hardware_rays { ", ray queries" } else { "" }),
+        None => format!("cpu: {} threads", std::thread::available_parallelism().map_or(1, usize::from)),
+    };
+    Ok(Report {
+        device,
+        seconds: done.seconds,
+        denoised: None,
+        time_limit_hit: done.time_limit_hit,
+        converged: done.converged,
+        buckets: done.buckets,
+        film: done.film,
+    })
 }
 
 pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform) -> Result<(), String> {
@@ -565,7 +635,17 @@ pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize
         "render_seconds": (report.seconds * 1000.0).round() / 1000.0,
         "denoise": format!("{:?}", args.denoise).to_lowercase(),
         "denoise_seconds": report.denoised.as_ref().map(|(_, s)| (s * 1000.0).round() / 1000.0),
-        "million_samples_per_second": (pixels * f64::from(report.film.samples) / report.seconds.max(1e-9) / 1e6 * 100.0).round() / 100.0,
+        "million_samples_per_second": (report.film.total_samples() as f64 / report.seconds.max(1e-9) / 1e6 * 100.0).round() / 100.0,
+        "mean_samples_per_pixel": (report.film.total_samples() as f64 / pixels.max(1.0) * 100.0).round() / 100.0,
+        "adaptive": args.adaptive.then(|| serde_json::json!({ "noise_threshold": args.noise_threshold, "min_samples": args.min_samples, "converged": report.converged })),
+        "time_limit": args.time_limit,
+        "time_limit_hit": report.time_limit_hit,
+        "buckets": args.buckets.map(|size| serde_json::json!({
+            "size": size,
+            "order": args.bucket_order.id(),
+            "done": report.buckets.map_or(0, |b| b.0),
+            "total": report.buckets.map_or(0, |b| b.1),
+        })),
     }))
 }
 
@@ -711,6 +791,56 @@ mod tests {
         let plain = render(builtin("showcase").unwrap(), &small).unwrap().film;
         let wide = render(builtin("showcase").unwrap(), &RenderArgs { wide_bvh: true, ..small }).unwrap().film;
         assert_eq!(plain.sum, wide.sum);
+    }
+
+    #[test]
+    fn parses_the_sampling_options_and_reports_what_they_did() {
+        let a = parse(&args(&["--noise-threshold", "0.05", "--min-samples", "4", "--time-limit", "30", "--buckets", "32", "--bucket-order", "rows"])).unwrap();
+        assert!(a.adaptive, "a threshold turns adaptive sampling on");
+        assert_eq!((a.noise_threshold, a.min_samples, a.time_limit, a.buckets, a.bucket_order), (0.05, 4, Some(30.0), Some(32), BucketOrder::Rows));
+        let d = parse(&[]).unwrap();
+        assert!(!d.adaptive && d.time_limit.is_none() && d.buckets.is_none());
+        assert!(parse(&args(&["--adaptive"])).unwrap().adaptive);
+        for bad in [
+            &["--noise-threshold", "0"][..],
+            &["--noise-threshold", "NaN"],
+            &["--noise-threshold", "2"],
+            &["--min-samples", "0"],
+            &["--time-limit", "0"],
+            &["--time-limit", "-1"],
+            &["--time-limit", "inf"],
+            &["--buckets", "8"],
+            &["--buckets", "5000"],
+            &["--bucket-order", "zigzag"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse(&args(&["--time-limit", "1e300"])).unwrap().time_limit, Some(modelcraft_render::pathtrace::sampling::MAX_TIME_LIMIT));
+        let dir = std::env::temp_dir().join(format!("modelcraft-sampling-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = RenderArgs { width: 32, height: 24, samples: 64, device: Device::Cpu, ..RenderArgs::default() };
+        let out = dir.join("s.png");
+        let go = |a: &RenderArgs| run("builtin:cornell", out.to_str().unwrap(), a, |_| Err("no files".into())).unwrap();
+        // Adaptive: fewer samples than the cap on average, and the report says so.
+        let adaptive = go(&RenderArgs { adaptive: true, noise_threshold: 0.2, min_samples: 4, ..small.clone() });
+        assert_eq!(adaptive["samples"], 64);
+        let mean = adaptive["mean_samples_per_pixel"].as_f64().unwrap();
+        assert!((4.0..64.0).contains(&mean), "{mean}");
+        assert_eq!(adaptive["adaptive"]["min_samples"], 4);
+        assert!(adaptive["time_limit"].is_null() && adaptive["time_limit_hit"] == false && adaptive["buckets"].is_null());
+        // A time limit that is reached at once: the render stops after its first pass.
+        let limited = go(&RenderArgs { samples: 1 << 20, time_limit: Some(1e-6), ..small.clone() });
+        assert_eq!((limited["time_limit_hit"].as_bool(), limited["samples"].as_u64()), (Some(true), Some(1)));
+        // Buckets: the same picture as without them, bucket by bucket.
+        let tiled = go(&RenderArgs { samples: 4, buckets: Some(16), ..small.clone() });
+        assert_eq!(
+            (tiled["buckets"]["done"].as_u64(), tiled["buckets"]["total"].as_u64(), tiled["buckets"]["order"].as_str()),
+            (Some(4), Some(4), Some("spiral"))
+        );
+        let plain = render(builtin("cornell").unwrap(), &RenderArgs { samples: 4, ..small.clone() }).unwrap().film;
+        let bucketed = render(builtin("cornell").unwrap(), &RenderArgs { samples: 4, buckets: Some(16), ..small.clone() }).unwrap().film;
+        assert_eq!(plain, bucketed);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

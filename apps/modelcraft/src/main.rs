@@ -226,12 +226,17 @@ mod reference_image;
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+#[cfg(test)]
+mod render_sampling_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
 mod render_view;
 #[cfg(test)]
 mod retarget_ui_tests;
+mod retopo_ui;
+#[cfg(test)]
+mod retopo_ui_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
@@ -337,10 +342,15 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 #[cfg(test)]
+mod tags_ui_tests;
+#[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
 mod text_ui_tests;
+mod texture_paint_ui;
+#[cfg(test)]
+mod texture_paint_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]
@@ -349,6 +359,9 @@ mod tool_hints;
 mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
+mod tree_menu;
+#[cfg(test)]
+mod tree_menu_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]

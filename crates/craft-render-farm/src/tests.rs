@@ -144,8 +144,24 @@ fn films_are_checked_when_they_arrive() {
     film.object_id[2] = 42;
     film.object_id[11] = u32::MAX;
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 12 + 15 * 108);
+    assert_eq!(bytes.len(), 12 + 15 * 116);
     assert_eq!(decode_film(&bytes).unwrap(), film);
+    // Per-pixel sample counts (adaptive sampling) travel with the film; counts beyond the film's
+    // samples, or more odd samples than samples, are refused.
+    let mut adaptive = film.clone();
+    adaptive.set_counts((0..15).map(|i| i % 10).collect(), (0..15).map(|i| (i % 10) / 2).collect()).unwrap();
+    let back = decode_film(&encode_film(&adaptive)).unwrap();
+    assert_eq!(back, adaptive);
+    assert_eq!((back.alpha[3], back.object_id[11], back.emission[14]), (7.0, u32::MAX, [4.0, 0.0, 1.0]));
+    assert_eq!((back.count(3), back.odd_count(3), back.total_samples()), (3, 1, adaptive.total_samples()));
+    // The counts follow the twelve images (25 numbers, the alpha sum and the object ID a pixel).
+    let counts_at = 12 + 15 * 108;
+    let mut greedy = encode_film(&adaptive);
+    greedy[counts_at..counts_at + 4].copy_from_slice(&10u32.to_le_bytes());
+    assert!(decode_film(&greedy).is_err());
+    let mut odd = encode_film(&adaptive);
+    odd[counts_at + 15 * 4..counts_at + 15 * 4 + 4].copy_from_slice(&1u32.to_le_bytes());
+    assert!(decode_film(&odd).is_err(), "pixel 0 holds no samples, so no odd ones");
     // Sizes that do not match the bytes, or that no film has.
     assert!(decode_film(&bytes[..bytes.len() - 1]).is_err());
     let mut longer = bytes.clone();

@@ -128,6 +128,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
             });
+            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -1362,6 +1363,8 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    ui.separator();
+    crate::texture_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1392,6 +1395,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);
     if app.about {
