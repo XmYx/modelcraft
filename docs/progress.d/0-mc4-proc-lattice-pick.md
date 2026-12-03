@@ -1,0 +1,1 @@
+| 2026-12-02 | Lattice points in the viewport: Edit Lattice Points (palette, Create › Deformers, the lattice's Properties) draws every control point as a handle, picks the nearest to the pointer (Shift adds or removes) and drags the picked points across the view, one `edit_lattice` step per drag; lattice row P -> D (`lattice_pick_ui_tests`) |

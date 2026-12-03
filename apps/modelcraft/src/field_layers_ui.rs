@@ -40,7 +40,7 @@ pub fn list(app: &mut ModelApp, ui: &mut egui::Ui, owner: ObjectId) {
         return;
     }
     let count = rows.len();
-    egui::CollapsingHeader::new(crate::tlf!("Falloff layers ({count})", count = count)).id_salt(("field-layers", owner.0)).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(crate::tlf!("Falloff layers ({count})", count = count)).id_salt(("field-layers", owner.0)).default_open(true).show(ui, |ui| {
         for (i, (fid, name, field)) in rows.iter().enumerate() {
             ui.push_id(("field-layer", fid.0), |ui| {
                 ui.horizontal_wrapped(|ui| {
