@@ -1,0 +1,1 @@
+- Topological symmetry for sculpting: select an edge on the mirror line (or let ModelCraft find one on the X plane) and choose Find Pairs from the Selected Edge (Shift+X); strokes then mirror onto the matching vertices even after one side has been posed or bent. Alt+X turns it off and on.

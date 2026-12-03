@@ -278,6 +278,9 @@ mod sculpt_holes_ui_tests;
 mod sculpt_morph_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
+#[cfg(test)]
+mod sculpt_topo_sym_ui_tests;
+mod sculpt_topo_ui;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
