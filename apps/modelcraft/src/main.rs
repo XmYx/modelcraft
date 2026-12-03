@@ -30,6 +30,9 @@ mod bake_ui;
 mod bake_ui_tests;
 #[cfg(test)]
 mod bake_vector_ui_tests;
+mod bevel_ui;
+#[cfg(test)]
+mod bevel_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
@@ -196,6 +199,9 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 mod radial;
+mod reference_image;
+#[cfg(test)]
+mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
 mod render_ui;

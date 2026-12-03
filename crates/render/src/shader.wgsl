@@ -18,6 +18,9 @@ struct Draw {
 
 @group(0) @binding(0) var<uniform> cam: Camera;
 @group(1) @binding(0) var<uniform> draw: Draw;
+// The material's colour texture (one white texel when it has none), sampled with the UVs.
+@group(2) @binding(0) var color_tex: texture_2d<f32>;
+@group(2) @binding(1) var color_samp: sampler;
 
 struct VIn {
     @location(0) pos: vec3<f32>,
@@ -67,7 +70,7 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
         n = -n;
     }
     let v = normalize(cam.eye.xyz - i.world);
-    var base = draw.color.rgb * i.color.rgb;
+    var base = draw.color.rgb * i.color.rgb * textureSample(color_tex, color_samp, i.uv).rgb;
     if (draw.flags.z > 1.5) {
         // UV checker: eight cells to the unit square, tinted along u (red) and v (green) so a
         // stretched or mirrored layout shows.
