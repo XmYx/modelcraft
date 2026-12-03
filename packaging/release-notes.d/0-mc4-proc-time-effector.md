@@ -1,0 +1,1 @@
+- Time clone modifier: clones turn, move, grow or change colour steadily with the seconds, from a start time you choose, without setting any keys.
