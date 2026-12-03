@@ -227,7 +227,8 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
         }
         OrganizeCommand::RemoveTag { ids, kind } => {
             check_ids(doc, ids)?;
-            let kind = TagKind::from_id(kind).ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}: display, render, protection, look_at or smoothing")))?;
+            let kind = TagKind::from_id(kind)
+                .ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}: display, render, protection, look_at or smoothing")))?;
             for id in ids {
                 remove_tag(doc, *id, kind)?;
             }
