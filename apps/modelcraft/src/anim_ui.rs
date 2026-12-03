@@ -131,10 +131,11 @@ pub enum AnimAction {
     PoseLibrary,
     CapturePreview,
     ExportPointCache,
+    CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 21] = [
+    pub const ALL: [AnimAction; 22] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -156,6 +157,7 @@ impl AnimAction {
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
         AnimAction::ExportPointCache,
+        AnimAction::CameraSequencer,
     ];
 
     pub fn label(self) -> String {
@@ -180,6 +182,7 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::CameraSequencer => tl!("Camera Sequencer"),
             AnimAction::ExportPointCache => tl!("Export Point Cache…"),
         }
     }
@@ -206,6 +209,7 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::CameraSequencer => "anim.camera_sequencer",
             AnimAction::ExportPointCache => "anim.export_point_cache",
         }
     }
@@ -232,7 +236,8 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
-            | AnimAction::ExportPointCache => return None,
+            | AnimAction::ExportPointCache
+            | AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -334,6 +339,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::ExportPointCache => {
             if app.active().is_none() {
                 app.status = tl!("Select the object whose points to cache");

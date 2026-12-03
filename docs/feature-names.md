@@ -64,6 +64,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Export Point Cache… | point cache / geometry cache export | Generic words | Use |
+| Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
 | Capture Preview | playblast / viewport preview render | Generic words; the reference apps' feature names are not used | Use |

@@ -580,6 +580,10 @@ impl Scene {
 
     /// The camera renders look through: the chosen one if it still is a camera, else none.
     pub fn render_camera(&self) -> Option<ObjectId> {
+        // The shot list decides first ([`crate::shots`]).
+        if let Some((_, s)) = self.shot_at(self.anim.frame) {
+            return Some(s.camera);
+        }
         self.render.camera.filter(|id| self.camera_data(*id).is_some())
     }
 

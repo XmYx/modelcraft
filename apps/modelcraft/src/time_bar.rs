@@ -74,7 +74,7 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, name: String, on: bool) -> egui
     let visuals = ui.style().interact_selectable(&resp, on);
     ui.painter().rect_filled(rect, 3.0, visuals.weak_bg_fill);
     if resp.has_focus() {
-        ui.painter().rect_stroke(rect, 3.0, Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 3.0, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Inside);
     }
     let c = visuals.fg_stroke.color;
     let m = rect.center();
@@ -120,7 +120,7 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
     egui::Panel::bottom("time-bar")
         .exact_size(HEIGHT)
         .resizable(false)
-        .frame(egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3)))
+        .frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(6, 3)))
         .show(ui, |ui| bar(app, ui));
 }
 
