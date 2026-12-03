@@ -1514,6 +1514,29 @@ impl Document {
             }
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
             Command::BakeToMesh { id } => self.bake_to_mesh(*id)?,
+            Command::QuadRemesh { id, target_faces, edge_length, crease_angle, guides, symmetry } => {
+                let id = *id;
+                let Some(o) = self.scene.get(id).cloned() else { return Err(SceneError::NoObject(id).into()) };
+                if !matches!(o.kind, ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }) {
+                    return invalid("quad remesh needs a mesh object");
+                }
+                let mesh = self.eval.evaluate(&self.scene, id).mesh;
+                let options = modelcraft_ops::quad_remesh::QuadRemeshOptions {
+                    target_faces: *target_faces,
+                    edge_length: *edge_length,
+                    crease_angle: *crease_angle,
+                    guides: guides.clone(),
+                    symmetry_x: *symmetry,
+                };
+                let (result, _) = modelcraft_ops::quad_remesh::quad_remesh(&mesh, &options).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let name = self.scene.unique_name(&format!("{} quads", o.name));
+                let nid = self.scene.add(name, ObjectKind::Mesh { source: Source::Mesh { mesh: Arc::new(result) }, steps: vec![] }, o.parent)?;
+                let n = self.scene.edit(nid)?;
+                n.transform = o.transform;
+                n.material = o.material.clone();
+                n.layer = o.layer;
+                out.created.push(nid);
+            }
             Command::Import { path, up, scale } => {
                 let p = Path::new(path);
                 let kind =
