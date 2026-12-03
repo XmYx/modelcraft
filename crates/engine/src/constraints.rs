@@ -212,6 +212,48 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
             let _ = doc.scene.edit(*target)?;
             report(doc, out);
         }
+        RigCommand::SetShake { target, position, rotation, scale, frequency, seed } => {
+            use modelcraft_scene::constraint::{MAX_SHAKE_DISTANCE, MAX_SHAKE_FREQUENCY, MAX_SHAKE_SCALE, MAX_SHAKE_TURN};
+            need(doc, *target)?;
+            let in_range = |v: f32, max: f32| v.is_finite() && (0.0..=max).contains(&v);
+            if !position.iter().all(|v| in_range(*v, MAX_SHAKE_DISTANCE)) {
+                return invalid(format!("a shake moves 0 to {MAX_SHAKE_DISTANCE} units"));
+            }
+            if !rotation.iter().all(|v| in_range(*v, MAX_SHAKE_TURN)) {
+                return invalid(format!("a shake turns 0 to {MAX_SHAKE_TURN} degrees"));
+            }
+            if !in_range(*scale, MAX_SHAKE_SCALE) {
+                return invalid(format!("a shake changes size by 0 to {MAX_SHAKE_SCALE}"));
+            }
+            if !in_range(*frequency, MAX_SHAKE_FREQUENCY) {
+                return invalid(format!("a shake changes 0 to {MAX_SHAKE_FREQUENCY} times a second"));
+            }
+            let existing = doc.scene.constraints.of(*target).find(|c| matches!(c.kind, ConstraintKind::Shake { .. })).map(|c| c.id);
+            let still = position.iter().chain(rotation).all(|v| *v == 0.0) && *scale == 0.0;
+            let kind = ConstraintKind::Shake {
+                seed: *seed,
+                position: Vec3::from_array(*position),
+                rotation: Vec3::from_array(*rotation),
+                scale: *scale,
+                frequency: *frequency,
+            };
+            match (existing, still) {
+                (Some(id), true) => {
+                    doc.scene.constraints.remove(id);
+                }
+                (None, true) => return invalid("the object does not shake"),
+                (Some(id), false) => {
+                    if let Some(c) = doc.scene.constraints.get_mut(id) {
+                        c.kind = kind;
+                    }
+                }
+                (None, false) => {
+                    doc.scene.constraints.add("Shake", *target, kind)?;
+                }
+            }
+            let _ = doc.scene.edit(*target)?;
+            report(doc, out);
+        }
         RigCommand::SetConstraint { id, weight, enabled, name, source_weights, solver, iterations, pole } => {
             let mut c = constraint(doc, *id)?;
             if let Some(w) = weight {

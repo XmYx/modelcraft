@@ -195,6 +195,23 @@ pub enum RigCommand {
         path: String,
         expr: String,
     },
+    /// Shake `target` about where it would be: up to `position` units along each axis,
+    /// `rotation` degrees about each and `scale` (a fraction) in size, `frequency` times a
+    /// second, the same motion for the same `seed`. One shake per object: this sets it, and all
+    /// amounts zero remove it.
+    SetShake {
+        target: ObjectId,
+        #[serde(default)]
+        position: [f32; 3],
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default)]
+        scale: f32,
+        #[serde(default = "shake_frequency")]
+        frequency: f32,
+        #[serde(default)]
+        seed: u32,
+    },
     /// Change a constraint: weight (the IK/FK blend of an IK constraint), on or off, name,
     /// source weights, solver settings, pole.
     SetConstraint {
@@ -413,6 +430,35 @@ pub enum RigCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Add a muscle to `mesh`'s deformer stack, running from `origin` to `insertion` (usually
+    /// joints): the skin bulges over it as the ends come closer and thins as they part
+    /// (`radius` thick at rest, 15% of its length without one; `bulge` scales it; `slide` lets
+    /// the skin slide over it).
+    AddMuscle {
+        mesh: ObjectId,
+        origin: ObjectId,
+        insertion: ObjectId,
+        #[serde(default)]
+        radius: Option<f32>,
+        #[serde(default = "full")]
+        bulge: f32,
+        #[serde(default = "half")]
+        slide: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change a muscle: radius, bulge, slide, or its rest length to how far apart its ends are now.
+    SetMuscle {
+        id: ObjectId,
+        #[serde(default)]
+        radius: Option<f32>,
+        #[serde(default)]
+        bulge: Option<f32>,
+        #[serde(default)]
+        slide: Option<f32>,
+        #[serde(default)]
+        rest_now: bool,
+    },
     /// Change a corrective shape (blend-shape `target` of `mesh`): its `cone`, its pose set to the
     /// joint's current rotation (`pose_now`), or `clear` to stop driving it (weight 0).
     SetCorrective {
@@ -482,6 +528,10 @@ fn unit_scale() -> f32 {
     1.0
 }
 
+fn shake_frequency() -> f32 {
+    4.0
+}
+
 fn one_weight() -> f32 {
     1.0
 }
@@ -492,6 +542,14 @@ fn two_cells() -> [u32; 3] {
 fn yes() -> bool {
     true
 }
+fn full() -> f32 {
+    1.0
+}
+
+fn half() -> f32 {
+    0.5
+}
+
 fn default_cone() -> f32 {
     60.0
 }
@@ -543,6 +601,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_ik", "Change IK options: id, stretch?, start? and twist? (spline IK), limit? {joint, min [x,y,z], max [x,y,z]} in degrees, clear_limit? (a joint)"),
     ("posed_copy", "Copy a mesh as it looks now (skinned and deformed) into a plain mesh to sculpt a corrective on: mesh, name?"),
     ("add_corrective", "Make a pose-driven corrective blend shape from a sculpted posed copy: mesh, from, joint, cone (degrees, default 60), name?"),
+    (
+        "add_muscle",
+        "Add a muscle that bulges the skin as its ends come closer: mesh, origin, insertion, radius?, bulge (default 1), slide (default 0.5), name?",
+    ),
+    ("set_muscle", "Change a muscle: id, radius?, bulge?, slide?, rest_now? (its ends' distance now becomes its rest length)"),
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
     ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
@@ -575,6 +638,7 @@ impl RigCommand {
             RigCommand::SetDrivenKey { .. } => "Set driven key",
             RigCommand::SetExpression { .. } => "Set expression",
             RigCommand::SetDrivenKeyCurve { .. } => "Driven key curve",
+            RigCommand::SetShake { .. } => "Shake",
             RigCommand::SetConstraint { .. } => "Constraint settings",
             RigCommand::RemoveConstraint { .. } => "Remove constraint",
             RigCommand::MatchIk { .. } => "Match IK and FK",
@@ -597,6 +661,8 @@ impl RigCommand {
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
             RigCommand::PosedCopy { .. } => "Copy posed mesh",
+            RigCommand::AddMuscle { .. } => "Add muscle",
+            RigCommand::SetMuscle { .. } => "Muscle settings",
             RigCommand::AddCorrective { .. } => "Add corrective shape",
             RigCommand::SetCorrective { .. } => "Corrective shape",
         }
@@ -644,6 +710,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetDrivenKey { .. }
         | RigCommand::SetExpression { .. }
         | RigCommand::SetDrivenKeyCurve { .. }
+        | RigCommand::SetShake { .. }
         | RigCommand::SetConstraint { .. }
         | RigCommand::RemoveConstraint { .. }
         | RigCommand::MatchIk { .. }
@@ -659,6 +726,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
+        RigCommand::AddMuscle { .. } | RigCommand::SetMuscle { .. } => return crate::muscle::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::Retarget { from, to, map, start, end, step, rest_frame, translate } => {

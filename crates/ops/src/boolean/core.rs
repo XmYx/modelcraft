@@ -31,6 +31,10 @@ pub struct Stats {
 pub struct Outcome {
     pub mesh: TriMesh,
     pub stats: Stats,
+    /// The edges of the result along the intersection curve (result vertex numbers).
+    pub cut_edges: Vec<[u32; 2]>,
+    /// For each result vertex of the first part, the vertex of the first mesh it is, if any.
+    pub origin: Vec<Option<u32>>,
 }
 
 struct Rec {
@@ -41,14 +45,58 @@ struct Rec {
     inside: Option<bool>,
 }
 
+/// How a run treats its two meshes and what it keeps.
+#[derive(Clone, Debug)]
+pub(crate) struct Plan {
+    /// One combination per part of the result; parts share no vertices (a slice keeps both
+    /// sides as separate shells).
+    pub parts: Vec<BoolOp>,
+    /// Which of the two meshes may be open.
+    pub open: [bool; 2],
+    /// Keep faces of the second mesh (false: it only cuts the first).
+    pub keep_b: bool,
+    /// Both meshes index one vertex list (two face sets of one mesh): triangles that share a
+    /// vertex do not cross, and a shared vertex is one vertex of the result.
+    pub same_mesh: bool,
+    /// The result must be a closed surface (otherwise every edge on at most two faces).
+    pub closed: bool,
+    /// The two meshes must cross somewhere.
+    pub must_cross: bool,
+    /// Patch numbers of the second mesh start here (default: after the first mesh's).
+    pub patch_offset: Option<u32>,
+    /// What the two meshes are called in messages.
+    pub names: [&'static str; 2],
+}
+
+impl Plan {
+    /// Two closed meshes, one combination.
+    pub fn closed(op: BoolOp) -> Plan {
+        Plan {
+            parts: vec![op],
+            open: [false, false],
+            keep_b: true,
+            same_mesh: false,
+            closed: true,
+            must_cross: false,
+            patch_offset: None,
+            names: ["the first mesh", "the second mesh"],
+        }
+    }
+}
+
 /// Combine two closed meshes. The first attempt works on the meshes as given; if the result is
 /// not a closed surface (a configuration the exact predicates resolved in a way the floating
 /// point geometry could not follow) the second mesh is nudged by a tiny, fixed amount and the run
 /// repeated, twice at most.
 pub fn boolean(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits) -> Result<Outcome, BoolError> {
+    boolean_plan(a, b, &Plan::closed(op), limits)
+}
+
+/// [`boolean`] under any [`Plan`].
+pub(crate) fn boolean_plan(a: &TriMesh, b: &TriMesh, plan: &Plan, limits: &Limits) -> Result<Outcome, BoolError> {
     let mut last = BoolError::Inconsistent("no attempt ran".into());
     for (attempt, nudge) in [0.0f64, 3e-6, 4.1e-5].into_iter().enumerate() {
-        match run(a, b, op, limits, nudge, attempt) {
+        match run(a, b, plan, limits, nudge, attempt) {
             Ok(o) => return Ok(o),
             Err(e @ (BoolError::Inconsistent(_) | BoolError::NotClosed(_))) => last = e,
             Err(e) => return Err(e),
@@ -57,9 +105,10 @@ pub fn boolean(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits) -> Result<
     Err(last)
 }
 
-fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attempt: usize) -> Result<Outcome, BoolError> {
+fn run(a: &TriMesh, b: &TriMesh, plan: &Plan, limits: &Limits, nudge: f64, attempt: usize) -> Result<Outcome, BoolError> {
+    let first_op = plan.parts.first().copied().unwrap_or(BoolOp::Union);
     let mut b = b.clone();
-    let mut sa = Solid::prepare(a, limits, "the first mesh")?;
+    let mut sa = Solid::prepare_as(a, limits, plan.names[0], plan.open[0])?;
     if nudge != 0.0 {
         // Faces that lie in one plane (boxes that share a face, say) have no geometric answer: the
         // second mesh is moved a hair, towards the first when the result should merge or cut
@@ -69,13 +118,13 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
         let d = (hi - lo).max_element().max(1e-12) * nudge;
         let centre = |p: &[Vec3]| p.iter().map(|v| v.as_dvec3()).sum::<DVec3>() / p.len().max(1) as f64;
         let toward = (centre(&a.positions) - centre(&b.positions)).normalize_or_zero();
-        let toward = if op == BoolOp::Intersect { -toward } else { toward };
+        let toward = if first_op == BoolOp::Intersect { -toward } else { toward };
         let dir = (toward * 0.8 + DVec3::new(0.577_350_3, std::f64::consts::FRAC_1_SQRT_2, 0.408_248_3) * 0.2).normalize_or_zero() * d;
         for p in &mut b.positions {
             *p += dir.as_vec3();
         }
     }
-    let mut sb = Solid::prepare(&b, limits, "the second mesh")?;
+    let mut sb = Solid::prepare_as(&b, limits, plan.names[1], plan.open[1])?;
     let (na, nb) = (sa.pos.len() as u32, sb.pos.len() as u32);
     let (lo_a, hi_a) = bounds(&sa.pos);
     let (lo_b, hi_b) = bounds(&sb.pos);
@@ -88,7 +137,24 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
     sa.snap(lo, cell, 0)?;
     sb.snap(lo, cell, na)?;
     let base = na + nb;
-    let arr = arrange(&sa, &sb, base, limits)?;
+    let arr = arrange(&sa, &sb, base, limits, plan.same_mesh)?;
+    if plan.must_cross && arr.segments.is_empty() {
+        return Err(BoolError::Open(format!("{} does not cross {}", plan.names[1], plan.names[0])));
+    }
+    // An open edge that ends inside the other surface leaves a cut that stops in the middle of a
+    // face: the two sides of it cannot be told apart, so the faces there cannot be kept.
+    for v in &arr.verts {
+        let (edge_solid, kept) = match v.side {
+            Side::B => (&sb, true),
+            Side::A => (&sa, plan.keep_b),
+        };
+        if kept && edge_solid.boundary.get(v.edge as usize).copied().unwrap_or(false) {
+            let (edge_of, through) = if v.side == Side::B { (plan.names[1], plan.names[0]) } else { (plan.names[0], plan.names[1]) };
+            return Err(BoolError::Open(format!(
+                "an open edge of {edge_of} ends inside {through}: it must reach all the way across, so that it cuts {through} into separate parts"
+            )));
+        }
+    }
     let solids = [&sa, &sb];
     let pos = |id: u32| -> DVec3 {
         if id < na {
@@ -102,9 +168,10 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
     let mut stats = Stats { triangle_pairs: arr.pairs_tested, crossings: arr.verts.len(), ..Stats::default() };
     stats.attempt = attempt;
 
-    // Cut every triangle.
+    // Cut every triangle of the meshes whose faces may be kept.
     let mut recs: Vec<Rec> = Vec::new();
-    for side in [Side::A, Side::B] {
+    let sides: &[Side] = if plan.keep_b { &[Side::A, Side::B] } else { &[Side::A] };
+    for &side in sides {
         let solid = solids[side.index()];
         let offset = if side == Side::A { 0 } else { na };
         for t in 0..solid.tris.len() as u32 {
@@ -164,13 +231,15 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
             }
         }
     }
-    // Spread across the uncut edges.
+    // Spread across the uncut edges (an open mesh's own open edges have nothing across).
+    let open_side = [sa.is_open(), sb.is_open()];
     let links = |i: usize, recs: &[Rec]| -> Result<Vec<usize>, BoolError> {
         let mut v = Vec::new();
         for e in &recs[i].piece.edges {
             if e.kind == Kind::Boundary {
                 match across.get(&(e.to, e.from)) {
                     Some(j) => v.push(*j),
+                    None if open_side[recs[i].side.index()] => {}
                     None => return Err(BoolError::Inconsistent("a piece's edge has no neighbour".into())),
                 }
             }
@@ -191,7 +260,9 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
             }
         }
     }
-    // Whatever no cut reaches is wholly inside or wholly outside: ask the winding number.
+    // Whatever no cut reaches is wholly inside or wholly outside: ask the winding number. Behind
+    // an open sheet it is positive, in front negative, so half of a closed mesh's value decides
+    // a closed mesh and a quarter an open one.
     let mut work: u64 = 0;
     let mut visited = vec![false; recs.len()];
     for start in 0..recs.len() {
@@ -212,6 +283,7 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
         }
         let side = recs[start].side;
         let other = solids[side.other().index()];
+        let threshold = if other.is_open() { 0.25 } else { 0.5 };
         // The corner point farthest from the other surface says it most reliably.
         let mut best: Option<(f64, bool)> = None;
         for i in members.iter().take(16) {
@@ -223,7 +295,7 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
             stats.winding_queries += 1;
             let (w, away) = other.probe(pos(c));
             if best.is_none_or(|(d, _)| away > d) {
-                best = Some((away, w > 0.5));
+                best = Some((away, w > threshold));
             }
         }
         let label = best.is_some_and(|(_, l)| l);
@@ -232,57 +304,78 @@ fn run(a: &TriMesh, b: &TriMesh, op: BoolOp, limits: &Limits, nudge: f64, attemp
         }
     }
 
-    // Keep what the operation wants.
+    // Keep what the operation wants, part by part.
     let uvs = solids[0].uvs.is_some() && solids[1].uvs.is_some();
-    let patch_offset = sa.patches.iter().copied().max().map_or(0, |m| m.saturating_add(1));
+    let patch_offset = plan.patch_offset.unwrap_or_else(|| sa.patches.iter().copied().max().map_or(0, |m| m.saturating_add(1)));
     let mut out = TriMesh { uvs: uvs.then(Vec::new), ..TriMesh::default() };
-    let mut remap: HashMap<u32, u32> = HashMap::new();
-    for r in &recs {
-        let inside = r.inside.unwrap_or(false);
-        let (keep, flip) = match (op, r.side, inside) {
-            (BoolOp::Union, _, false) => (true, false),
-            (BoolOp::Intersect, _, true) => (true, false),
-            (BoolOp::Subtract, Side::A, false) => (true, false),
-            (BoolOp::Subtract, Side::B, true) => (true, true),
-            _ => (false, false),
-        };
-        if !keep {
-            continue;
-        }
-        let solid = solids[r.side.index()];
-        let patch = solid.patches[r.tri as usize].saturating_add(if r.side == Side::B { patch_offset } else { 0 });
-        let parent = solid.tris[r.tri as usize];
-        let offset = if r.side == Side::A { 0 } else { na };
-        let parent_ids = [parent[0] + offset, parent[1] + offset, parent[2] + offset];
-        for t in &r.piece.tris {
-            let mut ids = *t;
-            let mut corner_uv = [Vec2::ZERO; 3];
-            if let Some(u) = &solid.uvs {
+    let mut origin: Vec<Option<u32>> = Vec::new();
+    let mut cut_edges: Vec<[u32; 2]> = Vec::new();
+    // One mesh in two face sets: a vertex of the second is the same vertex of the first.
+    let canonical = |id: u32| -> u32 { if plan.same_mesh && id >= na && id < base && id - na < na { id - na } else { id } };
+    for (part, op) in plan.parts.iter().enumerate() {
+        let mut remap: HashMap<u32, u32> = HashMap::new();
+        for r in &recs {
+            let inside = r.inside.unwrap_or(false);
+            let (keep, flip) = match (op, r.side, inside) {
+                (BoolOp::Union, _, false) => (true, false),
+                (BoolOp::Intersect, _, true) => (true, false),
+                (BoolOp::Subtract, Side::A, false) => (true, false),
+                (BoolOp::Subtract, Side::B, true) => (true, true),
+                _ => (false, false),
+            };
+            if !keep {
+                continue;
+            }
+            let solid = solids[r.side.index()];
+            let patch = solid.patches[r.tri as usize].saturating_add(if r.side == Side::B { patch_offset } else { 0 });
+            let parent = solid.tris[r.tri as usize];
+            let offset = if r.side == Side::A { 0 } else { na };
+            let parent_ids = [parent[0] + offset, parent[1] + offset, parent[2] + offset];
+            let mut map = |v: u32, out: &mut TriMesh, origin: &mut Vec<Option<u32>>| -> u32 {
+                let key = canonical(v);
+                *remap.entry(key).or_insert_with(|| {
+                    out.positions.push(pos(key).as_vec3());
+                    origin.push((part == 0 && key < na).then_some(key));
+                    (out.positions.len() - 1) as u32
+                })
+            };
+            for t in &r.piece.tris {
+                let mut ids = *t;
+                let mut corner_uv = [Vec2::ZERO; 3];
+                if let Some(u) = &solid.uvs {
+                    for (k, v) in ids.iter().enumerate() {
+                        corner_uv[k] = uv_at(solid, r.tri as usize, &parent_ids, *v, pos(*v), u);
+                    }
+                }
+                if flip {
+                    ids.swap(1, 2);
+                    corner_uv.swap(1, 2);
+                }
+                let mut mapped = [0u32; 3];
                 for (k, v) in ids.iter().enumerate() {
-                    corner_uv[k] = uv_at(solid, r.tri as usize, &parent_ids, *v, pos(*v), u);
+                    mapped[k] = map(*v, &mut out, &mut origin);
+                }
+                out.tris.push(mapped);
+                out.patches.push(patch);
+                if let Some(u) = &mut out.uvs {
+                    u.push(corner_uv);
                 }
             }
-            if flip {
-                ids.swap(1, 2);
-                corner_uv.swap(1, 2);
-            }
-            let mut mapped = [0u32; 3];
-            for (k, v) in ids.iter().enumerate() {
-                mapped[k] = *remap.entry(*v).or_insert_with(|| {
-                    out.positions.push(pos(*v).as_vec3());
-                    (out.positions.len() - 1) as u32
-                });
-            }
-            out.tris.push(mapped);
-            out.patches.push(patch);
-            if let Some(u) = &mut out.uvs {
-                u.push(corner_uv);
+            for e in &r.piece.edges {
+                if matches!(e.kind, Kind::Cut { .. }) {
+                    cut_edges.push([map(e.from, &mut out, &mut origin), map(e.to, &mut out, &mut origin)]);
+                }
             }
         }
     }
-    collapse_coincident(&mut out);
-    check_closed(&out)?;
-    Ok(Outcome { mesh: out, stats })
+    collapse_coincident(&mut out, &mut cut_edges);
+    if plan.closed {
+        check_closed(&out)?;
+    } else {
+        check_manifold(&out)?;
+    }
+    origin.resize(out.positions.len(), None);
+    Ok(Outcome { mesh: out, stats, cut_edges, origin })
 }
 
 fn bounds(p: &[DVec3]) -> (DVec3, DVec3) {
@@ -332,7 +425,7 @@ fn uv_at(solid: &Solid, t: usize, parent: &[u32; 3], v: u32, p: DVec3, uvs: &[[V
 /// Two crossing vertices that land on exactly the same point (a cut passing through a mesh's
 /// edge) leave triangles with a side of no length, which have no normal for the next operation.
 /// Such a pair is made one vertex, which drops those triangles and keeps the surface closed.
-fn collapse_coincident(m: &mut TriMesh) {
+fn collapse_coincident(m: &mut TriMesh, edges: &mut [[u32; 2]]) {
     for _ in 0..m.tris.len().min(64) {
         let mut merge: Option<(u32, u32)> = None;
         for t in &m.tris {
@@ -348,6 +441,11 @@ fn collapse_coincident(m: &mut TriMesh) {
             }
         }
         let Some((keep, gone)) = merge else { return };
+        for v in edges.iter_mut().flatten() {
+            if *v == gone {
+                *v = keep;
+            }
+        }
         let mut kept: Vec<usize> = Vec::with_capacity(m.tris.len());
         for (i, t) in m.tris.iter_mut().enumerate() {
             for v in t.iter_mut() {
@@ -384,6 +482,24 @@ fn check_closed(m: &TriMesh) -> Result<(), BoolError> {
     for ((a, b), n) in &count {
         if *n != 1 || count.get(&(*b, *a)) != Some(&1) {
             return Err(BoolError::NotClosed("the result is not a closed, manifold surface".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Every directed edge of the result at most once, and its opposite at most once: an open
+/// surface, but one every edge of which is on one or two faces that agree on their winding.
+fn check_manifold(m: &TriMesh) -> Result<(), BoolError> {
+    let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::with_capacity(m.tris.len() * 3);
+    for t in &m.tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if a == b {
+                return Err(BoolError::NotClosed("a result triangle has a repeated vertex".into()));
+            }
+            if !seen.insert((a, b)) {
+                return Err(BoolError::NotClosed("an edge of the result is on more than two faces".into()));
+            }
         }
     }
     Ok(())

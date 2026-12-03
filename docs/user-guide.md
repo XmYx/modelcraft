@@ -886,9 +886,20 @@ Every object has a material in Properties (Material page): base colour, metallic
 plus coat, sheen, transmission, index of refraction, emission, and the tint light takes inside a
 transparent object (a colour and a distance, so water and tinted glass darken with depth).
 
+**Subsurface** lets light go into the object and scatter inside before it comes out somewhere
+else, as in skin, marble, milk and wax: thin parts glow when lit from behind and shadow edges turn
+soft and coloured. **Subsurface colour** is the colour the object shows; **Subsurface distance**
+is how far light travels inside before it scatters, in scene units; **Distance by colour**
+stretches that distance per channel (in skin red goes furthest); **Scatter direction** makes the
+light inside scatter backwards (below 0) or onwards (above 0). The object should be closed. Only
+renders show it; the viewport and exported files show the base colour.
+
 - **Copy Material to Selection** puts the active object's material onto the others.
 - **Material Preset: Water**, **Material Preset: Sea water** and **Material Preset: Clear glass**
-  (Rendering menu, Create ▸ Materials) set the whole selection.
+  (Rendering menu, Create ▸ Materials) set the whole selection, in one undo step. So do
+  **Skin**, **Marble** and **Milk**, from laboratory measurements of those substances for a scene
+  measured in metres (scale **Subsurface distance** with your model if it is not), and **Jade
+  wax**, a green translucent chosen by eye.
 - A MaterialCraft `.mcmat` file can be linked on a material; the path tracer reads its base colour,
   roughness, metallic, normal, height and opacity maps. The viewport shows the flat colour.
 
@@ -1196,8 +1207,8 @@ intensity and keys, and are drawn in the viewport. Any object with emission ligh
 - Render Settings (Quality page) caps the light bounces in total and by kind (diffuse, glossy,
   transmission) and the brightest indirect sample.
 
-Not available yet: adaptive sampling, motion blur, subsurface scattering, render-time
-displacement, light linking and per-light outputs.
+Not available yet: adaptive sampling, motion blur, render-time displacement, light linking and
+per-light outputs.
 
 ### Render Settings and the frame queue
 

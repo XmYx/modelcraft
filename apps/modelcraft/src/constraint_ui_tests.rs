@@ -227,3 +227,43 @@ fn a_driven_key_curve_is_edited_key_by_key_from_properties() {
     h.run();
     assert_eq!(curve(&h).first().map(|k| k.0), Some(1.0));
 }
+
+#[test]
+fn shake_from_the_palette_moves_the_object_and_its_fields_change_it() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let cube = h.state().selection[0];
+    palette(&mut h, "Shake");
+    assert!(h.state().status.contains("1 objects shake"), "{}", h.state().status);
+    assert!(matches!(h.state().doc.scene.constraints.list()[0].kind, ConstraintKind::Shake { .. }));
+    // Again: it already shakes, so nothing is added.
+    palette(&mut h, "Shake");
+    assert_eq!(h.state().status, "Select objects that do not shake yet");
+    assert_eq!(h.state().doc.scene.constraints.list().len(), 1);
+    // A whole unit along X from the Properties field, one undo step.
+    let undo = h.state().doc.undo.len();
+    set(&mut h, "Shake move along X", 1.0);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    let moved: Vec<f32> = (0..24)
+        .map(|f| {
+            h.state_mut().doc.set_frame(f64::from(f));
+            h.run();
+            pos(&h, cube).x
+        })
+        .collect();
+    assert!(moved.iter().all(|x| x.abs() <= 1.0 + 1e-4));
+    assert!(moved.iter().any(|x| x.abs() > 0.1), "{moved:?}");
+    for name in ["Shake turn about Y", "Shake size change", "Shake changes a second"] {
+        h.get_by_role_and_label(Role::SpinButton, name);
+    }
+    let before = match h.state().doc.scene.constraints.list()[0].kind {
+        ConstraintKind::Shake { seed, .. } => seed,
+        _ => unreachable!(),
+    };
+    h.get_by_role_and_label(Role::Button, "Another pattern for Shake").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(matches!(h.state().doc.scene.constraints.list()[0].kind, ConstraintKind::Shake { seed, .. } if seed == before.wrapping_add(1)));
+}
