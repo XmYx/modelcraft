@@ -155,7 +155,11 @@ pub fn run(app: &mut ModelApp, a: ProcAction) {
             }
             Some(id) => {
                 if app.run(Command::BindWrap { id }) {
-                    app.status = tl!("Bound: the mesh now follows its target as it moves and changes");
+                    app.status = if a == ProcAction::BindWire {
+                        tl!("Wire bound: the mesh near the spline now follows it")
+                    } else {
+                        tl!("Wrap bound: the mesh now follows its target")
+                    };
                 }
             }
         },
