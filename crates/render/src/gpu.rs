@@ -139,9 +139,10 @@ impl GpuMesh {
     }
 
     /// Overwrite indices `first..first + indices.len()`. Returns false, writing nothing, when the
-    /// range is empty or does not fit the buffer.
+    /// range is empty or does not fit the buffer, or when an index names a vertex past the vertex
+    /// buffer (it would draw whatever lies there).
     pub fn update_indices(&self, queue: &wgpu::Queue, first: usize, indices: &[u32]) -> bool {
-        if !range_fits(first, indices.len(), self.index_capacity) {
+        if !range_fits(first, indices.len(), self.index_capacity) || !indices_fit(indices, self.vertex_capacity) {
             return false;
         }
         let Some(offset) = first.checked_mul(std::mem::size_of::<u32>()).and_then(|o| u64::try_from(o).ok()) else { return false };
@@ -160,6 +161,11 @@ impl GpuMesh {
         self.index_count = index_count;
         true
     }
+}
+
+/// True when every index names a vertex below `vertex_capacity`.
+pub fn indices_fit(indices: &[u32], vertex_capacity: usize) -> bool {
+    indices.iter().all(|i| usize::try_from(*i).is_ok_and(|i| i < vertex_capacity))
 }
 
 /// What fills a vertex buffer where there is no vertex yet.
@@ -825,6 +831,14 @@ mod tests {
     }
 
     #[test]
+    fn indices_fit_only_below_the_vertex_capacity() {
+        assert!(indices_fit(&[0, 1, 7], 8));
+        assert!(!indices_fit(&[0, 8], 8));
+        assert!(!indices_fit(&[u32::MAX], 8));
+        assert!(indices_fit(&[], 0));
+    }
+
+    #[test]
     fn a_growable_mesh_refuses_writes_past_its_capacity_when_a_gpu_is_present() {
         let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
@@ -838,6 +852,7 @@ mod tests {
         assert!(g.update_indices(&queue, 3, &[0, 2, 3, 3, 4, 5]));
         assert!(!g.update_indices(&queue, 10, &[0, 1, 2]));
         assert!(!g.update_indices(&queue, 0, &[]));
+        assert!(!g.update_indices(&queue, 0, &[0, 1, 8]), "an index past the vertex buffer is refused");
         assert!(g.set_counts(6, 9));
         assert_eq!((g.vertex_count, g.index_count()), (6, 9));
         assert!(!g.set_counts(9, 9));

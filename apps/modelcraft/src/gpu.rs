@@ -359,6 +359,8 @@ impl GpuState {
     pub fn sync_sculpt(&mut self, s: &mut SculptSession) {
         let t0 = std::time::Instant::now();
         let n = s.mesh.vertex_count();
+        // The vertex count on the GPU before this update (vertices past it were never written).
+        let prev = self.sculpt.as_ref().map_or(n, |(_, _, count, _)| *count);
         let dirty_tris = s.mesh.take_dirty_triangles();
         let same = self.sculpt.as_ref().is_some_and(|(id, step, _, _)| *id == s.id.0 && *step == s.step_id) && self.sculpt_view.0 == s.mesh.view_rev();
         let topology = self.sculpt.as_ref().is_some_and(|(_, _, count, _)| *count != n) || !dirty_tris.is_empty();
@@ -414,7 +416,7 @@ impl GpuState {
         } else if let Some((_, _, _, g)) = &self.sculpt {
             let mut total = 0;
             let patch = &self.sculpt_view.1;
-            for (start, len) in s.mesh.take_dirty_chunks() {
+            for (start, len) in vertex_ranges(s.mesh.take_dirty_chunks(), prev, n) {
                 let verts: Vec<MeshVertex> = (start..start + len)
                     .map(|i| MeshVertex {
                         patch: patch.get(i).copied().unwrap_or(0.0),
@@ -431,6 +433,26 @@ impl GpuState {
         }
         self.upload_ms = t0.elapsed().as_secs_f32() * 1000.0;
     }
+}
+
+/// The vertex ranges to upload after the sculpt mesh changed in place: the chunks it reports
+/// dirty, plus every vertex appended since the last upload (`prev..n`) whether or not its chunk
+/// was marked, clipped to `n`, sorted and merged. Without the appended range a new triangle could
+/// draw a vertex that was never written (the buffer's filler at the origin).
+fn vertex_ranges(mut ranges: Vec<(usize, usize)>, prev: usize, n: usize) -> Vec<(usize, usize)> {
+    if n > prev {
+        ranges.push((prev, n - prev));
+    }
+    let mut ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|(s, l)| *l > 0 && *s < n).map(|(s, l)| (s, l.min(n - s))).collect();
+    ranges.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (s, l) in ranges {
+        match out.last_mut() {
+            Some((ps, pl)) if s <= ps.saturating_add(*pl) => *pl = (ps.saturating_add(*pl)).max(s.saturating_add(l)) - *ps,
+            _ => out.push((s, l)),
+        }
+    }
+    out
 }
 
 /// True when the sculpt mesh shows no patches and hides nothing: [`sculpt_view`] then lists
@@ -505,6 +527,20 @@ mod tests {
     use super::*;
     use modelcraft_engine::ops::primitives::Primitive;
     use modelcraft_engine::sculpt::SculptMesh;
+
+    #[test]
+    fn appended_vertices_are_uploaded_even_when_no_chunk_names_them() {
+        // Nothing marked dirty, ten vertices appended: the new ones are written.
+        assert_eq!(vertex_ranges(Vec::new(), 100, 110), vec![(100, 10)]);
+        // Chunks that overlap or touch the appended range merge into one write.
+        assert_eq!(vertex_ranges(vec![(64, 64)], 100, 140), vec![(64, 76)]);
+        assert_eq!(vertex_ranges(vec![(0, 64), (64, 36)], 100, 120), vec![(0, 120)]);
+        // Apart ranges stay apart and sorted; nothing reaches past the vertex count.
+        assert_eq!(vertex_ranges(vec![(256, 64), (0, 64)], 300, 300), vec![(0, 64), (256, 44)]);
+        assert_eq!(vertex_ranges(vec![(400, 64), (10, 0)], 300, 300), Vec::<(usize, usize)>::new());
+        // A mesh that lost vertices uploads only what is left.
+        assert_eq!(vertex_ranges(vec![(0, 64)], 100, 50), vec![(0, 50)]);
+    }
 
     #[test]
     fn live_detail_changes_are_written_in_place_only_while_they_fit() {
