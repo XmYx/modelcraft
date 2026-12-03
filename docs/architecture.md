@@ -177,6 +177,10 @@ Gaps found, to raise in craft-libs rather than copy:
 - No shared mesh-processing crate on main (craft-libs #1233 `craft-mesh-ops` is open): ModelCraft's
   half-edge mesh, subdivision and validated polygon operations are candidates to contribute there,
   next to its tangents, UV unwrap and BVH. Its `OrbitCamera` and ours should converge.
+- `craft-materialx` reads MaterialX (OpenPBR, Standard Surface, glTF PBR) and is used by
+  `modelcraft-formats::materialx`, but its writer (`write_open_pbr`) writes texture inputs only:
+  a material's own numbers (base colour, metalness, roughness, coat…) cannot be written, so
+  ModelCraft does not export MaterialX yet. API gap to raise there: constant inputs in the writer.
 - RFC-0032 (`craft-pbr`, `craft-raster3d`): ModelCraft can be the second consumer for headless
   renders, thumbnails and the no-GPU fallback. Our material is the glTF metallic-roughness core it
   names.

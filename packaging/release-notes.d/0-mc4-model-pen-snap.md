@@ -1,0 +1,2 @@
+- The spline Pen Tool snaps new and dragged points to other splines' points, to other objects' vertices, edges and surfaces, and to the grid while Snap is on; drag a box to select spline points (Shift adds, Ctrl takes away), or use Select All, No or Invert Points and Move Points by Numbers.
+- Quad Strip Pen: click pairs of points and each pair adds a quad joined to the one before, as one undo step; the Polygon Pen also snaps to other objects.

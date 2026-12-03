@@ -27,6 +27,7 @@ const MAX_ROWS: usize = 400;
 pub enum AnimView {
     Sheet,
     Curves,
+    Clips,
 }
 
 /// A tangent handle being dragged in the Curve Editor.
@@ -71,6 +72,8 @@ pub struct AnimUi {
     pub value_range: Option<(f64, f64)>,
     /// Draw the selected moving objects at the frames around the current one.
     pub ghosts: bool,
+    /// Keep evaluated meshes by frame so playback after the first pass reads them back.
+    pub cached: bool,
     /// Where a box selection in the Key Sheet or Curve Editor started.
     pub box_from: Option<Pos2>,
     /// The value range the Curve Editor showed last (what the zoom buttons start from).
@@ -100,6 +103,7 @@ impl Default for AnimUi {
             clipboard: Vec::new(),
             value_range: None,
             ghosts: false,
+            cached: false,
             box_from: None,
             fitted_values: (-1.0, 1.0),
         }
@@ -130,11 +134,16 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    ExportPointCache,
+    MakeClip,
+    CachedPlayback,
+    ClearPlaybackCache,
     CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 21] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[AnimAction] = &[
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -155,6 +164,10 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::ExportPointCache,
+        AnimAction::MakeClip,
+        AnimAction::CachedPlayback,
+        AnimAction::ClearPlaybackCache,
         AnimAction::CameraSequencer,
     ];
 
@@ -180,7 +193,11 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::CachedPlayback => tl!("Cached Playback"),
+            AnimAction::ClearPlaybackCache => tl!("Clear Playback Cache"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::ExportPointCache => tl!("Export Point Cache…"),
+            AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
     }
 
@@ -206,7 +223,11 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::CachedPlayback => "anim.cached_playback",
+            AnimAction::ClearPlaybackCache => "anim.clear_playback_cache",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::ExportPointCache => "anim.export_point_cache",
+            AnimAction::MakeClip => "anim.make_clip",
         }
     }
 
@@ -232,6 +253,10 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
+            | AnimAction::ExportPointCache
+            | AnimAction::MakeClip
+            | AnimAction::CachedPlayback
+            | AnimAction::ClearPlaybackCache
             | AnimAction::CameraSequencer => return None,
         })
     }
@@ -335,6 +360,38 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
+        AnimAction::ExportPointCache => {
+            if app.active().is_none() {
+                app.status = tl!("Select the object whose points to cache");
+                return;
+            }
+            let path = rfd::FileDialog::new()
+                .add_filter(tl!("Alembic"), &["abc"])
+                .add_filter(tl!("ModelCraft point cache"), &["mcpc"])
+                .set_file_name("cache.abc")
+                .save_file();
+            if let Some(path) = path {
+                export_point_cache(app, &path);
+            }
+        }
+        AnimAction::MakeClip => {
+            crate::clips_ui::make_clip(app);
+            app.anim.open = true;
+            app.anim.view = AnimView::Clips;
+        }
+        AnimAction::CachedPlayback => {
+            app.anim.cached = !app.anim.cached;
+            sync_cache(app);
+            app.status = if app.anim.cached {
+                tl!("Cached playback on: frames played once play back from memory until something changes")
+            } else {
+                tl!("Cached playback off; its memory is freed")
+            };
+        }
+        AnimAction::ClearPlaybackCache => {
+            app.doc.eval.clear_playback_cache();
+            app.status = tl!("Playback cache cleared");
+        }
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
@@ -419,8 +476,45 @@ fn shown_objects(app: &ModelApp) -> Vec<ObjectId> {
 // ---------------------------------------------------------------- playback
 
 /// Advance playback; called once per drawn frame.
+/// Write the active object's points over the playback range to `path`: an Alembic archive for
+/// `.abc` (in world space, for other applications), else a `.mcpc` cache in the object's space.
+pub fn export_point_cache(app: &mut ModelApp, path: &std::path::Path) {
+    let Some(id) = app.active() else {
+        app.status = tl!("Select the object whose points to cache");
+        return;
+    };
+    let time = app.doc.scene.anim.time;
+    let abc = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("abc"));
+    let bytes = if abc {
+        app.doc.bake_points_abc(id, time.start, time.end, 1.0, true)
+    } else {
+        app.doc.bake_points(id, time.start, time.end, 1.0, false).and_then(|c| c.to_bytes().map_err(|e| modelcraft_engine::EngineError::Invalid(e.to_string())))
+    };
+    app.status = match bytes.map(|b| craft_atomic::atomic_write(path, &b).map(|_| b.len())) {
+        Ok(Ok(n)) => crate::tlf!("Point cache written to {path} ({kb} KB)", path = path.display().to_string(), kb = n / 1024),
+        Ok(Err(e)) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+        Err(e) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+    };
+}
+
+/// Keep the evaluator's playback cache in step with the switch (a newly opened document starts
+/// without one).
+fn sync_cache(app: &mut ModelApp) {
+    let on = app.doc.eval.playback_cache().is_some();
+    if app.anim.cached && !on {
+        app.doc.eval.set_playback_cache(Some(modelcraft_engine::scene::playback::DEFAULT_BUDGET));
+    } else if !app.anim.cached && on {
+        app.doc.eval.set_playback_cache(None);
+    }
+    // Results kept by frame are only trusted while playback runs (a drag edits the scene
+    // without a command, so it must not be answered from them).
+    let stamp = (app.anim.cached && app.anim.playback.playing).then_some(app.doc.edits);
+    app.doc.eval.set_playback_running(stamp);
+}
+
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     crate::sound_ui::tick(app);
+    sync_cache(app);
     // Keys that no longer exist (undo, deleted objects) leave the selection.
     let anim = &app.doc.scene.anim;
     app.anim.selected.retain(|k| anim.curve(k.id, &k.path).is_some_and(|c| c.key_at(k.frame).is_some()));
@@ -559,7 +653,7 @@ fn number(ui: &mut egui::Ui, name: String, current: f64, speed: f64, range: Opti
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Animate"), |ui| {
-        for a in AnimAction::ALL {
+        for &a in AnimAction::ALL {
             let action = crate::actions::Action::Anim(a);
             let b = egui::Button::new(action.label()).shortcut_text(action.shortcut_text(app));
             if ui.add(b).clicked() {
@@ -576,6 +670,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
+        crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
         transport(app, ui);
         key_fields(app, ui);
         ui.separator();
@@ -586,6 +681,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         match app.anim.view {
             AnimView::Sheet => sheet(app, ui, &axis, &rows),
             AnimView::Curves => curves(app, ui, &axis, &rows),
+            AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
         }
     });
 }
@@ -650,9 +746,16 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
         attribute_keying(app, ui);
         ui.separator();
+        let mut cached = app.anim.cached;
+        if ui.checkbox(&mut cached, tl!("Cached Playback")).changed() {
+            act(app, AnimAction::CachedPlayback);
+        }
+        if let Some(c) = app.doc.eval.playback_cache() {
+            ui.label(RichText::new(crate::tlf!("{count} cached, {mb} MB", count = c.len(), mb = c.used() / 1_048_576)).color(theme::text_dim()).small());
+        }
         layer_controls(app, ui);
         ui.separator();
-        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor"))] {
+        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }
