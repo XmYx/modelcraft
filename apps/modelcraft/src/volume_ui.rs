@@ -197,7 +197,8 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
     });
     let mut voxel = grid.voxel();
     ui.horizontal(|ui| {
-        let r = drag(ui, &mut voxel, (voxel * 0.05).max(1e-4), MIN_VOXEL..=MAX_VOXEL, tl!("Voxel size"));
+        let speed = (voxel * 0.05).max(1e-4);
+        let r = drag(ui, &mut voxel, speed, MIN_VOXEL..=MAX_VOXEL, tl!("Voxel size"));
         // Resampling runs once, when the value is set; dragging shows the number only.
         commit_edit(app, &r, |_| {}, || Command::Volume(change(id, |ch| ch.voxel = Some(voxel))), id);
     });
