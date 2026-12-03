@@ -695,6 +695,18 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
         let mut first_clone: Option<u32> = None;
         let data = trace_mesh(&inst.source);
+        // Each clone is still a copy of its source here (until the path tracer instances them):
+        // refuse a generator that cannot fit before copying any of it, and say which one.
+        let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
+        if b.triangle_count().saturating_add(copies) > craft_render_core::scene::MAX_TRIANGLES {
+            log::warn!(
+                "{}: {} clones of {} triangles are too many for the path tracer until it renders clones as instances; use fewer clones or a lighter source",
+                object.name,
+                inst.clones.instances.len(),
+                inst.source.triangle_count()
+            );
+            return Err(SceneError::TooManyTriangles);
+        }
         let world = scene.world_matrix(id);
         // Particles drawn as cards turn to face the render camera.
         let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
