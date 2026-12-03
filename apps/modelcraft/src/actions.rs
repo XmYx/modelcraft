@@ -152,6 +152,7 @@ pub enum Action {
     /// File references ([`crate::links_ui`]).
     Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
+    MatPaint(crate::matpaint_ui::Op),
     TexPaint(crate::texture_paint_ui::Op),
     ProjPaint(crate::projection_paint_ui::Op),
     Proc(crate::proc_ui::ProcAction),
@@ -253,6 +254,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
     v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
+    v.extend(crate::matpaint_ui::ALL.iter().map(|o| MatPaint(*o)));
     v.extend(crate::texture_paint_ui::ALL.iter().map(|o| TexPaint(*o)));
     v.extend(crate::projection_paint_ui::ALL.iter().map(|o| ProjPaint(*o)));
     v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
@@ -564,6 +566,7 @@ impl Action {
             Assets(o) => o.label(),
             Link(o) => o.label(),
             Paint(o) => o.label(),
+            MatPaint(o) => o.label(),
             TexPaint(o) => o.label(),
             ProjPaint(o) => o.label(),
             Proc(o) => o.label(),
@@ -738,6 +741,7 @@ impl Action {
             Assets(o) => o.id(),
             Link(o) => o.id(),
             Paint(o) => o.id(),
+            MatPaint(o) => o.id(),
             TexPaint(o) => o.id(),
             ProjPaint(o) => o.id(),
             Proc(o) => o.id(),
@@ -885,6 +889,7 @@ impl Action {
             Assets(o) => return o.default_binding(),
             Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
+            MatPaint(o) => return o.default_binding(),
             TexPaint(o) => return o.default_binding(),
             _ => return None,
         })
@@ -921,7 +926,7 @@ impl Action {
             Material(_) => "Render",
             Hair(_) => "Hair",
             Uv(_) => "UV",
-            Paint(_) | TexPaint(_) | ProjPaint(_) => "Paint",
+            Paint(_) | MatPaint(_) | TexPaint(_) | ProjPaint(_) => "Paint",
             Proc(_) | Volume(_) => "Create",
             _ => "View",
         }

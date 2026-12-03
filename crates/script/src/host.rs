@@ -250,6 +250,7 @@ impl Shared {
             | Command::Sim(_)
             | Command::Procedural(_)
             | Command::Parts(_)
+            | Command::SurfaceMaterial(_)
             | Command::LiveBool(_)
             | Command::Volume(_)
             | Command::Retopo(_)

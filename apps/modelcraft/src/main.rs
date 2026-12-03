@@ -182,6 +182,8 @@ mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 #[cfg(test)]
+mod material_paint_ui_tests;
+#[cfg(test)]
 mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
@@ -191,10 +193,14 @@ mod matgraph_ui;
 mod matgraph_ui_tests;
 #[cfg(test)]
 mod matlib_ui_tests;
+mod matpaint_ui;
 mod menus;
 #[cfg(test)]
 mod menus_tests;
 mod mesh_tools;
+mod model_context;
+#[cfg(test)]
+mod model_context_tests;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;

@@ -520,7 +520,7 @@ impl Evaluator {
         self.runs += 1;
         let mut errors = inner.errors;
         match op(&m) {
-            Ok(r) => Evaluated { mesh: Arc::new(r), errors, ..Evaluated::default() },
+            Ok(r) => Evaluated { mesh: Arc::new(modelcraft_ops::surface::carry(&m, r)), errors, ..Evaluated::default() },
             Err(e) => {
                 errors.push(StepError { step: usize::MAX, message: e.to_string() });
                 Evaluated { mesh: Arc::new(m), errors, ..Evaluated::default() }
@@ -816,7 +816,10 @@ fn advance(cache: &mut StepCache, rev: u64, source: &Source, steps: &[Step], wan
         } else if step.enabled {
             runs += 1;
             let mut warned = Vec::new();
-            let result = run_step_warn(&prev, &step.op, &mut warned);
+            // An operation that built its faces anew without their surface-material slots gets
+            // them from the nearest faces before it.
+            let result =
+                run_step_warn(&prev, &step.op, &mut warned).map(|m| if step.op.sets_materials() { m } else { modelcraft_ops::surface::carry(&prev, m) });
             cache.warnings.extend(warned.into_iter().map(|message| StepError { step: i, message }));
             match result {
                 Ok(m) => Arc::new(m),
@@ -937,6 +940,9 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::paint::fill(m, verts, *color)
         }
+        StepOp::MaterialStroke { points, radius, slot } => modelcraft_ops::surface::stroke(m, points, *radius, *slot),
+        StepOp::FillMaterial { faces, slot } => modelcraft_ops::surface::fill(m, faces, *slot),
+        StepOp::RemoveMaterialSlot { slot } => modelcraft_ops::surface::remove_slot(m, *slot),
         StepOp::Connect { verts } => {
             edit::check_selection(verts, nv, "vertex")?;
             modelcraft_ops::cut::connect(m, verts)

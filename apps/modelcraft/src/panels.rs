@@ -140,7 +140,13 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::BoolParts(o));
                 }
             });
-            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
+            ui.menu_button(tl!("Paint"), |ui| {
+                crate::texture_paint_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    action_button(app, ui, Action::MatPaint(o));
+                }
+            });
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -436,6 +442,12 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for o in crate::paint_ui::ALL {
                     if ui.button(Action::Paint(o).label()).clicked() {
                         app.act(&ctx, Action::Paint(o));
+                    }
+                }
+                ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    if ui.button(Action::MatPaint(o).label()).clicked() {
+                        app.act(&ctx, Action::MatPaint(o));
                     }
                 }
                 ui.separator();
@@ -1010,6 +1022,9 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         {
             crate::assets_ui::import_materialx(app, id, &p);
         }
+        if obj.material.linked.is_some() || obj.material.graph.is_some() {
+            crate::material_ui::map_rows(app, ui, id, &obj);
+        }
     });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
@@ -1437,6 +1452,7 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    crate::matpaint_ui::pane(app, ui);
     ui.separator();
     crate::texture_paint_ui::pane(app, ui);
     ui.separator();

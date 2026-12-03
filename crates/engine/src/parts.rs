@@ -164,6 +164,7 @@ fn add_like(doc: &mut Document, like: ObjectId, name: &str, mesh: PolyMesh) -> R
     n.transform = o.transform;
     n.pivot = o.pivot;
     n.material = o.material;
+    n.surface_materials = o.surface_materials;
     Ok(id)
 }
 
