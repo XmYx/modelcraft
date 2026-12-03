@@ -21,6 +21,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Live detail | dynamic topology | No live software mark found | Use |
 | Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
+| Quad Remesh | automatic quad retopology products and their remesher names | Generic words; the reference products' remesher names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
 | Deform tool, Deform by Numbers | gizmo deformers while sculpting | Generic words; the reference products' gizmo names avoided | Use |
@@ -38,6 +39,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Text (generator); Letter spacing, Line spacing | an extruded-text generator | Generic word | Use |
 | Text (spline); Add Text Spline | a spline primitive made of the outlines of a text's letters | Generic word | Use |
 | Bake to Mesh | turning a generator into an editable mesh | Plain words for what it does | Use |
+| Boolean Parts; Part Role (Union, Subtract, Intersect); Make Boolean Real; Release Parts | live booleans between sculpted parts and baking them into one mesh | Generic geometry words; the reference sculpting app's own names for the feature and its bake command are not used | Use |
 | Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time, Read Vector, Vector Math, Vector Measure (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
 | Honeycomb (clone layout); Clone weights, Clone numbers, Set Weight, Use Every Clone | the honeycomb cloner mode and clone selections and weight maps | Generic words; the reference product's selection and weight tag names avoided | Use |
 | Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |
@@ -71,6 +73,9 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Add Control to Joint, Character Sets, Make Character Set from Selection, Key Character Set | rig controls (control curves), character sets | Generic animation terms ("character set" is a common description, not a product name) | Use |
+| Add Face Rig to Head Joint, Eyes target, Add Sliders for Blend Shapes, knob | facial rigs, face control boards / shape sliders | Generic words | Use |
+| Export Point Cache… | point cache / geometry cache export | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
@@ -83,7 +88,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Import Motion Capture | motion-capture / BVH import | Generic words | Use |
 | Add Sound, Mute Sound, Remove Sound | timeline audio / soundtrack | Generic words | Use |
 | Retarget Motion to Selected Skeleton | retargeting / animation transfer | Generic words | Use |
-| Place Joints by Clicking, Paint Skin Weights, Weight Brush, Solo Layer, Lock Layer, Key Layer Weight, Move Layer Up / Down, Copy / Paste Keys, Select All Shown Keys, Show Ghosts, Zoom Values In / Out, Fit Values | joint tool, weight painting, layer solo / lock / weight keys, key clipboard, onion-skin ghosts, graph value zoom | Generic terms and plain descriptions | Use |
+| Place Joints by Clicking, Paint Skin Weights, Weight Brush, Solo Layer, Lock Layer, Key Layer Weight, Move Layer Up / Down, Copy / Paste Keys, Select All Shown Keys, Show Ghosts, Edit Motion Path, Motion Path window, Zoom Values In / Out, Fit Values | joint tool, weight painting, layer solo / lock / weight keys, key clipboard, onion-skin ghosts, graph value zoom | Generic terms and plain descriptions | Use |
 | Pose Library, Save Pose, Apply to Selected, Key when applying, Blend | pose library / pose manager | Generic words for a list of saved poses; the reference apps' panel names are not used | Use |
 | Volume-Preserving Skin | dual-quaternion skinning | Our own description of what the option does; the method's name appears in the docs only | Use |
 | Animation layer, Base layer, Add Layer, Layer weight, Mute Layer, Layer Replaces, Flatten Layers | animation layers (additive / override, merge) | Generic terms | Use |
@@ -114,6 +119,9 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
+| Particles hit each other | particles colliding with one another | Generic words | Use |
+| Trail length (frames), Trail width | a line behind each particle along its recent path | Generic words ("trail" for the path left behind) | Use |
+| Draw as cards facing the camera | particles drawn as camera-facing quads | Generic words (a "card" for a flat quad); no reference product's name for this | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
@@ -128,6 +136,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Joint, Hinge, Ball, Slider, Spring, Motor, Rest length, Collision groups | rigid-body connectors, motors, springs and collision layers | Generic mechanical terms; the references' connector and dynamics-tag names are not used | Use |
 | Simulation, Cache, Bake, Clear Cache, Start Frame, Substeps, Seed | simulation caches and bake commands | Generic words; the references' dynamics and cache product names are not used as labels | Use |
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
+| Single Guides, Guide number, Select Next Hair Guide, Select Previous Hair Guide, Clear Hair Guide Choice, Bend tip X/Y/Z, Bend Chosen Hair Guides, Lengthen Chosen Hair Guides, Shorten Chosen Hair Guides, Straighten Chosen Hair Guides | choosing single hair guides and editing them | Plain verbs and nouns; no reference product's guide-selection or groom-editing tool names | Use |
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
 | Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula, Time; Move, Turn, Grow, Tint, Strength; Change per second | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is; Time is a plain word for a change that grows with the seconds | Use |
@@ -184,6 +193,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Extrude, Revolve, Loft, Sweep (spline generators); Cap at the start, Cap at the end, Scale at the end, Twist, Roll at the start, Smooth through the curves | surfaces from splines | Plain geometry verbs; the references' own object names for lathing ("Lathe") and their NURBS variants are not used as labels | Use |
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
+| Toon and contours (Render Settings page); Toon shading, Tone bands, Tone softness, Shadow tone, Rim light; Contour lines, Line width, Depth step, Crease angle; Toon Shading for Renders, Contour Lines for Renders | cel or toon shaders and line or outline renderers | Generic words for a long-standing illustration style ("toon", "cel") and for lines drawn along contours; the reference products' and other 3D tools' shader, line-art and outline product names are not used as labels | Use |
 | View transform: Standard, Film curve | a filmic or display view transform and its named looks | Plain words; the references' and other 3D tools' view-transform names are not used as labels (internal id `film`) | Use |
 | Compiled modules (WebAssembly) | native plug-in SDKs | Generic; WebAssembly is an open W3C standard | Use |
 | Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |
