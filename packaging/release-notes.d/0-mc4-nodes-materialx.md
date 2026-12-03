@@ -1,0 +1,1 @@
+- Import MaterialX (`.mtlx`) materials from Properties or the Asset Library: colours, metal, roughness, emission, coat, sheen, transmission and picture maps; what cannot be used yet is listed in the status line.

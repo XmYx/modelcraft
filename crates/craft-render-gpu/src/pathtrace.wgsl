@@ -52,6 +52,10 @@ struct Params {
     hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
     media: vec4<u32>,         // x: media, y: their table in `words`, z: black-body table in `blob`, w: its rows (media.wgsl)
     motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
+    // x: number of this renderer's first sample, y: samples a pixel takes before adaptive
+    // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
+    sampling: vec4<u32>,
+    tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
     visibility: vec4<u32>,    // x: where the objects' [flags, id] pairs start in `words`, y: how many
                               // (0: every object default), z: 1 when some object casts no shadow
 }
@@ -121,7 +125,7 @@ struct Mat {
     normal_tex: i32,
     opacity_tex: i32,
     bump_tex: i32,
-    pad0: i32,
+    subsurface: i32, // where the medium inside starts in `blob` (two rows), or -1 (see `walk`)
     pad1: i32,
 }
 
@@ -142,7 +146,7 @@ struct Pixel {
     albedo: vec4<f32>,   // w: distance to the first surface
     normal: vec4<f32>,   // w: squared luminance
     motion: vec4<f32>,   // xy: screen motion in pixels, z: alpha sum, w: bits of sample 0's object ID
-    odd: vec4<f32>,      // rgb: radiance of the samples with an odd index
+    odd: vec4<f32>,      // rgb: radiance of the samples with an odd index, w: how many there are
     diffuse: vec4<f32>,  // rgb: the light passes, which add up to `radiance`
     specular: vec4<f32>,
     emission: vec4<f32>,
@@ -642,6 +646,7 @@ struct Surf {
     anisotropy: f32,
     ior: f32,
     transmission: f32,
+    subsurface: f32,
     coat: f32,
     coat_roughness: f32,
     coat_ior: f32,
@@ -673,6 +678,10 @@ fn surface_params(m: Mat, uv: vec2<f32>) -> Surf {
     s.ior = m.ior;
     s.transmission = m.transmission;
     s.transmission_tint = m.transmission_tint;
+    s.subsurface = 0.0;
+    if m.subsurface >= 0 && m.transmission < 1.0 {
+        s.subsurface = blob[u32(m.subsurface)].w;
+    }
     s.coat = m.coat;
     s.coat_color = m.coat_color;
     s.coat_roughness = m.coat_roughness;
@@ -691,6 +700,7 @@ const COAT: u32 = 1u;
 const SPEC: u32 = 2u;
 const DIFFUSE: u32 = 3u;
 const TRANSMIT: u32 = 4u;
+const SUBSURFACE: u32 = 5u;
 
 // A material resolved at one point for one outgoing direction.
 struct Bsdf {
@@ -711,7 +721,8 @@ struct Bsdf {
     fuzz: vec3<f32>,
     fuzz_alpha: f32,
     film: vec4<f32>, // weight, thickness, film index, base index
-    p: array<f32, 5>,
+    subsurface: vec3<f32>, // the light that enters for a subsurface walk
+    p: array<f32, 6>,
 }
 
 fn bsdf_new(m: Surf, wo_in: vec3<f32>, inside: bool) -> Bsdf {
@@ -749,7 +760,8 @@ fn bsdf_new(m: Surf, wo_in: vec3<f32>, inside: bool) -> Bsdf {
     b.coat_alpha = ALPHA_MIN;
     b.fuzz = vec3<f32>(0.0);
     b.fuzz_alpha = 1.0;
-    b.p = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
+    b.subsurface = vec3<f32>(0.0);
+    b.p = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     if inside {
         let f = clamp(fresnel_dielectric(wo.z, eta), 0.1, 0.9);
         b.p[SPEC] = f;
@@ -803,26 +815,28 @@ fn bsdf_new(m: Surf, wo_in: vec3<f32>, inside: bool) -> Bsdf {
     let diel_e = clamp((d0 * t.x + m.specular_weight * t.y) * diel_ms, 0.0, 1.0);
     b.diel_scale = m.specular_color * base_scale * (m.specular_weight * diel_ms * dl);
 
-    // Under the interface: diffuse or transmission.
+    // Under the interface: diffuse, subsurface or transmission.
     let below = base_scale * (dl * (1.0 - diel_e));
-    b.diffuse = m.base * below * (1.0 - m.transmission);
+    b.diffuse = m.base * below * ((1.0 - m.transmission) * (1.0 - m.subsurface));
+    b.subsurface = below * ((1.0 - m.transmission) * m.subsurface);
     b.sigma = m.diffuse_roughness;
     b.transmit = m.transmission_tint * base_scale * (dl * m.transmission);
 
     let scale = luminance(base_scale);
-    var w = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
+    var w = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     w[FUZZ] = e_fuzz * luminance(m.fuzz_color);
     w[COAT] = under_fuzz * e_coat;
     w[SPEC] = scale * (mt * luminance(metal_e) + dl * luminance(m.specular_color) * diel_e);
     w[DIFFUSE] = luminance(b.diffuse);
     w[TRANSMIT] = luminance(b.transmit) * (1.0 - diel_e);
+    w[SUBSURFACE] = luminance(b.subsurface);
     if w[TRANSMIT] > 0.0 {
         // Glass seen at a grazing angle is mostly mirror; keep that lobe well sampled.
         w[SPEC] = max(w[SPEC], 0.1 * w[TRANSMIT]);
     }
-    let total = w[0] + w[1] + w[2] + w[3] + w[4];
+    let total = w[0] + w[1] + w[2] + w[3] + w[4] + w[5];
     if total > 0.0 {
-        for (var i = 0u; i < 5u; i++) {
+        for (var i = 0u; i < 6u; i++) {
             b.p[i] = w[i] / total;
         }
     }
@@ -920,7 +934,7 @@ struct BsdfSample {
     wi: vec3<f32>,
     pdf: f32, // 0 when no direction was produced
     weight: vec3<f32>,
-    lobe: u32, // 0 diffuse, 1 glossy, 2 transmission
+    lobe: u32, // 0 diffuse, 1 glossy, 2 transmission, 3 into the object for a subsurface walk (counts as diffuse)
 }
 
 fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
@@ -928,7 +942,7 @@ fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
     var p = b.p;
     var acc = 0.0;
     var pick = DIFFUSE;
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < 6u; i++) {
         acc += p[i];
         if p[i] > 0.0 {
             pick = i;
@@ -938,6 +952,15 @@ fn bsdf_sample(b: Bsdf, lobe: f32, u: vec2<f32>) -> BsdfSample {
         }
     }
     let wo = b.wo;
+    if pick == SUBSURFACE {
+        // Into the object, as a diffuse transmission; the walk decides where light comes out.
+        let d = cosine_hemisphere(u);
+        let weight = b.subsurface / p[SUBSURFACE];
+        if p[SUBSURFACE] > 0.0 && d.z > 0.0 && finite3(weight) {
+            return BsdfSample(vec3<f32>(d.x, d.y, -d.z), p[SUBSURFACE] * d.z / PI, weight, 3u);
+        }
+        return none;
+    }
     var wi: vec3<f32>;
     if pick == COAT {
         let h = sample_visible_normal(wo, b.coat_alpha, b.coat_alpha, u);
@@ -1475,6 +1498,104 @@ fn shading_frame(m: Mat, tri: Tri, at: Attr, uv: vec2<f32>, ng: vec3<f32>, frame
     return Frame(t, cross(n, t), n);
 }
 
+// ---- subsurface walks (craft-render-core::subsurface) ---------------------------------------
+
+const MAX_WALK_STEPS: u32 = 512u;
+
+// A walk draws from the tracking generator and samples the phase function of media.wgsl
+// (`rng_seed`, `rng_next`, `sample_phase`), as the CPU walk reuses craft-render-core::medium.
+
+struct Exit {
+    ok: bool,
+    p: vec3<f32>,
+    ng: vec3<f32>, // out of the object
+    n: vec3<f32>,
+}
+
+// Follow light that entered at `p0` (normal `ng0` on the side it came from) along `dir` through
+// the medium of material `m` until it leaves; `beta` takes what the medium does to it.
+fn walk(p0: vec3<f32>, ng0: vec3<f32>, dir: vec3<f32>, m: Mat, beta: ptr<function, vec3<f32>>) -> Exit {
+    var ex: Exit;
+    ex.ok = false;
+    if m.subsurface < 0 {
+        return ex;
+    }
+    let at = u32(m.subsurface);
+    let scatter = blob[at].xyz;
+    let sigma_t = blob[at + 1u].xyz;
+    let g = blob[at + 1u].w;
+    let inv_eta = 1.0 / clamp(m.ior, 1.0, 5.0);
+    rng_seed();
+    var o = spawn_origin(p0, ng0, dir);
+    var d = dir;
+    for (var i = 0u; i < MAX_WALK_STEPS; i++) {
+        let w = max(*beta, vec3<f32>(0.0));
+        let sum = w.x + w.y + w.z;
+        if !(sum > 0.0 && finite(sum)) {
+            return ex;
+        }
+        let pick = rng_next() * sum;
+        var sigma = sigma_t.z;
+        if pick < w.x {
+            sigma = sigma_t.x;
+        } else if pick < w.x + w.y {
+            sigma = sigma_t.y;
+        }
+        let t = -log(1.0 - rng_next()) / sigma;
+        let hit = trace_closest(o, d);
+        if hit.slot != NO_HIT && hit.t <= t {
+            let tr = exp(-sigma_t * hit.t);
+            let pdf = dot(w * tr, vec3<f32>(1.0)) / sum;
+            if !(pdf > 0.0) {
+                return ex;
+            }
+            *beta = *beta * tr / pdf;
+            let tri = tris[hit.slot];
+            let ta = attrs[hit.slot];
+            let gn = cross(tri.e1, tri.e2);
+            let gl = length(gn);
+            if !(gl > 0.0) {
+                return ex;
+            }
+            // Facing the inside, where the walk comes from.
+            var ng = gn / gl;
+            if dot(ng, d) >= 0.0 {
+                ng = -ng;
+            }
+            let bw = 1.0 - hit.u - hit.v;
+            var ns = normalize_or(ta.n0 * bw + ta.n1 * hit.u + ta.n2 * hit.v, ng);
+            if dot(ns, ng) < 0.0 {
+                ns = -ns;
+            }
+            let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
+            if rng_next() < fresnel_dielectric(abs(dot(d, ng)), inv_eta) {
+                d = normalize_or(d - ng * (2.0 * dot(d, ng)), ng);
+                o = spawn_origin(p, ng, d);
+                continue;
+            }
+            ex.ok = true;
+            ex.p = p;
+            ex.ng = -ng;
+            ex.n = -ns;
+            return ex;
+        }
+        let tr = exp(-sigma_t * t);
+        let pdf = dot(w * sigma_t * tr, vec3<f32>(1.0)) / sum;
+        if !(pdf > 0.0) {
+            return ex;
+        }
+        *beta = *beta * scatter * tr / pdf;
+        if !finite3(*beta) {
+            return ex;
+        }
+        o = o + d * t;
+        let u1 = rng_next();
+        let u2 = rng_next();
+        d = sample_phase(d, g, vec2<f32>(u1, u2));
+    }
+    return ex;
+}
+
 // Resampled direct lighting at the first surface: set by the shading kernel before `radiance`.
 var<private> rs_active: bool;
 var<private> rs_resv: Resv;
@@ -1814,6 +1935,60 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             // The shading normal sent the direction to the other side of the real surface.
             break;
         }
+        if bs.lobe == 3u {
+            // Into the object: the path goes on where the light comes out (a diffuse bounce).
+            if depth == 0u {
+                route = 1u;
+            }
+            bounces[0] += 1u;
+            last = bounces[0] > params.max_diffuse;
+            throughput *= bs.weight;
+            let ex = walk(p, ng, wi, m, &throughput);
+            if !ex.ok {
+                break;
+            }
+            // Direct light through the diffuse exit.
+            if params.strategy != 2u && params.light_count > 0u {
+                let pick = next1();
+                let u = next2();
+                let ls = sample_light(ex.p, pick, u);
+                if ls.pdf > 0.0 {
+                    let c = dot(ls.wi, ex.n);
+                    if c > 0.0 && dot(ls.wi, ex.ng) > 0.0 && !occluded(ex.p, ex.ng, ls.wi, ls.distance) {
+                        let f = c / PI;
+                        var w = 1.0;
+                        if !ls.delta && params.strategy == 0u {
+                            w = power_heuristic(ls.pdf, f);
+                        }
+                        // Smoke or fog outside the object between the exit and the light.
+                        let through = shadow_media(ex.p, ls.wi, ls.distance);
+                        let added = min(sanitize(throughput * sanitize(through * ls.radiance * (f * w / ls.pdf))), vec3<f32>(clamp_to));
+                        total += added;
+                        deposit(added, route, vec3<f32>(1.0));
+                    }
+                }
+            }
+            let local = cosine_hemisphere(next2());
+            let next = to_world(frame_new(ex.n), local);
+            if !(dot(next, ex.ng) > 0.0 && local.z > 0.0) {
+                break;
+            }
+            prev_pdf = local.z / PI;
+            if depth >= params.roulette_start {
+                let q = min(max3(throughput), 0.95);
+                if q <= 0.0 || next1() >= q {
+                    break;
+                }
+                throughput /= q;
+            }
+            if !finite3(throughput) {
+                break;
+            }
+            o = spawn_origin(ex.p, ex.ng, next);
+            d = next;
+            depth += 1u;
+            continue;
+        }
         if side < 0.0 {
             // Crossed the surface: entering sets the object's absorption, leaving clears it.
             in_medium = front && max3(m.absorption) > 0.0;
@@ -1901,12 +2076,47 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
     return CamRay(o, d, ndc);
 }
 
+// The estimated relative error of a pixel's mean luminance: the larger of the standard error
+// from the samples' variance and half the difference between the even and odd halves, over the
+// mean (kept above a dark floor). Mirrors craft-render-core's sampling::relative_error.
+fn relative_error(n: f32, n_odd: f32, sum: vec3<f32>, odd: vec3<f32>, lum_sq: f32) -> f32 {
+    // Sums that are not numbers never converge (max() would hide them).
+    let big = vec3<f32>(1e30);
+    if n < 2.0 || !(all(abs(sum) < big) && all(abs(odd) < big) && abs(lum_sq) < 1e30) {
+        return 1e30;
+    }
+    let l = luminance(sum) / n;
+    let v = max(lum_sq / n - l * l, 0.0) * n / (n - 1.0);
+    var err = sqrt(v / n);
+    let n_even = n - n_odd;
+    if n_odd > 0.0 && n_even > 0.0 {
+        let lo = luminance(odd) / n_odd;
+        let le = (luminance(sum) - luminance(odd)) / n_even;
+        err = max(err, abs(le - lo) * 0.5);
+    }
+    let e = err / max(l, 0.01);
+    // Not a number, or infinite: never converged.
+    if !(e < 1e30) {
+        return 1e30;
+    }
+    return e;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if gid.x >= params.size.x || gid.y >= params.size.y {
+    let px = gid.x + params.tile.x;
+    let py = gid.y + params.tile.y;
+    if gid.x >= params.tile.z || gid.y >= params.tile.w || px >= params.size.x || py >= params.size.y {
         return;
     }
-    let seed = hash_combine(hash_combine(params.seed, gid.x), gid.y);
+    let pixel = py * params.size.x + px;
+    let held = accum[pixel];
+    // The pixel's own next sample: the image's unless adaptive sampling stopped it or a bucket
+    // render has not reached it yet.
+    let start = params.sampling.x + u32(held.radiance.w);
+    let threshold = bitcast<f32>(params.sampling.z);
+    let adaptive = threshold > 0.0;
+    let seed = hash_combine(hash_combine(params.seed, px), py);
     var acc = vec3<f32>(0.0);
     var albedo = vec3<f32>(0.0);
     var normal = vec3<f32>(0.0);
@@ -1920,18 +2130,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var p_diffuse = vec3<f32>(0.0);
     var p_specular = vec3<f32>(0.0);
     var p_emission = vec3<f32>(0.0);
+    var done = 0u;
+    var odd_done = 0u;
     for (var s = 0u; s < params.samples; s++) {
-        s_index = params.first_sample + s;
+        if adaptive {
+            let n = held.radiance.w + f32(done);
+            if n >= f32(params.sampling.y)
+                && relative_error(n, held.odd.w + f32(odd_done), held.radiance.rgb + acc, held.odd.rgb + odd, held.normal.w + luminance_sq) < threshold {
+                break;
+            }
+        }
+        let index = start + s;
+        s_index = index;
         s_seed = seed;
         s_dim = 0u;
         // Pixels share one sequence along the z-curve while its 32-bit index lasts.
         if params.z_bits < 32u && (params.z_bits == 0u || s_index < (1u << (32u - params.z_bits))) {
-            s_index = (s_index << params.z_bits) | spread_bits(gid.x) | (spread_bits(gid.y) << 1u);
+            s_index = (s_index << params.z_bits) | spread_bits(px) | (spread_bits(py) << 1u);
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
         }
         let jitter = next2();
         let lens = next2();
-        let cr = camera_ray(gid.x, gid.y, jitter, lens);
+        let cr = camera_ray(px, py, jitter, lens);
         let ndc = cr.ndc;
         let o = cr.o;
         let d = cr.d;
@@ -1940,16 +2160,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         p_diffuse += f_diffuse * params.white_balance.rgb;
         p_specular += f_specular * params.white_balance.rgb;
         p_emission += f_emission * params.white_balance.rgb;
-        if ((params.first_sample + s) & 1u) == 1u {
+        if (index & 1u) == 1u {
             odd += l;
+            odd_done += 1u;
         }
+        done += 1u;
         let lum = luminance(l);
         luminance_sq += lum * lum;
         albedo += f_albedo;
         normal += f_normal;
         depth += f_depth;
         alpha += select(1.0, 0.0, f_matte);
-        if params.first_sample + s == 0u {
+        if index == 0u {
             has_id = true;
             id = object_id(f_object);
         }
@@ -1960,12 +2182,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    let pixel = gid.y * params.size.x + gid.x;
-    accum[pixel].radiance += vec4<f32>(acc, f32(params.samples));
+    if done == 0u {
+        return;
+    }
+    accum[pixel].radiance += vec4<f32>(acc, f32(done));
     accum[pixel].albedo += vec4<f32>(albedo, depth);
     accum[pixel].normal += vec4<f32>(normal, luminance_sq);
     accum[pixel].motion = add_motion(accum[pixel].motion, motion, alpha, has_id, id);
-    accum[pixel].odd += vec4<f32>(odd, 0.0);
+    accum[pixel].odd += vec4<f32>(odd, f32(odd_done));
     accum[pixel].diffuse += vec4<f32>(p_diffuse, 0.0);
     accum[pixel].specular += vec4<f32>(p_specular, 0.0);
     accum[pixel].emission += vec4<f32>(p_emission, 0.0);
@@ -2479,6 +2703,6 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[i].specular += vec4<f32>(f_specular * params.white_balance.rgb, 0.0);
     accum[i].emission += vec4<f32>(f_emission * params.white_balance.rgb, 0.0);
     if (s & 1u) == 1u {
-        accum[i].odd += vec4<f32>(l, 0.0);
+        accum[i].odd += vec4<f32>(l, 1.0);
     }
 }

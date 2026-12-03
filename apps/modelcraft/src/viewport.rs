@@ -255,6 +255,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
             _ => model_input(app, ui, &resp, i, rect),
         }
     }
+    context_menu(app, ui, &resp, i, rect);
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
     crate::view_extras::overlay(app, ui, i, rect);
@@ -509,7 +510,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
-            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
+            || crate::motion_path_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
@@ -943,13 +945,27 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             let e = app.doc.eval.evaluate(&app.doc.scene, *id);
             match e.instances {
                 // Clones share one mesh (and so one GPU upload); each gets its own matrix and tint.
-                Some(inst) => items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color))),
+                Some(inst) => {
+                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color)));
+                    // A particle system's own mesh is its trails, drawn beside its particles.
+                    if app.doc.scene.is_particles(*id) && e.mesh.face_count() > 0 {
+                        items.push((*id, Some(e.mesh), w, WHITE));
+                    }
+                }
                 None => items.push((*id, Some(e.mesh), w, WHITE)),
             }
         }
     }
+    // A boolean part being sculpted is hidden inside its boolean: drawn whole while a stroke runs.
+    if let Some(part) = crate::sculpt_bool_ui::drawn_part(app) {
+        items.push((part, None, app.doc.scene.world_matrix(part), WHITE));
+    }
     let patches = crate::view_header::patches_of(app, i);
     let mut lines = scene_lines(app, i);
+    // ... and outlined between strokes.
+    for (a, b, color) in crate::sculpt_bool_ui::outline(app, cam.eye()) {
+        lines.extend(line(a, b, color));
+    }
     let mut overlay = face_overlay(app);
     let extras = crate::display_modes::plan(&app.doc.scene, crate::view_header::display_of(app, i), &|id| app.selection.contains(&id), &items);
     lines.extend(extras.lines);
@@ -1330,6 +1346,32 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
         let c = if active == Some(Handle::Free) { Color32::from_rgb(255, 220, 90) } else { Color32::from_rgb(230, 230, 230) };
         painter.rect_stroke(Rect::from_center_size(ps, egui::vec2(12.0, 12.0)), 1.0, Stroke::new(1.5, c), egui::StrokeKind::Inside);
     }
+}
+
+/// The view's context menu: a right click (which first selects what is under the pointer, unless
+/// it is already selected) or the Menu key / Shift+F10 on the focused view. It offers what applies
+/// to the selection and the mode ([`crate::view_menu`]).
+fn context_menu(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) {
+    let req = crate::context_menu::requested(ui, resp);
+    if req == crate::context_menu::Request::Pointer {
+        app.active_view = i;
+        resp.request_focus();
+        if app.workspace != Workspace::Sculpt
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            let before = (app.selection.clone(), app.components.clone());
+            click_select(app, i, rect, at, false);
+            // A right click on something already selected, or on empty space, keeps the selection.
+            let keep = match app.mode {
+                SelectMode::Object => app.selection.first().is_none_or(|id| before.0.contains(id)),
+                _ => app.components.iter().next().is_none_or(|c| before.1.contains(c)),
+            };
+            if keep {
+                (app.selection, app.components) = before;
+            }
+        }
+    }
+    crate::context_menu::show(ui, resp, req, |ui| crate::view_menu::items(app, ui, i));
 }
 
 #[cfg(test)]

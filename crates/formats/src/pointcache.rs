@@ -77,6 +77,30 @@ impl PointCache {
         modelcraft_sim::FrameCache::from_positions(self.fps, self.start, self.step, self.vertices, data).map_err(|e| bad(&e.to_string()))
     }
 
+    /// The cache as an Alembic archive: one transform named `name` (the identity) holding a
+    /// polygon mesh with the polygons `face_counts` / `face_indices` (counter-clockwise, as the
+    /// mesh has them) and the cached points as its samples, `step` frames apart from `start`.
+    pub fn to_abc(&self, name: &str, face_counts: Vec<u32>, face_indices: Vec<u32>) -> Result<Vec<u8>> {
+        use craft_abc::{Archive, Limits, Mesh, Node, Object, Xform};
+        if self.frames() == 0 || self.vertices == 0 {
+            return Err(bad("the cache is empty"));
+        }
+        if face_indices.iter().any(|i| *i as usize >= self.vertices) || face_counts.iter().map(|c| *c as usize).sum::<usize>() != face_indices.len() {
+            return Err(bad("the polygons do not fit the cached points"));
+        }
+        if !(self.fps.is_finite() && self.fps > 0.0 && self.step.is_finite() && self.step > 0.0 && self.start.is_finite()) {
+            return Err(bad("the cache's timing is not usable"));
+        }
+        let positions: Vec<Vec<[f32; 3]>> = (0..self.frames()).filter_map(|i| self.frame(i)).map(|f| f.iter().map(|p| p.to_array()).collect()).collect();
+        let mesh =
+            Object { name: "mesh".into(), node: Node::Mesh(Mesh { face_counts, face_indices, positions, uvs: None, normals: None }), children: Vec::new() };
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let root = Object { name: name.to_string(), node: Node::Xform(Xform { matrices: vec![identity], inherits: true }), children: vec![mesh] };
+        // Samples per second: one per `step` frames.
+        let archive = Archive { application: "ModelCraft".into(), fps: self.fps / self.step, start: self.start / self.fps, objects: vec![root] };
+        craft_abc::write(&archive, &Limits::default()).map_err(|e| bad(&e.to_string()))
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let (v, f) = (u32::try_from(self.vertices).map_err(|_| bad("too many vertices"))?, u32::try_from(self.frames()).map_err(|_| bad("too many frames"))?);
         if ![self.fps, self.start, self.step].iter().all(|x| x.is_finite()) {
