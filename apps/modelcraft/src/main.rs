@@ -39,6 +39,8 @@ mod bridge_ui;
 mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
+#[cfg(test)]
+mod camera_view_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
