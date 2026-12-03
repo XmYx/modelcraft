@@ -118,3 +118,39 @@ fn an_unwrap_that_cannot_make_discs_reports_a_warning_without_failing() {
     }
     assert!(ev.evaluate(&s, id).warnings.is_empty());
 }
+
+#[test]
+fn even_remesh_keeps_the_uvs() {
+    let (mut s, mut ev, id) = cube();
+    let before = ev.evaluate(&s, id).mesh;
+    let density = modelcraft_ops::uvfill::texel_density(&before).unwrap();
+    push(&mut s, id, vec![StepOp::EvenRemesh { cell: 0.1 }]);
+    let r = ev.evaluate(&s, id);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let m = r.mesh;
+    assert!(m.face_count() > before.face_count());
+    assert!(m.has_uvs(), "the remeshed quads took the cube's UVs");
+    // Each quad stays on one cube side (one UV island), so it has the cube's texel density.
+    let want = density * density;
+    let ok = (0..m.face_count() as u32)
+        .filter(|f| {
+            let r = modelcraft_ops::uvfill::face_uv_area(&m, *f) / modelcraft_ops::uvfill::face_area(&m, *f).max(1e-12);
+            r > want * 0.5 && r < want * 1.5
+        })
+        .count();
+    assert!(ok * 10 >= m.face_count() * 9, "{ok} of {} quads at the texel density", m.face_count());
+}
+
+#[test]
+fn even_remesh_of_hostile_input_reports_and_keeps_going() {
+    let c = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+    for cell in [f32::NAN, -1.0, 0.0, f32::INFINITY] {
+        assert!(even_remesh_keeping_uvs(&c, cell).is_err(), "{cell}");
+    }
+    // Degenerate UVs (all zero) transfer as zero: finite, and the remesh still succeeds.
+    let mut z = c.clone();
+    let n = z.corner_count();
+    z.set_uvs(&vec![glam::Vec2::ZERO; n]).unwrap();
+    let m = even_remesh_keeping_uvs(&z, 0.25).unwrap();
+    assert!(m.has_uvs() && m.corner_uvs().iter().all(|u| u.is_finite()));
+}

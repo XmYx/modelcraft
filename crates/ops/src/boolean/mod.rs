@@ -168,20 +168,39 @@ pub fn from_tris(t: &TriMesh) -> OpResult {
     Ok(mesh)
 }
 
-/// The boolean of two polygon meshes. UVs are kept when both have them; patches of the second
-/// mesh are renumbered after the first's so the two stay distinct.
+/// The boolean of two polygon meshes. UVs are kept when either has them: a mesh without UVs
+/// gets a box projection at the other's texel density, beside the other's UVs, first. Patches of
+/// the second mesh are renumbered after the first's so the two stay distinct.
 pub fn combine(a: &PolyMesh, b: &PolyMesh, op: BoolOp) -> OpResult {
     combine_with(a, b, op, &Limits::default()).map(|(m, _)| m)
 }
 
 /// [`combine`] with explicit limits, also returning the run's counters.
 pub fn combine_with(a: &PolyMesh, b: &PolyMesh, op: BoolOp, limits: &Limits) -> Result<(PolyMesh, Stats), OpError> {
-    let out = boolean(&to_tris(a), &to_tris(b), op, limits)?;
+    let (a, b) = match (a.has_uvs(), b.has_uvs()) {
+        (true, false) => (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Owned(with_box_uvs(b, a, op == BoolOp::Subtract))),
+        (false, true) => (std::borrow::Cow::Owned(with_box_uvs(a, b, false)), std::borrow::Cow::Borrowed(b)),
+        _ => (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)),
+    };
+    let out = boolean(&to_tris(&a), &to_tris(&b), op, limits)?;
     let mesh = from_tris(&out.mesh)?;
     if !(0..mesh.edge_count() as u32).all(|e| !mesh.is_boundary_edge(e)) {
         return Err(OpError::Invalid("the boolean result is not a closed surface".into()));
     }
     Ok((mesh, out.stats))
+}
+
+/// `bare` with box-projected UVs at the texel density of `textured`, placed beside its UVs, so a
+/// boolean of the two keeps UVs; `subtracted` when the result shows `bare` inside out, so its
+/// faces are projected to read the right way round from that side. `bare` comes back unchanged
+/// if the UVs cannot be set.
+fn with_box_uvs(bare: &PolyMesh, textured: &PolyMesh, subtracted: bool) -> PolyMesh {
+    let mut out = bare.clone();
+    let uvs = crate::uvfill::box_project(bare, crate::uvfill::density_or_default(textured), subtracted, &mut crate::uvfill::Placer::beside(textured));
+    if out.set_uvs(&uvs).is_err() {
+        return bare.clone();
+    }
+    out
 }
 
 #[cfg(test)]

@@ -1,0 +1,1 @@
+- A clone generator now makes up to a million clones (was ten thousand), and the viewport keeps drawing them all.

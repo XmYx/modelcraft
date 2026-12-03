@@ -19,6 +19,7 @@
 
 pub mod bsdf;
 pub mod camera;
+pub mod contour;
 pub mod denoise;
 pub mod flip;
 pub mod guided;
@@ -38,27 +39,32 @@ pub mod shapes;
 pub mod sky;
 pub mod spectrum;
 pub mod subsurface;
+pub mod toon;
 
 pub use camera::Camera;
+pub use contour::{ContourInputs, ContourSettings};
 pub use craft_render_bvh as bvh;
 pub use craft_render_denoise as filters;
 pub use craft_render_guide as guide;
 pub use craft_texture as texture;
 pub use denoise::DenoiseMode;
 pub use integrator::{IntegratorSettings, Strategy};
-pub use light::{Light, LightSampling};
+pub use light::{Light, LightSampling, LightTag, MAX_LIGHT_GROUPS, MAX_LINKED_LIGHTS};
 pub use material::Material;
 pub use medium::{Field, Grid, Medium, MediumError};
-pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
+pub use render::{Film, LightGroupImage, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
-pub use scene::{ObjectVisibility, Scene, SceneBuilder, SceneError};
+pub use scene::{LightLink, LightLinks, LinkCap, ObjectVisibility, Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
+pub use toon::ToonSettings;
 
 #[cfg(test)]
 mod denoise_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod light_link_tests;
 #[cfg(test)]
 mod light_pass_tests;
 #[cfg(test)]
@@ -71,6 +77,8 @@ mod sampling_tests;
 mod subsurface_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod toon_tests;
 #[cfg(test)]
 mod uniform_golden_tests;
 #[cfg(test)]

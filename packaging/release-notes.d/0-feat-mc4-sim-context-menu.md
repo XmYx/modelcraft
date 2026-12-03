@@ -1,0 +1,1 @@
+- Right-click an object (or press Shift+F10) to bake, play or clear its simulation, add one, or add, groom and bake its hair.
