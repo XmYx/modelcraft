@@ -100,7 +100,7 @@ pub fn follow(app: &mut ModelApp, resp: &Response, frame: Rect, place: Option<us
             },
         ));
     }
-    let Some((_, drag)) = tool.drag.as_mut().filter(|(p, _)| *p == place) else { return None };
+    let (_, drag) = tool.drag.as_mut().filter(|(p, _)| *p == place)?;
     if let Some(p) = at {
         match drag {
             Drag::Draw { to, .. } => *to = p,
