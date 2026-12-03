@@ -196,7 +196,7 @@ fn create_column(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::ScrollArea::vertical().id_salt("create-palette-scroll").show(ui, |ui| {
         for (n, g) in groups().into_iter().enumerate() {
-            egui::CollapsingHeader::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
+            crate::theme::Section::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     for a in g.items {

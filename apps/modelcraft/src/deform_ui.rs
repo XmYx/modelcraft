@@ -123,7 +123,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             Some(ObjectKind::PointDeformer { deformer: PointDeformer::BlendShapes { targets } }) => targets,
             _ => Vec::new(),
         };
-        egui::CollapsingHeader::new(crate::tlf!("Blend Shapes ({count})", count = targets.len())).id_salt("blend-shapes").default_open(true).show(ui, |ui| {
+        crate::theme::Section::new(crate::tlf!("Blend Shapes ({count})", count = targets.len())).id_salt("blend-shapes").default_open(true).show(ui, |ui| {
             for (i, t) in targets.iter().enumerate() {
                 ui.push_id(("shape", i), |ui| {
                     ui.horizontal(|ui| {
@@ -151,7 +151,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(ObjectKind::PointDeformer { deformer }) = app.doc.scene.get(id).map(|o| o.kind.clone()) else { return };
     match deformer {
         PointDeformer::Lattice { divisions, linear, points } => {
-            egui::CollapsingHeader::new(tl!("Lattice")).id_salt("lattice").default_open(true).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Lattice")).id_salt("lattice").default_open(true).show(ui, |ui| {
                 ui.label(
                     RichText::new(crate::tlf!(
                         "{x} × {y} × {z} cells, {count} control points",
@@ -217,7 +217,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             });
         }
         PointDeformer::Cluster { points, .. } => {
-            egui::CollapsingHeader::new(tl!("Cluster")).id_salt("cluster").default_open(true).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Cluster")).id_salt("cluster").default_open(true).show(ui, |ui| {
                 ui.label(crate::tlf!("{count} points follow this object. Move, rotate or scale it.", count = points.len()));
             });
         }
