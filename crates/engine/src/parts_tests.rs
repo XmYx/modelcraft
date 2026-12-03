@@ -153,9 +153,12 @@ fn a_fracture_seeded_at_points_splits_into_piece_objects_in_one_step() {
     d.execute(Command::Undo).unwrap();
     assert!(d.scene.get(group).is_none());
     assert!(d.scene.get(frac).unwrap().visible);
-    // A single piece, or an object that makes nothing, is refused.
+    // An object that makes no geometry is refused. (A cube primitive has a patch per face, so
+    // it splits into six.)
+    let group = d.execute(Command::AddGroup { name: None }).unwrap().created[0];
+    assert!(parts(&mut d, PartsCommand::Pieces { id: group }).is_err());
     let cube = cube_at(&mut d, Vec3::ZERO);
-    assert!(parts(&mut d, PartsCommand::Pieces { id: cube }).is_err());
+    assert_eq!(parts(&mut d, PartsCommand::Pieces { id: cube }).unwrap().created.len(), 7, "a group and six faces");
     let json = format!(r#"{{"cmd":"parts","op":"pieces","id":{}}}"#, frac.0);
     assert!(d.execute(serde_json::from_str::<Command>(&json).unwrap()).is_ok());
 }
