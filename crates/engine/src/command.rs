@@ -244,6 +244,23 @@ pub enum Command {
         id: ObjectId,
         op: StepOp,
     },
+    /// A boolean on the selected `faces` of mesh `id`, as one history step: without `cutter` the
+    /// selected faces act on the rest of the mesh; with `cutter` (another object, placed where it
+    /// is in the world) that object acts on the selected faces. `mode` is union, difference,
+    /// intersect or slice (both sides, as separate shells); `caps` (default on) closes the cut
+    /// with the cutting faces. An open cutter stands for the side its normals point to. A
+    /// boolean that cannot be made is refused and adds nothing; the outcome's `edges` are the
+    /// new edges along the cut.
+    BooleanFaces {
+        id: ObjectId,
+        faces: Vec<u32>,
+        #[serde(default)]
+        mode: modelcraft_ops::boolean::CutOp,
+        #[serde(default = "yes")]
+        caps: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cutter: Option<ObjectId>,
+    },
     /// Change a step's parameters (its selection or amounts).
     SetStep {
         id: ObjectId,
@@ -622,6 +639,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_step",
         "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}, set_normals {mode, elements, ids?}): id, op",
     ),
+    (
+        "boolean_faces",
+        "Boolean on selected faces, one history step: id, faces, mode (union, difference, intersect, slice), caps?, cutter? (another object; without it the selected faces act on the rest of the mesh). Answers the new cut edges",
+    ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
     ("remove_step", "Remove a history step: id, index"),
@@ -724,6 +745,8 @@ impl Command {
             Command::SetCloneModifier { .. } => "Clone modifier settings".into(),
             Command::SetCloner { .. } => "Clone settings".into(),
             Command::AddStep { op, .. } => op.name().into(),
+            Command::BooleanFaces { cutter: None, .. } => "Boolean with selection".into(),
+            Command::BooleanFaces { .. } => "Boolean with object".into(),
             Command::SetStep { op, .. } => format!("Edit {}", op.name()),
             Command::EnableStep { .. } => "Toggle step".into(),
             Command::RemoveStep { .. } => "Remove step".into(),
@@ -827,4 +850,7 @@ pub struct Outcome {
     /// Warnings worth showing (import repairs, stale steps).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Edges worth selecting afterwards (the new edges along a boolean's cut).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<u32>,
 }
