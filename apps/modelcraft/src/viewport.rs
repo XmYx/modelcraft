@@ -971,9 +971,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             None => m.as_ref().map(|m| g.mesh(m)),
         };
         let material = &material_source(&app.doc.scene, o).material;
-        // A material graph with a base-colour map shows its texture (in white light), else the colour.
-        let texture = material.graph.as_ref().and_then(|graph| g.texture_for(graph));
-        let base = if texture.is_some() { [1.0; 4] } else { material.base_color };
+        // A display colour wins in the viewport; else a material graph with a base-colour map shows
+        // its texture (in white light), else the material colour.
+        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
+        let base = match o.display_color {
+            Some([r, g, b]) => [r, g, b, 1.0],
+            None if texture.is_some() => [1.0; 4],
+            None => material.base_color,
+        };
         specs.push(crate::gpu::DrawSpec {
             key,
             model: *w,
