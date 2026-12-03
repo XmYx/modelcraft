@@ -329,7 +329,7 @@ pub fn cancel(app: &mut ModelApp) -> bool {
 pub fn overlay(app: &ModelApp, painter: &egui::Painter, i: usize, tube: bool) {
     let Some(view) = app.views.get(i) else { return };
     let rect = painter.clip_rect();
-    let line = Stroke::new(1.5, theme::ACCENT);
+    let line = Stroke::new(1.5, theme::accent());
     let st = &app.sculpt_groups.insert;
     if let Some(d) = st.draw.as_ref().filter(|d| d.view == i) {
         let w = app.doc.scene.world_matrix(d.object);
@@ -343,10 +343,10 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, i: usize, tube: bool) {
         painter.circle_stroke(d.start, r, line);
     }
     if tube
-        && st.draw.is_none()
+        && !st.drawing()
         && let Some(at) = painter.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))
     {
-        painter.circle_stroke(at, app.brush_px, Stroke::new(1.0, theme::ACCENT));
+        painter.circle_stroke(at, app.brush_px, Stroke::new(1.0, theme::accent()));
     }
 }
 
@@ -357,7 +357,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui, tube: bool) {
     } else {
         tl!("Click the surface to stand a part on it, or drag from the point to size it. The brush's symmetry makes copies.")
     };
-    ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(hint).color(theme::text_dim()).small());
     if tube {
         tube_settings(app, ui);
     } else {

@@ -1249,7 +1249,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
         // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
-        if modelcraft_engine::sculpt::brush::KINDS.len() % 2 == 1 {
+        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
             ui.end_row();
         }
         for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {

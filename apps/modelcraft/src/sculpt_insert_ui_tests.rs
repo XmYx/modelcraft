@@ -4,7 +4,7 @@
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::app::ModelApp;
 use crate::sculpt_groups_ui::RegionTool;
@@ -43,7 +43,7 @@ fn insert_part_by_numbers_takes_the_focus_and_inserts_in_one_undo_step() {
     h.run();
     assert!((h.state().sculpt_groups.insert.size - 0.4).abs() < 1e-6);
     // Nothing was picked yet: the picked point is not offered.
-    assert!(h.get_by_role_and_label(Role::RadioButton, "Last picked point").is_disabled());
+    assert!(h.get_by_role_and_label(Role::RadioButton, "Last picked point").accesskit_node().is_disabled());
     press(&mut h, Role::Button, "Insert");
     assert!(h.state().sculpt_groups.insert.dialog.is_none(), "{}", h.state().status);
     assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
@@ -96,7 +96,7 @@ fn the_insert_tool_inserts_where_clicked_and_symmetry_mirrors_it() {
     assert_eq!(h.state().doc.undo.len(), undo + 1, "{}", h.state().status);
     let after = counts(&h);
     let one = after.0 - before.0;
-    assert!(one > 0 && one % 2 == 0, "a part and its mirror");
+    assert!(one > 0 && one.is_multiple_of(2), "a part and its mirror");
     assert!(h.state().sculpt_groups.insert.picked.is_some());
     let s = &h.state().doc.sculpt.as_ref().unwrap().mesh;
     let (a, b) = s.positions[before.0..].split_at(one / 2);
