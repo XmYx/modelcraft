@@ -41,11 +41,8 @@ pub(crate) struct Solid {
 impl Solid {
     /// Check that `m` is a closed, edge-manifold, consistently wound mesh without degenerate
     /// triangles, and turn it outward if it is inside out.
-    pub fn prepare(m: &TriMesh, limits: &Limits, name: &str) -> Result<Solid, BoolError> {
-        Solid::prepare_as(m, limits, name, false)
-    }
-
-    /// [`Solid::prepare`], or with `allow_open` a surface that may have open edges (each edge
+    ///
+    /// With `allow_open` it may instead be a surface that may have open edges (each edge
     /// still on at most two triangles that agree on their winding). An open surface is kept the
     /// way it faces: its normals say which side is which.
     pub fn prepare_as(m: &TriMesh, limits: &Limits, name: &str, allow_open: bool) -> Result<Solid, BoolError> {

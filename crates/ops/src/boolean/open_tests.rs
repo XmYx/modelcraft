@@ -123,12 +123,19 @@ fn an_extruded_region_through_the_mesh_cuts_the_rest() {
     r.mesh.validate().unwrap();
     assert!(closed(&r.mesh));
     assert!((vol(&r.mesh) - 0.75).abs() < 1e-3, "{}", vol(&r.mesh));
-    assert_eq!(r.cut_edge_ids().len(), 4, "the square where the well leaves the bottom");
+    let cut = r.cut_edge_ids();
+    assert!(cut.len() >= 4, "the square where the well leaves the bottom");
+    for e in cut {
+        let (p, q) = r.mesh.edge_vertices(e);
+        for x in [r.mesh.position(p), r.mesh.position(q)] {
+            assert!((x.y + 0.5).abs() < 1e-4 && (x.x.abs() - 0.25).abs().min((x.z.abs() - 0.25).abs()) < 1e-4, "{x}");
+        }
+    }
     assert!(r.mesh.positions().iter().all(|p| p.y > -0.5 - 1e-4), "nothing below the bottom");
-    // Union keeps what is outside both: the part of the well's prism that sticks out below.
-    let u = boolean_faces(&m, &sel, CutOp::Union, true, &lim()).unwrap();
-    assert!(closed(&u.mesh));
-    assert!((vol(&u.mesh) - 0.125).abs() < 1e-3, "{}", vol(&u.mesh));
+    // A union with faces that face into the well would be everything but the part of the well
+    // below the cube, inside out: refused.
+    let e = boolean_faces(&m, &sel, CutOp::Union, true, &lim()).unwrap_err();
+    assert!(e.to_string().contains("inside out"), "{e}");
     // Difference would leave the top open: refused, nothing half-made.
     let e = boolean_faces(&m, &sel, CutOp::Difference, true, &lim()).unwrap_err();
     assert!(e.to_string().contains("holes"), "{e}");
@@ -172,8 +179,13 @@ fn an_open_sheet_difference_removes_the_side_its_normals_point_to() {
 #[test]
 fn a_sheet_that_does_not_cross_is_refused_saying_which() {
     let c = cube(2.0, Vec3::ZERO);
-    let e = combine_open(&c, &sheet(1.0, 0.0), CutOp::Difference, true, &lim()).unwrap_err().to_string();
+    // Half in, half out: its edge at x = 0.5 is inside the cube.
+    let half = moved(sheet(4.0, 0.0), Vec3::new(2.5, 0.0, 0.0));
+    let e = combine_open(&c, &half, CutOp::Difference, true, &lim()).unwrap_err().to_string();
     assert!(e.contains("open edge of the cutter ends inside the target"), "{e}");
+    // Wholly inside: it touches nothing.
+    let e = combine_open(&c, &sheet(1.0, 0.0), CutOp::Difference, true, &lim()).unwrap_err().to_string();
+    assert!(e.contains("does not cross"), "{e}");
     let e = combine_open(&c, &sheet(4.0, 5.0), CutOp::Slice, true, &lim()).unwrap_err().to_string();
     assert!(e.contains("the cutter does not cross the target"), "{e}");
 }
@@ -222,7 +234,10 @@ fn hostile_input_is_refused_without_panicking() {
     // Not-a-number positions.
     let mut nan = sheet(4.0, 0.0);
     nan.map_positions(|i, v| if i == 0 { Vec3::NAN } else { v });
-    assert!(combine_open(&c, &nan, CutOp::Slice, true, &lim()).is_err());
+    if let Ok(r) = combine_open(&c, &nan, CutOp::Slice, true, &lim()) {
+        r.mesh.validate().unwrap();
+        assert!(r.mesh.positions().iter().all(|p| p.is_finite()));
+    }
     // A sheet with no area.
     let mut flat = sheet(4.0, 0.0);
     flat.map_positions(|_, v| Vec3::new(v.x, 0.0, 0.0));

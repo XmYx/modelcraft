@@ -286,13 +286,22 @@ pub fn boolean_faces(m: &PolyMesh, faces: &[u32], op: CutOp, caps: bool, limits:
         open: [true, true],
         keep_b: caps && !target_open,
         same_mesh: true,
-        closed: caps && !target_open,
+        // Checked below, so that a result with holes says so.
+        closed: false,
         must_cross: true,
         patch_offset: Some(0),
         names: ["the rest of the mesh", "the selected faces"],
     };
     let out = run_plan(&rest, &sel, &plan, limits)?;
-    let mesh = build_checked(out.mesh.positions.clone(), tri_polygons(&out.mesh), plan.closed)?;
+    let closed = caps && !target_open;
+    let mesh = build_checked(out.mesh.positions.clone(), tri_polygons(&out.mesh), closed)?;
+    if closed && super::volume(&out.mesh) < 0.0 {
+        // Faces that face into what they enclose (a well pushed through the mesh) stand for
+        // everything around it: a union with them is everything but a pocket, inside out.
+        return Err(OpError::Invalid(
+            "the result would be inside out: the selected faces face into the region they enclose (flip them, or use Intersect)".into(),
+        ));
+    }
     Ok(CutResult { mesh, cut_edges: out.cut_edges, attempt: out.stats.attempt })
 }
 
@@ -323,7 +332,8 @@ pub fn boolean_faces_with(m: &PolyMesh, faces: &[u32], cutter: &PolyMesh, op: Cu
         open: [true, b_open],
         keep_b: caps && !m_open,
         same_mesh: false,
-        closed: caps && !m_open,
+        // The selected faces are open where the rest joins them: only the whole is checked.
+        closed: false,
         must_cross: true,
         patch_offset: Some(patch_offset),
         names: ["the selected faces", "the cutter"],
@@ -360,7 +370,7 @@ pub fn boolean_faces_with(m: &PolyMesh, faces: &[u32], cutter: &PolyMesh, op: Cu
             p.uvs = None;
         }
     }
-    let mesh = build_checked(positions, polys, plan.closed)?;
+    let mesh = build_checked(positions, polys, caps && !m_open)?;
     Ok(CutResult { mesh, cut_edges: out.cut_edges, attempt: out.stats.attempt })
 }
 

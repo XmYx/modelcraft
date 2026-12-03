@@ -214,6 +214,7 @@ impl Shared {
             | Command::BindWrap { .. }
             | Command::DeformerWeights { .. }
             | Command::AddStep { .. }
+            | Command::BooleanFaces { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
