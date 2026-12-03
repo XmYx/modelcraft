@@ -145,6 +145,8 @@ mod matgraph_canvas_ui_tests;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+#[cfg(test)]
+mod matlib_ui_tests;
 mod menus;
 #[cfg(test)]
 mod menus_tests;
