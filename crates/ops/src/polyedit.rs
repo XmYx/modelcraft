@@ -198,7 +198,7 @@ impl Corner {
 
 /// A polygon through `cs`; each corner's tag goes on the edge to the next corner, so a corner
 /// must be taken from the face whose edge it leaves along.
-fn polygon(cs: &[Corner], patch: u32, uvs: bool, cols: bool) -> Polygon {
+fn polygon(cs: &[Corner], (patch, material): (u32, u32), uvs: bool, cols: bool) -> Polygon {
     Polygon {
         verts: cs.iter().map(|c| c.v).collect(),
         uvs: uvs.then(|| cs.iter().map(|c| c.uv.unwrap_or_default()).collect()),
@@ -206,6 +206,7 @@ fn polygon(cs: &[Corner], patch: u32, uvs: bool, cols: bool) -> Polygon {
         edges: cs.iter().any(|c| c.tag != EdgeTag::default()).then(|| cs.iter().map(|c| c.tag).collect()),
         normals: None,
         patch,
+        material,
     }
 }
 
@@ -278,7 +279,7 @@ pub fn spin_edges(m: &PolyMesh, edges: &[u32]) -> Result<(PolyMesh, usize), OpEr
         fa.extend([*b, p1.plain()]);
         let mut fb: Vec<Corner> = c1.get(2..).map(<[Corner]>::to_vec).unwrap_or_default();
         fb.extend([*a, q1.plain()]);
-        let (patch1, patch2) = (m.patch(f1), m.patch(f2));
+        let (patch1, patch2) = ((m.patch(f1), m.material(f1)), (m.patch(f2), m.material(f2)));
         if let Some(slot) = polys.get_mut(f1 as usize) {
             *slot = polygon(&fb, patch1, uvs, cols);
         }
@@ -347,7 +348,7 @@ pub fn quadrangulate(m: &PolyMesh, faces: &[u32], max_angle: f32) -> Result<(Pol
         // Each corner from the triangle whose edge it leaves along: a–q and q–b in the second,
         // b–p and p–a in the first.
         let (Some(a), Some(b), Some(p), Some(q)) = (c2.get(1), c1.get(1), c1.get(2), c2.get(2)) else { continue };
-        quads.push(polygon(&[*a, *q, *b, *p], m.patch(f1), uvs, cols));
+        quads.push(polygon(&[*a, *q, *b, *p], (m.patch(f1), m.material(f1)), uvs, cols));
         gone.extend([f1, f2]);
     }
     let made = quads.len();

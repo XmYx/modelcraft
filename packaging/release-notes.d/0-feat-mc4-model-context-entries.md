@@ -1,0 +1,1 @@
+- The right-click menu (and Shift+F10) on a mesh offers Subdivide, Triangulate, UV and bake entries and the Sculpt and Paint workspaces; on a spline, Make Spline Editable, Reverse and the generators.
