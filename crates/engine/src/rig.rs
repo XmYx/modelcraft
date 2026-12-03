@@ -189,6 +189,23 @@ pub enum RigCommand {
         path: String,
         expr: String,
     },
+    /// Shake `target` about where it would be: up to `position` units along each axis,
+    /// `rotation` degrees about each and `scale` (a fraction) in size, `frequency` times a
+    /// second, the same motion for the same `seed`. One shake per object: this sets it, and all
+    /// amounts zero remove it.
+    SetShake {
+        target: ObjectId,
+        #[serde(default)]
+        position: [f32; 3],
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default)]
+        scale: f32,
+        #[serde(default = "shake_frequency")]
+        frequency: f32,
+        #[serde(default)]
+        seed: u32,
+    },
     /// Change a constraint: weight (the IK/FK blend of an IK constraint), on or off, name,
     /// source weights, solver settings, pole.
     SetConstraint {
@@ -522,6 +539,10 @@ fn unit_scale() -> f32 {
     1.0
 }
 
+fn shake_frequency() -> f32 {
+    4.0
+}
+
 fn one_weight() -> f32 {
     1.0
 }
@@ -628,6 +649,7 @@ impl RigCommand {
             RigCommand::AddIk { .. } => "Add IK",
             RigCommand::SetDrivenKey { .. } => "Set driven key",
             RigCommand::SetExpression { .. } => "Set expression",
+            RigCommand::SetShake { .. } => "Shake",
             RigCommand::SetConstraint { .. } => "Constraint settings",
             RigCommand::RemoveConstraint { .. } => "Remove constraint",
             RigCommand::MatchIk { .. } => "Match IK and FK",
@@ -702,6 +724,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddIk { .. }
         | RigCommand::SetDrivenKey { .. }
         | RigCommand::SetExpression { .. }
+        | RigCommand::SetShake { .. }
         | RigCommand::SetConstraint { .. }
         | RigCommand::RemoveConstraint { .. }
         | RigCommand::MatchIk { .. }
