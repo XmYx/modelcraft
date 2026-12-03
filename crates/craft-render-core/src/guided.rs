@@ -109,7 +109,17 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
     let mut stack = [None::<Branch>; MAX_BRANCHES];
     let mut waiting = 1usize;
     let mut made = 1u32;
-    stack[0] = Some(Branch { ray, throughput: Vec3A::ONE, prev_pdf: f32::INFINITY, medium: None, depth: 0, scale: 1.0, copy: false, sampler: *sampler, route: Route::Emission });
+    stack[0] = Some(Branch {
+        ray,
+        throughput: Vec3A::ONE,
+        prev_pdf: f32::INFINITY,
+        medium: None,
+        depth: 0,
+        scale: 1.0,
+        copy: false,
+        sampler: *sampler,
+        route: Route::Emission,
+    });
     let mut primary = true;
     while waiting > 0 {
         waiting -= 1;
@@ -206,7 +216,8 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             }
             if depth == max_depth {
                 if first {
-                    features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
+                    features =
+                        Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
                 }
                 break;
             }

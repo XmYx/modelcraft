@@ -268,7 +268,10 @@ pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
         return Ok(Some(Vec::new()));
     }
     v.split(',')
-        .map(|p| Pass::from_id(p.trim()).ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, or none)")))
+        .map(|p| {
+            Pass::from_id(p.trim())
+                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, or none)"))
+        })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
 }

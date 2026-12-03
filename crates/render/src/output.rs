@@ -172,7 +172,9 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         layers.push(Layer { part: "variance", depth: false, channels: vec![("V".into(), film.variance())] });
     }
     // The light passes add up to the picture (unfiltered).
-    for (pass, part, sums) in [(Pass::Diffuse, "diffuse", &film.diffuse), (Pass::Specular, "specular", &film.specular), (Pass::Emission, "emission", &film.emission)] {
+    for (pass, part, sums) in
+        [(Pass::Diffuse, "diffuse", &film.diffuse), (Pass::Specular, "specular", &film.specular), (Pass::Emission, "emission", &film.emission)]
+    {
         if passes.contains(&pass) {
             layers.push(Layer { part, depth: false, channels: rgb(&|c| of3(sums, c), ["R", "G", "B"]) });
         }
