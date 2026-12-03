@@ -1,0 +1,1 @@
+- Node editors group nodes: Ctrl+G puts the selection in a named frame that collapses to one box (Enter), renames (F2) and moves as one.
