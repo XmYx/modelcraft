@@ -208,6 +208,8 @@ mod parts_ui;
 mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
+#[cfg(test)]
+mod pen_snap_ui_tests;
 mod picture_viewer;
 #[cfg(test)]
 mod playback_ui_tests;
@@ -298,6 +300,9 @@ mod sculpt_insert_ui;
 mod sculpt_insert_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
+mod sculpt_reconstruct_ui;
+#[cfg(test)]
+mod sculpt_reconstruct_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
 #[cfg(test)]

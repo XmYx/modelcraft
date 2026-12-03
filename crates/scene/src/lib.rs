@@ -291,8 +291,9 @@ pub struct SculptLayer {
     /// difference to `positions` is what has been sculpted into it since.
     #[serde(default, skip_serializing_if = "arc_is_empty")]
     pub anchor: Arc<Vec<Vec3>>,
-    /// Set once live detail has changed the triangles: the mesh this layer sculpts instead of
-    /// the step's input (triangles; patches kept, UVs not).
+    /// Set once live detail has changed the triangles (patches kept, UVs not), or lower levels
+    /// were reconstructed under a dense mesh (the coarsest level, with UVs): the mesh this layer
+    /// sculpts instead of the step's input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<Arc<PolyMesh>>,
     /// A patch id for every face of the mesh this layer shows (patches made while sculpting).
@@ -544,6 +545,13 @@ pub enum StepOp {
     },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
+        points: Vec<modelcraft_ops::cut::PenPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<Vec3>,
+    },
+    /// The polygon pen's strip mode: a strip of quads through pairs of points, each quad sharing
+    /// the edge of the pair before it (facing `toward` when it joins no edge).
+    AddQuadStrip {
         points: Vec<modelcraft_ops::cut::PenPoint>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
@@ -931,6 +939,7 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddQuadStrip { .. } => "Add quad strip",
             StepOp::AddFaces { .. } => "Add faces",
             StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
@@ -1006,7 +1015,7 @@ impl StepOp {
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
-            StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddPolygon { points, .. } | StepOp::AddQuadStrip { points, .. } => points.len() * 16,
             StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
             StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }

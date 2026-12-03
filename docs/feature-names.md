@@ -15,6 +15,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Patches | polygon groups / face sets | Generic geometry term in this sense; product terms avoided | Use |
 | Stamp; Stamp picture, Import Stamp Picture | brush alpha; an imported alpha image | Generic | Use |
 | Detail levels | multiresolution / subdivision levels in sculpting | Generic words | Use |
+| Reconstruct lower levels | rebuilding the lower subdivision levels of a dense mesh | Generic words; product names avoided | Use |
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
@@ -177,6 +178,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Bake Maps; Cage distance, Ray distance; Cavity | map baking, bake cages, cavity maps | Generic words for what they do; the reference products' bake dialog and map names avoided | Use |
 | Spline; Circle, Rectangle, Star, N-Side, Arc, Helix (spline kinds); Intermediate points, Fixed steps, Uniform length, Adaptive, Tolerance, Largest turn (tessellation) | spline objects and their primitives | Plain geometry words; the references' "Points", "Intermediate points" and primitive names are generic nouns, no product term (such as their object type name) is used as a label | Use |
 | Pen Tool; Point, Handle in, Handle out, Handles (Free, Aligned, Mirrored, Smooth), Curve type (Polyline, Bezier, B-spline), Closed, Add Point, Insert Point, Delete Points | spline drawing and point editing | Plain drawing words; the references' pen and tangent terms are generic craft terms, no product tool name is used | Use |
+| Quad Strip Pen, Quad strip (points in pairs); Select All Points, Select No Points, Invert Point Selection, Move Points by Numbers, Move by | drawing a strip of connected quads; selecting and moving spline points | Generic geometry words ("quad strip" is a long-standing graphics term); the references' quad-drawing tool names avoided | Use |
 | Extrude, Revolve, Loft, Sweep (spline generators); Cap at the start, Cap at the end, Scale at the end, Twist, Roll at the start, Smooth through the curves | surfaces from splines | Plain geometry verbs; the references' own object names for lathing ("Lathe") and their NURBS variants are not used as labels | Use |
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
