@@ -591,7 +591,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
             RichText::new(tl!(
                 "Drag a line across the object: the plane through it and the view direction acts on the side to its right, with Ctrl on the left."
             ))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
         );
         if kind != PlaneKind::Clip {
@@ -608,7 +608,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         } else {
             tl!("Drag to hide, with Ctrl to keep only what is inside.")
         };
-        ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(hint).color(theme::text_dim()).small());
     }
     action_button(app, ui, SculptAction::RegionDialog, tl!("Type the rectangle or the outline instead of dragging it"));
     action_button(app, ui, SculptAction::PlaneDialog, tl!("Flatten one side onto a plane, cut it away, or cut along the plane and keep both sides"));
@@ -647,7 +647,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
         if total > rows.len() {
-            ui.label(RichText::new(crate::tlf!("{count} more patches not listed", count = total - rows.len())).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tlf!("{count} more patches not listed", count = total - rows.len())).color(theme::text_dim()).small());
         }
         if let Some(op) = op {
             app.run(Command::SculptVisibility { id, op });
@@ -675,7 +675,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(RichText::new(tl!("Detail from another mesh")).strong());
     let sources = project_sources(app);
     if sources.is_empty() {
-        ui.label(RichText::new(tl!("Add or import the mesh that has the detail.")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Add or import the mesh that has the detail.")).color(theme::text_dim()).small());
     } else {
         let current = app.sculpt_groups.project_source.filter(|s| sources.iter().any(|(k, _)| k == s)).or_else(|| sources.first().map(|s| s.0));
         let shown = sources.iter().find(|(k, _)| Some(*k) == current).map(|(_, n)| n.clone()).unwrap_or_default();
@@ -800,7 +800,7 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, i: usize) {
         return;
     }
     let Some(o) = app.sculpt_groups.outline.as_ref().filter(|o| o.view == i) else { return };
-    let line = Stroke::new(1.5, theme::ACCENT);
+    let line = Stroke::new(1.5, theme::accent());
     let fill = Color32::from_rgba_unmultiplied(232, 138, 60, 28);
     if app.sculpt_groups.tool.plane().is_some() {
         if let (Some(a), Some(b)) = (o.points.first().copied(), o.points.get(1).copied()) {
@@ -916,7 +916,7 @@ fn region_dialog(app: &mut ModelApp, ctx: &egui::Context) {
                 let r = ui.add(egui::TextEdit::singleline(&mut d.corners).desired_width(260.0));
                 name(ui, &r, tl!("Corners of the outline"));
                 if parse_corners(&d.corners).is_none() {
-                    ui.label(RichText::new(tl!("Type at least three corners, like 30,30 70,30 50,70")).color(theme::TEXT_DIM).small());
+                    ui.label(RichText::new(tl!("Type at least three corners, like 30,30 70,30 50,70")).color(theme::text_dim()).small());
                 }
             } else {
                 egui::Grid::new("region-rect").num_columns(4).show(ui, |ui| {

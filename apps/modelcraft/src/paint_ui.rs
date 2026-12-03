@@ -228,7 +228,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     if let Some(at) = resp.hover_pos() {
         let ring = ring_radius(app, &cam, rect, id, at);
         ui.painter_at(rect).circle_stroke(at, ring, Stroke::new(1.5, Color32::from_rgb(app.paint.rgba[0], app.paint.rgba[1], app.paint.rgba[2])));
-        ui.painter_at(rect).circle_stroke(at, ring + 1.5, Stroke::new(1.0, theme::TEXT_DIM));
+        ui.painter_at(rect).circle_stroke(at, ring + 1.5, Stroke::new(1.0, theme::text_dim()));
     }
     true
 }
@@ -302,7 +302,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let preview_color = Color32::from_rgba_unmultiplied(p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3]);
     let (swatch, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(220.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(swatch, 3.0, preview_color);
-    ui.painter().rect_stroke(swatch, 3.0, Stroke::new(1.0, theme::TEXT_DIM), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(swatch, 3.0, Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Inside);
     ui.horizontal_wrapped(|ui| {
         for (i, name) in [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")].into_iter().enumerate() {
             ui.label(name.clone());
@@ -375,7 +375,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.label(egui::RichText::new(tl!("Drag over the mesh with the brush, or fill from the keyboard. Each stroke is one undo step; the colours go into glTF exports and show tinted in the viewport.")).color(theme::TEXT_DIM).small());
+    ui.label(egui::RichText::new(tl!("Drag over the mesh with the brush, or fill from the keyboard. Each stroke is one undo step; the colours go into glTF exports and show tinted in the viewport.")).color(theme::text_dim()).small());
     ui.separator();
     ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
     if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {

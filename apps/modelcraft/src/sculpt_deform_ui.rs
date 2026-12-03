@@ -225,7 +225,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         RichText::new(tl!(
             "Drag sideways in the view: to the right deforms one way, to the left the other. Esc while dragging puts it back. The mask holds vertices."
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
     settings(app, ui, false);
