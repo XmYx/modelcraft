@@ -157,6 +157,25 @@ fn the_cutting_steps_round_trip_and_run() {
 }
 
 #[test]
+fn a_quad_strip_step_round_trips_and_runs_and_reports_bad_points() {
+    use modelcraft_ops::cut::PenPoint;
+    let at = |x: f32, y: f32| PenPoint::Position { p: Vec3::new(x, y, 3.0) };
+    let op = StepOp::AddQuadStrip { points: vec![at(0.0, 0.0), at(0.0, 1.0), at(1.0, 0.0), at(1.0, 1.0), at(2.0, 0.0), at(2.0, 1.0)], toward: Some(Vec3::Z) };
+    let json = serde_json::to_string(&Step { id: 1, enabled: true, op: op.clone() }).unwrap();
+    assert!(json.contains("add_quad_strip"), "{json}");
+    assert_eq!(serde_json::from_str::<Step>(&json).unwrap().op, op);
+    let run = |op: StepOp| {
+        let (s, mut ev, id) = cube_scene(op);
+        let e = ev.evaluate(&s, id);
+        (e.mesh.face_count(), e.errors.len())
+    };
+    assert_eq!(run(op), (8, 0), "the cube's six faces and two quads");
+    // An odd count, an unknown vertex: a step error, never a crash.
+    assert_eq!(run(StepOp::AddQuadStrip { points: vec![at(0.0, 0.0), at(0.0, 1.0), at(1.0, 0.0)], toward: None }).1, 1);
+    assert_eq!(run(StepOp::AddQuadStrip { points: vec![PenPoint::Vertex { v: 9999 }, at(0.0, 1.0), at(1.0, 0.0), at(1.0, 1.0)], toward: None }).1, 1);
+}
+
+#[test]
 fn the_paint_steps_round_trip_and_default_cleanly() {
     let ops = [
         StepOp::PaintStroke {

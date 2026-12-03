@@ -120,6 +120,97 @@ pub fn particle_instances(
     Instances { source, source_object, clones: set }
 }
 
+/// Most cached positions read to draw particle trails (frames back × pool slots); longer trails
+/// on a larger pool are shortened to fit.
+pub const MAX_TRAIL_SAMPLES: usize = 4_000_000;
+/// Most points along all the trails of one particle system together.
+pub const MAX_TRAIL_POINTS: usize = 400_000;
+
+/// The trails of a particle system at the scene's frame, in its local space: for every live
+/// particle, its cached path over the last `trail_frames` frames as a thin four-sided tube, its
+/// thickness `trail_width` of the particle's size at the particle and a fifth of that at the tail.
+/// A path stops where the slot was dead (so a reused slot never joins two particles) and skips
+/// samples that did not move (before the first cached frame, every sample is the first). Also
+/// returns a note when the trails were shortened or cut to fit the caps.
+pub fn particle_trails(scene: &Scene, id: ObjectId, settings: &ParticleSettings, cache: &modelcraft_sim::FrameCache) -> (PolyMesh, Option<String>) {
+    let n = cache.points();
+    let mut back = settings.trail_frames.min(modelcraft_sim::particles::MAX_TRAIL_FRAMES) as usize;
+    if back == 0 || n == 0 {
+        return (PolyMesh::default(), None);
+    }
+    let mut note = None;
+    if (back + 1).saturating_mul(n) > MAX_TRAIL_SAMPLES {
+        back = (MAX_TRAIL_SAMPLES / n).saturating_sub(1);
+        note = Some(format!("the trails are shortened to {back} frames to fit {n} particles"));
+        if back == 0 {
+            return (PolyMesh::default(), note);
+        }
+    }
+    let frame = scene.anim.frame;
+    let mut history: Vec<Vec<Vec3>> = Vec::with_capacity(back + 1);
+    for k in 0..=back {
+        let mut points = Vec::new();
+        if !cache.sample(frame - k as f64, &mut points) || points.len() != n {
+            return (PolyMesh::default(), None);
+        }
+        history.push(points);
+    }
+    let to_local = scene.world_matrix(id).inverse();
+    let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut polygons: Vec<modelcraft_mesh::Polygon> = Vec::new();
+    let mut path: Vec<Vec3> = Vec::with_capacity(back + 1);
+    for i in 0..n {
+        let first = history[0][i];
+        if !first.is_finite() {
+            continue;
+        }
+        path.clear();
+        path.push(first);
+        for h in &history[1..] {
+            let q = h[i];
+            if !q.is_finite() {
+                break;
+            }
+            if path.last().is_some_and(|l| l.distance(q) > 1e-6) {
+                path.push(q);
+            }
+        }
+        if path.len() < 2 {
+            continue;
+        }
+        if positions.len() + 4 * path.len() > MAX_TRAIL_POINTS {
+            note = Some(format!("more than {MAX_TRAIL_POINTS} trail points; the rest of the trails are not drawn"));
+            break;
+        }
+        let base = settings.size_of(i) * settings.trail_width;
+        let last = (path.len() - 1) as f32;
+        let start = positions.len() as u32;
+        for (j, p) in path.iter().enumerate() {
+            // Along the path here, and two directions across it.
+            let along = if j + 1 < path.len() { path[j] - path[j + 1] } else { path[j - 1] - path[j] }.normalize_or(Vec3::Y);
+            let up = if along.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+            let side = along.cross(up).normalize_or(Vec3::X);
+            let other = along.cross(side).normalize_or(Vec3::Z);
+            let r = base * (1.0 - 0.8 * j as f32 / last);
+            for c in [side, other, -side, -other] {
+                positions.push(to_local.transform_point3(*p + c * r));
+            }
+        }
+        for j in 0..path.len() as u32 - 1 {
+            let (a, b) = (start + 4 * j, start + 4 * (j + 1));
+            for s in 0..4 {
+                let t = (s + 1) % 4;
+                polygons.push(modelcraft_mesh::Polygon::new(vec![a + s, b + s, b + t, a + t]));
+            }
+        }
+    }
+    match PolyMesh::build(positions, polygons) {
+        Ok((m, _)) => (m, note),
+        Err(e) => (PolyMesh::default(), Some(format!("the trails cannot be drawn: {e}"))),
+    }
+}
+
 /// Show the cached points of a mesh object's simulations at the current frame. Returns the
 /// changed mesh (`None` when nothing applies) and messages for caches that could not be shown.
 pub fn apply_sims(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh) -> (Option<PolyMesh>, Vec<String>) {
@@ -416,6 +507,44 @@ mod tests {
         let back = back.repaired().unwrap();
         let ObjectKind::Sim { sim } = &back.get(id).unwrap().kind else { panic!() };
         assert!(sim.timing.validate().is_ok());
+    }
+
+    #[test]
+    fn particle_trails_follow_each_path_back_and_stop_where_a_slot_was_dead() {
+        let (mut s, emitter) = plane();
+        // Three particles moving 1 m along x a frame for five frames; slot 2 is dead at frame 2,
+        // so its trail reaches back only to frame 3.
+        let mut cache = FrameCache::new(24.0, 1.0, 1.0, 3);
+        for f in 0..5 {
+            let x = f as f32;
+            let third = if f == 1 { modelcraft_sim::DEAD } else { Vec3::new(x, 0.0, 4.0) };
+            cache.push(&[Vec3::new(x, 0.0, 0.0), Vec3::new(x, 2.0, 0.0), third], usize::MAX).unwrap();
+        }
+        let settings = ParticleSettings { size: 0.1, size_variation: 0.0, trail_frames: 3, trail_width: 1.0, ..Default::default() };
+        let mut sim = SimObject::new(SimKind::Particles(settings.clone()));
+        sim.cache = Some(Arc::new(cache.clone()));
+        let id = s.add("Particles", ObjectKind::Sim { sim: Arc::new(sim) }, Some(emitter)).unwrap();
+        s.edit(id).unwrap().transform.translation = Vec3::new(10.0, 0.0, 0.0);
+        s.set_frame(5.0);
+        let mut ev = Evaluator::new();
+        let e = ev.evaluate(&s, id);
+        assert!(e.errors.is_empty(), "{:?}", e.errors);
+        // Slots 0 and 1: frames 5 back to 2, three segments of four sides; slot 2: two segments.
+        assert_eq!(e.mesh.face_count(), 3 * 4 + 3 * 4 + 2 * 4);
+        let world = s.world_matrix(id);
+        let pts: Vec<Vec3> = e.mesh.positions().iter().map(|p| world.transform_point3(*p)).collect();
+        // The first slot's tube lies around its path, x from 1 to 4, y and z within the size.
+        let first: Vec<&Vec3> = pts.iter().take(16).collect();
+        assert!(first.iter().all(|p| p.x > 1.0 - 1e-4 && p.x < 4.0 + 1e-4 && p.y.abs() <= 0.1 + 1e-5 && p.z.abs() <= 0.1 + 1e-5), "{first:?}");
+        // Thick at the particle, a fifth of that at the tail.
+        let r = |ring: usize| first[ring * 4].distance(Vec3::new(first[ring * 4].x, 0.0, 0.0));
+        assert!((r(0) - 0.1).abs() < 1e-5 && (r(3) - 0.02).abs() < 1e-5, "{} {}", r(0), r(3));
+        // No trails when they are off, and a pool too large for its trails is shortened, not refused.
+        assert_eq!(particle_trails(&s, id, &ParticleSettings { trail_frames: 0, ..settings.clone() }, &cache).0.face_count(), 0);
+        let wide = FrameCache::new(24.0, 1.0, 1.0, MAX_TRAIL_SAMPLES);
+        let (m, note) = particle_trails(&s, id, &ParticleSettings { trail_frames: 10, ..settings }, &wide);
+        assert_eq!(m.face_count(), 0);
+        assert!(note.is_some_and(|n| n.contains("shortened")));
     }
 
     #[test]

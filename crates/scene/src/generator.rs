@@ -445,3 +445,56 @@ fn auto_cell(cell: f32, inputs: &[PolyMesh]) -> f32 {
 fn coarsened(asked: f32, used: f32) -> Vec<String> {
     if used > asked * 1.01 { vec![format!("the grid was coarsened to a cell of {used:.4} to stay within the sample limit")] } else { Vec::new() }
 }
+
+/// One part of a boolean whose parts each have a role ([`boolean_parts`]).
+pub struct BoolPart<'a> {
+    pub mesh: &'a PolyMesh,
+    pub role: BoolOp,
+    /// The part's name, for messages.
+    pub name: &'a str,
+}
+
+/// A boolean of parts that each say what they do: the first part that adds is the base, and every
+/// other part, in order, is added to, cut from or intersected with what has been made so far.
+/// Parts with no faces are left out (with a note). A part that is not a closed surface is
+/// refused with its name, and so is a set with no part that adds.
+pub fn boolean_parts(parts: &[BoolPart<'_>]) -> Result<(PolyMesh, Vec<String>), OpError> {
+    if parts.len() > MAX_BOOLEAN_INPUTS {
+        return Err(OpError::Invalid(format!("a boolean combines at most {MAX_BOOLEAN_INPUTS} meshes")));
+    }
+    let mut notes = Vec::new();
+    let mut used: Vec<&BoolPart<'_>> = Vec::with_capacity(parts.len());
+    for p in parts {
+        if p.mesh.face_count() == 0 {
+            notes.push(format!("{} has no faces and is left out", p.name));
+            continue;
+        }
+        if (0..p.mesh.edge_count() as u32).any(|e| p.mesh.is_boundary_edge(e)) {
+            return Err(OpError::Invalid(format!("{} is not a closed surface: a boolean part needs one (close its holes first, or leave it out)", p.name)));
+        }
+        used.push(p);
+    }
+    let Some(base) = used.iter().position(|p| p.role == BoolOp::Union) else {
+        return Err(OpError::Invalid("a boolean of parts needs at least one part that adds (Union)".into()));
+    };
+    let mut acc = used[base].mesh.clone();
+    for (i, p) in used.iter().enumerate() {
+        if i == base {
+            continue;
+        }
+        // Nothing is left (an intersection that missed): only a part that adds brings something back.
+        if acc.face_count() == 0 {
+            if p.role == BoolOp::Union {
+                acc = p.mesh.clone();
+            }
+            continue;
+        }
+        let (m, stats) = boolean::combine_with(&acc, p.mesh, p.role, &boolean::Limits::interactive())?;
+        if stats.attempt > 0 && !notes.iter().any(|n| n.contains("in one plane")) {
+            notes
+                .push(format!("some faces of {} lie in one plane with the others; it was moved by a hair to resolve them, so the result is not exact", p.name));
+        }
+        acc = m;
+    }
+    Ok((acc, notes))
+}
