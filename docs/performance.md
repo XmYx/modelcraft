@@ -334,7 +334,7 @@ GPU million paths per second, RTX 4090, best of two runs; the fixed build is PR 
 | Material showcase, 960×540, 256 spp | 305 | 33.4 | 279 |
 
 With the fix, the GPU is about 6–15 % below before pass 4 on these scenes. Part of that is noise:
-the machine was loaded (load average 8–9), and Cornell's two runs gave 247 and 343. The rest is the
+the machine was loaded (load average 8–9), and Cornell's two runs gave 246.7 and 342.6. The rest is the
 cost of the features compiled into every scene: light passes, adaptive sampling counts, ray cones
 for mip levels and a larger hit record. A tighter fix can follow after v0.1.0.
 
