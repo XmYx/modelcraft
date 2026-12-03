@@ -19,6 +19,7 @@ pub mod fbx_write;
 pub mod gltf_rig;
 pub mod journal;
 pub mod library;
+pub mod material_file;
 pub mod paint_export;
 pub mod pointcache;
 pub mod project;
