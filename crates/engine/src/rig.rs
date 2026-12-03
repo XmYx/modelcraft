@@ -465,6 +465,47 @@ pub enum RigCommand {
         #[serde(default)]
         clear: bool,
     },
+    /// Add a control for a joint: a curve `shape` (circle, square, star) `size` across (half the
+    /// joint's longest bone without one) at the joint, facing along its bone; the joint follows
+    /// it by a rotation constraint (`mode` rotate) or an as-child one (`mode` parent).
+    AddControl {
+        joint: ObjectId,
+        #[serde(default = "circle")]
+        shape: String,
+        #[serde(default)]
+        size: Option<f32>,
+        #[serde(default = "rotate")]
+        mode: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Build a starting rig: a named, oriented `kind` skeleton (biped or quadruped) `height`
+    /// tall, IK on its limbs with goals and poles, controls for its body and a character set of
+    /// them all.
+    AddRigTemplate {
+        kind: String,
+        #[serde(default = "person_height")]
+        height: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Make a character set: attributes of `objects` keyed together (`paths`; their transform
+    /// channels without them).
+    AddCharacterSet {
+        name: String,
+        objects: Vec<ObjectId>,
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    RemoveCharacterSet {
+        index: usize,
+    },
+    /// Key every attribute of a character set at `frame` (the current one without it).
+    KeyCharacterSet {
+        index: usize,
+        #[serde(default)]
+        frame: Option<f64>,
+    },
     /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
     /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
     /// then switched off (`keep` leaves them on).
@@ -548,6 +589,18 @@ fn default_cone() -> f32 {
     60.0
 }
 
+fn person_height() -> f32 {
+    1.8
+}
+
+fn circle() -> String {
+    "circle".into()
+}
+
+fn rotate() -> String {
+    "rotate".into()
+}
+
 fn two_bones() -> u32 {
     2
 }
@@ -601,6 +654,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("set_muscle", "Change a muscle: id, radius?, bulge?, slide?, rest_now? (its ends' distance now becomes its rest length)"),
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
+    ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
+    ("add_rig_template", "Build a starting rig with IK limbs, controls and a character set: kind (biped, quadruped), height (default 1.8), name?"),
+    ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
+    ("remove_character_set", "Remove a character set: index"),
+    ("key_character_set", "Key every attribute of a character set: index, frame?"),
     ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
     ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
@@ -653,6 +711,11 @@ impl RigCommand {
             RigCommand::CopyWeights { .. } => "Copy weights",
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
+            RigCommand::AddControl { .. } => "Add control",
+            RigCommand::AddRigTemplate { .. } => "Add rig template",
+            RigCommand::AddCharacterSet { .. } => "Add character set",
+            RigCommand::RemoveCharacterSet { .. } => "Remove character set",
+            RigCommand::KeyCharacterSet { .. } => "Key character set",
             RigCommand::PosedCopy { .. } => "Copy posed mesh",
             RigCommand::AddMuscle { .. } => "Add muscle",
             RigCommand::SetMuscle { .. } => "Muscle settings",
@@ -716,6 +779,10 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::AddRigTemplate { .. } => return crate::template::apply(doc, cmd, out),
+        RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
+            return crate::character::apply(doc, cmd, out);
+        }
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::AddMuscle { .. } | RigCommand::SetMuscle { .. } => return crate::muscle::apply(doc, cmd, out),

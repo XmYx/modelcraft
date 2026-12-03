@@ -454,6 +454,11 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `copy_weights` | `from` (a bound mesh), `to` (a mesh), `influences` (default 4): the weights at the closest point of `from`'s rest surface, blended by barycentric coordinates; `to` is bound to the same joints when it has no skin, and joints its skin lacks are added |
 | `import_motion` | `path` (a BVH file), `scale` (default 1; 0.01 turns centimetres into metres), `start?` (the scene frame of the file's first frame; the playback start without it), `parent?`: joints keyed every file frame at `start + i · frame time · fps` |
 | `retarget` | `from`, `to` (the top joints of the two skeletons), `map?` (`[[source name, target name], …]`; by name without it, ignoring case, namespaces and punctuation), `start?`, `end?` (the playback range), `step` (default 1), `rest_frame?` (the frame both stand in the same rest pose; the current frame), `translate` (default true: the top joint moves too, scaled by the roots' heights) |
+| `add_control` | `joint`, `shape` (circle, square, star; default circle), `size?` (half the joint's longest bone without it), `mode` (rotate: the joint turns with the control; parent: it also moves), `name?` |
+| `add_rig_template` | `kind` (biped, quadruped), `height` (default 1.8; the quadruped's height at the back), `name?` (its character set's name): a named, oriented skeleton with IK limbs, goals, poles, body controls and a character set, in one step |
+| `add_character_set` | `name`, `objects`, `paths?` (attributes keyed together; the transform channels without them; attributes an object lacks are left out) |
+| `key_character_set` | `index`, `frame?`: key every attribute of the set |
+| `remove_character_set` | `index` |
 | `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
 | `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
 | `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |

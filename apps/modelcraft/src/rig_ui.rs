@@ -46,6 +46,12 @@ pub enum RigAction {
     Retarget,
     PosedCopy,
     AddCorrective,
+    AddControl,
+    MakeCharacterSet,
+    KeyCharacterSet,
+    CharacterSets,
+    AddBiped,
+    AddQuadruped,
     AddMuscle,
 }
 
@@ -88,6 +94,12 @@ impl RigAction {
         RigAction::Retarget,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
+        RigAction::AddControl,
+        RigAction::MakeCharacterSet,
+        RigAction::KeyCharacterSet,
+        RigAction::CharacterSets,
+        RigAction::AddBiped,
+        RigAction::AddQuadruped,
         RigAction::AddMuscle,
     ];
 
@@ -129,6 +141,12 @@ impl RigAction {
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
+            RigAction::AddControl => tl!("Add Control to Joint"),
+            RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
+            RigAction::KeyCharacterSet => tl!("Key Character Set"),
+            RigAction::CharacterSets => tl!("Character Sets"),
+            RigAction::AddBiped => tl!("Add Biped Rig"),
+            RigAction::AddQuadruped => tl!("Add Quadruped Rig"),
             RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
@@ -171,6 +189,12 @@ impl RigAction {
             RigAction::Retarget => "rig.retarget",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
+            RigAction::AddControl => "rig.add_control",
+            RigAction::MakeCharacterSet => "rig.make_character_set",
+            RigAction::KeyCharacterSet => "rig.key_character_set",
+            RigAction::CharacterSets => "rig.character_sets",
+            RigAction::AddBiped => "rig.add_biped",
+            RigAction::AddQuadruped => "rig.add_quadruped",
             RigAction::AddMuscle => "rig.add_muscle",
         }
     }
@@ -289,6 +313,19 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddCorrective
         | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
+        RigAction::AddBiped | RigAction::AddQuadruped => {
+            let kind = if a == RigAction::AddBiped { "biped" } else { "quadruped" };
+            let before = app.doc.scene.len();
+            if app.run(Command::Rig(RigCommand::AddRigTemplate { kind: kind.into(), height: 1.8, name: None })) {
+                // The skeleton's top joint is the first object made.
+                if let Some(root) = app.doc.scene.objects().get(before).map(|o| o.id) {
+                    app.selection = vec![root];
+                }
+                app.status =
+                    crate::tlf!("Rig added: {summary}. Move the goals and turn the controls; Key Character Set keys them all", summary = app.status.clone());
+            }
+        }
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();

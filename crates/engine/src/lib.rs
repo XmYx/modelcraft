@@ -15,6 +15,7 @@ pub mod anim;
 pub mod attr_graph;
 #[cfg(test)]
 mod bool_faces_tests;
+pub mod character;
 pub mod clips;
 pub mod clone_dynamics;
 mod command;
@@ -59,6 +60,7 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod template;
 pub mod texture_paint;
 #[cfg(test)]
 mod texture_paint_tests;
@@ -114,6 +116,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod character_tests;
 #[cfg(test)]
 mod clips_tests;
 #[cfg(test)]
@@ -236,6 +240,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]

@@ -49,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod character_ui;
+#[cfg(test)]
+mod character_ui_tests;
 mod clips_ui;
 #[cfg(test)]
 mod clips_ui_tests;
@@ -379,6 +382,8 @@ mod stage_ui;
 mod stage_ui_tests;
 #[cfg(test)]
 mod tags_ui_tests;
+#[cfg(test)]
+mod template_ui_tests;
 #[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;
