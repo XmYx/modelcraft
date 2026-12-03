@@ -102,6 +102,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
+| `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
 | `transfer_attributes` | `id` (the mesh to change), `source` (another mesh), `positions?`, `normals?`, `sample?` (`closest`: the closest point of the source's surface in world space, the default; `order`: point by point and corner by corner, same topology), `max_distance?` (world units; points further keep their values). Stored as `set_positions` and `set_corner_normals` history steps, one undo step |
 | `sculpt_deform` | `id`, `deformer` (`{"kind": "bend", "angle": 45}`; also `twist {angle}`, `taper {amount}`, `shear {x, z}`, `bulge {amount}`, `squash {amount}`), `axis?` ([x, y, z], the object's Y when left out), `center?` (the middle of the mesh when left out): deforms the mesh being sculpted, as far as the mask allows, over the box that fits it; one undo step |
@@ -637,11 +638,13 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object |
 
-An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
-or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the
-camera), `motion.X/Y` and `variance`, all 32-bit float. The feature images come from the CPU path.
+An output ending in `.exr` holds linear radiance (`R`, `G`, `B`), its coverage `A` (0 where a
+holdout object covers the pixel) and the feature images a denoiser or compositor reads:
+`albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the camera), `motion.X/Y`,
+`variance` and `object_id` (the integer ID of the object the pixel's first sample hit, 0 for
+nothing), all 32-bit float. The feature images come from the CPU path.
 With `--frames` (and in the app's render queue), `motion.X/Y` is how far each pixel moved in the
 picture since the frame before, in pixels, from the render camera's movement; objects that move on
 their own do not add to it. A single still has no frame before and its motion is zero.
