@@ -60,6 +60,8 @@ pub enum Action {
     SelectNone,
     Brush(BrushKind),
     Symmetry,
+    TopoSymmetry,
+    FindTopoPairs,
     MaskClear,
     MaskInvert,
     MaskFill,
@@ -242,6 +244,8 @@ pub fn all() -> Vec<Action> {
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
     v.extend([
         Symmetry,
+        TopoSymmetry,
+        FindTopoPairs,
         MaskClear,
         MaskInvert,
         MaskFill,
@@ -349,6 +353,12 @@ pub fn deformer_label(d: &str) -> String {
         "along_spline" => tl!("Along Spline"),
         "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
+        "wind" => tl!("Wind"),
+        "melt" => tl!("Melt"),
+        "inflate" => tl!("Inflate"),
+        "wire" => tl!("Wire"),
+        "wrinkle" => tl!("Wrinkle"),
+        "push_sphere" => tl!("Push Sphere"),
         _ => d.to_string(),
     }
 }
@@ -473,6 +483,8 @@ impl Action {
             SelectNone => tl!("Select None"),
             Brush(k) => crate::tlf!("{brush} Brush", brush = brush_label(k)),
             Symmetry => tl!("Toggle X Symmetry"),
+            TopoSymmetry => tl!("Toggle Topological Symmetry"),
+            FindTopoPairs => tl!("Find Pairs from the Selected Edge"),
             MaskClear => tl!("Clear Mask"),
             MaskInvert => tl!("Invert Mask"),
             MaskFill => tl!("Mask All"),
@@ -640,6 +652,8 @@ impl Action {
             ToggleSnap => "view.snap",
             Brush(k) => return format!("sculpt.brush.{}", brush_label_id(k)),
             Symmetry => "sculpt.symmetry_x",
+            TopoSymmetry => "sculpt.symmetry_topological",
+            FindTopoPairs => "sculpt.symmetry_find_pairs",
             MaskClear => "sculpt.mask_clear",
             MaskInvert => "sculpt.mask_invert",
             MaskFill => "sculpt.mask_fill",
@@ -793,6 +807,8 @@ impl Action {
                 _ => return None,
             },
             Symmetry => "Sculpt: X",
+            TopoSymmetry => "Sculpt: Alt+X",
+            FindTopoPairs => "Sculpt: Shift+X",
             MaskInvert => "Sculpt: Cmd+9",
             MaskClear => "Sculpt: Alt+M",
             MaskOp(modelcraft_engine::MaskOp::Grow) => "Sculpt: Cmd+]",
@@ -850,8 +866,8 @@ impl Action {
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
             | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | BoolSelect(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
-            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
-            | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
+            | DetailUp | DetailDown | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",

@@ -75,6 +75,10 @@ pub enum Generator {
         seed: u32,
         #[serde(default)]
         gap: f32,
+        /// Seed the pieces at the points of the second object inside (its vertices: a mesh, a
+        /// scatter or anything that makes geometry) instead of at random.
+        #[serde(default, skip_serializing_if = "is_false")]
+        from_points: bool,
     },
     /// Solid letters in a registered font (empty: the default face), `depth` thick, one patch
     /// per letter, on the XY plane. Sizes are in scene units; the spacing numbers add to the
@@ -144,6 +148,10 @@ fn yes() -> bool {
 /// Most meshes one boolean folds together (each fold is a whole boolean).
 pub const MAX_BOOLEAN_INPUTS: usize = 16;
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// The generator names, in menu order.
 pub const KINDS: &[&str] = &[
     "connect",
@@ -171,7 +179,7 @@ impl Generator {
             "thicken" => Generator::Thicken { amount: 0.2, direction: Direction::Both },
             "reduce" => Generator::Reduce { ratio: 0.5 },
             "boolean" => Generator::Boolean { op: BoolOp::Subtract },
-            "fracture" => Generator::Fracture { pieces: 12, seed: 1, gap: 0.0 },
+            "fracture" => Generator::Fracture { pieces: 12, seed: 1, gap: 0.0, from_points: false },
             "text" => Generator::Text {
                 text: "Text".into(),
                 font: String::new(),
@@ -249,9 +257,12 @@ impl Generator {
             }
             Generator::Reduce { ratio } => Generator::Reduce { ratio: finite(*ratio, 0.5).clamp(0.0, 1.0) },
             Generator::Boolean { op } => Generator::Boolean { op: *op },
-            Generator::Fracture { pieces, seed, gap } => {
-                Generator::Fracture { pieces: (*pieces).clamp(1, fracture::MAX_PIECES), seed: *seed, gap: finite(*gap, 0.0).clamp(0.0, 1_000.0) }
-            }
+            Generator::Fracture { pieces, seed, gap, from_points } => Generator::Fracture {
+                pieces: (*pieces).clamp(1, fracture::MAX_PIECES),
+                seed: *seed,
+                gap: finite(*gap, 0.0).clamp(0.0, 1_000.0),
+                from_points: *from_points,
+            },
             Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align, bevel } => Generator::Text {
                 text: text.chars().take(MAX_TEXT).collect(),
                 font: font.chars().take(256).collect(),
@@ -296,7 +307,20 @@ impl Generator {
             }
             Generator::Thicken { amount, direction } => thicken::thicken(first()?, amount, direction).map(|m| (m, Vec::new())),
             Generator::Reduce { ratio } => decimate::decimate(first()?, ratio).map(|m| (m, Vec::new())),
-            Generator::Fracture { pieces, seed, gap } => {
+            Generator::Fracture { gap, from_points: true, .. } => {
+                let Some(points) = inputs.get(1) else {
+                    return Err(OpError::Invalid("put a second object inside: its points seed the pieces".into()));
+                };
+                let (m, made) = fracture::fracture_at(first()?, points.positions(), gap)?;
+                let given = points.vertex_count();
+                let notes = if made < given.min(fracture::MAX_PIECES as usize) {
+                    vec![format!("{made} pieces from {given} points: the others fell outside the mesh or past the {} cap", fracture::MAX_PIECES)]
+                } else {
+                    Vec::new()
+                };
+                Ok((m, notes))
+            }
+            Generator::Fracture { pieces, seed, gap, .. } => {
                 let (m, made) = fracture::fracture(first()?, pieces, seed, gap)?;
                 let notes =
                     if made < pieces as usize { vec![format!("{made} of {pieces} pieces: the other seeds found no room inside the mesh")] } else { Vec::new() };
