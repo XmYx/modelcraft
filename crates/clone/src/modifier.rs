@@ -206,13 +206,75 @@ pub enum Mode {
         #[serde(default = "one")]
         rate: f32,
     },
+    /// The clones as a rigid-body simulation moved them: each falls, bounces and knocks into
+    /// the others, and onto a floor at `floor` (world height) when it is set. The motion is
+    /// baked by the `simulate_clones` command into `baked`; until then the modifier changes
+    /// nothing. Strength and the fields blend between the layout and the simulated pose.
+    Dynamics {
+        #[serde(default = "zero_floor")]
+        floor: Option<f32>,
+        #[serde(default = "default_bounce")]
+        bounce: f32,
+        #[serde(default = "half_f")]
+        friction: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        baked: Option<Arc<CloneMotion>>,
+    },
 }
 
 /// The largest factor the time mode reaches (a day at a rate of 1, about a full turn per second
 /// for an hour at 90 degrees and a rate of 4).
 pub const MAX_TIME_FACTOR: f32 = 86_400.0;
 
-pub const MODES: &[&str] = &["plain", "random", "noise", "step", "delay", "target", "formula", "time"];
+fn zero_floor() -> Option<f32> {
+    Some(0.0)
+}
+fn default_bounce() -> f32 {
+    0.2
+}
+fn half_f() -> f32 {
+    0.5
+}
+
+/// Most poses one baked simulation keeps (clones times frames).
+pub const MAX_MOTION_POSES: usize = 2_000_000;
+
+/// The motion of every clone over a range of frames, as baked from a rigid-body simulation: for
+/// frame `f` and clone `i`, `poses[f * clones + i]` is the rigid move from the clone's rest place
+/// (in world space): a rotation (x, y, z, w) and then a translation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CloneMotion {
+    /// The time of the first frame, in seconds.
+    pub start: f32,
+    pub fps: f32,
+    pub clones: u32,
+    pub poses: Vec<[f32; 7]>,
+    /// The generator's world matrix when it was baked (the moves are in world space).
+    pub world: [f32; 16],
+}
+
+impl CloneMotion {
+    pub fn frames(&self) -> usize {
+        if self.clones == 0 { 0 } else { self.poses.len() / self.clones as usize }
+    }
+
+    /// The move of clone `i` at `time` seconds (the nearest baked frame; the first before the
+    /// start, the last after the end), or `None` when there is none.
+    pub fn at(&self, i: usize, time: f32) -> Option<(Quat, Vec3)> {
+        let frames = self.frames();
+        if frames == 0 || i >= self.clones as usize || !(self.fps.is_finite() && self.fps > 0.0) {
+            return None;
+        }
+        let t = if time.is_finite() { time } else { self.start };
+        let f = (((t - self.start) * self.fps).round().max(0.0) as usize).min(frames - 1);
+        let p = self.poses.get(f * self.clones as usize + i)?;
+        let q = Quat::from_xyzw(p[0], p[1], p[2], p[3]);
+        let v = Vec3::new(p[4], p[5], p[6]);
+        (q.is_finite() && v.is_finite() && q.length_squared() > 0.5).then(|| (q.normalize(), v))
+    }
+}
+
+pub const MODES: &[&str] = &["plain", "random", "noise", "step", "delay", "target", "formula", "time", "dynamics"];
 
 impl Mode {
     pub fn default_of(kind: &str) -> Option<Mode> {
@@ -225,6 +287,7 @@ impl Mode {
             "target" => Mode::Target { pull: 0.5, aim: true, aim_axis: Axis::Z, reach: 0.0 },
             "formula" => Mode::Formula { expr: default_formula() },
             "time" => Mode::Time { start: 0.0, rate: 1.0 },
+            "dynamics" => Mode::Dynamics { floor: Some(0.0), bounce: 0.2, friction: 0.5, baked: None },
             _ => return None,
         })
     }
@@ -239,6 +302,7 @@ impl Mode {
             Mode::Target { .. } => "target",
             Mode::Formula { .. } => "formula",
             Mode::Time { .. } => "time",
+            Mode::Dynamics { .. } => "dynamics",
         }
     }
 }
@@ -369,6 +433,7 @@ impl Modifier {
         match &self.mode {
             Mode::Delay { .. } => true,
             Mode::Time { rate, .. } => *rate != 0.0,
+            Mode::Dynamics { baked, .. } => baked.is_some(),
             Mode::Noise { speed, .. } => *speed != Vec3::ZERO,
             // A text scan, not a parse: this runs on every cache-key check and every paint.
             Mode::Formula { expr } => modelcraft_anim::expr::mentions(expr, "time"),
@@ -392,6 +457,12 @@ impl Modifier {
         let mode = match self.mode {
             Mode::Formula { expr } => Mode::Formula { expr: expr.chars().take(modelcraft_anim::expr::MAX_SOURCE).collect() },
             Mode::Plain => Mode::Plain,
+            Mode::Dynamics { floor, bounce, friction, baked } => Mode::Dynamics {
+                floor: floor.filter(|f| f.is_finite()).map(|f| f.clamp(-MAX_LEN, MAX_LEN)),
+                bounce: finite_or(bounce, 0.2).clamp(0.0, 1.0),
+                friction: finite_or(friction, 0.5).clamp(0.0, 10.0),
+                baked: baked.filter(|b| b.poses.len() <= MAX_MOTION_POSES),
+            },
             Mode::Random { seed, signed } => Mode::Random { seed, signed },
             Mode::Noise { seed, frequency, octaves, speed, signed } => Mode::Noise {
                 seed,
@@ -445,6 +516,12 @@ impl Modifier {
     /// Change every clone of `set`. The count, the order and the indices stay as they are.
     pub fn apply(&self, set: &mut CloneSet, ctx: &Context) {
         let m = self.clone().sanitized();
+        if let Mode::Dynamics { baked, .. } = &m.mode {
+            if let Some(b) = baked {
+                m.apply_motion(set, ctx, b);
+            }
+            return;
+        }
         let n = set.instances.len();
         let formula = match &m.mode {
             Mode::Formula { expr } => match formula_of(expr, n) {
@@ -497,6 +574,33 @@ impl Modifier {
                 for c in 0..3 {
                     inst.color[c] += (m.tint[c] - inst.color[c]) * a;
                 }
+            }
+        }
+    }
+
+    /// Move each clone as the baked simulation did, blended from the layout by the strength,
+    /// the falloff fields and the weight map. A bake for another clone count changes nothing.
+    fn apply_motion(&self, set: &mut CloneSet, ctx: &Context, b: &CloneMotion) {
+        if b.clones as usize != set.instances.len() {
+            return;
+        }
+        let world = Mat4::from_cols_array(&b.world);
+        if !world.is_finite() || world.determinant().abs() < 1e-12 {
+            return;
+        }
+        let back = world.inverse();
+        for (i, inst) in set.instances.iter_mut().enumerate() {
+            let Some((q, t)) = b.at(i, ctx.time) else { continue };
+            let here = inst.matrix.w_axis.truncate();
+            let w = finite_or((ctx.weight)(here), 0.0).clamp(0.0, 1.0) * self.clone_weight(inst.index);
+            let k = (self.strength * w).clamp(0.0, 1.0);
+            if k <= 0.0 {
+                continue;
+            }
+            let (q, t) = (Quat::IDENTITY.slerp(q, k), t * k);
+            let moved = back * Mat4::from_rotation_translation(q, t) * world * inst.matrix;
+            if moved.is_finite() {
+                inst.matrix = moved;
             }
         }
     }
@@ -571,6 +675,8 @@ impl Modifier {
                 Factors::all(ease.apply(t))
             }
             Mode::Time { start, rate } => Factors::all(((time - start).max(0.0) * rate).clamp(-MAX_TIME_FACTOR, MAX_TIME_FACTOR)),
+            // Moved by `apply_motion`, never through the factors.
+            Mode::Dynamics { .. } => Factors::all(0.0),
             Mode::Target { reach, .. } => {
                 let near = match target {
                     Some(goal) if reach > 0.0 => 1.0 - ((goal - p).length() / reach).clamp(0.0, 1.0),

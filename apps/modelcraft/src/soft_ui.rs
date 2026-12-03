@@ -193,7 +193,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui) {
     if app.mode == SelectMode::Object {
         return;
     }
-    egui::CollapsingHeader::new(tl!("Soft Selection and Symmetry")).id_salt("soft-selection").default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Soft Selection and Symmetry")).id_salt("soft-selection").default_open(false).show(ui, |ui| {
         let mut s = app.modeling.soft.clone();
         let r = ui.checkbox(&mut s.enabled, tl!("Soft selection"));
         set_name(ui, &r, tl!("Soft selection"));

@@ -1,0 +1,1 @@
+- Scene panel: its own Edit, View, Objects and Sets menus, with filters by kind of object; the view statistics add where the view looks from.

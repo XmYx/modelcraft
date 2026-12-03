@@ -1,0 +1,1 @@
+| 2026-12-02 | Wind, Melt and Inflate deformers: a travelling wave that follows the timeline, an uneven seeded melt onto the floor of the deformer's box with spreading, and a push along the normals; new parity row (D); `wind_melt_tests`, `wind_melt_ui_tests` and the deformer property test cover them |
