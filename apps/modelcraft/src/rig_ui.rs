@@ -428,6 +428,12 @@ pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
     }
     if skinned {
         v.extend([RigAction::PaintWeights, RigAction::NormalizeWeights, RigAction::MirrorWeights, RigAction::ToggleDualQuaternion, RigAction::UnbindSkin]);
+        // A corrective starts from a posed copy; with the sculpted copy also selected, it is made.
+        v.push(if sel.iter().filter(|id| is_mesh(app, **id)).count() > 1 { RigAction::AddCorrective } else { RigAction::PosedCopy });
+    }
+    // A muscle runs between two selected ends (joints) over the active mesh.
+    if app.active().is_some_and(|id| is_mesh(app, id)) && sel.iter().filter(|id| !is_mesh(app, **id)).count() >= 2 {
+        v.push(RigAction::AddMuscle);
     }
     if spline && sel.len() > 1 {
         v.push(RigAction::FollowSpline);

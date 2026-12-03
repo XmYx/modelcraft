@@ -88,3 +88,112 @@ fn a_cube_menu_keys_it_and_offers_ghosts_only_once_it_moves() {
     assert!(h.state().anim.ghosts);
     assert!(matches!(h.state().doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })));
 }
+
+/// An arm of three joints with a skinned cylinder over them, the elbow bent; the cylinder is
+/// selected.
+fn skinned_arm(h: &mut Harness<'static, ModelApp>) -> (modelcraft_engine::scene::ObjectId, Vec<modelcraft_engine::scene::ObjectId>) {
+    use modelcraft_engine::{BindMethod, RigCommand};
+    let app = h.state_mut();
+    app.run(Command::AddPrimitive { kind: "cylinder".into(), name: Some("Arm".into()), parent: None });
+    let mesh = app.selection[0];
+    let mut joints = Vec::new();
+    for (y, name) in [(-2.0, "Shoulder"), (0.0, "Elbow"), (2.0, "Wrist")] {
+        let parent = joints.last().copied();
+        app.run(Command::Rig(RigCommand::AddJoint { parent, position: Some([0.0, y, 0.0]), name: Some(name.into()) }));
+        joints.push(app.selection[0]);
+    }
+    app.run(Command::Rig(RigCommand::BindSkin { mesh, joints: joints.clone(), method: BindMethod::Distance, influences: 2, dual_quaternion: false }));
+    if let Some(o) = app.doc.scene.edit(joints[1]) {
+        o.transform.rotation = glam::Quat::from_rotation_z(1.2);
+    }
+    app.select_only(mesh);
+    (mesh, joints)
+}
+
+#[test]
+fn a_skinned_mesh_menu_makes_a_posed_copy_then_a_corrective_and_a_muscle() {
+    let mut h = harness();
+    h.run();
+    let (mesh, joints) = skinned_arm(&mut h);
+    h.run();
+    open_menu(&mut h);
+    assert!(!down_to(&mut h, &Action::Rig(RigAction::AddCorrective).label()), "no corrective before there is a copy");
+    h.key_press(Key::Escape);
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::PosedCopy).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().status.contains("Posed copy made"), "{}", h.state().status);
+    let copy = h.state().selection[0];
+    assert_ne!(copy, mesh);
+    // The sculpted copy, then the skinned mesh: the menu offers the corrective.
+    h.state_mut().selection = vec![copy, mesh];
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::AddCorrective).label()), "a copy and the skinned mesh offer the corrective");
+    h.key_press(Key::Escape);
+    h.run();
+    // Two joints, then the mesh: a muscle between them.
+    h.state_mut().selection = vec![joints[0], joints[2], mesh];
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::AddMuscle).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().status.contains("Muscle added"), "{}", h.state().status);
+}
+
+#[test]
+fn a_moving_mesh_menu_edits_its_path_and_makes_a_clip_and_a_camera_menu_opens_the_sequencer() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let id = h.state().selection[0];
+    for (frame, x) in [(0.0, 0.0), (10.0, 2.0)] {
+        assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(frame), value: Some(x) })));
+    }
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Anim(AnimAction::ExportPointCache).label()), "a moving mesh can be cached");
+    h.key_press(Key::Escape);
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Anim(AnimAction::EditMotionPath).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().path_edit.open, "the Motion Path window opened from the menu");
+    h.state_mut().select_only(id);
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Anim(AnimAction::MakeClip).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.scene.anim.clips.clips.len(), 1, "a clip made from the menu");
+    // A camera's menu opens the Camera Sequencer.
+    palette(&mut h, "Add Camera");
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Anim(AnimAction::CameraSequencer).label()), "a camera offers the sequencer");
+}
+
+#[test]
+fn the_time_bar_menu_switches_cached_playback() {
+    use egui::accesskit::Role;
+    let mut h = harness();
+    h.run();
+    h.get_by_role_and_label(Role::Slider, "Frame slider").focus();
+    h.run();
+    h.key_press(Key::Menu);
+    h.run();
+    h.run();
+    assert!(!h.state().anim.cached);
+    assert!(down_to(&mut h, &Action::Anim(AnimAction::CachedPlayback).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().anim.cached, "cached playback switched on from the time bar's menu");
+}
