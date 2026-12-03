@@ -302,6 +302,38 @@ fn import_target(app: &ModelApp) -> Option<ObjectId> {
 
 /// Read the curves of the USD groom at `path` as new hair on the active mesh (what Import Hair
 /// Curves does with the file it picks).
+/// What the object context menu offers for hair ([`crate::view_menu::object_groups`]), with one
+/// object selected: for hair (or a mesh that has some) grooming, regrowing and baking at the top,
+/// Clear Hair Bake only when it is baked, and a "Hair" submenu with display, conversion, export and
+/// removal; for a mesh without hair, Add Hair and the curve import. Nothing otherwise.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    use crate::actions::Action::Hair;
+    if app.selection.len() != 1 {
+        return Vec::new();
+    }
+    let Some(id) = target_hair(app) else {
+        return match import_target(app) {
+            Some(_) => vec![(None, vec![Hair(HairAction::Add), Hair(HairAction::ImportCurves)])],
+            None => Vec::new(),
+        };
+    };
+    let baked = matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Hair { hair }) if hair.baked.is_some());
+    let mut top = vec![HairAction::ToggleGroom, HairAction::Regrow, HairAction::Bake];
+    if baked {
+        top.push(HairAction::ClearBake);
+    }
+    let more = [
+        HairAction::ToggleStrands,
+        HairAction::ToggleGuides,
+        HairAction::ToggleFur,
+        HairAction::ToCards,
+        HairAction::ToTubes,
+        HairAction::ExportGlb,
+        HairAction::Remove,
+    ];
+    vec![(None, top.into_iter().map(Hair).collect()), (Some(tl!("Hair")), more.map(Hair).to_vec())]
+}
+
 pub fn import_curves_from(app: &mut ModelApp, path: &str) -> bool {
     let Some(mesh) = import_target(app) else {
         app.status = tl!("Select the mesh the groom grows on first");
