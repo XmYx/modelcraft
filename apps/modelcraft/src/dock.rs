@@ -94,6 +94,15 @@ fn split(axis: Axis, size: SplitSize, first: Node<Pane>, second: Node<Pane>) -> 
     Node::split(axis, size, first, second)
 }
 
+/// The stacked arrangement (View ▸ Panels ▸ Tree over Properties Layout, any workspace): the view
+/// on the left; on the right the scene tree (the undo history as its tab) over Properties, with
+/// Coordinates under them. A preset beside the defaults, which stay as they are.
+pub fn stacked_layout() -> Arrangement {
+    let attrs = split(Axis::Y, SplitSize::FixedSecond(205.0), tabs(&[Pane::Properties]), tabs(&[Pane::Coordinates]));
+    let side = split(Axis::Y, SplitSize::FixedFirst(230.0), tabs(&[Pane::Tree, Pane::History]), attrs);
+    Arrangement::new(Layout::new(Some(split(Axis::X, SplitSize::FixedSecond(320.0), tabs(&[Pane::Viewport]), side)), Vec::new()))
+}
+
 /// The arrangement a workspace starts with (and View ▸ Reset Panels restores).
 pub fn default_layout(ws: Workspace) -> crate::dock::Arrangement {
     crate::dock::Arrangement::new(default_tree(ws))
@@ -337,6 +346,13 @@ impl DockPanels<Pane> for Panes<'_> {
         egui::ScrollArea::vertical().id_salt(("panel-scroll", p as u8)).auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| crate::panels::dock_panel(self.app, ui, p));
         });
+    }
+
+    /// The shown panel's focus target and options menu, in the group's tab row.
+    fn group_header(&mut self, panels: &[Pane], active: usize, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
+        if let Some(p) = panels.get(active).and_then(|p| p.panel()) {
+            crate::panels::panel_header(self.app, ui, p);
+        }
     }
 
     /// The viewport, edge to edge in its group, with the time bar over it.

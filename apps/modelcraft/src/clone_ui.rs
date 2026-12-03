@@ -4,7 +4,7 @@
 
 use egui::RichText;
 use modelcraft_engine::Command;
-use modelcraft_engine::clone::{Axis, KINDS, Layout, MAX_CLONES};
+use modelcraft_engine::clone::{Axis, KINDS, Layout, MAX_CLONES, PieceGroup};
 use modelcraft_engine::scene::{Cloner, ObjectId, ObjectKind};
 
 use crate::app::ModelApp;
@@ -21,7 +21,17 @@ pub fn layout_label(kind: &str) -> String {
         "scatter" => tl!("Scatter"),
         "surface" => tl!("Surface"),
         "vertices" => tl!("Vertices"),
+        "spline" => tl!("Along a Spline"),
+        "pieces" => tl!("Pieces"),
         _ => kind.to_string(),
+    }
+}
+
+fn group_label(g: PieceGroup) -> String {
+    match g {
+        PieceGroup::Piece => tl!("Each piece (letter)"),
+        PieceGroup::Word => tl!("Words"),
+        PieceGroup::Line => tl!("Lines"),
     }
 }
 
@@ -144,6 +154,40 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
             let r = ui.checkbox(align, tl!("Follow vertex normal"));
             discrete |= r.changed();
         }
+        Layout::Pieces { by } => {
+            ui.horizontal(|ui| {
+                ui.label(tl!("Move by"));
+                let picked_before = discrete;
+                let r = egui::ComboBox::from_id_salt(("clone-pieces-by", id.0)).selected_text(group_label(*by)).show_ui(ui, |ui| {
+                    for g in PieceGroup::ALL {
+                        if ui.selectable_label(*by == g, group_label(g)).clicked() && *by != g {
+                            *by = g;
+                            discrete = true;
+                        }
+                    }
+                });
+                set_name(ui, &r.response, tl!("Move by"));
+                if discrete && !picked_before {
+                    r.response.request_focus();
+                }
+            });
+            ui.label(
+                RichText::new(tl!(
+                    "Each piece of the source (a text's letters, a fracture's pieces) is one clone, moved by the clone modifiers about its own centre."
+                ))
+                .color(theme::text_dim())
+                .small(),
+            );
+        }
+        Layout::Spline { count: n, start, end, align } => {
+            ui.horizontal(|ui| drags.push(count(ui, n, tl!("Clone count"))));
+            ui.horizontal(|ui| {
+                drags.push(drag_k(ui, "cloner.start", start, 0.005, 0.0..=1.0, tl!("Start along the spline")));
+                drags.push(drag_k(ui, "cloner.end", end, 0.005, 0.0..=1.0, tl!("End along the spline")));
+            });
+            let r = ui.checkbox(align, tl!("Turn along the curve"));
+            discrete |= r.changed();
+        }
     }
 
     if q.layout.is_random() {
@@ -155,13 +199,20 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
         });
     }
 
+    if q.layout.needs_spline() != cloner.layout.needs_spline() {
+        // A mesh target does not suit a spline path, nor the other way round.
+        t = None;
+    }
     if q.layout.needs_target() {
         let candidates: Vec<(ObjectId, String)> = app
             .doc
             .scene
             .objects()
             .iter()
-            .filter(|o| o.id != id && matches!(o.kind, ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }) && !app.doc.scene.subtree(id).contains(&o.id))
+            .filter(|o| {
+                let fits = if q.layout.needs_spline() { matches!(o.kind, ObjectKind::Spline { .. }) } else { o.kind.makes_geometry() };
+                o.id != id && fits && !app.doc.scene.subtree(id).contains(&o.id)
+            })
             .map(|o| (o.id, o.name.clone()))
             .collect();
         let shown = t.and_then(|x| candidates.iter().find(|(i, _)| *i == x)).map_or_else(|| tl!("None"), |(_, n)| n.clone());
@@ -199,13 +250,18 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
     let e = app.doc.eval.evaluate(&app.doc.scene, id);
     if let Some(inst) = &e.instances {
         ui.label(crate::tlf!("{count} clones of one mesh", count = inst.clones.len()));
+    } else if let Layout::Pieces { by } = q.layout
+        && let Some(src) = app.doc.scene.generator_input(id)
+    {
+        let m = app.doc.eval.evaluate(&app.doc.scene, src).mesh;
+        ui.label(crate::tlf!("{count} pieces moved", count = modelcraft_engine::clone::piece_groups(&m, by).len()));
     }
     for err in &e.errors {
         ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
     }
     ui.label(
         RichText::new(crate::tlf!(
-            "Up to {max} clones. The first mesh inside this generator is the source; any other object inside it is drawn as it is.",
+            "Up to {max} clones. The first object inside this generator that makes geometry (a mesh, smooth cage or generator) is the source; any other object inside it is drawn as it is.",
             max = MAX_CLONES
         ))
         .color(theme::text_dim())

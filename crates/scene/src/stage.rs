@@ -35,10 +35,13 @@ pub enum LightKind {
     /// The whole sky: a flat colour or a panorama picture, turned by the object's rotation about
     /// the vertical axis.
     Dome,
+    /// A physical daytime sky (air and haze scattering sunlight) with the sun in it, shining along
+    /// -Z: turning the object moves the sun, so it can be keyed like any rotation.
+    Sky,
 }
 
 impl LightKind {
-    pub const ALL: [LightKind; 5] = [LightKind::Point, LightKind::Spot, LightKind::Area, LightKind::Sun, LightKind::Dome];
+    pub const ALL: [LightKind; 6] = [LightKind::Point, LightKind::Spot, LightKind::Area, LightKind::Sun, LightKind::Dome, LightKind::Sky];
 
     /// The name in commands and files.
     pub fn id(self) -> &'static str {
@@ -48,6 +51,7 @@ impl LightKind {
             LightKind::Area => "area",
             LightKind::Sun => "sun",
             LightKind::Dome => "dome",
+            LightKind::Sky => "sky",
         }
     }
 
@@ -63,6 +67,7 @@ impl LightKind {
             LightKind::Area => "Area light",
             LightKind::Sun => "Sun light",
             LightKind::Dome => "Dome light",
+            LightKind::Sky => "Physical sky",
         }
     }
 }
@@ -92,6 +97,9 @@ impl AreaShape {
     }
 }
 
+/// The haziest air a physical sky takes.
+pub const MAX_HAZE: f32 = 50.0;
+
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +122,8 @@ pub struct LightData {
     pub image: Option<String>,
     /// Area: the shape that glows (a disk or sphere is `size` across and ignores `height`).
     pub shape: AreaShape,
+    /// Physical sky: how hazy the air is, 1 a clear day, up to 50 for thick mist.
+    pub haze: f32,
 }
 
 impl Default for LightData {
@@ -131,8 +141,9 @@ impl LightData {
             LightKind::Area => (8.0, 1.0, 1.0),
             LightKind::Sun => (3.0, 0.5, 0.0),
             LightKind::Dome => (1.0, 0.0, 0.0),
+            LightKind::Sky => (4.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle }
+        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle, haze: 1.0 }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -149,6 +160,7 @@ impl LightData {
             softness: num(self.softness, 0.0, 1.0, d.softness),
             image: self.image.clone().filter(|p| p.len() <= 4096),
             shape: self.shape,
+            haze: num(self.haze, 0.0, MAX_HAZE, d.haze),
         }
     }
 
@@ -405,8 +417,42 @@ impl ViewTransform {
     }
 }
 
+/// The order in which a bucket render fills the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BucketOrder {
+    /// Outward from the centre, ring by ring.
+    #[default]
+    Spiral,
+    /// Row by row from the top left.
+    Rows,
+}
+
+impl BucketOrder {
+    pub const ALL: [BucketOrder; 2] = [BucketOrder::Spiral, BucketOrder::Rows];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            BucketOrder::Spiral => "spiral",
+            BucketOrder::Rows => "rows",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<BucketOrder> {
+        BucketOrder::ALL.into_iter().find(|o| o.id() == id)
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
+/// Smallest and largest noise threshold of adaptive sampling (a relative error).
+pub const MIN_NOISE_THRESHOLD: f32 = 1e-4;
+pub const MAX_NOISE_THRESHOLD: f32 = 1.0;
+/// Smallest and largest bucket side, in pixels.
+pub const MIN_BUCKET: u32 = 16;
+pub const MAX_BUCKET: u32 = 4096;
+/// The longest time limit, in seconds (a week).
+pub const MAX_TIME_LIMIT: f32 = 604_800.0;
 /// Most frames one render queue holds.
 pub const MAX_FRAMES: u32 = 100_000;
 
@@ -449,6 +495,17 @@ pub struct RenderConfig {
     pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
+    /// Adaptive sampling: after `min_samples`, a pixel whose estimated relative error is below
+    /// `noise_threshold` takes no more samples; `samples` stays the most any pixel takes.
+    pub adaptive: bool,
+    pub noise_threshold: f32,
+    pub min_samples: u32,
+    /// Seconds after which a render stops at the end of its current pass (0: no limit).
+    pub time_limit: f32,
+    /// Render the picture in square buckets of `bucket_size` pixels, one after another.
+    pub buckets: bool,
+    pub bucket_size: u32,
+    pub bucket_order: BucketOrder,
 }
 
 impl Default for RenderConfig {
@@ -473,6 +530,13 @@ impl Default for RenderConfig {
             exposure: 0.0,
             view: ViewTransform::Standard,
             output: String::new(),
+            adaptive: false,
+            noise_threshold: 0.01,
+            min_samples: 16,
+            time_limit: 0.0,
+            buckets: false,
+            bucket_size: 64,
+            bucket_order: BucketOrder::Spiral,
         }
     }
 }
@@ -516,6 +580,17 @@ impl RenderConfig {
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
             view: self.view,
             output: self.output.chars().take(4096).collect(),
+            adaptive: self.adaptive,
+            noise_threshold: if self.noise_threshold.is_finite() {
+                self.noise_threshold.clamp(MIN_NOISE_THRESHOLD, MAX_NOISE_THRESHOLD)
+            } else {
+                d.noise_threshold
+            },
+            min_samples: self.min_samples.clamp(2, 1 << 20),
+            time_limit: if self.time_limit.is_finite() { self.time_limit.clamp(0.0, MAX_TIME_LIMIT) } else { 0.0 },
+            buckets: self.buckets,
+            bucket_size: self.bucket_size.clamp(MIN_BUCKET, MAX_BUCKET),
+            bucket_order: self.bucket_order,
         }
     }
 
@@ -610,9 +685,11 @@ mod tests {
             softness: 9.0,
             image: None,
             shape: AreaShape::Disk,
+            haze: f32::NAN,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
+        assert_eq!(s.haze, 1.0, "a haze that is not a number becomes a clear day");
         assert_eq!((s.intensity, s.size, s.height, s.spread, s.softness), (300.0, 0.0, MAX_SIZE, 1.0, 1.0));
         let c = CameraData {
             focal_length: f32::NAN,
@@ -712,6 +789,20 @@ mod tests {
         let p = RenderConfig { passes: vec![Pass::Beauty, Pass::Depth, Pass::Depth, Pass::Normal], ..Default::default() }.sanitized();
         assert_eq!(p.passes, vec![Pass::Depth, Pass::Normal]);
         assert!(RenderConfig::default().is_default() && !q.is_default());
+        // Sampling settings: hostile numbers are held in range, and old projects read as before.
+        let s = RenderConfig { noise_threshold: f32::NAN, min_samples: 0, time_limit: f32::INFINITY, bucket_size: 1, ..Default::default() }.sanitized();
+        assert_eq!((s.noise_threshold, s.min_samples, s.time_limit, s.bucket_size), (0.01, 2, 0.0, MIN_BUCKET));
+        let s = RenderConfig { noise_threshold: 50.0, time_limit: 1e12, bucket_size: u32::MAX, ..Default::default() }.sanitized();
+        assert_eq!((s.noise_threshold, s.time_limit, s.bucket_size), (MAX_NOISE_THRESHOLD, MAX_TIME_LIMIT, MAX_BUCKET));
+        assert_eq!(RenderConfig { time_limit: -5.0, ..Default::default() }.sanitized().time_limit, 0.0);
+        assert!(!old.adaptive && !old.buckets && old.time_limit == 0.0 && old.bucket_order == BucketOrder::Spiral);
+        let json =
+            serde_json::to_string(&RenderConfig { adaptive: true, buckets: true, bucket_order: BucketOrder::Rows, time_limit: 30.0, ..Default::default() })
+                .unwrap();
+        assert!(json.contains(r#""bucket_order":"rows""#) && json.contains(r#""time_limit":30.0"#), "{json}");
+        let back: RenderConfig = serde_json::from_str(&json).unwrap();
+        assert!(back.adaptive && back.buckets && back.bucket_order == BucketOrder::Rows);
+        assert_eq!(BucketOrder::from_id("rows"), Some(BucketOrder::Rows));
     }
 
     #[test]

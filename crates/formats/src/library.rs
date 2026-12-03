@@ -1,5 +1,6 @@
 //! The asset library: the files in the folders a user keeps assets in, by kind — scenes
-//! (`.modelcraft`), models (every mesh format ModelCraft reads), materials (`.mcmat`) and
+//! (`.modelcraft`), models (every mesh format ModelCraft reads), materials (`.mcmat` and
+//! ModelCraft's own `.mcmaterial`) and
 //! panoramas (`.hdr`, `.exr`).
 //!
 //! Scanning is bounded: folders are walked at most [`MAX_DEPTH`] deep, at most [`MAX_VISITS`]
@@ -33,7 +34,7 @@ impl AssetKind {
         Some(match ext.as_str() {
             "modelcraft" => AssetKind::Scene,
             "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "3mf" | "usda" | "usd" | "usdz" | "usdc" | "abc" => AssetKind::Model,
-            "mcmat" => AssetKind::Material,
+            "mcmat" | "mcmaterial" => AssetKind::Material,
             "hdr" | "exr" => AssetKind::Panorama,
             _ => return None,
         })

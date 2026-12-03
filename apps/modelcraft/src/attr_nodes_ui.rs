@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use egui::RichText;
 use modelcraft_engine::Command;
 use modelcraft_engine::attr_graph::GraphCommand;
-use modelcraft_engine::scene::attr_graph::{AttrGraph, Compare, Func, GraphLink, KINDS, MAX_LINKS, MAX_NODES, MathOp, NodeKind};
+use modelcraft_engine::scene::attr_graph::{AttrGraph, Compare, Func, GraphLink, KINDS, MAX_LINKS, MAX_NODES, MathOp, Measure, NodeKind, VecOp};
 use modelcraft_engine::scene::{ObjectId, Scene};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, Part};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -69,6 +69,9 @@ pub fn kind_label(kind: &str) -> String {
         "distance" => tl!("Distance"),
         "number" => tl!("Number"),
         "time" => tl!("Time"),
+        "read_vector" => tl!("Read Vector"),
+        "vector_math" => tl!("Vector Math"),
+        "vector_measure" => tl!("Vector Measure"),
         _ => kind.to_string(),
     }
 }
@@ -82,6 +85,23 @@ fn op_label(op: MathOp) -> String {
         MathOp::Minimum => tl!("Smaller"),
         MathOp::Maximum => tl!("Larger"),
         MathOp::Power => tl!("Power"),
+    }
+}
+
+fn vec_op_label(op: VecOp) -> String {
+    match op {
+        VecOp::Add => tl!("Add"),
+        VecOp::Subtract => tl!("Subtract"),
+        VecOp::Cross => tl!("Cross product"),
+        VecOp::Scale => tl!("Scale by a number"),
+        VecOp::Normalize => tl!("Length one"),
+    }
+}
+
+fn measure_label(m: Measure) -> String {
+    match m {
+        Measure::Length => tl!("Length"),
+        Measure::Dot => tl!("Dot product"),
     }
 }
 
@@ -114,12 +134,16 @@ fn func_label(f: Func) -> String {
 /// The names of a node's inputs and outputs.
 fn ports(kind: &NodeKind) -> (Vec<String>, Vec<String>) {
     let value = || vec![tl!("Value")];
+    let six = || vec![tl!("A X"), tl!("A Y"), tl!("A Z"), tl!("B X"), tl!("B Y"), tl!("B Z")];
     match kind {
         NodeKind::Driver { .. } | NodeKind::Number { .. } | NodeKind::Time { .. } | NodeKind::Distance { .. } => (vec![], value()),
         NodeKind::Driven { .. } => (value(), vec![]),
         NodeKind::Math { .. } => (vec![tl!("A"), tl!("B")], value()),
         NodeKind::Remap { .. } | NodeKind::Clamp { .. } | NodeKind::Function { .. } => (vec![tl!("Input")], value()),
         NodeKind::Condition { .. } => (vec![tl!("A"), tl!("B"), tl!("Then"), tl!("Else")], value()),
+        NodeKind::ReadVector { .. } => (vec![], vec![tl!("X"), tl!("Y"), tl!("Z")]),
+        NodeKind::VectorMath { .. } => (six(), vec![tl!("X"), tl!("Y"), tl!("Z")]),
+        NodeKind::VectorMeasure { .. } => (six(), value()),
     }
 }
 
@@ -140,7 +164,9 @@ impl Source<'_> {
         }
         let name = |o: &Option<ObjectId>| o.and_then(|o| self.names.get(&o).cloned()).unwrap_or_else(|| tl!("no object"));
         match kind {
-            NodeKind::Driver { object, path } | NodeKind::Driven { object, path } => format!("{}.{path}", name(object)),
+            NodeKind::Driver { object, path } | NodeKind::Driven { object, path } | NodeKind::ReadVector { object, path } => {
+                format!("{}.{path}", name(object))
+            }
             NodeKind::Distance { a, b } => format!("{} – {}", name(a), name(b)),
             other => kind_label(other.id()),
         }
@@ -178,6 +204,10 @@ impl GraphSource for Source<'_> {
         self.can_paste
     }
 
+    fn groups(&self) -> Vec<GroupInfo> {
+        self.graph.groups.iter().map(|g| GroupInfo { id: g.id, title: g.title.clone(), nodes: g.nodes.clone(), collapsed: g.collapsed }).collect()
+    }
+
     fn catalog(&self) -> Vec<Entry> {
         KINDS
             .iter()
@@ -185,6 +215,7 @@ impl GraphSource for Source<'_> {
                 let category = match *k {
                     "driver" | "driven" => tl!("Attributes"),
                     "number" | "time" | "distance" => tl!("Values"),
+                    "read_vector" | "vector_math" | "vector_measure" => tl!("Vectors"),
                     _ => tl!("Utilities"),
                 };
                 Entry { id: (*k).to_string(), title: kind_label(k), category }
@@ -389,6 +420,50 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
         }
         NodeKind::Number { value } => number(ui, value, tl!("Value"), &mut done),
         NodeKind::Time { frame } => done |= ui.checkbox(frame, tl!("In frames")).changed(),
+        NodeKind::ReadVector { object, path } => {
+            done |= object_pick(ui, ("attr-node-object", id), tl!("Object"), &objects, object);
+            // The vectors the chosen object has: attributes whose last part is x, y or z.
+            let mut bases: Vec<String> = object
+                .and_then(|o| scene.get(o))
+                .map(|o| modelcraft_engine::scene::attr::list(o).into_iter().filter_map(|(p, _)| p.strip_suffix(".x").map(str::to_string)).collect())
+                .unwrap_or_default();
+            bases.dedup();
+            if !bases.is_empty() {
+                let cur = bases.iter().position(|p| p == path).unwrap_or(0);
+                if let Some(i) = pick(ui, ("attr-node-vector", id), tl!("Vector"), cur, &bases) {
+                    *path = bases[i].clone();
+                    done = true;
+                }
+            }
+        }
+        NodeKind::VectorMath { op, a, b } => {
+            let labels: Vec<String> = VecOp::ALL.iter().map(|o| vec_op_label(*o)).collect();
+            let cur = VecOp::ALL.iter().position(|o| o == op).unwrap_or(0);
+            if let Some(i) = pick(ui, ("attr-node-vecop", id), tl!("Operation"), cur, &labels) {
+                *op = VecOp::ALL[i];
+                done = true;
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut a[k], crate::tlf!("A {axis} when not linked", axis = axis), &mut done);
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut b[k], crate::tlf!("B {axis} when not linked", axis = axis), &mut done);
+            }
+        }
+        NodeKind::VectorMeasure { op, a, b } => {
+            let labels: Vec<String> = Measure::ALL.iter().map(|o| measure_label(*o)).collect();
+            let cur = Measure::ALL.iter().position(|o| o == op).unwrap_or(0);
+            if let Some(i) = pick(ui, ("attr-node-measure", id), tl!("Measure"), cur, &labels) {
+                *op = Measure::ALL[i];
+                done = true;
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut a[k], crate::tlf!("A {axis} when not linked", axis = axis), &mut done);
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut b[k], crate::tlf!("B {axis} when not linked", axis = axis), &mut done);
+            }
+        }
     });
     (done && k != node.kind).then_some(Command::AttrGraph(GraphCommand::Set { id, node: k }))
 }
@@ -410,6 +485,10 @@ fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
         Edit::Move { node, pos } => {
             app.attr_nodes.positions.insert(node, pos);
         }
+        Edit::Group(nodes) => batch.push(Command::AttrGraph(GraphCommand::Group { nodes, title: String::new() })),
+        Edit::Ungroup(id) => batch.push(Command::AttrGraph(GraphCommand::Ungroup { id })),
+        Edit::Collapse { group, collapsed } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: Some(collapsed), title: None })),
+        Edit::RenameGroup { group, title } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: None, title: Some(title) })),
         Edit::Copy(ids) => app.attr_nodes.clip = Some(copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions)),
         Edit::Paste { pos } => {
             if let Some(clip) = app.attr_nodes.clip.clone() {
