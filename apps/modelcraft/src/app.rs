@@ -1121,6 +1121,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
