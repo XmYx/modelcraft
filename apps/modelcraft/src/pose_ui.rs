@@ -160,7 +160,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
         RichText::new(tl!(
             "Save the pose of the selected objects, then apply it again or blend towards it. Poses find their objects by name in other projects."
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
     ui.horizontal(|ui| {
@@ -183,7 +183,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.separator();
     let poses: Vec<(String, usize)> = app.doc.scene.poses.iter().take(MAX_ROWS).map(|p| (p.name.clone(), p.entries.len())).collect();
     if poses.is_empty() {
-        ui.label(RichText::new(tl!("No poses yet. Select objects and save one.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No poses yet. Select objects and save one.")).color(theme::text_dim()));
     }
     if app.poses.chosen.as_ref().is_some_and(|c| !poses.iter().any(|(n, _)| n == c)) {
         app.poses.chosen = None;
@@ -198,7 +198,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.poses.chosen = Some(name.clone());
                     app.poses.rename = name.clone();
                 }
-                ui.label(RichText::new(crate::tlf!("{count} objects", count = *count)).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(crate::tlf!("{count} objects", count = *count)).color(theme::text_dim()).small());
                 let b = ui.small_button(tl!("Apply"));
                 set_name(ui, &b, crate::tlf!("Apply {name}", name = name));
                 if b.clicked() {

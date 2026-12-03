@@ -142,7 +142,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     }
     draw(app, ui, view, rect);
     if let Some(at) = resp.hover_pos() {
-        ui.painter_at(rect).circle_stroke(at, 14.0, egui::Stroke::new(1.5, if subtract { theme::AXIS_Z } else { theme::ACCENT }));
+        ui.painter_at(rect).circle_stroke(at, 14.0, egui::Stroke::new(1.5, if subtract { theme::axis_z() } else { theme::accent() }));
     }
     true
 }
@@ -178,7 +178,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             None => tl!("Every point takes the full move."),
             Some(w) => crate::tlf!("Weights painted for {count} points.", count = w.len()),
         };
-        ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(note).color(theme::text_dim()).small());
         let key = egui::Id::unique(("deformer-weights-value", id.0));
         let mut value = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(1.0);
         ui.horizontal(|ui| {

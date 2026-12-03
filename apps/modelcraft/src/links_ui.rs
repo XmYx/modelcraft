@@ -239,7 +239,7 @@ fn live_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
         app.live_link.listed = Some(std::time::Instant::now());
     }
     if app.live_link.inbox.is_empty() {
-        ui.label(RichText::new(tl!("Nothing has been sent yet.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Nothing has been sent yet.")).color(theme::text_dim()));
     }
     for slot in app.live_link.inbox.clone() {
         let label = crate::tlf!("Receive {name} (from {app})", name = slot.manifest.name, app = slot.manifest.from);
@@ -288,7 +288,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(link) = app.doc.scene.get(id).and_then(|o| o.link.as_deref().cloned()) else { return };
     egui::CollapsingHeader::new(tl!("Reference")).default_open(true).show(ui, |ui| {
-        let r = ui.label(RichText::new(&link.path).color(theme::TEXT_DIM));
+        let r = ui.label(RichText::new(&link.path).color(theme::text_dim()));
         set_name(ui, &r, crate::tlf!("Referenced file: {path}", path = link.path));
         let mut proxy = link.proxy;
         let r = egui::ComboBox::from_id_salt(("reference-proxy", id.0))
