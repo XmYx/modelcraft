@@ -52,6 +52,7 @@ pub mod stage;
 pub mod texture_paint;
 pub mod variants;
 pub mod views;
+pub mod volume;
 
 use std::sync::Arc;
 
@@ -1382,6 +1383,11 @@ pub enum ObjectKind {
     SplineGenerator {
         generator: SplineGen,
     },
+    /// A sparse voxel volume: a signed distance or a fog density ([`volume`]). Shown as its
+    /// iso-surface; fog renders as a medium.
+    Volume {
+        volume: Arc<volume::VolumeObject>,
+    },
 }
 
 impl ObjectKind {
@@ -1421,6 +1427,7 @@ impl ObjectKind {
             ObjectKind::Camera { .. } => "Camera",
             ObjectKind::Spline { .. } => "Spline",
             ObjectKind::SplineGenerator { .. } => "Spline generator",
+            ObjectKind::Volume { .. } => "Volume",
         }
     }
 }
@@ -1524,6 +1531,7 @@ impl Object {
             ObjectKind::Sim { sim } => sim.heap_bytes(),
             ObjectKind::Spline { source, .. } => source.heap_bytes(),
             ObjectKind::PointDeformer { deformer } => deformer.heap_bytes(),
+            ObjectKind::Volume { volume } => volume.heap_bytes(),
             ObjectKind::Deformer { deformer, weights, .. } => {
                 weights.as_ref().map_or(0, |w| w.len() * 4) + if let Deformer::Wrap { bind: Some(b), .. } = deformer { b.heap_bytes() } else { 0 }
             }
@@ -1712,6 +1720,7 @@ impl Scene {
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        volume::repair(&mut self);
         for o in &mut self.objects {
             if let Some(c) = &mut o.display_color {
                 *c = c.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 });

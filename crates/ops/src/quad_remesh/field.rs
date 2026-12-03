@@ -20,8 +20,14 @@
 //! Constrained samples (on a crease, a border or a guide edge) keep their direction along the
 //! constraint, and their lattice has a line through the constraint; corners keep their lattice
 //! point on the corner.
+//!
+//! Every sample has a scale (1 without a density): its lattice step is `h` times it, and two
+//! neighbours are compared with the mean of their steps.
 
 use glam::Vec3;
+
+use super::Watch;
+use crate::OpError;
 
 const NONE: u32 = u32::MAX;
 /// Gauss–Seidel sweeps on the coarsest graph and on every finer one.
@@ -63,7 +69,8 @@ impl Con {
     }
 }
 
-/// A vertex graph: positions, unit normals, areas, neighbours (compressed rows) and constraints.
+/// A vertex graph: positions, unit normals, areas, neighbours (compressed rows), constraints
+/// and lattice scales.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Graph {
     pub x: Vec<Vec3>,
@@ -72,12 +79,20 @@ pub(crate) struct Graph {
     start: Vec<u32>,
     adj: Vec<u32>,
     pub con: Vec<Con>,
+    /// The lattice step of each vertex, in units of `h`.
+    pub scale: Vec<f32>,
 }
 
 impl Graph {
     /// A graph of `x.len()` vertices joined by `edges` (any order, repeats allowed).
-    pub(crate) fn new(x: Vec<Vec3>, n: Vec<Vec3>, area: Vec<f32>, con: Vec<Con>, edges: &[(u32, u32)]) -> Graph {
+    pub(crate) fn new(x: Vec<Vec3>, n: Vec<Vec3>, area: Vec<f32>, con: Vec<Con>, mut scale: Vec<f32>, edges: &[(u32, u32)]) -> Graph {
         let count = x.len();
+        scale.resize(count, 1.0);
+        for s in &mut scale {
+            if !(s.is_finite() && *s > 0.0) {
+                *s = 1.0;
+            }
+        }
         let mut deg = vec![0u32; count + 1];
         let mut list: Vec<(u32, u32)> =
             edges.iter().filter(|(a, b)| a != b && (*a as usize) < count && (*b as usize) < count).flat_map(|(a, b)| [(*a, *b), (*b, *a)]).collect();
@@ -90,11 +105,16 @@ impl Graph {
             deg[i + 1] += deg[i];
         }
         let adj = list.into_iter().map(|(_, b)| b).collect();
-        Graph { x, n, area, start: deg, adj, con }
+        Graph { x, n, area, start: deg, adj, con, scale }
     }
 
     pub(crate) fn len(&self) -> usize {
         self.x.len()
+    }
+
+    /// The lattice scale of vertex `i`.
+    pub(crate) fn s(&self, i: usize) -> f32 {
+        self.scale.get(i).copied().unwrap_or(1.0)
     }
 
     pub(crate) fn neighbors(&self, i: usize) -> &[u32] {
@@ -156,11 +176,13 @@ impl Graph {
         let c = next as usize;
         let (mut x, mut n, mut area, mut con) = (vec![Vec3::ZERO; c], vec![Vec3::ZERO; c], vec![0.0f32; c], vec![Con::Free; c]);
         let mut weight = vec![0.0f32; c];
+        let mut scale = vec![0.0f32; c];
         for i in 0..count {
             let p = parent[i] as usize;
             let w = self.area[i].max(1e-30);
             x[p] += self.x[i] * w;
             weight[p] += w;
+            scale[p] += self.s(i) * w;
             n[p] += self.n[i] * w;
             area[p] += self.area[i];
             if self.con[i].rank() > con[p].rank() {
@@ -169,6 +191,7 @@ impl Graph {
         }
         for p in 0..c {
             x[p] /= weight[p].max(1e-30);
+            scale[p] /= weight[p].max(1e-30);
             n[p] = n[p].normalize_or(Vec3::Z);
         }
         let mut edges = Vec::new();
@@ -180,7 +203,7 @@ impl Graph {
                 }
             }
         }
-        (Graph::new(x, n, area, con, &edges), parent)
+        (Graph::new(x, n, area, con, scale, &edges), parent)
     }
 }
 
@@ -239,8 +262,23 @@ fn fixed_dir(con: Con, n: Vec3) -> Option<Vec3> {
     con.dir().map(|d| in_plane(d, n, any_tangent(n)))
 }
 
-fn smooth_orientation(g: &Graph, o: &mut [Vec3], sweeps: usize) {
+/// Counts smoothing sweeps for the progress callback.
+pub(crate) struct Sweeps<'w, 'a> {
+    watch: &'w mut Watch<'a>,
+    done: usize,
+    total: usize,
+}
+
+impl Sweeps<'_, '_> {
+    fn tick(&mut self) -> Result<(), OpError> {
+        self.done += 1;
+        self.watch.at(self.done as f32 / self.total.max(1) as f32)
+    }
+}
+
+fn smooth_orientation(g: &Graph, o: &mut [Vec3], sweeps: usize, count: &mut Sweeps) -> Result<(), OpError> {
     for _ in 0..sweeps {
+        count.tick()?;
         for i in 0..g.len() {
             let ni = g.n[i];
             if let Some(d) = fixed_dir(g.con[i], ni) {
@@ -258,20 +296,23 @@ fn smooth_orientation(g: &Graph, o: &mut [Vec3], sweeps: usize) {
             o[i] = acc;
         }
     }
+    Ok(())
 }
 
 /// The orientation field of the finest level.
-pub(crate) fn orientation(h: &Hierarchy) -> Vec<Vec3> {
-    let Some(coarsest) = h.levels.last() else { return Vec::new() };
+pub(crate) fn orientation(h: &Hierarchy, watch: &mut Watch) -> Result<Vec<Vec3>, OpError> {
+    let Some(coarsest) = h.levels.last() else { return Ok(Vec::new()) };
+    let total = COARSE_SWEEPS + LEVEL_SWEEPS * h.levels.len().saturating_sub(1);
+    let mut count = Sweeps { watch, done: 0, total };
     let mut o: Vec<Vec3> = (0..coarsest.len()).map(|i| fixed_dir(coarsest.con[i], coarsest.n[i]).unwrap_or_else(|| any_tangent(coarsest.n[i]))).collect();
-    smooth_orientation(coarsest, &mut o, COARSE_SWEEPS);
+    smooth_orientation(coarsest, &mut o, COARSE_SWEEPS, &mut count)?;
     for l in (0..h.levels.len().saturating_sub(1)).rev() {
         let (g, parent) = (&h.levels[l], &h.parents[l]);
         let mut fine: Vec<Vec3> = (0..g.len()).map(|i| in_plane(o.get(parent[i] as usize).copied().unwrap_or(Vec3::X), g.n[i], any_tangent(g.n[i]))).collect();
-        smooth_orientation(g, &mut fine, LEVEL_SWEEPS);
+        smooth_orientation(g, &mut fine, LEVEL_SWEEPS, &mut count)?;
         o = fine;
     }
-    o
+    Ok(o)
 }
 
 /// The lattice point of `(p, o, t, h)` nearest to `target`.
@@ -339,10 +380,12 @@ fn hold(con: Con, n: Vec3, o: Vec3, p: Vec3) -> Vec3 {
     }
 }
 
-fn smooth_position(g: &Graph, o: &[Vec3], p: &mut [Vec3], h: f32, sweeps: usize) {
+fn smooth_position(g: &Graph, o: &[Vec3], p: &mut [Vec3], h: f32, sweeps: usize, count: &mut Sweeps) -> Result<(), OpError> {
     for _ in 0..sweeps {
+        count.tick()?;
         for i in 0..g.len() {
             let (xi, ni, oi) = (g.x[i], g.n[i], o[i]);
+            let si = g.s(i);
             if let Con::Corner { point, .. } = g.con[i] {
                 p[i] = point;
                 continue;
@@ -353,19 +396,22 @@ fn smooth_position(g: &Graph, o: &[Vec3], p: &mut [Vec3], h: f32, sweeps: usize)
             for j in g.neighbors(i) {
                 let j = *j as usize;
                 let oj = match_dir(oi, o[j], g.n[j]);
-                let (li, lj) = nearest_pair(Sample { x: xi, n: ni, o: oi, p: acc }, Sample { x: g.x[j], n: g.n[j], o: oj, p: p[j] }, h);
+                let hij = h * (0.5 * (si + g.s(j)));
+                let (li, lj) = nearest_pair(Sample { x: xi, n: ni, o: oi, p: acc }, Sample { x: g.x[j], n: g.n[j], o: oj, p: p[j] }, hij);
                 acc += (lj - li) / (w + 1.0);
                 w += 1.0;
                 acc -= ni * ni.dot(acc - xi);
             }
-            let r = round_to(acc, oi, ti, xi, h);
+            let r = round_to(acc, oi, ti, xi, h * si);
             p[i] = hold(g.con[i], ni, oi, r);
         }
     }
+    Ok(())
 }
 
-/// The position field of the finest level for lattice size `h`, given its orientation field.
-pub(crate) fn position(hier: &Hierarchy, o_fine: &[Vec3], h: f32) -> Vec<Vec3> {
+/// The position field of the finest level for lattice size `h` (times each sample's scale),
+/// given its orientation field.
+pub(crate) fn position(hier: &Hierarchy, o_fine: &[Vec3], h: f32, watch: &mut Watch) -> Result<Vec<Vec3>, OpError> {
     // Orientation of every level: the finest one carried up (averaged, matched) level by level.
     let mut orients: Vec<Vec<Vec3>> = vec![o_fine.to_vec()];
     for l in 0..hier.levels.len().saturating_sub(1) {
@@ -387,21 +433,23 @@ pub(crate) fn position(hier: &Hierarchy, o_fine: &[Vec3], h: f32) -> Vec<Vec3> {
     // a coarse start settles one lattice phase for the whole surface, where a start on a finer
     // level leaves regions that settled apart joined along lines of misfit.
     let start = hier.levels.len().saturating_sub(1);
-    let g = &hier.levels[start];
+    let Some(g) = hier.levels.get(start) else { return Ok(Vec::new()) };
+    let total = COARSE_SWEEPS + LEVEL_SWEEPS * start;
+    let mut count = Sweeps { watch, done: 0, total };
     let mut p: Vec<Vec3> = (0..g.len()).map(|i| hold(g.con[i], g.n[i], orients[start][i], g.x[i])).collect();
-    smooth_position(g, &orients[start], &mut p, h, COARSE_SWEEPS);
+    smooth_position(g, &orients[start], &mut p, h, COARSE_SWEEPS, &mut count)?;
     for l in (0..start).rev() {
         let (g, parent, o) = (&hier.levels[l], &hier.parents[l], &orients[l]);
         let mut fine: Vec<Vec3> = (0..g.len())
             .map(|i| {
                 let q = p.get(parent[i] as usize).copied().unwrap_or(g.x[i]);
                 let q = q - g.n[i] * g.n[i].dot(q - g.x[i]);
-                let r = round_to(q, o[i], g.n[i].cross(o[i]), g.x[i], h);
+                let r = round_to(q, o[i], g.n[i].cross(o[i]), g.x[i], h * g.s(i));
                 hold(g.con[i], g.n[i], o[i], r)
             })
             .collect();
-        smooth_position(g, o, &mut fine, h, LEVEL_SWEEPS);
+        smooth_position(g, o, &mut fine, h, LEVEL_SWEEPS, &mut count)?;
         p = fine;
     }
-    p
+    Ok(p)
 }
