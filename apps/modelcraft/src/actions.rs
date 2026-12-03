@@ -89,6 +89,8 @@ pub enum Action {
     ViewExtra(crate::view_extras::ViewAction),
     SaveView,
     TimeBar,
+    /// Lay the workspace out with the scene tree over Properties on the right ([`crate::dock::stacked_layout`]).
+    StackedLayout,
     About,
     SaveIncremental,
     SelectLoop,
@@ -278,6 +280,7 @@ pub fn all() -> Vec<Action> {
         ReferenceImage,
         SaveView,
         TimeBar,
+        StackedLayout,
         Palette,
         KeyboardShortcuts,
         NextPanel,
@@ -531,6 +534,7 @@ impl Action {
             ReferenceImage => tl!("Reference Image…"),
             SaveView => tl!("Save View"),
             TimeBar => tl!("Time Bar"),
+            StackedLayout => tl!("Tree over Properties Layout"),
             About => tl!("About ModelCraft"),
             SaveIncremental => tl!("Save Incremental"),
             SelectLoop => tl!("Select Edge Loop"),
@@ -708,6 +712,7 @@ impl Action {
             ReferenceImage => "create.reference_image",
             SaveView => "view.save_view",
             TimeBar => "view.time_bar",
+            StackedLayout => "view.stacked_layout",
             About => "help.about",
         };
         s.to_string()
