@@ -392,6 +392,7 @@ impl Evaluator {
                 if let (modelcraft_sim::SimKind::Particles(p), Some(cache)) = (&sim.kind, &sim.cache) {
                     let (source, source_object) = match scene.generator_input(id) {
                         Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None if p.sprites => (crate::sim::particle_card(), None),
                         None => (crate::sim::particle_sphere(), None),
                     };
                     let inst = crate::sim::particle_instances(scene, id, p, cache, source, source_object);
@@ -402,6 +403,14 @@ impl Evaluator {
                         });
                     }
                     out.instances = Some(Arc::new(inst));
+                    // Trails: the system's own mesh, drawn and rendered with its material.
+                    if p.trail_frames > 0 {
+                        let (trails, note) = crate::sim::particle_trails(scene, id, p, cache);
+                        out.mesh = Arc::new(trails);
+                        if let Some(message) = note {
+                            out.errors.push(StepError { step: usize::MAX, message });
+                        }
+                    }
                 }
                 if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
                     let inst = crate::sim::smoke_instances(scene, id, grid, cache);
@@ -845,6 +854,19 @@ fn same_step(a: &Step, b: &Step) -> bool {
 
 /// Run one history step, collecting in `warnings` what went less well than asked (see
 /// [`Evaluated::warnings`]).
+/// Even remesh that keeps a textured mesh textured: the new quads take their UVs from the closest
+/// points of the old surface, one source UV island per quad (so a quad never straddles a seam).
+/// A source too large for the transfer gives the quads without UVs, as the remesh itself does.
+pub fn even_remesh_keeping_uvs(m: &PolyMesh, cell: f32) -> Result<PolyMesh, OpError> {
+    let mut out = modelcraft_ops::remesh::even_remesh(m, cell)?;
+    if m.has_uvs()
+        && let Ok((uvs, _)) = modelcraft_uv::transfer_uvs(m, &out, &modelcraft_uv::TransferOptions::default())
+    {
+        out.set_uvs(&uvs)?;
+    }
+    Ok(out)
+}
+
 fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Result<PolyMesh, OpError> {
     let (nv, ne, nf) = (m.vertex_count(), m.edge_count(), m.face_count());
     match op {
@@ -1151,7 +1173,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             }
             Ok(out)
         }
-        StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
+        StepOp::EvenRemesh { cell } => even_remesh_keeping_uvs(m, *cell),
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::BooleanFaces { faces, mode, caps, cutter } => {

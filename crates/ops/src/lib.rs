@@ -50,6 +50,7 @@ pub mod thicken;
 pub mod transfer;
 pub mod triangulate2d;
 pub mod trim;
+pub mod uvfill;
 pub mod wireframe;
 
 pub use modelcraft_mesh::{MeshError, PolyMesh, Polygon};
@@ -94,6 +95,33 @@ pub(crate) mod testutil {
     }
     pub fn closed(m: &PolyMesh) -> bool {
         (0..m.edge_count() as u32).all(|e| !m.is_boundary_edge(e))
+    }
+
+    /// UV area over model area of face `f`: the square of the texel density on that face.
+    pub fn uv_ratio(m: &PolyMesh, f: u32) -> f32 {
+        crate::uvfill::face_uv_area(m, f) / crate::uvfill::face_area(m, f).max(1e-12)
+    }
+
+    /// The first two edges of face `f` have the same UV length per model length (within `tol`):
+    /// a strip whose base runs along a border and whose side runs across it has square cells.
+    pub fn square_cells(m: &PolyMesh, f: u32, tol: f32) -> bool {
+        let hs: Vec<u32> = m.face_half_edges(f).take(2).collect();
+        let scale = |h: u32| m.uv(h).distance(m.uv(m.next(h))) / m.position(m.origin(h)).distance(m.position(m.dest(h))).max(1e-12);
+        let (a, b) = (scale(hs[0]), scale(hs[1]));
+        a > 0.0 && (a / b - 1.0).abs() < tol
+    }
+
+    /// The faces among `faces` with UV area that are mirrored in UV: their signed UV area has the
+    /// opposite sign to the primitives' (see [`crate::uvfill::signed_uv_area`]).
+    pub fn mirrored(m: &PolyMesh, faces: impl IntoIterator<Item = u32>) -> Vec<u32> {
+        faces.into_iter().filter(|f| crate::uvfill::face_uv_area(m, *f) > 1e-9 && crate::uvfill::signed_uv_area(m, *f) >= 0.0).collect()
+    }
+
+    /// Every corner UV is finite and every face with area has UV area too.
+    pub fn uvs_usable(m: &PolyMesh) -> bool {
+        m.has_uvs()
+            && m.corner_uvs().iter().all(|u| u.is_finite())
+            && (0..m.face_count() as u32).all(|f| crate::uvfill::face_area(m, f) < 1e-9 || crate::uvfill::face_uv_area(m, f) > 1e-9)
     }
 
     /// The tag [`tag_all`] puts on every edge.

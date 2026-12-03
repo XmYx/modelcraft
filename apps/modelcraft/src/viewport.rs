@@ -510,7 +510,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
-            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
+            || crate::motion_path_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
@@ -944,7 +945,16 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             let e = app.doc.eval.evaluate(&app.doc.scene, *id);
             match e.instances {
                 // Clones share one mesh (and so one GPU upload); each gets its own matrix and tint.
-                Some(inst) => items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color))),
+                Some(inst) => {
+                    // Particles drawn as cards turn to face this view's camera.
+                    let turn = app.doc.scene.draws_cards(*id).then(|| modelcraft_engine::scene::sim::camera_turn(cam.view()));
+                    let place = |m: Mat4| turn.map_or(m, |t| modelcraft_engine::scene::sim::facing(m, t));
+                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), place(w * c.matrix), c.color)));
+                    // A particle system's own mesh is its trails, drawn beside its particles.
+                    if app.doc.scene.is_particles(*id) && e.mesh.face_count() > 0 {
+                        items.push((*id, Some(e.mesh), w, WHITE));
+                    }
+                }
                 None => items.push((*id, Some(e.mesh), w, WHITE)),
             }
         }
@@ -992,19 +1002,16 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
             None => m.as_ref().map(|m| g.mesh(m)),
         };
-        let material = &material_source(&app.doc.scene, o).material;
-        // A display colour wins in the viewport; else a material graph with a base-colour map shows
-        // its texture (in white light), else the material colour.
-        let painted = app.doc.scene.paint(*id).filter(|_| o.display_color.is_none()).and_then(|p| {
-            let c = material.base_color;
-            g.paint_texture(id.0, p, [c[0], c[1], c[2]])
-        });
-        let texture = if o.display_color.is_some() { None } else { painted.or_else(|| material.graph.as_ref().and_then(|graph| g.texture_for(graph))) };
-        let base = match o.display_color {
-            Some([r, g, b]) => [r, g, b, 1.0],
-            None if texture.is_some() => [1.0; 4],
-            None => material.base_color,
+        let source = material_source(&app.doc.scene, o);
+        // A display colour wins in the viewport; else the material as the path tracer sees it:
+        // its numbers and its maps (linked material, material graph and painted channels).
+        let view = match o.display_color {
+            Some([r, g, b]) => {
+                crate::gpu::MaterialView { base_color: [r, g, b, 1.0], roughness: o.material.roughness, metallic: 0.0, emission: [0.0; 3], texture: None }
+            }
+            None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
         };
+        let base = view.base_color;
         specs.push(crate::gpu::DrawSpec {
             key,
             model: *w,
@@ -1013,8 +1020,10 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             show_mask: Some(*id) == session,
             patch_tint: patches || paint,
             uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
-            roughness: o.material.roughness,
-            texture,
+            roughness: view.roughness,
+            metallic: view.metallic,
+            emission: view.emission,
+            texture: view.texture,
         });
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
@@ -1212,7 +1221,8 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         );
     }
     if crate::view_header::axes_of(app, i) {
-        axis_triad(&painter, &cam, rect);
+        // A navigation aid as well: each axis end turns the view to look along it.
+        crate::nav_triad::show(app, ui, i, rect);
     }
     // Component points; with soft selection on, each is coloured by its weight.
     let soft_w = if app.workspace.models() { crate::soft_ui::weights(app) } else { None };
@@ -1284,17 +1294,6 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     }
     if app.doc.sculpt.is_none() && app.workspace == Workspace::Sculpt {
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::text_dim());
-    }
-}
-
-fn axis_triad(painter: &egui::Painter, cam: &Camera, rect: Rect) {
-    let o = rect.left_bottom() + egui::vec2(34.0, -34.0);
-    let view = cam.view();
-    for (ax, c, n) in [(Vec3::X, theme::axis_x(), "X"), (Vec3::Y, theme::axis_y(), "Y"), (Vec3::Z, theme::axis_z(), "Z")] {
-        let v = view.transform_vector3(ax);
-        let e = o + egui::vec2(v.x, -v.y) * 22.0;
-        painter.line_segment([o, e], Stroke::new(2.0, c));
-        painter.text(e, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(10.0), c);
     }
 }
 

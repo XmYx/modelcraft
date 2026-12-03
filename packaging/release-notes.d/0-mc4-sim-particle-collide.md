@@ -1,0 +1,1 @@
+- Particles can now hit each other: turn on "Particles hit each other" in the Simulation panel and particles bounce off one another instead of passing through.

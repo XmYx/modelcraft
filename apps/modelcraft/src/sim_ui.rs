@@ -232,6 +232,49 @@ fn sim_object(app: &ModelApp, id: ObjectId) -> Option<Arc<SimObject>> {
     }
 }
 
+/// What the object context menu offers for simulation ([`crate::view_menu::object_groups`]), with
+/// one object selected: for a simulation (or a mesh that has one) Bake, or Cancel while a bake
+/// runs, then Play and Clear for a cache it holds and the panel; the cloth tools for cloth and soft
+/// bodies; and for a mesh without a simulation an "Add Simulation" submenu. Nothing for forces,
+/// several objects or other kinds, so no entry is dead.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    use crate::actions::Action::Sim;
+    if app.selection.len() != 1 {
+        return Vec::new();
+    }
+    match current(app).and_then(|id| sim_object(app, id)) {
+        Some(sim) if matches!(sim.kind, SimKind::Force(_)) => Vec::new(),
+        Some(sim) => {
+            let mut run = vec![if app.sim.busy() { SimAction::CancelBake } else { SimAction::Bake }];
+            if sim.cache.is_some() {
+                run.extend([SimAction::PlayCache, SimAction::ClearCache]);
+            }
+            run.push(SimAction::TogglePanel);
+            let mut g = vec![(None, run.into_iter().map(Sim).collect())];
+            if matches!(sim.kind, SimKind::Cloth(_) | SimKind::Soft(_)) {
+                let cloth = [SimAction::GrabCloth, SimAction::MoveClothVertices, SimAction::PaintPins, SimAction::ClothPinsWindow];
+                g.push((Some(tl!("Cloth")), cloth.map(Sim).to_vec()));
+            }
+            g
+        }
+        None if app.active().is_some_and(|id| matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }))) => {
+            let kinds = [
+                SimAction::AddRigidBody,
+                SimAction::AddCollider,
+                SimAction::AddCloth,
+                SimAction::AddSoftBody,
+                SimAction::AddLiquid,
+                SimAction::AddRope,
+                SimAction::AddSmoke,
+                SimAction::AddFire,
+                SimAction::AddParticles,
+            ];
+            vec![(Some(tl!("Add Simulation")), kinds.map(Sim).to_vec())]
+        }
+        None => Vec::new(),
+    }
+}
+
 fn add(app: &mut ModelApp, kind: &str) {
     let Some(mesh) = app.active() else {
         app.status = tl!("Select the object that gets the simulation first");
@@ -719,6 +762,7 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(drag(ui, &mut p.noise_strength, 0.05, 0.0..=1000.0, tl!("Noise")));
     });
     discrete |= check(ui, &mut p.collide, tl!("Collide with other objects"));
+    discrete |= check(ui, &mut p.self_collide, tl!("Particles hit each other"));
     ui.horizontal(|ui| {
         drags.push(drag(ui, &mut p.bounciness, 0.01, 0.0..=1.0, tl!("Bounciness")));
         drags.push(drag(ui, &mut p.friction, 0.01, 0.0..=1.0, tl!("Friction")));
@@ -726,6 +770,11 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
     ui.horizontal(|ui| {
         drags.push(count(ui, &mut p.capacity, 1..=1_000_000, tl!("Pool size")));
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
+    });
+    discrete |= check(ui, &mut p.sprites, tl!("Draw as cards facing the camera"));
+    ui.horizontal(|ui| {
+        drags.push(count(ui, &mut p.trail_frames, 0..=modelcraft_engine::simulation::particles::MAX_TRAIL_FRAMES, tl!("Trail length (frames)")));
+        drags.push(drag(ui, &mut p.trail_width, 0.01, 0.01..=10.0, tl!("Trail width")));
     });
     ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::text_dim()).small());
     discrete |= combo(

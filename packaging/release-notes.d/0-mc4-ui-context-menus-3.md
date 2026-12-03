@@ -1,0 +1,1 @@
+- Right-click (or Menu key) an Undo History row to go back to that step, or a brush button to put it on the Quick Bar.

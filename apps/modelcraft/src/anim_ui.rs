@@ -134,6 +134,7 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    EditMotionPath,
     ExportPointCache,
     MakeClip,
     CachedPlayback,
@@ -164,6 +165,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::EditMotionPath,
         AnimAction::ExportPointCache,
         AnimAction::MakeClip,
         AnimAction::CachedPlayback,
@@ -196,6 +198,7 @@ impl AnimAction {
             AnimAction::CachedPlayback => tl!("Cached Playback"),
             AnimAction::ClearPlaybackCache => tl!("Clear Playback Cache"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::EditMotionPath => tl!("Edit Motion Path"),
             AnimAction::ExportPointCache => tl!("Export Point Cache…"),
             AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
@@ -226,6 +229,7 @@ impl AnimAction {
             AnimAction::CachedPlayback => "anim.cached_playback",
             AnimAction::ClearPlaybackCache => "anim.clear_playback_cache",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::EditMotionPath => "anim.edit_motion_path",
             AnimAction::ExportPointCache => "anim.export_point_cache",
             AnimAction::MakeClip => "anim.make_clip",
         }
@@ -253,6 +257,7 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
+            | AnimAction::EditMotionPath
             | AnimAction::ExportPointCache
             | AnimAction::MakeClip
             | AnimAction::CachedPlayback
@@ -360,6 +365,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
+        AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
         AnimAction::ExportPointCache => {
             if app.active().is_none() {
                 app.status = tl!("Select the object whose points to cache");
@@ -570,6 +576,7 @@ fn ghost_lines(app: &ModelApp, out: &mut Vec<([f32; 3], [f32; 3], [f32; 4])>) {
                             out.push((a.to_array(), b.to_array(), color));
                         }
                     }
+                    None if crate::motion_path_ui::mesh_ghost(app, id, frame, color, out) => {}
                     None => {
                         for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
                             let d = world.transform_vector3(axis) * 0.25;
@@ -1780,4 +1787,19 @@ fn handles(
         p.line_segment([center, at], Stroke::new(1.0, theme::text_dim()));
         p.circle_filled(at, 3.5, if resp.hovered() || resp.dragged() { theme::select() } else { theme::text() });
     }
+}
+
+/// The animation entries of the object menu (viewport and Scene tree): keying the selection,
+/// and for objects that move, their paths, ghosts and rotation clean-up. Empty without a selection.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    if sel.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![AnimAction::KeyTransform];
+    if sel.iter().any(|id| scene.moves(*id)) {
+        v.extend([AnimAction::MotionPaths, AnimAction::Ghosts, AnimAction::EulerFilter]);
+    }
+    vec![(None, v.into_iter().map(crate::actions::Action::Anim).collect())]
 }

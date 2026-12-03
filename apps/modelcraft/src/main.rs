@@ -49,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod character_ui;
+#[cfg(test)]
+mod character_ui_tests;
 mod clips_ui;
 #[cfg(test)]
 mod clips_ui_tests;
@@ -110,6 +113,8 @@ mod dock;
 mod exchange_ui;
 #[cfg(test)]
 mod extrude_path_ui_tests;
+#[cfg(test)]
+mod face_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
@@ -139,6 +144,9 @@ mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+mod hair_guides_ui;
+#[cfg(test)]
+mod hair_guides_ui_tests;
 #[cfg(test)]
 mod hair_import_ui_tests;
 mod hair_ui;
@@ -190,10 +198,16 @@ mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+mod motion_path_ui;
+#[cfg(test)]
+mod motion_path_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
 #[cfg(test)]
 mod muscle_ui_tests;
+mod nav_triad;
+#[cfg(test)]
+mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -257,6 +271,8 @@ mod reference_image_tests;
 mod render_mc3_ui_tests;
 #[cfg(test)]
 mod render_sampling_ui_tests;
+#[cfg(test)]
+mod render_toon_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -266,6 +282,8 @@ mod retarget_ui_tests;
 mod retopo_ui;
 #[cfg(test)]
 mod retopo_ui_tests;
+#[cfg(test)]
+mod rig_menu_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
@@ -334,6 +352,8 @@ mod shelf;
 #[cfg(test)]
 mod shell_ui_tests;
 mod shot_state;
+#[cfg(test)]
+mod sim_context_menu_tests;
 #[cfg(test)]
 mod sim_force_ui_tests;
 mod sim_joints_ui;
@@ -404,6 +424,8 @@ mod tree_menu_tests;
 mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod uv_keep_ui_tests;
 mod uv_ui;
 #[cfg(test)]
 mod uv_ui_tests;
