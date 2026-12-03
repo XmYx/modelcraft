@@ -43,7 +43,7 @@ fn chain(s: &mut Scene, n: usize) -> Vec<ObjectId> {
 }
 
 fn ik(goal: ObjectId, pole: Option<ObjectId>, bones: u32, solver: IkSolver) -> ConstraintKind {
-    ConstraintKind::Ik { goal, pole, bones, solver, iterations: 60, tolerance: 1e-5 }
+    ConstraintKind::Ik { goal, pole, bones, solver, iterations: 60, tolerance: 1e-5, stretch: false, limits: Vec::new() }
 }
 
 #[test]
@@ -461,7 +461,16 @@ fn kind_strategy(n: u64) -> impl Strategy<Value = (u64, ConstraintKind)> {
             bones,
             solver: IkSolver::ALL[s],
             iterations: 8,
-            tolerance: 1e-3
+            tolerance: 1e-3,
+            stretch: s % 2 == 0,
+            limits: vec![JointLimit { joint: goal, min: Vec3::splat(-30.0), max: Vec3::splat(30.0) }],
+        }),
+        (id(), 1u32..5, 0.0f32..1.0, any::<bool>(), -90.0f32..90.0).prop_map(|(spline, bones, start, stretch, twist)| ConstraintKind::SplineIk {
+            spline,
+            bones,
+            start,
+            stretch,
+            twist
         }),
         (id(), 0usize..9, 0usize..9).prop_map(|(driver, a, b)| ConstraintKind::Driven {
             path: crate::anim::TRANSFORM_PATHS[a].into(),
@@ -605,4 +614,125 @@ fn the_work_cap_skips_what_does_not_fit_and_says_so() {
     assert!(s.constraints.problems().iter().all(|p| p.message.contains("steps a frame")));
     let ran = s.objects().iter().filter(|o| o.transform.translation.x == 251.0).count();
     assert_eq!(ran, fit, "the ones that fit ran in full");
+}
+
+/// A straight spline object along X from `from`, `length` long.
+fn line_spline(s: &mut Scene, from: Vec3, length: f32) -> ObjectId {
+    use modelcraft_spline::{Segment, Spline};
+    let seg = Segment::polyline(&[from, from + Vec3::X * length * 0.5, from + Vec3::X * length], false);
+    let source = crate::splines::SplineSource::Curve { spline: Arc::new(Spline::single(seg)) };
+    s.add("Line", ObjectKind::Spline { source, tess: Default::default() }, None).unwrap()
+}
+
+#[test]
+fn a_stretching_chain_reaches_a_goal_past_its_length_and_gives_it_back() {
+    let mut s = Scene::new();
+    let j = chain(&mut s, 3);
+    let goal = group(&mut s, "Goal", Vec3::new(3.0, 0.0, 0.0), None);
+    let mut k = ik(goal, None, 2, IkSolver::Auto);
+    if let ConstraintKind::Ik { stretch, .. } = &mut k {
+        *stretch = true;
+    }
+    let id = s.constraints.add("ik", j[2], k).unwrap();
+    s.solve_constraints();
+    assert!(near(pos(&s, j[2]), Vec3::new(3.0, 0.0, 0.0)), "the end reaches the far goal: {:?}", pos(&s, j[2]));
+    let bones = [(pos(&s, j[1]) - pos(&s, j[0])).length(), (pos(&s, j[2]) - pos(&s, j[1])).length()];
+    assert!((bones[0] - 1.5).abs() < 1e-3 && (bones[1] - 1.5).abs() < 1e-3, "both bones lengthen alike: {bones:?}");
+    // Solving again does not stretch further, and a goal within reach keeps the real lengths.
+    for _ in 0..3 {
+        s.edit(goal).unwrap().transform.translation = Vec3::new(3.0, 0.0, 0.0);
+        s.solve_constraints();
+    }
+    assert!(near(pos(&s, j[2]), Vec3::new(3.0, 0.0, 0.0)));
+    s.edit(goal).unwrap().transform.translation = Vec3::new(1.0, 1.0, 0.0);
+    s.solve_constraints();
+    assert!(near(pos(&s, j[2]), Vec3::new(1.0, 1.0, 0.0)));
+    assert!(((pos(&s, j[1]) - pos(&s, j[0])).length() - 1.0).abs() < 1e-3, "the bone is back to its own length");
+    // Switching the constraint off gives the authored lengths back.
+    s.edit(goal).unwrap().transform.translation = Vec3::new(5.0, 0.0, 0.0);
+    s.solve_constraints();
+    s.constraints.get_mut(id).unwrap().enabled = false;
+    s.constraints.cache.key = None;
+    s.solve_constraints();
+    assert_eq!(s.get(j[1]).unwrap().transform.translation, Vec3::Y);
+    assert_eq!(s.get(j[2]).unwrap().transform.translation, Vec3::Y);
+}
+
+#[test]
+fn joint_limits_hold_a_joint_within_its_angles() {
+    let mut s = Scene::new();
+    let j = chain(&mut s, 3);
+    // Reaching this goal needs the middle joint to fold about Z by far more than 20 degrees.
+    let goal = group(&mut s, "Goal", Vec3::new(0.6, 0.4, 0.0), None);
+    let mut k = ik(goal, None, 2, IkSolver::Auto);
+    if let ConstraintKind::Ik { limits, .. } = &mut k {
+        limits.push(JointLimit { joint: j[1], min: Vec3::splat(-20.0), max: Vec3::splat(20.0) });
+    }
+    s.constraints.add("ik", j[2], k).unwrap();
+    s.solve_constraints();
+    let (x, y, z) = s.get(j[1]).unwrap().transform.rotation.to_euler(glam::EulerRot::XYZ);
+    for a in [x, y, z] {
+        assert!(a.to_degrees().abs() <= 20.0 + 1e-3, "every angle of the limited joint is within 20 degrees: {:?}", (x, y, z));
+    }
+    assert!(z.to_degrees().abs() > 19.0, "it turns as far as it may");
+    // Without the limit the same joint folds further.
+    let mut free = Scene::new();
+    let jf = chain(&mut free, 3);
+    let goal = group(&mut free, "Goal", Vec3::new(0.6, 0.4, 0.0), None);
+    free.constraints.add("ik", jf[2], ik(goal, None, 2, IkSolver::Auto)).unwrap();
+    free.solve_constraints();
+    assert!(free.get(jf[1]).unwrap().transform.rotation.angle_between(Quat::IDENTITY).to_degrees() > 60.0);
+    // Hostile bounds are made safe, and a limit goes with its joint.
+    let l = JointLimit { joint: j[1], min: Vec3::new(f32::NAN, 50.0, 9e9), max: Vec3::new(10.0, -50.0, f32::INFINITY) }.sanitized();
+    assert!(l.min.is_finite() && l.max.is_finite() && l.min.cmple(l.max).all());
+    s.remove(j[1]);
+    assert!(
+        s.constraints.list().is_empty()
+            || s.constraints.list().iter().all(|c| match &c.kind {
+                ConstraintKind::Ik { limits, .. } => limits.iter().all(|l| l.joint != j[1]),
+                _ => true,
+            })
+    );
+}
+
+#[test]
+fn spline_ik_lays_a_chain_along_a_curve() {
+    let mut s = Scene::new();
+    let j = chain(&mut s, 4);
+    let line = line_spline(&mut s, Vec3::new(1.0, 2.0, 0.0), 6.0);
+    let k = ConstraintKind::SplineIk { spline: line, bones: 3, start: 0.0, stretch: false, twist: 0.0 };
+    let id = s.constraints.add("spline ik", j[3], k).unwrap();
+    s.solve_constraints();
+    assert!(s.constraints.problems().is_empty(), "{:?}", s.constraints.problems());
+    for (i, jt) in j.iter().enumerate() {
+        let want = Vec3::new(1.0 + i as f32, 2.0, 0.0);
+        assert!((pos(&s, *jt) - want).length() < 1e-2, "joint {i} at its bone length along the curve: {:?}", pos(&s, *jt));
+    }
+    // Stretched, the end reaches the curve's end; from half way, the bones share what is left.
+    if let ConstraintKind::SplineIk { stretch, start, .. } = &mut s.constraints.get_mut(id).unwrap().kind {
+        *stretch = true;
+        *start = 0.5;
+    }
+    s.constraints.cache.key = None;
+    s.solve_constraints();
+    assert!((pos(&s, j[0]) - Vec3::new(4.0, 2.0, 0.0)).length() < 1e-2, "{:?}", pos(&s, j[0]));
+    assert!((pos(&s, j[3]) - Vec3::new(7.0, 2.0, 0.0)).length() < 1e-2, "{:?}", pos(&s, j[3]));
+    // Twist turns the chain about its bones without moving the joints.
+    let before: Vec<Vec3> = j.iter().map(|x| pos(&s, *x)).collect();
+    if let ConstraintKind::SplineIk { twist, .. } = &mut s.constraints.get_mut(id).unwrap().kind {
+        *twist = 90.0;
+    }
+    s.constraints.cache.key = None;
+    s.solve_constraints();
+    for (a, b) in before.iter().zip(j.iter().map(|x| pos(&s, *x))) {
+        assert!((*a - b).length() < 1e-2);
+    }
+    let z = s.world_matrix(j[2]).transform_vector3(Vec3::Z);
+    assert!(z.dot(Vec3::Z).abs() < 0.9, "the twisted joint's side axis turned: {z:?}");
+    // Weight 0 is the authored pose; removing the spline removes the constraint.
+    s.constraints.get_mut(id).unwrap().weight = 0.0;
+    s.solve_constraints();
+    assert!(near(pos(&s, j[3]), Vec3::Y * 3.0));
+    s.remove(line);
+    assert!(s.constraints.list().is_empty());
 }
