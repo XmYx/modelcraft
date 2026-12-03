@@ -12,6 +12,7 @@
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+pub mod clone_dynamics;
 mod command;
 mod constraints;
 pub mod control;
@@ -91,6 +92,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod clone_dynamics_tests;
 #[cfg(test)]
 mod clone_source_tests;
 #[cfg(test)]
@@ -201,5 +204,9 @@ mod trace_tests;
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod wind_melt_tests;
+#[cfg(test)]
+mod wire_tests;
 #[cfg(test)]
 mod wireframe_tests;
