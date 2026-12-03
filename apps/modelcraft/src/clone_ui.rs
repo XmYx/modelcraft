@@ -257,14 +257,14 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
         ui.label(crate::tlf!("{count} pieces moved", count = modelcraft_engine::clone::piece_groups(&m, by).len()));
     }
     for err in &e.errors {
-        ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
     }
     ui.label(
         RichText::new(crate::tlf!(
             "Up to {max} clones. The first object inside this generator that makes geometry (a mesh, smooth cage or generator) is the source; any other object inside it is drawn as it is.",
             max = MAX_CLONES
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
 }

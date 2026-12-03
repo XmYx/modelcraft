@@ -146,7 +146,7 @@ pub fn palettes(app: &mut ModelApp, ui: &mut egui::Ui) {
     if !app.icon_palettes {
         return;
     }
-    let frame = egui::Frame::NONE.fill(theme::PANEL_DEEP).inner_margin(egui::Margin::symmetric(4, 6));
+    let frame = egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(4, 6));
     egui::Panel::left("tool-palette").resizable(false).exact_size(BUTTON + 12.0).frame(frame).show(ui, |ui| tool_column(app, ui));
     if app.workspace.models() {
         egui::Panel::right("create-palette").resizable(false).exact_size(BUTTON * 3.0 + 40.0).frame(frame).show(ui, |ui| create_column(app, ui));
@@ -227,18 +227,18 @@ fn icon_button(ui: &mut egui::Ui, name: String, selected: Option<bool>, draw: im
     let on = selected == Some(true);
     let lit = resp.hovered() || resp.has_focus();
     let bg = if on {
-        theme::ACCENT.gamma_multiply(0.45)
+        theme::accent().gamma_multiply(0.45)
     } else if lit {
-        theme::WIDGET_HOVER
+        theme::widget_hover()
     } else {
-        theme::WIDGET
+        theme::widget()
     };
     let p = ui.painter();
     p.rect_filled(rect, 4.0, bg);
     if resp.has_focus() {
-        p.rect_stroke(rect, 4.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 4.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
     }
-    draw(p, rect.shrink(6.0), if on || lit { theme::TEXT } else { theme::TEXT_DIM });
+    draw(p, rect.shrink(6.0), if on || lit { theme::text() } else { theme::text_dim() });
     resp.on_hover_text(name)
 }
 

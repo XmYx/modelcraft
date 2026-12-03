@@ -206,7 +206,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 discrete = true;
             }
             if tgt.is_none() {
-                ui.label(RichText::new(tl!("Choose the spline to follow.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("Choose the spline to follow.")).color(theme::text_dim()).small());
             }
         }
         Deformer::Wire { rest, .. } => {
@@ -241,7 +241,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
         }
         Deformer::Explode { .. } => {
-            ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::text_dim()).small());
         }
         Deformer::Collide { side, .. } => {
             let opts = [CollideSide::Outside, CollideSide::Inside];
@@ -284,7 +284,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             discrete = true;
         }
         if tgt.is_none() {
-            ui.label(RichText::new(tl!("Choose the target object.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Choose the target object.")).color(theme::text_dim()).small());
         }
         if let Deformer::Wrap { bind, .. } = &q {
             let action = crate::actions::Action::Proc(crate::proc_ui::ProcAction::BindWrap);
@@ -295,7 +295,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
                 app.run(Command::BindWrap { id });
             }
             let note = if bind.is_some() { tl!("Bound: the mesh follows its target.") } else { tl!("Not bound yet: the mesh does not follow its target.") };
-            ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(note).color(theme::text_dim()).small());
         }
     }
     if let Deformer::Formula { expr, along, .. } = &mut q {
@@ -332,7 +332,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
         if lim.whole_group {
             ui.label(
                 RichText::new(tl!("Each mesh is deformed in this deformer's frame over its box size, so the group moves as one."))
-                    .color(theme::TEXT_DIM)
+                    .color(theme::text_dim())
                     .small(),
             );
         }

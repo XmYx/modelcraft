@@ -52,7 +52,7 @@ fn op_label(o: &str) -> String {
 }
 
 fn note(ui: &mut egui::Ui, text: String) {
-    ui.label(RichText::new(text).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(text).color(theme::text_dim()).small());
 }
 
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &Generator) {

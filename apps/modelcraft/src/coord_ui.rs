@@ -166,14 +166,14 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         app.coord.draft = None;
     }
     let Some(now) = read(app, &t) else {
-        ui.label(RichText::new(tl!("Nothing selected.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Nothing selected.")).color(theme::text_dim()));
         return;
     };
     let what = match t {
         Target::Components => tl!("selected components"),
         _ => app.active().and_then(|id| app.doc.scene.get(id)).map(|o| o.name.clone()).unwrap_or_default(),
     };
-    ui.label(RichText::new(crate::tlf!("Applies to: {target}", target = what)).color(theme::TEXT_DIM));
+    ui.label(RichText::new(crate::tlf!("Applies to: {target}", target = what)).color(theme::text_dim()));
     ui.horizontal(|ui| {
         for (value, label) in [(false, tl!("Object")), (true, tl!("World"))] {
             let r = ui.add(egui::Button::selectable(app.coord.world == value, label.clone()));
@@ -200,10 +200,10 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     egui::Grid::new("coordinates").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
         ui.label("");
         for h in [tl!("Position"), tl!("Rotation"), third.clone()] {
-            ui.label(RichText::new(h).color(theme::TEXT_DIM));
+            ui.label(RichText::new(h).color(theme::text_dim()));
         }
         ui.end_row();
-        for (i, (axis, c)) in [("X", theme::AXIS_X), ("Y", theme::AXIS_Y), ("Z", theme::AXIS_Z)].into_iter().enumerate() {
+        for (i, (axis, c)) in [("X", theme::axis_x()), ("Y", theme::axis_y()), ("Z", theme::axis_z())].into_iter().enumerate() {
             ui.label(RichText::new(axis).color(c));
             let columns: [(String, &mut f32, f32); 3] = [
                 (tl!("Coordinate position"), &mut shown.position[i], 0.01),
