@@ -113,6 +113,8 @@ mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+#[cfg(test)]
+mod ik_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
@@ -143,6 +145,8 @@ mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
+#[cfg(test)]
+mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
