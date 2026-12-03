@@ -226,6 +226,9 @@ mod reference_image;
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+mod render_region;
+#[cfg(test)]
+mod render_region_ui_tests;
 #[cfg(test)]
 mod render_sampling_ui_tests;
 mod render_ui;

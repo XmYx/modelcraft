@@ -92,3 +92,34 @@ fn gpu_buckets_render_the_film_one_call_renders() {
     let f = r.film(&ctx).unwrap();
     assert_eq!((f.samples, f.total_samples()), (4, 16 * 16 * 4));
 }
+
+#[test]
+fn a_gpu_region_render_runs_only_the_regions_pixels() {
+    let Some(ctx) = gpu() else { return };
+    let scene = scenes::cornell_box().unwrap();
+    let s = settings(AdaptiveSampling::OFF);
+    let region = craft_render_core::sampling::Tile { x: 6, y: 5, width: 19, height: 13 };
+    let mut r = GpuRenderer::new(&ctx, &scene, s).unwrap();
+    r.render_region(&ctx, 3, region).unwrap();
+    r.render_region(&ctx, 5, region).unwrap();
+    let g = r.film(&ctx).unwrap();
+    assert_eq!(g.samples, 8);
+    let mut whole = GpuRenderer::new(&ctx, &scene, s).unwrap();
+    whole.render(&ctx, 8).unwrap();
+    let w = whole.film(&ctx).unwrap();
+    let (gm, wm) = (g.mean(), w.mean());
+    for y in 0..s.height {
+        for x in 0..s.width {
+            let i = (y * s.width + x) as usize;
+            if region.contains(x, y) {
+                assert_eq!(g.count(i), 8, "{x},{y}");
+                for k in 0..3 {
+                    assert!((gm[i][k] - wm[i][k]).abs() <= 1e-3 * wm[i][k].abs().max(1.0), "{x},{y}: {:?} {:?}", gm[i], wm[i]);
+                }
+            } else {
+                assert_eq!((g.count(i), gm[i]), (0, [0.0; 3]), "{x},{y} lies outside the region");
+            }
+        }
+    }
+    assert_eq!(g.total_samples(), 8 * 19 * 13);
+}

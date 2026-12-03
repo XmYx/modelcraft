@@ -23,12 +23,16 @@ pub struct Plan {
     /// Render all samples in one call when nothing has to happen between passes (no time limit,
     /// nobody watching); otherwise passes grow from one sample, as the views always did.
     pub single_pass: bool,
+    /// Render only the pixels of this rectangle (the film keeps its full size; the pixels
+    /// outside hold no samples and are black). `None`, or a rectangle covering the picture,
+    /// renders every pixel.
+    pub region: Option<Tile>,
 }
 
 impl Plan {
     /// A plain render of `samples` samples in growing passes.
     pub fn samples(samples: u32) -> Plan {
-        Plan { samples, time_limit: None, buckets: None, single_pass: false }
+        Plan { samples, time_limit: None, buckets: None, single_pass: false, region: None }
     }
 
     /// The plan a project's render settings ask for.
@@ -39,8 +43,31 @@ impl Plan {
             time_limit: sampling::time_limit(f64::from(c.time_limit)),
             buckets: c.buckets.then_some((c.bucket_size, c.bucket_order)),
             single_pass: false,
+            region: region_tile(c.region, c.width, c.height),
         }
     }
+}
+
+/// The pixels a project's region (fractions: left, top, right, bottom) covers in a picture of
+/// `width × height`, or `None` when there is no region or it covers the whole picture.
+pub fn region_tile(region: Option<[f32; 4]>, width: u32, height: u32) -> Option<Tile> {
+    region?;
+    let (x, y, w, h) = crate::output::crop_rect(width, height, region);
+    (w < width || h < height).then_some(Tile { x, y, width: w, height: h })
+}
+
+/// The buckets of a picture, cut to the region when there is one (buckets outside it go).
+fn region_buckets(width: u32, height: u32, size: u32, order: BucketOrder, region: Option<Tile>) -> Vec<Tile> {
+    let all = sampling::buckets(width, height, size, bucket_order(order));
+    match region {
+        Some(r) => all.iter().map(|t| t.intersect(&r)).filter(|t| !t.is_empty()).collect(),
+        None => all,
+    }
+}
+
+/// Whether adaptive sampling has stopped every pixel of the region (of the picture without one).
+fn converged_in(film: &Film, adaptive: &AdaptiveSampling, region: Option<Tile>) -> bool {
+    adaptive.active() && film.unconverged_in(adaptive, region) == 0
 }
 
 /// The engine's adaptive sampling for a project's render settings.
@@ -187,8 +214,9 @@ fn on_cpu(
         buckets,
     };
     let target = plan.samples;
+    let region = plan.region;
     if let Some((size, order)) = plan.buckets.filter(|_| r.renders_buckets()) {
-        let tiles = sampling::buckets(settings.width, settings.height, size, bucket_order(order));
+        let tiles = region_buckets(settings.width, settings.height, size, order, region);
         let total = tiles.len();
         let (mut done, mut hit) = (0, false);
         r.render_buckets(target, &tiles, cancel, &mut |film, k| {
@@ -199,15 +227,21 @@ fn on_cpu(
             }
             !hit
         });
-        return Ok(run(r.film(), hit, r.converged(), Some((done, total))));
+        let converged = converged_in(r.film(), &settings.adaptive, region);
+        return Ok(run(r.film(), hit, converged, Some((done, total))));
     }
+    // One pass of `n` samples, over the region when there is one.
+    let pass = |r: &mut Renderer, n: u32| match region {
+        Some(t) => r.render_region(n, t, cancel),
+        None => r.render(n, cancel),
+    };
     if plan.single_pass && plan.time_limit.is_none() && watch.is_none() {
-        r.render(target, cancel);
+        pass(&mut r, target);
         return Ok(run(r.film(), false, r.converged(), None));
     }
     let mut hit = false;
     while r.film().samples < target && !r.converged() {
-        if !r.render(pass_size(r.film().samples, 16, target), cancel) {
+        if !pass(&mut r, pass_size(r.film().samples, 16, target)) {
             break;
         }
         hit = timed_out(plan, start) && r.film().samples < target;
@@ -246,8 +280,9 @@ fn on_gpu(
     };
     let target = plan.samples;
     let adaptive = r.adaptive().active();
+    let region = plan.region;
     if let Some((size, order)) = plan.buckets.filter(|_| r.renders_buckets()) {
-        let tiles = sampling::buckets(settings.width, settings.height, size, bucket_order(order));
+        let tiles = region_buckets(settings.width, settings.height, size, order, region);
         let total = tiles.len();
         let (mut done, mut hit, mut failed) = (0, false, None);
         r.render_buckets(ctx, target, &tiles, &mut |r, ctx, k| {
@@ -272,22 +307,26 @@ fn on_gpu(
             return Err(e);
         }
         let film = r.film(ctx).map_err(|e| e.to_string())?;
-        let converged = adaptive && film.unconverged(&r.adaptive()) == 0;
+        let converged = converged_in(&film, &r.adaptive(), region);
         return Ok(run(film, hit, converged, Some((done, total))));
     }
+    let pass = |r: &mut GpuRenderer, n: u32| match region {
+        Some(t) => r.render_region(ctx, n, t).map_err(|e| e.to_string()),
+        None => r.render(ctx, n).map_err(|e| e.to_string()),
+    };
     if plan.single_pass && plan.time_limit.is_none() && watch.is_none() {
-        r.render(ctx, target).map_err(|e| e.to_string())?;
+        pass(&mut r, target)?;
         let film = r.film(ctx).map_err(|e| e.to_string())?;
-        let converged = adaptive && film.unconverged(&r.adaptive()) == 0;
+        let converged = converged_in(&film, &r.adaptive(), region);
         return Ok(run(film, false, converged, None));
     }
     let (mut hit, mut converged) = (false, false);
     while r.samples() < target && !cancel.load(Ordering::Relaxed) {
-        r.render(ctx, pass_size(r.samples(), 64, target)).map_err(|e| e.to_string())?;
+        pass(&mut r, pass_size(r.samples(), 64, target))?;
         hit = timed_out(plan, start) && r.samples() < target;
         // Convergence needs the film; read it back only when something looks at it.
         let film = if adaptive || watch.is_some() { Some(r.film(ctx).map_err(|e| e.to_string())?) } else { None };
-        converged = adaptive && film.as_ref().is_some_and(|f| f.unconverged(&r.adaptive()) == 0);
+        converged = film.as_ref().is_some_and(|f| converged_in(f, &r.adaptive(), region));
         let last = r.samples() >= target || converged || hit;
         if let (Some(w), Some(film)) = (watch.as_mut(), film.as_ref()) {
             w(film, &Step { gpu: name.clone(), buckets: None, tile: None, last, time_limit_hit: hit });
@@ -369,6 +408,47 @@ mod tests {
         assert!(part.time_limit_hit);
         assert_eq!(part.buckets, Some((1, 6)));
         assert_eq!(part.film.total_samples(), 16 * 16 * 4);
+    }
+
+    #[test]
+    fn a_region_plan_renders_only_the_region_in_passes_buckets_and_one_call() {
+        let config = RenderConfig { width: 40, height: 30, region: Some([0.25, 0.5, 0.75, 1.0]), ..Default::default() };
+        let tile = region_tile(config.region, 40, 30).unwrap();
+        assert_eq!(tile, Tile { x: 10, y: 15, width: 20, height: 15 });
+        assert_eq!(Plan::of(&config).region, Some(tile));
+        assert_eq!(region_tile(Some([0.0, 0.0, 1.0, 1.0]), 40, 30), None, "a region of the whole picture is no region");
+        assert_eq!(region_tile(None, 40, 30), None);
+        let inside = |film: &Film| {
+            for y in 0..30 {
+                for x in 0..40 {
+                    let held = film.count((y * 40 + x) as usize);
+                    assert_eq!(held > 0, tile.contains(x, y), "{x},{y} holds {held}");
+                }
+            }
+        };
+        for plan in [
+            Plan { region: Some(tile), ..Plan::samples(4) },
+            Plan { region: Some(tile), single_pass: true, ..Plan::samples(4) },
+            Plan { region: Some(tile), buckets: Some((16, BucketOrder::Rows)), ..Plan::samples(4) },
+        ] {
+            let mut steps = 0;
+            let done =
+                drive(cornell(), settings(), &plan, None, GpuOptions::default(), false, &AtomicBool::new(false), Some(&mut |_, _: &Step| steps += 1)).unwrap();
+            inside(&done.film);
+            assert_eq!(done.film.total_samples(), 4 * 20 * 15, "{plan:?}");
+            if plan.buckets.is_some() {
+                assert_eq!(done.buckets, Some((4, 4)), "only the buckets that meet the region, cut to it");
+            }
+            assert!(steps >= 1);
+        }
+        // Adaptive sampling ends a region render once the region's pixels are quiet, although the
+        // pixels outside never take a sample.
+        let s = RenderSettings { adaptive: AdaptiveSampling::new(0.5, 4), ..settings() };
+        let done =
+            drive(cornell(), s, &Plan { region: Some(tile), ..Plan::samples(1 << 16) }, None, GpuOptions::default(), false, &AtomicBool::new(false), None)
+                .unwrap();
+        assert!(done.converged && done.film.samples < 1 << 16, "{}", done.film.samples);
+        inside(&done.film);
     }
 
     #[test]

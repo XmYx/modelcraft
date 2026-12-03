@@ -400,15 +400,26 @@ pub enum ViewTransform {
     /// A film-like curve that rolls bright light off into white instead of clipping and adds
     /// contrast in the mid-tones (the ACES filmic shape).
     FilmCurve,
+    /// For a Rec. 709 video display: the ITU-R BT.709 transfer curve, highlights clip.
+    Rec709,
+    /// For a Display P3 screen: the light in P3 primaries with the sRGB curve, highlights clip.
+    DisplayP3,
+    /// An ACES-style output transform for an sRGB display: the film curve applied to each
+    /// channel in ACEScg (AP1) primaries, so very bright colours also lose saturation.
+    AcesStyle,
 }
 
 impl ViewTransform {
-    pub const ALL: [ViewTransform; 2] = [ViewTransform::Standard, ViewTransform::FilmCurve];
+    pub const ALL: [ViewTransform; 5] =
+        [ViewTransform::Standard, ViewTransform::Rec709, ViewTransform::DisplayP3, ViewTransform::FilmCurve, ViewTransform::AcesStyle];
 
     pub fn id(self) -> &'static str {
         match self {
             ViewTransform::Standard => "standard",
             ViewTransform::FilmCurve => "film",
+            ViewTransform::Rec709 => "rec709",
+            ViewTransform::DisplayP3 => "p3",
+            ViewTransform::AcesStyle => "aces",
         }
     }
 
@@ -442,6 +453,12 @@ impl BucketOrder {
         BucketOrder::ALL.into_iter().find(|o| o.id() == id)
     }
 }
+
+/// The working colour spaces built in: the light's own (linear Rec. 709 / sRGB primaries) and
+/// ACEScg. A colour config file may add more by name.
+pub const WORKING_SPACES: [&str; 2] = ["rec709", "acescg"];
+/// Longest file path or name a project keeps for its colour settings.
+pub const MAX_COLOUR_TEXT: usize = 4096;
 
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
@@ -493,6 +510,16 @@ pub struct RenderConfig {
     pub exposure: f32,
     /// How 8-bit pictures turn light into colours (EXR files keep the light as it is).
     pub view: ViewTransform,
+    /// The colour space files hold their light in: `rec709` (the light as traced), `acescg`, or
+    /// a space the colour config file names. EXR files say which in their chromaticities.
+    pub working_space: String,
+    /// A colour config file (TOML, see docs/colour-config.md) adding spaces and views; empty for
+    /// none.
+    pub colour_config: String,
+    /// A view the colour config file names, used instead of `view`; empty for none.
+    pub config_view: String,
+    /// A `.cube` 3D LUT applied as a look to 8-bit pictures, after the view; empty for none.
+    pub look: String,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
     /// Adaptive sampling: after `min_samples`, a pixel whose estimated relative error is below
@@ -529,6 +556,10 @@ impl Default for RenderConfig {
             denoise: false,
             exposure: 0.0,
             view: ViewTransform::Standard,
+            working_space: "rec709".into(),
+            colour_config: String::new(),
+            config_view: String::new(),
+            look: String::new(),
             output: String::new(),
             adaptive: false,
             noise_threshold: 0.01,
@@ -579,6 +610,13 @@ impl RenderConfig {
             denoise: self.denoise,
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
             view: self.view,
+            working_space: {
+                let w: String = self.working_space.trim().chars().take(MAX_COLOUR_TEXT).collect();
+                if w.is_empty() { d.working_space } else { w }
+            },
+            colour_config: self.colour_config.trim().chars().take(MAX_COLOUR_TEXT).collect(),
+            config_view: self.config_view.trim().chars().take(MAX_COLOUR_TEXT).collect(),
+            look: self.look.trim().chars().take(MAX_COLOUR_TEXT).collect(),
             output: self.output.chars().take(4096).collect(),
             adaptive: self.adaptive,
             noise_threshold: if self.noise_threshold.is_finite() {
@@ -779,6 +817,15 @@ mod tests {
         assert_eq!(old.view, ViewTransform::Standard, "projects from before view transforms stay standard");
         assert_eq!(ViewTransform::from_id("film"), Some(ViewTransform::FilmCurve));
         assert_eq!(ViewTransform::from_id("log"), None);
+        // Colour settings: projects from before them work in the light's own space, and the
+        // texts a project keeps are trimmed and bounded.
+        assert_eq!((old.working_space.as_str(), old.look.as_str(), old.colour_config.as_str()), ("rec709", "", ""));
+        assert!(ViewTransform::ALL.iter().all(|v| ViewTransform::from_id(v.id()) == Some(*v)));
+        let long = RenderConfig { working_space: "  ".into(), look: "x".repeat(10_000), config_view: " Warm ".into(), ..Default::default() }.sanitized();
+        assert_eq!((long.working_space.as_str(), long.look.len(), long.config_view.as_str()), ("rec709", MAX_COLOUR_TEXT, "Warm"));
+        let json = serde_json::to_string(&RenderConfig { working_space: "acescg".into(), view: ViewTransform::AcesStyle, ..Default::default() }).unwrap();
+        let back: RenderConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.working_space.as_str(), back.view), ("acescg", ViewTransform::AcesStyle));
         assert_eq!((c.frame_start, c.frame_end, c.region), (5, 5, None), "an empty range is one frame and an upside-down region is none");
         let q = RenderConfig { frame_start: 1, frame_end: 10, frame_step: 3, ..Default::default() };
         assert_eq!(q.frames(), vec![1, 4, 7, 10]);

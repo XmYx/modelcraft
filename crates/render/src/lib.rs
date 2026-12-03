@@ -11,6 +11,8 @@
 //! - [`hair_gpu`]: hair strands as line strips with a percentage display by index prefix.
 //! - [`output`]: saving renders (PNG, EXR with passes, a region), numbered frame files and the
 //!   picture history behind the picture viewer.
+//! - [`colour`]: working spaces, views (display and tone curves), `.cube` looks and the colour
+//!   config file, through `craft-cms`.
 //! - [`batch`]: a queue of frames rendered to numbered files on a worker thread.
 //! - [`drive`]: a render run to its end (samples, time limit, adaptive sampling, buckets) on the
 //!   CPU or a GPU, shared by the queue, the Render View and the command line.
@@ -22,6 +24,7 @@
 pub mod batch;
 pub mod buffers;
 pub mod camera;
+pub mod colour;
 pub mod drive;
 pub mod gpu;
 pub mod hair_gpu;

@@ -242,9 +242,13 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     }
     crate::stage_ui::begin_view(app, i);
     keyboard_nav(app, ui, &resp, i);
-    navigate(app, ui, &resp, i, rect);
-    crate::stage_ui::end_view(app, i, resp.dragged());
-    if !crate::hair_ui::input(app, ui, &resp, i, rect) {
+    // Draw Render Region takes the drag before navigation and the tools.
+    let region = crate::render_region::viewport_input(app, &resp, i, rect);
+    if !region {
+        navigate(app, ui, &resp, i, rect);
+    }
+    crate::stage_ui::end_view(app, i, resp.dragged() && !region);
+    if !region && !crate::hair_ui::input(app, ui, &resp, i, rect) {
         match app.workspace {
             Workspace::Sculpt => {
                 // The rectangle and lasso tools take the drag instead of the brush.
@@ -258,6 +262,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
     crate::view_extras::overlay(app, ui, i, rect);
+    crate::render_region::viewport_overlay(app, ui, i, rect);
     crate::view_header::stats_overlay(app, ui, i, rect);
     crate::view_header::header(app, ui, i, rect);
 }
