@@ -73,7 +73,7 @@ Object ids are numbers (`info` prints them).
 | `reparent` | `id`, `parent` (null for top level) |
 | `set_transform` | `id`, `transform` {translation, rotation [x,y,z,w], scale} |
 | `set_visible` | `id`, `visible` |
-| `set_material` | `id`, `material` {base_color, metallic, roughness, linked?, emission?, emission_strength?, coat?, coat_roughness?, sheen?, transmission?, ior?} |
+| `set_material` | `id`, `material` {base_color, metallic, roughness, linked?, emission?, emission_strength?, coat?, coat_roughness?, sheen?, transmission?, ior?, displacement? {on, scale, midlevel, max_level, edge_pixels}} |
 | `set_primitive` | `id`, `primitive` {kind, …parameters} |
 | `set_cage_levels` | `id`, `levels` |
 | `set_deformer` | `id`, `deformer` {kind, …}, `limits?` {mode: limited / unlimited / within_box, fit_to_parent, size}, `target?`, `clear_target?` |

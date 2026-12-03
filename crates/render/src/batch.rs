@@ -108,6 +108,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let options = ExportOptions {
             lighting: job.lighting.clone(),
             aspect: config.width as f32 / config.height as f32,
+            picture_height: config.height,
             previous_world: Some(std::sync::Arc::new(crate::trace::world_matrices(&before))),
             // Motion blur: the scene is also evaluated where the shutter opens and closes.
             shutter: config.shutter_interval(f64::from(frame)),
