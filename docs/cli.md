@@ -627,6 +627,24 @@ node's own number. Each driven node becomes one formula constraint named `Node g
 ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
 links, and links never make a loop. The Attribute Nodes window edits the same graph.
 
+### Surface materials
+
+One command, `surface_material`: `{"cmd":"surface_material","op":"add","id":3,"name":"Rust"}`.
+An object keeps a list of materials painted on regions of its mesh; every face has a slot, 0 for
+the object's own material (`set_material`) and `k` for entry `k - 1` of the list (at most 63).
+`add` (id, name?, material?: a copy of the object's material when left out), `set` (id, slot,
+material), `rename` (id, slot, name), `delete` (id, slot: the entry goes and a
+`remove_material_slot` step puts its faces back on slot 0 and moves the slots above down one, one
+undo step) and `fill` (id, slot, faces: empty for all, spread: `faces`, `region` (the connected
+faces around each listed one that share its slot) or `patch`; stored as a `fill_material` step).
+The Material Brush records `add_step` {op: material_stroke, points [[x, y, z]…] (mesh space),
+radius, slot}: each stamp paints the face under its point and every face whose centre is within
+the radius. Faces that operations keep keep their slot; subdivision passes it to the faces it
+splits off; an operation that builds its faces anew gives each one the slot of the nearest face
+before it. Renders use each slot's whole material; GLB writes one primitive and OBJ one `usemtl`
+group per slot in use, and importing a GLB or OBJ whose parts use several materials makes them
+surface materials again. FBX, USD and 3MF write the object's own material only.
+
 ### Pose library
 
 One command, `pose`: `{"cmd":"pose","op":"save","name":"Wave","ids":[3,4,5]}`. A pose keeps the

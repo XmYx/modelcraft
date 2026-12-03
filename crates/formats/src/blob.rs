@@ -4,6 +4,8 @@
 //! mesh:  "MCMB" u32:version=1 u32:verts u32:faces u32:corners u32:has_uvs
 //!        verts × f32[3]  faces × u32 (corner count)  corners × u32 (vertex)
 //!        [corners × f32[2] if has_uvs]  faces × u32 (patch)
+//!        ["MATS" faces × u32 (surface-material slot)]   only when a face has a slot other than 0;
+//!                                                       readers without it ignore the tail
 //! layer: "MCSL" u32:version u32:count  count × f32[3]  u32:mask_count  mask_count × f32
 //!        version 2 adds:  u32:finer  finer × points   (displacements of the detail levels above)
 //!                         u32:shapes shapes × points  (shape-layer offsets, in order)
@@ -94,6 +96,12 @@ pub fn write_mesh(m: &PolyMesh) -> Vec<u8> {
     for p in &polys {
         put(&mut out, p.patch);
     }
+    if m.has_materials() {
+        out.extend_from_slice(b"MATS");
+        for p in &polys {
+            put(&mut out, p.material);
+        }
+    }
     out
 }
 
@@ -140,6 +148,13 @@ pub fn read_mesh(b: &[u8]) -> Result<PolyMesh> {
     }
     for p in &mut polys {
         p.patch = r.u32()?;
+    }
+    if r.left() >= 4 && r.b.get(r.at..r.at + 4) == Some(b"MATS".as_slice()) {
+        r.take(4)?;
+        r.fits(nf as u32, 4)?;
+        for p in &mut polys {
+            p.material = r.u32()?.min(modelcraft_ops::surface::MAX_SLOT);
+        }
     }
     Ok(PolyMesh::build(pos, polys).map_err(|e| FormatError::Malformed(e.to_string()))?.0)
 }
@@ -336,6 +351,20 @@ mod tests {
         put(&mut v1, 1);
         putf(&mut v1, 0.5);
         assert_eq!(read_layer(&v1).unwrap(), LayerBlob { positions: p, mask: vec![0.5], ..LayerBlob::default() });
+    }
+
+    #[test]
+    fn surface_material_slots_round_trip_and_older_blobs_read_as_slot_0() {
+        let plain = Primitive::default_of("cube").unwrap().build().unwrap();
+        let painted = modelcraft_ops::surface::fill(&plain, &[1, 4], 3).unwrap();
+        let bytes = write_mesh(&painted);
+        assert_eq!(read_mesh(&bytes).unwrap(), painted);
+        // A blob written before the slots (no tail) reads with every face on slot 0, and a mesh
+        // without slots writes no tail.
+        assert_eq!(bytes.len(), write_mesh(&plain).len() + 4 + 4 * plain.face_count());
+        assert!(!read_mesh(&write_mesh(&plain)).unwrap().has_materials());
+        // A truncated tail is an error, not a panic.
+        assert!(read_mesh(&bytes[..bytes.len() - 2]).is_err());
     }
 
     #[test]
