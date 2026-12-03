@@ -1,0 +1,1 @@
+- Denoised final renders no longer show bright squares around single very bright samples (for example caustics seen through glass).

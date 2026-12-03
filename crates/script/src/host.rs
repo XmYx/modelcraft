@@ -236,6 +236,7 @@ impl Shared {
             | Command::SculptInsert { .. }
             | Command::SculptTube { .. }
             | Command::TransferUvs { .. }
+            | Command::ExtrudeAlongSpline { .. }
             | Command::TransferAttributes { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }

@@ -1,0 +1,1 @@
+| 2026-12-03 | Release: a manual `release.yml` run works under XmYx too (a `dry-run` input; unsigned builds, and a draft release when it is off), the macOS jobs use the free `macos-15` runner with split builds, and `macos.yml` builds the unsigned macOS dmg and CLI zip and can attach them to a release, as ToonCraft does until the transfer to storytold |
