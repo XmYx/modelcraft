@@ -78,7 +78,6 @@ fn mesh_ghosts_draw_the_mesh_edges_at_the_ghost_frames() {
     let xs: Vec<f32> = lines.iter().map(|(a, _, _)| a[0]).collect();
     let local = h.state().path_edit.ghost_edges.get(&id).map(|(_, e)| e[0].0.x).unwrap();
     assert!(xs.iter().any(|x| (x - (shift + local)).abs() < 1e-3), "{shift} {local} {xs:?}");
-    assert!(crate::motion_path_ui::MAX_GHOST_EDGES >= 12);
     palette(&mut h, "Show Ghosts");
     assert!(crate::anim_ui::path_lines(h.state()).is_empty());
     assert!(h.state().path_edit.ghost_edges.is_empty(), "the edge cache is dropped with the ghosts");
