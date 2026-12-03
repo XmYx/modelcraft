@@ -254,7 +254,7 @@ fn object_pick(ui: &mut egui::Ui, salt: (&str, u64), name: String, objects: &[(O
 /// The settings of the selected node; returns the command for a finished change.
 fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Option<Command> {
     let Some(node) = selected.and_then(|id| scene.attr_graph.node(id)) else {
-        ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::text_dim()).small());
         return None;
     };
     let objects: Vec<(ObjectId, String)> = scene.objects().iter().map(|o| (o.id, o.name.clone())).collect();
