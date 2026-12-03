@@ -71,10 +71,12 @@ pub enum Action {
     BrushSmaller,
     DetailUp,
     DetailDown,
+    DetailReconstruct,
     ShapeAdd,
     LiveDetail,
     EvenRemesh,
     CloseHoles,
+    QuadRemesh,
     ViewPerspective,
     ViewFront,
     ViewRight,
@@ -130,18 +132,23 @@ pub enum Action {
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
     Parts(crate::parts_ui::Op),
+    /// Boolean parts while sculpting ([`crate::sculpt_bool_ui`]).
+    BoolParts(crate::sculpt_bool_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
     Normals(crate::normals_ui::Op),
     Transfer(crate::transfer_ui::Op),
+    BoolSelect(crate::bool_select_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
+    Retopo(crate::retopo_ui::Op),
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
     Assets(crate::assets_ui::Op),
     /// File references ([`crate::links_ui`]).
     Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
+    TexPaint(crate::texture_paint_ui::Op),
     Proc(crate::proc_ui::ProcAction),
 }
 
@@ -227,16 +234,20 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
+    v.extend(crate::sculpt_bool_ui::ALL.iter().map(|o| BoolParts(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
     v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
+    v.extend(crate::bool_select_ui::ALL.iter().map(|o| BoolSelect(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
+    v.extend(crate::retopo_ui::ALL.iter().map(|o| Retopo(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
     v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
+    v.extend(crate::texture_paint_ui::ALL.iter().map(|o| TexPaint(*o)));
     v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
@@ -257,6 +268,7 @@ pub fn all() -> Vec<Action> {
         BrushSmaller,
         DetailUp,
         DetailDown,
+        DetailReconstruct,
         ShapeAdd,
         Morph(modelcraft_engine::MorphOp::Store),
         Morph(modelcraft_engine::MorphOp::Clear),
@@ -264,6 +276,7 @@ pub fn all() -> Vec<Action> {
         LiveDetail,
         EvenRemesh,
         CloseHoles,
+        QuadRemesh,
         ViewPerspective,
         ViewFront,
         ViewRight,
@@ -291,8 +304,8 @@ pub fn all() -> Vec<Action> {
         NextPanel,
         About,
     ]);
-    v.extend(crate::anim_ui::AnimAction::ALL.map(Anim));
-    v.extend(crate::rig_ui::RigAction::ALL.map(Rig));
+    v.extend(crate::anim_ui::AnimAction::ALL.iter().copied().map(Anim));
+    v.extend(crate::rig_ui::RigAction::ALL.iter().copied().map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
     v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
     v.extend(crate::stage_ui::StageAction::ALL.map(Stage));
@@ -504,10 +517,12 @@ impl Action {
             BrushSmaller => tl!("Smaller Brush"),
             DetailUp => tl!("Detail Level Up"),
             DetailDown => tl!("Detail Level Down"),
+            DetailReconstruct => tl!("Reconstruct Lower Levels"),
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
             EvenRemesh => tl!("Even Remesh"),
             CloseHoles => tl!("Close Holes"),
+            QuadRemesh => tl!("Quad Remesh…"),
             ViewPerspective => tl!("Perspective View"),
             ViewFront => tl!("Front View"),
             ViewRight => tl!("Right View"),
@@ -527,16 +542,20 @@ impl Action {
             Organize(o) => o.label(),
             Cut(o) => o.label(),
             Parts(o) => o.label(),
+            BoolParts(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
             Normals(o) => o.label(),
             Transfer(o) => o.label(),
+            BoolSelect(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
+            Retopo(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
             Link(o) => o.label(),
             Paint(o) => o.label(),
+            TexPaint(o) => o.label(),
             Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
             NextPanel => tl!("Focus Next Panel"),
@@ -672,10 +691,12 @@ impl Action {
             BrushSmaller => "sculpt.brush_smaller",
             DetailUp => "sculpt.detail_up",
             DetailDown => "sculpt.detail_down",
+            DetailReconstruct => "sculpt.detail_reconstruct",
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
             EvenRemesh => "sculpt.even_remesh",
             CloseHoles => "sculpt.close_holes",
+            QuadRemesh => "mesh.quad_remesh",
             ViewPerspective => "view.perspective",
             ViewFront => "view.front",
             ViewRight => "view.right",
@@ -698,12 +719,15 @@ impl Action {
             Crease(o) => o.id(),
             Normals(o) => o.id(),
             Transfer(o) => o.id(),
+            BoolSelect(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
+            Retopo(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
             Link(o) => o.id(),
             Paint(o) => o.id(),
+            TexPaint(o) => o.id(),
             Proc(o) => o.id(),
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
@@ -716,6 +740,7 @@ impl Action {
             Bake(a) => a.id(),
             Spline(a) => return a.id(),
             Parts(o) => return o.id(),
+            BoolParts(o) => o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -841,10 +866,12 @@ impl Action {
             Uv(a) => return a.default_binding(),
             ViewExtra(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
+            Retopo(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
             Assets(o) => return o.default_binding(),
             Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
+            TexPaint(o) => return o.default_binding(),
             _ => return None,
         })
     }
@@ -860,10 +887,11 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
-            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
+            | BakeToMesh | QuadRemesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | BoolSelect(_) | Slide(_)
+            | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
-            | DetailUp | DetailDown | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
@@ -878,7 +906,7 @@ impl Action {
             Material(_) => "Render",
             Hair(_) => "Hair",
             Uv(_) => "UV",
-            Paint(_) => "Paint",
+            Paint(_) | TexPaint(_) => "Paint",
             Proc(_) => "Create",
             _ => "View",
         }

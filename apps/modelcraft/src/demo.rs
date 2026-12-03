@@ -90,3 +90,33 @@ pub fn sculpt(doc: &mut Document, segments: u32) -> Option<ObjectId> {
     }
     Some(id)
 }
+
+/// Boolean parts: a sculpted rounded box with a sphere added on top and a sphere cutting into its
+/// front, live inside a boolean. Returns the cutting sphere, to sculpt.
+pub fn boolean_parts(doc: &mut Document) -> Option<ObjectId> {
+    use modelcraft_engine::LiveBoolCommand;
+    use modelcraft_engine::ops::boolean::BoolOp;
+    use modelcraft_engine::ops::primitives::Primitive;
+    let part = |doc: &mut Document, name: &str, primitive: Primitive, at: Vec3| {
+        let id = add(doc, Command::AddPrimitive { kind: primitive.kind().into(), name: Some(name.into()), parent: None })?;
+        let _ = doc.execute(Command::SetPrimitive { id, primitive });
+        place(doc, id, at, Quat::IDENTITY);
+        let _ = doc.execute(Command::BeginSculpt { id });
+        Some(id)
+    };
+    let body = part(doc, "Body", Primitive::RoundCube { radius: 1.0, segments: 48 }, Vec3::ZERO)?;
+    let dab = |c: Vec3| Dab { center: c, view_dir: -c.normalize_or(Vec3::Y), pressure: 1.0, grab_delta: Vec3::ZERO, scale: 1.0 };
+    let mut b = BrushSettings::new(BrushKind::Clay, 0.4);
+    b.strength = 0.8;
+    let _ = doc
+        .execute(Command::SculptStroke { id: body, stroke: Stroke { brush: b, dabs: vec![dab(Vec3::new(-0.6, 0.4, 0.6)), dab(Vec3::new(-0.7, 0.0, 0.5))] } });
+    let dome = part(doc, "Dome", Primitive::Sphere { radius: 0.55, segments: 48, rings: 24 }, Vec3::new(0.0, 0.95, 0.0))?;
+    let cutter = part(doc, "Cutter", Primitive::Sphere { radius: 0.6, segments: 64, rings: 32 }, Vec3::new(0.45, 0.1, 0.85))?;
+    let mut b = BrushSettings::new(BrushKind::Inflate, 0.35);
+    b.strength = 0.7;
+    let _ = doc.execute(Command::SculptStroke { id: cutter, stroke: Stroke { brush: b, dabs: vec![dab(Vec3::new(-0.3, 0.0, -0.5))] } });
+    let _ = doc.execute(Command::EndSculpt);
+    doc.execute(Command::LiveBool(LiveBoolCommand::Group { ids: vec![body, dome, cutter] })).ok()?;
+    let _ = doc.execute(Command::LiveBool(LiveBoolCommand::SetRole { ids: vec![cutter], role: Some(BoolOp::Subtract) }));
+    Some(cutter)
+}
