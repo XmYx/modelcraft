@@ -387,8 +387,17 @@ impl Bsdf {
     /// `(f · |cos θi|, pdf)` for the incoming direction `wi` (below the surface for transmission).
     #[inline]
     pub fn eval(&self, wi: Vec3A) -> (Rgb, f32) {
+        let (wide, narrow, pdf) = self.eval_split(wi);
+        (wide + narrow, pdf)
+    }
+
+    /// [`Bsdf::eval`] in two parts: the diffuse lobes (rough diffuse and fuzz), then the specular
+    /// ones (coat, metal or dielectric reflection, and refraction); their sum is `eval`'s value.
+    /// The light passes of a render (diffuse and specular) are split by these.
+    pub fn eval_split(&self, wi: Vec3A) -> (Rgb, Rgb, f32) {
         let wo = self.wo;
         let mut f = Vec3A::ZERO;
+        let mut wide = Vec3A::ZERO;
         let mut pdf = 0.0;
         if wi.z > 0.0 {
             let cos_pdf = wi.z * INV_PI;
@@ -407,6 +416,9 @@ impl Bsdf {
                 f += self.diffuse * (cos_pdf * shape);
                 pdf += self.p[DIFFUSE] * cos_pdf;
             }
+            // Everything so far is diffuse; what follows is specular.
+            wide = f;
+            f = Vec3A::ZERO;
             let h = (wo + wi).normalize_or_zero();
             if h.z > 0.0 {
                 let cos_h = wo.dot(h);
@@ -454,7 +466,7 @@ impl Bsdf {
                 }
             }
         }
-        (f, pdf)
+        (wide, f, pdf)
     }
 
     /// Draw an incoming direction. `lobe` chooses the lobe and `u` the direction within it.
