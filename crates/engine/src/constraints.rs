@@ -119,7 +119,16 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
                     id
                 }
             };
-            let k = ConstraintKind::Ik { goal, pole: *pole, bones: (chain.len() - 1) as u32, solver: *solver, iterations: 24, tolerance: 1e-4 };
+            let k = ConstraintKind::Ik {
+                goal,
+                pole: *pole,
+                bones: (chain.len() - 1) as u32,
+                solver: *solver,
+                iterations: 24,
+                tolerance: 1e-4,
+                stretch: false,
+                limits: Vec::new(),
+            };
             let label = name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("IK");
             doc.scene.constraints.add(label, *end, k)?;
             let _ = doc.scene.edit(*end)?;

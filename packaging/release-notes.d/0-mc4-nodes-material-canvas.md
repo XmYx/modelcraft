@@ -1,0 +1,1 @@
+- The Material Nodes window shows the material graph on a node canvas with wires: drag from an output to an input, or link from the keyboard, and press Shift+A to search for a node to add. The card view is one click away.
