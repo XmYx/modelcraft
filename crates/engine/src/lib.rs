@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
 pub mod character;
@@ -22,6 +24,7 @@ pub mod hair;
 mod hair_import;
 #[cfg(test)]
 mod hair_import_tests;
+pub mod ik_options;
 mod layers;
 pub mod links;
 pub mod live_link;
@@ -114,6 +117,8 @@ mod groups_tests;
 mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
 #[cfg(test)]
