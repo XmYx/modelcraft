@@ -1249,6 +1249,52 @@ impl Document {
                 let e = self.eval.evaluate(&self.scene, *id);
                 out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
             }
+            Command::ExtrudeAlongSpline { id, faces, spline, segments, twist, taper, caps, individual } => {
+                let (id, spline) = (*id, *spline);
+                if !matches!(self.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+                    return invalid("extrude along a spline works on a mesh object");
+                }
+                if faces.is_empty() {
+                    return invalid("select the faces to extrude");
+                }
+                let Some(curve) = self.eval.spline(&self.scene, spline) else {
+                    return invalid("pick a spline object to extrude along");
+                };
+                if let Some(e) = &curve.error {
+                    return invalid(format!("the spline cannot be used: {e}"));
+                }
+                let Some(line) = curve.lines.iter().find(|l| l.points.len() >= 2) else {
+                    return invalid("the spline has no curve to follow");
+                };
+                // The curve as placed in the scene, in the mesh's own space, from its start.
+                let to_mesh = self.scene.world_matrix(id).inverse() * self.scene.world_matrix(spline);
+                let mut pts: Vec<glam::Vec3> = line.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                if line.closed
+                    && let Some(first) = pts.first().copied()
+                {
+                    pts.push(first);
+                }
+                let Some(path) = modelcraft_ops::extrude_path::clean_path(&pts) else {
+                    return invalid("the spline has no length to extrude along");
+                };
+                let mesh = self.eval.steps_output(&self.scene, id, usize::MAX).mesh;
+                if let Some(f) = faces.iter().find(|f| **f as usize >= mesh.face_count()) {
+                    return invalid(format!("face {f} does not exist (the mesh has {})", mesh.face_count()));
+                }
+                let op = StepOp::ExtrudeAlongPath {
+                    faces: faces.clone(),
+                    path: std::sync::Arc::new(path.iter().map(|p| p.to_array()).collect()),
+                    segments: (*segments).clamp(1, modelcraft_ops::extrude_path::MAX_PATH_SEGMENTS),
+                    twist: if twist.is_finite() { *twist } else { 0.0 },
+                    taper: if taper.is_finite() { *taper } else { 1.0 },
+                    caps: *caps,
+                    individual: *individual,
+                };
+                let sid = self.scene.fresh_id();
+                self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                let e = self.eval.evaluate(&self.scene, id);
+                out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
+            }
             Command::TransferUvs { id, source, max_distance, per_island } => {
                 let (id, source) = (*id, *source);
                 if source == id {
