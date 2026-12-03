@@ -35,6 +35,7 @@ pub mod patches;
 pub mod polyedit;
 pub mod primitives;
 mod primitives_more;
+pub mod quad_remesh;
 pub mod remesh;
 pub mod retopo;
 pub mod select;

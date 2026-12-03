@@ -305,8 +305,8 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     if !layer.finer.is_empty() {
         ui.label(RichText::new(crate::tlf!("{count} finer levels kept", count = layer.finer.len())).color(theme::text_dim()).small());
     }
-    ui.horizontal(|ui| {
-        for a in [Action::DetailDown, Action::DetailUp] {
+    ui.horizontal_wrapped(|ui| {
+        for a in [Action::DetailDown, Action::DetailUp, Action::DetailReconstruct] {
             let tip = format!("{} ({})", a.label(), a.shortcut_text(app));
             if ui.button(a.label()).on_hover_text(tip).clicked() {
                 app.act(&ctx, a);

@@ -209,6 +209,28 @@ impl Target {
     }
 }
 
+/// The instance ranges of `draws` that go out as one draw call: consecutive draws sharing the
+/// same uploaded mesh and texture. Every draw is in exactly one range, in order.
+pub fn batches(draws: &[DrawItem<'_>]) -> Vec<std::ops::Range<u32>> {
+    let same = |a: &DrawItem<'_>, b: &DrawItem<'_>| {
+        std::ptr::eq(a.mesh, b.mesh)
+            && match (a.texture, b.texture) {
+                (None, None) => true,
+                (Some(x), Some(y)) => std::ptr::eq(x, y),
+                _ => false,
+            }
+    };
+    let mut out: Vec<std::ops::Range<u32>> = Vec::new();
+    for (i, d) in draws.iter().enumerate() {
+        let i = i as u32;
+        match out.last_mut() {
+            Some(run) if draws.get(run.start as usize).is_some_and(|first| same(first, d)) => run.end = i + 1,
+            _ => out.push(i..i + 1),
+        }
+    }
+    out
+}
+
 /// One mesh to draw.
 pub struct DrawItem<'a> {
     pub mesh: &'a GpuMesh,
@@ -316,6 +338,11 @@ pub struct Renderer {
     draw_bg: wgpu::BindGroup,
     draw_stride: u64,
     draw_cap: u64,
+    /// Every mesh draw's values, packed, read by instance index (see [`batches`]).
+    instance_layout: wgpu::BindGroupLayout,
+    instance_buf: wgpu::Buffer,
+    instance_bg: wgpu::BindGroup,
+    instance_cap: u64,
     line_buf: Option<(wgpu::Buffer, u64)>,
     overlay_buf: Option<(wgpu::Buffer, u64)>,
     texture_layout: wgpu::BindGroupLayout,
@@ -347,6 +374,15 @@ impl Renderer {
         });
         let cam_layout = uniform_layout(device, false, "camera layout");
         let draw_layout = uniform_layout(device, true, "draw layout");
+        let instance_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("instance layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mesh layout"),
             bind_group_layouts: &[Some(&cam_layout), Some(&draw_layout)],
@@ -375,7 +411,7 @@ impl Renderer {
         });
         let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("textured mesh pipeline layout"),
-            bind_group_layouts: &[Some(&cam_layout), Some(&draw_layout), Some(&texture_layout)],
+            bind_group_layouts: &[Some(&cam_layout), Some(&instance_layout), Some(&texture_layout)],
             immediate_size: 0,
         });
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -466,6 +502,7 @@ impl Renderer {
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment.max(1));
         let draw_stride = (std::mem::size_of::<DrawU>() as u64).div_ceil(align) * align;
         let (draw_buf, draw_bg) = Self::draw_buffer(device, &draw_layout, draw_stride, 64);
+        let (instance_buf, instance_bg) = Self::instance_buffer(device, &instance_layout, 64);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("texture sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -488,6 +525,10 @@ impl Renderer {
             draw_bg,
             draw_stride,
             draw_cap: 64,
+            instance_layout,
+            instance_buf,
+            instance_bg,
+            instance_cap: 64,
             line_buf: None,
             overlay_buf: None,
             texture_layout,
@@ -550,6 +591,21 @@ impl Renderer {
         (buf, bg)
     }
 
+    fn instance_buffer(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instances"),
+            size: std::mem::size_of::<DrawU>() as u64 * cap.max(1),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("instances"),
+            layout,
+            entries: &[wgpu::BindGroupEntry { binding: 1, resource: buf.as_entire_binding() }],
+        });
+        (buf, bg)
+    }
+
     fn upload_lines(device: &wgpu::Device, queue: &wgpu::Queue, slot: &mut Option<(wgpu::Buffer, u64)>, data: &[LineVertex]) {
         if data.is_empty() {
             return;
@@ -589,7 +645,31 @@ impl Renderer {
         }
         let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array(), look: [self.look.index(), 0.0, 0.0, 0.0] };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
-        let n = (frame.draws.len() + frame.hair.len()) as u64;
+        let meshes = frame.draws.len() as u64;
+        if meshes > self.instance_cap {
+            self.instance_cap = meshes.next_power_of_two();
+            let (b, g) = Self::instance_buffer(device, &self.instance_layout, self.instance_cap);
+            self.instance_buf = b;
+            self.instance_bg = g;
+        }
+        if meshes > 0 {
+            let packed: Vec<DrawU> = frame
+                .draws
+                .iter()
+                .map(|d| DrawU {
+                    model: d.model.to_cols_array_2d(),
+                    color: d.color,
+                    flags: [
+                        f32::from(u8::from(d.selected)),
+                        f32::from(u8::from(d.show_mask)),
+                        if d.uv_checker { 2.0 } else { f32::from(u8::from(d.patch_tint)) },
+                        d.roughness,
+                    ],
+                })
+                .collect();
+            queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&packed));
+        }
+        let n = frame.hair.len() as u64;
         if n > self.draw_cap {
             self.draw_cap = n.next_power_of_two();
             let (b, g) = Self::draw_buffer(device, &self.draw_layout, self.draw_stride, self.draw_cap);
@@ -598,18 +678,8 @@ impl Renderer {
         }
         if n > 0 {
             let mut bytes = vec![0u8; (self.draw_stride * n) as usize];
-            let uniforms = frame.draws.iter().map(|d| DrawU {
-                model: d.model.to_cols_array_2d(),
-                color: d.color,
-                flags: [
-                    f32::from(u8::from(d.selected)),
-                    f32::from(u8::from(d.show_mask)),
-                    if d.uv_checker { 2.0 } else { f32::from(u8::from(d.patch_tint)) },
-                    d.roughness,
-                ],
-            });
             let hair_uniforms = frame.hair.iter().map(|h| DrawU { model: h.model.to_cols_array_2d(), color: h.color, flags: [0.0; 4] });
-            for (i, u) in uniforms.chain(hair_uniforms).enumerate() {
+            for (i, u) in hair_uniforms.enumerate() {
                 let at = i * self.draw_stride as usize;
                 if let Some(slot) = bytes.get_mut(at..at + std::mem::size_of::<DrawU>()) {
                     slot.copy_from_slice(bytemuck::bytes_of(&u));
@@ -641,20 +711,23 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.cam_bg, &[]);
             pass.set_pipeline(&self.mesh_pipe);
-            for (i, d) in frame.draws.iter().enumerate() {
+            pass.set_bind_group(1, &self.instance_bg, &[]);
+            // One draw call per run of draws sharing a mesh and a texture (the clones of one
+            // source): the shader reads each instance's matrix, colour and flags by index.
+            for run in batches(&frame.draws) {
+                let Some(d) = frame.draws.get(run.start as usize) else { continue };
                 if d.mesh.index_count == 0 {
                     continue;
                 }
-                pass.set_bind_group(1, &self.draw_bg, &[(i as u64 * self.draw_stride) as u32]);
                 pass.set_bind_group(2, &d.texture.unwrap_or(&self.white).bind, &[]);
                 pass.set_vertex_buffer(0, d.mesh.vbuf.slice(..));
                 pass.set_index_buffer(d.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..d.mesh.index_count, 0, 0..1);
+                pass.draw_indexed(0..d.mesh.index_count, 0, run);
             }
             if !frame.hair.is_empty() {
                 pass.set_pipeline(&self.hair_pipe);
                 for (i, h) in frame.hair.iter().enumerate() {
-                    pass.set_bind_group(1, &self.draw_bg, &[((frame.draws.len() + i) as u64 * self.draw_stride) as u32]);
+                    pass.set_bind_group(1, &self.draw_bg, &[(i as u64 * self.draw_stride) as u32]);
                     h.hair.draw(&mut pass, h.fraction);
                 }
             }
@@ -829,6 +902,62 @@ mod tests {
         // The normals look shows the quad's normal (+Z) as blue.
         let n = centres[5];
         assert!(n[2] > n[0] && n[2] > n[1], "{n:?}");
+    }
+
+    #[test]
+    fn clones_of_one_mesh_go_out_in_one_draw_each_in_its_own_place_and_colour() {
+        let _turn = crate::gpu::test_turn();
+        let Some((device, queue, _)) = headless() else { return };
+        let quad = |s: f32| {
+            PolyMesh::build(
+                vec![Vec3::new(-s, -s, 0.0), Vec3::new(s, -s, 0.0), Vec3::new(s, s, 0.0), Vec3::new(-s, s, 0.0)],
+                vec![Polygon::new(vec![0, 1, 2, 3])],
+            )
+            .unwrap()
+            .0
+        };
+        let mesh = GpuMesh::new(&device, &crate::buffers::mesh_data(&quad(0.4)));
+        let other = GpuMesh::new(&device, &crate::buffers::mesh_data(&quad(0.2)));
+        let item = |mesh: &'static GpuMesh, x: f32, color: [f32; 4]| DrawItem {
+            mesh,
+            model: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+            color,
+            selected: false,
+            show_mask: false,
+            patch_tint: false,
+            uv_checker: false,
+            roughness: 0.5,
+            texture: None,
+        };
+        let (mesh, other): (&'static GpuMesh, &'static GpuMesh) = (Box::leak(Box::new(mesh)), Box::leak(Box::new(other)));
+        // Two clones of one mesh (red at the left, green at the right), then another mesh.
+        let draws = vec![item(mesh, -0.5, [1.0, 0.0, 0.0, 1.0]), item(mesh, 0.5, [0.0, 1.0, 0.0, 1.0]), item(other, 0.0, [0.0, 0.0, 1.0, 1.0])];
+        assert_eq!(batches(&draws), vec![0..2, 2..3], "the two clones share one draw call");
+        let target = Target::new(&device, [64, 32]);
+        let mut r = Renderer::new(&device);
+        r.set_look(Look::ALL[0]);
+        let cam = Camera { yaw: 0.0, pitch: 0.0, distance: 3.0, ..Default::default() };
+        let frame = Frame { view_proj: cam.view_proj(2.0), eye: cam.eye(), clear: [0.0, 0.0, 0.0, 1.0], draws, lines: &[], overlay: &[], hair: Vec::new() };
+        r.render(&device, &queue, &target, &frame);
+        let px = Renderer::readback(&device, &queue, &target).unwrap();
+        // The pixel a world point lands on.
+        let vp = cam.view_proj(2.0);
+        let at = |x: f32| {
+            let c = vp.project_point3(Vec3::new(x, 0.0, 0.0));
+            let (px_x, px_y) = (((c.x * 0.5 + 0.5) * 64.0) as usize, ((0.5 - c.y * 0.5) * 32.0) as usize);
+            let i = (px_y.min(31) * 64 + px_x.min(63)) * 4;
+            [px[i], px[i + 1], px[i + 2]]
+        };
+        // The first clone (red) at x = -0.65, the second (green) at 0.65, the other mesh (blue)
+        // at 0, drawn over both where they meet.
+        let (l, m, rr) = (at(-0.65), at(0.0), at(0.65));
+        assert!(l[0] > l[1] && l[0] > l[2], "left clone is red: {l:?}");
+        assert!(rr[1] > rr[0] && rr[1] > rr[2], "right clone is green: {rr:?}");
+        assert!(m[2] > m[0] && m[2] > m[1], "the other mesh is blue: {m:?}");
+        // Runs follow the order: a mesh coming back after another starts a new run.
+        let again = vec![item(mesh, 0.0, [1.0; 4]), item(other, 0.0, [1.0; 4]), item(mesh, 0.0, [1.0; 4])];
+        assert_eq!(batches(&again), vec![0..1, 1..2, 2..3]);
+        assert!(batches(&[]).is_empty());
     }
 
     #[test]

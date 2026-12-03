@@ -21,6 +21,7 @@ pub mod live;
 mod live_tidy;
 pub mod preset;
 pub mod project;
+pub mod reconstruct;
 pub mod stroke;
 pub mod topo_sym;
 

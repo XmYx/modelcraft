@@ -80,6 +80,7 @@ fn detail(layer: &mut SculptLayer, input: &PolyMesh, op: DetailOp) -> Result<(),
     layer.morph = Arc::default();
     let bad = |e: detail::DetailError| EngineError::Invalid(e.to_string());
     match op {
+        DetailOp::Reconstruct => crate::reconstruct::reconstruct(layer, input)?,
         DetailOp::Up => {
             if layer.level >= MAX_DETAIL_LEVEL {
                 return invalid("this is the highest detail level");
@@ -227,11 +228,13 @@ impl Document {
         let Some(Step { op: StepOp::Sculpt { layer }, .. }) = o.steps().last() else {
             return invalid("the object has no sculpt layer");
         };
-        if layer.topology.is_some() {
-            return invalid("live detail has changed the triangles: there is no smooth surface with UVs to bake onto");
-        }
+        // Live detail's own triangles have no UVs; reconstructed lower levels keep theirs.
+        let input = match &layer.topology {
+            Some(t) if t.has_uvs() => Arc::clone(t),
+            Some(_) => return invalid("live detail has changed the triangles: there is no smooth surface with UVs to bake onto"),
+            None => self.eval.steps_output(&self.scene, id, last).mesh,
+        };
         let (level, positions) = (layer.level, Arc::clone(&layer.positions));
-        let input = self.eval.steps_output(&self.scene, id, last).mesh;
         let smooth = level_mesh(&input, level)?;
         if positions.len() != smooth.vertex_count() {
             return invalid("the sculpt layer no longer matches the mesh (an earlier step changed the vertex count)");

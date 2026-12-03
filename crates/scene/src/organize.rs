@@ -111,7 +111,35 @@ pub enum Tag {
     /// Corners whose faces bend less than `angle` degrees from each other share a normal; the
     /// rest show the edge. Hard edges and custom normals stay as they are.
     Smoothing { angle: f32 },
+    /// Point, edge or face selections kept on the object under names, to select again.
+    Selection {
+        #[serde(default)]
+        sets: Vec<StoredSelection>,
+    },
 }
+
+/// What a stored selection holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentKind {
+    #[default]
+    Point,
+    Edge,
+    Face,
+}
+
+/// A named set of points, edges or faces of an object's mesh.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoredSelection {
+    pub name: String,
+    pub kind: ComponentKind,
+    pub indices: Vec<u32>,
+}
+
+/// Most stored selections on one object.
+pub const MAX_STORED_SETS: usize = 64;
+/// Most indices in one stored selection.
+pub const MAX_STORED_INDICES: usize = 1 << 22;
 
 /// The largest smoothing angle, in degrees (everything smooth).
 pub const MAX_SMOOTHING_ANGLE: f32 = 180.0;
@@ -126,10 +154,11 @@ pub enum TagKind {
     Protection,
     LookAt,
     Smoothing,
+    Selection,
 }
 
 impl TagKind {
-    pub const ALL: [TagKind; 5] = [TagKind::Display, TagKind::Render, TagKind::Protection, TagKind::LookAt, TagKind::Smoothing];
+    pub const ALL: [TagKind; 6] = [TagKind::Display, TagKind::Render, TagKind::Protection, TagKind::LookAt, TagKind::Smoothing, TagKind::Selection];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -138,6 +167,7 @@ impl TagKind {
             TagKind::Protection => "protection",
             TagKind::LookAt => "look_at",
             TagKind::Smoothing => "smoothing",
+            TagKind::Selection => "selection",
         }
     }
 
@@ -154,6 +184,7 @@ impl Tag {
             Tag::Protection { .. } => TagKind::Protection,
             Tag::LookAt { .. } => TagKind::LookAt,
             Tag::Smoothing { .. } => TagKind::Smoothing,
+            Tag::Selection { .. } => TagKind::Selection,
         }
     }
 
@@ -172,6 +203,15 @@ impl Tag {
         match &mut self {
             Tag::Smoothing { angle } => *angle = if angle.is_finite() { angle.clamp(0.0, MAX_SMOOTHING_ANGLE) } else { 40.0 },
             Tag::Render { object_id, .. } => *object_id = (*object_id).min(MAX_OBJECT_ID),
+            Tag::Selection { sets } => {
+                sets.truncate(MAX_STORED_SETS);
+                for s in sets.iter_mut() {
+                    s.name = s.name.chars().take(MAX_NAME).collect();
+                    s.indices.truncate(MAX_STORED_INDICES);
+                    s.indices.sort_unstable();
+                    s.indices.dedup();
+                }
+            }
             _ => {}
         }
         self
@@ -183,6 +223,7 @@ impl Tag {
             TagKind::Display => Tag::Display { mode: DisplayMode::Wireframe },
             TagKind::Render => Tag::hidden_from_renders(),
             TagKind::Smoothing => Tag::Smoothing { angle: 40.0 },
+            TagKind::Selection => Tag::Selection { sets: Vec::new() },
             TagKind::Protection => Tag::Protection { position: true, rotation: true, scale: true },
             // Needs a target.
             TagKind::LookAt => return None,

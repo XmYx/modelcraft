@@ -1,0 +1,1 @@
+- Add Muscle Between Selected (Rig menu): a muscle that bulges the skin as a joint bends, keeping its volume, with skin sliding.
