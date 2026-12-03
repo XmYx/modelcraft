@@ -324,6 +324,64 @@ mod tests {
         assert!(nothing.filter(&[[f32::NAN, 1.0, 1.0]; 4], 2, 2).unwrap().iter().flatten().all(|v| v.is_finite()));
     }
 
+    /// The share of light entering a deep slab of `substance` face on that comes back out of its
+    /// top, by random walks through the path tracer's subsurface medium.
+    fn walked_reflectance(substance: &Scatterer, walks: u32) -> Vec3 {
+        use craft_render_core::SceneBuilder;
+        use craft_render_core::sampler::Sampler;
+        use craft_render_core::shapes::cuboid;
+        use craft_render_core::subsurface::walk;
+        use glam::Vec3A;
+        // In millimetres; the slab is hundreds of mean free paths wide and deep.
+        let material = substance.subsurface_material(1.0);
+        let reach = 400.0 * material.subsurface_radius;
+        let mut b = SceneBuilder::new();
+        let m = b.add_material(material).unwrap();
+        b.add_mesh(&cuboid(Vec3::new(-reach, -reach, -reach), Vec3::new(reach, 0.0, reach)), glam::Mat4::IDENTITY, m).unwrap();
+        let scene = b.build();
+        let inside = scene.materials[0].subsurface().unwrap();
+        // The material reproduces the measured coefficients.
+        for k in 0..3 {
+            let (s, a) = (substance.reduced_scattering[k], substance.absorption[k]);
+            assert!((inside.extinction[k] / (s + a) - 1.0).abs() < 1e-3, "{}: {inside:?}", substance.name);
+            assert!((inside.scattering[k] / s - 1.0).abs() < 2e-3, "{}: {inside:?}", substance.name);
+        }
+        let mut sum = Vec3A::ZERO;
+        for i in 0..walks {
+            let mut beta = Vec3A::ONE;
+            let mut sampler = Sampler::new(0x51ab, i);
+            if let Some(exit) = walk(&scene, Vec3A::ZERO, Vec3A::Y, -Vec3A::Y, &inside, substance.index, &mut sampler, &mut beta)
+                && exit.ng.y > 0.5
+            {
+                sum += beta;
+            }
+        }
+        Vec3::from(sum / walks as f32)
+    }
+
+    #[test]
+    fn random_walks_in_a_slab_return_the_light_the_dipole_predicts() {
+        // The dipole is the diffusion approximation; the walk is the transport itself. They agree
+        // closely where scattering dominates and drift apart as absorption grows (the paper notes
+        // the same for its dark channels).
+        for substance in crate::media::ALL {
+            let walked = walked_reflectance(substance, 20_000);
+            let dipole = Profile::new(substance).reflectance();
+            let albedo = substance.reduced_albedo();
+            eprintln!("{}: walked {walked}, dipole {dipole}, reduced albedo {albedo}", substance.name);
+            for k in 0..3 {
+                if albedo[k] <= 0.9993 {
+                    // Measured on 2026-12-03: at most 0.023 apart (marble red, 0.808 and 0.830).
+                    assert!((walked[k] - dipole[k]).abs() < 0.03, "{} channel {k}: walked {walked}, dipole {dipole}", substance.name);
+                } else {
+                    // Nearly lossless channels (cream red and green, whole milk red) walk so long that the
+                    // step bound absorbs some of the light: up to 8 % less than the dipole.
+                    assert!(walked[k] < dipole[k] + 0.01 && walked[k] > 0.9 * dipole[k], "{} channel {k}: walked {walked}, dipole {dipole}", substance.name);
+                }
+            }
+        }
+    }
+
     /// The picture blurred with the round profile itself: every pixel gathers from every pixel.
     fn round_blur(profile: &Profile, image: &[[f32; 3]], width: usize, height: usize, spacing: f64, reach: i64) -> Vec<[f32; 3]> {
         let mut out = vec![[0.0f32; 3]; image.len()];

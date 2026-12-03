@@ -412,6 +412,44 @@ fn even_remesh_is_a_history_step() {
 }
 
 #[test]
+fn quad_remesh_makes_a_new_object_in_one_undo_step() {
+    let mut d = Document::new();
+    let ball = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
+    // Sculpted first: the remesh takes the sculpted surface.
+    d.execute(Command::BeginSculpt { id: ball }).unwrap();
+    d.execute(Command::SculptStroke { id: ball, stroke: stroke(BrushKind::Draw) }).unwrap();
+    let sculpted = d.sculpt.as_ref().unwrap().mesh.positions.clone();
+    let json = r#"{"cmd":"quad_remesh","id":ID,"target_faces":300}"#.replace("ID", &ball.0.to_string());
+    let cmd: Command = serde_json::from_str(&json).unwrap();
+    assert!(matches!(cmd, Command::QuadRemesh { crease_angle, symmetry: false, .. } if crease_angle == 35.0), "defaults: {cmd:?}");
+    let before = d.scene.len();
+    let made = d.execute(cmd).unwrap().created[0];
+    assert_eq!(d.scene.len(), before + 1);
+    assert_eq!(d.scene.get(made).unwrap().name, "Sphere quads");
+    let m = d.eval.evaluate(&d.scene, made).mesh;
+    let quads = (0..m.face_count() as u32).filter(|f| m.face_len(*f) == 4).count();
+    assert!(quads * 10 >= m.face_count() * 9, "{quads} of {}", m.face_count());
+    // The result lies on the sculpted surface, not the plain sphere.
+    let far = sculpted.iter().map(|p| (p.length() - 1.0).abs()).fold(0.0f32, f32::max);
+    assert!(far > 0.01, "the stroke moved the surface");
+    let src = d.eval.evaluate(&d.scene, ball).mesh;
+    let bvh = modelcraft_ops::bvh::TriBvh::from_mesh(&src, glam::Mat4::IDENTITY);
+    assert!(m.positions().iter().all(|p| bvh.closest(*p).unwrap().distance < 1e-3));
+    // One undo removes it; redo brings the same mesh back.
+    d.execute(Command::Undo).unwrap();
+    assert!(d.scene.get(made).is_none());
+    d.execute(Command::Redo).unwrap();
+    assert_eq!(*d.eval.evaluate(&d.scene, made).mesh, *m);
+    // Refused with a message, nothing added.
+    let n = d.scene.len();
+    let bad = Command::QuadRemesh { id: ball, target_faces: 0, edge_length: f32::NAN, crease_angle: 35.0, guides: vec![], symmetry: false };
+    assert!(d.execute(bad).is_err());
+    let group = d.execute(Command::AddGroup { name: None }).unwrap().created[0];
+    assert!(d.execute(Command::QuadRemesh { id: group, target_faces: 100, edge_length: 0.0, crease_angle: 35.0, guides: vec![], symmetry: false }).is_err());
+    assert_eq!(d.scene.len(), n + 1);
+}
+
+#[test]
 fn strokes_and_presets_keep_their_json_form() {
     use modelcraft_sculpt::preset;
     // A stroke journaled before hardness, stroke modes, image stamps and dab scale existed.
