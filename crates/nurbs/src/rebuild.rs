@@ -17,7 +17,7 @@ use crate::{MAX_DEGREE, NurbsError, Surface, bad, basis, find_span, loft};
 pub const MAX_REBUILD_POINTS: usize = 256;
 
 /// Knots of degree `p` averaged from `params` (clamped at 0 and 1).
-fn averaged_knots(params: &[f64], p: usize) -> Vec<f64> {
+pub(crate) fn averaged_knots(params: &[f64], p: usize) -> Vec<f64> {
     let n = params.len();
     let mut knots = vec![0.0; p + 1];
     for j in 1..n - p {
@@ -28,7 +28,7 @@ fn averaged_knots(params: &[f64], p: usize) -> Vec<f64> {
 }
 
 /// The matrix of the degree-`p` basis functions (rows: `params`, columns: functions).
-fn basis_matrix(params: &[f64], knots: &[f64], p: usize) -> Vec<Vec<f64>> {
+pub(crate) fn basis_matrix(params: &[f64], knots: &[f64], p: usize) -> Vec<Vec<f64>> {
     let n = params.len();
     let mut a = vec![vec![0.0; n]; n];
     for (r, t) in params.iter().enumerate() {

@@ -23,15 +23,19 @@ description: |-
   crash-safe journaled saves; GPU rendering (wgpu).
   Includes modelcraft-cli, a command runner, converter and benchmark.
 
-# The binaries link only glibc and libgcc_s directly. Windowing (X11/Wayland, xkbcommon) and the
-# GPU (Vulkan, EGL/GL) are loaded at runtime, so they are dependencies/recommendations here
-# rather than ELF NEEDED entries.
+# The app links glibc, libgcc_s and ALSA's libasound.so.2 (the sound back-end, cpal through
+# alsa-sys) directly: it does not start without them, so they are hard dependencies. Windowing
+# (X11/Wayland, xkbcommon) and the GPU (Vulkan, EGL/GL) are loaded at runtime, so they are
+# dependencies/recommendations here rather than ELF NEEDED entries. Debian 13 and Ubuntu 24.04
+# renamed the ALSA library package to libasound2t64 (it still provides libasound2); rpm names the
+# library itself, which every rpm distribution provides whatever its package is called.
 overrides:
   deb:
     depends:
       - libc6 (>= 2.35)
       - libgcc-s1
       - libxkbcommon0
+      - libasound2t64 | libasound2
       - libvulkan1 | libegl1
     recommends:
       - libwayland-client0
@@ -45,6 +49,7 @@ overrides:
   rpm:
     depends:
       - libxkbcommon
+      - libasound.so.2()(64bit)
       - (vulkan-loader or libglvnd-egl)
     recommends:
       - libwayland-client
