@@ -503,8 +503,21 @@ fn material_presets_are_named_physical_and_old_materials_read_clear() {
     for p in MaterialPreset::ALL {
         assert_eq!(MaterialPreset::from_id(p.id()), Some(p));
         let m = p.material();
-        assert_eq!((m.transmission, m.metallic, m.graph.is_none(), m.linked.is_none()), (1.0, 0.0, true, true), "{p:?}");
+        // Clear presets pass light through; translucent ones scatter it inside.
+        let through = if m.subsurface > 0.0 { m.subsurface } else { m.transmission };
+        assert_eq!((through, m.metallic, m.graph.is_none(), m.linked.is_none()), (1.0, 0.0, true, true), "{p:?}");
     }
+    // Skin lets red travel furthest; every translucent preset has a positive distance.
+    let skin = MaterialPreset::Skin.material();
+    assert!(skin.subsurface_radius_scale[0] > skin.subsurface_radius_scale[2] && skin.subsurface_radius > 0.0);
+    // Saved before subsurface existed: none; a plain material writes no subsurface fields; the
+    // fields come back as saved.
+    let old: Material = serde_json::from_str(r#"{"base_color":[1,1,1,1],"metallic":0,"roughness":0.5}"#).unwrap();
+    assert_eq!((old.subsurface, old.subsurface_radius, old.subsurface_anisotropy), (0.0, 0.01, 0.0));
+    assert!(!serde_json::to_string(&Material::default()).unwrap().contains("subsurface"));
+    let jade = MaterialPreset::JadeWax.material();
+    let back: Material = serde_json::from_str(&serde_json::to_string(&jade).unwrap()).unwrap();
+    assert_eq!(back, jade);
     assert_eq!(MaterialPreset::from_id("lava"), None);
     let water = MaterialPreset::Water.material();
     assert_eq!(water.ior, 1.333);

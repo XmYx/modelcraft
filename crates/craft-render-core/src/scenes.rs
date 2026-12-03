@@ -485,6 +485,40 @@ pub fn water() -> Result<Scene, SceneError> {
     Ok(b.build())
 }
 
+/// Three translucent spheres on a grey floor under a rectangle lamp, with a dim sky: a white one
+/// that scatters far (light glows through it), a reddish one whose red travels furthest (as in
+/// skin) and a green one with forward scattering. The subsurface test scene.
+pub fn subsurface() -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let floor = b.add_material(Material { base_color: Vec3::splat(0.45), specular_roughness: 0.7, ..Material::default() })?;
+    b.add_mesh(&quad(Vec3::new(-5.0, 0.0, -5.0), Vec3::Z * 10.0, Vec3::X * 10.0), Mat4::IDENTITY, floor)?;
+    let translucent = |color: Vec3, radius: f32, scale: Vec3, anisotropy: f32| Material {
+        base_color: color,
+        specular_roughness: 0.35,
+        specular_ior: 1.4,
+        subsurface_weight: 1.0,
+        subsurface_color: color,
+        subsurface_radius: radius,
+        subsurface_radius_scale: scale,
+        subsurface_anisotropy: anisotropy,
+        ..Material::default()
+    };
+    let sphere = uv_sphere(Vec3::ZERO, 0.5, 64, 32);
+    for (x, m) in [
+        (-1.15, translucent(Vec3::new(0.93, 0.92, 0.9), 0.25, Vec3::new(1.0, 0.9, 0.8), 0.0)),
+        (0.0, translucent(Vec3::new(0.85, 0.55, 0.45), 0.12, Vec3::new(1.0, 0.45, 0.25), 0.0)),
+        (1.15, translucent(Vec3::new(0.45, 0.8, 0.55), 0.08, Vec3::ONE, 0.6)),
+    ] {
+        let id = b.add_material(m)?;
+        b.add_mesh(&sphere, Mat4::from_translation(Vec3::new(x, 0.5, 0.0)), id)?;
+    }
+    let lamp = b.add_material(Material::emitter(Vec3::splat(8.0)))?;
+    b.add_mesh(&quad(Vec3::new(-0.75, 2.6, -1.4), Vec3::X * 1.5, Vec3::Z * 0.8), Mat4::IDENTITY, lamp)?;
+    b.set_environment(Vec3::new(0.05, 0.06, 0.08));
+    b.set_camera(Camera { eye: Vec3::new(0.0, 1.3, 3.6), target: Vec3::new(0.0, 0.45, 0.0), fov_y: 40f32.to_radians(), ..Camera::default() });
+    Ok(b.build())
+}
+
 /// A closed box from `min` to `max` whose top is a grid of `n` × `n` cells displaced by small
 /// waves; every face points outwards.
 pub(crate) fn wavy_slab(min: Vec3, max: Vec3, n: u32) -> MeshData {
@@ -546,6 +580,7 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         "campfire" => campfire(64),
         "mist" => misty_box(),
         "fur" => fur(20_000),
+        "subsurface" => subsurface(),
         _ => return None,
     })
 }

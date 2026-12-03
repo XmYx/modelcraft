@@ -36,6 +36,7 @@ pub mod scenes;
 pub mod shapes;
 pub mod sky;
 pub mod spectrum;
+pub mod subsurface;
 
 pub use camera::Camera;
 pub use craft_render_bvh as bvh;
@@ -62,5 +63,7 @@ mod light_pass_tests;
 mod medium_tests;
 #[cfg(test)]
 mod restir_tests;
+#[cfg(test)]
+mod subsurface_tests;
 #[cfg(test)]
 mod tests;

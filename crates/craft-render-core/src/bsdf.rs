@@ -2,7 +2,8 @@
 //! (v1.1), evaluated as a sum of lobes with albedo-scaled layering.
 //!
 //! From the top: a fuzz lobe, a coat, then the base, which mixes a metal with a dielectric whose
-//! interface reflects and whose interior is either diffuse or transmissive.
+//! interface reflects and whose interior is diffuse, scatters light inside the object (a lobe
+//! that hands the path to a random walk, [`crate::subsurface`]) or is transmissive.
 //!
 //! - Microfacets: GGX (Walter et al., "Microfacet Models for Refraction through Rough Surfaces",
 //!   2007; Trowbridge and Reitz 1975), anisotropic, with the height-correlated Smith term (Heitz,
@@ -217,6 +218,9 @@ pub struct BsdfSample {
     pub pdf: f32,
     /// The lobe that chose the direction (what per-kind bounce limits count).
     pub lobe: Lobe,
+    /// The direction enters the object for a subsurface walk ([`crate::subsurface::walk`]): the
+    /// path goes on where the walk leaves, not along `wi`. Such a sample counts as diffuse.
+    pub walk: bool,
 }
 
 /// The kind of scattering a sampled direction belongs to, for per-kind bounce limits.
@@ -235,6 +239,7 @@ const COAT: usize = 1;
 const SPEC: usize = 2;
 const DIFFUSE: usize = 3;
 const TRANSMIT: usize = 4;
+const SUBSURFACE: usize = 5;
 
 /// A material resolved at one point for one outgoing direction.
 #[derive(Clone, Copy, Debug)]
@@ -255,13 +260,15 @@ pub struct Bsdf {
     diffuse: Rgb,
     sigma: f32,
     transmit: Rgb,
+    /// The light that enters for a subsurface walk (no local value: it comes out elsewhere).
+    subsurface: Rgb,
     coat: f32,
     coat_f0: f32,
     coat_alpha: f32,
     fuzz: Rgb,
     fuzz_alpha: f32,
     /// Probability of sampling each lobe.
-    p: [f32; 5],
+    p: [f32; 6],
 }
 
 impl Bsdf {
@@ -293,12 +300,13 @@ impl Bsdf {
             diffuse: Vec3A::ZERO,
             sigma: 0.0,
             transmit: Vec3A::ONE,
+            subsurface: Vec3A::ZERO,
             coat: 0.0,
             coat_f0: 0.0,
             coat_alpha: ALPHA_MIN,
             fuzz: Vec3A::ZERO,
             fuzz_alpha: 1.0,
-            p: [0.0; 5],
+            p: [0.0; 6],
         };
         if inside {
             let f = fresnel_dielectric(wo.z, eta).clamp(0.1, 0.9);
@@ -354,19 +362,21 @@ impl Bsdf {
         let diel_e = ((d0 * a + m.specular_weight * bb) * diel_ms).clamp(0.0, 1.0);
         b.diel_scale = m.specular_color * base_scale * (m.specular_weight * diel_ms * dl);
 
-        // Under the interface: diffuse or transmission.
+        // Under the interface: diffuse, subsurface or transmission.
         let below = base_scale * (dl * (1.0 - diel_e));
-        b.diffuse = m.base * below * (1.0 - m.transmission);
+        b.diffuse = m.base * below * ((1.0 - m.transmission) * (1.0 - m.subsurface));
+        b.subsurface = below * ((1.0 - m.transmission) * m.subsurface);
         b.sigma = m.diffuse_roughness;
         b.transmit = m.transmission_tint * base_scale * (dl * m.transmission);
 
         let scale = luminance(base_scale);
-        let mut w = [0.0f32; 5];
+        let mut w = [0.0f32; 6];
         w[FUZZ] = e_fuzz * luminance(m.fuzz_color);
         w[COAT] = under_fuzz * e_coat;
         w[SPEC] = scale * (mt * luminance(metal_e) + dl * luminance(m.specular_color) * diel_e);
         w[DIFFUSE] = luminance(b.diffuse);
         w[TRANSMIT] = luminance(b.transmit) * (1.0 - diel_e);
+        w[SUBSURFACE] = luminance(b.subsurface);
         if w[TRANSMIT] > 0.0 {
             // Glass seen at a grazing angle is mostly mirror; keep that lobe well sampled.
             w[SPEC] = w[SPEC].max(0.1 * w[TRANSMIT]);
@@ -484,6 +494,14 @@ impl Bsdf {
             }
         }
         let wo = self.wo;
+        if pick == SUBSURFACE {
+            // Into the object, as a diffuse transmission; the walk decides where light comes out.
+            let p = self.p[SUBSURFACE];
+            let d = cosine_hemisphere(u);
+            let wi = Vec3A::new(d.x, d.y, -d.z);
+            let weight = self.subsurface / p;
+            return (p > 0.0 && d.z > 0.0 && weight.is_finite()).then_some(BsdfSample { wi, weight, pdf: p * d.z * INV_PI, lobe: Lobe::Diffuse, walk: true });
+        }
         let wi = match pick {
             COAT => {
                 let h = sample_visible_normal(wo, self.coat_alpha, self.coat_alpha, u);
@@ -511,7 +529,7 @@ impl Bsdf {
             _ => Lobe::Diffuse,
         };
         let (f, pdf) = self.eval(wi);
-        (pdf > 0.0 && f.is_finite()).then(|| BsdfSample { wi, weight: f / pdf, pdf, lobe })
+        (pdf > 0.0 && f.is_finite()).then(|| BsdfSample { wi, weight: f / pdf, pdf, lobe, walk: false })
     }
 
     /// Probability that [`Bsdf::sample`] draws from a wide lobe (diffuse or fuzz), where a
@@ -523,6 +541,11 @@ impl Bsdf {
     /// The largest share of light the wide lobes send back (their albedo, at most 1).
     pub fn wide_albedo(&self) -> f32 {
         (self.diffuse + self.fuzz).max_element().clamp(0.0, 1.0)
+    }
+
+    /// Probability that [`Bsdf::sample`] hands the path to a subsurface walk.
+    pub fn walk_probability(&self) -> f32 {
+        self.p[SUBSURFACE]
     }
 
     /// The outgoing direction this was resolved for.

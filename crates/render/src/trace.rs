@@ -472,6 +472,12 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         transmission_weight: m.transmission,
         transmission_color: Vec3::from_array(m.transmission_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 })),
         transmission_depth: if m.transmission_depth.is_finite() { m.transmission_depth.clamp(0.0, 1.0e6) } else { 0.0 },
+        // Light scattered inside (random walks); the engine clamps every value to its range.
+        subsurface_weight: m.subsurface,
+        subsurface_color: Vec3::from_array(m.subsurface_color),
+        subsurface_radius: m.subsurface_radius,
+        subsurface_radius_scale: Vec3::from_array(m.subsurface_radius_scale),
+        subsurface_anisotropy: m.subsurface_anisotropy,
         coat_weight: m.coat,
         coat_roughness: m.coat_roughness,
         fuzz_weight: m.sheen,
@@ -1543,6 +1549,44 @@ mod tests {
         let tinted: Vec<_> = t.materials.iter().filter(|m| m.base_color.y < 0.01 && m.base_color.x > 0.9).collect();
         assert!(!tinted.is_empty(), "a red material for the tinted clones: {:?}", t.materials.iter().map(|m| m.base_color).collect::<Vec<_>>());
         assert!(tinted.iter().all(|m| m.base_color_texture.is_some()), "the tinted clones keep the graph's colour map");
+    }
+
+    #[test]
+    fn translucent_presets_carry_the_measured_coefficients_to_the_path_tracer() {
+        use craft_render_substances::media::{MARBLE, SKIN_2, WHOLE_MILK};
+        use modelcraft_scene::MaterialPreset;
+        for (preset, substance) in [(MaterialPreset::Skin, SKIN_2), (MaterialPreset::Marble, MARBLE), (MaterialPreset::Milk, WHOLE_MILK)] {
+            let traced = trace_material(&preset.material()).sanitized();
+            let got = traced.subsurface().unwrap();
+            // The scene is in metres; the table is per millimetre.
+            let want = substance.subsurface_material(1000.0).subsurface().unwrap();
+            for k in 0..3 {
+                let (g_absorb, w_absorb) = (got.extinction[k] - got.scattering[k], want.extinction[k] - want.scattering[k]);
+                assert!((got.extinction[k] / want.extinction[k] - 1.0).abs() < 2e-3, "{preset:?} extinction {got:?} against {want:?}");
+                assert!((g_absorb / w_absorb - 1.0).abs() < 0.02, "{preset:?} absorption {g_absorb} against {w_absorb}");
+                assert!((got.extinction[k] / 1000.0 - (substance.reduced_scattering[k] + substance.absorption[k])).abs() < 0.01 * got.extinction[k] / 1000.0);
+            }
+            assert_eq!((traced.specular_ior, traced.subsurface_weight), (substance.index, 1.0), "{preset:?}");
+            // What the viewport shows is the light the paper measured coming back.
+            let back = craft_render_substances::subsurface::Profile::new(&substance).reflectance();
+            assert!((traced.base_color - back).abs().max_element() < 0.05, "{preset:?}: {} against {back}", traced.base_color);
+        }
+        let jade = trace_material(&MaterialPreset::JadeWax.material()).sanitized();
+        assert!(jade.subsurface().is_some_and(|c| c.anisotropy > 0.0));
+        // A plain material takes no walk; hostile numbers are clamped by the engine.
+        assert!(trace_material(&Material::default()).sanitized().subsurface().is_none());
+        let hostile = Material {
+            subsurface: f32::NAN,
+            subsurface_color: [f32::INFINITY, -1.0, f32::NAN],
+            subsurface_radius: -5.0,
+            subsurface_radius_scale: [f32::NAN; 3],
+            subsurface_anisotropy: 9.0,
+            ..Material::default()
+        };
+        assert!(trace_material(&hostile).sanitized().subsurface().is_none());
+        let hostile = Material { subsurface: 1.0, ..hostile };
+        let c = trace_material(&hostile).sanitized().subsurface().unwrap();
+        assert!(c.extinction.is_finite() && c.scattering.is_finite() && c.extinction.min_element() > 0.0 && c.anisotropy <= 0.95, "{c:?}");
     }
 
     #[test]
