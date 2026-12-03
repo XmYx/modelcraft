@@ -10,7 +10,7 @@ use modelcraft_ops::primitives::Primitive;
 use modelcraft_scene::{Array, Cloner, Evaluator, Field, Modifier, ObjectId, ObjectKind, Scene, SceneError, SculptLayer, Source, Step, StepOp};
 use modelcraft_sculpt::{BrushSettings, Dab, SculptMesh};
 
-use crate::command::{Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome};
+use crate::command::{Command, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, Outcome};
 use crate::undo::{UndoEntry, UndoStack};
 
 #[derive(Debug, thiserror::Error)]
