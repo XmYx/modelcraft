@@ -286,6 +286,47 @@ fn formulas_on_any_attribute_survive_save_undo_and_crash_recovery() {
 }
 
 #[test]
+fn a_driven_key_curve_is_replaced_in_one_step_and_checked() {
+    let mut d = Document::new();
+    let lever = group(&mut d, [0.0, 0.0, 0.0], "Lever");
+    let door = group(&mut d, [0.0, 0.0, 0.0], "Door");
+    run(
+        &mut d,
+        &format!(
+            r#"{{"cmd":"rig","op":"set_driven_key","driver":{},"driver_path":"translate.y","target":{},"path":"rotate.y","driver_value":0,"value":0}}"#,
+            lever.0, door.0
+        ),
+    );
+    let id = d.scene.constraints.list()[0].id;
+    let undo = d.undo.len();
+    // Out of order on purpose: sorted by driver value.
+    run(&mut d, &format!(r#"{{"cmd":"rig","op":"set_driven_key_curve","id":{id},"keys":[[2,90],[0,0],[1,10]]}}"#));
+    assert_eq!(d.undo.len(), undo + 1, "one undo step");
+    let ConstraintKind::Driven { curve, .. } = &d.scene.constraints.list()[0].kind else { panic!("not driven") };
+    assert_eq!(curve.keys.iter().map(|k| (k.t, k.v)).collect::<Vec<_>>(), vec![(0.0, 0.0), (1.0, 10.0), (2.0, 90.0)]);
+    move_to(&mut d, lever, [0.0, 2.0, 0.0]);
+    assert!((d.scene.attr(door, "rotate.y").unwrap() - 90.0).abs() < 1e-3);
+    move_to(&mut d, lever, [0.0, 1.0, 0.0]);
+    assert!((d.scene.attr(door, "rotate.y").unwrap() - 10.0).abs() < 1e-3);
+    for bad in [
+        format!(r#"{{"cmd":"rig","op":"set_driven_key_curve","id":{id},"keys":[]}}"#),
+        format!(r#"{{"cmd":"rig","op":"set_driven_key_curve","id":{id},"keys":[[1,0],[1,5]]}}"#),
+        format!(r#"{{"cmd":"rig","op":"set_driven_key_curve","id":{id},"keys":[[1e400,0]]}}"#),
+        r#"{"cmd":"rig","op":"set_driven_key_curve","id":999,"keys":[[0,0]]}"#.to_string(),
+    ] {
+        let parsed: Result<Command, _> = serde_json::from_str(&bad);
+        assert!(parsed.map_or(true, |c| d.execute(c).is_err()), "{bad}");
+    }
+    let aim = run(&mut d, &format!(r#"{{"cmd":"rig","op":"add_constraint","kind":"point","target":{},"sources":[{}]}}"#, lever.0, door.0));
+    let _ = aim;
+    let point = d.scene.constraints.list().iter().find(|c| matches!(c.kind, ConstraintKind::Point { .. })).unwrap().id;
+    assert!(
+        d.execute(serde_json::from_str(&format!(r#"{{"cmd":"rig","op":"set_driven_key_curve","id":{point},"keys":[[0,0]]}}"#)).unwrap()).is_err(),
+        "only driven keys"
+    );
+}
+
+#[test]
 fn set_shake_adds_changes_and_removes_one_shake_per_object() {
     let mut d = Document::new();
     let o = group(&mut d, [1.0, 0.0, 0.0], "Bell");

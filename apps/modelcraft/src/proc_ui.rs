@@ -165,3 +165,61 @@ pub fn run(app: &mut ModelApp, a: ProcAction) {
         },
     }
 }
+
+/// The procedural groups of the object menu (the viewport's and the Scene tree's,
+/// `view_menu::object_groups`) for the active object, only those that apply to it: deform or
+/// clone a mesh, add a clone modifier or a falloff field, and the actions of a deformer, clone
+/// generator, clone modifier, lattice or object made of pieces. Every entry is an [`Action`], so
+/// the palette and the Create menu run the same thing.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    use crate::actions::{Action, CLONERS, DEFORMERS, FIELDS, MODIFIERS};
+    use modelcraft_engine::scene::point_deform::PointDeformer;
+    let Some(id) = app.active() else { return Vec::new() };
+    let scene = &app.doc.scene;
+    let Some(o) = scene.get(id) else { return Vec::new() };
+    let is_dynamics = |c: ObjectId| matches!(scene.get(c).map(|o| &o.kind), Some(ObjectKind::CloneModifier { modifier, .. }) if modifier.kind() == "dynamics");
+    let fields = || (Some(tl!("Add Falloff Field")), FIELDS.iter().map(|f| Action::AddField(f)).collect::<Vec<_>>());
+    let mut groups: Vec<crate::view_menu::Group> = Vec::new();
+    let mut own: Vec<ProcAction> = Vec::new();
+    match &o.kind {
+        ObjectKind::Mesh { .. } => groups.push((Some(tl!("Add Deformer")), DEFORMERS.iter().map(|d| Action::AddDeformer(d)).collect())),
+        ObjectKind::Deformer { deformer, .. } => {
+            match deformer {
+                Deformer::Wrap { .. } => own.push(ProcAction::BindWrap),
+                Deformer::Wire { .. } => own.push(ProcAction::BindWire),
+                _ => {}
+            }
+            own.push(ProcAction::PaintDeformerWeights);
+            groups.push(fields());
+        }
+        ObjectKind::PointDeformer { deformer: PointDeformer::Lattice { .. } } => own.push(ProcAction::EditLatticePoints),
+        ObjectKind::Cloner { .. } => {
+            groups.push((Some(tl!("Add Clone Modifier")), MODIFIERS.iter().map(|m| Action::AddCloneModifier(m)).collect()));
+            own.extend([ProcAction::TracePaths, ProcAction::ConnectClones]);
+            if scene.children(id).into_iter().any(is_dynamics) {
+                own.push(ProcAction::SimulateClones);
+            }
+        }
+        ObjectKind::CloneModifier { .. } => {
+            own.push(ProcAction::PickClones);
+            if is_dynamics(id) {
+                own.push(ProcAction::SimulateClones);
+            }
+            groups.push(fields());
+        }
+        ObjectKind::Generator { generator, .. } if matches!(generator.kind(), "fracture" | "text") => own.push(ProcAction::SplitPieces),
+        _ => {}
+    }
+    let mut actions: Vec<Action> = own.into_iter().map(Action::Proc).collect();
+    // Clone it: anything that makes geometry is a source (the spline layout needs a spline, so
+    // it is offered on splines instead, where the spline becomes the path).
+    if o.kind.makes_geometry() {
+        groups.push((Some(tl!("Clone")), CLONERS.iter().filter(|c| **c != "spline").map(|c| Action::AddCloner(c)).collect()));
+    } else if scene.is_spline(id) {
+        actions.push(Action::AddCloner("spline"));
+    }
+    if !actions.is_empty() {
+        groups.insert(0, (None, actions));
+    }
+    groups
+}

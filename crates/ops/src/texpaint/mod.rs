@@ -11,11 +11,15 @@
 //!
 //! The image rows run from `v = 1` at the top to `v = 0` at the bottom, as the renderer reads maps.
 //!
-//! [`brush`] turns strokes into texel changes; [`flatten`] blends a channel's layers over the
+//! [`brush`] turns strokes into texel changes; [`project`] paints a picture laid over the view
+//! onto the surface (projection painting and stencils); [`flatten`] blends a channel's layers over the
 //! material's flat value and makes normal maps from height.
 
 pub mod brush;
 pub mod flatten;
+pub mod project;
+#[cfg(test)]
+mod project_tests;
 #[cfg(test)]
 mod tests;
 

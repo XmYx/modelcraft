@@ -1487,6 +1487,15 @@ pub struct Scene {
     /// project blobs, not JSON.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texture_paint: Vec<texture_paint::PaintedObject>,
+    /// Pictures to project onto texture paint ([`modelcraft_ops::texpaint::project`]); projections
+    /// name them by id. Shared, so copying the scene for history does not copy the pixels; a
+    /// project file keeps the pixels as PNG blobs.
+    #[serde(default, skip_serializing_if = "paint_images_empty")]
+    pub paint_images: std::sync::Arc<Vec<modelcraft_ops::texpaint::project::PaintImage>>,
+}
+
+fn paint_images_empty(s: &std::sync::Arc<Vec<modelcraft_ops::texpaint::project::PaintImage>>) -> bool {
+    s.is_empty()
 }
 
 fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {

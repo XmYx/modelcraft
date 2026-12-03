@@ -10,6 +10,7 @@
 //! | `blobs/<object>-cache.mcpc` | the baked points of a simulation object (a `.mcpc` point cache, see [`crate::pointcache`]) |
 //! | `blobs/<object>-paint-<channel>-<layer>.mctx` | the painted tiles of a texture paint layer ([`crate::blob`]) |
 //! | `blobs/<object>-volume.mcvl` | the leaves of a volume object's sparse voxel volume ([`crate::blob`]) |
+//! | `blobs/paint-image-<id>.png` | the pixels of a projection image (RGBA PNG) |
 //! | `history/base.modelcraft` | optional: the scene before the oldest kept undo step, itself a project (without history) |
 //! | `history/commands.json` | optional: `{format, version, done, undone}`, the commands of the undo history ([`History`]) |
 //!
@@ -80,6 +81,30 @@ fn hair_bake_key(id: ObjectId) -> String {
 }
 fn paint_key(id: ObjectId, channel: modelcraft_ops::texpaint::Channel, layer: u64) -> String {
     format!("{}/paint/{}/{layer}", id.0, channel.id())
+}
+
+fn paint_image_key(id: u64) -> String {
+    format!("paint-image/{id}")
+}
+
+/// A projection image's pixels as an RGBA PNG.
+fn encode_paint_image(img: &modelcraft_ops::texpaint::project::PaintImage) -> Result<Vec<u8>> {
+    use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
+    let image =
+        Image::from_raw(img.width, img.height, ChannelLayout::Rgba, SampleType::U8, img.rgba.0.to_vec()).map_err(|e| FormatError::Malformed(e.to_string()))?;
+    craft_image_codecs::encode(&image, Format::Png, &EncodeOptions::default()).map_err(|e| FormatError::Malformed(e.to_string()))
+}
+
+/// A projection image's pixels from its PNG blob; `None` when the blob is not a picture of the
+/// recorded size (hostile input: the image is then dropped, the rest of the project opens).
+fn decode_paint_image(bytes: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let image = craft_image_codecs::decode(bytes).ok()?;
+    if image.width() != width || image.height() != height || !modelcraft_ops::texpaint::project::image_size_ok(width, height) {
+        return None;
+    }
+    let rgba = image.convert(craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::U8);
+    let data = rgba.data();
+    (data.len() == width as usize * height as usize * 4).then(|| data.to_vec())
 }
 
 fn zip_err(e: craft_zip::Error) -> FormatError {
@@ -203,6 +228,20 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
             }
         }
     }
+    // Projection images: the pixels as PNG blobs (the JSON keeps the name and size).
+    if !light.paint_images.is_empty() {
+        let mut images = (*light.paint_images).clone();
+        for img in &mut images {
+            if !img.has_pixels() {
+                continue;
+            }
+            let entry = format!("blobs/paint-image-{}.png", img.id);
+            data.push((entry.clone(), encode_paint_image(img)?));
+            blobs.insert(paint_image_key(img.id), entry);
+            img.rgba = modelcraft_ops::texpaint::project::ImageBytes::default();
+        }
+        light.paint_images = Arc::new(images);
+    }
     let env = EnvelopeOut {
         format: FORMAT_ID,
         schema_version: SCHEMA_VERSION,
@@ -265,6 +304,23 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
                 }
             }
         }
+    }
+    if !scene.paint_images.is_empty() {
+        let mut images = (*scene.paint_images).clone();
+        for img in &mut images {
+            if img.has_pixels() {
+                continue;
+            }
+            let Some(entry) = env.blobs.get(&paint_image_key(img.id)) else { continue };
+            if let Some(b) = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?
+                && let Some(px) = decode_paint_image(&b, img.width, img.height)
+            {
+                img.rgba = modelcraft_ops::texpaint::project::ImageBytes(Arc::new(px));
+            }
+        }
+        // An image whose pixels are missing or damaged is dropped.
+        images.retain(|i| i.has_pixels());
+        scene.paint_images = Arc::new(images);
     }
     let ids: Vec<ObjectId> = scene.objects().iter().map(|o| o.id).collect();
     for id in ids {
