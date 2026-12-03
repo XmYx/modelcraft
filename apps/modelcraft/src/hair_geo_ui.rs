@@ -240,7 +240,7 @@ fn fur_section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, fur: Option<
         return;
     }
     let Some(saved) = fur else {
-        ui.label(RichText::new(tl!("Off: the hair draws its strands")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Off: the hair draws its strands")).color(theme::text_dim()).small());
         return;
     };
     // The draft follows the document unless a field is being dragged.
@@ -252,7 +252,7 @@ fn fur_section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, fur: Option<
         Some(o) => crate::tlf!("Copies of {name}", name = o.name),
         None => tl!("Copies of a feather card; put a mesh inside the hair object to copy it instead"),
     };
-    ui.label(RichText::new(source).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(source).color(theme::text_dim()).small());
     let mut changed = false;
     changed |=
         combo(ui, ("fur-source", id.0), tl!("Copies at"), &mut spec.source, &[(StrandSet::Guides, tl!("Each guide")), (StrandSet::Strands, tl!("Each hair"))]);
@@ -314,7 +314,7 @@ fn polygon_section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     });
     app.groom.geo = geo;
     if !geo.typed {
-        ui.label(RichText::new(tl!("Sizes follow the groom until you type your own")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Sizes follow the groom until you type your own")).color(theme::text_dim()).small());
     }
     let r = ui.button(tl!("Make Polygons"));
     set_name(ui, &r, tl!("Make Polygons"));

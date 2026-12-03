@@ -164,7 +164,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
             "The exact surface through the NURBS splines inside it, in order, shown as a mesh within the tolerance. The degree across is at most one less than the number of splines."
         ),
     };
-    ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(hint).color(theme::text_dim()).small());
 }
 
 fn nurbs_tolerance(ui: &mut egui::Ui, tolerance: &mut f32, drags: &mut Vec<egui::Response>) {
@@ -176,6 +176,6 @@ fn problems(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let e = app.doc.eval.evaluate(&app.doc.scene, id);
     ui.label(crate::tlf!("{count} faces", count = e.mesh.face_count()));
     for err in e.errors.iter().chain(&e.warnings) {
-        ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
     }
 }
