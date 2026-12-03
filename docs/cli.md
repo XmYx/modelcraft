@@ -361,6 +361,20 @@ the other channels in the first number).
 | `clear` | `id`, `channel`, `layer` |
 | `set_bump` | `id`, `bump` (0 to 100) |
 | `stroke` | `id`, `channel`, `layer`, `points` (on the surface, in the object's space), `normals?`, `pressure?`, `radius`, `strength`, `falloff?`, `value`, `erase?` |
+| `add_image` | `name`, `width`, `height`, `rgba` (`width × height` RGBA pixels, eight bits, sRGB, rows from the top, as one base64 string): a picture to project, at most 4096 pixels on a side and 2048 × 2048 pixels in all, 32 per document; its id is a hash of the pixels (the app shows it) |
+| `remove_image` | `image` (the id) |
+| `project` | `id`, `channel`, `layer`, `projection`, `strength?` (0 to 1, default 1), `value?` (the stencil modes' colour, default white): lays the picture onto every texel of the layer that faces the view and lies under it |
+| `project_stroke` | `id`, `channel`, `layer`, `projection`, then the `stroke` fields without `erase`: a stroke that paints the picture's colour, or `value` through it as a stencil |
+
+A `projection` is `{"image": <id>, "clip": [16 numbers], "viewport": [w, h], "overlay": {"center": [x, y], "scale": s, "rotation": degrees}, "mode": "image" | "stencil" | "inverted_stencil", "occlude": bool}`.
+`clip` takes the object's space to clip space (projection × view × the object's world matrix,
+column-major); after the perspective divide x and y run from −1 to 1 across the viewport, y up.
+The overlay places the picture's centre in viewport units from the top-left corner (y down), at
+`scale` units per pixel, turned clockwise by `rotation`. Triangles facing away from the view are
+skipped; `occlude` also skips points hidden behind the object's own surface (a depth buffer of at
+most 1024 pixels a side, so it is approximate near silhouettes). The picture is sampled bilinearly;
+colour channels take its colour, the others its brightness. Because the command carries the view,
+it paints the same texels from the window, a script or the journal.
 
 ### Hair
 

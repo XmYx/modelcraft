@@ -6,11 +6,19 @@
 //! space; they are painted into the layer's texels through the mesh's UVs. Every operation is one
 //! undo step: the scene snapshots share every tile a stroke did not touch, so an undo step costs
 //! the touched tiles only, and a stroke replays to the same texels from the journal.
+//!
+//! Projection painting ([`modelcraft_ops::texpaint::project`]) adds pictures to the document
+//! (`add_image`, the pixels as base64 in the command and as a PNG blob in the project) and paints
+//! them through a view: `project` lays the whole picture onto every texel it reaches, and
+//! `project_stroke` is a brush stroke whose colour (or stencil mask) comes from the picture. Both
+//! carry the view's matrix, the viewport and the picture's place, so they replay without the
+//! live camera.
 
 use std::sync::Arc;
 
 use glam::Vec3;
 use modelcraft_ops::texpaint::brush::{MAX_DABS, Mask, Surface, SurfaceError, apply as apply_mask, dabs};
+use modelcraft_ops::texpaint::project::{ImageBytes, MAX_IMAGES, PaintImage, Projection, Projector};
 use modelcraft_ops::texpaint::{Blend, Channel, DEFAULT_SIDE, MAX_LAYERS, MAX_PAINT_BYTES, MAX_SIDE, MIN_SIDE, TexturePaint, encode};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError};
 use modelcraft_sculpt::brush::Falloff;
@@ -104,6 +112,57 @@ pub enum TexturePaintCommand {
         #[serde(default)]
         erase: bool,
     },
+    /// Add a picture to project: `width` × `height` RGBA pixels (eight bits each, sRGB, rows from
+    /// the top) as base64 in `rgba`. Projections name it by its id, a hash of the pixels; adding
+    /// the same picture again only renames it.
+    AddImage {
+        name: String,
+        width: u32,
+        height: u32,
+        rgba: ImageBytes,
+    },
+    /// Remove a projection picture (paint it left behind stays).
+    RemoveImage {
+        image: u64,
+    },
+    /// Lay the projection's picture onto every texel of the layer it reaches through the view, at
+    /// `strength`; the stencil modes paint `value` where the picture is light (or dark).
+    Project {
+        id: ObjectId,
+        channel: Channel,
+        layer: u64,
+        projection: Projection,
+        #[serde(default = "full")]
+        strength: f32,
+        #[serde(default = "white")]
+        value: [f32; 3],
+    },
+    /// A brush stroke (as `stroke`) that paints the projection's picture, or `value` through it as
+    /// a stencil, wherever its dabs reach.
+    ProjectStroke {
+        id: ObjectId,
+        channel: Channel,
+        layer: u64,
+        projection: Projection,
+        points: Vec<Vec3>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        normals: Vec<Vec3>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pressure: Vec<f32>,
+        radius: f32,
+        strength: f32,
+        #[serde(default)]
+        falloff: Falloff,
+        value: [f32; 3],
+    },
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+fn white() -> [f32; 3] {
+    [1.0; 3]
 }
 
 impl TexturePaintCommand {
@@ -120,6 +179,10 @@ impl TexturePaintCommand {
             TexturePaintCommand::SetBump { .. } => "Paint bump strength",
             TexturePaintCommand::Stroke { erase: true, .. } => "Texture erase stroke",
             TexturePaintCommand::Stroke { .. } => "Texture paint stroke",
+            TexturePaintCommand::AddImage { .. } => "Add projection image",
+            TexturePaintCommand::RemoveImage { .. } => "Remove projection image",
+            TexturePaintCommand::Project { .. } => "Project image",
+            TexturePaintCommand::ProjectStroke { .. } => "Projection paint stroke",
         }
         .into()
     }
@@ -147,6 +210,31 @@ fn check_target(doc: &Document, id: ObjectId) -> Result<(), EngineError> {
         return invalid(format!("{} is locked; unlock it first", o.name));
     }
     Ok(())
+}
+
+/// A stroke's points and numbers checked.
+fn check_stroke(points: &[Vec3], normals: &[Vec3], pressure: &[f32], radius: f32, strength: f32, value: &[f32; 3]) -> Result<(), EngineError> {
+    if points.is_empty() {
+        return invalid("a stroke needs at least one point");
+    }
+    if points.len() > MAX_DABS || normals.len() > MAX_DABS || pressure.len() > MAX_DABS {
+        return invalid(format!("a stroke has at most {MAX_DABS} points"));
+    }
+    if !points.iter().all(|p| p.is_finite()) {
+        return invalid("every stroke point must be a finite position");
+    }
+    if !(radius.is_finite() && radius > 0.0 && radius < 1e6) {
+        return invalid("the radius must be a number above zero");
+    }
+    if !strength.is_finite() || !value.iter().all(|v| v.is_finite()) {
+        return invalid("the strength and the value must be numbers");
+    }
+    Ok(())
+}
+
+/// The projection picture with this id.
+fn image_of(doc: &Document, image: u64) -> Result<PaintImage, EngineError> {
+    doc.scene.paint_image(image).cloned().ok_or_else(|| EngineError::Invalid(format!("there is no projection image {image}: load the image again")))
 }
 
 fn no_layer(channel: Channel, layer: u64) -> EngineError {
@@ -286,21 +374,7 @@ pub fn apply(doc: &mut Document, cmd: &TexturePaintCommand, _out: &mut Outcome) 
         }
         TexturePaintCommand::Stroke { id, channel, layer, points, normals, pressure, radius, strength, falloff, value, erase } => {
             check_target(doc, *id)?;
-            if points.is_empty() {
-                return invalid("a stroke needs at least one point");
-            }
-            if points.len() > MAX_DABS || normals.len() > MAX_DABS || pressure.len() > MAX_DABS {
-                return invalid(format!("a stroke has at most {MAX_DABS} points"));
-            }
-            if !points.iter().all(|p| p.is_finite()) {
-                return invalid("every stroke point must be a finite position");
-            }
-            if !(radius.is_finite() && *radius > 0.0 && *radius < 1e6) {
-                return invalid("the radius must be a number above zero");
-            }
-            if !strength.is_finite() || !value.iter().all(|v| v.is_finite()) {
-                return invalid("the strength and the value must be numbers");
-            }
+            check_stroke(points, normals, pressure, *radius, *strength, value)?;
             let before = paint_of(doc, *id)?;
             let target = before.layer(*channel, *layer).ok_or_else(|| no_layer(*channel, *layer))?;
             let name = doc.scene.get(*id).map(|o| o.name.clone()).unwrap_or_default();
@@ -311,6 +385,67 @@ pub fn apply(doc: &mut Document, cmd: &TexturePaintCommand, _out: &mut Outcome) 
             mask.add(&surface, &dabs(points, normals, pressure, *radius, strength.clamp(0.0, 1.0)), &|x| f.weight(x))
                 .map_err(|e| EngineError::Invalid(e.to_string()))?;
             let texels = apply_mask(&target.texels, &mask, *channel, *value, *erase).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            let mut p = (*before).clone();
+            if let Some(l) = p.layer_mut(*channel, *layer) {
+                l.texels = texels;
+            }
+            store(doc, *id, &before, p)?;
+        }
+        TexturePaintCommand::AddImage { name, width, height, rgba } => {
+            let image = PaintImage::new(name, *width, *height, rgba.0.clone()).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            let bytes = image.heap_bytes();
+            let images = Arc::make_mut(&mut doc.scene.paint_images);
+            if let Some(old) = images.iter_mut().find(|i| i.id == image.id) {
+                old.name = image.name;
+            } else {
+                if images.len() >= MAX_IMAGES {
+                    return invalid(format!("a document keeps at most {MAX_IMAGES} projection images; remove one first"));
+                }
+                images.push(image);
+                doc.undo_extra_bytes = doc.undo_extra_bytes.saturating_add(bytes);
+            }
+        }
+        TexturePaintCommand::RemoveImage { image } => {
+            image_of(doc, *image)?;
+            Arc::make_mut(&mut doc.scene.paint_images).retain(|i| i.id != *image);
+        }
+        TexturePaintCommand::Project { id, channel, layer, projection, strength, value } => {
+            check_target(doc, *id)?;
+            if !strength.is_finite() || !value.iter().all(|v| v.is_finite()) {
+                return invalid("the strength and the value must be numbers");
+            }
+            let before = paint_of(doc, *id)?;
+            let target = before.layer(*channel, *layer).ok_or_else(|| no_layer(*channel, *layer))?;
+            let image = image_of(doc, projection.image)?;
+            let name = doc.scene.get(*id).map(|o| o.name.clone()).unwrap_or_default();
+            let mesh = doc.eval.evaluate(&doc.scene, *id).mesh;
+            let surface = Surface::new(&mesh, before.size, 1.0).map_err(|e| EngineError::Invalid(surface_message(&name, &e)))?;
+            let mut projector = Projector::new(&image, projection, &surface, *channel, *value).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            let texels = projector.paint(&surface, &target.texels, strength.clamp(0.0, 1.0), None).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            if texels == target.texels {
+                return invalid(format!("the image does not cover any part of {name} that faces the view"));
+            }
+            let mut p = (*before).clone();
+            if let Some(l) = p.layer_mut(*channel, *layer) {
+                l.texels = texels;
+            }
+            store(doc, *id, &before, p)?;
+        }
+        TexturePaintCommand::ProjectStroke { id, channel, layer, projection, points, normals, pressure, radius, strength, falloff, value } => {
+            check_target(doc, *id)?;
+            check_stroke(points, normals, pressure, *radius, *strength, value)?;
+            let before = paint_of(doc, *id)?;
+            let target = before.layer(*channel, *layer).ok_or_else(|| no_layer(*channel, *layer))?;
+            let image = image_of(doc, projection.image)?;
+            let name = doc.scene.get(*id).map(|o| o.name.clone()).unwrap_or_default();
+            let mesh = doc.eval.evaluate(&doc.scene, *id).mesh;
+            let surface = Surface::new(&mesh, before.size, *radius).map_err(|e| EngineError::Invalid(surface_message(&name, &e)))?;
+            let mut mask = Mask::new(before.size);
+            let f = *falloff;
+            mask.add(&surface, &dabs(points, normals, pressure, *radius, strength.clamp(0.0, 1.0)), &|x| f.weight(x))
+                .map_err(|e| EngineError::Invalid(e.to_string()))?;
+            let mut projector = Projector::new(&image, projection, &surface, *channel, *value).map_err(|e| EngineError::Invalid(e.to_string()))?;
+            let texels = projector.paint(&surface, &target.texels, 1.0, Some(&mask)).map_err(|e| EngineError::Invalid(e.to_string()))?;
             let mut p = (*before).clone();
             if let Some(l) = p.layer_mut(*channel, *layer) {
                 l.texels = texels;
