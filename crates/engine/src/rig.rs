@@ -465,6 +465,52 @@ pub enum RigCommand {
         #[serde(default)]
         clear: bool,
     },
+    /// Add a control for a joint: a curve `shape` (circle, square, star) `size` across (half the
+    /// joint's longest bone without one) at the joint, facing along its bone; the joint follows
+    /// it by a rotation constraint (`mode` rotate) or an as-child one (`mode` parent).
+    AddControl {
+        joint: ObjectId,
+        #[serde(default = "circle")]
+        shape: String,
+        #[serde(default)]
+        size: Option<f32>,
+        #[serde(default = "rotate")]
+        mode: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Add a face rig under the head joint `head`: a jaw joint with a control, two eye joints
+    /// aiming at an eyes target, and a character set of the controls (`size`: the head's size,
+    /// its longest bone without it).
+    AddFaceRig {
+        head: ObjectId,
+        #[serde(default)]
+        size: Option<f32>,
+    },
+    /// Add a slider beside `mesh` for each of its blend shapes: a knob whose height in its frame
+    /// drives the shape's weight from 0 to 1, and a character set of the knobs.
+    AddShapeSliders {
+        mesh: ObjectId,
+        #[serde(default)]
+        size: Option<f32>,
+    },
+    /// Make a character set: attributes of `objects` keyed together (`paths`; their transform
+    /// channels without them).
+    AddCharacterSet {
+        name: String,
+        objects: Vec<ObjectId>,
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    RemoveCharacterSet {
+        index: usize,
+    },
+    /// Key every attribute of a character set at `frame` (the current one without it).
+    KeyCharacterSet {
+        index: usize,
+        #[serde(default)]
+        frame: Option<f64>,
+    },
     /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
     /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
     /// then switched off (`keep` leaves them on).
@@ -548,6 +594,14 @@ fn default_cone() -> f32 {
     60.0
 }
 
+fn circle() -> String {
+    "circle".into()
+}
+
+fn rotate() -> String {
+    "rotate".into()
+}
+
 fn two_bones() -> u32 {
     2
 }
@@ -601,6 +655,12 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("set_muscle", "Change a muscle: id, radius?, bulge?, slide?, rest_now? (its ends' distance now becomes its rest length)"),
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
+    ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
+    ("add_face_rig", "Add a face rig under a head joint: jaw with a control, eyes aiming at a target, a character set: head, size?"),
+    ("add_shape_sliders", "Add a slider per blend shape of a mesh, its knob's height driving the weight 0..1: mesh, size?"),
+    ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
+    ("remove_character_set", "Remove a character set: index"),
+    ("key_character_set", "Key every attribute of a character set: index, frame?"),
     ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
     ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
@@ -658,6 +718,12 @@ impl RigCommand {
             RigCommand::SetMuscle { .. } => "Muscle settings",
             RigCommand::AddCorrective { .. } => "Add corrective shape",
             RigCommand::SetCorrective { .. } => "Corrective shape",
+            RigCommand::AddControl { .. } => "Add control",
+            RigCommand::AddFaceRig { .. } => "Add face rig",
+            RigCommand::AddShapeSliders { .. } => "Add shape sliders",
+            RigCommand::AddCharacterSet { .. } => "Add character set",
+            RigCommand::RemoveCharacterSet { .. } => "Remove character set",
+            RigCommand::KeyCharacterSet { .. } => "Key character set",
         }
         .into()
     }
@@ -718,6 +784,10 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
+        RigCommand::AddFaceRig { .. } | RigCommand::AddShapeSliders { .. } => return crate::face::apply(doc, cmd, out),
+        RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
+            return crate::character::apply(doc, cmd, out);
+        }
         RigCommand::AddMuscle { .. } | RigCommand::SetMuscle { .. } => return crate::muscle::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),

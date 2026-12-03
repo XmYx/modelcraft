@@ -1,0 +1,1 @@
+| 2026-12-03 | Tags in the object context menu (viewport and Scene tree): Add Tag offers only the kinds some selected object lacks, Remove Tag the kinds it has, replacing the fixed three-entry placeholder; kittest by Shift+F10 and Enter |

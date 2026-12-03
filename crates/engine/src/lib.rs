@@ -15,6 +15,7 @@ pub mod anim;
 pub mod attr_graph;
 #[cfg(test)]
 mod bool_faces_tests;
+pub mod character;
 pub mod clips;
 pub mod clone_dynamics;
 mod command;
@@ -26,6 +27,7 @@ mod deformers;
 mod document;
 #[cfg(test)]
 mod extrude_path_tests;
+pub mod face;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -117,6 +119,8 @@ mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod character_tests;
+#[cfg(test)]
 mod clips_tests;
 #[cfg(test)]
 mod clone_dynamics_tests;
@@ -134,6 +138,8 @@ mod corrective_tests;
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
+#[cfg(test)]
+mod face_tests;
 #[cfg(test)]
 mod field_time_tests;
 #[cfg(test)]
