@@ -73,6 +73,7 @@ pub fn windows() -> Vec<Action> {
     use crate::render_ui::RenderAction;
     vec![
         Action::SceneNodes,
+        Action::AttributeNodes,
         Action::Material(crate::matgraph_ui::MatAction::Window),
         Action::RenderView,
         Action::Render(RenderAction::Settings),

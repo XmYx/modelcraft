@@ -27,6 +27,7 @@ pub mod integrator;
 pub mod light;
 pub mod material;
 pub mod math;
+pub mod medium;
 pub mod render;
 pub mod restir;
 pub mod sampler;
@@ -34,6 +35,7 @@ pub mod scene;
 pub mod scenes;
 pub mod shapes;
 pub mod sky;
+pub mod spectrum;
 
 pub use camera::Camera;
 pub use craft_render_bvh as bvh;
@@ -44,6 +46,7 @@ pub use denoise::DenoiseMode;
 pub use integrator::{IntegratorSettings, Strategy};
 pub use light::{Light, LightSampling};
 pub use material::Material;
+pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use scene::{Scene, SceneBuilder, SceneError};
@@ -53,6 +56,10 @@ pub use shapes::MeshData;
 mod denoise_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod light_pass_tests;
+#[cfg(test)]
+mod medium_tests;
 #[cfg(test)]
 mod restir_tests;
 #[cfg(test)]

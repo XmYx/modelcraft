@@ -36,6 +36,7 @@ pub mod point_deform;
 pub mod pose;
 pub mod rig;
 mod rle;
+pub mod shots;
 pub mod sim;
 pub mod snap;
 pub mod sound;
@@ -1146,6 +1147,10 @@ pub struct Object {
     /// `transform.translation` places in the parent's space.
     #[serde(default, skip_serializing_if = "pivot_is_origin")]
     pub pivot: Vec3,
+    /// The colour the viewport draws the object in instead of its material's (renders keep the
+    /// material); `None` draws the material colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_color: Option<[f32; 3]>,
     /// The file this object's contents come from: set on the group of a file reference
     /// ([`links`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1246,6 +1251,9 @@ pub struct Scene {
     /// Named selections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<SelectionSet>,
+    /// The camera sequencer's shots ([`shots`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<shots::Shot>,
     /// Display and render layers ([`organize::DisplayLayer`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<DisplayLayer>,
@@ -1369,12 +1377,19 @@ impl Scene {
         hair::repair(&mut self);
         sim::repair(&mut self);
         point_deform::repair(&mut self);
+        for o in &mut self.objects {
+            if let Some(c) = &mut o.display_color {
+                *c = c.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 });
+            }
+        }
         self.stamps = std::sync::Arc::new(modelcraft_sculpt::alpha::repaired(&self.stamps));
         self.sets.truncate(MAX_SETS);
         for s in &mut self.sets {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
+        let cameras: std::collections::HashSet<ObjectId> = self.objects.iter().filter(|o| matches!(o.kind, ObjectKind::Camera { .. })).map(|o| o.id).collect();
+        shots::repair(&mut self.shots, |id| cameras.contains(&id));
         self.repair_organization();
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
@@ -1463,6 +1478,7 @@ impl Scene {
             layer: None,
             user: Default::default(),
             pivot: Vec3::ZERO,
+            display_color: None,
             link: None,
             rev: next_rev(),
         });
@@ -1525,6 +1541,7 @@ impl Scene {
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
         }
+        self.shots.retain(|s| !doomed.contains(&s.camera));
         self.prune_organization();
         out
     }

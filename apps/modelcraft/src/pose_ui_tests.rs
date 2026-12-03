@@ -28,7 +28,10 @@ fn harness() -> (Harness<'static, ModelApp>, [ObjectId; 2]) {
     let b = app.doc.execute(Command::Rig(RigCommand::AddJoint { parent: Some(a), position: None, name: Some("Knee".into()) })).unwrap().created[0];
     app.select_only(a);
     app.selection.push(b);
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     set_rz(&mut h, b, 40.0);
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);

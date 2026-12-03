@@ -119,9 +119,15 @@ fn symmetry_and_the_mask_are_checkboxes_and_buttons_with_state() {
         ObjectKind::Hair { hair } => hair.mask.clone(),
         _ => None,
     };
+    // The docked Properties pane scrolls: bring each button into view first, as assistive
+    // technology does.
+    h.get_by_role_and_label(Role::Button, "Hair Mask Invert").scroll_to_me();
+    h.run();
     h.get_by_role_and_label(Role::Button, "Hair Mask Invert").click();
     h.run();
     assert!(mask(&h).is_some_and(|m| m.iter().all(|v| *v == 0.0)), "inverting no mask protects everything");
+    h.get_by_role_and_label(Role::Button, "Hair Mask Clear").scroll_to_me();
+    h.run();
     h.get_by_role_and_label(Role::Button, "Hair Mask Clear").click();
     h.run();
     assert!(mask(&h).is_none());
