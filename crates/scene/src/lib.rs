@@ -21,6 +21,7 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod clips;
 pub mod constraint;
 mod eval;
 pub mod generator;
