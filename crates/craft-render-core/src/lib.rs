@@ -57,6 +57,8 @@ mod denoise_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod light_pass_tests;
+#[cfg(test)]
 mod medium_tests;
 #[cfg(test)]
 mod restir_tests;

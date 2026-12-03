@@ -1,0 +1,1 @@
+- The Extrude and Text generators can bevel their caps: set a bevel width, segments, a chamfer or round shape and which caps (front, back or both for text) in Properties. The bevel is built from the outline itself, so concave corners and holes stay clean, and round bevels shade smoothly.

@@ -648,6 +648,30 @@ evaluation included (`modelcraft-cli info`, release build, Core i9-12900K). Repr
 h.modelcraft`. Sculpt strokes replay at their dab cost (table above), so a history with many long
 strokes on a dense mesh opens proportionally slower.
 
+## Step chains on several threads (`modelcraft-cli info`)
+
+Before a whole scene is evaluated (opening a project in the window, each viewport frame, a render,
+`modelcraft-cli info` and `validate`), `Evaluator::prepare` runs the stale step chains of every
+mesh object on a thread pool. A chain depends only on its own object's source and steps, so each
+one runs on one thread exactly as before and the results are the same, object for object
+(`step_chains_prepared_on_several_threads_match_one_at_a_time`); it is skipped while a sculpt
+session is open.
+
+The showcase's gallery project (`_showcase/modelcraft/proj/gallery.modelcraft`: 109 objects, 86
+meshes, two 96,770-vertex sculpted heads, each decimated to a low version) with a release build,
+three pairs of runs on a machine under load (load average 70–80 on 24 threads, other builds
+running):
+
+| `modelcraft-cli info gallery.modelcraft` | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| one thread (`RAYON_NUM_THREADS=1`) | 14.72 s | 13.34 s | 9.50 s |
+| several threads | 8.99 s | 7.70 s | 5.86 s |
+
+About 1.6–1.7× in every pair. The two Decimate steps take 4.7–4.9 s each and now run side by
+side, so the wall time is one decimation; the rest of the scene evaluates in milliseconds. A
+faster Decimate shortens it further. Reproduce: `time modelcraft-cli info gallery.modelcraft`,
+then the same with `RAYON_NUM_THREADS=1`.
+
 ## Skinned character (engine, `modelcraft-cli bench-skin --verts 100000 --joints 60 --frames 120`)
 
 A procedurally generated stand-in for a character: a tube of 100,000 vertices (100 sides ×
@@ -1083,5 +1107,6 @@ capped at 60,000,000 segment and point tests.
 
 ## Not yet
 
-Everything above is single-threaded on the CPU (see "Threads, tried and not kept"). Multithreaded
-evaluation and session start are in [gaps.md](gaps.md). Session start and subdivision of million-quad meshes take about a second.
+Sculpt dabs are single-threaded on the CPU (see "Threads, tried and not kept"); step chains of
+different objects run on several threads ("Step chains on several threads"), a single object's
+chain and session start do not. See [gaps.md](gaps.md). Session start and subdivision of million-quad meshes take about a second.
