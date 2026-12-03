@@ -214,3 +214,27 @@ fn surfaces_are_stitched_into_one_mesh_without_a_seam() {
     let ring = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_circle".into(), parent: None, name: None })).unwrap().created[0];
     assert!(d.execute(Command::Procedural(ProceduralCommand::StitchNurbs { ids: vec![a, ring], gap: 0.0 })).is_err());
 }
+
+#[test]
+fn two_nurbs_objects_are_blended_between_their_nearest_edges() {
+    let mut d = Document::new();
+    let a = add(&mut d, "nurbs_patch");
+    let b = add(&mut d, "nurbs_patch");
+    // B lifted and moved along x: the facing edges are A's at x = 1 and B's at x = 3.
+    d.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(4.0, 1.0, 0.0);
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"procedural","op":"blend_nurbs","a":{},"b":{}}}"#, a.0, b.0);
+    let blend = d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap().created[0];
+    assert_eq!(d.undo.len(), undo + 1);
+    let o = d.scene.get(blend).unwrap();
+    assert!(o.name.starts_with("NURBS Blend"), "{}", o.name);
+    assert_eq!(o.kind.type_name(), "NURBS Blend");
+    let m = d.eval.evaluate(&d.scene, blend).mesh;
+    let (lo, hi) = m.bounds();
+    assert!((lo.x - 1.0).abs() < 1e-3 && (hi.x - 3.0).abs() < 1e-3, "from A's edge to B's: {lo} {hi}");
+    assert!(lo.y.abs() < 1e-3 && (hi.y - 1.0).abs() < 1e-3, "{lo} {hi}");
+    // Refused: a blend to itself, and something that is not a NURBS object.
+    assert!(d.execute(Command::Procedural(ProceduralCommand::BlendNurbs { a, edge_a: None, b: a, edge_b: None, tension: 1.0 })).is_err());
+    let cube = add(&mut d, "connect");
+    assert!(d.execute(Command::Procedural(ProceduralCommand::BlendNurbs { a, edge_a: None, b: cube, edge_b: None, tension: 1.0 })).is_err());
+}

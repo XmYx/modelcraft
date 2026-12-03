@@ -434,6 +434,38 @@ fn rebuilding_keeps_a_polynomial_patch_and_follows_a_sphere() {
     assert_eq!(sphere.rebuild((9, 9), (3, 3)).unwrap().degrees(), (2, 2));
 }
 
+fn linear_patch(x0: f64, x1: f64, y: f64, flip_v: bool) -> Surface {
+    let k = vec![0.0, 0.0, 1.0, 1.0];
+    let (z0, z1) = if flip_v { (2.0, -2.0) } else { (-2.0, 2.0) };
+    let points = vec![DVec3::new(x0, y, z0), DVec3::new(x0, y, z1), DVec3::new(x1, y, z0), DVec3::new(x1, y, z1)];
+    Surface::new((1, 1), (k.clone(), k), (2, 2), points, vec![1.0; 4]).unwrap()
+}
+
+#[test]
+fn a_blend_meets_both_edges_tangent_to_each_surface() {
+    // A's far edge (x = 2, height 0) to B's near edge (x = 4, height 2).
+    let a = linear_patch(-2.0, 2.0, 0.0, false);
+    for flip in [false, true] {
+        let b = linear_patch(4.0, 8.0, 2.0, flip);
+        let s = blend(&a, Edge::U1, &b, Edge::U0, 1.0, 16).unwrap();
+        for i in 0..16 {
+            let t = i as f64 / 15.0;
+            let (pa, ta) = a.edge_sample(Edge::U1, t);
+            let (pb, tb) = b.edge_sample(Edge::U0, if flip { 1.0 - t } else { t });
+            let (p0, _, sv0) = s.eval(t, 0.0);
+            let (p1, _, sv1) = s.eval(t, 1.0);
+            assert!(p0.distance(pa) < 1e-9 && p1.distance(pb) < 1e-9, "on both edges (flip {flip}) at {t}");
+            assert!(sv0.normalize().dot(ta.normalize()) > 0.9999, "leaves A along its tangent");
+            assert!(sv1.normalize().dot(-tb.normalize()) > 0.9999, "arrives into B along its tangent");
+        }
+    }
+    // Refused: no tension, and edges that touch.
+    let b = linear_patch(4.0, 8.0, 2.0, false);
+    assert!(blend(&a, Edge::U1, &b, Edge::U0, 0.0, 8).is_err());
+    let touching = linear_patch(2.0, 6.0, 0.0, false);
+    assert!(blend(&a, Edge::U1, &touching, Edge::U0, 1.0, 8).is_err());
+}
+
 fn plane(points: [DVec3; 4]) -> Surface {
     let k = vec![0.0, 0.0, 1.0, 1.0];
     Surface::new((1, 1), (k.clone(), k), (2, 2), points.to_vec(), vec![1.0; 4]).unwrap()

@@ -23,9 +23,12 @@ pub const HARDWARE_RAYS_BUILT: bool = cfg!(feature = "hw-ray-query");
 use bytemuck::{Pod, Zeroable};
 use craft_render_core::bsdf::AlbedoTable;
 use craft_render_core::integrator::{MAX_DEPTH, Strategy};
+use craft_render_core::medium::{Field, Grid};
 use craft_render_core::render::{MAX_SAMPLES, RenderSettings};
 use craft_render_core::scene::Light;
+use craft_render_core::spectrum;
 use craft_render_core::{Film, Scene};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, thiserror::Error)]
@@ -200,6 +203,11 @@ struct Params {
     lens: [f32; 4],
     /// The camera's white balance: the gain on every sample (rgb), unused.
     white_balance: [f32; 4],
+    /// Hair: curve sets, where their table starts in `words`, unused (see hair.wgsl).
+    hair: [u32; 4],
+    /// Media: how many, where their table starts in `words`, where the black-body table starts
+    /// in `blob` and its rows (see media.wgsl).
+    media: [u32; 4],
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
@@ -409,6 +417,84 @@ fn storage<T: Pod>(ctx: &GpuContext, label: &'static str, data: &[T], fallback: 
     Ok(ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage: wgpu::BufferUsages::STORAGE }))
 }
 
+/// Words per medium in the media table (see media.wgsl).
+const MEDIUM_WORDS: usize = 12;
+
+/// A field as two words: its kind (0: the same everywhere, 1: a grid, 2: none) and its value's
+/// bits or where its grid starts in `words`.
+fn field_words(field: Option<&Field>, words: &mut Vec<u32>, grids: &mut Vec<(Arc<Grid>, u32)>, fits: &Fits<'_>) -> Result<[u32; 2], GpuError> {
+    let grid = match field {
+        None => return Ok([2, 0]),
+        Some(Field::Uniform(v)) => return Ok([0, v.to_bits()]),
+        Some(Field::Grid(g)) => g,
+    };
+    // A grid that several fields share (a fire's density and its flame, say) is stored once.
+    if let Some((_, at)) = grids.iter().find(|(g, _)| Arc::ptr_eq(g, grid)) {
+        return Ok([1, *at]);
+    }
+    let parts = grid.parts();
+    fits("media grids", words.len(), parts.top.len().saturating_add(parts.data.len()).saturating_add(8), 4)?;
+    let at = words.len() as u32;
+    let top_at = at + 8;
+    let data_at = top_at + parts.top.len() as u32;
+    words.extend(parts.dims);
+    words.extend(parts.block_dims);
+    words.extend([top_at, data_at]);
+    words.extend_from_slice(parts.top);
+    words.extend(parts.data.iter().map(|v| v.to_bits()));
+    grids.push((grid.clone(), at));
+    Ok([1, at])
+}
+
+type Fits<'a> = dyn Fn(&'static str, usize, usize, u64) -> Result<(), GpuError> + 'a;
+
+/// Smoke, fog and fire: per medium six rows in `blob` (the world-to-box transform as three rows,
+/// then absorption and anisotropy, scattering and black-body reference, emission and whether it
+/// glows) and [`MEDIUM_WORDS`] words in a table in `words` (where its rows are, its majorant grid's
+/// size and where its rates are, and its density, flame and temperature fields), each grid once,
+/// and the black-body table. Returns where the table starts, where the black-body table starts in
+/// `blob` and its rows.
+fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fits: &Fits<'_>) -> Result<(u32, u32, u32), GpuError> {
+    if scene.media.is_empty() {
+        return Ok((0, 0, 0));
+    }
+    fits("media", words.len(), scene.media.len().saturating_mul(MEDIUM_WORDS), 4)?;
+    let table = words.len() as u32;
+    words.resize(words.len() + scene.media.len() * MEDIUM_WORDS, 0);
+    let mut grids: Vec<(Arc<Grid>, u32)> = Vec::new();
+    for (k, volume) in scene.media.iter().enumerate() {
+        let v = volume.parts();
+        fits("media", blob.len(), 6, 16)?;
+        let rows_at = blob.len() as u32;
+        let (m, t) = (v.to_local.matrix3, v.to_local.translation);
+        blob.push([m.x_axis.x, m.y_axis.x, m.z_axis.x, t.x]);
+        blob.push([m.x_axis.y, m.y_axis.y, m.z_axis.y, t.y]);
+        blob.push([m.x_axis.z, m.y_axis.z, m.z_axis.z, t.z]);
+        blob.push([v.absorption.x, v.absorption.y, v.absorption.z, v.anisotropy]);
+        blob.push([v.scattering.x, v.scattering.y, v.scattering.z, v.blackbody_reference]);
+        blob.push([v.emission.x, v.emission.y, v.emission.z, f32::from(u8::from(v.emissive))]);
+        fits("media majorants", words.len(), v.rates.len(), 4)?;
+        let rates_at = words.len() as u32;
+        words.extend(v.rates.iter().map(|r| r.to_bits()));
+        let density = field_words(Some(v.density), words, &mut grids, fits)?;
+        let flame = field_words(Some(v.flame), words, &mut grids, fits)?;
+        let temperature = field_words(v.temperature, words, &mut grids, fits)?;
+        let d = v.majorant_dims;
+        let entry = [rows_at, d[0], d[1], d[2], rates_at, density[0], density[1], flame[0], flame[1], temperature[0], temperature[1], 0];
+        if let Some(row) = words.get_mut(table as usize + k * MEDIUM_WORDS..table as usize + (k + 1) * MEDIUM_WORDS) {
+            row.copy_from_slice(&entry);
+        }
+    }
+    // The black-body table: a row with its range and step, then a row per temperature. A body that
+    // gives no light has a very large negative logarithm rather than an infinite one.
+    let rows = spectrum::blackbody_table();
+    fits("black-body table", blob.len(), rows.len().saturating_add(1), 16)?;
+    let at = blob.len() as u32;
+    blob.push([spectrum::MIN_KELVIN, spectrum::MAX_KELVIN, spectrum::STEPS_PER_OCTAVE, rows.len() as f32]);
+    blob.extend(rows.iter().map(|r| [r[0], r[1], r[2], if r[3].is_finite() { r[3] } else { -1e30 }]));
+    Ok((table, at, rows.len() as u32))
+}
+
 /// What answers the kernel's two ray queries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Traversal {
@@ -420,10 +506,23 @@ enum Traversal {
 /// The shader: the path tracer with one implementation of the ray queries.
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
-        Traversal::Binary => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_binary.wgsl")),
-        Traversal::Wide => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_wide.wgsl")),
-        // The directive must come before every declaration.
-        Traversal::RayQuery => format!("enable wgpu_ray_query;\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_rayquery.wgsl")),
+        Traversal::Binary => {
+            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("media.wgsl"), include_str!("bvh_binary.wgsl"))
+        }
+        Traversal::Wide => {
+            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("media.wgsl"), include_str!("bvh_wide.wgsl"))
+        }
+        // The directive must come before every declaration. Hair fibres are traced in software
+        // beside the hardware's triangles.
+        Traversal::RayQuery => {
+            format!(
+                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
+                include_str!("bvh_rayquery.wgsl")
+            )
+        }
     }
 }
 
@@ -457,15 +556,12 @@ impl GpuRenderer {
 
     /// [`GpuRenderer::new`] with options.
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
-        if !scene.curves.is_empty() {
-            return Err(GpuError::Unsupported("hair curves"));
-        }
-        if !scene.media.is_empty() {
-            return Err(GpuError::Unsupported("smoke, fog and fire"));
-        }
         let (w, h) = (settings.width, settings.height);
-        let restir = settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
-        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir {
+        // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
+        // ask for: resampling, guiding and splitting do not trace fibres or media.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
+        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
         }
         if restir && ctx.caps.max_storage_buffers < 10 {
@@ -605,6 +701,30 @@ impl GpuRenderer {
             env_conditional = words.len() as u32;
             words.extend(conditional.iter().map(|v| v.to_bits()));
         }
+        // Hair: per curve set its BVH nodes (in `words`), its segments and its scattering
+        // parameters (in `blob`), and a table of four words per set saying where they are.
+        fits("hair curves", words.len(), scene.curves.len().saturating_mul(4), 4)?;
+        let curve_table = words.len() as u32;
+        words.resize(words.len() + scene.curves.len() * 4, 0);
+        for (k, set) in scene.curves.iter().enumerate() {
+            let nodes: &[u32] = bytemuck::cast_slice(&set.bvh.bvh.nodes);
+            fits("hair curve tree", words.len(), nodes.len(), 4)?;
+            let node_at = words.len() as u32;
+            words.extend_from_slice(nodes);
+            let segments = &set.bvh.segments;
+            fits("hair curves", blob.len(), segments.len().saturating_mul(2).saturating_add(2), 16)?;
+            let p = set.params.sanitized();
+            let param_at = blob.len() as u32;
+            blob.push([p.sigma_a.x, p.sigma_a.y, p.sigma_a.z, p.eta]);
+            blob.push([p.beta_m, p.beta_n, p.alpha, 0.0]);
+            let segment_at = blob.len() as u32;
+            blob.extend(segments.iter().flat_map(|s| [[s.p0.x, s.p0.y, s.p0.z, s.r0], [s.p1.x, s.p1.y, s.p1.z, s.r1]]));
+            let entry = [node_at, set.bvh.bvh.nodes.len() as u32, segment_at, param_at];
+            if let Some(row) = words.get_mut(curve_table as usize + k * 4..curve_table as usize + k * 4 + 4) {
+                row.copy_from_slice(&entry);
+            }
+        }
+        let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
         // (anything that does not fit falls back), else the compressed 8-wide hierarchy if the scene
@@ -715,6 +835,8 @@ impl GpuRenderer {
             max_bounces_by_lobe: i.max_bounces_by_lobe.map(|n| n.min(MAX_DEPTH)),
             lens: [cam.blades as f32, cam.blade_rotation, cam.distortion, 0.0],
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
+            hair: [scene.curves.len() as u32, curve_table, 0, 0],
+            media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
         };
 
@@ -993,6 +1115,12 @@ mod wide_tests;
 mod restir_tests;
 
 #[cfg(test)]
+mod hair_tests;
+
+#[cfg(test)]
+mod media_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use craft_render_core::integrator::IntegratorSettings;
@@ -1077,7 +1205,11 @@ pub(crate) mod tests {
             restir: craft_render_core::RestirSettings { mode: craft_render_core::RestirMode::Unbiased, ..Default::default() },
             ..IntegratorSettings::default()
         };
-        for (scene, integrator) in [(scenes::showcase().unwrap(), IntegratorSettings::default()), (scenes::night_street().unwrap(), resampled)] {
+        for (scene, integrator) in [
+            (scenes::showcase().unwrap(), IntegratorSettings::default()),
+            (scenes::night_street().unwrap(), resampled),
+            (scenes::fur(2000).unwrap(), IntegratorSettings { max_depth: 2, ..IntegratorSettings::default() }),
+        ] {
             let Some((g, c)) = both(scene, 32, 32, integrator) else { return };
             for i in 0..g.sum.len() {
                 for k in 0..3 {
