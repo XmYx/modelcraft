@@ -106,6 +106,6 @@ pub fn row(app: &mut ModelApp, ui: &mut egui::Ui) {
             Some(Err(e)) => crate::tlf!("No pairs: {reason}", reason = e),
             None => String::new(),
         };
-        ui.label(RichText::new(text).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(text).color(theme::text_dim()).small());
     }
 }
