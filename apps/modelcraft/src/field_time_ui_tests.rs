@@ -44,6 +44,7 @@ fn pick(h: &mut Harness<'static, ModelApp>, combo: &str, options: &[&str], optio
     h.run();
     h.key_press(Key::Space);
     h.run();
+    h.run();
     h.key_press(Key::ArrowDown);
     h.run();
     assert_eq!(focused_label(h).as_deref(), Some(options[0]));
