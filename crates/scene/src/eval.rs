@@ -418,6 +418,13 @@ impl Evaluator {
                 out
             }
         };
+        // A smoothing tag sets the shading normals of what the object makes.
+        let mut result = result;
+        if let Some(angle) = scene.smoothing_angle(id)
+            && let Some(m) = crate::smoothing::smoothed(&result.mesh, angle)
+        {
+            result.mesh = Arc::new(m);
+        }
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
         } else {

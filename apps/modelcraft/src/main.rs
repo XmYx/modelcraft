@@ -340,6 +340,8 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 #[cfg(test)]
+mod tags_ui_tests;
+#[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
