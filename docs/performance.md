@@ -1097,6 +1097,28 @@ not closed is retried at most twice (each attempt has the same caps), and a bool
 most 16 meshes. Each limit is covered by a test that exceeds it; triangulating one cut piece is
 capped at 60,000,000 segment and point tests.
 
+## Boolean parts while sculpting (`MODELCRAFT_LIVE_BOOL_BENCH=1 cargo test -p modelcraft-engine --lib live_bool_timings -- --nocapture`)
+
+Two sculpted UV spheres of 50,688 triangles each (256 × 100; radius 1 and 0.8, the second moved
+by (1.1, 0.2, 0.1)) made boolean parts, the second subtracting; then five Inflate strokes of 30
+dabs each on the cutting part, the boolean drawn (from the cache) after every dab. Test profile
+(the ops and sculpt crates at opt-level 3, the engine at 1), single thread, on a machine shared
+with other builds (load average 25–28 on 24 threads), 2026-12-03, three runs:
+
+| Step | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| Make the parts and set the role (the union runs once on the way) | 172 ms | 196 ms | 302 ms |
+| First subtract | 120 ms | 117 ms | 195 ms |
+| Result again, nothing changed (cache) | 0.006 ms | 0.006 ms | 0.006 ms |
+| One dab plus reading the boolean during a stroke (mean / max) | 0.06 / 0.19 ms | 0.06 / 0.11 ms | 0.08 / 0.20 ms |
+| Stroke end: the part written back to the scene | 0.16 ms | 0.16 ms | 0.20 ms |
+| Boolean re-run after a stroke (mean / max of 5) | 111 / 120 ms | 110 / 114 ms | 150 / 217 ms |
+
+The result has 57,206 triangles. While a stroke runs the boolean is not re-run (the scene keeps
+the part's last written shape, so the cached result is drawn and the part itself is drawn on
+top); the one re-run happens on the first frame after the stroke ends, on the UI thread, so that
+frame takes about a tenth of a second at this size. Running it off the UI thread is not done yet.
+
 ## How the numbers stay low
 
 - Sculpt queries and picking use a triangle BVH whose boxes are padded by how far vertices have

@@ -131,6 +131,8 @@ pub enum Action {
     Organize(crate::organize_ui::Op),
     Cut(crate::cut_ui::Op),
     Parts(crate::parts_ui::Op),
+    /// Boolean parts while sculpting ([`crate::sculpt_bool_ui`]).
+    BoolParts(crate::sculpt_bool_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
     Normals(crate::normals_ui::Op),
@@ -231,6 +233,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::organize_ui::ALL.iter().map(|o| Organize(*o)));
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
+    v.extend(crate::sculpt_bool_ui::ALL.iter().map(|o| BoolParts(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
@@ -536,6 +539,7 @@ impl Action {
             Organize(o) => o.label(),
             Cut(o) => o.label(),
             Parts(o) => o.label(),
+            BoolParts(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
             Normals(o) => o.label(),
@@ -732,6 +736,7 @@ impl Action {
             Bake(a) => a.id(),
             Spline(a) => return a.id(),
             Parts(o) => return o.id(),
+            BoolParts(o) => o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -882,7 +887,7 @@ impl Action {
             | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
-            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
