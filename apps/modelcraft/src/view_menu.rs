@@ -81,6 +81,8 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
     // module, one line each (`pub fn context_entries(app: &ModelApp) -> Vec<view_menu::Group>`,
     // empty when nothing applies). Entries are `Action`s, so they are in the palette too.
     g.extend(crate::organize_ui::context_entries(app));
+    g.extend(crate::rig_ui::context_entries(app));
+    g.extend(crate::anim_ui::context_entries(app));
     g
 }
 

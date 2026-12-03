@@ -107,6 +107,8 @@ pub use modelcraft_uv as uv;
 pub use modelcraft_uvpack as uvpack;
 
 #[cfg(test)]
+mod abc_cache_tests;
+#[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
 mod attr_graph_tests;
