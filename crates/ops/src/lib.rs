@@ -23,6 +23,7 @@ mod decimate_reference;
 pub mod deform;
 pub mod edit;
 pub mod extrude;
+pub mod extrude_path;
 pub mod fracture;
 pub mod holes;
 pub mod implicit;

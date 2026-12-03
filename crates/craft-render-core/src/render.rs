@@ -260,6 +260,7 @@ pub(crate) fn add_sample(
     f: &crate::integrator::Features,
     ndc: Vec2,
     previous: &Option<PreparedCamera>,
+    object_motion: &[glam::Mat4],
     w: usize,
     h: usize,
 ) {
@@ -280,7 +281,12 @@ pub(crate) fn add_sample(
     let lum = crate::math::luminance(l);
     acc.luminance_sq += lum * lum;
     acc.depth += f.depth;
-    if let (Some(p), Some(prev)) = (f.position, previous)
+    // A moving object's point is taken back to where it was before it is projected.
+    let then = f.position.map(|p| match f.object.and_then(|o| object_motion.get(o as usize)) {
+        Some(m) => glam::Vec3A::from(m.transform_point3(p.into())),
+        None => p,
+    });
+    if let (Some(p), Some(prev)) = (then, previous)
         && let Some(before) = prev.project(p)
     {
         acc.motion[0] += (ndc.x - before.x) * 0.5 * w as f32;
@@ -293,7 +299,11 @@ impl Renderer {
         let film = Film::new(settings.width, settings.height)?;
         let camera = scene.camera.prepare(settings.width as f32 / settings.height as f32);
         let scratch = vec![PixelSums::default(); film.sum.len()];
-        let previous = settings.previous_camera.map(|c| c.prepare(settings.width as f32 / settings.height as f32));
+        // Without a previous camera, moving objects still move against the camera that stayed.
+        let previous = settings
+            .previous_camera
+            .or_else(|| (!scene.object_motion.is_empty()).then_some(scene.camera))
+            .map(|c| c.prepare(settings.width as f32 / settings.height as f32));
         // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
         // uses the plain one.
         let no_hair = scene.curves.is_empty() && scene.media.is_empty();
@@ -393,7 +403,7 @@ impl Renderer {
                         }
                         None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
                     };
-                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, w, h);
+                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, &scene.object_motion, w, h);
                 }
                 *px = acc;
             }
