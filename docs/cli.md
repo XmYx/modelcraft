@@ -285,6 +285,9 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `add_shot` | `camera`, `name?`, `start?` (after the last shot, else the playback start), `end?` (47 frames on): a camera-sequencer shot; renders look through it over its frames |
+| `set_shot` | `index`, `name?`, `camera?`, `start?`, `end?` |
+| `remove_shot` | `index` |
 | `flatten_layers` | `step` (default 1): bake every layer into the base curves |
 | `set_time` | `frame` (poses the scene; not an undo step) |
 | `set_time_range` | `start?`, `end?`, `fps?` |

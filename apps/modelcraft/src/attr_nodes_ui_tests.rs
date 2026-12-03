@@ -18,7 +18,10 @@ fn harness() -> (Harness<'static, ModelApp>, ObjectId, ObjectId) {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let lever = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: Some("Lever".into()), parent: None }).unwrap().created[0];
     let door = app.doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Door".into()), parent: None }).unwrap().created[0];
-    let h = Harness::builder().with_size(egui::vec2(1500.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     (h, lever, door)
 }
 

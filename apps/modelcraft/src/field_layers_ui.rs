@@ -107,7 +107,7 @@ pub fn list(app: &mut ModelApp, ui: &mut egui::Ui, owner: ObjectId) {
         }
         ui.label(
             RichText::new(tl!("Fields combine from the top: each is blended with the ones above it, by its opacity. Switch one off to leave it out."))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
         );
     });

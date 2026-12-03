@@ -185,7 +185,7 @@ pub fn overlay(app: &ModelApp, ui: &Ui, i: usize, rect: Rect) {
         p.rect_filled(Rect::from_min_max(rect.min, egui::pos2(g.left(), rect.bottom())), 0.0, shade);
         p.rect_filled(Rect::from_min_max(egui::pos2(g.right(), rect.top()), rect.max), 0.0, shade);
     }
-    p.rect_stroke(g, 0.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+    p.rect_stroke(g, 0.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
     for f in [0.9, 0.8] {
         let inner = Rect::from_center_size(g.center(), g.size() * f);
         p.rect_stroke(inner, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
