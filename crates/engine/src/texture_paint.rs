@@ -427,7 +427,7 @@ pub fn apply(doc: &mut Document, cmd: &TexturePaintCommand, _out: &mut Outcome) 
                 // the view, or the layer already holds what it paints (projecting twice).
                 let empty = Tiles::new(target.texels.side());
                 let reach = projector.paint(&surface, &empty, 1.0, None).map_err(|e| EngineError::Invalid(e.to_string()))?;
-                let covers = reach.painted().any(|i| reach.tile(i).is_some_and(|b| b.chunks_exact(4).any(|px| px.get(3).is_some_and(|a| *a > 0))));
+                let covers = reach.painted().any(|i| reach.tile(i).is_some_and(|b| b.as_chunks::<4>().0.iter().any(|px| px[3] > 0)));
                 if !covers {
                     return invalid(format!("the image does not cover any part of {name} that faces the view"));
                 }
