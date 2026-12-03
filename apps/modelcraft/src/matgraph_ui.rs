@@ -138,6 +138,8 @@ pub struct MaterialUi {
     pub canvas: crate::node_editor::NodeEditor,
     /// Why the last change was refused, shown until the next change.
     message: String,
+    /// Nodes copied on the canvas, to paste into this or another material's graph.
+    pub clip: Vec<modelcraft_engine::scene::matgraph::Node>,
 }
 
 /// How the Material Nodes window shows the graph.
@@ -521,12 +523,12 @@ fn breadcrumb(app: &mut ModelApp, ui: &mut egui::Ui, object: &str, graph: &Graph
 
 fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let Some(id) = app.active() else {
-        ui.label(RichText::new(tl!("Select a mesh to edit its material.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Select a mesh to edit its material.")).color(theme::text_dim()));
         return;
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
     let Some(graph) = obj.material.graph.clone() else {
-        ui.label(RichText::new(crate::tlf!("{name} has a plain material.", name = obj.name)).color(theme::TEXT_DIM));
+        ui.label(RichText::new(crate::tlf!("{name} has a plain material.", name = obj.name)).color(theme::text_dim()));
         let r = ui.button(tl!("Add Material Graph"));
         if std::mem::take(&mut app.materials.focus_pending) {
             r.request_focus();
@@ -603,15 +605,21 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     });
                 }
                 None => {
-                    ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::TEXT_DIM).small());
+                    ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::text_dim()).small());
                 }
             }
             ui.separator();
             app.materials.canvas.selected = app.materials.selected.map(u64::from);
-            let edits = app.materials.canvas.show(ui, "material-canvas", &MatSource { graph: &g }, Limits { max_nodes: MAX_NODES, max_links: MAX_NODES * 5 });
+            let can_paste = !app.materials.clip.is_empty();
+            let edits = app.materials.canvas.show(
+                ui,
+                "material-canvas",
+                &MatSource { graph: &g, can_paste },
+                Limits { max_nodes: MAX_NODES, max_links: MAX_NODES * 5 },
+            );
             app.materials.selected = app.materials.canvas.selected.and_then(|n| NodeId::try_from(n).ok());
             for e in edits {
-                if let Err(e) = apply_canvas_edit(app, &mut g, e, &mut remove) {
+                if let Err(e) = apply_canvas_edit(app, &mut g, e) {
                     error = Some(e);
                 }
                 discrete = true;
@@ -641,13 +649,14 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         None if changed => app.materials.message.clear(),
         None => {}
     }
-    let r = ui.label(RichText::new(app.materials.message.clone()).color(theme::TEXT));
+    let r = ui.label(RichText::new(app.materials.message.clone()).color(theme::text()));
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
 /// The material graph as the node canvas sees it.
 struct MatSource<'a> {
     graph: &'a Graph,
+    can_paste: bool,
 }
 
 fn node_id(id: u64) -> Option<NodeId> {
@@ -688,6 +697,14 @@ impl GraphSource for MatSource<'_> {
         }
     }
 
+    fn can_paste(&self) -> bool {
+        self.can_paste
+    }
+
+    fn can_copy(&self, node: u64) -> bool {
+        node_id(node).and_then(|n| self.graph.get(n)).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))
+    }
+
     fn catalog(&self) -> Vec<Entry> {
         NodeKind::IDS
             .iter()
@@ -706,8 +723,8 @@ impl GraphSource for MatSource<'_> {
     }
 }
 
-/// Apply one canvas edit to `g` (a removal is left in `remove` for the caller).
-fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit, remove: &mut Option<NodeId>) -> Result<(), GraphError> {
+/// Apply one canvas edit to `g`; the caller saves `g` as one undo step.
+fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(), GraphError> {
     let id = |n: u64| node_id(n).ok_or(GraphError::NoNode(NodeId::MAX));
     match e {
         NodeEdit::Add { kind, pos } => {
@@ -721,13 +738,32 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit, remove: &mu
             if g.get(n).is_some_and(|x| matches!(x.kind, NodeKind::Surface { .. })) {
                 return Err(GraphError::Invalid(tl!("the surface node stays")));
             }
-            *remove = Some(n);
+            g.remove(n)?;
+            if app.materials.selected == Some(n) {
+                app.materials.selected = None;
+            }
         }
         NodeEdit::Link(l) => g.link(id(l.to)?, l.input, Some(id(l.from)?))?,
         NodeEdit::Unlink { to, input } => g.link(id(to)?, input, None)?,
         NodeEdit::Move { node, pos } => g.place(id(node)?, Some(pos))?,
+        NodeEdit::Copy(ids) => {
+            let ids: Vec<NodeId> = ids.into_iter().filter_map(node_id).collect();
+            app.materials.clip = g.copy(&ids);
+        }
+        NodeEdit::Paste { pos } => select_new(app, g.paste(&app.materials.clip, Some(pos))?),
+        NodeEdit::Duplicate(ids) => {
+            let ids: Vec<NodeId> = ids.into_iter().filter_map(node_id).collect();
+            let clip = g.copy(&ids);
+            select_new(app, g.paste(&clip, None)?);
+        }
     }
     Ok(())
+}
+
+/// Select the nodes a paste or duplicate added.
+fn select_new(app: &mut ModelApp, ids: Vec<NodeId>) {
+    app.materials.selected = ids.first().copied();
+    app.materials.canvas.selection = ids.iter().skip(1).map(|n| u64::from(*n)).collect();
 }
 
 /// What a card's edits leave for the caller to apply.
@@ -742,9 +778,9 @@ struct Pending<'a> {
 /// its settings and a Remove button. Edits go into `g`.
 fn card(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, nid: NodeId, node: &modelcraft_engine::scene::matgraph::Node, p: &mut Pending) {
     let selected = app.materials.selected == Some(nid);
-    egui::Frame::group(ui.style()).stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else { theme::TEXT_DIM })).show(
-        ui,
-        |ui| {
+    egui::Frame::group(ui.style())
+        .stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::accent() } else { theme::text_dim() }))
+        .show(ui, |ui| {
             ui.set_width(210.0);
             ui.horizontal(|ui| {
                 if let Some(t) = &app.materials.thumbs
@@ -762,7 +798,7 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, nid: NodeId, node:
                     if r.clicked() {
                         app.materials.selected = Some(nid);
                     }
-                    ui.label(RichText::new(kind_title(&node.kind)).color(theme::TEXT_DIM).small());
+                    ui.label(RichText::new(kind_title(&node.kind)).color(theme::text_dim()).small());
                 });
             });
             // Where each input comes from, chosen from a list.
@@ -803,8 +839,7 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, nid: NodeId, node:
                     *p.remove = Some(nid);
                 }
             }
-        },
-    );
+        });
 }
 
 fn picker(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, error: &mut Option<GraphError>) {
@@ -845,7 +880,7 @@ fn picker(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, error: &mut Opti
             }
         }
         if matches.is_empty() {
-            ui.label(RichText::new(tl!("No node matches.")).color(theme::TEXT_DIM));
+            ui.label(RichText::new(tl!("No node matches.")).color(theme::text_dim()));
         }
     });
 }

@@ -1,7 +1,8 @@
 //! `--screenshot-state <name>`: open one window or panel on the first frame, so a
 //! `--screenshot` can picture a state the other start options cannot reach (the Animation panel,
 //! the Curve Editor, the Render View, the Scripts and Plugins windows, Preferences, Keyboard
-//! Shortcuts, the command palette and the Layers window). Each state runs the same action a menu
+//! Shortcuts, the command palette, the Layers window and the Scene, Attribute and Material Nodes
+//! windows). Each state runs the same action a menu
 //! item or shortcut runs; nothing here changes the document. Docked panels are left out on purpose:
 //! showing one changes the workspace layout, which is saved in the preferences when the app quits.
 
@@ -22,9 +23,12 @@ pub enum ShotState {
     Layers,
     Statistics,
     IconPalettes,
+    SceneNodes,
+    AttributeNodes,
+    MaterialNodes,
 }
 
-pub const ALL: [ShotState; 11] = [
+pub const ALL: [ShotState; 14] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -36,6 +40,9 @@ pub const ALL: [ShotState; 11] = [
     ShotState::Layers,
     ShotState::Statistics,
     ShotState::IconPalettes,
+    ShotState::SceneNodes,
+    ShotState::AttributeNodes,
+    ShotState::MaterialNodes,
 ];
 
 impl ShotState {
@@ -52,6 +59,9 @@ impl ShotState {
             ShotState::Layers => "layers",
             ShotState::Statistics => "statistics",
             ShotState::IconPalettes => "icon-palettes",
+            ShotState::SceneNodes => "scene-nodes",
+            ShotState::AttributeNodes => "attribute-nodes",
+            ShotState::MaterialNodes => "material-nodes",
         }
     }
 
@@ -96,6 +106,10 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         // The overlay is a per-view option, not part of the saved layout.
         ShotState::IconPalettes => app.icon_palettes = true,
         ShotState::Statistics => app.views.iter_mut().for_each(|v| v.options.stats = true),
+        ShotState::SceneNodes => crate::scene_nodes_ui::toggle(app),
+        ShotState::AttributeNodes => crate::attr_nodes_ui::toggle(app),
+        // The window shows the selected object's material graph.
+        ShotState::MaterialNodes => app.act(ctx, Action::Material(crate::matgraph_ui::MatAction::Window)),
     }
 }
 
@@ -113,7 +127,10 @@ mod tests {
         app.render_view.height = 24;
         app.render_view.samples = 1;
         app.render_view.device = crate::render_view::Device::Cpu;
-        Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1600.0, 1000.0))
+            .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
     #[test]
@@ -148,6 +165,9 @@ mod tests {
                 ShotState::Layers => app.organize.layers_open,
                 ShotState::IconPalettes => app.icon_palettes,
                 ShotState::Statistics => app.views.iter().all(|v| v.options.stats),
+                ShotState::SceneNodes => app.scene_nodes.open,
+                ShotState::AttributeNodes => app.attr_nodes.open,
+                ShotState::MaterialNodes => app.materials.open,
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");

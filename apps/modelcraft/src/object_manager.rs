@@ -159,7 +159,7 @@ pub fn material_batch(app: &ModelApp, active: ObjectId, material: Material) -> C
 fn toggle(ui: &mut egui::Ui, on: bool, name: String, draw: impl FnOnce(&egui::Painter, egui::Rect, bool, Color32)) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name));
-    let col = if resp.hovered() || resp.has_focus() { Color32::WHITE } else { theme::TEXT_DIM };
+    let col = if resp.hovered() || resp.has_focus() { Color32::WHITE } else { theme::text_dim() };
     draw(ui.painter(), rect, on, col);
     resp
 }
@@ -229,7 +229,7 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
         let label = crate::tlf!("{tag} tag", tag = crate::organize_ui::tag_label(t.kind()));
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
         let resp = resp.on_hover_text(label);
-        let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
+        let col = if resp.hovered() { Color32::WHITE } else { theme::text_dim() };
         let p = ui.painter();
         let c = rect.center();
         let s = egui::Stroke::new(1.0, col);
@@ -268,7 +268,7 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
     let resp = resp.on_hover_text(tl!("Drag onto another object to give it this material"));
     resp.dnd_set_drag_payload(MaterialDrag(o.id));
     ui.painter().circle_filled(rect.center(), 5.0, fill);
-    ui.painter().circle_stroke(rect.center(), 5.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
+    ui.painter().circle_stroke(rect.center(), 5.0, egui::Stroke::new(1.0, theme::text_dim()));
 }
 
 /// Rows shown for a search: matches and their ancestors (so a match keeps its place).
@@ -297,7 +297,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
-        ui.label(RichText::new(tl!("The scene is empty. Add a shape from the Create menu or the command palette.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("The scene is empty. Add a shape from the Create menu or the command palette.")).color(theme::text_dim()));
         return;
     }
     ui.horizontal(|ui| {
@@ -309,7 +309,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
     let keep = shown_rows(app, &order);
     if keep.is_empty() {
-        ui.label(RichText::new(tl!("No object matches the search.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No object matches the search.")).color(theme::text_dim()));
     }
     let tree_id = ui.make_persistent_id("scene-tree");
     let visible_rows: Vec<(ObjectId, usize)> = order.iter().copied().filter(|(id, _)| keep.contains(id)).collect();
@@ -342,7 +342,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             crate::panels::kind_badge(ui, &o);
             let mut text = RichText::new(&name);
             if !o.visible || o.template {
-                text = text.color(theme::TEXT_DIM);
+                text = text.color(theme::text_dim());
             }
             if o.template {
                 text = text.italics();
@@ -370,10 +370,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 reparent = Some((*dragged, Some(*id)));
             }
             if r.dnd_hover_payload::<MaterialDrag>().is_some_and(|m| m.0 != *id) {
-                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
             }
             if r.dnd_hover_payload::<ObjectId>().is_some_and(|d| *d != *id) {
-                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
             }
             if r.clicked() {
                 let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
@@ -453,7 +453,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     if let Some(dragged) = drop.dnd_release_payload::<ObjectId>() {
         reparent = Some((*dragged, None));
     } else if drop.dnd_hover_payload::<ObjectId>().is_some() {
-        ui.painter().text(rest.left_center(), egui::Align2::LEFT_CENTER, tl!("Drop here for the top level"), egui::FontId::proportional(11.0), theme::ACCENT);
+        ui.painter().text(rest.left_center(), egui::Align2::LEFT_CENTER, tl!("Drop here for the top level"), egui::FontId::proportional(11.0), theme::accent());
     }
     if let Some((row, dir)) = move_to {
         let next = (row as i32 + dir).clamp(0, visible_rows.len() as i32 - 1) as usize;

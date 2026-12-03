@@ -276,7 +276,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         });
         if let Some(why) = app.doc.live_detail_blocked(id) {
-            ui.label(RichText::new(crate::tl!(why)).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tl!(why)).color(theme::text_dim()).small());
         }
     }
     if ui.button(Action::EvenRemesh.label()).on_hover_text(crate::tl!("Rebuild the surface as even quads (closed meshes; keeps the volume)")).clicked() {
@@ -291,7 +291,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(RichText::new(crate::tl!("Detail levels")).strong());
     ui.label(crate::tlf!("Level {level}, {triangles} triangles", level = layer.level, triangles = triangles));
     if !layer.finer.is_empty() {
-        ui.label(RichText::new(crate::tlf!("{count} finer levels kept", count = layer.finer.len())).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(crate::tlf!("{count} finer levels kept", count = layer.finer.len())).color(theme::text_dim()).small());
     }
     ui.horizontal(|ui| {
         for a in [Action::DetailDown, Action::DetailUp] {
@@ -306,7 +306,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     let stored = layer.morph.len() == layer.positions.len() && !layer.morph.is_empty();
     ui.label(
         RichText::new(if stored { crate::tl!("Stored: the Restore brush brings the surface back to it") } else { crate::tl!("None stored") })
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
     ui.horizontal_wrapped(|ui| {

@@ -253,7 +253,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         if let ObjectKind::Instance { of } = obj.kind {
             let master = app.doc.scene.get(of).map(|o| o.name.clone()).unwrap_or_default();
             ui.separator();
-            ui.label(RichText::new(crate::tlf!("Instance of {name}", name = master)).color(theme::TEXT_DIM));
+            ui.label(RichText::new(crate::tlf!("Instance of {name}", name = master)).color(theme::text_dim()));
             ui.horizontal(|ui| {
                 if ui.button(tl!("Select Master")).clicked() {
                     app.select_only(of);
@@ -295,7 +295,7 @@ pub(crate) fn layer_row(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj
 
 fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
     ui.separator();
-    ui.label(RichText::new(tl!("Tags")).color(theme::TEXT_DIM));
+    ui.label(RichText::new(tl!("Tags")).color(theme::text_dim()));
     for tag in &obj.tags {
         ui.horizontal_wrapped(|ui| {
             match tag {
@@ -421,7 +421,7 @@ fn pivot(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
 
 fn user_attributes(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
     ui.separator();
-    ui.label(RichText::new(tl!("User Attributes")).color(theme::TEXT_DIM));
+    ui.label(RichText::new(tl!("User Attributes")).color(theme::text_dim()));
     for (name, value) in &obj.user {
         let set = |app: &mut ModelApp, v: UserValue| {
             org(app, O::SetUserAttr { ids: targets(app, id), name: name.clone(), value: v });
@@ -517,7 +517,7 @@ fn user_attributes(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Ob
 
 fn presets(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     ui.separator();
-    ui.label(RichText::new(tl!("Attribute Presets")).color(theme::TEXT_DIM));
+    ui.label(RichText::new(tl!("Attribute Presets")).color(theme::text_dim()));
     let list: Vec<String> = app.doc.scene.presets.iter().map(|p| p.name.clone()).collect();
     for (i, name) in list.iter().enumerate() {
         ui.horizontal(|ui| {
@@ -557,7 +557,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     egui::Window::new(tl!("Layers")).id(egui::Id::unique("layers-window")).open(&mut open).default_width(340.0).show(ctx, |ui| {
         let layers = app.doc.scene.layers.clone();
         if layers.is_empty() {
-            ui.label(RichText::new(tl!("No layers yet. Select objects and add one.")).color(theme::TEXT_DIM));
+            ui.label(RichText::new(tl!("No layers yet. Select objects and add one.")).color(theme::text_dim()));
         }
         for l in &layers {
             ui.horizontal(|ui| {

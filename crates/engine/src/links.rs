@@ -154,7 +154,7 @@ pub fn resolve(doc: &Document, path: &str) -> PathBuf {
     }
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>, EngineError> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, EngineError> {
     let meta = std::fs::metadata(path).map_err(|e| EngineError::Invalid(format!("{}: {e}", path.display())))?;
     if meta.len() > MAX_IMPORT_BYTES {
         return Err(EngineError::Invalid(format!("{} is too large", path.display())));

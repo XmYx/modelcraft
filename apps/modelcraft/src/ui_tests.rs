@@ -16,7 +16,10 @@ pub(crate) fn harness() -> Harness<'static, ModelApp> {
     // worker thread that `crate::gpu::gpu_test_turn` cannot cover, and devices opened at once in
     // one test binary have crashed a vendor driver. A test may still choose the GPU on purpose.
     app.render_view.device = crate::render_view::Device::Cpu;
-    Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 /// Open the command palette with Ctrl+K, type, press Enter.
@@ -439,13 +442,14 @@ fn panels_dock_tab_and_hide_without_dragging() {
     h.run();
     h.get_by_label("Tab With Properties").click();
     h.run();
-    let loc = format!("{:?}", h.state().layouts.get(ws).location(&Pane::History));
+    let loc = format!("{:?}", h.state().layouts.get(ws).layout().location(&Pane::History));
     assert!(loc.contains("anchor: Some(Properties), placement: Tab"), "{loc}");
     assert!(h.state().status.contains("Undo History moved"), "announced: {}", h.state().status);
     // Hide it from View > Panels, then show it again.
     h.get_by_label("View").click();
     h.run();
-    h.get_by_label("Panels").click();
+    // The dock's own region is named "Panels" too: take the menu's entry.
+    h.query_all_by_label("Panels").find(|n| matches!(n.accesskit_node().role(), Role::Button | Role::MenuItem)).expect("View > Panels").click();
     h.run();
     h.get_by_role_and_label(Role::CheckBox, "Undo History").click();
     h.run();
@@ -461,7 +465,7 @@ fn panels_dock_tab_and_hide_without_dragging() {
     let saved = h.state().layouts.to_saved();
     let back = crate::dock::Layouts::from_saved(&saved);
     assert_eq!(back.get(ws), h.state().layouts.get(ws));
-    assert!(back.get(ws).contains(&Pane::Viewport));
+    assert!(back.get(ws).layout().contains(&Pane::Viewport));
 }
 
 #[test]
