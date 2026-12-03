@@ -147,7 +147,7 @@ struct State {
 
 fn harness(graph: Toy) -> Harness<'static, State> {
     let state = State { graph, editor: NodeEditor::default(), limits: Limits::default(), undo: Vec::new() };
-    Harness::builder().with_size(egui::vec2(900.0, 600.0)).build_ui_state(
+    Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(900.0, 600.0)).build_ui_state(
         |ui, s: &mut State| {
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
                 && let Some(g) = s.undo.pop()

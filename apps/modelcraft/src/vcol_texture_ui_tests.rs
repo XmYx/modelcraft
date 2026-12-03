@@ -26,7 +26,10 @@ fn vertex_colours_go_out_as_a_picture_and_come_back_as_one_undo_step() {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let id = app.doc.execute(Command::AddPrimitive { kind: "plane".into(), name: Some("Card".into()), parent: None }).unwrap().created[0];
     app.selection = vec![id];
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     // Without vertex colours there is nothing to write.
     h.state_mut().bake.prefix = dir.join("card").display().to_string();
