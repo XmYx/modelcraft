@@ -652,10 +652,10 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
 // Instances (instances.wgsl) are traced in software after them, whichever implementation it is.
 fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
     var best = intersect(o, d, INF, 0u);
-    if params.instancing.y != 0u {
+    if FEATURE_INSTANCES && params.instancing.y != 0u {
         intersect_instances(o, d, 0u, &best);
     }
-    if params.shutter.y != 0u {
+    if FEATURE_MOTION && params.shutter.y != 0u {
         best = motion_intersect(o, d, best, 0u);
     }
     return best;
@@ -667,13 +667,13 @@ fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
     if intersect(o, d, tmax, mode).slot != NO_HIT {
         return true;
     }
-    if params.instancing.y != 0u {
+    if FEATURE_INSTANCES && params.instancing.y != 0u {
         var best = Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT);
         if intersect_instances(o, d, mode, &best) {
             return true;
         }
     }
-    return params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT), mode).slot != NO_HIT;
+    return FEATURE_MOTION && params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT), mode).slot != NO_HIT;
 }
 
 // ---- motion blur ------------------------------------------------------------------------
@@ -713,7 +713,7 @@ fn motion_tri(slot: u32) -> Tri {
 // (instances.wgsl's `hit_tri` and `hit_attr` handle those), moving ones where they are at
 // `g_time`. Moving slots follow the still ones; instanced meshes' slots follow the moving ones.
 fn slot_tri(slot: u32) -> Tri {
-    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+    if FEATURE_MOTION && params.shutter.y > 0u && slot >= params.shutter_info.x {
         return motion_tri(slot - params.shutter_info.x);
     }
     return tris[slot];
@@ -721,7 +721,7 @@ fn slot_tri(slot: u32) -> Tri {
 
 fn slot_attr(slot: u32) -> Attr {
     var at = attrs[slot];
-    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+    if FEATURE_MOTION && params.shutter.y > 0u && slot >= params.shutter_info.x {
         let m = slot - params.shutter_info.x;
         at.n0 = motion_at(m, 3u);
         at.n1 = motion_at(m, 4u);
@@ -1029,7 +1029,7 @@ fn surface_params(m: Mat, mp: MapPt) -> Surf {
     s.transmission = m.transmission;
     s.transmission_tint = m.transmission_tint;
     s.subsurface = 0.0;
-    if m.subsurface >= 0 && m.transmission < 1.0 {
+    if FEATURE_SUBSURFACE && m.subsurface >= 0 && m.transmission < 1.0 {
         s.subsurface = blob[u32(m.subsurface)].w;
     }
     s.coat = m.coat;
@@ -2050,10 +2050,10 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         }
         let hit = trace_closest(o, d);
         var ch = CurveHit(hit.t, 0u, NO_HIT);
-        if params.hair.x > 0u {
+        if FEATURE_HAIR && params.hair.x > 0u {
             ch = curves_closest(o, d, hit.t);
         }
-        if params.media.x > 0u {
+        if FEATURE_MEDIA && params.media.x > 0u {
             // Smoke, fog and fire between here and the nearest surface or fibre (media.wgsl).
             var glow = vec3<f32>(0.0);
             let tr = track(o, d, ch.t, &throughput, &glow);
@@ -2372,7 +2372,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             // The shading normal sent the direction to the other side of the real surface.
             break;
         }
-        if bs.lobe == 3u {
+        if FEATURE_SUBSURFACE && bs.lobe == 3u {
             // Into the object: the path goes on where the light comes out (a diffuse bounce).
             if depth == 0u {
                 route = 1u;
@@ -2502,7 +2502,7 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
     var c_right = params.cam_right.xyz;
     var c_up = params.cam_up.xyz;
     var c_forward = params.cam_forward.xyz;
-    if params.shutter_info.y != 0u {
+    if FEATURE_MOTION && params.shutter_info.y != 0u {
         // A camera moving while the shutter is open, as PreparedCamera::lerp.
         let t = clamp(g_time, 0.0, 1.0);
         o = mix(o, params.close_origin.xyz, t);
@@ -2604,7 +2604,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
         }
         g_time = 0.5;
-        if params.shutter.y > 0u || params.shutter_info.y != 0u {
+        if FEATURE_MOTION && (params.shutter.y > 0u || params.shutter_info.y != 0u) {
             g_time = draw_time();
         }
         let jitter = next2();
@@ -2614,7 +2614,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let o = cr.o;
         let d = cr.d;
         var l = vec3<f32>(0.0);
-        if params.toon.x > 0.0 {
+        if FEATURE_TOON && params.toon.x > 0.0 {
             l = toon_radiance(o, d) * params.white_balance.rgb;
         } else {
             l = radiance(o, d) * params.white_balance.rgb;

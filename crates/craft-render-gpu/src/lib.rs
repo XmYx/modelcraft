@@ -657,7 +657,7 @@ fn pack_instances(
 }
 
 /// What answers the kernel's two ray queries.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Traversal {
     Binary,
     Wide,
@@ -692,43 +692,62 @@ fn pack_motion(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fi
     Ok([nodes_at, m.bvh.bvh.nodes.len() as u32, keys as u32, rows_at])
 }
 
-fn shader_source(traversal: Traversal) -> String {
+/// The features a scene uses, compiled into its kernel as WGSL constants. Each guard in the
+/// shader is `FEATURE_X && <the runtime switch>`, so code for a feature the scene leaves off is
+/// dead at compile time and the GPU's compiler does not reserve registers for it. One kernel
+/// holding every feature ran scenes that use none of them 6 to 9 times slower
+/// ([performance.md](../../../docs/performance.md)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct KernelFeatures {
+    hair: bool,
+    media: bool,
+    instances: bool,
+    motion: bool,
+    toon: bool,
+    subsurface: bool,
+}
+
+impl KernelFeatures {
+    /// What the packed scene switches on: the same values the shader's runtime guards read.
+    fn of(params: &Params, materials: &[GpuMaterial]) -> KernelFeatures {
+        KernelFeatures {
+            hair: params.hair[0] > 0,
+            media: params.media[0] > 0,
+            instances: params.instancing[1] != 0,
+            motion: params.shutter[1] > 0 || params.shutter_info[1] != 0,
+            toon: params.toon[0] > 0.0,
+            subsurface: materials.iter().any(|m| m.subsurface >= 0),
+        }
+    }
+
+    /// Every feature on: one kernel for any scene (what tests compare against).
+    #[cfg(test)]
+    const ALL: KernelFeatures = KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true };
+
+    fn constants(self) -> String {
+        format!(
+            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\n",
+            self.hair, self.media, self.instances, self.motion, self.toon, self.subsurface
+        )
+    }
+}
+
+fn shader_source(traversal: Traversal, features: KernelFeatures) -> String {
+    let body = format!(
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        features.constants(),
+        include_str!("pathtrace.wgsl"),
+        include_str!("hair.wgsl"),
+        include_str!("media.wgsl"),
+        include_str!("instances.wgsl"),
+        include_str!("toon.wgsl"),
+    );
     match traversal {
-        Traversal::Binary => {
-            format!(
-                "{}\n{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("instances.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_binary.wgsl")
-            )
-        }
-        Traversal::Wide => {
-            format!(
-                "{}\n{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("instances.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_wide.wgsl")
-            )
-        }
+        Traversal::Binary => format!("{body}\n{}", include_str!("bvh_binary.wgsl")),
+        Traversal::Wide => format!("{body}\n{}", include_str!("bvh_wide.wgsl")),
         // The directive must come before every declaration. Hair fibres are traced in software
         // beside the hardware's triangles.
-        Traversal::RayQuery => {
-            format!(
-                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("instances.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_rayquery.wgsl")
-            )
-        }
+        Traversal::RayQuery => format!("enable wgpu_ray_query;\n{body}\n{}", include_str!("bvh_rayquery.wgsl")),
     }
 }
 
@@ -1163,7 +1182,7 @@ impl GpuRenderer {
             let device = &ctx.device;
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("craft path tracer"),
-                source: wgpu::ShaderSource::Wgsl(shader_source(traversal).into()),
+                source: wgpu::ShaderSource::Wgsl(shader_source(traversal, KernelFeatures::of(&params, &materials)).into()),
             });
             let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("params"),
@@ -2018,5 +2037,67 @@ pub(crate) mod tests {
         fresh.restart(&ctx, u32::MAX).unwrap();
         fresh.render(&ctx, 3).unwrap();
         assert_eq!(fresh.samples(), 0);
+    }
+}
+
+#[cfg(test)]
+mod kernel_feature_tests {
+    use super::*;
+
+    fn features(bits: u32) -> KernelFeatures {
+        KernelFeatures {
+            hair: bits & 1 != 0,
+            media: bits & 2 != 0,
+            instances: bits & 4 != 0,
+            motion: bits & 8 != 0,
+            toon: bits & 16 != 0,
+            subsurface: bits & 32 != 0,
+        }
+    }
+
+    #[test]
+    fn a_kernel_switches_on_only_what_the_packed_scene_uses() {
+        let plain = Params::zeroed();
+        let mut still = GpuMaterial::zeroed();
+        still.subsurface = -1;
+        assert_eq!(KernelFeatures::of(&plain, &[still]), KernelFeatures::default(), "a plain scene compiles every feature out");
+        let mut busy = Params::zeroed();
+        busy.hair[0] = 2;
+        busy.media[0] = 1;
+        busy.instancing[1] = 5;
+        busy.shutter_info[1] = 1;
+        busy.toon[0] = 3.0;
+        let mut walker = still;
+        walker.subsurface = 40;
+        assert_eq!(KernelFeatures::of(&busy, &[still, walker]), KernelFeatures::ALL);
+        // A moving object without a moving camera is motion too.
+        let mut moving = Params::zeroed();
+        moving.shutter[1] = 3;
+        assert!(KernelFeatures::of(&moving, &[]).motion);
+        // Every constant the shader's guards read is declared, before the shader's own code.
+        let source = shader_source(Traversal::Binary, KernelFeatures::ALL);
+        for name in ["HAIR", "MEDIA", "INSTANCES", "MOTION", "TOON", "SUBSURFACE"] {
+            let decl = format!("const FEATURE_{name}: bool = true;");
+            assert!(source.starts_with("const FEATURE_") && source.contains(&decl), "{decl}");
+        }
+        assert!(shader_source(Traversal::RayQuery, KernelFeatures::default()).starts_with("enable wgpu_ray_query;\nconst FEATURE_HAIR: bool = false;"));
+    }
+
+    /// Every combination of features is a valid shader (a guard that only compiles with its
+    /// feature on would otherwise show up only in the scene that leaves it off).
+    #[test]
+    fn every_combination_of_kernel_features_is_a_valid_shader_when_a_gpu_is_present() {
+        let Some(ctx) = tests::gpu() else { return };
+        for bits in 0..64 {
+            for traversal in [Traversal::Binary, Traversal::Wide] {
+                let made = scoped(&ctx, || {
+                    ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("feature check"),
+                        source: wgpu::ShaderSource::Wgsl(shader_source(traversal, features(bits)).into()),
+                    })
+                });
+                assert!(made.is_ok(), "features {:?} ({traversal:?}): {:?}", features(bits), made.err());
+            }
+        }
     }
 }
