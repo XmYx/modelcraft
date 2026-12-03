@@ -144,3 +144,52 @@ fn the_menu_key_on_a_tree_row_selects_it_and_offers_the_object_actions() {
     h.run();
     assert_eq!(focused_label(&h).as_deref(), Some("Cube"), "the focus is back on the row");
 }
+
+#[test]
+fn the_object_menu_adds_and_removes_tags_that_apply() {
+    use crate::organize_ui::Op;
+    use modelcraft_engine::scene::TagKind;
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let cube = h.state().selection[0];
+    let groups = |h: &Harness<'static, ModelApp>| crate::view_menu::groups(h.state());
+    let add_groups = groups(&h).into_iter().filter(|(n, _)| n.as_deref() == Some("Add Tag")).count();
+    assert_eq!(add_groups, 1, "one Add Tag submenu, the tags' own");
+    assert!(!groups(&h).iter().any(|(n, _)| n.as_deref() == Some("Remove Tag")), "no tags yet, nothing to remove");
+    // Shift+F10 on the view, down to Add Tag, open it, run Add Render Tag.
+    focus_viewport(&mut h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.run();
+    h.run();
+    down_to(&mut h, "Add Tag");
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    let render = Action::Organize(Op::AddTag(TagKind::Render)).label();
+    // An entry's name starts with its label; its shortcut text may follow.
+    let shown = |h: &Harness<'static, ModelApp>| h.root().query_all(by()).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&render)));
+    if !shown(&h) {
+        // The submenu did not open on Enter: open it as a pointer does (the focus is on it).
+        if let Some(n) = h.root().query_all(by()).find(|n| n.is_focused()) {
+            n.click();
+        }
+        h.run();
+        h.run();
+    }
+    assert!(shown(&h), "the Add Tag submenu offers {render}");
+    if let Some(n) = h.root().query_all(by()).find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&render))) {
+        n.focus();
+    }
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().doc.scene.tag(cube, TagKind::Render).is_some(), "the render tag was added from the menu");
+    // Now the menu offers to remove it and no longer to add it.
+    let g = groups(&h);
+    let remove = Action::Organize(Op::RemoveTag(TagKind::Render));
+    assert!(g.iter().any(|(n, a)| n.as_deref() == Some("Remove Tag") && a.contains(&remove)), "{:?}", g.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
+    let add_render = Action::Organize(Op::AddTag(TagKind::Render));
+    assert!(!g.iter().any(|(_, a)| a.contains(&add_render)), "no second render tag on offer");
+}

@@ -1,0 +1,1 @@
+- The object context menu adds and removes tags: Add Tag lists only tags the selection does not have yet, Remove Tag the ones it has.

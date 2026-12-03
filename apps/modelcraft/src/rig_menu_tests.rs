@@ -197,3 +197,72 @@ fn the_time_bar_menu_switches_cached_playback() {
     h.run();
     assert!(h.state().anim.cached, "cached playback switched on from the time bar's menu");
 }
+
+#[test]
+fn a_joint_menu_adds_a_face_rig_and_controls_and_a_set_member_keys_its_set() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().selection.clear();
+    for _ in 0..2 {
+        h.key_press(Key::J);
+        h.run();
+    }
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::AddControl).label()), "a joint offers a control");
+    h.key_press(Key::Escape);
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::AddFaceRig).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().status.contains("Face rig added"), "{}", h.state().status);
+    // The jaw control belongs to the face's set: its menu keys the set.
+    let ctl = h.state().doc.scene.objects().iter().find(|o| o.name == "Jaw control").map(|o| o.id).unwrap();
+    h.state_mut().select_only(ctl);
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::KeyCharacterSet).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    let keyed = modelcraft_engine::scene::anim::TRANSFORM_PATHS.iter().any(|p| h.state().doc.scene.anim.curve(ctl, p).is_some());
+    assert!(keyed, "the set was keyed: {}", h.state().status);
+    // Two objects offer a new set.
+    let target = h.state().doc.scene.objects().iter().find(|o| o.name == "Eyes target").map(|o| o.id).unwrap();
+    h.state_mut().selection = vec![target, ctl];
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::MakeCharacterSet).label()));
+}
+
+#[test]
+fn a_mesh_with_blend_shapes_offers_sliders() {
+    use modelcraft_engine::RigCommand;
+    use modelcraft_engine::scene::Source;
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let face = h.state().selection[0];
+    open_menu(&mut h);
+    assert!(!down_to(&mut h, &Action::Rig(RigAction::AddShapeSliders).label()), "no sliders without shapes");
+    h.key_press(Key::Escape);
+    h.run();
+    {
+        let app = h.state_mut();
+        let mut m = app.doc.eval.evaluate(&app.doc.scene, face).mesh.as_ref().clone();
+        let mut pts = m.positions().to_vec();
+        pts[0] += glam::Vec3::Y;
+        m.set_positions(&pts).unwrap();
+        let shape = app.doc.scene.add("Smile", ObjectKind::Mesh { source: Source::Mesh { mesh: std::sync::Arc::new(m) }, steps: Vec::new() }, None).unwrap();
+        assert!(app.run(Command::Rig(RigCommand::AddShape { mesh: face, from: shape, name: Some("Smile".into()), target: None, at: 1.0 })));
+        app.select_only(face);
+    }
+    h.run();
+    open_menu(&mut h);
+    assert!(down_to(&mut h, &Action::Rig(RigAction::AddShapeSliders).label()));
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.state().status.contains("Sliders added"), "{}", h.state().status);
+}
