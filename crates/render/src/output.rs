@@ -691,9 +691,7 @@ mod tests {
     fn a_region_exr_keeps_its_place_in_the_picture_and_names_its_working_space() {
         use craft_exr::decode::{Limits, decode_part, parts};
         let mut f = film(8, 4);
-        for p in &mut f.sum {
-            *p = [2.0, 0.0, 0.0];
-        }
+        f.sum.fill([2.0, 0.0, 0.0]);
         let space = Colour::file_space(&crate::colour::Space::acescg()).unwrap();
         let options = ExrOptions { space, ..ExrOptions::default() };
         let bytes = exr_bytes(&f, None, &[Pass::Albedo], Some([0.25, 0.5, 0.75, 1.0]), &options).unwrap();
