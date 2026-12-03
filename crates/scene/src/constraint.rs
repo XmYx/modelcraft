@@ -9,7 +9,8 @@
 //! | scale | scale | the weighted mean scale of the sources |
 //! | parent | position and rotation | as if the target were a child of the sources |
 //! | aim | rotation | one axis looks at the sources, another keeps up |
-//! | ik | the rotations of a joint chain | the chain's end reaches a goal; a pole sets the bend |
+//! | ik | the rotations of a joint chain (and its bone lengths when stretching) | the chain's end reaches a goal; a pole sets the bend; joint limits bound the turns |
+//! | spline ik | the root's position, the rotations of a joint chain | the joints lie along a spline, by bone length or stretched to its end |
 //! | path | position, and rotation when following | a point along a spline, by length |
 //! | driven | one attribute | another attribute, through a curve ("driven key") |
 //! | expression | one attribute | a formula over attributes and the frame |
@@ -127,6 +128,37 @@ impl Source {
     }
 }
 
+/// How far a joint of an IK chain may turn, as rotation angles about its own X, Y and Z axes
+/// (degrees, the order the rotate attributes use), each between `min` and `max`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JointLimit {
+    pub joint: ObjectId,
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl JointLimit {
+    /// The same limit with every bound finite, within ±360° and `min <= max`.
+    pub fn sanitized(self) -> JointLimit {
+        let fix = |v: f32, d: f32| if v.is_finite() { v.clamp(-360.0, 360.0) } else { d };
+        let (lo, hi) = (self.min.to_array().map(|v| fix(v, -360.0)), self.max.to_array().map(|v| fix(v, 360.0)));
+        let (lo, hi) = (Vec3::from_array(lo), Vec3::from_array(hi));
+        JointLimit { joint: self.joint, min: lo.min(hi), max: lo.max(hi) }
+    }
+
+    /// `rotation` with its angles held between the bounds.
+    pub fn apply(&self, rotation: Quat) -> Quat {
+        let (x, y, z) = rotation.to_euler(glam::EulerRot::XYZ);
+        let a = Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+        let held = a.clamp(self.min, self.max);
+        if held == a {
+            return rotation;
+        }
+        let q = Quat::from_euler(glam::EulerRot::XYZ, held.x.to_radians(), held.y.to_radians(), held.z.to_radians());
+        if q.is_finite() { q.normalize() } else { rotation }
+    }
+}
+
 /// Which solver an IK constraint uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,6 +229,29 @@ pub enum ConstraintKind {
         iterations: u32,
         #[serde(default = "default_tolerance")]
         tolerance: f32,
+        /// When the goal is out of reach, the bones lengthen (all by the same factor) so that
+        /// the end still reaches it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        stretch: bool,
+        /// Bounds on how far joints of the chain turn (at most one per joint).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        limits: Vec<JointLimit>,
+    },
+    /// The target is the end joint of a chain of `bones` bones laid along `spline`: the root
+    /// moves to `start` (0..1 of the curve's length) and each joint follows at its bone length
+    /// along the curve. With `stretch`, the bones scale so that the end reaches the curve's
+    /// end. `twist` (degrees) turns the chain about its bones, spread evenly from root to end.
+    /// The weight blends from the authored pose.
+    SplineIk {
+        spline: ObjectId,
+        #[serde(default = "two")]
+        bones: u32,
+        #[serde(default)]
+        start: f32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        stretch: bool,
+        #[serde(default)]
+        twist: f32,
     },
     /// The target sits `position` of the way along `spline` (0 its start, 1 its end, measured by
     /// length on its first segment; keyable as `constraint.<id>.position`). With `follow`, its
@@ -242,6 +297,7 @@ impl ConstraintKind {
             ConstraintKind::Parent { .. } => "Parent",
             ConstraintKind::Aim { .. } => "Aim",
             ConstraintKind::Ik { .. } => "IK",
+            ConstraintKind::SplineIk { .. } => "Spline IK",
             ConstraintKind::Path { .. } => "Path",
             ConstraintKind::Driven { .. } => "Driven key",
             ConstraintKind::Expression { .. } => "Expression",
@@ -416,12 +472,14 @@ impl Constraints {
                 return false;
             }
             match &mut c.kind {
-                ConstraintKind::Ik { goal, pole, .. } => {
+                ConstraintKind::Ik { goal, pole, limits, .. } => {
                     if *pole == Some(id) {
                         *pole = None;
                     }
+                    limits.retain(|l| l.joint != id);
                     *goal != id
                 }
+                ConstraintKind::SplineIk { spline, .. } => *spline != id,
                 ConstraintKind::Driven { driver, .. } => *driver != id,
                 ConstraintKind::Path { spline, .. } => *spline != id,
                 ConstraintKind::Expression { .. } => true,
@@ -563,10 +621,21 @@ fn sanitize(c: &mut Constraint) {
             }
             *offset = if offset.is_finite() && offset.length() > 1e-6 { offset.normalize() } else { Quat::IDENTITY };
         }
-        ConstraintKind::Ik { bones, iterations, tolerance, .. } => {
+        ConstraintKind::Ik { bones, iterations, tolerance, limits, .. } => {
             *bones = (*bones).clamp(1, (ik::MAX_CHAIN - 1).min(MAX_DEPTH - 1) as u32);
             *iterations = (*iterations).clamp(1, ik::MAX_ITERATIONS);
             *tolerance = if tolerance.is_finite() { tolerance.clamp(1e-6, 1.0) } else { default_tolerance() };
+            limits.truncate(ik::MAX_CHAIN);
+            let mut seen = BTreeSet::new();
+            limits.retain(|l| seen.insert(l.joint));
+            for l in limits.iter_mut() {
+                *l = l.sanitized();
+            }
+        }
+        ConstraintKind::SplineIk { bones, start, twist, .. } => {
+            *bones = (*bones).clamp(1, (ik::MAX_CHAIN - 1).min(MAX_DEPTH - 1) as u32);
+            *start = if start.is_finite() { start.clamp(0.0, 1.0) } else { 0.0 };
+            *twist = if twist.is_finite() { twist.clamp(-3600.0, 3600.0) } else { 0.0 };
         }
         ConstraintKind::Driven { path, driver_path, curve, .. } => {
             truncate(path, attr::MAX_PATH);
@@ -711,11 +780,14 @@ impl Scene {
     /// The objects whose transform a constraint writes.
     pub fn constraint_drives(&self, c: &Constraint) -> Vec<ObjectId> {
         match &c.kind {
-            ConstraintKind::Ik { bones, .. } => {
+            ConstraintKind::Ik { bones, stretch, .. } => {
                 let mut chain = self.ik_chain(c.target, *bones);
-                chain.pop();
+                if !*stretch {
+                    chain.pop();
+                }
                 chain
             }
+            ConstraintKind::SplineIk { bones, .. } => self.ik_chain(c.target, *bones),
             ConstraintKind::Driven { .. } | ConstraintKind::Expression { .. } => Vec::new(),
             _ => vec![c.target],
         }
@@ -762,7 +834,7 @@ impl Scene {
                 io.reads.push((t, Chan::Translate));
                 io.writes.push((t, Chan::Rotate));
             }
-            ConstraintKind::Ik { goal, pole, bones, .. } => {
+            ConstraintKind::Ik { goal, pole, bones, stretch, .. } => {
                 let chain = self.ik_chain(t, *bones);
                 self.world_reads(*goal, &mut io.reads);
                 if let Some(p) = pole {
@@ -772,10 +844,32 @@ impl Scene {
                     self.world_reads(above, &mut io.reads);
                 }
                 for (i, j) in chain.iter().enumerate() {
-                    io.reads.extend([(*j, Chan::Translate), (*j, Chan::Scale)]);
+                    io.reads.push((*j, Chan::Scale));
+                    // A stretching chain sets the bone lengths itself (from the authored ones).
+                    if *stretch && i > 0 {
+                        io.writes.push((*j, Chan::Translate));
+                    } else {
+                        io.reads.push((*j, Chan::Translate));
+                    }
                     if i + 1 < chain.len() {
                         io.writes.push((*j, Chan::Rotate));
                     }
+                }
+            }
+            ConstraintKind::SplineIk { spline, bones, stretch, .. } => {
+                let chain = self.ik_chain(t, *bones);
+                self.world_reads(*spline, &mut io.reads);
+                if let Some(above) = chain.first().and_then(|r| self.get(*r)).and_then(|o| o.parent) {
+                    self.world_reads(above, &mut io.reads);
+                }
+                for (i, j) in chain.iter().enumerate() {
+                    io.reads.push((*j, Chan::Scale));
+                    if i == 0 || *stretch {
+                        io.writes.push((*j, Chan::Translate));
+                    } else {
+                        io.reads.push((*j, Chan::Translate));
+                    }
+                    io.writes.push((*j, Chan::Rotate));
                 }
             }
             ConstraintKind::Path { spline, follow, .. } => {
@@ -932,6 +1026,7 @@ impl Scene {
                 ConstraintKind::Expression { .. } => formulas.parsed.get(&c.id).and_then(|e| e.as_ref().ok()).map_or(1, |e| e.cost()),
                 ConstraintKind::Ik { iterations, bones, .. } => (*iterations as usize).saturating_mul(*bones as usize + 1).max(1),
                 ConstraintKind::Path { spline, .. } => self.path_cost(*spline),
+                ConstraintKind::SplineIk { spline, bones, .. } => self.path_cost(*spline).saturating_add(*bones as usize + 1),
                 _ => 1,
             };
             if work.saturating_add(cost) > MAX_SOLVE_WORK {
@@ -1096,8 +1191,13 @@ impl Scene {
                     next.rotation = now.rotation.slerp((parent_rot.inverse() * aimed).normalize(), w);
                 }
             }
-            ConstraintKind::Ik { goal, pole, bones, solver, iterations, tolerance } => {
-                self.solve_ik(c.target, *goal, *pole, *bones, *solver, *iterations, *tolerance, w)?;
+            ConstraintKind::Ik { goal, pole, bones, solver, iterations, tolerance, stretch, limits } => {
+                let settings = IkSettings { solver: *solver, iterations: *iterations, tolerance: *tolerance, stretch: *stretch, limits };
+                self.solve_ik(c.target, *goal, *pole, *bones, &settings, w)?;
+                return Ok(false);
+            }
+            ConstraintKind::SplineIk { spline, bones, start, stretch, twist } => {
+                self.solve_spline_ik(c.target, *spline, *bones, *start, *stretch, *twist, w)?;
                 return Ok(false);
             }
             ConstraintKind::Driven { path, driver, driver_path, curve } => {
@@ -1157,18 +1257,7 @@ impl Scene {
         Ok((p, d))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn solve_ik(
-        &mut self,
-        end: ObjectId,
-        goal: ObjectId,
-        pole: Option<ObjectId>,
-        bones: u32,
-        solver: IkSolver,
-        iterations: u32,
-        tolerance: f32,
-        blend: f32,
-    ) -> Result<(), String> {
+    fn solve_ik(&mut self, end: ObjectId, goal: ObjectId, pole: Option<ObjectId>, bones: u32, settings: &IkSettings<'_>, blend: f32) -> Result<(), String> {
         let chain = self.ik_chain(end, bones);
         if chain.len() < 2 {
             return Err("the end joint has no parent to turn".into());
@@ -1176,13 +1265,22 @@ impl Scene {
         if self.get(goal).is_none() {
             return Err("its goal is gone".into());
         }
-        let points: Vec<Vec3> = chain.iter().map(|j| position_of(self.world_matrix(*j))).collect();
         let goal_at = position_of(self.world_matrix(goal));
         let pole_at = pole.filter(|p| self.get(*p).is_some()).map(|p| position_of(self.world_matrix(p)));
+        let mut points: Vec<Vec3> = chain.iter().map(|j| position_of(self.world_matrix(*j))).collect();
         if !goal_at.is_finite() || points.iter().any(|p| !p.is_finite()) {
             return Err("a joint position is not a number".into());
         }
-        let two = points.len() == 3 && matches!(solver, IkSolver::Auto | IkSolver::TwoBone);
+        if settings.stretch {
+            let reach: f32 = points.windows(2).map(|w| w.first().zip(w.get(1)).map_or(0.0, |(a, b)| a.distance(*b))).sum();
+            let wanted = points.first().map_or(0.0, |r| r.distance(goal_at));
+            if reach > 1e-6 && wanted > reach {
+                let factor = 1.0 + (wanted / reach - 1.0) * blend;
+                self.scale_bones(&chain, factor);
+                points = chain.iter().map(|j| position_of(self.world_matrix(*j))).collect();
+            }
+        }
+        let two = points.len() == 3 && matches!(settings.solver, IkSolver::Auto | IkSolver::TwoBone);
         let solved = if two {
             match points.as_slice() {
                 [a, b, c] => {
@@ -1192,17 +1290,38 @@ impl Scene {
                 _ => points.clone(),
             }
         } else {
-            let mut p = match solver {
-                IkSolver::Ccd => ik::ccd(&points, goal_at, iterations, tolerance),
-                _ => ik::fabrik(&points, goal_at, iterations, tolerance),
+            let mut p = match settings.solver {
+                IkSolver::Ccd => ik::ccd(&points, goal_at, settings.iterations, settings.tolerance),
+                _ => ik::fabrik(&points, goal_at, settings.iterations, settings.tolerance),
             };
             if let Some(pole_at) = pole_at {
                 ik::apply_pole(&mut p, pole_at);
             }
             p
         };
-        // Positions back to rotations, root first: each joint turns its bone onto the solved one.
-        for (i, joint) in chain.iter().enumerate().take(chain.len() - 1) {
+        self.turn_chain_onto(&chain, &solved, blend, settings.limits, 0.0);
+        Ok(())
+    }
+
+    /// Lengthen every bone of `chain` (the joints after its root) by `factor`.
+    fn scale_bones(&mut self, chain: &[ObjectId], factor: f32) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        for j in chain.iter().skip(1) {
+            if let Some(t) = self.local_mut(*j) {
+                t.translation *= factor;
+            }
+        }
+    }
+
+    /// Turn the joints of `chain`, root first, so that each bone points along the one between
+    /// the `solved` positions; `blend` mixes from the joints' own rotations, `limits` bound the
+    /// result, and `twist` (degrees) turns the chain about its bones, spread evenly.
+    fn turn_chain_onto(&mut self, chain: &[ObjectId], solved: &[Vec3], blend: f32, limits: &[JointLimit], twist: f32) {
+        let bones = chain.len().saturating_sub(1).max(1) as f32;
+        let twist_each = (twist / bones).to_radians();
+        for (i, joint) in chain.iter().enumerate().take(chain.len().saturating_sub(1)) {
             let (Some(child), Some(want_here), Some(want_child)) = (chain.get(i + 1), solved.get(i), solved.get(i + 1)) else { continue };
             let Some(o) = self.get(*joint) else { continue };
             let fk = o.transform.rotation;
@@ -1211,7 +1330,17 @@ impl Scene {
             let have = position_of(self.world_matrix(*child)) - position_of(world);
             let turn = ik::aim_delta(have, *want_child - *want_here);
             let world_rot = (parent_rot * fk).normalize();
-            let local = (parent_rot.inverse() * turn * world_rot).normalize();
+            let mut local = (parent_rot.inverse() * turn * world_rot).normalize();
+            if twist_each.abs() > 1e-9 {
+                // About the bone, which is the child's offset in this joint's own space.
+                let bone = self.get(*child).map(|c| c.transform.translation).unwrap_or(Vec3::ZERO);
+                if let Some(axis) = bone.try_normalize() {
+                    local = (local * Quat::from_axis_angle(axis, twist_each)).normalize();
+                }
+            }
+            if let Some(l) = limits.iter().find(|l| l.joint == *joint) {
+                local = l.apply(local);
+            }
             if !local.is_finite() {
                 continue;
             }
@@ -1219,6 +1348,79 @@ impl Scene {
                 t.rotation = fk.slerp(local, blend).normalize();
             }
         }
+    }
+
+    /// Lay the chain ending at `end` along `spline` (see [`ConstraintKind::SplineIk`]).
+    #[allow(clippy::too_many_arguments)]
+    fn solve_spline_ik(&mut self, end: ObjectId, spline: ObjectId, bones: u32, start: f32, stretch: bool, twist: f32, blend: f32) -> Result<(), String> {
+        let chain = self.ik_chain(end, bones);
+        if chain.len() < 2 {
+            return Err("the end joint has no parent to turn".into());
+        }
+        let Some(crate::ObjectKind::Spline { source, .. }) = self.get(spline).map(|o| &o.kind) else {
+            return Err("it follows something that is not a spline".into());
+        };
+        let curve = source.spline();
+        let segment = curve.segments.first().ok_or("its spline is empty")?;
+        let table = PathTable::new(segment).ok_or("its spline has no length")?;
+        let world = self.world_matrix(spline);
+        // Lengths along the curve are measured in world space.
+        let scale = world.transform_vector3(Vec3::X).length().max(world.transform_vector3(Vec3::Y).length()).max(world.transform_vector3(Vec3::Z).length());
+        let curve_len = table.total * scale;
+        if !curve_len.is_finite() || curve_len <= 1e-9 {
+            return Err("its spline has no length".into());
+        }
+        let points: Vec<Vec3> = chain.iter().map(|j| position_of(self.world_matrix(*j))).collect();
+        if points.iter().any(|p| !p.is_finite()) {
+            return Err("a joint position is not a number".into());
+        }
+        let lengths: Vec<f32> = points.windows(2).map(|w| w.first().zip(w.get(1)).map_or(0.0, |(a, b)| a.distance(*b))).collect();
+        let reach: f32 = lengths.iter().sum();
+        let start = start.clamp(0.0, 1.0);
+        let room = (1.0 - start) * curve_len;
+        // The root onto the curve, blended from where it stands.
+        let (root_at, _) = table.at(start, false).ok_or("its spline has no length")?;
+        let root_at = world.transform_point3(root_at);
+        if let (Some(root), Some(first)) = (chain.first(), points.first()) {
+            let target = first.lerp(root_at, blend);
+            let to_parent = self.get(*root).and_then(|o| o.parent).map_or(Mat4::IDENTITY, |p| self.world_matrix(p)).inverse();
+            let local = to_parent.transform_point3(target);
+            if local.is_finite()
+                && let Some(t) = self.local_mut(*root)
+            {
+                t.translation = local;
+            }
+        }
+        let factor = if stretch && reach > 1e-6 && room > 1e-6 { 1.0 + (room / reach - 1.0) * blend } else { 1.0 };
+        if (factor - 1.0).abs() > 1e-7 {
+            self.scale_bones(&chain, factor);
+        }
+        // Each joint at its distance along the curve; past the end, straight on along its tangent.
+        let (end_at, end_dir) = table.at(1.0, false).ok_or("its spline has no length")?;
+        let (end_at, end_dir) = (world.transform_point3(end_at), world.transform_vector3(end_dir).normalize_or(Vec3::Y));
+        let mut solved = Vec::with_capacity(chain.len());
+        let mut along = start * curve_len;
+        solved.push(root_at);
+        for l in &lengths {
+            along += l * factor;
+            let p = if along <= curve_len {
+                table.at(along / curve_len, false).map(|(p, _)| world.transform_point3(p)).unwrap_or(end_at)
+            } else {
+                end_at + end_dir * (along - curve_len)
+            };
+            solved.push(p);
+        }
+        if solved.iter().any(|p| !p.is_finite()) {
+            return Err("its spline is not a number".into());
+        }
+        // Blend the solved positions toward where the joints stand so a part weight is a mix.
+        let solved: Vec<Vec3> = if blend >= 1.0 {
+            solved
+        } else {
+            let now: Vec<Vec3> = chain.iter().map(|j| position_of(self.world_matrix(*j))).collect();
+            solved.iter().zip(&now).map(|(s, n)| n.lerp(*s, blend)).collect()
+        };
+        self.turn_chain_onto(&chain, &solved, 1.0, &[], twist * blend);
         Ok(())
     }
 
@@ -1273,53 +1475,77 @@ impl Scene {
     }
 }
 
+/// The solver settings of an IK constraint, as one value.
+struct IkSettings<'a> {
+    solver: IkSolver,
+    iterations: u32,
+    tolerance: f32,
+    stretch: bool,
+    limits: &'a [JointLimit],
+}
+
 /// Samples per piece when measuring a spline for a path constraint.
 pub const PATH_STEPS: usize = 32;
+
+/// A spline segment measured once, for finding many points along it by length.
+pub struct PathTable {
+    pieces: Vec<modelcraft_spline::Piece>,
+    /// Cumulative length at the end of each sample step, piece by piece.
+    lengths: Vec<f32>,
+    /// The segment's length (in its own space).
+    pub total: f32,
+}
+
+impl PathTable {
+    /// `None` when the segment has no length.
+    pub fn new(segment: &modelcraft_spline::Segment) -> Option<PathTable> {
+        use modelcraft_spline::eval_piece;
+        let pieces = segment.pieces();
+        let mut lengths: Vec<f32> = Vec::with_capacity(pieces.len().saturating_mul(PATH_STEPS));
+        let mut total = 0.0f32;
+        for p in &pieces {
+            let mut prev = p[0];
+            for k in 1..=PATH_STEPS {
+                let q = eval_piece(p, k as f32 / PATH_STEPS as f32);
+                total += prev.distance(q);
+                prev = q;
+                lengths.push(total);
+            }
+        }
+        (total.is_finite() && total > 1e-9 && !pieces.is_empty()).then_some(PathTable { pieces, lengths, total })
+    }
+
+    /// The point and direction at `position` (0..1) of the length.
+    pub fn at(&self, position: f32, loops: bool) -> Option<(Vec3, Vec3)> {
+        use modelcraft_spline::{derivative_piece, eval_piece};
+        let t = if !position.is_finite() {
+            0.0
+        } else if loops {
+            position.rem_euclid(1.0)
+        } else {
+            position.clamp(0.0, 1.0)
+        };
+        let want = t * self.total;
+        let step = self.lengths.partition_point(|l| *l < want).min(self.lengths.len().checked_sub(1)?);
+        let end = self.lengths.get(step).copied().unwrap_or(self.total);
+        let start = if step == 0 { 0.0 } else { self.lengths.get(step - 1).copied().unwrap_or(0.0) };
+        let f = if end - start > 1e-12 { ((want - start) / (end - start)).clamp(0.0, 1.0) } else { 0.0 };
+        let piece = self.pieces.get(step / PATH_STEPS)?;
+        let u = ((step % PATH_STEPS) as f32 + f) / PATH_STEPS as f32;
+        let mut d = derivative_piece(piece, u);
+        if d.length_squared() < 1e-12 {
+            // A cusp or a zero handle: the direction of the chord around it.
+            let (a, b) = ((u - 0.01).max(0.0), (u + 0.01).min(1.0));
+            d = eval_piece(piece, b) - eval_piece(piece, a);
+        }
+        Some((eval_piece(piece, u), d))
+    }
+}
 
 /// The point and direction at `position` (0..1) of the length of `segment`, in its own space.
 /// Measured on [`PATH_STEPS`] samples per piece; `None` when the segment has no length.
 pub fn path_sample(segment: &modelcraft_spline::Segment, position: f32, loops: bool) -> Option<(Vec3, Vec3)> {
-    use modelcraft_spline::{derivative_piece, eval_piece};
-    let pieces = segment.pieces();
-    if pieces.is_empty() {
-        return None;
-    }
-    // Cumulative length at the end of each sample step, piece by piece.
-    let mut lengths: Vec<f32> = Vec::with_capacity(pieces.len().saturating_mul(PATH_STEPS));
-    let mut total = 0.0f32;
-    for p in &pieces {
-        let mut prev = p[0];
-        for k in 1..=PATH_STEPS {
-            let q = eval_piece(p, k as f32 / PATH_STEPS as f32);
-            total += prev.distance(q);
-            prev = q;
-            lengths.push(total);
-        }
-    }
-    if !total.is_finite() || total <= 1e-9 {
-        return None;
-    }
-    let t = if !position.is_finite() {
-        0.0
-    } else if loops {
-        position.rem_euclid(1.0)
-    } else {
-        position.clamp(0.0, 1.0)
-    };
-    let want = t * total;
-    let step = lengths.partition_point(|l| *l < want).min(lengths.len() - 1);
-    let end = lengths.get(step).copied().unwrap_or(total);
-    let start = if step == 0 { 0.0 } else { lengths.get(step - 1).copied().unwrap_or(0.0) };
-    let f = if end - start > 1e-12 { ((want - start) / (end - start)).clamp(0.0, 1.0) } else { 0.0 };
-    let piece = pieces.get(step / PATH_STEPS)?;
-    let u = ((step % PATH_STEPS) as f32 + f) / PATH_STEPS as f32;
-    let mut d = derivative_piece(piece, u);
-    if d.length_squared() < 1e-12 {
-        // A cusp or a zero handle: the direction of the chord around it.
-        let (a, b) = ((u - 0.01).max(0.0), (u + 0.01).min(1.0));
-        d = eval_piece(piece, b) - eval_piece(piece, a);
-    }
-    Some((eval_piece(piece, u), d))
+    PathTable::new(segment)?.at(position, loops)
 }
 
 /// The object and attribute path a variable of an expression names: `self.<path>`,
