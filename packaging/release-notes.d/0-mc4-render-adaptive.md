@@ -1,0 +1,3 @@
+- Adaptive sampling: in Render Settings ▸ Sampling, pixels can stop taking samples once their noise is below a threshold, so quiet areas finish early and the time goes where the noise is. On the command line: `--adaptive`, `--noise-threshold`, `--min-samples`.
+- A time limit for renders: the Render View, the frame queue and `render --time-limit SECONDS` stop at the end of the pass running when the time is up and say so.
+- Bucket rendering: the picture can be rendered square by square, outward from the centre or row by row, and the Render View shows each finished bucket as it arrives. The result is the same picture. On the command line: `--buckets SIZE`, `--bucket-order`.

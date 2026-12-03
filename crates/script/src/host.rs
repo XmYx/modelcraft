@@ -233,6 +233,8 @@ impl Shared {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
             | Command::ExtrudeAlongSpline { .. }
