@@ -254,7 +254,7 @@ pub(crate) fn phase_sampler(settings: &RenderSettings, z_bits: u32, x: u32, y: u
 fn primary_surface(scene: &Scene, mut ray: Ray, sampler: &mut Sampler) -> Gbuf {
     let mut passes = 0u32;
     loop {
-        let Some(hit) = scene.accel.intersect(&ray) else { return Gbuf::EMPTY };
+        let Some(hit) = scene.intersect(&ray, 0.5) else { return Gbuf::EMPTY };
         let Some(sf) = scene.surface(&hit, &ray) else { return Gbuf::EMPTY };
         let Some(material) = scene.material(sf.material) else { return Gbuf::EMPTY };
         if material.has_cutouts() && passes < 256 {

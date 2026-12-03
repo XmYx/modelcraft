@@ -212,6 +212,17 @@ struct Params {
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
+    /// Motion blur: x where the moving triangles' tree starts in `words` (8 words a node), y its
+    /// nodes (0: nothing moves), z keys per triangle, w where their keyed rows start in `blob`
+    /// (six a key: corners, then corner normals).
+    shutter: [u32; 4],
+    /// x: the slot of the first moving triangle in `tris` and `attrs`, y: 1 when the camera moves.
+    shutter_info: [u32; 4],
+    /// The camera when the shutter closes (the main camera is the one when it opens).
+    close_origin: [f32; 4],
+    close_right: [f32; 4],
+    close_up: [f32; 4],
+    close_forward: [f32; 4],
     /// Number of this renderer's first sample, the samples a pixel takes before adaptive sampling
     /// may stop it, the bits of the noise threshold (0: off), unused.
     sampling: [u32; 4],
@@ -512,6 +523,33 @@ enum Traversal {
 }
 
 /// The shader: the path tracer with one implementation of the ray queries.
+/// Motion blur: the moving triangles' tree as eight words a node in `words` and their keys as six
+/// rows each in `blob` (three corners, then three corner normals), in the tree's slot order.
+/// Returns [`Params::shutter`].
+fn pack_motion(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fits: &Fits<'_>) -> Result<[u32; 4], GpuError> {
+    let Some(m) = scene.motion.as_ref().filter(|m| !m.bvh.is_empty()) else { return Ok([0; 4]) };
+    let keys = m.bvh.keys;
+    fits("moving triangles' tree", words.len(), m.bvh.bvh.nodes.len().saturating_mul(8), 4)?;
+    let nodes_at = words.len() as u32;
+    for n in &m.bvh.bvh.nodes {
+        words.extend(n.min.map(f32::to_bits));
+        words.push(n.a);
+        words.extend(n.max.map(f32::to_bits));
+        words.push(n.count);
+    }
+    fits("moving triangles", blob.len(), m.bvh.corners.len().saturating_mul(6), 16)?;
+    let rows_at = blob.len() as u32;
+    for (slot, k) in m.bvh.bvh.prim_order.iter().enumerate() {
+        for key in 0..keys {
+            let c = m.bvh.corners.get(slot * keys + key).copied().unwrap_or_default();
+            let n = m.normals.get(*k as usize * keys + key).copied().unwrap_or_default();
+            blob.extend(c.map(|v| v.extend(0.0).to_array()));
+            blob.extend(n.map(|v| [v.x, v.y, v.z, 0.0]));
+        }
+    }
+    Ok([nodes_at, m.bvh.bvh.nodes.len() as u32, keys as u32, rows_at])
+}
+
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
         Traversal::Binary => {
@@ -567,7 +605,8 @@ impl GpuRenderer {
         let (w, h) = (settings.width, settings.height);
         // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
         // ask for: resampling, guiding and splitting do not trace fibres or media.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        // Nor do they trace at a moment of the shutter (motion blur).
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && !scene.has_motion();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -582,10 +621,19 @@ impl GpuRenderer {
         let order = &scene.accel.bvh.prim_order;
         let lights = &scene.lights;
         let emissive_count = lights.emissive.len();
-        let tris: Vec<GpuTri> =
+        let mut tris: Vec<GpuTri> =
             scene.accel.tris.iter().map(|t| GpuTri { p0: t.p0.to_array(), pad0: 0, e1: t.e1.to_array(), pad1: 0, e2: t.e2.to_array(), pad2: 0 }).collect();
+        // Moving triangles follow the still ones, in their own tree's slot order (motion blur).
+        let first_moving = tris.len() as u32;
+        let moving: Vec<u32> =
+            scene.motion.as_ref().map_or(Vec::new(), |m| m.bvh.bvh.prim_order.iter().filter_map(|k| m.tris.get(*k as usize).copied()).collect());
+        for i in &moving {
+            let t = scene.positions.get(*i as usize).copied().unwrap_or([glam::Vec3::ZERO; 3]);
+            tris.push(GpuTri { p0: t[0].to_array(), pad0: 0, e1: (t[1] - t[0]).to_array(), pad1: 0, e2: (t[2] - t[0]).to_array(), pad2: 0 });
+        }
         let attrs: Vec<GpuAttr> = order
             .iter()
+            .chain(&moving)
             .map(|i| {
                 let n = scene.normals.get(*i as usize).copied().unwrap_or([glam::Vec3::Z; 3]);
                 GpuAttr {
@@ -733,6 +781,7 @@ impl GpuRenderer {
             }
         }
         let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
+        let shutter = pack_motion(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
         // (anything that does not fit falls back), else the compressed 8-wide hierarchy if the scene
@@ -783,7 +832,9 @@ impl GpuRenderer {
         let restir_cfg = settings.integrator.restir.clamped();
         // Resampled direct light renders whole-image samples: adaptive sampling does not apply.
         let adaptive = if restir { AdaptiveSampling::OFF } else { settings.adaptive.clamped() };
-        let cam = scene.camera.prepare(w as f32 / h as f32).data();
+        // A camera moving while the shutter is open: the main camera is the one when it opens.
+        let shutter_cams = scene.shutter_cameras.map(|c| c.map(|c| c.prepare(w as f32 / h as f32).data()));
+        let cam = shutter_cams.map_or_else(|| scene.camera.prepare(w as f32 / h as f32).data(), |c| c[0]);
         let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         let i = settings.integrator;
         let env = lights.environment;
@@ -848,6 +899,12 @@ impl GpuRenderer {
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
             media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
+            shutter,
+            shutter_info: [first_moving, u32::from(shutter_cams.is_some()), 0, 0],
+            close_origin: shutter_cams.map_or([0.0; 4], |c| with(c[1].origin, 1.0)),
+            close_right: shutter_cams.map_or([0.0; 4], |c| with(c[1].right, 0.0)),
+            close_up: shutter_cams.map_or([0.0; 4], |c| with(c[1].up, 0.0)),
+            close_forward: shutter_cams.map_or([0.0; 4], |c| with(c[1].forward, 0.0)),
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
         };
@@ -1338,6 +1395,51 @@ pub(crate) mod tests {
             let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
             assert!(err < 2e-3, "{limits:?}: relative MSE between GPU and CPU: {err}");
         }
+    }
+
+    /// Motion blur: moving and deforming triangles and a moving camera, traced at each sample's
+    /// moment of the shutter, agree with the CPU (the same samples, so far closer than two seeds).
+    #[test]
+    fn gpu_motion_blur_matches_the_cpu() {
+        use craft_render_core::scene::{MeshKey, SceneBuilder};
+        use craft_render_core::shapes::{quad, uv_sphere};
+        use glam::{Mat4, Vec3};
+        let make = || {
+            let mut b = SceneBuilder::new();
+            let white = b.add_material(Material::diffuse(Vec3::splat(0.8))).unwrap();
+            let red = b.add_material(Material::diffuse(Vec3::new(0.8, 0.1, 0.1))).unwrap();
+            b.add_mesh(&quad(Vec3::new(-4.0, -0.5, -4.0), Vec3::Z * 8.0, Vec3::X * 8.0), Mat4::IDENTITY, white).unwrap();
+            let sphere = uv_sphere(Vec3::ZERO, 0.4, 16, 8);
+            let (a, c) = (Mat4::from_translation(Vec3::new(-0.7, 0.0, 0.0)), Mat4::from_translation(Vec3::new(0.7, 0.2, 0.0)));
+            b.add_moving_mesh(
+                &sphere,
+                &[MeshKey { transform: a, mesh: None }, MeshKey { transform: Mat4::IDENTITY, mesh: None }, MeshKey { transform: c, mesh: None }],
+                red,
+            )
+            .unwrap();
+            let flat = quad(Vec3::new(0.6, -0.5, -1.0), Vec3::X * 0.5, Vec3::Y);
+            let mut tall = flat.clone();
+            tall.positions[2].y += 0.8;
+            b.add_moving_mesh(&flat, &[MeshKey { transform: Mat4::IDENTITY, mesh: None }, MeshKey { transform: Mat4::IDENTITY, mesh: Some(&tall) }], white)
+                .unwrap();
+            b.add_light(craft_render_core::Light::Point { position: Vec3::new(1.0, 3.0, 2.0), intensity: Vec3::splat(12.0) }).unwrap();
+            b.set_environment(Vec3::splat(0.3));
+            let cam = craft_render_core::Camera { eye: Vec3::new(0.0, 0.4, 4.0), target: Vec3::ZERO, ..craft_render_core::Camera::default() };
+            b.set_camera(cam);
+            b.set_shutter_cameras(cam, craft_render_core::Camera { eye: Vec3::new(0.15, 0.4, 4.0), ..cam });
+            b.build()
+        };
+        let scene = make();
+        assert!(scene.motion.is_some() && scene.shutter_cameras.is_some());
+        let Some((g, c)) = both(scene, 32, 64, IntegratorSettings::default()) else { return };
+        let other = render_image(Arc::new(make()), RenderSettings { width: 32, height: 32, seed: 6, ..RenderSettings::default() }, 64).unwrap();
+        let (gm, cm) = (mean_rgb(&g.mean()), mean_rgb(&c.mean()));
+        for k in 0..3 {
+            assert!((gm[k] - cm[k]).abs() < 0.02 * cm[k], "gpu {gm:?} cpu {cm:?}");
+        }
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        let seeds = craft_render_core::relative_mse(&c.mean(), &other.mean());
+        assert!(err < 0.5 * seeds, "relative MSE between GPU and CPU {err}, between two CPU seeds {seeds}");
     }
 
     #[test]
