@@ -388,3 +388,31 @@ proptest::proptest! {
         proptest::prop_assert_eq!(born - died, s.alive() as u64);
     }
 }
+
+#[test]
+fn particles_that_hit_each_other_spread_apart_and_keep_their_momentum() {
+    // Forty born still at one point, nothing moving them: on their own they stay stacked there.
+    let st = ParticleSettings { burst: 40, capacity: 64, size: 0.05, size_variation: 0.0, ..quiet() };
+    let stacked = run(&mut ParticleSolver::new(desc(st.clone(), point_at(Vec3::ZERO)), None).unwrap(), 24, 2);
+    let last = stacked.frame(23).unwrap();
+    assert!(last.iter().filter(|p| is_live(**p)).all(|p| p.length() < 1e-6), "no forces, no hits: still stacked");
+    // Hitting each other, they part until no two overlap, and as every push is equal and opposite
+    // their momentum stays zero (equal masses, no forces).
+    let mut s = ParticleSolver::new(desc(ParticleSettings { self_collide: true, ..st.clone() }, point_at(Vec3::ZERO)), None).unwrap();
+    let c = run(&mut s, 24, 2);
+    let live: Vec<Vec3> = c.frame(23).unwrap().iter().copied().filter(|p| is_live(*p)).collect();
+    assert_eq!(live.len(), 40);
+    for (a, p) in live.iter().enumerate() {
+        for q in &live[a + 1..] {
+            assert!(p.distance(*q) > 2.0 * 0.05 * 0.95, "{p} and {q} still overlap");
+        }
+    }
+    let spread = live.iter().fold(0.0f32, |m, p| m.max(p.length()));
+    assert!(spread < 2.0, "they part, not fly off: {spread}");
+    let momentum: Vec3 = s.velocities().iter().filter(|v| v.is_finite()).sum();
+    assert!(momentum.length() < 1e-3, "{momentum}");
+    // The same run again gives the same particles, bit for bit (dead slots are NaN).
+    let again = run(&mut ParticleSolver::new(desc(ParticleSettings { self_collide: true, ..st }, point_at(Vec3::ZERO)), None).unwrap(), 24, 2);
+    let bits = |c: &FrameCache| c.frame(23).unwrap().iter().map(|p| p.to_array().map(f32::to_bits)).collect::<Vec<_>>();
+    assert_eq!(bits(&again), bits(&c));
+}

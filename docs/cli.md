@@ -13,6 +13,7 @@ modelcraft-cli convert in.obj out.glb
 modelcraft-cli recover scene.modelcraft       # replay the crash journal and save
 modelcraft-cli control [scene.modelcraft]     # JSON-lines channel on stdin/stdout
 modelcraft-cli bake scene.modelcraft Cube out.mcpc --start 0 --end 48 --step 1 --world
+modelcraft-cli bake scene.modelcraft Cube out.abc --world   # the same as an Alembic point cache
                                               # an object's vertices per frame (point cache)
 modelcraft-cli cache-info out.mcpc            # a point cache's header and bounds
 modelcraft-cli run-script scene.modelcraft tool.rhai -o out.modelcraft   # a script over a project
@@ -94,6 +95,7 @@ Object ids are numbers (`info` prints them).
 | `import` | `path` (.glb, .gltf, .obj, .stl, .ply, .fbx, .3mf, .usda, .usdc, .usdz, .abc), `up?` (auto, y, z), `scale?` (metres per file unit) |
 | `link` | File references, `op`: `add` (`path`, a mesh file or a `.modelcraft` project; `parent?`, `up?`, `scale?`), `reload` (`ids?`, every reference without; `force?`), `proxy` (`id`, `proxy`: full, boxes, unloaded), `repath` (`id`, `path`), `make_local` (`id`) |
 | `end_sculpt` | — |
+| `live_bool` | Boolean parts, `op`: `set_role` (`ids`, `role`: union, subtract, intersect or null: what each object does inside a boolean; a boolean folds its parts in order from the first one that adds) · `group` (`ids`: 2 to 16 closed objects of one group go inside a new boolean that shows the result live; a part with no role adds) · `ungroup` (`id`: the boolean or a part; the parts come out where they are and the boolean goes) · `make_real` (`id`: a new mesh of the result; the boolean and its parts are kept, hidden). A sculpt session on a part writes back into the scene when each stroke ends, so the boolean re-runs then; one undo step each |
 | `sculpt_stroke` | `id`, `stroke` {brush {kind, radius, strength, falloff, stamp, invert, symmetry {x,y,z}, hardness? (0..1), stroke? ({mode: spaced, dots, spray {scatter}, trail {leash}, drag}), spacing? (brush radii), live_detail? (edge length: split the triangles under the brush down to it)}, dabs [{center, view_dir, pressure, grab_delta, scale?}]}. Kinds: draw, clay, smooth, inflate, grab, pinch, flatten, crease, mask, pull, plateau, trim, fill, polish, buildup, surface_grab, gouge, slide, bulge, rotate, elastic_move, scrape. `symmetry` also takes radial (copies around an axis, 2 to 64) and radial_axis (0 X, 1 Y, 2 Z). Stamps: {kind: none, noise {scale}, rings {count}, square, image {alpha: dots, scales, cracks, weave, pores, star, stripes, hex; turn}} |
 | `sculpt_mask` | `id`, `op`: clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}} |
 | `sculpt_groups` | `id`, `op`: {by_normal: {angle}} (degrees) · by_uv_island · by_part · from_mask. Makes patches on the mesh being sculpted |
@@ -101,6 +103,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_region` | `id`, `region` {view_proj (16 numbers, column-major, object space to clip space), points [[x, y]…] (3 to 4096 corners, each −1..1, y up), front_only?, eye? (object space)}, `action`: mask, unmask, hide, isolate |
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
+| `quad_remesh` | `id`, `target_faces?` (2000; 0 uses `edge_length`), `edge_length?`, `crease_angle?` (35 degrees; 180 for none), `guides?` (edge numbers the edge loops follow), `symmetry?` (mirror-symmetric across X = 0): a new mesh object of quads rebuilt from the evaluated surface; the source stays |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
 | `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
@@ -298,6 +301,7 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `set_path_point` | `id`, `frame`, `position` (`[x, y, z]` in world space): key the position on `frame` so the object's origin is there then, through animated parents and its pivot |
 | `make_clip` | `name`, `ids`, `start?`, `end?` (the span of their keys), `keep_keys?`: lift the objects' base curves into a motion clip; without `keep_keys` a strip of it takes their place |
 | `add_strip` | `clip`, `start?` (the current frame), `speed?`, `cycles?` |
 | `set_strip` | `index`, `start?`, `speed?` (0.01 … 100), `cycles?` (0 … 1000), `weight?` (0 … 1), `blend_in?`, `blend_out?` (frames), `mute?` |
@@ -383,6 +387,7 @@ applications and map edits give the same result from the window, a script or the
 | `set_render` | `id`, `interp` |
 | `stroke` | `id`, `stroke`: `brush` {`kind` (comb, cut, length, puff, smooth, clump, frizz), `radius`, `strength`, `falloff`, `invert`, `cut_length`, `frequency`, `seed`}, `symmetry` {`x`, `y`, `z`}, `dabs` [{`center`, `normal`, `delta`, `pressure`}] in the emitter's space |
 | `apply` | `id`, `brush`, `symmetry?`, `center?` [x, y, z], `direction?` [x, y, z]: one dab, over the whole groom when `center` is left out; `direction` is the comb movement |
+| `edit_guides` | `id`, `guides` [n, …] (guide numbers from 0, at most 1,000,000), `edit`: {`type`: `bend`, `offset` [x, y, z]} moves each point by the offset times how far along the strand it is (the tip by all of it), {`type`: `length`, `factor`} (0.01 to 100) scales about the root, {`type`: `straighten`} lays the points on the root-to-tip line keeping the length; roots stay, the bake is cleared, a number past the end changes nothing |
 | `map` | `id`, `map` (mask, density), `edit`: `fill` + `value` · `invert` · `clear` · `paint` + `center`, `radius`, `value`, `strength`, `falloff` |
 | `set_dynamics` | `id`, `dynamics?` (`gravity`, `wind` in world units per second squared, `damping`, `stiffness`, `iterations`, `collide`, `clearance`), `timing?` (`start_frame`, `end_frame`, `fps`, `substeps`), `seed?`; throws a bake away |
 | `bake` | `id`: simulate the guides over the frames (Verlet, length constraints, emitter collision) and cache them; the timeline, the viewport, renders and exports play the cache |

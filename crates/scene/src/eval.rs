@@ -402,6 +402,14 @@ impl Evaluator {
                         });
                     }
                     out.instances = Some(Arc::new(inst));
+                    // Trails: the system's own mesh, drawn and rendered with its material.
+                    if p.trail_frames > 0 {
+                        let (trails, note) = crate::sim::particle_trails(scene, id, p, cache);
+                        out.mesh = Arc::new(trails);
+                        if let Some(message) = note {
+                            out.errors.push(StepError { step: usize::MAX, message });
+                        }
+                    }
                 }
                 if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
                     let inst = crate::sim::smoke_instances(scene, id, grid, cache);
@@ -526,7 +534,9 @@ impl Evaluator {
         }
         let mut errors = Vec::new();
         let mut meshes: Vec<PolyMesh> = Vec::with_capacity(inputs.len());
-        for c in inputs {
+        // A boolean whose parts carry their own roles runs part by part.
+        let roles = boolean_roles(scene, &inputs, generator);
+        for c in inputs.iter().copied() {
             let inner = self.evaluate_depth(scene, c, depth + 1);
             errors.extend(inner.errors);
             let local = scene.get(c).map(|o| o.transform.matrix()).unwrap_or(Mat4::IDENTITY);
@@ -542,7 +552,15 @@ impl Evaluator {
             meshes.push(m);
         }
         self.runs += 1;
-        match generator.run_noted(&meshes) {
+        let made = match &roles {
+            Some(roles) => {
+                let parts: Vec<crate::generator::BoolPart<'_>> =
+                    meshes.iter().zip(roles).map(|(mesh, (role, name))| crate::generator::BoolPart { mesh, role: *role, name: name.as_str() }).collect();
+                crate::generator::boolean_parts(&parts)
+            }
+            None => generator.run_noted(&meshes),
+        };
+        match made {
             Ok((r, notes)) => Evaluated {
                 mesh: Arc::new(r),
                 errors,
@@ -556,6 +574,28 @@ impl Evaluator {
             }
         }
     }
+}
+
+/// The role and name of each input of a boolean generator when any of them has a role of its own
+/// ([`crate::Object::bool_role`]); the others take the generator's operation, the first one adding.
+/// `None` for other generators and for a boolean with no roles set (it folds as before).
+fn boolean_roles(scene: &Scene, inputs: &[ObjectId], generator: &crate::generator::Generator) -> Option<Vec<(modelcraft_ops::boolean::BoolOp, String)>> {
+    use modelcraft_ops::boolean::BoolOp;
+    let crate::generator::Generator::Boolean { op } = generator else { return None };
+    if !inputs.iter().any(|c| scene.get(*c).is_some_and(|o| o.bool_role.is_some())) {
+        return None;
+    }
+    Some(
+        inputs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let o = scene.get(*c);
+                let role = o.and_then(|o| o.bool_role).unwrap_or(if i == 0 { BoolOp::Union } else { *op });
+                (role, o.map(|o| o.name.clone()).unwrap_or_default())
+            })
+            .collect(),
+    )
 }
 
 /// The matrix that takes a target object's space into the generator's space.

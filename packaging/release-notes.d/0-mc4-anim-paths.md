@@ -1,0 +1,2 @@
+- Edit Motion Path (Animate menu): type a path point's position in the Motion Path window or drag a key mark on the path in the viewport.
+- Ghosts of meshes show the mesh's edges instead of a cross.
