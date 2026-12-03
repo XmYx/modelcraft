@@ -634,6 +634,9 @@ mod tests {
         use modelcraft_engine::sculpt::{BrushKind, BrushSettings, Dab};
         let m = Primitive::default_of("round_cube").and_then(|p| p.build().ok()).unwrap();
         let mut s = SculptMesh::new(&m, None, None);
+        // The round cube gives each side its own patch; with none the view is the plain one.
+        assert!(!sculpt_is_plain(&s));
+        assert!(s.set_face_patches(&vec![0; m.face_count()]));
         assert!(sculpt_is_plain(&s));
         let _ = s.take_dirty_triangles();
         let mut b = BrushSettings::new(BrushKind::Draw, 0.4);
