@@ -26,6 +26,19 @@ pub struct DrawSpec {
     pub texture: Option<usize>,
 }
 
+/// A painted base colour uploaded for the viewport ([`GpuState::paint_texture`]).
+struct PaintTexture {
+    paint: Arc<modelcraft_engine::ops::texpaint::TexturePaint>,
+    base: [u32; 3],
+    texture: Option<GpuTexture>,
+    used: u64,
+}
+
+/// Keys of painted textures in [`DrawSpec::texture`] carry this bit (graph keys are addresses).
+const PAINT_KEY: usize = 1 << (usize::BITS - 1);
+/// Largest side of a painted texture in the viewport.
+pub const PAINT_VIEW_SIDE: u32 = 1024;
+
 /// Side of the texture a material graph's base colour is baked into for the viewport.
 pub const TEXTURE_SIDE: u32 = 256;
 /// Most material textures kept at once; further materials show their plain colour.
@@ -79,6 +92,9 @@ pub struct GpuState {
     /// Base-colour textures of material graphs, by the graph's address (kept alive here), with
     /// the frame they were last used; `None` when the graph has no base-colour map.
     textures: HashMap<usize, (Arc<modelcraft_engine::scene::matgraph::Graph>, Option<GpuTexture>, u64)>,
+    /// Painted base colours, by object (one each: a new stroke replaces the texture), with the
+    /// paint and flat colour they show and the frame they were last used.
+    paint_textures: HashMap<u64, PaintTexture>,
     /// Smooth Cages subdivided on the GPU, by object: the cage topology, the last cage drawn and
     /// the GPU's refined mesh.
     cages: HashMap<u64, CageEntry>,
@@ -100,6 +116,7 @@ impl GpuState {
             sculpt_view: (0, Vec::new()),
             hairs: HashMap::new(),
             textures: HashMap::new(),
+            paint_textures: HashMap::new(),
             cages: HashMap::new(),
             frame: 0,
             upload_ms: 0.0,
@@ -115,6 +132,34 @@ impl GpuState {
         self.hairs.retain(|_, e| f.saturating_sub(e.used) < 30);
         self.cages.retain(|_, e| f.saturating_sub(e.used) < 30);
         self.textures.retain(|_, e| f.saturating_sub(e.2) < 120);
+        self.paint_textures.retain(|_, e| f.saturating_sub(e.used) < 120);
+    }
+
+    /// The viewport texture of object `object`'s painted base colour over `base` (linear), made
+    /// again when the paint or the colour changed; `None` when nothing is painted on it.
+    pub fn paint_texture(&mut self, object: u64, paint: &Arc<modelcraft_engine::ops::texpaint::TexturePaint>, base: [f32; 3]) -> Option<usize> {
+        use modelcraft_engine::ops::texpaint::{Channel, flatten::flatten};
+        let f = self.frame;
+        let bits = base.map(f32::to_bits);
+        let key = PAINT_KEY | (object as usize & !PAINT_KEY);
+        if let Some(e) = self.paint_textures.get_mut(&object)
+            && Arc::ptr_eq(&e.paint, paint)
+            && e.base == bits
+        {
+            e.used = f;
+            return e.texture.as_ref().map(|_| key);
+        }
+        let side = paint.size.min(PAINT_VIEW_SIDE);
+        let texture = flatten(paint, Channel::BaseColor, base, side).and_then(|v| {
+            // The viewport's shader reads the first row at v = 0; the paint keeps v = 1 there (as
+            // the path tracer reads it), so the rows go in the other way up.
+            let rgba: Vec<u8> =
+                v.chunks(side as usize).rev().flatten().flat_map(|c| [linear_to_srgb8(c[0]), linear_to_srgb8(c[1]), linear_to_srgb8(c[2]), 255]).collect();
+            self.renderer.texture(&self.rs.device, &self.rs.queue, side, side, &rgba)
+        });
+        let found = texture.is_some();
+        self.paint_textures.insert(object, PaintTexture { paint: paint.clone(), base: bits, texture, used: f });
+        found.then_some(key)
     }
 
     /// The viewport texture of a material graph's base colour, baked at [`TEXTURE_SIDE`] the first
@@ -267,7 +312,7 @@ impl GpuState {
         hair: &[HairSpec],
     ) -> Option<egui::TextureId> {
         self.target(view, size)?;
-        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, cages, rs, .. } = self;
+        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, paint_textures, cages, rs, .. } = self;
         let (target, id) = targets.get(&view)?;
         let draws = specs
             .iter()
@@ -286,7 +331,13 @@ impl GpuState {
                     patch_tint: s.patch_tint,
                     uv_checker: s.uv_checker,
                     roughness: s.roughness,
-                    texture: s.texture.and_then(|k| textures.get(&k)).and_then(|e| e.1.as_ref()),
+                    texture: s.texture.and_then(|k| {
+                        if k & PAINT_KEY != 0 {
+                            paint_textures.get(&((k & !PAINT_KEY) as u64)).and_then(|e| e.texture.as_ref())
+                        } else {
+                            textures.get(&k).and_then(|e| e.1.as_ref())
+                        }
+                    }),
                 })
             })
             .collect();

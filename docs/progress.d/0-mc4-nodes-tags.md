@@ -1,0 +1,1 @@
+| 2026-12-03 | Tags: a Smoothing tag (per-object shading angle, applied as custom normals at evaluation, so the viewport and the path tracer agree), Render tag switches for camera, reflections, shadows, matte and object ID (data and Properties; engine to follow), Remove actions for every tag kind and context-menu entries for the shared object menu; kittest by keyboard |

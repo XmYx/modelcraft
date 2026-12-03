@@ -42,6 +42,7 @@ pub mod record;
 #[cfg(test)]
 mod record_tests;
 pub mod retarget;
+pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
 pub mod shots;
@@ -52,6 +53,9 @@ pub mod spline;
 mod spline_bool;
 pub mod stage;
 pub mod template;
+pub mod texture_paint;
+#[cfg(test)]
+mod texture_paint_tests;
 pub mod trace;
 mod undo;
 mod usd_refs;
@@ -71,11 +75,13 @@ pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
+pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
 pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
 
@@ -134,6 +140,8 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod history_frame_tests;
+#[cfg(test)]
 mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
@@ -163,6 +171,8 @@ mod pose_tests;
 mod procedural_tests;
 #[cfg(test)]
 mod retarget_tests;
+#[cfg(test)]
+mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
