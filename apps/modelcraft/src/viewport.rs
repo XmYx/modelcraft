@@ -840,6 +840,7 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         brush.live_detail = crate::sculpt_ui::live_detail_edge(app, brush.radius);
         let object = app.doc.sculpt.as_ref().map(|s| s.id).unwrap_or_default();
         let mut maker = modelcraft_engine::sculpt::DabMaker::new(&brush);
+        crate::sculpt_topo_ui::check_before_stroke(app);
         app.doc.stroke_begin(brush);
         let world_hit = w.transform_point3(hit);
         for d in maker.push(hit, dir, pressure(ui)).dabs {
@@ -1145,7 +1146,7 @@ fn face_overlay(app: &mut ModelApp) -> Vec<LineVertex> {
 fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item], lines: &[LineVertex]) {
     let cam = app.views[i].camera;
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(29, 31, 34));
+    painter.rect_filled(rect, 0.0, theme::panel_deep());
     let to = |p: [f32; 3]| to_screen(&cam, rect, Vec3::from(p));
     for pair in lines.chunks(2).take(50_000) {
         if let [a, b] = pair
@@ -1191,7 +1192,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         painter.rect_stroke(
             rect.shrink(0.5),
             0.0,
-            Stroke::new(1.0, if resp.has_focus() { theme::accent() } else { Color32::from_rgb(70, 74, 80) }),
+            Stroke::new(1.0, if resp.has_focus() { theme::accent() } else { theme::palette().divider }),
             egui::StrokeKind::Inside,
         );
     }
@@ -1218,7 +1219,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
                 } else if weight > 0.0 {
                     crate::soft_ui::weight_color(weight)
                 } else {
-                    Color32::from_rgb(150, 160, 175)
+                    theme::text_dim()
                 };
                 painter.circle_filled(
                     p,
@@ -1239,7 +1240,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         && *view == i
     {
         let r = Rect::from_two_pos(*start, cur);
-        painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(232, 138, 60, 28));
+        painter.rect_filled(r, 0.0, theme::accent().gamma_multiply(0.12));
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
     }
     if app.workspace.models() {

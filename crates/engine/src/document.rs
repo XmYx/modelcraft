@@ -538,7 +538,7 @@ impl Document {
                 }
                 if made {
                     rec.push(single(cmd, created, true));
-                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
                     rec.push(single(cmd, created, false));
                 }
             }
@@ -704,6 +704,15 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptTopoPairs { id, edge, axis } => {
+                self.ensure_session(*id)?;
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                s.mesh.find_topo_pairs(edge.map(|[a, b]| (a, b)), usize::from(*axis)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                Outcome::default()
+            }
             Command::SculptDeform { id, deformer, axis, center } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -765,7 +774,7 @@ impl Document {
             }
         };
         self.log(&cmd);
-        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
             self.revision += 1;
         }
@@ -1589,6 +1598,7 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");

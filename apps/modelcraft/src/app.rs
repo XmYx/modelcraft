@@ -258,6 +258,8 @@ pub struct ModelApp {
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
     pub sculpt_groups: crate::sculpt_groups_ui::State,
+    /// The edge selected when the Sculpt workspace opened: the seed for topological symmetry.
+    pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
@@ -479,6 +481,7 @@ impl ModelApp {
             gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
+            topo_edge: None,
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
@@ -834,6 +837,7 @@ impl ModelApp {
             _ => {}
         }
         if ws == Workspace::Sculpt {
+            crate::sculpt_topo_ui::remember_edge(self);
             self.mode = SelectMode::Object;
             self.components.clear();
             self.begin_sculpt();
@@ -1118,6 +1122,8 @@ impl ModelApp {
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
             }
+            TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
+            FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),
             Symmetry => {
                 self.brush.symmetry.x = !self.brush.symmetry.x;
                 self.status = if self.brush.symmetry.x { tl!("X symmetry on") } else { tl!("X symmetry off") };
