@@ -48,8 +48,10 @@ use field::Con;
 
 /// Most input triangles one remesh takes.
 pub const MAX_INPUT_TRIANGLES: usize = 4_000_000;
-/// Most faces one remesh may aim for.
-pub const MAX_TARGET_FACES: u32 = 400_000;
+/// Most faces one remesh may aim for (larger targets are clamped to it). The remesh runs in one
+/// go and every face costs samples, time and memory; targets this large are already sampled
+/// more coarsely so the samples fit their limit.
+pub const MAX_TARGET_FACES: u32 = 50_000;
 /// Fewest faces one remesh may aim for.
 pub const MIN_TARGET_FACES: u32 = 6;
 /// Most sample triangles after splitting long edges.
@@ -58,6 +60,11 @@ const MAX_SAMPLE_TRIANGLES: usize = 8_000_000;
 const MAX_SPLIT_ROUNDS: usize = 24;
 /// Samples per edge length.
 const SAMPLES_PER_EDGE: f32 = 3.0;
+/// Most squares of the sample length that fit the surface: [`sample_length`] samples more
+/// coarsely beyond it, so the splitting stays well under [`MAX_SAMPLE_TRIANGLES`].
+const SAMPLE_AREA_BUDGET: f64 = 250_000.0;
+/// Times the sample length grows when the splitting still runs over its limit.
+const COARSER_TRIES: usize = 3;
 /// Relaxation sweeps of the result.
 const RELAX_SWEEPS: usize = 3;
 /// Largest density range: faces from a quarter to four times the base edge length.
@@ -361,8 +368,7 @@ pub fn quad_remesh_with(m: &PolyMesh, opts: &QuadRemeshOptions, progress: &mut d
     let (smin, smax) = if smin.is_finite() && smin > 0.0 && smax.is_finite() && smax >= smin { (smin, smax) } else { (1.0, 1.0) };
     let half = if opts.symmetry_x { 2.0 } else { 1.0 };
     let h = if opts.target_faces > 0 {
-        let target = opts.target_faces.clamp(MIN_TARGET_FACES, MAX_TARGET_FACES) as f64 / half;
-        (weighted / target).sqrt() as f32
+        edge_for_target(weighted, opts.target_faces, half)
     } else {
         let h = opts.edge_length;
         if !(h.is_finite() && h > 0.0) {
@@ -378,12 +384,26 @@ pub fn quad_remesh_with(m: &PolyMesh, opts: &QuadRemeshOptions, progress: &mut d
         return Err(invalid("the edge length is too large for this object: aim for more faces"));
     }
 
-    // 1. Samples and their constraints.
+    // 1. Samples and their constraints. A surface that still splits into too many samples is
+    // sampled more coarsely rather than refused.
     let bvh = TriBvh::from_mesh(&src, glam::Mat4::IDENTITY);
     let curves = project_curves(&opts.guide_curves, opts.symmetry_x, &bvh, h, smin, smax);
     let constrained = constrained_edges(&src, crease, &guides);
     let vscale = scale.clone().unwrap_or_else(|| vec![1.0; pos.len()]);
-    let (spos, stris, scon, sscale) = split_long(pos, tris, constrained, vscale, h / SAMPLES_PER_EDGE)?;
+    let mut len = sample_length(weighted, h);
+    let mut tries = 0;
+    let (spos, stris, scon, sscale) = loop {
+        match split_long(pos.clone(), tris.clone(), constrained.clone(), vscale.clone(), len) {
+            Ok(s) => break s,
+            Err(SplitError::TooMany) if tries < COARSER_TRIES => {
+                tries += 1;
+                len *= 1.5;
+            }
+            Err(SplitError::TooMany) => {
+                return Err(invalid("the object needs too many samples for this many faces: aim for fewer faces or decimate it first"));
+            }
+        }
+    };
     let mut graph = sample_graph(spos, &stris, &scon, sscale);
     if scale.is_some() {
         smooth_scale(&mut graph, SCALE_SWEEPS);
@@ -578,6 +598,28 @@ fn constrain_curves(g: &mut field::Graph, tris: &[[u32; 3]], pts: &[(Vec3, Vec3)
     }
 }
 
+/// The edge length that gives `target` faces (clamped to the limits) on a surface of `area`,
+/// `half` being 2 when only half of it is remeshed.
+fn edge_for_target(area: f64, target: u32, half: f64) -> f32 {
+    let target = target.clamp(MIN_TARGET_FACES, MAX_TARGET_FACES) as f64 / half;
+    (area / target).sqrt() as f32
+}
+
+/// The sample length for edges of `h` on a surface of `area`: a third of `h`, or longer when
+/// that would put more than [`SAMPLE_AREA_BUDGET`] samples on the surface.
+fn sample_length(area: f64, h: f32) -> f32 {
+    let fine = h / SAMPLES_PER_EDGE;
+    let coarse = (area / SAMPLE_AREA_BUDGET).sqrt() as f32;
+    if coarse.is_finite() { fine.max(coarse) } else { fine }
+}
+
+/// Why [`split_long`] stopped.
+#[derive(Debug, PartialEq)]
+enum SplitError {
+    /// The samples would pass [`MAX_SAMPLE_TRIANGLES`].
+    TooMany,
+}
+
 fn tri_area(pos: &[Vec3], t: &[u32; 3]) -> f32 {
     let p = |i: u32| pos.get(i as usize).copied().unwrap_or(Vec3::ZERO);
     (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length() * 0.5
@@ -623,7 +665,7 @@ fn split_long(
     mut con: HashSet<(u32, u32)>,
     mut scale: Vec<f32>,
     len: f32,
-) -> Result<(Vec<Vec3>, Vec<[u32; 3]>, HashSet<(u32, u32)>, Vec<f32>), OpError> {
+) -> Result<(Vec<Vec3>, Vec<[u32; 3]>, HashSet<(u32, u32)>, Vec<f32>), SplitError> {
     let len2 = len * len;
     let sorted = |a: u32, b: u32| (a.min(b), a.max(b));
     let p = |pos: &[Vec3], i: u32| pos.get(i as usize).copied().unwrap_or(Vec3::ZERO);
@@ -647,7 +689,7 @@ fn split_long(
             return Ok((pos, tris, con, scale));
         }
         if pos.len() > MAX_SAMPLE_TRIANGLES / 2 || tris.len() > MAX_SAMPLE_TRIANGLES / 4 {
-            return Err(invalid("the edge length is too small for this object"));
+            return Err(SplitError::TooMany);
         }
         // Split constraints, in a fixed order.
         let mut split: Vec<((u32, u32), u32)> = mid.iter().map(|(e, m)| (*e, *m)).collect();

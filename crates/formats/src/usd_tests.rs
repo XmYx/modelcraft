@@ -16,6 +16,7 @@ fn cube_items() -> Vec<Item> {
             transform: Transform { translation: Vec3::new(1.0, 0.0, 0.0), rotation: Quat::from_rotation_y(0.4), scale: Vec3::ONE },
             mesh: None,
             material: Material::default(),
+            surface_materials: Vec::new(),
         },
         Item {
             name: "Box".into(),
@@ -23,6 +24,7 @@ fn cube_items() -> Vec<Item> {
             transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), scale: Vec3::new(1.0, 2.0, 1.0), ..Default::default() },
             mesh: Some(cube),
             material: Material { base_color: [0.25, 0.5, 0.75, 1.0], metallic: 0.5, roughness: 0.25, ..Default::default() },
+            surface_materials: Vec::new(),
         },
     ]
 }
@@ -77,6 +79,7 @@ fn texture_coordinates_survive_with_the_v_axis_flipped_both_ways() {
         transform: Transform::default(),
         mesh: Some(Arc::new(std::mem::take(&mut cube))),
         material: Material::default(),
+        surface_materials: Vec::new(),
     }];
     let bytes = exchange::export(&items, Kind::Usda).unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();

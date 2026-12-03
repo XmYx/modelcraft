@@ -510,6 +510,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
+            || crate::matpaint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
             || crate::motion_path_ui::input(app, ui, resp, i, rect))
@@ -927,6 +928,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         app.uv.view_aspect = aspect;
     }
     let ids = drawables(app, i);
+    crate::matpaint_ui::retain_shown(&mut app.matpaint, &app.doc.scene);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
@@ -1014,6 +1016,19 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         }
         let Some(o) = app.doc.scene.get(*id) else { continue };
         let cage = cages.iter().find(|(i, _)| *i == n).map(|(_, c)| c);
+        let source = material_source(&app.doc.scene, o);
+        // A display colour wins in the viewport; else the material as the path tracer sees it:
+        // its numbers and its maps (linked material, material graph and painted channels).
+        let view = match o.display_color {
+            Some([r, g, b]) => {
+                crate::gpu::MaterialView { base_color: [r, g, b, 1.0], roughness: o.material.roughness, metallic: 0.0, emission: [0.0; 3], texture: None }
+            }
+            None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
+        };
+        // Materials painted on regions: the mesh is drawn with each region's colour as vertex
+        // colour, over a white object colour.
+        let regions = m.as_ref().and_then(|m| crate::matpaint_ui::shown_mesh(&mut app.matpaint, o, m, view.texture.is_some()));
+        let m = regions.as_ref().or(m.as_ref());
         let key = match cage {
             // Smooth shading straight from the GPU's subdivision; flat shading, or a cage the GPU
             // declines, draws the CPU's subdivided mesh.
@@ -1024,27 +1039,19 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
                     Some(if mode == DisplayMode::Flat { g.mesh_flat(&cpu) } else { g.mesh(&cpu) })
                 }
             },
-            None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
-            None => m.as_ref().map(|m| g.mesh(m)),
+            None if mode == DisplayMode::Flat => m.map(|m| g.mesh_flat(m)),
+            None => m.map(|m| g.mesh(m)),
         };
-        let source = material_source(&app.doc.scene, o);
-        // A display colour wins in the viewport; else the material as the path tracer sees it:
-        // its numbers and its maps (linked material, material graph and painted channels).
-        let view = match o.display_color {
-            Some([r, g, b]) => {
-                crate::gpu::MaterialView { base_color: [r, g, b, 1.0], roughness: o.material.roughness, metallic: 0.0, emission: [0.0; 3], texture: None }
-            }
-            None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
-        };
-        let base = view.base_color;
+        let base = if regions.is_some() && o.display_color.is_none() { [1.0, 1.0, 1.0, view.base_color[3]] } else { view.base_color };
         let spec = crate::gpu::DrawSpec {
             key,
             model: *w,
             color: base,
             selected: app.selection.contains(id) && !sculpting,
             show_mask: Some(*id) == session,
-            patch_tint: patches || paint,
-            uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
+            // Painted materials show their own colours in the Paint workspace, not patch tints.
+            patch_tint: patches || (paint && regions.is_none()),
+            uv_checker: app.uv.viewport_checker && m.is_some_and(|m| m.has_uvs()),
             roughness: view.roughness,
             metallic: view.metallic,
             emission: view.emission,

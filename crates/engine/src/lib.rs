@@ -66,6 +66,7 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod surface_materials;
 pub mod template;
 pub mod texture_paint;
 #[cfg(test)]
@@ -97,6 +98,7 @@ pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use surface_materials::SurfaceMaterialCommand;
 pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
@@ -171,6 +173,8 @@ mod implicit_tests;
 mod links_tests;
 #[cfg(test)]
 mod live_bool_tests;
+#[cfg(test)]
+mod map_settings_tests;
 #[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
@@ -253,6 +257,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod surface_materials_tests;
 #[cfg(test)]
 mod template_tests;
 #[cfg(test)]

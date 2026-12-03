@@ -1,0 +1,1 @@
+| 2026-12-03 | Quad Remesh no longer fails at large Target faces: the field goes up to 50,000 (larger targets are clamped), and a surface that would split into more samples than the limit is sampled more coarsely instead of refused ("the edge length is too small" at about 60,000 faces before); tests at 60,000, 100,000, 400,000 and the largest count |

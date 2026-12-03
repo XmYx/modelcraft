@@ -45,6 +45,7 @@ pub mod spline_gen;
 pub mod split;
 pub mod subdivide;
 pub mod subdivide_stencil;
+pub mod surface;
 pub mod texpaint;
 pub mod thicken;
 pub mod transfer;

@@ -103,7 +103,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_region` | `id`, `region` {view_proj (16 numbers, column-major, object space to clip space), points [[x, y]…] (3 to 4096 corners, each −1..1, y up), front_only?, eye? (object space)}, `action`: mask, unmask, hide, isolate |
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
-| `quad_remesh` | `id`, `target_faces?` (2000; 0 uses `edge_length`), `edge_length?`, `crease_angle?` (35 degrees; 180 for none), `guides?` (edge numbers the edge loops follow), `symmetry?` (mirror-symmetric across X = 0), `density?` (`{source: mask \| vertex_color \| weights, weights? (one per vertex of the evaluated mesh, 0..1), strength? (0..1, 1), invert?, range? (1..4, 2)}`: where the value is 1 the edges are `range^-strength` times the base length, where it is 0 `range^strength` times; a missing mask or colours, or weights of the wrong count, are refused; values that are not numbers count as 0), `guide_splines?` (spline object ids, at most 64: their curves, projected onto the surface within two edge lengths, become edge loops): a new mesh object of quads rebuilt from the evaluated surface; the source stays. Example: `{"cmd":"quad_remesh","id":1,"target_faces":1500,"density":{"source":"mask","range":3},"guide_splines":[4]}` |
+| `quad_remesh` | `id`, `target_faces?` (2000, at most 50,000; 0 uses `edge_length`), `edge_length?`, `crease_angle?` (35 degrees; 180 for none), `guides?` (edge numbers the edge loops follow), `symmetry?` (mirror-symmetric across X = 0), `density?` (`{source: mask \| vertex_color \| weights, weights? (one per vertex of the evaluated mesh, 0..1), strength? (0..1, 1), invert?, range? (1..4, 2)}`: where the value is 1 the edges are `range^-strength` times the base length, where it is 0 `range^strength` times; a missing mask or colours, or weights of the wrong count, are refused; values that are not numbers count as 0), `guide_splines?` (spline object ids, at most 64: their curves, projected onto the surface within two edge lengths, become edge loops): a new mesh object of quads rebuilt from the evaluated surface; the source stays. Example: `{"cmd":"quad_remesh","id":1,"target_faces":1500,"density":{"source":"mask","range":3},"guide_splines":[4]}` |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
 | `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
@@ -626,6 +626,24 @@ step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,
 ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
 links, and links never make a loop. The Attribute Nodes window edits the same graph.
+
+### Surface materials
+
+One command, `surface_material`: `{"cmd":"surface_material","op":"add","id":3,"name":"Rust"}`.
+An object keeps a list of materials painted on regions of its mesh; every face has a slot, 0 for
+the object's own material (`set_material`) and `k` for entry `k - 1` of the list (at most 63).
+`add` (id, name?, material?: a copy of the object's material when left out), `set` (id, slot,
+material), `rename` (id, slot, name), `delete` (id, slot: the entry goes and a
+`remove_material_slot` step puts its faces back on slot 0 and moves the slots above down one, one
+undo step) and `fill` (id, slot, faces: empty for all, spread: `faces`, `region` (the connected
+faces around each listed one that share its slot) or `patch`; stored as a `fill_material` step).
+The Material Brush records `add_step` {op: material_stroke, points [[x, y, z]…] (mesh space),
+radius, slot}: each stamp paints the face under its point and every face whose centre is within
+the radius. Faces that operations keep keep their slot; subdivision passes it to the faces it
+splits off; an operation that builds its faces anew gives each one the slot of the nearest face
+before it. Renders use each slot's whole material; GLB writes one primitive and OBJ one `usemtl`
+group per slot in use, and importing a GLB or OBJ whose parts use several materials makes them
+surface materials again. FBX, USD and 3MF write the object's own material only.
 
 ### Pose library
 

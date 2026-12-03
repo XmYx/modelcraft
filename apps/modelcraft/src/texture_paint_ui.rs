@@ -215,6 +215,7 @@ pub fn run(app: &mut ModelApp, op: Op) {
             app.texpaint.on = !app.texpaint.on;
             if app.texpaint.on {
                 app.paint.brush = true;
+                app.matpaint.tool = crate::matpaint_ui::Tool::Off;
             }
             app.status = if app.texpaint.on {
                 crate::tlf!("The brush paints texture layers: {channel}", channel = channel_name(channel))
