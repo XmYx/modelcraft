@@ -1,0 +1,1 @@
+| 2026-12-03 | Performance: a placeholder table for the pass-4 render engine against the 2026-11-17 numbers (CPU and GPU paths per second on the four scenes, adaptive sampling, instancing, mip filtering and displacement), to be measured on an idle machine; nothing measured yet |
