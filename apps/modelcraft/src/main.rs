@@ -92,6 +92,8 @@ mod demo;
 mod display_modes;
 mod dock;
 mod exchange_ui;
+#[cfg(test)]
+mod extrude_path_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
@@ -145,6 +147,9 @@ mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
 mod links_ui_tests;
+mod material_editor;
+#[cfg(test)]
+mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 mod material_ui;
@@ -153,6 +158,8 @@ mod matgraph_canvas_ui_tests;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
+#[cfg(test)]
+mod matlib_ui_tests;
 mod menus;
 #[cfg(test)]
 mod menus_tests;
@@ -319,6 +326,8 @@ mod spline_points_ui;
 mod spline_ui;
 #[cfg(test)]
 mod spline_ui_tests;
+#[cfg(test)]
+mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;

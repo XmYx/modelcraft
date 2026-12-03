@@ -17,7 +17,8 @@ Options:
   --theme <ID>               show this suite theme for this run (craft.artcraft, craft.graphite, ...)
   --mode light|dark|system   show this mode for this run
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
-                             scripts, plugins, preferences, shortcuts, palette, layers, statistics or icon-palettes
+                             scripts, plugins, preferences, shortcuts, palette, layers, statistics,
+                             icon-palettes, scene-nodes, attribute-nodes or material-nodes
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit

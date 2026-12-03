@@ -1,0 +1,1 @@
+| 2026-12-03 | Material library: Save Material to Library writes `.mcmaterial` files (material and graph, size-capped and checked on reading) into the Asset Library, which shows a rendered ball for every material and applies a ModelCraft material whole; kittest |

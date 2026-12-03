@@ -1287,6 +1287,52 @@ impl Document {
                 let e = self.eval.evaluate(&self.scene, *id);
                 out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
             }
+            Command::ExtrudeAlongSpline { id, faces, spline, segments, twist, taper, caps, individual } => {
+                let (id, spline) = (*id, *spline);
+                if !matches!(self.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+                    return invalid("extrude along a spline works on a mesh object");
+                }
+                if faces.is_empty() {
+                    return invalid("select the faces to extrude");
+                }
+                let Some(curve) = self.eval.spline(&self.scene, spline) else {
+                    return invalid("pick a spline object to extrude along");
+                };
+                if let Some(e) = &curve.error {
+                    return invalid(format!("the spline cannot be used: {e}"));
+                }
+                let Some(line) = curve.lines.iter().find(|l| l.points.len() >= 2) else {
+                    return invalid("the spline has no curve to follow");
+                };
+                // The curve as placed in the scene, in the mesh's own space, from its start.
+                let to_mesh = self.scene.world_matrix(id).inverse() * self.scene.world_matrix(spline);
+                let mut pts: Vec<glam::Vec3> = line.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                if line.closed
+                    && let Some(first) = pts.first().copied()
+                {
+                    pts.push(first);
+                }
+                let Some(path) = modelcraft_ops::extrude_path::clean_path(&pts) else {
+                    return invalid("the spline has no length to extrude along");
+                };
+                let mesh = self.eval.steps_output(&self.scene, id, usize::MAX).mesh;
+                if let Some(f) = faces.iter().find(|f| **f as usize >= mesh.face_count()) {
+                    return invalid(format!("face {f} does not exist (the mesh has {})", mesh.face_count()));
+                }
+                let op = StepOp::ExtrudeAlongPath {
+                    faces: faces.clone(),
+                    path: std::sync::Arc::new(path.iter().map(|p| p.to_array()).collect()),
+                    segments: (*segments).clamp(1, modelcraft_ops::extrude_path::MAX_PATH_SEGMENTS),
+                    twist: if twist.is_finite() { *twist } else { 0.0 },
+                    taper: if taper.is_finite() { *taper } else { 1.0 },
+                    caps: *caps,
+                    individual: *individual,
+                };
+                let sid = self.scene.fresh_id();
+                self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                let e = self.eval.evaluate(&self.scene, id);
+                out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
+            }
             Command::TransferUvs { id, source, max_distance, per_island } => {
                 let (id, source) = (*id, *source);
                 if source == id {
@@ -1659,6 +1705,11 @@ impl Document {
 
     /// The scene as export items: evaluated meshes, smooth cages replacing their inputs.
     pub fn export_items(&mut self) -> Vec<Item> {
+        self.export_items_indexed().0
+    }
+
+    /// [`Document::export_items`] and the item each exported object became.
+    pub(crate) fn export_items_indexed(&mut self) -> (Vec<Item>, std::collections::HashMap<ObjectId, usize>) {
         self.sync_sculpt();
         let order = self.scene.tree_order();
         let mut index: std::collections::HashMap<ObjectId, usize> = std::collections::HashMap::new();
@@ -1709,7 +1760,7 @@ impl Document {
                 }
             }
         }
-        items
+        (items, index)
     }
 
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
@@ -1739,16 +1790,25 @@ impl Document {
             craft_atomic_write(path, &bytes)?;
             return Ok(Vec::new());
         }
+        let usdz = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz"));
+        let mut notes = Vec::new();
         let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
-            self.usd_with_variants(convert)?
+            self.usd_with_variants(convert, (!usdz).then_some(path), &mut notes)?
+        } else if kind == Kind::Usda && !usdz {
+            // Text USD keeps file references to other USD files as references; a package must
+            // hold everything, so a .usdz copies them.
+            let (items, index) = self.export_items_indexed();
+            let (references, why) = crate::usd_refs::references(self, &index, path, convert);
+            notes.extend(why);
+            exchange::export_usd_referencing(&items, &references, convert)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
+        if usdz {
             bytes = modelcraft_formats::usd::package(&bytes)?;
         }
         craft_atomic_write(path, &bytes)?;
-        Ok(Vec::new())
+        Ok(notes)
     }
 
     /// The scene as an Alembic archive. A scene with keys or simulations is sampled at every frame
@@ -1782,19 +1842,30 @@ impl Document {
 
     /// USD text with the scene variants as a variant set: the main scene and each variant applied
     /// to a copy of the scene, exported the same way ([`exchange::export_usd_variants`]).
-    fn usd_with_variants(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+    /// With `referencing` (the exported file), file references to other USD files stay
+    /// references ([`crate::usd_refs`]); `notes` gets why others were copied.
+    fn usd_with_variants(&mut self, convert: exchange::Convert, referencing: Option<&Path>, notes: &mut Vec<String>) -> Result<Vec<u8>, EngineError> {
         self.sync_sculpt();
-        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<Vec<Item>, EngineError> {
-            let mut s = scene.clone();
-            s.switch_variant(which)?;
-            Ok(Document::from_scene(s).export_items())
-        };
-        let main = items_with(&self.scene, None)?;
+        let items_with =
+            |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<(Vec<Item>, std::collections::HashMap<ObjectId, usize>), EngineError> {
+                let mut s = scene.clone();
+                s.switch_variant(which)?;
+                Ok(Document::from_scene(s).export_items_indexed())
+            };
+        let (main, index) = items_with(&self.scene, None)?;
         let mut variants = Vec::new();
         for v in self.scene.variants.list.clone() {
-            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
+            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?.0));
         }
-        Ok(exchange::export_usd_variants(&main, &variants, convert)?)
+        let references = match referencing {
+            Some(out) => {
+                let (references, why) = crate::usd_refs::references(self, &index, out, convert);
+                notes.extend(why);
+                references
+            }
+            None => Vec::new(),
+        };
+        Ok(exchange::export_usd_variants_referencing(&main, &variants, &references, convert)?)
     }
 
     /// Replace a generator with a mesh object of what it shows ([`Command::BakeToMesh`]). Refused

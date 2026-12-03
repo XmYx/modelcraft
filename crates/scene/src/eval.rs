@@ -775,6 +775,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::extrude::extrude_edges(m, edges, *distance, *lift)
         }
+        StepOp::ExtrudeVertices { verts, width, distance } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::extrude::extrude_vertices(m, verts, *width, *distance)
+        }
+        StepOp::ExtrudeAlongPath { faces, path, segments, twist, taper, caps, individual } => {
+            edit::check_selection(faces, nf, "face")?;
+            let path: Vec<glam::Vec3> = path.iter().map(|p| glam::Vec3::from(*p)).collect();
+            let o = modelcraft_ops::extrude_path::PathOptions { segments: *segments, twist: *twist, taper: *taper, caps: *caps, individual: *individual };
+            modelcraft_ops::extrude_path::extrude_along_path(m, faces, &path, &o)
+        }
         StepOp::Inset { faces, amount } => {
             edit::check_selection(faces, nf, "face")?;
             edit::inset_faces(m, faces, *amount)

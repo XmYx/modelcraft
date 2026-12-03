@@ -1,0 +1,1 @@
+| 2026-12-02 | NURBS edge blend (T4a of the fillet): a surface between two NURBS objects' edges, tangent to both, from a cubic across the gap interpolated along the edges (`procedural blend_nurbs`, Blend NURBS Surfaces, Properties) |
