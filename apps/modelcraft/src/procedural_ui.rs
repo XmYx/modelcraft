@@ -97,7 +97,8 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
             }
             note(ui, tl!("Combines the first mesh inside with each of the others. The meshes must be closed. Move one and the result follows."));
         }
-        Generator::Fracture { pieces, seed, gap } => {
+        Generator::Fracture { pieces, seed, gap, from_points } => {
+            discrete |= ui.checkbox(from_points, tl!("Seed at the points of the second object inside")).changed();
             ui.horizontal(|ui| {
                 let name = tl!("Pieces");
                 ui.label(name.clone());
@@ -113,7 +114,16 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 set_name(ui, &r, name);
                 drags.push(r);
             });
-            note(ui, tl!("Breaks the first mesh inside into closed pieces around random points in it, each piece its own patch. The mesh must be closed."));
+            note(
+                ui,
+                tl!(
+                    "Breaks the first mesh inside into closed pieces around random points in it (or the points of the second object inside), each piece its own patch. The mesh must be closed. Split into Piece Objects makes each piece an object of its own."
+                ),
+            );
+            let action = crate::actions::Action::Proc(crate::proc_ui::ProcAction::SplitPieces);
+            if ui.button(action.label()).clicked() {
+                app.act(&ui.ctx().clone(), action);
+            }
         }
         Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
             ui.label(tl!("Text"));

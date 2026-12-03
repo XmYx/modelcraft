@@ -1181,6 +1181,38 @@ impl Document {
                 }
             }
             Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
+            Command::BindWrap { id } if matches!(self.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wire { .. }, .. })) => {
+                // A wire records its spline as it is now (its first curve), in the mesh's space.
+                let Some((mesh, target)) = self.scene.get(*id).and_then(|o| match &o.kind {
+                    ObjectKind::Deformer { target, .. } => Some((o.parent?, *target)),
+                    _ => None,
+                }) else {
+                    return invalid("a wire deformer goes under a mesh");
+                };
+                let Some(target) = target.filter(|t| self.scene.is_spline(*t)) else {
+                    return invalid("choose the spline the wire follows first");
+                };
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                let rest: Vec<glam::Vec3> = self
+                    .eval
+                    .spline(&self.scene, target)
+                    .and_then(|s| {
+                        s.lines.first().map(|l| {
+                            let mut pts: Vec<glam::Vec3> = l.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                            if let Some(first) = pts.first().copied().filter(|_| l.closed) {
+                                pts.push(first);
+                            }
+                            pts
+                        })
+                    })
+                    .unwrap_or_default();
+                if rest.len() < 2 || rest.len() > modelcraft_ops::deform::MAX_CURVE_POINTS || !rest.iter().all(|p| p.is_finite()) {
+                    return invalid("the spline has no curve the wire can follow");
+                }
+                if let ObjectKind::Deformer { deformer: Deformer::Wire { rest: r, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *r = Some(Arc::new(rest));
+                }
+            }
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),

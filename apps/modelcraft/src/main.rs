@@ -126,6 +126,9 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+mod lattice_pick_ui;
+#[cfg(test)]
+mod lattice_pick_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
@@ -336,6 +339,10 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wind_melt_ui_tests;
+#[cfg(test)]
+mod wire_ui_tests;
 #[cfg(test)]
 mod wireframe_ui_tests;
 

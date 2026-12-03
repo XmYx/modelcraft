@@ -52,3 +52,31 @@ fn a_fracture_breaks_its_cube_into_pieces_set_by_number() {
     h.run();
     assert_eq!(pieces(&mut h), 12);
 }
+
+#[test]
+fn a_fracture_is_split_into_piece_objects_from_the_palette_and_its_properties() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Fracture");
+    let id = h.state().selection[0];
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Seed at the points of the second object inside");
+    let made = {
+        let s = h.state_mut();
+        let m = s.doc.eval.evaluate(&s.doc.scene, id).mesh;
+        (0..m.face_count() as u32).map(|f| m.patch(f)).collect::<std::collections::BTreeSet<u32>>().len()
+    };
+    h.get_by_role_and_label(Role::Button, "Split into Piece Objects").click();
+    h.run();
+    h.run();
+    let group = h.state().doc.scene.objects().iter().find(|o| o.name.ends_with("pieces")).map(|o| o.id).expect("a group of pieces");
+    assert_eq!(h.state().doc.scene.children(group).len(), made);
+    assert!(!h.state().doc.scene.get(id).unwrap().visible);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(h.state().doc.scene.get(group).is_none());
+    // The palette does the same with the fracture selected.
+    h.state_mut().select_only(id);
+    palette(&mut h, "Split into Piece Objects");
+    assert!(h.state().doc.scene.objects().iter().any(|o| o.name.ends_with("pieces")));
+}
