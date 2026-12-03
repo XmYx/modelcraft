@@ -776,6 +776,19 @@ pub enum StepOp {
     SetCornerNormals {
         normals: Arc<Vec<[f32; 3]>>,
     },
+    /// A boolean of the selected faces. Without a `cutter` the selected faces act on the rest of
+    /// the mesh; with one (another object's surface, kept in this mesh's space) the cutter acts
+    /// on the selected faces and the other faces stay as they are. An open cutter stands for the
+    /// side its normals point to; `slice` keeps both sides as separate shells and `caps` closes
+    /// the cut with the cutting faces.
+    BooleanFaces {
+        faces: Vec<u32>,
+        mode: modelcraft_ops::boolean::CutOp,
+        #[serde(default = "yes", skip_serializing_if = "bool_is_true")]
+        caps: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cutter: Option<Arc<PolyMesh>>,
+    },
     /// Lay the selected chains of UV edges on the line between their ends.
     StraightenUvs {
         #[serde(default)]
@@ -957,6 +970,8 @@ impl StepOp {
             StepOp::SetPositions { .. } => "Transfer positions",
             StepOp::SetCornerNormals { .. } => "Transfer normals",
             StepOp::StraightenUvs { .. } => "Straighten UVs",
+            StepOp::BooleanFaces { cutter: None, .. } => "Boolean with selection",
+            StepOp::BooleanFaces { .. } => "Boolean with object",
         }
     }
     pub fn heap_bytes(&self) -> usize {
@@ -987,6 +1002,7 @@ impl StepOp {
             StepOp::SetPositions { positions } => positions.len() * 12,
             StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
+            StepOp::BooleanFaces { faces, cutter, .. } => faces.len() * 4 + cutter.as_ref().map_or(0, |c| c.heap_bytes()),
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
