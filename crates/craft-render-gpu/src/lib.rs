@@ -1307,6 +1307,7 @@ mod visibility_tests;
 
 #[cfg(test)]
 mod light_link_tests;
+#[cfg(test)]
 mod subsurface_tests;
 
 #[cfg(test)]
