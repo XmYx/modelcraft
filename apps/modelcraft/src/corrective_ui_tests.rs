@@ -65,7 +65,7 @@ fn a_corrective_is_made_from_a_posed_copy_and_tuned_by_keyboard() {
     {
         let app = h.state_mut();
         if let ObjectKind::Mesh { source: Source::Mesh { mesh: m }, .. } = &mut app.doc.scene.edit(copy).unwrap().kind {
-            let moved: Vec<Vec3> = m.positions().iter().map(|p| if p.length() < 0.8 { *p * 1.2 } else { *p }).collect();
+            let moved: Vec<Vec3> = m.positions().iter().map(|p| *p * 1.2).collect();
             Arc::make_mut(m).set_positions(&moved).unwrap();
         }
     }
