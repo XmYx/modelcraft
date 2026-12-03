@@ -140,7 +140,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
 }
 
 fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(RichText::new(tl!("A character set keys the attributes of several objects together, whatever is selected.")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("A character set keys the attributes of several objects together, whatever is selected.")).color(theme::text_dim()).small());
     ui.horizontal(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut app.characters.name).hint_text(tl!("Set name")).desired_width(170.0));
         set_name(ui, &r, tl!("Set name"));
@@ -156,7 +156,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     let rows: Vec<(String, usize, usize)> =
         app.doc.scene.character_sets.iter().take(MAX_ROWS).map(|s| (s.name.clone(), s.members.len(), s.attribute_count())).collect();
     if rows.is_empty() {
-        ui.label(RichText::new(tl!("No character sets yet. Select the controls of a character and make one.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No character sets yet. Select the controls of a character and make one.")).color(theme::text_dim()));
     }
     let mut pick: Option<(usize, u8)> = None;
     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -164,7 +164,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(name.clone());
                 ui.label(
-                    RichText::new(crate::tlf!("{objects} objects, {count} attributes", objects = *objects, count = *attrs)).color(theme::TEXT_DIM).small(),
+                    RichText::new(crate::tlf!("{objects} objects, {count} attributes", objects = *objects, count = *attrs)).color(theme::text_dim()).small(),
                 );
                 for (n, label) in [
                     (0u8, crate::tlf!("Select {name}", name = name)),
