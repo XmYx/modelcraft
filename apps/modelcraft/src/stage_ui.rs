@@ -28,10 +28,12 @@ pub enum StageAction {
     StopLookingThrough,
     /// Renders look through the selected camera.
     UseForRender,
+    /// The next click in a viewport sets the selected (or the render) camera's focus distance.
+    PickFocus,
 }
 
 impl StageAction {
-    pub const ALL: [StageAction; 11] = [
+    pub const ALL: [StageAction; 12] = [
         StageAction::AddLight(LightKind::Point),
         StageAction::AddLight(LightKind::Spot),
         StageAction::AddLight(LightKind::Area),
@@ -43,6 +45,7 @@ impl StageAction {
         StageAction::LookThrough,
         StageAction::StopLookingThrough,
         StageAction::UseForRender,
+        StageAction::PickFocus,
     ];
 
     pub fn label(self) -> String {
@@ -58,6 +61,7 @@ impl StageAction {
             StageAction::LookThrough => tl!("Look Through Selected Camera"),
             StageAction::StopLookingThrough => tl!("Stop Looking Through Camera"),
             StageAction::UseForRender => tl!("Render Through Selected Camera"),
+            StageAction::PickFocus => tl!("Pick Focus"),
         }
     }
 
@@ -74,6 +78,7 @@ impl StageAction {
             StageAction::LookThrough => "view.look_through_camera",
             StageAction::StopLookingThrough => "view.stop_looking_through_camera",
             StageAction::UseForRender => "render.use_camera",
+            StageAction::PickFocus => "render.pick_focus",
         }
     }
 
@@ -135,6 +140,7 @@ pub fn act(app: &mut ModelApp, a: StageAction) {
             }
             None => app.status = tl!("Select a camera first"),
         },
+        StageAction::PickFocus => crate::focus_pick_ui::start(app),
     }
 }
 
@@ -612,7 +618,20 @@ pub fn camera_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, camera
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.sensor_height, 0.1, 1.0..=200.0, tl!("Sensor height (mm)"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.near, 0.01, 0.0001..=100_000.0, tl!("Near clip"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.far, 1.0, 0.001..=10_000_000.0, tl!("Far clip"))));
-    ui.horizontal(|ui| drags.push(drag(ui, &mut q.focus_distance, 0.02, 0.001..=1_000_000.0, tl!("Focus distance"))));
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut q.focus_distance, 0.02, 0.001..=1_000_000.0, tl!("Focus distance")));
+        let waiting = app.focus_pick == Some(id);
+        let label = if waiting { tl!("Cancel Pick Focus") } else { tl!("Pick Focus") };
+        let r = ui.button(label).on_hover_text(tl!("The next click in a viewport focuses this camera on the surface there"));
+        if r.clicked() {
+            if waiting {
+                crate::focus_pick_ui::start(app);
+            } else {
+                app.focus_pick = Some(id);
+                app.status = tl!("Click the surface to focus on. Escape cancels.");
+            }
+        }
+    });
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.f_stop, 0.05, 0.0..=64.0, tl!("Aperture (f-stop, 0 for no blur)"))));
     ui.horizontal(|ui| {
         let mut blades = q.blades as f32;

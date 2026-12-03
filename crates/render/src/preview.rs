@@ -26,7 +26,7 @@ pub fn material_ball(material: &Material, size: u32, samples: u32, cancel: &Atom
     let ball = scene.add("Preview", ObjectKind::Mesh { source: Source::Primitive { primitive }, steps: Vec::new() }, None).map_err(|e| e.to_string())?;
     scene.edit(ball).map_err(|e| e.to_string())?.material = material.clone();
     let camera = Camera { yaw: 0.5, pitch: 0.3, distance: 3.4, ..Camera::default() };
-    let options = ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 1.0, scene_camera: false, previous_world: None };
+    let options = ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 1.0, scene_camera: false, previous_world: None, shutter: None };
     let built = export_builder(&scene, &mut Evaluator::new(), &camera, &options).map_err(|e| e.to_string())?.build();
     let settings = RenderSettings { width: size, height: size, ..RenderSettings::default() };
     let (film, _) = render_film(built, settings, samples, Device::Cpu, cancel)?;

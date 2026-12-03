@@ -17,7 +17,9 @@ use std::thread::JoinHandle;
 
 use egui::{Key, RichText};
 use modelcraft_engine::scene::ObjectId;
-use modelcraft_engine::scene::stage::{BucketOrder, MAX_BUCKET, MAX_SIDE, MAX_TIME_LIMIT, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{
+    BucketOrder, MAX_BUCKET, MAX_SHUTTER, MAX_SIDE, MAX_TIME_LIMIT, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ShutterOffset, ViewTransform,
+};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::batch::{self, Frame, Job, Progress};
 use modelcraft_render::trace::Lighting;
@@ -577,6 +579,43 @@ fn bucket_order_label(o: BucketOrder) -> String {
 }
 
 /// Adaptive sampling, the time limit and buckets: how a render spends its samples.
+fn shutter_offset_label(o: ShutterOffset) -> String {
+    match o {
+        ShutterOffset::Centred => tl!("Centred on the frame"),
+        ShutterOffset::Opening => tl!("Opening at the frame"),
+    }
+}
+
+/// Motion blur: the shutter's length and where it sits around the frame.
+fn motion_blur_section(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    ui.horizontal(|ui| {
+        ui.label(tl!("Shutter (frames, 0 for no motion blur)"));
+        let r = ui.add(egui::DragValue::new(&mut c.shutter).speed(0.01).range(0.0..=MAX_SHUTTER).max_decimals(3));
+        set_name(ui, &r, tl!("Shutter (frames, 0 for no motion blur)"));
+        commit(app, &r, c);
+    });
+    ui.add_enabled_ui(c.shutter > 0.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Shutter opens"));
+            let r = egui::ComboBox::from_id_salt("render-shutter-offset").selected_text(shutter_offset_label(c.shutter_offset)).show_ui(ui, |ui| {
+                for o in ShutterOffset::ALL {
+                    ui.selectable_value(&mut c.shutter_offset, o, shutter_offset_label(o));
+                }
+            });
+            set_name(ui, &r.response, tl!("Shutter opens"));
+            if c.shutter_offset != app.doc.scene.render.shutter_offset {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+                r.response.request_focus();
+            }
+        });
+    });
+    ui.label(
+        RichText::new(tl!("Objects that move or change shape, and a moving camera, blur over this part of a frame. 0.5 is a common film look."))
+            .color(theme::text_dim())
+            .small(),
+    );
+}
+
 fn sampling_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
     let r = ui
         .checkbox(&mut c.adaptive, tl!("Adaptive sampling"))
@@ -633,6 +672,8 @@ fn sampling_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
             }
         });
     });
+    ui.separator();
+    motion_blur_section(app, ui, c);
     ui.label(RichText::new(tl!("These apply to the Render View and to frames written to files.")).color(theme::text_dim()).small());
 }
 

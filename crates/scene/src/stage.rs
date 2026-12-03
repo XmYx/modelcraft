@@ -417,6 +417,35 @@ impl ViewTransform {
     }
 }
 
+/// Where the shutter's open time sits around a frame (motion blur).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShutterOffset {
+    /// Open from half the shutter before the frame to half after it.
+    #[default]
+    Centred,
+    /// Open at the frame, closing the shutter's length after it.
+    Opening,
+}
+
+impl ShutterOffset {
+    pub const ALL: [ShutterOffset; 2] = [ShutterOffset::Centred, ShutterOffset::Opening];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ShutterOffset::Centred => "centred",
+            ShutterOffset::Opening => "opening",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ShutterOffset> {
+        ShutterOffset::ALL.into_iter().find(|o| o.id() == id)
+    }
+}
+
+/// Longest shutter, in frames.
+pub const MAX_SHUTTER: f32 = 1.0;
+
 /// The order in which a bucket render fills the picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -506,6 +535,27 @@ pub struct RenderConfig {
     pub buckets: bool,
     pub bucket_size: u32,
     pub bucket_order: BucketOrder,
+    /// Motion blur: how long the shutter stays open, as a fraction of a frame (0: off, the
+    /// default; at most [`MAX_SHUTTER`]). Moving and deforming objects and a moving camera blur.
+    pub shutter: f32,
+    /// When the shutter is open around the frame.
+    pub shutter_offset: ShutterOffset,
+}
+
+impl RenderConfig {
+    /// The frames (fractional) at which the shutter opens and closes around `frame`, or `None`
+    /// when motion blur is off.
+    pub fn shutter_interval(&self, frame: f64) -> Option<(f64, f64)> {
+        let s = self.sanitized().shutter;
+        if s <= 0.0 || !frame.is_finite() {
+            return None;
+        }
+        let s = f64::from(s);
+        Some(match self.shutter_offset {
+            ShutterOffset::Centred => (frame - s * 0.5, frame + s * 0.5),
+            ShutterOffset::Opening => (frame, frame + s),
+        })
+    }
 }
 
 impl Default for RenderConfig {
@@ -537,6 +587,8 @@ impl Default for RenderConfig {
             buckets: false,
             bucket_size: 64,
             bucket_order: BucketOrder::Spiral,
+            shutter: 0.0,
+            shutter_offset: ShutterOffset::Centred,
         }
     }
 }
@@ -591,6 +643,9 @@ impl RenderConfig {
             buckets: self.buckets,
             bucket_size: self.bucket_size.clamp(MIN_BUCKET, MAX_BUCKET),
             bucket_order: self.bucket_order,
+            // Very short shutters are no blur at all.
+            shutter: if self.shutter.is_finite() && self.shutter >= 1e-4 { self.shutter.min(MAX_SHUTTER) } else { 0.0 },
+            shutter_offset: self.shutter_offset,
         }
     }
 
@@ -672,6 +727,26 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shutter_is_off_by_default_clamped_and_saved() {
+        let d = RenderConfig::default();
+        assert_eq!((d.shutter, d.shutter_interval(10.0)), (0.0, None));
+        let c = RenderConfig { shutter: 0.5, ..Default::default() };
+        assert_eq!(c.shutter_interval(10.0), Some((9.75, 10.25)));
+        let o = RenderConfig { shutter: 0.5, shutter_offset: ShutterOffset::Opening, ..Default::default() };
+        assert_eq!(o.shutter_interval(10.0), Some((10.0, 10.5)));
+        for bad in [f32::NAN, -1.0, f32::NEG_INFINITY, 1e-6] {
+            assert_eq!(RenderConfig { shutter: bad, ..Default::default() }.sanitized().shutter, 0.0, "{bad}");
+        }
+        assert_eq!(RenderConfig { shutter: 7.0, ..Default::default() }.sanitized().shutter, MAX_SHUTTER);
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains(r#""shutter":0.5"#) && json.contains(r#""shutter_offset":"opening""#), "{json}");
+        let back: RenderConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        let old: RenderConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!((old.shutter, old.shutter_offset), (0.0, ShutterOffset::Centred));
+    }
 
     #[test]
     fn hostile_values_are_clamped() {
