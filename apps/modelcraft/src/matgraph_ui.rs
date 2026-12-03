@@ -2,10 +2,14 @@
 //!
 //! The window has a **material strip** (every surface of the scene, with its colour; click one to
 //! work on it, or copy the active one to the selection), and below it the **node editor** for the
-//! active object's material graph ([`modelcraft_matgraph`]): a breadcrumb, a node picker with
-//! search, and one card per node with a thumbnail of what it makes, its settings, and for each
-//! input a list to choose which node feeds it. Linking is by those lists, so it needs no dragging
-//! and every part is in the accessibility tree.
+//! active object's material graph ([`modelcraft_matgraph`]), shown one of two ways:
+//! - **Canvas** (the default): the nodes on the shared node canvas ([`crate::node_editor`]),
+//!   joined by wires, linked by dragging or from the keyboard, added from the searchable node
+//!   browser (Shift+A); the selected node's card is above the canvas. Where a node sits is saved
+//!   in the graph and never changes what it makes.
+//! - **Cards**: a breadcrumb, a node picker with search, and one card per node with a thumbnail of
+//!   what it makes, its settings, and for each input a list to choose which node feeds it.
+//!   Linking is by those lists, so it needs no dragging.
 //!
 //! Every edit is a `SetMaterial` command carrying the new graph, so it is undoable and saved with
 //! the project; the render engine reads the graph as maps ([`modelcraft_render::trace`]).
@@ -14,11 +18,12 @@ use std::sync::Arc;
 
 use egui::{Key, RichText};
 use modelcraft_engine::Command;
-use modelcraft_engine::scene::matgraph::{Blend, Graph, GraphError, MathOp, NodeId, NodeKind};
+use modelcraft_engine::scene::matgraph::{Blend, Graph, GraphError, MAX_NODES, MathOp, NodeId, NodeKind};
 use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
+use crate::node_editor::{Edit as NodeEdit, Entry, GraphSource, Limits, Link, NodeInfo, Part};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -127,6 +132,22 @@ pub struct MaterialUi {
     pub(crate) drafts: std::collections::HashMap<NodeId, String>,
     /// Pictures read for thumbnails, kept while the window is open.
     images: Option<FileImages>,
+    /// How the graph is shown: on the node canvas (the default) or as a column of cards.
+    pub view: MatView,
+    /// The node canvas's view state (pan, zoom, focus, a link being made).
+    pub canvas: crate::node_editor::NodeEditor,
+    /// Why the last change was refused, shown until the next change.
+    message: String,
+}
+
+/// How the Material Nodes window shows the graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MatView {
+    /// Nodes on a canvas joined by wires ([`crate::node_editor`]), the selected node's card above.
+    #[default]
+    Canvas,
+    /// One card per node, inputs chosen from lists.
+    Cards,
 }
 
 /// The thumbnails of one graph, kept while the graph does not change.
@@ -374,7 +395,7 @@ fn settings(ui: &mut egui::Ui, nid: NodeId, kind: &NodeKind, drags: &mut Vec<egu
 fn thumbnails(app: &mut ModelApp, ctx: &egui::Context, id: ObjectId, graph: &Graph) {
     let now = ctx.input(|i| i.time);
     let dragging = ctx.input(|i| i.pointer.any_down());
-    let fresh = app.materials.thumbs.as_ref().is_some_and(|t| t.object == id && (t.graph == *graph || (dragging && now - t.made < DRAG_REFRESH)));
+    let fresh = app.materials.thumbs.as_ref().is_some_and(|t| t.object == id && (t.graph.same_output(graph) || (dragging && now - t.made < DRAG_REFRESH)));
     if fresh {
         if dragging {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_REFRESH));
@@ -405,6 +426,10 @@ fn thumbnails(app: &mut ModelApp, ctx: &egui::Context, id: ObjectId, graph: &Gra
 
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let m = &mut app.materials;
+    // Esc cancels a link being made or closes the node browser first.
+    if m.view == MatView::Canvas && m.canvas.wants_escape() {
+        return false;
+    }
     if m.open && m.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         if m.picker {
             m.picker = false;
@@ -515,98 +540,84 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     thumbnails(app, ctx, id, &graph);
     let mut g = (*graph).clone();
     let mut error: Option<GraphError> = None;
+    let view = app.materials.view;
     ui.horizontal(|ui| {
-        let r = ui.button(tl!("Add Node…"));
-        if std::mem::take(&mut app.materials.focus_pending) {
-            r.request_focus();
+        for (v, label) in [(MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
+            let r = ui.selectable_label(view == v, label.clone());
+            set_name(ui, &r, crate::tlf!("Show the graph as {view}", view = label));
+            if r.clicked() {
+                app.materials.view = v;
+            }
         }
-        if r.clicked() {
-            app.materials.picker = !app.materials.picker;
-            app.materials.picker_focus = app.materials.picker;
-            app.materials.query.clear();
+        ui.separator();
+        if view == MatView::Cards {
+            let r = ui.button(tl!("Add Node…"));
+            if std::mem::take(&mut app.materials.focus_pending) {
+                r.request_focus();
+            }
+            if r.clicked() {
+                app.materials.picker = !app.materials.picker;
+                app.materials.picker_focus = app.materials.picker;
+                app.materials.query.clear();
+            }
         }
         if ui.button(tl!("Remove Material Graph")).clicked() {
             act(app, MatAction::RemoveGraph);
         }
     });
-    if app.materials.picker {
+    if view == MatView::Cards && app.materials.picker {
         picker(app, ui, &mut g, &mut error);
     }
     let mut drags: Vec<egui::Response> = Vec::new();
     // Adding a node from the picker is a whole change, not a drag.
     let mut discrete = g != *graph;
     let mut remove = None;
-    let ids: Vec<NodeId> = g.nodes.iter().map(|n| n.id).collect();
-    egui::ScrollArea::both().id_salt("material-cards").show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for nid in ids {
-                let Some(node) = g.get(nid).cloned() else { continue };
-                let selected = app.materials.selected == Some(nid);
-                egui::Frame::group(ui.style())
-                    .stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else { theme::TEXT_DIM }))
-                    .show(ui, |ui| {
-                        ui.set_width(210.0);
-                        ui.horizontal(|ui| {
-                            if let Some(t) = &app.materials.thumbs
-                                && let Some((_, tex)) = t.images.iter().find(|(i, _)| *i == nid)
-                            {
-                                let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), egui::vec2(THUMB as f32, THUMB as f32))));
-                                ui.ctx().accesskit_node_builder(r.id, |n| {
-                                    n.set_role(egui::accesskit::Role::Image);
-                                    n.set_label(crate::tlf!("Preview of {name}", name = node.name));
-                                });
-                            }
-                            ui.vertical(|ui| {
-                                let r = ui.selectable_label(selected, RichText::new(&node.name).strong());
-                                set_name(ui, &r, crate::tlf!("Node {name}, {kind}", name = node.name, kind = kind_title(&node.kind)));
-                                if r.clicked() {
-                                    app.materials.selected = Some(nid);
-                                }
-                                ui.label(RichText::new(kind_title(&node.kind)).color(theme::TEXT_DIM).small());
-                            });
-                        });
-                        // Where each input comes from, chosen from a list.
-                        for (port, input) in node.kind.inputs().iter().enumerate() {
-                            let title = input_title(input);
-                            let current = node.inputs.get(port).copied().flatten();
-                            let shown = current.and_then(|c| g.get(c)).map_or_else(|| tl!("none"), |n| format!("{} {}", n.name, n.id));
-                            ui.horizontal(|ui| {
-                                ui.label(title.clone());
-                                let r = egui::ComboBox::from_id_salt(("mat-link", nid, port)).selected_text(shown).show_ui(ui, |ui| {
-                                    if ui.selectable_label(current.is_none(), tl!("none")).clicked() && current.is_some() {
-                                        let _ = g.link(nid, port, None);
-                                        discrete = true;
-                                    }
-                                    for (src, name) in sources(&g, nid, port) {
-                                        if ui.selectable_label(current == Some(src), name).clicked() && current != Some(src) {
-                                            match g.link(nid, port, Some(src)) {
-                                                Ok(()) => discrete = true,
-                                                Err(e) => error = Some(e),
-                                            }
-                                        }
-                                    }
-                                });
-                                set_name(ui, &r.response, crate::tlf!("{input} of {name}", input = title, name = node.name));
-                            });
-                        }
-                        let edit = settings(ui, nid, &node.kind, &mut drags, &mut app.materials.drafts);
-                        if let Some(k) = edit.kind {
-                            match g.set(nid, k) {
-                                Ok(()) => discrete |= edit.discrete,
-                                Err(e) => error = Some(e),
-                            }
-                        }
-                        if !matches!(node.kind, NodeKind::Surface { .. }) {
-                            let r = ui.button(tl!("Remove"));
-                            set_name(ui, &r, crate::tlf!("Remove {name}", name = node.name));
-                            if r.clicked() {
-                                remove = Some(nid);
-                            }
-                        }
-                    });
+    match view {
+        MatView::Cards => {
+            let ids: Vec<NodeId> = g.nodes.iter().map(|n| n.id).collect();
+            egui::ScrollArea::both().id_salt("material-cards").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for nid in ids {
+                        let Some(node) = g.get(nid).cloned() else { continue };
+                        card(app, ui, &mut g, nid, &node, &mut Pending { discrete: &mut discrete, error: &mut error, drags: &mut drags, remove: &mut remove });
+                    }
+                });
+            });
+        }
+        MatView::Canvas => {
+            if std::mem::take(&mut app.materials.focus_pending) {
+                app.materials.canvas.focus(Part::Canvas);
             }
-        });
-    });
+            // The selected node's card above the canvas: its settings and input lists.
+            match app.materials.selected.and_then(|n| g.get(n).cloned()) {
+                Some(node) => {
+                    egui::ScrollArea::vertical().id_salt("material-selected-card").max_height(ui.available_height() * 0.4).show(ui, |ui| {
+                        card(
+                            app,
+                            ui,
+                            &mut g,
+                            node.id,
+                            &node,
+                            &mut Pending { discrete: &mut discrete, error: &mut error, drags: &mut drags, remove: &mut remove },
+                        );
+                    });
+                }
+                None => {
+                    ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::TEXT_DIM).small());
+                }
+            }
+            ui.separator();
+            app.materials.canvas.selected = app.materials.selected.map(u64::from);
+            let edits = app.materials.canvas.show(ui, "material-canvas", &MatSource { graph: &g }, Limits { max_nodes: MAX_NODES, max_links: MAX_NODES * 5 });
+            app.materials.selected = app.materials.canvas.selected.and_then(|n| NodeId::try_from(n).ok());
+            for e in edits {
+                if let Err(e) = apply_canvas_edit(app, &mut g, e, &mut remove) {
+                    error = Some(e);
+                }
+                discrete = true;
+            }
+        }
+    }
     if let Some(nid) = remove
         && g.remove(nid).is_ok()
     {
@@ -624,12 +635,176 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             crate::panels::commit_edit(app, r, |o| o.material = material.clone(), || Command::SetMaterial { id, material: material.clone() }, id);
         }
     }
-    let line = match error {
-        Some(e) => crate::tlf!("Not changed: {error}", error = e),
-        None => String::new(),
-    };
-    let r = ui.label(RichText::new(line).color(theme::TEXT));
+    // A refusal stays until the next change, so it can be read.
+    match error {
+        Some(e) => app.materials.message = crate::tlf!("Not changed: {error}", error = e),
+        None if changed => app.materials.message.clear(),
+        None => {}
+    }
+    let r = ui.label(RichText::new(app.materials.message.clone()).color(theme::TEXT));
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
+}
+
+/// The material graph as the node canvas sees it.
+struct MatSource<'a> {
+    graph: &'a Graph,
+}
+
+fn node_id(id: u64) -> Option<NodeId> {
+    NodeId::try_from(id).ok()
+}
+
+impl GraphSource for MatSource<'_> {
+    fn nodes(&self) -> Vec<NodeInfo> {
+        self.graph
+            .nodes
+            .iter()
+            .map(|n| NodeInfo {
+                id: u64::from(n.id),
+                title: n.name.clone(),
+                kind: kind_title(&n.kind),
+                inputs: n.kind.inputs().iter().map(|i| input_title(i)).collect(),
+                // The surface is where the graph ends; every other node makes one colour.
+                outputs: if matches!(n.kind, NodeKind::Surface { .. }) { Vec::new() } else { vec![tl!("Out")] },
+                pos: n.pos,
+            })
+            .collect()
+    }
+
+    fn links(&self) -> Vec<Link> {
+        self.graph
+            .nodes
+            .iter()
+            .flat_map(|n| {
+                n.inputs.iter().enumerate().filter_map(move |(k, f)| f.map(|f| Link { from: u64::from(f), output: 0, to: u64::from(n.id), input: k }))
+            })
+            .collect()
+    }
+
+    fn can_link(&self, l: &Link) -> bool {
+        match (node_id(l.from), node_id(l.to)) {
+            (Some(f), Some(t)) => l.output == 0 && self.graph.can_link(t, l.input, f),
+            _ => false,
+        }
+    }
+
+    fn catalog(&self) -> Vec<Entry> {
+        NodeKind::IDS
+            .iter()
+            .filter(|id| **id != "surface")
+            .filter_map(|id| {
+                let kind = NodeKind::default_of(id)?;
+                let category = match *id {
+                    "value" | "colour" => tl!("Values"),
+                    "noise" | "ramp" | "image" => tl!("Patterns"),
+                    "mix" | "math" => tl!("Combine"),
+                    _ => tl!("Surface"),
+                };
+                Some(Entry { id: (*id).to_string(), title: kind_title(&kind), category })
+            })
+            .collect()
+    }
+}
+
+/// Apply one canvas edit to `g` (a removal is left in `remove` for the caller).
+fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit, remove: &mut Option<NodeId>) -> Result<(), GraphError> {
+    let id = |n: u64| node_id(n).ok_or(GraphError::NoNode(NodeId::MAX));
+    match e {
+        NodeEdit::Add { kind, pos } => {
+            let k = NodeKind::default_of(&kind).ok_or_else(|| GraphError::Invalid(format!("no node kind {kind}")))?;
+            let new = g.add(k)?;
+            g.place(new, Some(pos))?;
+            app.materials.selected = Some(new);
+        }
+        NodeEdit::Remove(n) => {
+            let n = id(n)?;
+            if g.get(n).is_some_and(|x| matches!(x.kind, NodeKind::Surface { .. })) {
+                return Err(GraphError::Invalid(tl!("the surface node stays")));
+            }
+            *remove = Some(n);
+        }
+        NodeEdit::Link(l) => g.link(id(l.to)?, l.input, Some(id(l.from)?))?,
+        NodeEdit::Unlink { to, input } => g.link(id(to)?, input, None)?,
+        NodeEdit::Move { node, pos } => g.place(id(node)?, Some(pos))?,
+    }
+    Ok(())
+}
+
+/// What a card's edits leave for the caller to apply.
+struct Pending<'a> {
+    discrete: &'a mut bool,
+    error: &'a mut Option<GraphError>,
+    drags: &'a mut Vec<egui::Response>,
+    remove: &'a mut Option<NodeId>,
+}
+
+/// One node's card: its thumbnail and name, a list per input choosing the node that feeds it,
+/// its settings and a Remove button. Edits go into `g`.
+fn card(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, nid: NodeId, node: &modelcraft_engine::scene::matgraph::Node, p: &mut Pending) {
+    let selected = app.materials.selected == Some(nid);
+    egui::Frame::group(ui.style()).stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else { theme::TEXT_DIM })).show(
+        ui,
+        |ui| {
+            ui.set_width(210.0);
+            ui.horizontal(|ui| {
+                if let Some(t) = &app.materials.thumbs
+                    && let Some((_, tex)) = t.images.iter().find(|(i, _)| *i == nid)
+                {
+                    let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), egui::vec2(THUMB as f32, THUMB as f32))));
+                    ui.ctx().accesskit_node_builder(r.id, |n| {
+                        n.set_role(egui::accesskit::Role::Image);
+                        n.set_label(crate::tlf!("Preview of {name}", name = node.name));
+                    });
+                }
+                ui.vertical(|ui| {
+                    let r = ui.selectable_label(selected, RichText::new(&node.name).strong());
+                    set_name(ui, &r, crate::tlf!("Node {name}, {kind}", name = node.name, kind = kind_title(&node.kind)));
+                    if r.clicked() {
+                        app.materials.selected = Some(nid);
+                    }
+                    ui.label(RichText::new(kind_title(&node.kind)).color(theme::TEXT_DIM).small());
+                });
+            });
+            // Where each input comes from, chosen from a list.
+            for (port, input) in node.kind.inputs().iter().enumerate() {
+                let title = input_title(input);
+                let current = node.inputs.get(port).copied().flatten();
+                let shown = current.and_then(|c| g.get(c)).map_or_else(|| tl!("none"), |n| format!("{} {}", n.name, n.id));
+                ui.horizontal(|ui| {
+                    ui.label(title.clone());
+                    let r = egui::ComboBox::from_id_salt(("mat-link", nid, port)).selected_text(shown).show_ui(ui, |ui| {
+                        if ui.selectable_label(current.is_none(), tl!("none")).clicked() && current.is_some() {
+                            let _ = g.link(nid, port, None);
+                            *p.discrete = true;
+                        }
+                        for (src, name) in sources(g, nid, port) {
+                            if ui.selectable_label(current == Some(src), name).clicked() && current != Some(src) {
+                                match g.link(nid, port, Some(src)) {
+                                    Ok(()) => *p.discrete = true,
+                                    Err(e) => *p.error = Some(e),
+                                }
+                            }
+                        }
+                    });
+                    set_name(ui, &r.response, crate::tlf!("{input} of {name}", input = title, name = node.name));
+                });
+            }
+            let edit = settings(ui, nid, &node.kind, p.drags, &mut app.materials.drafts);
+            if let Some(k) = edit.kind {
+                match g.set(nid, k) {
+                    Ok(()) => *p.discrete |= edit.discrete,
+                    Err(e) => *p.error = Some(e),
+                }
+            }
+            if !matches!(node.kind, NodeKind::Surface { .. }) {
+                let r = ui.button(tl!("Remove"));
+                set_name(ui, &r, crate::tlf!("Remove {name}", name = node.name));
+                if r.clicked() {
+                    *p.remove = Some(nid);
+                }
+            }
+        },
+    );
 }
 
 fn picker(app: &mut ModelApp, ui: &mut egui::Ui, g: &mut Graph, error: &mut Option<GraphError>) {
