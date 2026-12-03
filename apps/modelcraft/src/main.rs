@@ -123,6 +123,9 @@ mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
+mod focus_pick_ui;
+#[cfg(test)]
+mod focus_pick_ui_tests;
 mod formula_field;
 #[cfg(test)]
 mod formula_field_tests;
@@ -256,6 +259,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod projection_paint_ui;
+#[cfg(test)]
+mod projection_paint_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;

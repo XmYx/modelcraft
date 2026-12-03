@@ -357,7 +357,9 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
         },
     };
     let aspect = app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32;
-    let builder = match export_builder(&app.doc.scene, &mut app.doc.eval, &camera, &ExportOptions { lighting, aspect, ..ExportOptions::default() }) {
+    // Motion blur from the project's Render Settings, around the current frame.
+    let shutter = app.doc.scene.render.shutter_interval(app.doc.scene.anim.frame);
+    let builder = match export_builder(&app.doc.scene, &mut app.doc.eval, &camera, &ExportOptions { lighting, aspect, shutter, ..ExportOptions::default() }) {
         Ok(b) => b,
         Err(e) => {
             app.render_view.state = crate::tlf!("Render failed: {error}", error = e);

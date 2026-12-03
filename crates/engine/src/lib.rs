@@ -45,6 +45,8 @@ pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+#[cfg(test)]
+mod projection_paint_tests;
 mod reconstruct;
 pub mod record;
 #[cfg(test)]

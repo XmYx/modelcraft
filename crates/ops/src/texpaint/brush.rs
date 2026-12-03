@@ -49,12 +49,12 @@ pub struct Dab {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Tri {
-    p: [Vec3; 3],
+    pub(super) p: [Vec3; 3],
     /// Texel coordinates (x right, y down) of the corners, texel centres at whole numbers + 0.5.
     pub(super) t: [Vec2; 3],
-    normal: Vec3,
-    lo: Vec3,
-    hi: Vec3,
+    pub(super) normal: Vec3,
+    pub(super) lo: Vec3,
+    pub(super) hi: Vec3,
     /// Gradient of texel x and y over the triangle's plane: `t(p) = t0 + (gx·(p−p0), gy·(p−p0))`.
     gx: Vec3,
     gy: Vec3,
@@ -229,6 +229,16 @@ impl Mask {
         self.tiles.len()
     }
 
+    /// The texture side the mask is for.
+    pub fn side(&self) -> u32 {
+        self.side
+    }
+
+    /// Whether the stroke reached tile `t` (row-major tiles, as [`Tiles`] counts them).
+    pub fn reaches(&self, t: u32) -> bool {
+        self.tiles.contains_key(&t)
+    }
+
     /// The weight at texel `(x, y)`.
     pub fn get(&self, x: u32, y: u32) -> f32 {
         let across = self.side.div_ceil(TILE);
@@ -385,20 +395,25 @@ pub fn apply(before: &Tiles, mask: &Mask, channel: Channel, value: [f32; 3], era
             if w <= 0.0 {
                 continue;
             }
-            let d = decode(channel, [px[0], px[1], px[2], px[3]]);
-            let mixed = if erase {
-                [d[0], d[1], d[2], d[3] * (1.0 - w)]
-            } else {
-                let a = w + d[3] * (1.0 - w);
-                let c = |k: usize| if a > 0.0 { (value[k] * w + d[k] * d[3] * (1.0 - w)) / a } else { value[k] };
-                [c(0), c(1), c(2), a]
-            };
-            let e = encode(channel, mixed);
-            *px = e;
+            mix(px, channel, w, value, erase);
         }
         *slot = if bytes.as_chunks::<4>().0.iter().all(|p| p[3] == 0) { None } else { Some(std::sync::Arc::new(bytes)) };
     }
     Ok(out)
+}
+
+/// Mix `value` (linear, 0 to 1) into one texel with weight `w` (0 to 1), or, with `erase`, take
+/// that much of its coverage away.
+pub(super) fn mix(px: &mut [u8; 4], channel: Channel, w: f32, value: [f32; 3], erase: bool) {
+    let d = decode(channel, *px);
+    let mixed = if erase {
+        [d[0], d[1], d[2], d[3] * (1.0 - w)]
+    } else {
+        let a = w + d[3] * (1.0 - w);
+        let c = |k: usize| if a > 0.0 { (value[k] * w + d[k] * d[3] * (1.0 - w)) / a } else { value[k] };
+        [c(0), c(1), c(2), a]
+    };
+    *px = encode(channel, mixed);
 }
 
 /// The dabs of a stroke: `points` with the pen `pressure` at each (1 past its end), and the

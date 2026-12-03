@@ -28,6 +28,8 @@ pub enum StageAction {
     StopLookingThrough,
     /// Renders look through the selected camera.
     UseForRender,
+    /// The next click in a viewport sets the selected (or the render) camera's focus distance.
+    PickFocus,
     /// Light linking: the active light reaches only the other selected objects.
     LinkSelected,
     /// Light linking: the active light reaches every object but the other selected ones.
@@ -40,7 +42,7 @@ pub enum StageAction {
 pub const LINK_ACTIONS: [StageAction; 3] = [StageAction::LinkSelected, StageAction::ExcludeSelected, StageAction::LinkAll];
 
 impl StageAction {
-    pub const ALL: [StageAction; 14] = [
+    pub const ALL: [StageAction; 15] = [
         StageAction::AddLight(LightKind::Point),
         StageAction::AddLight(LightKind::Spot),
         StageAction::AddLight(LightKind::Area),
@@ -52,6 +54,7 @@ impl StageAction {
         StageAction::LookThrough,
         StageAction::StopLookingThrough,
         StageAction::UseForRender,
+        StageAction::PickFocus,
         StageAction::LinkSelected,
         StageAction::ExcludeSelected,
         StageAction::LinkAll,
@@ -70,6 +73,7 @@ impl StageAction {
             StageAction::LookThrough => tl!("Look Through Selected Camera"),
             StageAction::StopLookingThrough => tl!("Stop Looking Through Camera"),
             StageAction::UseForRender => tl!("Render Through Selected Camera"),
+            StageAction::PickFocus => tl!("Pick Focus"),
             StageAction::LinkSelected => tl!("Light Only the Selected Objects"),
             StageAction::ExcludeSelected => tl!("Keep the Light Off the Selected Objects"),
             StageAction::LinkAll => tl!("Light Every Object"),
@@ -89,6 +93,7 @@ impl StageAction {
             StageAction::LookThrough => "view.look_through_camera",
             StageAction::StopLookingThrough => "view.stop_looking_through_camera",
             StageAction::UseForRender => "render.use_camera",
+            StageAction::PickFocus => "render.pick_focus",
             StageAction::LinkSelected => "render.light_link_include",
             StageAction::ExcludeSelected => "render.light_link_exclude",
             StageAction::LinkAll => "render.light_link_all",
@@ -154,6 +159,7 @@ pub fn act(app: &mut ModelApp, a: StageAction) {
             }
             None => app.status = tl!("Select a camera first"),
         },
+        StageAction::PickFocus => crate::focus_pick_ui::start(app),
         StageAction::LinkSelected | StageAction::ExcludeSelected | StageAction::LinkAll => link_selection(app, a),
     }
 }
@@ -766,7 +772,20 @@ pub fn camera_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, camera
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.sensor_height, 0.1, 1.0..=200.0, tl!("Sensor height (mm)"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.near, 0.01, 0.0001..=100_000.0, tl!("Near clip"))));
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.far, 1.0, 0.001..=10_000_000.0, tl!("Far clip"))));
-    ui.horizontal(|ui| drags.push(drag(ui, &mut q.focus_distance, 0.02, 0.001..=1_000_000.0, tl!("Focus distance"))));
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut q.focus_distance, 0.02, 0.001..=1_000_000.0, tl!("Focus distance")));
+        let waiting = app.focus_pick == Some(id);
+        let label = if waiting { tl!("Cancel Pick Focus") } else { tl!("Pick Focus") };
+        let r = ui.button(label).on_hover_text(tl!("The next click in a viewport focuses this camera on the surface there"));
+        if r.clicked() {
+            if waiting {
+                crate::focus_pick_ui::start(app);
+            } else {
+                app.focus_pick = Some(id);
+                app.status = tl!("Click the surface to focus on. Escape cancels.");
+            }
+        }
+    });
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.f_stop, 0.05, 0.0..=64.0, tl!("Aperture (f-stop, 0 for no blur)"))));
     ui.horizontal(|ui| {
         let mut blades = q.blades as f32;
