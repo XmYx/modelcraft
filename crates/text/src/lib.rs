@@ -16,7 +16,7 @@ pub mod fonts;
 pub mod layout;
 pub mod testing;
 
-pub use extrude::{ExtrudeStyle, extrude};
+pub use extrude::{ExtrudeStyle, extrude, extrude_noted};
 pub use layout::{Align, Glyph, Layout, TextStyle, layout};
 
 /// Most characters one text object lays out.

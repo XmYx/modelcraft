@@ -1,0 +1,1 @@
+- Scenes with many edited objects open, draw and render sooner: each object's build history is evaluated on its own processor core.

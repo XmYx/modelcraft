@@ -295,6 +295,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub sequencer: crate::sequencer_ui::State,
     pub capture: crate::capture_ui::State,
     pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
@@ -500,6 +501,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            sequencer: Default::default(),
             capture: Default::default(),
             sound: Default::default(),
             sim: Default::default(),
@@ -1145,6 +1147,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
@@ -1653,6 +1656,7 @@ impl ModelApp {
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
             || crate::pose_ui::escape(self, ctx)
+            || crate::sequencer_ui::escape(self, ctx)
             || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)

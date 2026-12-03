@@ -139,6 +139,11 @@ fn selected_camera(app: &ModelApp) -> Option<ObjectId> {
     app.active().filter(|id| app.doc.scene.camera_data(*id).is_some())
 }
 
+/// The camera object view `i` looks through, if any.
+pub fn looking_at(app: &ModelApp, i: usize) -> Option<ObjectId> {
+    app.stage.looking.get(i).copied().flatten().map(|(id, _)| id)
+}
+
 /// Make view `i` show camera `id`'s picture.
 pub fn look_through(app: &mut ModelApp, i: usize, id: ObjectId) {
     let aspect = render_aspect(app);
