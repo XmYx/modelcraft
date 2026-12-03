@@ -338,6 +338,10 @@ mod view_header_tests;
 mod view_look_tests;
 mod viewport;
 #[cfg(test)]
+mod wind_melt_ui_tests;
+#[cfg(test)]
+mod wire_ui_tests;
+#[cfg(test)]
 mod wireframe_ui_tests;
 
 use args::{Cli, Launch};

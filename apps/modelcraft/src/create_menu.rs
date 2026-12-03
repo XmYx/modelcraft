@@ -44,8 +44,13 @@ pub fn groups() -> Vec<Group> {
                 .iter()
                 .map(|d| Action::AddDeformer(d))
                 .chain(
-                    [crate::proc_ui::ProcAction::BindWrap, crate::proc_ui::ProcAction::PaintDeformerWeights, crate::proc_ui::ProcAction::EditLatticePoints]
-                        .map(Action::Proc),
+                    [
+                        crate::proc_ui::ProcAction::BindWrap,
+                        crate::proc_ui::ProcAction::BindWire,
+                        crate::proc_ui::ProcAction::PaintDeformerWeights,
+                        crate::proc_ui::ProcAction::EditLatticePoints,
+                    ]
+                    .map(Action::Proc),
                 )
                 .collect(),
         },
