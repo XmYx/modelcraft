@@ -2,8 +2,9 @@
 //!
 //! A [`Cloner`] turns a [`Layout`] (linear, radial, grid, honeycomb, scatter, surface or vertices) into a
 //! [`CloneSet`]: one transform and one colour per clone. A clone is an *instance*, never a copy
-//! of the mesh, so the renderer and the viewport draw the one source mesh many times and a set of
-//! ten thousand clones costs a few hundred kilobytes.
+//! of the mesh, so the renderer and the viewport draw the one source mesh many times: a set of
+//! ten thousand clones costs under a megabyte, and the most a generator makes ([`MAX_CLONES`], a
+//! million) about 96 MB.
 //!
 //! Everything here is bounded and total: counts are clamped, a layout that would exceed
 //! [`MAX_CLONES`] stops there and says so (`truncated`), every parameter is sanitized (a hostile
@@ -18,9 +19,12 @@ pub use modelcraft_mesh::PolyMesh;
 pub use modifier::{Context, EASES, Ease, FORMULA_NAMES, MAX_FORMULA_WORK, MODES, Mode, Modifier};
 use serde::{Deserialize, Serialize};
 
-/// The most clones one generator produces. The viewport draws every clone, so the cap is also the
-/// worst-case draw cost; a layout beyond it is cut off and flagged ([`CloneSet::truncated`]).
-pub const MAX_CLONES: usize = 10_000;
+/// The most clones one generator produces. The viewport draws all the clones of one source in one
+/// instanced draw call, so the cap bounds memory rather than draw calls: a [`CloneInstance`] is 96
+/// bytes, so a full set is about 96 MB, and the viewport's per-frame instance data about as much
+/// again (inside the 128 MB storage binding every GPU adapter offers). A layout beyond it is cut
+/// off and flagged ([`CloneSet::truncated`]).
+pub const MAX_CLONES: usize = 1_000_000;
 
 /// Largest magnitude accepted for lengths, spacings and extents.
 const MAX_LEN: f32 = 100_000.0;

@@ -1,0 +1,1 @@
+- The viewport's Studio look shows a material's roughness, metallic, normal and emission maps, from painted channels, material graphs and linked materials, as well as its base colour; a material graph's base colour map is no longer shown upside down.
