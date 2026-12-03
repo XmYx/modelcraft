@@ -22,6 +22,7 @@ pub fn mode_label(kind: &str) -> String {
         "delay" => tl!("Delay"),
         "target" => tl!("Target"),
         "formula" => tl!("Formula"),
+        "time" => tl!("Time"),
         _ => kind.to_string(),
     }
 }
@@ -150,6 +151,10 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
                 *aim_axis = *a;
                 discrete = true;
             }
+        }
+        Mode::Time { start, rate } => {
+            ui.horizontal(|ui| drags.push(drag(ui, start, 0.01, -3600.0..=3600.0, tl!("Start (seconds)"))));
+            ui.horizontal(|ui| drags.push(drag(ui, rate, 0.01, -1000.0..=1000.0, tl!("Change per second"))));
         }
         Mode::Formula { expr } => {
             let clones = app

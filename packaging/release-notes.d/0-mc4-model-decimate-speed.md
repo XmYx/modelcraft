@@ -1,0 +1,1 @@
+- Decimate is about twice as fast, so projects with decimate steps open sooner; the decimated meshes are exactly the same as before.
