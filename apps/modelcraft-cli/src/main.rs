@@ -1027,6 +1027,8 @@ fn bench(polys: u32, dabs: usize) -> Result<(), String> {
                             patch_tint: false,
                             uv_checker: false,
                             roughness: 0.5,
+                            metallic: 0.0,
+                            emission: [0.0; 3],
                             texture: None,
                         }],
                         lines: &[],

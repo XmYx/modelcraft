@@ -8,7 +8,7 @@
 //!   and the component modes for a mesh.
 //! - Nothing selected: Create's groups, selection, showing everything and the view presets.
 
-use modelcraft_engine::scene::{ObjectKind, TagKind};
+use modelcraft_engine::scene::ObjectKind;
 
 use crate::actions::Action;
 use crate::app::{ModelApp, SelectMode, Workspace};
@@ -63,7 +63,6 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
     if selected.iter().any(|o| matches!(o.kind, ObjectKind::Instance { .. })) {
         organize.insert(1, OrgOp::MakeUnique);
     }
-    let tags = [TagKind::Display, TagKind::Render, TagKind::LookAt].map(|k| Action::Organize(OrgOp::AddTag(k))).to_vec();
     let mut attrs = vec![ObjOp::CopyAttributes];
     if app.objects.copied.is_some() {
         attrs.push(ObjOp::PasteAttributes);
@@ -73,7 +72,6 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
         (None, edit),
         (None, show),
         (Some(tl!("Organize")), organize.into_iter().map(Action::Organize).collect()),
-        (Some(tl!("Add Tag")), tags),
         (Some(tl!("Attributes")), attrs.into_iter().map(Action::Objects).collect()),
     ];
     if selected.len() == 1 && selected.iter().all(|o| matches!(o.kind, ObjectKind::Mesh { .. })) {
@@ -82,6 +80,7 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
     // Stream entries: each area adds the groups that apply to the selected objects, from its own
     // module, one line each (`pub fn context_entries(app: &ModelApp) -> Vec<view_menu::Group>`,
     // empty when nothing applies). Entries are `Action`s, so they are in the palette too.
+    g.extend(crate::organize_ui::context_entries(app));
     g.extend(crate::rig_ui::context_entries(app));
     g.extend(crate::anim_ui::context_entries(app));
     g.extend(crate::sim_ui::context_entries(app));
