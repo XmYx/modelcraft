@@ -492,6 +492,28 @@ fn bench_skin(verts: usize, joints: usize, frames: usize) -> Result<(), String> 
             1000.0 / total.max(1e-9)
         );
     }
+    // Cached playback: the first pass fills the cache, the second reads it.
+    run(&mut d, Command::Rig(RigCommand::SetSkin { mesh, dual_quaternion: false }))?;
+    d.eval.set_playback_cache(Some(modelcraft_engine::scene::playback::DEFAULT_BUDGET));
+    let mut passes = [0.0f64; 2];
+    for pass in &mut passes {
+        let mut eval = Vec::with_capacity(frames);
+        for f in 0..frames {
+            d.set_frame(f as f64);
+            let t = Instant::now();
+            let _ = d.eval.evaluate(&d.scene, mesh);
+            eval.push(ms(t));
+        }
+        *pass = eval.iter().sum::<f64>() / eval.len().max(1) as f64;
+    }
+    let (hits, held) = d.eval.playback_cache().map_or((0, 0), |c| (c.hits, c.used()));
+    println!(
+        "cached playback (linear blend): evaluate mean {:.2} ms on the first pass, {:.3} ms on the second ({hits} frames from the cache, {:.0} MB held)",
+        passes[0],
+        passes[1],
+        held as f64 / 1_048_576.0
+    );
+    d.eval.set_playback_cache(None);
     // The kernels alone, on the same data.
     let ObjectKind::Skin { skin: bound } = d.scene.get(skin_id).map(|o| o.kind.clone()).ok_or("no skin")? else { return Err("no skin".into()) };
     let scene = d.scene.clone();

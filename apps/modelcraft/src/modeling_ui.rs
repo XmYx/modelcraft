@@ -52,6 +52,8 @@ pub struct State {
     pub path_twist: f32,
     pub path_taper: f32,
     pub crease: f32,
+    /// Booleans on faces leave the cut open instead of closing it with the cutting faces.
+    pub bool_open_cuts: bool,
     pub slide_amount: f32,
     pub smooth: modelcraft_engine::ops::slide::SmoothOptions,
 }
@@ -75,6 +77,7 @@ impl Default for State {
             path_twist: 0.0,
             path_taper: 1.0,
             crease: 10.0,
+            bool_open_cuts: false,
             slide_amount: 0.25,
             smooth: Default::default(),
         }

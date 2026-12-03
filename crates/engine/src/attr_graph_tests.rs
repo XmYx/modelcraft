@@ -209,3 +209,46 @@ fn vector_nodes_read_three_parts_measure_and_cross_and_each_output_links_on_its_
     run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"set","id":{read},"node":{{"kind":"read_vector","object":{},"path":"nothing"}}}}"#, lever.0));
     assert!(crate::attr_graph::problems(&d).values().any(|p| p.contains("nothing.x")), "{:?}", crate::attr_graph::problems(&d));
 }
+
+/// The first numeric attribute of `id` whose path contains `part`.
+fn path_with(d: &Document, id: ObjectId, part: &str) -> String {
+    let all = modelcraft_scene::attr::list(d.scene.get(id).unwrap());
+    all.iter().map(|(p, _)| p.clone()).find(|p| p.contains(part)).unwrap_or_else(|| panic!("no {part} among {all:?}"))
+}
+
+/// Lever rotate.z → `path` of `target`, straight through.
+fn drive(d: &mut Document, lever: ObjectId, target: ObjectId, path: &str) {
+    let drv = add(d, "driver", &format!(r#","node":{{"kind":"driver","object":{},"path":"rotate.z"}}"#, lever.0));
+    let out = add(d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"{path}"}}"#, target.0));
+    run(d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{drv},"to":{out}}}"#));
+}
+
+#[test]
+fn a_graph_drives_a_clone_generator_and_a_deformer_and_their_results_follow() {
+    let mut d = Document::new();
+    let lever = group(&mut d, "Lever");
+    // A clone generator's count: the evaluated clones follow every change.
+    let g = d.execute(Command::AddCloner { kind: "linear".into(), input: None }).unwrap().created[0];
+    let count = path_with(&d, g, "count");
+    drive(&mut d, lever, g, &count);
+    for n in [7.0, 3.0, 9.0] {
+        set_x(&mut d, lever, n);
+        assert_eq!(d.scene.attr(g, &count), Some(n), "{count}");
+        let clones = d.eval.evaluate(&d.scene, g).instances.map(|i| i.clones.instances.len());
+        assert_eq!(clones, Some(n as usize), "{count} at {n}");
+    }
+    // A bend deformer's angle: the bent mesh changes with the lever.
+    let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
+    let bend = d.execute(Command::AddDeformer { kind: "bend".into(), target: cube }).unwrap().created[0];
+    let angle = path_with(&d, bend, "angle");
+    drive(&mut d, lever, bend, &angle);
+    let shape = |d: &mut Document| {
+        let m = d.eval.evaluate(&d.scene, cube).mesh;
+        (0..m.vertex_count()).map(|v| m.position(v as u32)).fold(0.0f32, |s, p| s + p.x.abs() + p.y.abs() + p.z.abs())
+    };
+    set_x(&mut d, lever, 0.0);
+    let flat = shape(&mut d);
+    set_x(&mut d, lever, 90.0);
+    assert!(d.scene.attr(bend, &angle).is_some_and(|a| (a - 90.0).abs() < 1e-4), "{angle} is stored as f32");
+    assert!((shape(&mut d) - flat).abs() > 1e-3, "the cube bends when the lever turns");
+}
