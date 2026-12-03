@@ -137,11 +137,14 @@ fn films_are_checked_when_they_arrive() {
     film.samples = 9;
     film.sum[4] = [1.0, 2.0, 3.0];
     film.luminance_sq[14] = 0.5;
+    film.diffuse[2] = [0.25, 0.5, 0.75];
+    film.specular[7] = [1.5; 3];
+    film.emission[14] = [4.0, 0.0, 1.0];
     film.alpha[3] = 7.0;
     film.object_id[2] = 42;
     film.object_id[11] = u32::MAX;
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 12 + 15 * 72);
+    assert_eq!(bytes.len(), 12 + 15 * 108);
     assert_eq!(decode_film(&bytes).unwrap(), film);
     // Sizes that do not match the bytes, or that no film has.
     assert!(decode_film(&bytes[..bytes.len() - 1]).is_err());

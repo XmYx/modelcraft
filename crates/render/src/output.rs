@@ -103,8 +103,9 @@ const REC709: [[f32; 2]; 4] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127
 pub struct ExrOptions {
     /// Colour layers as 16-bit floats (depth stays 32-bit).
     pub half: bool,
-    /// One part per layer (picture, albedo, normal, depth, motion, variance) instead of one part
-    /// holding every channel by its layer name.
+    /// One part per layer (picture, albedo, normal, depth, motion, variance, and the diffuse,
+    /// specular and emission light passes) instead of one part holding every channel by its
+    /// layer name.
     pub multi_part: bool,
     /// Text attributes written into every part besides the software name and sample count, such
     /// as the render time and the device.
@@ -180,6 +181,14 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     if passes.contains(&Pass::Variance) {
         layers.push(Layer { part: "variance", depth: false, channels: vec![("V".into(), film.variance())] });
     }
+    // The light passes add up to the picture (unfiltered).
+    for (pass, part, sums) in
+        [(Pass::Diffuse, "diffuse", &film.diffuse), (Pass::Specular, "specular", &film.specular), (Pass::Emission, "emission", &film.emission)]
+    {
+        if passes.contains(&pass) {
+            layers.push(Layer { part, depth: false, channels: rgb(&|c| of3(sums, c), ["R", "G", "B"]) });
+        }
+    }
     if passes.contains(&Pass::ObjectId) {
         // The integer ID of sample 0's first hit, neither filtered nor averaged.
         layers.push(Layer { part: "object_id", depth: true, channels: vec![("id".into(), film.object_id.iter().map(|id| *id as f32).collect())] });
@@ -193,6 +202,9 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             "normal" => format!("N.{channel}"),
             "depth" => "Z".into(),
             "motion" => format!("motion.{channel}"),
+            "diffuse" => format!("diffuse.{channel}"),
+            "specular" => format!("specular.{channel}"),
+            "emission" => format!("emission.{channel}"),
             "object_id" => "object_id".into(),
             _ => "variance".into(),
         }
@@ -593,7 +605,7 @@ mod tests {
         let many = exr_bytes(&f, None, &Pass::ALL, Some([0.0, 0.0, 0.5, 1.0]), &ExrOptions { multi_part: true, half: true, attributes: extra }).unwrap();
         let info = parts(&many, &Limits::default()).unwrap();
         let part_names: Vec<&str> = info.iter().filter_map(|p| p.name.as_deref()).collect();
-        assert_eq!(part_names, ["rgba", "albedo", "normal", "depth", "motion", "variance", "object_id"]);
+        assert_eq!(part_names, ["rgba", "albedo", "normal", "depth", "motion", "variance", "diffuse", "specular", "emission", "object_id"]);
         assert!(info.iter().all(|p| p.text("renderSeconds") == Some("1.500") && (p.data_window.width, p.data_window.height) == (4, 4)), "cut to the region");
         let depth = info.iter().position(|p| p.name.as_deref() == Some("depth")).unwrap();
         let d = decode_part(&many, depth, &|_| true, &Limits::default()).unwrap();
@@ -657,7 +669,7 @@ mod tests {
         assert_eq!(names(&[]), vec!["A", "B", "G", "R"]);
         assert_eq!(names(&[Pass::Depth, Pass::Variance]), vec!["A", "B", "G", "R", "Z", "variance"]);
         assert_eq!(names(&[Pass::ObjectId]), vec!["A", "B", "G", "R", "object_id"]);
-        assert_eq!(names(&Pass::ALL).len(), 4 + 3 + 3 + 1 + 2 + 1 + 1);
+        assert_eq!(names(&Pass::ALL).len(), 4 + 3 + 3 + 1 + 2 + 1 + 9 + 1);
         // By the project's settings, to the format it names.
         let cfg = RenderConfig { format: OutputFormat::Exr, passes: vec![Pass::Normal], region: Some([0.0, 0.0, 0.5, 0.5]), ..Default::default() };
         write_picture(&dir.join("b.exr"), &f, None, &cfg).unwrap();

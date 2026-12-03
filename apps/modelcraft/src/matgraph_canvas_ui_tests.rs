@@ -18,7 +18,10 @@ fn harness() -> Harness<'static, ModelApp> {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let cube = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
     app.selection = vec![cube];
-    Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {
@@ -188,4 +191,50 @@ fn the_view_switch_shows_the_cards_and_back() {
     focus(&mut h, Role::Button, "Show the graph as Canvas");
     key(&mut h, Key::Enter);
     h.get_by_role_and_label(Role::Canvas, "Node graph, 1 nodes and 0 links");
+}
+
+#[test]
+fn copy_and_paste_on_the_canvas_add_linked_copies_as_one_step_and_leave_the_scene_alone() {
+    let (mut h, cube) = open_canvas();
+    add_from_browser(&mut h, "Noise");
+    add_from_browser(&mut h, "Ramp");
+    focus(&mut h, Role::Button, "Out output of Noise, 0 links");
+    key(&mut h, Key::Enter);
+    focus(&mut h, Role::Button, "Factor input of Ramp, not linked");
+    key(&mut h, Key::Enter);
+    let objects = h.state().doc.scene.objects().len();
+    // Ramp is selected (added last); Shift+Enter on Noise adds it to the selection.
+    focus(&mut h, Role::Group, "Noise, Noise node");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run();
+    h.run();
+    assert_eq!(h.state().materials.clip.len(), 2);
+    let undo = h.state().doc.undo.len();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    h.run();
+    h.run();
+    let g = graph_of(&h, cube);
+    assert_eq!(g.nodes.len(), 5, "two copies pasted");
+    let (noise2, ramp2) = (g.nodes[3].id, g.nodes[4].id);
+    assert_eq!(g.get(ramp2).unwrap().inputs, vec![Some(noise2)], "the copies are linked to each other");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+    assert_eq!(g.get(noise2).unwrap().name, "Noise 2", "copies have names of their own");
+    // Ctrl+D on the canvas duplicates nodes, not the selected object.
+    focus(&mut h, Role::Group, "Noise, Noise node");
+    h.key_press(Key::Enter);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.run();
+    h.run();
+    assert_eq!(graph_of(&h, cube).nodes.len(), 6);
+    assert_eq!(h.state().doc.scene.objects().len(), objects, "no object was duplicated");
+    // The surface is never copied: its menu has no Copy.
+    focus(&mut h, Role::Group, "Surface, Surface node");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.run();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Copy").is_none());
+    h.get_by_role_and_label(Role::MenuItem, "Delete");
 }

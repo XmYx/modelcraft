@@ -50,6 +50,13 @@ pub enum GraphCommand {
         #[serde(default)]
         input: usize,
     },
+    /// Add several nodes and the links between them in one step (paste and duplicate): `links`
+    /// are `[from, output, to, input]` with `from` and `to` indices into `nodes`.
+    Paste {
+        nodes: Vec<NodeKind>,
+        #[serde(default)]
+        links: Vec<[usize; 4]>,
+    },
 }
 
 /// The `op` names of the `attr_graph` command with one-line descriptions.
@@ -62,6 +69,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set", "Change a node's settings (same kind): id, node"),
     ("link", "Link an output to an input (no loops; replaces the input's link): from, output?, to, input?"),
     ("unlink", "Remove the link into an input: to, input?"),
+    ("paste", "Add several nodes and the links between them in one step: nodes [node…], links? [[from, output, to, input]…] (indices into nodes)"),
 ];
 
 impl GraphCommand {
@@ -72,6 +80,7 @@ impl GraphCommand {
             GraphCommand::Set { .. } => "Graph node settings",
             GraphCommand::Link { .. } => "Link graph nodes",
             GraphCommand::Unlink { .. } => "Unlink graph nodes",
+            GraphCommand::Paste { .. } => "Paste graph nodes",
         }
         .into()
     }
@@ -97,6 +106,12 @@ pub fn apply(doc: &mut Document, cmd: &GraphCommand, out: &mut Outcome) -> Resul
         GraphCommand::Set { id, node } => g.set(*id, node.clone()).map_err(invalid)?,
         GraphCommand::Link { from, output, to, input } => g.link(GraphLink { from: *from, output: *output, to: *to, input: *input }).map_err(invalid)?,
         GraphCommand::Unlink { to, input } => g.unlink(*to, *input).map_err(invalid)?,
+        GraphCommand::Paste { nodes, links } => {
+            let links: Vec<(usize, usize, usize, usize)> = links.iter().map(|l| (l[0], l[1], l[2], l[3])).collect();
+            for id in g.paste(nodes, &links).map_err(invalid)? {
+                out.warnings.push(format!("node {id}"));
+            }
+        }
     }
     out.warnings.extend(sync(doc));
     Ok(())

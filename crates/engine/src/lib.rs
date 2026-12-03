@@ -39,6 +39,7 @@ mod record_tests;
 pub mod retarget;
 pub mod rig;
 pub mod sculpt_deform;
+pub mod shots;
 pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
@@ -47,6 +48,9 @@ mod spline_bool;
 pub mod stage;
 pub mod trace;
 mod undo;
+mod usd_refs;
+#[cfg(test)]
+mod usd_refs_tests;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
@@ -145,6 +149,8 @@ mod procedural_tests;
 mod retarget_tests;
 #[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod shots_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
 #[cfg(test)]

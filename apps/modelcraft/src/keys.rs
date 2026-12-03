@@ -1,9 +1,12 @@
 //! Keyboard shortcuts through craft-keymap: the catalog comes from the action table, user
-//! overrides live in the preferences, the suite's Keyboard Shortcuts dialog edits them, and one
-//! dispatcher per frame runs them. Workspace-only keys use the `Model` / `Sculpt` / `Paint`
-//! contexts.
+//! overrides live in the preferences, the suite's Keyboard Shortcuts dialog (craft-menu) edits
+//! them, and one [`Dispatcher`] per frame runs them with `craft_keymap::Matcher`. Workspace-only
+//! keys use the `Model` / `Sculpt` / `Paint` contexts.
+//!
+//! The craft-ui runtime (`framework.rs`) owns Tab, F6, F10 and Escape while nothing of
+//! ModelCraft's has the keyboard; everything else stays in egui's input for this dispatcher.
 
-use craft_keymap::{Active, Bindable, Binding, CommandRef, Keymap, Platform, Scope, Scopes};
+use craft_keymap::{Active, Binding, CommandDef, CommandRef, Hit, KeyInput, Keymap, Layout, Matcher, Mods, Platform, Press, Scope, Scopes};
 
 use crate::actions::{self, Action};
 use crate::app::{ModelApp, Workspace};
@@ -19,11 +22,11 @@ pub fn context(ws: Workspace) -> &'static str {
     }
 }
 
-pub fn catalog() -> Vec<Bindable> {
+pub fn catalog() -> Vec<CommandDef> {
     actions::all()
         .into_iter()
         .map(|a| {
-            let mut b = Bindable::new(a.id().as_str(), a.label(), Scope::app()).with_path(vec![a.menu().to_string(), a.label()]);
+            let mut b = CommandDef::new(a.id().as_str(), a.label(), Scope::app()).with_path(vec![a.menu().to_string(), a.label()]);
             if let Some(Ok(binding)) = a.default_binding().map(Binding::parse) {
                 b = b.with_default(binding);
             }
@@ -70,6 +73,8 @@ pub fn dispatch(app: &mut ModelApp, ctx: &egui::Context) -> Vec<Action> {
     // itself: Space and Enter press it, the arrows move in it, Escape closes it, Delete clears it.
     // Chords with a command key, function keys and the letter tool keys still run.
     let control = focused.is_some() && !typing && !on_viewport;
+    // A focused node editor answers its own copy, cut, paste, duplicate and select-all chords.
+    let in_nodes = crate::node_editor::has_focus(ctx);
     // The workspace contexts hold the single-letter tool and brush keys ("Model: E", "Sculpt: D").
     // craft-keymap lets a binding in an active context fire even while typing, so while a text
     // field has focus no context is active: those letters go to the field.
@@ -84,7 +89,9 @@ pub fn dispatch(app: &mut ModelApp, ctx: &egui::Context) -> Vec<Action> {
     let escape = |c: &craft_keymap::Chord| c.is_plain() && c.key == craft_keymap::Key::Escape;
     let hits = ctx.input_mut(|i| {
         dispatcher.dispatch_filtered(i, keymap, &active, |hit| {
-            !(control && widget_key(&hit.trigger.chord)) && !((typing || typed_before) && escape(&hit.trigger.chord))
+            !(control && widget_key(&hit.trigger.chord))
+                && !((typing || typed_before) && escape(&hit.trigger.chord))
+                && !(in_nodes && node_editor_key(&hit.trigger.chord))
         })
     });
     hits.iter().filter_map(|h| action_of(&h.command)).collect()
@@ -108,6 +115,13 @@ pub fn end_frame(ctx: &egui::Context) {
 }
 
 /// A plain press of a key that controls use themselves.
+/// The chords a focused node editor keeps: Ctrl+C, X, V, D, A and Shift+A.
+fn node_editor_key(chord: &craft_keymap::Chord) -> bool {
+    use craft_keymap::Key;
+    let m = chord.mods;
+    (m.cmd && !m.alt && !m.shift && matches!(chord.key, Key::C | Key::X | Key::V | Key::D | Key::A)) || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
+}
+
 fn widget_key(chord: &craft_keymap::Chord) -> bool {
     use craft_keymap::Key;
     chord.is_plain()
@@ -130,15 +144,76 @@ fn widget_key(chord: &craft_keymap::Chord) -> bool {
         )
 }
 
-/// The suite's Keyboard Shortcuts dialog; saves overrides into the preferences on OK.
-pub fn dialog(app: &mut ModelApp, ctx: &egui::Context) {
+/// The frame's key presses as the shortcuts they run: egui's key events (and its Copy, Cut and
+/// Paste events, as their plain chords) matched one at a time in press order. A press that runs a
+/// command is taken out of egui's input with the text it typed; one that runs nothing, or that
+/// `accept` declines, stays.
+#[derive(Default)]
+pub struct Dispatcher {
+    matcher: Matcher,
+    layout: Layout,
+}
+
+impl Dispatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn dispatch_filtered(&mut self, input: &mut egui::InputState, keymap: &Keymap, active: &Active<'_>, mut accept: impl FnMut(&Hit) -> bool) -> Vec<Hit> {
+        let platform = keymap.platform();
+        let now = input.time;
+        let held = Mods::from_egui(&input.modifiers, platform);
+        if let Some(latin) = input.keyboard_layout_is_latin() {
+            self.layout.set_latin(Some(latin));
+        }
+        let events = std::mem::take(&mut input.events);
+        let mut kept = Vec::with_capacity(events.len());
+        let mut hits = Vec::new();
+        // A press that ran a command also drops the Text event it typed (the next event, when it
+        // is text and no command key was held).
+        let mut drop_text = false;
+        for event in events {
+            if drop_text && matches!(event, egui::Event::Text(_)) {
+                drop_text = false;
+                continue;
+            }
+            drop_text = false;
+            let input_key = match &event {
+                egui::Event::Key { pressed: true, .. } => KeyInput::from_egui(&event, platform).map(|mut k| {
+                    if let egui::Event::Key { physical_key: Some(physical), .. } = &event {
+                        k.latin = input.latin_layout_char(*physical);
+                    }
+                    k
+                }),
+                egui::Event::Copy => Some(KeyInput::new(Mods { shift: false, ..Mods::CMD }).with_typed(craft_keymap::Key::C)),
+                egui::Event::Cut => Some(KeyInput::new(Mods { shift: false, ..Mods::CMD }).with_typed(craft_keymap::Key::X)),
+                egui::Event::Paste(_) => Some(KeyInput::new(Mods { shift: held.shift, ..Mods::CMD }).with_typed(craft_keymap::Key::V)),
+                _ => None,
+            };
+            if let Some(key) = input_key {
+                let repeat = matches!(event, egui::Event::Key { repeat: true, .. });
+                let press = Press { input: &key, repeat, now, active, outer: &[] };
+                if let Some(hit) = self.matcher.press(&self.layout, keymap, &press).filter(&mut accept) {
+                    drop_text = !(key.mods.cmd || key.mods.ctrl);
+                    hits.push(hit);
+                    continue;
+                }
+            }
+            kept.push(event);
+        }
+        input.events = kept;
+        hits
+    }
+}
+
+/// The suite's Keyboard Shortcuts dialog (craft-menu); saves overrides into the preferences on OK.
+pub fn dialog(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some(state) = &mut app.shortcuts_state else { return };
-    let text = craft_keymap::ui::I18nText { i18n: &crate::i18n::I18N, lang: crate::i18n::current() };
-    let outcome = craft_keymap::ui::ShortcutsDialog::new(&mut app.keymap, &text).show(ctx, state);
+    let outcome = craft_menu::shortcuts::ShortcutsDialog::new(&mut app.keymap).show(ui, state).outcome;
     if !state.is_open() {
         app.shortcuts_state = None;
     }
-    if matches!(outcome, Some(craft_keymap::ui::Outcome::Ok)) {
+    if matches!(outcome, Some(craft_menu::shortcuts::Outcome::Ok)) {
         let o = app.keymap.overrides().clone();
         if let Some(store) = &mut app.prefs {
             store.update(|p| p.shortcuts = o);

@@ -561,27 +561,29 @@ fn shade_stage(
             let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
             let r = *resv;
             let mut killed = false;
-            let mut hook = |sf: &Surface, bsdf: &Bsdf, transmissive: bool| -> Rgb {
+            let mut hook = |sf: &Surface, bsdf: &Bsdf, transmissive: bool| -> (Rgb, Rgb) {
                 if r.entry == NONE || !positive(r.w) {
-                    return Vec3A::ZERO;
+                    return (Vec3A::ZERO, Vec3A::ZERO);
                 }
-                let Some(lp) = scene.lights.point(&scene.positions, r.entry, sf.p, r.u) else { return Vec3A::ZERO };
+                let Some(lp) = scene.lights.point(&scene.positions, r.entry, sf.p, r.u) else { return (Vec3A::ZERO, Vec3A::ZERO) };
                 let wi = sf.frame.to_local(lp.wi);
                 let side = lp.wi.dot(sf.ng);
                 if !(side * wi.z > 0.0 && (side > 0.0 || transmissive)) {
-                    return Vec3A::ZERO;
+                    return (Vec3A::ZERO, Vec3A::ZERO);
                 }
-                let (f, pdf_bsdf) = bsdf.eval(wi);
+                let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
+                let f = wide + narrow;
                 if !positive(f.max_element()) {
-                    return Vec3A::ZERO;
+                    return (Vec3A::ZERO, Vec3A::ZERO);
                 }
                 if !unbiased && scene.occluded(sf.p, sf.ng, lp.wi, lp.distance) {
                     killed = true;
-                    return Vec3A::ZERO;
+                    return (Vec3A::ZERO, Vec3A::ZERO);
                 }
                 let source = scene.lights.selection_pdf(r.entry, sf.p, cfg.light_sampling) * lp.density * lp.to_solid;
                 let weight = if lp.delta || light_only { 1.0 } else { power_heuristic(source, pdf_bsdf) };
-                f * lp.contrib * (r.w * weight)
+                let k = lp.contrib * (r.w * weight);
+                (wide * k, narrow * k)
             };
             let (l, f) = radiance_with(scene, camera.ray(ndc, lens), &mut sampler, cfg, Some(&mut hook));
             if killed {
@@ -589,7 +591,7 @@ fn shade_stage(
                 // history it would leave counts for nothing.
                 *resv = Resv::EMPTY;
             }
-            add_sample(px, s, l * camera.white_balance(), &f, ndc, previous, scene, w, h);
+            add_sample(px, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
         }
     });
 }

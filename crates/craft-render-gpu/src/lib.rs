@@ -366,6 +366,9 @@ struct GpuPixel {
     normal: [f32; 4],
     motion: [f32; 4],
     odd: [f32; 4],
+    diffuse: [f32; 4],
+    specular: [f32; 4],
+    emission: [f32; 4],
 }
 
 #[repr(C)]
@@ -1011,6 +1014,9 @@ impl GpuRenderer {
             film.odd[i] = [src.odd[0], src.odd[1], src.odd[2]];
             film.alpha[i] = src.motion[2];
             film.object_id[i] = src.motion[3].to_bits();
+            film.diffuse[i] = [src.diffuse[0], src.diffuse[1], src.diffuse[2]];
+            film.specular[i] = [src.specular[0], src.specular[1], src.specular[2]];
+            film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
         }
         film.samples = self.samples;
         Ok(film)
@@ -1107,6 +1113,31 @@ pub(crate) mod tests {
         let (gm, cm) = (mean(&g), mean(&c));
         assert!(cm > 0.5, "the CPU sees the motion: {cm}");
         assert!((gm - cm).abs() < 0.02 * cm, "gpu {gm} cpu {cm}");
+    }
+
+    /// The light passes match the CPU's pass by pass, and add up to the image, plain and with
+    /// resampled direct light.
+    #[test]
+    fn gpu_light_passes_match_the_cpu_and_add_up() {
+        let resampled = IntegratorSettings {
+            restir: craft_render_core::RestirSettings { mode: craft_render_core::RestirMode::Unbiased, ..Default::default() },
+            ..IntegratorSettings::default()
+        };
+        for (scene, integrator) in [(scenes::showcase().unwrap(), IntegratorSettings::default()), (scenes::night_street().unwrap(), resampled)] {
+            let Some((g, c)) = both(scene, 32, 32, integrator) else { return };
+            for i in 0..g.sum.len() {
+                for k in 0..3 {
+                    let parts = g.diffuse[i][k] + g.specular[i][k] + g.emission[i][k];
+                    assert!((parts - g.sum[i][k]).abs() <= 1e-3 * (1.0 + g.sum[i][k].abs()), "pixel {i}: {parts} against {}", g.sum[i][k]);
+                }
+            }
+            for (what, gp, cp) in [("diffuse", &g.diffuse, &c.diffuse), ("specular", &g.specular, &c.specular), ("emission", &g.emission, &c.emission)] {
+                let (gm, cm) = (mean_rgb(&g.mean_of(gp)), mean_rgb(&c.mean_of(cp)));
+                for k in 0..3 {
+                    assert!((gm[k] - cm[k]).abs() <= 0.03 * cm[k] + 1e-4, "{what}: gpu {gm:?} cpu {cm:?}");
+                }
+            }
+        }
     }
 
     #[test]

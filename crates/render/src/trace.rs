@@ -506,6 +506,7 @@ pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
 
 /// World-space bounds of everything [`renderable`] and [`instanced`], or `None` for an empty scene.
 pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)> {
+    eval.prepare(scene, &renderable(scene));
     let mut bounds: Option<(Vec3, Vec3)> = None;
     for id in renderable(scene) {
         let mesh = eval.evaluate(scene, id).mesh;
@@ -556,6 +557,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     if scene.has_render_levels() && !eval.is_render() {
         return export_builder(scene, &mut Evaluator::for_render(), camera, options);
     }
+    eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
@@ -582,8 +584,22 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             b.set_object_motion(object, m);
         }
     }
+    // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
+    // draws as small cubes.
+    let mut as_media = std::collections::HashSet::new();
+    for (id, medium) in crate::smoke_media::smoke_media(scene) {
+        match b.add_medium(&medium) {
+            Ok(_) => {
+                as_media.insert(id);
+            }
+            Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
+        }
+    }
     // Clones and particles: the one source mesh placed once per instance.
     for id in instanced(scene) {
+        if as_media.contains(&id) {
+            continue;
+        }
         let Some(object) = scene.get(id) else { continue };
         let Some(inst) = eval.evaluate(scene, id).instances else { continue };
         if inst.source.face_count() == 0 || inst.clones.instances.is_empty() {
@@ -896,6 +912,37 @@ mod tests {
         // Hidden, they are gone.
         s.edit(id).unwrap().visible = false;
         assert_eq!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().triangle_count(), 0);
+    }
+
+    #[test]
+    fn baked_smoke_and_fire_render_as_media_in_their_grid() {
+        use modelcraft_sim::smoke::{Grid, SmokeSettings};
+        use modelcraft_sim::{FrameCache, SimKind, SimObject};
+        let grid = Grid { origin: Vec3::new(-1.0, 0.0, -0.5), cell: 0.5, size: [4, 3, 2] };
+        // Smoke everywhere, heat rising with height, a flame in one cell.
+        let cells: Vec<Vec3> = (0..grid.cells()).map(|n| Vec3::new(1.0, (n / 8) as f32 * 0.5, if n == 9 { 1.0 } else { 0.0 })).collect();
+        let mut cache = FrameCache::new(24.0, 1.0, 1.0, grid.cells());
+        cache.push(&cells, usize::MAX).unwrap();
+        let mut s = Scene::new();
+        let mut sim = SimObject::new(SimKind::Smoke(SmokeSettings::fire()));
+        sim.cache = Some(Arc::new(cache));
+        sim.grid = Some(grid);
+        let id = s.add("Fire", ObjectKind::Sim { sim: Arc::new(sim) }, None).unwrap();
+        s.set_frame(1.0);
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { lighting: Lighting::Sky(Vec3::ONE), ground: false, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.media.len(), 1, "one medium for the fire");
+        assert_eq!(t.triangle_count(), 0, "its cells are not also drawn as the viewport's cubes");
+        assert!(eval.evaluate(&s, id).instances.is_some_and(|i| !i.clones.instances.is_empty()), "the viewport still has its cubes");
+        let b = t.media[0].bounds;
+        assert!((Vec3::from(b.min) - Vec3::new(-1.0, 0.0, -0.5)).length() < 1e-5, "{b:?}");
+        assert!((Vec3::from(b.max) - Vec3::new(1.0, 1.5, 0.5)).length() < 1e-5, "{b:?}");
+        let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
+        assert!(m.emission.x > 0.0 && m.temperature.is_some(), "the fire glows by its heat");
+        // Hidden, or not baked, it is gone.
+        s.edit(id).unwrap().visible = false;
+        assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty());
     }
 
     #[test]

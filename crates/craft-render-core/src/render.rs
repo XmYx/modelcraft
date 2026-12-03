@@ -74,6 +74,12 @@ pub struct Film {
     /// The object ID ([`Scene::id_of`]) of the first hit of the pixel's sample number 0; 0 where it
     /// hit nothing (or the film does not hold sample 0). Not averaged.
     pub object_id: Vec<u32>,
+    /// Sums of the light passes: the radiance split by how it left the first surface
+    /// (through a diffuse or a specular lobe, or seen directly); the three add up to `sum`
+    /// ([`crate::integrator::LightParts`]).
+    pub diffuse: Vec<[f32; 3]>,
+    pub specular: Vec<[f32; 3]>,
+    pub emission: Vec<[f32; 3]>,
 }
 
 /// The transfer function of sRGB displays (IEC 61966-2-1).
@@ -102,6 +108,9 @@ impl Film {
             odd: vec![[0.0; 3]; n],
             alpha: vec![0.0; n],
             object_id: vec![0; n],
+            diffuse: vec![[0.0; 3]; n],
+            specular: vec![[0.0; 3]; n],
+            emission: vec![[0.0; 3]; n],
         })
     }
 
@@ -154,6 +163,9 @@ impl Film {
                 && f.odd.len() == n
                 && f.alpha.len() == n
                 && f.object_id.len() == n
+                && f.diffuse.len() == n
+                && f.specular.len() == n
+                && f.emission.len() == n
         };
         let fits = self.samples.checked_add(other.samples).is_some_and(|total| total <= MAX_SAMPLES);
         if other.width != self.width || other.height != self.height || !whole(self) || !whole(other) || !fits {
@@ -171,6 +183,9 @@ impl Film {
         add(&mut self.normal, &other.normal);
         add(&mut self.motion, &other.motion);
         add(&mut self.odd, &other.odd);
+        add(&mut self.diffuse, &other.diffuse);
+        add(&mut self.specular, &other.specular);
+        add(&mut self.emission, &other.emission);
         for (a, b) in self.depth.iter_mut().zip(&other.depth) {
             *a += *b;
         }
@@ -252,6 +267,9 @@ pub(crate) struct PixelSums {
     alpha: f32,
     /// The object ID of sample 0, when this pass drew it.
     object_id: Option<u32>,
+    diffuse: [f32; 3],
+    specular: [f32; 3],
+    emission: [f32; 3],
 }
 
 /// Add sample number `index` (its radiance `l`, the features of its first surface, its place `ndc` on the
@@ -260,6 +278,7 @@ pub(crate) fn add_sample(
     acc: &mut PixelSums,
     index: u32,
     l: glam::Vec3A,
+    white_balance: glam::Vec3A,
     f: &crate::integrator::Features,
     ndc: Vec2,
     previous: &Option<PreparedCamera>,
@@ -268,7 +287,13 @@ pub(crate) fn add_sample(
     h: usize,
 ) {
     let object_motion = &scene.object_motion;
+    let l = l * white_balance;
+    let parts = &f.light;
+    let (d, sp, e) = (parts.diffuse * white_balance, parts.specular * white_balance, parts.emission * white_balance);
     for k in 0..3 {
+        acc.diffuse[k] += d[k];
+        acc.specular[k] += sp[k];
+        acc.emission[k] += e[k];
         acc.radiance[k] += l[k];
         if index & 1 == 1 {
             acc.odd[k] += l[k];
@@ -407,7 +432,7 @@ impl Renderer {
                         }
                         None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
                     };
-                    add_sample(&mut acc, s, l * camera.white_balance(), &f, ndc, previous, scene, w, h);
+                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
                 }
                 *px = acc;
             }
@@ -427,6 +452,9 @@ impl Renderer {
                 film.albedo[i][k] += add.albedo[k];
                 film.normal[i][k] += add.normal[k];
                 film.odd[i][k] += add.odd[k];
+                film.diffuse[i][k] += add.diffuse[k];
+                film.specular[i][k] += add.specular[k];
+                film.emission[i][k] += add.emission[k];
             }
             film.depth[i] += add.depth;
             film.motion[i][0] += add.motion[0];

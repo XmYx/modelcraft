@@ -20,7 +20,8 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     interior, night-street, studio, showcase, water, furnace, campfire
                                     (fire and smoke), mist (a room of fog). A .exr output also holds
                                     the feature images (albedo, normal, depth, motion, variance,
-                                    object_id) and alpha
+                                    object_id), alpha and the light passes (diffuse, specular,
+                                    emission)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -57,12 +58,12 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     camera, else a view that frames the scene); --no-camera to ignore it
       --frames FIRST-LAST[:STEP]    render a range of frames of the project to numbered files
                                     (out_0001.png, or the # signs of the name: out_####.png)
-      --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,object_id
-                                    or none
+      --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,
+                                    diffuse,specular,emission,object_id or none
                                     (default all)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
-      --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion,
-                                    variance, object_id)
+      --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
+                                    specular, emission, object_id)
       --seed N";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,14 +262,17 @@ pub fn parse_frames(a: &[String]) -> Result<Option<(i32, i32, u32)>, String> {
     Ok(Some((first, last, step)))
 }
 
-/// `--passes albedo,normal,depth,motion,variance,object_id` (or `none`): the EXR layers to keep.
+/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` (or `none`): the EXR layers to keep.
 pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     let Some(v) = value(a, "--passes") else { return Ok(None) };
     if v == "none" {
         return Ok(Some(Vec::new()));
     }
     v.split(',')
-        .map(|p| Pass::from_id(p.trim()).ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, object_id, or none)")))
+        .map(|p| {
+            Pass::from_id(p.trim())
+                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, or none)"))
+        })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
 }
