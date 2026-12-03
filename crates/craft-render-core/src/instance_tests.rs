@@ -108,7 +108,12 @@ fn instanced_scale_hundred_thousand_clones() {
     let build = t.elapsed();
     assert_eq!(inst.triangle_count(), clone_field_triangles(100_000));
     let stored = inst.stored_triangle_count();
-    assert!(stored * 100 < inst.triangle_count(), "{stored} of {}", inst.triangle_count());
+    // Stored: the floor, each shared mesh once, and the clones that glow, which are copied into
+    // the world so their light can be sampled per triangle (one clone in 97 here).
+    let (sphere, cube) = (uv_sphere(Vec3::ZERO, 0.5, 16, 8).triangle_count(), cuboid(Vec3::ZERO, Vec3::ONE).triangle_count());
+    let glowing: usize = (0..100_000).filter(|k| k % 97 == 50).map(|k| if (k / 3) % 2 == 0 { sphere } else { cube }).sum();
+    assert!(stored >= 2 + glowing && stored <= 2 + sphere + cube + glowing, "{stored}: the floor, the two shared meshes and the {glowing} glowing copies");
+    assert!(stored * 50 < inst.triangle_count(), "{stored} of {}", inst.triangle_count());
     let bytes = instanced_bytes(&inst);
     let film = render_image(Arc::new(inst), RenderSettings { width: 32, height: 24, ..RenderSettings::default() }, 2).unwrap();
     assert!(mean_rgb(&film.mean())[0] > 0.01);
