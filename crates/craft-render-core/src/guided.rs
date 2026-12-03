@@ -194,7 +194,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             }
             if depth == max_depth {
                 if first {
-                    features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+                    features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
                 }
                 break;
             }
@@ -204,7 +204,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             let params = material.params(sf.uv, &scene.textures);
             if first {
                 first = false;
-                features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+                features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
             }
             let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
             let cells = guide.cells(sf.p, sf.ng);

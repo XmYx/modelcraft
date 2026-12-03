@@ -112,6 +112,8 @@ pub struct Features {
     pub depth: f32,
     /// World position of the first surface, if any.
     pub position: Option<Vec3A>,
+    /// The object (as the scene numbers them) the first surface belongs to, if any.
+    pub object: Option<u32>,
 }
 
 /// Radiance arriving along `ray` (one path).
@@ -170,7 +172,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     }
                     if first {
                         first = false;
-                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p) };
+                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p), object: None };
                     }
                     if depth == max_depth {
                         break;
@@ -199,7 +201,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             if first {
                 first = false;
                 let albedo = curves.params.sigma_a.to_array().map(|s| (-s).exp());
-                features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p) };
+                features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p), object: None };
             }
             if depth == max_depth || last {
                 break;
@@ -283,7 +285,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         }
         if depth == max_depth || last {
             if first {
-                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
             }
             break;
         }
@@ -293,7 +295,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         let params = material.params(sf.uv, &scene.textures);
         if first {
             first = false;
-            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
 

@@ -49,6 +49,7 @@ struct Params {
     max_transmission: u32,
     lens: vec4<f32>,          // x: aperture blades (0: round), y: blade turn, z: radial distortion
     white_balance: vec4<f32>, // rgb: gain on every sample
+    motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
 }
 
 struct Tri {
@@ -1323,6 +1324,17 @@ var<private> f_normal: vec3<f32>;
 var<private> f_depth: f32;
 var<private> f_position: vec3<f32>;
 var<private> f_has_position: bool;
+var<private> f_object: u32;
+
+// Where the first surface's point was in the previous frame: its object's motion applied.
+fn position_before() -> vec3<f32> {
+    if f_object >= params.motion.y {
+        return f_position;
+    }
+    let at = params.motion.x + f_object * 3u;
+    let p = vec4<f32>(f_position, 1.0);
+    return vec3<f32>(dot(blob[at], p), dot(blob[at + 1u], p), dot(blob[at + 2u], p));
+}
 
 struct Frame {
     t: vec3<f32>,
@@ -1418,6 +1430,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     f_depth = 0.0;
     f_position = vec3<f32>(0.0);
     f_has_position = false;
+    f_object = 0xffffffffu;
     // Absorption of the object the path is inside, if any.
     var medium = vec3<f32>(0.0);
     var in_medium = false;
@@ -1533,6 +1546,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 f_depth = hit.t;
                 f_position = p;
                 f_has_position = true;
+                f_object = bitcast<u32>(at.pad.x);
             }
             break;
         }
@@ -1549,6 +1563,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             f_depth = hit.t;
             f_position = p;
             f_has_position = true;
+            f_object = bitcast<u32>(at.pad.x);
         }
         let bsdf = bsdf_new(surf, to_local(frame, -d), inside);
 
@@ -1714,7 +1729,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         normal += f_normal;
         depth += f_depth;
         if f_has_position && params.prev_up.w != 0.0 {
-            let before = project_previous(f_position);
+            let before = project_previous(position_before());
             if before.z != 0.0 {
                 motion += vec2<f32>((ndc.x - before.x) * 0.5 * f32(params.size.x), (before.y - ndc.y) * 0.5 * f32(params.size.y));
             }
@@ -2207,7 +2222,7 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lum = luminance(l);
     var motion = vec2<f32>(0.0);
     if f_has_position && params.prev_up.w != 0.0 {
-        let before = project_previous(f_position);
+        let before = project_previous(position_before());
         if before.z != 0.0 {
             motion = vec2<f32>((cr.ndc.x - before.x) * 0.5 * f32(params.size.x), (before.y - cr.ndc.y) * 0.5 * f32(params.size.y));
         }
