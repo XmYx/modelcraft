@@ -1502,6 +1502,13 @@ impl Document {
                     o.material = it.material;
                     ids.push(id);
                 }
+                // An Alembic cache's later samples: moving points play as a Cache simulation,
+                // moving transforms as keys ([`crate::abc_anim`]).
+                if kind == Kind::Abc {
+                    let converted = *up == exchange::Up::Z || scale.is_some_and(|s| (s - 1.0).abs() > 1e-9);
+                    let notes = crate::abc_anim::apply(self, &bytes, &ids, converted);
+                    out.warnings.extend(notes);
+                }
                 out.created.extend(ids);
             }
             Command::Anim(a) => crate::anim::apply(&mut self.scene, a, &mut out)?,
