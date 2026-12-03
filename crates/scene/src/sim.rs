@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Mat4, Quat, Vec3};
 use modelcraft_mesh::PolyMesh;
 use modelcraft_sim::particles::ParticleSettings;
 use modelcraft_sim::{SimKind, SimObject};
@@ -29,6 +29,13 @@ impl Scene {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether the object is a particle system drawn as camera-facing cards (no source object of
+    /// its own, `sprites` on).
+    pub fn draws_cards(&self, id: ObjectId) -> bool {
+        self.generator_input(id).is_none()
+            && matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Sim { sim }) if matches!(&sim.kind, SimKind::Particles(p) if p.sprites))
     }
 
     /// Whether the object is a simulation shown by itself: a particle system (as instances) or a
@@ -68,6 +75,32 @@ pub fn sim_key(scene: &Scene, mesh: ObjectId) -> u64 {
 }
 
 /// A low-poly unit sphere, the shape of a particle that has no source object of its own.
+/// The default particle card: a 2 × 2 square in the XY plane facing +Z, so scaled by a particle's
+/// radius it is as wide as the sphere it replaces. [`facing`] turns it towards the camera.
+pub fn particle_card() -> Arc<PolyMesh> {
+    static CARD: std::sync::OnceLock<Arc<PolyMesh>> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let corners = vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)];
+        let uvs = vec![glam::Vec2::new(0.0, 0.0), glam::Vec2::new(1.0, 0.0), glam::Vec2::new(1.0, 1.0), glam::Vec2::new(0.0, 1.0)];
+        Arc::new(PolyMesh::build(corners, vec![modelcraft_mesh::Polygon::with_uvs(vec![0, 1, 2, 3], uvs)]).map(|(m, _)| m).unwrap_or_default())
+    })
+    .clone()
+}
+
+/// `world` (an instance's world matrix) turned to `turn` (a camera's orientation, from camera to
+/// world space), keeping its place and size: a card drawn with it faces that camera.
+pub fn facing(world: Mat4, turn: Quat) -> Mat4 {
+    let (scale, _, place) = world.to_scale_rotation_translation();
+    let m = Mat4::from_scale_rotation_translation(scale, turn, place);
+    if m.is_finite() { m } else { world }
+}
+
+/// The orientation of a camera whose view matrix (world to camera) is `view`, for [`facing`].
+pub fn camera_turn(view: Mat4) -> Quat {
+    let q = Quat::from_mat4(&view.inverse()).normalize();
+    if q.is_finite() { q } else { Quat::IDENTITY }
+}
+
 pub fn particle_sphere() -> Arc<PolyMesh> {
     static SPHERE: std::sync::OnceLock<Arc<PolyMesh>> = std::sync::OnceLock::new();
     SPHERE.get_or_init(|| Arc::new(crate::Primitive::Sphere { radius: 1.0, segments: 8, rings: 6 }.build().unwrap_or_default())).clone()
@@ -545,6 +578,39 @@ mod tests {
         let (m, note) = particle_trails(&s, id, &ParticleSettings { trail_frames: 10, ..settings }, &wide);
         assert_eq!(m.face_count(), 0);
         assert!(note.is_some_and(|n| n.contains("shortened")));
+    }
+
+    #[test]
+    fn particle_cards_face_the_camera_and_keep_their_place_and_size() {
+        // A camera up and to the side, looking at the origin.
+        let eye = Vec3::new(3.0, 4.0, 5.0);
+        let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
+        let turn = camera_turn(view);
+        let at = Vec3::new(0.5, -0.25, 1.0);
+        let placed = facing(Mat4::from_scale_rotation_translation(Vec3::splat(0.2), Quat::from_rotation_y(1.0), at), turn);
+        let (scale, _, place) = placed.to_scale_rotation_translation();
+        assert!((place - at).length() < 1e-5 && (scale - Vec3::splat(0.2)).length() < 1e-5, "{place} {scale}");
+        // The card's face (+Z) points back along the view direction, towards the eye.
+        let normal = placed.transform_vector3(Vec3::Z).normalize();
+        let back = (eye - Vec3::ZERO).normalize();
+        assert!(normal.dot(back) > 0.9999, "{normal} {back}");
+        // Only a sprite system without a source object of its own draws cards, and it evaluates
+        // to instances of the four-corner card.
+        let (mut s, emitter) = plane();
+        let mut cache = FrameCache::new(24.0, 1.0, 1.0, 1);
+        cache.push(&[Vec3::ZERO], usize::MAX).unwrap();
+        let settings = ParticleSettings { sprites: true, ..Default::default() };
+        let mut sim = SimObject::new(SimKind::Particles(settings));
+        sim.cache = Some(Arc::new(cache.clone()));
+        let cards = s.add("Cards", ObjectKind::Sim { sim: Arc::new(sim) }, Some(emitter)).unwrap();
+        let mut plain = SimObject::new(SimKind::Particles(ParticleSettings::default()));
+        plain.cache = Some(Arc::new(cache));
+        let spheres = s.add("Spheres", ObjectKind::Sim { sim: Arc::new(plain) }, Some(emitter)).unwrap();
+        assert!(s.draws_cards(cards) && !s.draws_cards(spheres) && !s.draws_cards(emitter));
+        s.set_frame(1.0);
+        let mut ev = Evaluator::new();
+        assert_eq!(ev.evaluate(&s, cards).instances.expect("instances").source.vertex_count(), 4);
+        assert!(ev.evaluate(&s, spheres).instances.expect("instances").source.vertex_count() > 4);
     }
 
     #[test]
