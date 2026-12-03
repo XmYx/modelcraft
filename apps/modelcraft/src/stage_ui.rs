@@ -159,8 +159,8 @@ fn render_aspect(app: &ModelApp) -> f32 {
     app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32
 }
 
-/// The viewport's orbit camera that shows what camera object `id` sees. The orbit camera cannot
-/// roll, so a rolled camera is shown level.
+/// The viewport's orbit camera that shows what camera object `id` sees: its place, lens, roll
+/// about the view axis, and near and far planes.
 pub fn camera_for(scene: &Scene, id: ObjectId, aspect: f32) -> Option<Camera> {
     let (p, d) = scene.camera_view(id)?;
     let distance = d.focus_distance.clamp(0.01, 1e5);
@@ -173,13 +173,21 @@ pub fn camera_for(scene: &Scene, id: ObjectId, aspect: f32) -> Option<Camera> {
     } else {
         (Projection::Perspective, d.fov_y(aspect))
     };
-    Some(Camera { target: p.eye + p.forward * distance, yaw, pitch, distance, fov_y, projection })
+    // The roll: how far the camera's up is turned from the level up about the view axis.
+    let right = p.forward.cross(Vec3::Y).normalize_or(Vec3::X);
+    let level = right.cross(p.forward);
+    let turned = level.cross(p.up).dot(p.forward).atan2(level.dot(p.up));
+    let roll = if turned.is_finite() { -turned } else { 0.0 };
+    let clip = Some([d.near, d.far]);
+    Some(Camera { target: p.eye + p.forward * distance, yaw, pitch, distance, fov_y, projection, roll, clip })
 }
 
 /// The transform of an object that sits where the orbit camera does and looks the way it looks.
 pub fn view_transform(cam: &Camera) -> modelcraft_engine::scene::Transform {
     let forward = -cam.back();
-    let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    // The camera's roll is kept: up is the orbit camera's turned up.
+    let up = cam.up();
+    let right = forward.cross(up).try_normalize().unwrap_or(Vec3::X);
     let up = right.cross(forward);
     modelcraft_engine::scene::Transform { translation: cam.eye(), rotation: Quat::from_mat3(&glam::Mat3::from_cols(right, up, -forward)), scale: Vec3::ONE }
 }
