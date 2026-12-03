@@ -13,6 +13,7 @@ modelcraft-cli convert in.obj out.glb
 modelcraft-cli recover scene.modelcraft       # replay the crash journal and save
 modelcraft-cli control [scene.modelcraft]     # JSON-lines channel on stdin/stdout
 modelcraft-cli bake scene.modelcraft Cube out.mcpc --start 0 --end 48 --step 1 --world
+modelcraft-cli bake scene.modelcraft Cube out.abc --world   # the same as an Alembic point cache
                                               # an object's vertices per frame (point cache)
 modelcraft-cli cache-info out.mcpc            # a point cache's header and bounds
 modelcraft-cli run-script scene.modelcraft tool.rhai -o out.modelcraft   # a script over a project
@@ -102,6 +103,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_region` | `id`, `region` {view_proj (16 numbers, column-major, object space to clip space), points [[x, y]…] (3 to 4096 corners, each −1..1, y up), front_only?, eye? (object space)}, `action`: mask, unmask, hide, isolate |
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
+| `quad_remesh` | `id`, `target_faces?` (2000; 0 uses `edge_length`), `edge_length?`, `crease_angle?` (35 degrees; 180 for none), `guides?` (edge numbers the edge loops follow), `symmetry?` (mirror-symmetric across X = 0): a new mesh object of quads rebuilt from the evaluated surface; the source stays |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
 | `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
@@ -384,6 +386,7 @@ applications and map edits give the same result from the window, a script or the
 | `set_render` | `id`, `interp` |
 | `stroke` | `id`, `stroke`: `brush` {`kind` (comb, cut, length, puff, smooth, clump, frizz), `radius`, `strength`, `falloff`, `invert`, `cut_length`, `frequency`, `seed`}, `symmetry` {`x`, `y`, `z`}, `dabs` [{`center`, `normal`, `delta`, `pressure`}] in the emitter's space |
 | `apply` | `id`, `brush`, `symmetry?`, `center?` [x, y, z], `direction?` [x, y, z]: one dab, over the whole groom when `center` is left out; `direction` is the comb movement |
+| `edit_guides` | `id`, `guides` [n, …] (guide numbers from 0, at most 1,000,000), `edit`: {`type`: `bend`, `offset` [x, y, z]} moves each point by the offset times how far along the strand it is (the tip by all of it), {`type`: `length`, `factor`} (0.01 to 100) scales about the root, {`type`: `straighten`} lays the points on the root-to-tip line keeping the length; roots stay, the bake is cleared, a number past the end changes nothing |
 | `map` | `id`, `map` (mask, density), `edit`: `fill` + `value` · `invert` · `clear` · `paint` + `center`, `radius`, `value`, `strength`, `falloff` |
 | `set_dynamics` | `id`, `dynamics?` (`gravity`, `wind` in world units per second squared, `damping`, `stiffness`, `iterations`, `collide`, `clearance`), `timing?` (`start_frame`, `end_frame`, `fps`, `substeps`), `seed?`; throws a bake away |
 | `bake` | `id`: simulate the guides over the frames (Verlet, length constraints, emitter collision) and cache them; the timeline, the viewport, renders and exports play the cache |

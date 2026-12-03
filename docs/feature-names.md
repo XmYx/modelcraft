@@ -21,6 +21,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Live detail | dynamic topology | No live software mark found | Use |
 | Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
+| Quad Remesh | automatic quad retopology products and their remesher names | Generic words; the reference products' remesher names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
 | Deform tool, Deform by Numbers | gizmo deformers while sculpting | Generic words; the reference products' gizmo names avoided | Use |
@@ -72,6 +73,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Export Point Cache… | point cache / geometry cache export | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
@@ -132,6 +134,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Joint, Hinge, Ball, Slider, Spring, Motor, Rest length, Collision groups | rigid-body connectors, motors, springs and collision layers | Generic mechanical terms; the references' connector and dynamics-tag names are not used | Use |
 | Simulation, Cache, Bake, Clear Cache, Start Frame, Substeps, Seed | simulation caches and bake commands | Generic words; the references' dynamics and cache product names are not used as labels | Use |
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
+| Single Guides, Guide number, Select Next Hair Guide, Select Previous Hair Guide, Clear Hair Guide Choice, Bend tip X/Y/Z, Bend Chosen Hair Guides, Lengthen Chosen Hair Guides, Shorten Chosen Hair Guides, Straighten Chosen Hair Guides | choosing single hair guides and editing them | Plain verbs and nouns; no reference product's guide-selection or groom-editing tool names | Use |
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
 | Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula, Time; Move, Turn, Grow, Tint, Strength; Change per second | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is; Time is a plain word for a change that grows with the seconds | Use |

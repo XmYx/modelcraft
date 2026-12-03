@@ -382,6 +382,25 @@ pub enum Command {
         id: ObjectId,
         thickness: f32,
     },
+    /// Rebuild the surface of `id` (as evaluated, sculpting included) as a new mesh object of
+    /// quads whose edge loops follow its shape, its creases (edges bending more than
+    /// `crease_angle` degrees, or marked hard), its borders and the guide edges `guides` (edge
+    /// numbers of the evaluated mesh). It aims for `target_faces` faces, or for edges of
+    /// `edge_length` when `target_faces` is 0; `symmetry` makes the result mirror-symmetric across
+    /// the object's X = 0 plane. The source stays as it is.
+    QuadRemesh {
+        id: ObjectId,
+        #[serde(default = "default_quad_faces")]
+        target_faces: u32,
+        #[serde(default)]
+        edge_length: f32,
+        #[serde(default = "default_quad_crease")]
+        crease_angle: f32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guides: Vec<u32>,
+        #[serde(default)]
+        symmetry: bool,
+    },
     /// Extrude the faces `faces` of the mesh object `id` along the spline object `spline` (its
     /// first curve, as placed in the scene): the curve is taken into the mesh's space, its start
     /// is put on the centre of the faces, and it is stored in an Extrude Along Spline history step
@@ -680,6 +699,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_clip", "Move what lies on the normal's side of a plane onto it: id, point, normal"),
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
     (
+        "quad_remesh",
+        "New object: the surface rebuilt as quads following its shape, creases and guide edges: id, target_faces? (2000), edge_length? (used when target_faces is 0), crease_angle? (35 degrees), guides? (edges), symmetry? (across X = 0)",
+    ),
+    (
         "transfer_attributes",
         "Give a mesh the point positions and/or normals of another, as history steps: id, source, positions?, normals?, sample? (closest, order), max_distance?",
     ),
@@ -821,6 +844,7 @@ impl Command {
             .into(),
             Command::SculptClip { .. } => "Clip to plane".into(),
             Command::SculptExtract { .. } => "Extract shell".into(),
+            Command::QuadRemesh { .. } => "Quad remesh".into(),
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::SculptInsert { .. } => "Insert part".into(),
@@ -868,4 +892,12 @@ pub struct Outcome {
     /// Edges worth selecting afterwards (the new edges along a boolean's cut).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<u32>,
+}
+
+fn default_quad_faces() -> u32 {
+    2000
+}
+
+fn default_quad_crease() -> f32 {
+    35.0
 }

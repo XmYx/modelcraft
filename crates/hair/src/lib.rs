@@ -31,6 +31,7 @@
 
 mod brush;
 mod dynamics;
+mod edit;
 mod export;
 mod fur;
 mod geometry;
@@ -45,12 +46,15 @@ mod brush_tests;
 #[cfg(test)]
 mod dynamics_tests;
 #[cfg(test)]
+mod edit_tests;
+#[cfg(test)]
 mod geometry_tests;
 #[cfg(test)]
 mod tests;
 
 pub use brush::{Brush, BrushKind, Dab, MAX_DABS, Stroke, StrokeReport, Symmetry, apply_dabs, apply_stroke, paint_map};
 pub use dynamics::{DynamicsSettings, MAX_ITERATIONS, StrandSolver, bake_guides, bake_guides_with, guides_from_points};
+pub use edit::{GuideEdit, LENGTH_FACTOR, MAX_EDITED_GUIDES, MAX_OFFSET, edit_guides};
 pub use export::{CurveExport, MAX_EXPORT_POINTS, to_glb};
 pub use fur::{FurAlign, FurSpec, MAX_FUR_INSTANCES, StrandSet, fur_matrices};
 pub use geometry::{GeometrySpec, MAX_GEOMETRY_FACES, MAX_TUBE_SIDES, StrandShape, strands_to_mesh};
