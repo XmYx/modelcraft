@@ -180,6 +180,8 @@ mod links_tests;
 #[cfg(test)]
 mod live_bool_tests;
 #[cfg(test)]
+mod live_detail_tests;
+#[cfg(test)]
 mod map_settings_tests;
 #[cfg(test)]
 mod morph_tests;

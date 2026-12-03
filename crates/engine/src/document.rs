@@ -417,7 +417,7 @@ impl Document {
     pub fn live_detail_blocked(&self, id: ObjectId) -> Option<&'static str> {
         let l = self.sculpt_layer(id)?;
         if l.level != 0 || !l.finer.is_empty() {
-            Some("live detail works on the base detail level only, with no finer levels kept")
+            Some("live detail needs a single detail level: use Collapse to This Level first")
         } else if !l.shapes.is_empty() {
             Some("merge or remove the shape layers before using live detail")
         } else if !l.hidden.is_empty() {
@@ -784,11 +784,18 @@ impl Document {
                     Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
-                // Reconstructing keeps the vertex count but renumbers the vertices: a new session.
-                if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Reconstruct, .. }) {
+                if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Flatten, .. }) {
+                    // The layer now sculpts its own mesh: start the session over on it, so it
+                    // knows to keep that mesh when every live-detail stroke is undone.
                     self.sculpt = None;
+                    self.ensure_session(id)?;
+                } else {
+                    // Reconstructing keeps the vertex count but renumbers the vertices: a new session.
+                    if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Reconstruct, .. }) {
+                        self.sculpt = None;
+                    }
+                    self.refresh_session(id)?;
                 }
-                self.refresh_session(id)?;
                 Outcome::default()
             }
             _ => {

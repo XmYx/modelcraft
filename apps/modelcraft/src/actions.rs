@@ -71,6 +71,7 @@ pub enum Action {
     BrushSmaller,
     DetailUp,
     DetailDown,
+    DetailFlatten,
     DetailReconstruct,
     ShapeAdd,
     LiveDetail,
@@ -277,6 +278,7 @@ pub fn all() -> Vec<Action> {
         BrushSmaller,
         DetailUp,
         DetailDown,
+        DetailFlatten,
         DetailReconstruct,
         ShapeAdd,
         Morph(modelcraft_engine::MorphOp::Store),
@@ -527,6 +529,7 @@ impl Action {
             BrushSmaller => tl!("Smaller Brush"),
             DetailUp => tl!("Detail Level Up"),
             DetailDown => tl!("Detail Level Down"),
+            DetailFlatten => tl!("Collapse to This Level"),
             DetailReconstruct => tl!("Reconstruct Lower Levels"),
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
@@ -705,6 +708,7 @@ impl Action {
             BrushSmaller => "sculpt.brush_smaller",
             DetailUp => "sculpt.detail_up",
             DetailDown => "sculpt.detail_down",
+            DetailFlatten => "sculpt.detail_flatten",
             DetailReconstruct => "sculpt.detail_reconstruct",
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
@@ -910,7 +914,9 @@ impl Action {
             | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
-            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => "Sculpt",
+            | DetailUp | DetailDown | DetailFlatten | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => {
+                "Sculpt"
+            }
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
