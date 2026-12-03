@@ -73,6 +73,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Add Control to Joint, Character Sets, Make Character Set from Selection, Key Character Set | rig controls (control curves), character sets | Generic animation terms ("character set" is a common description, not a product name) | Use |
 | Add Biped Rig, Add Quadruped Rig | rig templates / auto-rig presets | Generic words | Use |
+| Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
 | Add Muscle Between Selected, thickness, bulge, slide, Use Current Length as Rest | muscle systems, skin sliding | Generic words | Use |
