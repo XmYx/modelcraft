@@ -400,7 +400,21 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
             if !to_parent.is_finite() || !local.is_finite() {
                 return invalid("the parent has no size on that frame");
             }
-            for (path, v) in ["translate.x", "translate.y", "translate.z"].into_iter().zip(local.to_array()) {
+            const AXES: [&str; 3] = ["translate.x", "translate.y", "translate.z"];
+            // An axis without a curve keeps its value at the other position keys, so only this
+            // frame of the path moves.
+            let mut times: Vec<f64> = AXES.iter().filter_map(|p| scene.anim.curve(*id, p)).flat_map(|c| c.keys.iter().map(|k| k.t)).collect();
+            times.sort_by(f64::total_cmp);
+            times.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+            for (i, path) in AXES.iter().enumerate() {
+                if scene.anim.curve(*id, path).is_none() {
+                    let still = f64::from(t.translation[i]);
+                    for at in times.iter().filter(|at| (**at - *frame).abs() > 1e-9) {
+                        scene.set_key(*id, path, *at, Some(still))?;
+                    }
+                }
+            }
+            for (path, v) in AXES.into_iter().zip(local.to_array()) {
                 scene.set_key(*id, path, *frame, Some(f64::from(v)))?;
             }
         }

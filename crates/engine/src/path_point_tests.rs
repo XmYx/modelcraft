@@ -28,12 +28,15 @@ fn a_path_point_lands_where_asked_under_a_moving_turning_parent() {
     key(&mut d, child, "translate.y", 0.0, 1.0);
     key(&mut d, child, "translate.y", 20.0, 2.0);
     let undo = d.undo.len();
+    let start0 = d.scene.world_matrix_at(child, 0.0).transform_point3(Vec3::ZERO);
     let want = Vec3::new(4.0, -2.0, 1.5);
     let json = r#"{"cmd":"anim","op":"set_path_point","id":ID,"frame":10,"position":[4.0,-2.0,1.5]}"#.replace("ID", &child.0.to_string());
     d.execute(serde_json::from_str(&json).unwrap()).unwrap();
     let got = d.scene.world_matrix_at(child, 10.0).transform_point3(Vec3::ZERO);
     assert!((got - want).length() < 1e-3, "{got:?}");
     assert_eq!(d.undo.len(), undo + 1, "one undo step");
+    // Its other keyed frames stay where they were, although z had no curve of its own.
+    assert!((d.scene.world_matrix_at(child, 0.0).transform_point3(Vec3::ZERO) - start0).length() < 1e-4);
     // The other keys are untouched.
     assert!((d.scene.world_matrix_at(parent, 20.0).transform_point3(Vec3::ZERO) - Vec3::new(10.0, 0.0, 0.0)).length() < 1e-4);
     d.execute(Command::Undo).unwrap();
