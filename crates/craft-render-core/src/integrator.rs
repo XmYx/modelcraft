@@ -114,6 +114,35 @@ pub struct Features {
     pub position: Option<Vec3A>,
     /// The object (as the scene numbers them) the first surface belongs to, if any.
     pub object: Option<u32>,
+    /// The camera ray's first hit is a holdout object: the sample adds no radiance and no alpha.
+    pub matte: bool,
+}
+
+/// What a path does at a triangle hit of the object `vis` describes, before it shades it.
+pub(crate) enum Visit {
+    /// The ray does not see the object: go on past it.
+    PassThrough,
+    /// A holdout seen by the camera ray: the sample ends with no radiance.
+    Matte,
+    Shade,
+}
+
+/// [`Visit`] for a ray at path depth `depth` (0: the camera ray), after `passes` objects and
+/// cut-outs were passed through (at most 256 are; then the surface is seen).
+#[inline]
+pub(crate) fn visit(scene: &Scene, prim: u32, depth: u32, passes: u32) -> Visit {
+    if scene.object_visibility.is_empty() {
+        return Visit::Shade;
+    }
+    let vis = scene.visibility_of_triangle(prim);
+    let seen = if depth == 0 { vis.camera } else { vis.secondary };
+    if !seen && passes < 256 {
+        Visit::PassThrough
+    } else if depth == 0 && vis.matte {
+        Visit::Matte
+    } else {
+        Visit::Shade
+    }
 }
 
 /// Radiance arriving along `ray` (one path).
@@ -172,7 +201,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     }
                     if first {
                         first = false;
-                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p), object: None };
+                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p), object: None, matte: false };
                     }
                     if depth == max_depth {
                         break;
@@ -201,7 +230,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             if first {
                 first = false;
                 let albedo = curves.params.sigma_a.to_array().map(|s| (-s).exp());
-                features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p), object: None };
+                features =
+                    Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p), object: None, matte: false };
             }
             if depth == max_depth || last {
                 break;
@@ -263,6 +293,25 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         if let Some(sigma) = medium {
             throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
         }
+        match visit(scene, hit.prim, depth, passes) {
+            Visit::PassThrough => {
+                passes += 1;
+                ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                continue;
+            }
+            Visit::Matte => {
+                features = Features {
+                    albedo: Vec3A::from(material.base_color),
+                    normal: sf.frame.n,
+                    depth: hit.t,
+                    position: Some(sf.p),
+                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    matte: true,
+                };
+                return (Vec3A::ZERO, features);
+            }
+            Visit::Shade => {}
+        }
         if material.has_cutouts() && passes < 256 {
             let opacity = material.opacity(sf.uv, &scene.textures);
             if opacity < 1.0 && sampler.next1() >= opacity {
@@ -291,6 +340,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     depth: hit.t,
                     position: Some(sf.p),
                     object: scene.tri_object.get(hit.prim as usize).copied(),
+                    matte: false,
                 };
             }
             break;
@@ -307,6 +357,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 depth: hit.t,
                 position: Some(sf.p),
                 object: scene.tri_object.get(hit.prim as usize).copied(),
+                matte: false,
             };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);

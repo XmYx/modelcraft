@@ -313,10 +313,12 @@ pub enum Pass {
     Motion,
     /// How noisy each pixel still is.
     Variance,
+    /// Which object each pixel's first sample hit (its ID, 0 for nothing), for masks.
+    ObjectId,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 6] = [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance];
+    pub const ALL: [Pass; 7] = [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::ObjectId];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -326,6 +328,7 @@ impl Pass {
             Pass::Depth => "depth",
             Pass::Motion => "motion",
             Pass::Variance => "variance",
+            Pass::ObjectId => "object_id",
         }
     }
 
@@ -341,6 +344,7 @@ impl Pass {
             Pass::Depth => "Depth",
             Pass::Motion => "Motion",
             Pass::Variance => "Noise",
+            Pass::ObjectId => "Object ID",
         }
     }
 }

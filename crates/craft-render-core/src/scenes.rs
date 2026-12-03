@@ -510,3 +510,40 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         _ => return None,
     })
 }
+
+/// A stage for per-object visibility, holdouts and the object-ID image, seen by an orthographic
+/// camera looking down −z over x and y in −2..2. The objects, in the order
+/// [`SceneBuilder::add_mesh`] numbers them:
+/// 0. a red box (x −1.6..−1.0, y 0.2..1.2);
+/// 1. a mirror tilted 45° (x 0.5..1.5, y 0..1.4) that shows the box's side;
+/// 2. a green card (x −0.5..0.5, y −1.5..−0.7) in front of
+/// 3. a white wall (y −2..−0.2), on which the card's shadow falls at x −1..0.
+///
+/// A dim sky and a sun from the upper right (+x, +z) light it. `visibility` and `ids`, when
+/// given, are set for the four objects.
+pub fn visibility_stage(visibility: Option<[crate::scene::ObjectVisibility; 4]>, ids: Option<[u32; 4]>) -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let red = b.add_material(Material::diffuse(Vec3::new(0.9, 0.02, 0.02)))?;
+    let mirror = b.add_material(Material::metal(Vec3::ONE, 0.0))?;
+    let green = b.add_material(Material::diffuse(Vec3::new(0.05, 0.7, 0.05)))?;
+    let white = b.add_material(Material::diffuse(Vec3::splat(0.8)))?;
+    let id = Mat4::IDENTITY;
+    let objects = [
+        b.add_mesh(&cuboid(Vec3::new(-1.6, 0.2, -0.5), Vec3::new(-1.0, 1.2, 0.5)), id, red)?,
+        b.add_mesh(&quad(Vec3::new(0.5, 0.0, -0.5), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.4, 0.0)), id, mirror)?,
+        b.add_mesh(&quad(Vec3::new(-0.5, -1.5, 0.0), Vec3::X, Vec3::Y * 0.8), id, green)?,
+        b.add_mesh(&quad(Vec3::new(-2.0, -2.0, -1.0), Vec3::X * 4.0, Vec3::Y * 1.8), id, white)?,
+    ];
+    b.add_light(Light::Directional { direction: Vec3::new(0.5, 0.0, 1.0), irradiance: Vec3::splat(3.0) })?;
+    b.set_environment(Vec3::splat(0.2));
+    b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 5.0), target: Vec3::ZERO, up: Vec3::Y, ortho_height: Some(4.0), ..Camera::default() });
+    for (k, o) in objects.iter().enumerate() {
+        if let Some(v) = visibility.as_ref().and_then(|v| v.get(k)) {
+            b.set_object_visibility(*o, *v);
+        }
+        if let Some(i) = ids.as_ref().and_then(|i| i.get(k)) {
+            b.set_object_id(*o, *i);
+        }
+    }
+    Ok(b.build())
+}

@@ -549,11 +549,13 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance` or `none` (default all) |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,object_id` or `none` (default all). `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object |
 
-An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
-or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the
-camera), `motion.X/Y` and `variance`, all 32-bit float. The feature images come from the CPU path.
+An output ending in `.exr` holds linear radiance (`R`, `G`, `B`), its coverage `A` (0 where a
+holdout object covers the pixel) and the feature images a denoiser or compositor reads:
+`albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the camera), `motion.X/Y`,
+`variance` and `object_id` (the integer ID of the object the pixel's first sample hit, 0 for
+nothing), all 32-bit float. The feature images come from the CPU path.
 With `--frames` (and in the app's render queue), `motion.X/Y` is how far each pixel moved in the
 picture since the frame before, in pixels, from the render camera's movement; objects that move on
 their own do not add to it. A single still has no frame before and its motion is zero.
