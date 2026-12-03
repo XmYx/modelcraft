@@ -127,6 +127,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Copy Attributes, Paste Attributes | attribute copy tools | Generic | Use |
 | Search objects | outliner filters | Generic | Use |
 | Tool Options (window), Slide, Spacing curve, Rows, Variation, Caps, Lift, Segments, Profile (Flat, Round, Custom), Bevel Vertices, Extrude Edges | per-tool settings pages and bevel/extrude/loop-cut parameters in the reference products | Plain modeling words; the reference products' option names avoided | Use |
+| Extrude Along Spline, Extrude Vertices; Twist (degrees), Scale at the end, Each face on its own, Spline (picker) | extruding faces along a curve and pulling a single vertex out in the reference products | Plain modeling words; the reference products' command names avoided | Use |
 | Knife, Knife by Numbers, Slice by Plane, Connect Vertices, Polygon Pen, Polygon by Numbers | knife / line cut, plane cut, connect, create-polygon tools | Plain verbs and nouns; the reference products' tool names avoided | Use |
 | Detach Faces, Duplicate Faces, Separate Shells, Combine Objects, Align, Distribute (Parts and Arrangement) | detach/extract, separate, combine and align/distribute tools | Plain verbs | Use |
 | Bridge Edge Loops, Grid Fill | bridge-loop and grid-fill tools | Generic modeling terms | Use |

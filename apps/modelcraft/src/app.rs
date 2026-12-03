@@ -1019,6 +1019,7 @@ impl ModelApp {
                 self.run(Command::AddGroup { name: None });
             }
             Extrude => crate::modeling_ui::extrude(self),
+            ExtrudeAlongSpline => crate::modeling_ui::extrude_along_spline(self, None),
             Inset => self.face_op(|f, p| StepOp::Inset { faces: f, amount: p.inset }),
             Bevel => crate::modeling_ui::bevel(self),
             LoopCut => crate::modeling_ui::loop_cut(self),

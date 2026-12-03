@@ -16,6 +16,8 @@ pub mod control;
 pub mod deformer_weights;
 mod deformers;
 mod document;
+#[cfg(test)]
+mod extrude_path_tests;
 mod groups;
 pub mod hair;
 mod hair_import;
