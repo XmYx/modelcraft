@@ -453,6 +453,19 @@ pub enum Command {
         #[serde(default)]
         symmetry: modelcraft_sculpt::Symmetry,
     },
+    /// Find which vertex of the mesh being sculpted mirrors which, from how it is connected
+    /// (topological symmetry): from the edge between the two vertices of `edge` (lying on the
+    /// mirror plane, else crossing it), or without one from an edge on the plane through the
+    /// origin across `axis` (0 X, 1 Y, 2 Z). Changes nothing in the document; a stroke whose
+    /// brush names the seed (`symmetry.topo`) mirrors through the pairing. Fails, naming how
+    /// many vertices have no partner, when the topology is not symmetric.
+    SculptTopoPairs {
+        id: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edge: Option<[u32; 2]>,
+        #[serde(default)]
+        axis: u8,
+    },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
     /// reported as a warning, like an import.
@@ -495,6 +508,9 @@ pub enum Command {
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
+    /// Retopology on a reference surface: `{"cmd":"retopo","op":"face","reference":2,…}`
+    /// ([`crate::retopo::RetopoCommand`]).
+    Retopo(crate::retopo::RetopoCommand),
     /// Lights and cameras: `{"cmd":"stage","op":"add_light","kind":"spot"}` ([`crate::stage::StageCommand`]).
     Stage(crate::stage::StageCommand),
     /// Splines: `{"cmd":"spline","op":"add","kind":"circle"}` ([`crate::spline::SplineCommand`]).
@@ -521,6 +537,9 @@ pub enum Command {
     Pose(crate::pose::PoseCommand),
     /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
     Link(crate::links::LinkCommand),
+    /// Texture paint layers and strokes: `{"cmd":"texture_paint","op":"stroke",…}`
+    /// ([`crate::texture_paint::TexturePaintCommand`]).
+    TexturePaint(crate::texture_paint::TexturePaintCommand),
 }
 
 fn default_axis() -> u32 {
@@ -620,7 +639,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
-    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length}, dabs}"),
+    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, symmetry?: {x, y, z, radial?, topo?}}, dabs}"),
     ("sculpt_mask", "Change the mask: id, op (clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}})"),
     ("sculpt_groups", "Make patches while sculpting: id, op ({by_normal: {angle}}, by_uv_island, by_part, from_mask)"),
     (
@@ -651,6 +670,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (
         "sculpt_tube",
         "Lay a tube along a stroke on the sculpted surface: id, tube {points [[x,y,z]…], pressure?, radius, segments? (3 to 64), caps?}, symmetry?",
+    ),
+    (
+        "sculpt_topo_pairs",
+        "Find mirror partners from the mesh's connectivity for topological symmetry: id, edge? [a, b] (vertex ids), axis? (0 X, 1 Y, 2 Z; used without an edge); strokes then name the seed in brush.symmetry.topo {a, b, across?}",
     ),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
@@ -765,6 +788,7 @@ impl Command {
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::SculptInsert { .. } => "Insert part".into(),
             Command::SculptTube { .. } => "Tube".into(),
+            Command::SculptTopoPairs { .. } => "Find symmetry pairs".into(),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::ExtrudeAlongSpline { .. } => "Extrude along spline".into(),
             Command::TransferAttributes { .. } => "Transfer attributes".into(),
@@ -780,6 +804,7 @@ impl Command {
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
             Command::Parts(c) => c.label(),
+            Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
@@ -788,6 +813,7 @@ impl Command {
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
             Command::Link(c) => c.label(),
+            Command::TexturePaint(c) => c.label(),
         }
     }
 }

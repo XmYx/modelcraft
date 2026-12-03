@@ -27,6 +27,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape, Cloth (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
 | Insert Part, Insert Part by Numbers, Tube, Tube along Selected Spline, Add Geometry | the reference sculpting app's insert-mesh and curve-tube brushes | Generic words; the reference brush names avoided | Use |
+| Topological symmetry, Find Pairs from the Selected Edge | symmetry from mesh connectivity | Generic geometry words | Use |
 | Hardness | brush focal shift | Generic | Use |
 | Spaced, Dots, Spray, Trail, Drag out (stroke modes) | freehand, dots, spray, lazy-mouse and drag-rectangle strokes | Generic words; "lazy" naming avoided | Use |
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |
@@ -35,7 +36,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Text (generator); Letter spacing, Line spacing | an extruded-text generator | Generic word | Use |
 | Text (spline); Add Text Spline | a spline primitive made of the outlines of a text's letters | Generic word | Use |
 | Bake to Mesh | turning a generator into an editable mesh | Plain words for what it does | Use |
-| Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
+| Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time, Read Vector, Vector Math, Vector Measure (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
 | Honeycomb (clone layout); Clone weights, Clone numbers, Set Weight, Use Every Clone | the honeycomb cloner mode and clone selections and weight maps | Generic words; the reference product's selection and weight tag names avoided | Use |
 | Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |
 | Along Spline, Explode (deformers); Start on the spline, Roll, Fit to the spline's length, Spin, Fall | spline-wrap / curve-warp and explosion deformers | Generic words; the reference products' deformer names avoided | Use |
@@ -68,6 +69,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
@@ -111,6 +113,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
 | Paint Pin Weights, Cloth Pins, Brush radius, Brush strength, Pin weight, Set Weight of Selected Vertices, Pin Sculpt-Masked Cloth Vertices, Release Sculpt-Masked Cloth Vertices | holding cloth vertices softly or firmly, painted or typed | Plain verbs and nouns; no reference product's pin or weight tool names | Use |
+| Paint Texture Layers, Set Up Texture Paint, Remove Texture Paint, Paint layers, Add / Delete Paint Layer, Move Paint Layer Up / Down, Show or Hide Paint Layer, Fill / Clear Paint Layer, Next Paint Channel, Paint channel, Bump strength, Layer blend mode (Normal, Multiply, Add, Overlay), Layer opacity | texture painting on material channels with a layer stack | Generic words; the reference products' texture-painting and layer names avoided | Use |
 | Pushes rigid bodies | cloth that moves the rigid bodies it touches (two-way coupling) | Plain description; no reference product's coupling setting names | Use |
 | Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution, Render density, Glow | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
@@ -147,6 +150,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Transfer Positions, Transfer Normals, Copy Positions by Point Order | copying point positions and normals from one mesh to another | Generic modeling terms | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
+| Retopology, Retopology Mode, Retopology Face from Points, Retopology Face by Numbers, Quads from Border Edges, Relax on Surface, Snap Points to Surface, Retopology Symmetry X | quad-drawing / topology-drawing retopology tools | Generic modeling words ("retopology" is the common technical term); the reference products' tool names avoided | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
 | Wireframe (generator); Atoms, Atom radius, Bonds, Bond radius, Sides | balls on the points and tubes along the edges of a mesh | Generic geometry words; no reference product's generator name | Use |
 | NURBS Sphere, NURBS Cylinder, NURBS Torus, NURBS Patch; Control point, Point X, Point Y, Point Z, Point weight, Knot direction, Along U, Along V, Knot position, Insert Knot, Tolerance | NURBS surface objects, their control points, weights and knots | NURBS is the generic name of the mathematics (non-uniform rational B-splines), not a product; the rest are plain geometry words | Use |

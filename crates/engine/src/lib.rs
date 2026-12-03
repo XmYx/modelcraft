@@ -16,6 +16,7 @@ pub mod clone_dynamics;
 mod command;
 mod constraints;
 pub mod control;
+pub mod corrective;
 pub mod deformer_weights;
 mod deformers;
 mod document;
@@ -40,6 +41,7 @@ pub mod record;
 #[cfg(test)]
 mod record_tests;
 pub mod retarget;
+pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
 pub mod sculpt_insert;
@@ -50,6 +52,9 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod texture_paint;
+#[cfg(test)]
+mod texture_paint_tests;
 pub mod trace;
 mod undo;
 mod usd_refs;
@@ -69,11 +74,13 @@ pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
+pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
 pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
 
@@ -110,6 +117,8 @@ mod constraint_tests;
 #[cfg(test)]
 mod copy_weights_tests;
 #[cfg(test)]
+mod corrective_tests;
+#[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
@@ -127,6 +136,8 @@ mod groups_tests;
 mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod history_frame_tests;
 #[cfg(test)]
 mod ik_options_tests;
 #[cfg(test)]
@@ -157,6 +168,8 @@ mod pose_tests;
 mod procedural_tests;
 #[cfg(test)]
 mod retarget_tests;
+#[cfg(test)]
+mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
@@ -211,6 +224,8 @@ mod text_outline_tests;
 mod text_pieces_tests;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod topo_sym_tests;
 #[cfg(test)]
 mod trace_tests;
 #[cfg(test)]

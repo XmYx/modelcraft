@@ -79,6 +79,7 @@ pub fn groups() -> Vec<Group> {
                 crate::organize_ui::Op::AddTag(TagKind::Render),
                 crate::organize_ui::Op::ToggleProtection,
                 crate::organize_ui::Op::AddTag(TagKind::LookAt),
+                crate::organize_ui::Op::AddTag(TagKind::Smoothing),
             ]
             .map(Action::Organize)
             .to_vec(),
