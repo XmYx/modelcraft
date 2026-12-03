@@ -52,6 +52,10 @@ struct Params {
     hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
     media: vec4<u32>,         // x: media, y: their table in `words`, z: black-body table in `blob`, w: its rows (media.wgsl)
     motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
+    // x: number of this renderer's first sample, y: samples a pixel takes before adaptive
+    // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
+    sampling: vec4<u32>,
+    tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
 }
 
 struct Tri {
@@ -134,7 +138,7 @@ struct Pixel {
     albedo: vec4<f32>,   // w: distance to the first surface
     normal: vec4<f32>,   // w: squared luminance
     motion: vec4<f32>,   // xy: screen motion in pixels
-    odd: vec4<f32>,      // rgb: radiance of the samples with an odd index
+    odd: vec4<f32>,      // rgb: radiance of the samples with an odd index, w: how many there are
     diffuse: vec4<f32>,  // rgb: the light passes, which add up to `radiance`
     specular: vec4<f32>,
     emission: vec4<f32>,
@@ -1844,12 +1848,47 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
     return CamRay(o, d, ndc);
 }
 
+// The estimated relative error of a pixel's mean luminance: the larger of the standard error
+// from the samples' variance and half the difference between the even and odd halves, over the
+// mean (kept above a dark floor). Mirrors craft-render-core's sampling::relative_error.
+fn relative_error(n: f32, n_odd: f32, sum: vec3<f32>, odd: vec3<f32>, lum_sq: f32) -> f32 {
+    // Sums that are not numbers never converge (max() would hide them).
+    let big = vec3<f32>(1e30);
+    if n < 2.0 || !(all(abs(sum) < big) && all(abs(odd) < big) && abs(lum_sq) < 1e30) {
+        return 1e30;
+    }
+    let l = luminance(sum) / n;
+    let v = max(lum_sq / n - l * l, 0.0) * n / (n - 1.0);
+    var err = sqrt(v / n);
+    let n_even = n - n_odd;
+    if n_odd > 0.0 && n_even > 0.0 {
+        let lo = luminance(odd) / n_odd;
+        let le = (luminance(sum) - luminance(odd)) / n_even;
+        err = max(err, abs(le - lo) * 0.5);
+    }
+    let e = err / max(l, 0.01);
+    // Not a number, or infinite: never converged.
+    if !(e < 1e30) {
+        return 1e30;
+    }
+    return e;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if gid.x >= params.size.x || gid.y >= params.size.y {
+    let px = gid.x + params.tile.x;
+    let py = gid.y + params.tile.y;
+    if gid.x >= params.tile.z || gid.y >= params.tile.w || px >= params.size.x || py >= params.size.y {
         return;
     }
-    let seed = hash_combine(hash_combine(params.seed, gid.x), gid.y);
+    let pixel = py * params.size.x + px;
+    let held = accum[pixel];
+    // The pixel's own next sample: the image's unless adaptive sampling stopped it or a bucket
+    // render has not reached it yet.
+    let start = params.sampling.x + u32(held.radiance.w);
+    let threshold = bitcast<f32>(params.sampling.z);
+    let adaptive = threshold > 0.0;
+    let seed = hash_combine(hash_combine(params.seed, px), py);
     var acc = vec3<f32>(0.0);
     var albedo = vec3<f32>(0.0);
     var normal = vec3<f32>(0.0);
@@ -1860,18 +1899,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var p_diffuse = vec3<f32>(0.0);
     var p_specular = vec3<f32>(0.0);
     var p_emission = vec3<f32>(0.0);
+    var done = 0u;
+    var odd_done = 0u;
     for (var s = 0u; s < params.samples; s++) {
-        s_index = params.first_sample + s;
+        if adaptive {
+            let n = held.radiance.w + f32(done);
+            if n >= f32(params.sampling.y)
+                && relative_error(n, held.odd.w + f32(odd_done), held.radiance.rgb + acc, held.odd.rgb + odd, held.normal.w + luminance_sq) < threshold {
+                break;
+            }
+        }
+        let index = start + s;
+        s_index = index;
         s_seed = seed;
         s_dim = 0u;
         // Pixels share one sequence along the z-curve while its 32-bit index lasts.
         if params.z_bits < 32u && (params.z_bits == 0u || s_index < (1u << (32u - params.z_bits))) {
-            s_index = (s_index << params.z_bits) | spread_bits(gid.x) | (spread_bits(gid.y) << 1u);
+            s_index = (s_index << params.z_bits) | spread_bits(px) | (spread_bits(py) << 1u);
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
         }
         let jitter = next2();
         let lens = next2();
-        let cr = camera_ray(gid.x, gid.y, jitter, lens);
+        let cr = camera_ray(px, py, jitter, lens);
         let ndc = cr.ndc;
         let o = cr.o;
         let d = cr.d;
@@ -1880,9 +1929,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         p_diffuse += f_diffuse * params.white_balance.rgb;
         p_specular += f_specular * params.white_balance.rgb;
         p_emission += f_emission * params.white_balance.rgb;
-        if ((params.first_sample + s) & 1u) == 1u {
+        if (index & 1u) == 1u {
             odd += l;
+            odd_done += 1u;
         }
+        done += 1u;
         let lum = luminance(l);
         luminance_sq += lum * lum;
         albedo += f_albedo;
@@ -1895,12 +1946,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    let pixel = gid.y * params.size.x + gid.x;
-    accum[pixel].radiance += vec4<f32>(acc, f32(params.samples));
+    if done == 0u {
+        return;
+    }
+    accum[pixel].radiance += vec4<f32>(acc, f32(done));
     accum[pixel].albedo += vec4<f32>(albedo, depth);
     accum[pixel].normal += vec4<f32>(normal, luminance_sq);
     accum[pixel].motion += vec4<f32>(motion, 0.0, 0.0);
-    accum[pixel].odd += vec4<f32>(odd, 0.0);
+    accum[pixel].odd += vec4<f32>(odd, f32(odd_done));
     accum[pixel].diffuse += vec4<f32>(p_diffuse, 0.0);
     accum[pixel].specular += vec4<f32>(p_specular, 0.0);
     accum[pixel].emission += vec4<f32>(p_emission, 0.0);
@@ -2399,6 +2452,6 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[i].specular += vec4<f32>(f_specular * params.white_balance.rgb, 0.0);
     accum[i].emission += vec4<f32>(f_emission * params.white_balance.rgb, 0.0);
     if (s & 1u) == 1u {
-        accum[i].odd += vec4<f32>(l, 0.0);
+        accum[i].odd += vec4<f32>(l, 1.0);
     }
 }
