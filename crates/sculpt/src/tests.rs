@@ -303,6 +303,70 @@ mod live_detail {
         assert_eq!(s.normals.len(), s.vertex_count());
     }
 
+    /// UV area over model area of every triangle of `m`.
+    fn ratios(m: &PolyMesh) -> Vec<f32> {
+        (0..m.face_count() as u32)
+            .map(|f| {
+                let uv: Vec<glam::Vec2> = m.face_half_edges(f).map(|h| m.uv(h)).collect();
+                let p: Vec<Vec3> = m.face_vertices(f).map(|v| m.position(v)).collect();
+                let a_uv = (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]).abs() * 0.5;
+                let a = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                a_uv / a.max(1e-12)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn live_detail_keeps_uvs_and_their_seams() {
+        // A cube: every side is its own UV island, so every edge between sides is a seam.
+        let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+        let mut s = SculptMesh::new(&cube, None, None);
+        assert!(s.has_uvs());
+        let start = s.to_poly_mesh().unwrap();
+        let want = ratios(&start);
+        let (lo, hi) = want.iter().fold((f32::MAX, 0.0f32), |(l, h), r| (l.min(*r), h.max(*r)));
+        // Strength 0: the brush splits without moving anything, so each piece keeps its side's ratio.
+        let mut b = live(BrushKind::Draw, 1.5, 0.3);
+        b.strength = 0.0;
+        let corner = Vec3::splat(1.0);
+        let u = stroke(&mut s, b, &[corner]);
+        assert!(s.triangle_count() > 12 * 4, "{}", s.triangle_count());
+        let m = s.to_poly_mesh().unwrap();
+        assert!(m.has_uvs(), "live detail kept the UVs");
+        for (f, r) in ratios(&m).iter().enumerate() {
+            assert!(*r > lo * 0.999 && *r < hi * 1.001, "triangle {f}: ratio {r} outside {lo}..{hi}: a split averaged across a seam");
+        }
+        // Undo gives back the cube's own UVs; redo the split ones.
+        let after = m.corner_uvs().to_vec();
+        s.apply_undo(&u, false);
+        assert_eq!(s.to_poly_mesh().unwrap().corner_uvs(), start.corner_uvs());
+        s.apply_undo(&u, true);
+        assert_eq!(s.to_poly_mesh().unwrap().corner_uvs(), after.as_slice());
+    }
+
+    #[test]
+    fn a_topology_record_without_its_uvs_is_refused() {
+        let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+        let mut s = SculptMesh::new(&cube, None, None);
+        let mut b = live(BrushKind::Draw, 1.5, 0.3);
+        b.strength = 0.0;
+        let mut u = stroke(&mut s, b, &[Vec3::splat(1.0)]);
+        s.apply_undo(&u, false);
+        let before = (s.positions.clone(), s.triangles().to_vec());
+        // A hostile record: UVs missing for the new triangles, or not finite.
+        if let Some(t) = u.topo.as_mut() {
+            t.new_uv.pop();
+        }
+        s.apply_undo(&u, true);
+        assert_eq!((s.positions.clone(), s.triangles().to_vec()), before, "refused whole");
+        if let Some(t) = u.topo.as_mut() {
+            t.new_uv.push([glam::Vec2::NAN; 3]);
+        }
+        s.apply_undo(&u, true);
+        let m = s.to_poly_mesh().unwrap();
+        assert!(m.corner_uvs().iter().all(|uv| uv.is_finite()));
+    }
+
     #[test]
     fn undo_and_redo_restore_the_triangles_exactly() {
         let mut s = ball(6);

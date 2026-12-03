@@ -11,7 +11,7 @@
 //! sculpted as new shells in a new patch, through the same topology record live detail uses,
 //! so undo, redo and the journal treat it like any other stroke.
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use modelcraft_mesh::{PolyMesh, Polygon};
 use serde::{Deserialize, Serialize};
 
@@ -425,6 +425,8 @@ impl SculptMesh {
             new_mask: Vec::new(),
             new_tris: Vec::new(),
             new_patch: Vec::new(),
+            changed_uv: Vec::new(),
+            new_uv: Vec::new(),
         };
         for m in passes {
             let copy = part.transformed(Mat4::from_mat3(m));
@@ -434,6 +436,11 @@ impl SculptMesh {
             change.new_patch.extend(std::iter::repeat_n(patch, copy.tris.len()));
         }
         change.new_mask = vec![0.0; change.new_positions.len()];
+        // A mesh with UVs needs them on every new triangle. The part brings none of its own, so
+        // its corners sit at the origin of the UV square until it is unwrapped.
+        if self.has_uvs() {
+            change.new_uv = vec![[Vec2::ZERO; 3]; change.new_tris.len()];
+        }
         if !self.apply_topo(&change, true) {
             return Err(InsertError::Topology("the record does not fit the mesh".into()));
         }

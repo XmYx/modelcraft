@@ -268,6 +268,8 @@ mod reference_image_tests;
 mod render_mc3_ui_tests;
 #[cfg(test)]
 mod render_sampling_ui_tests;
+#[cfg(test)]
+mod render_toon_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -417,6 +419,8 @@ mod tree_menu_tests;
 mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod uv_keep_ui_tests;
 mod uv_ui;
 #[cfg(test)]
 mod uv_ui_tests;

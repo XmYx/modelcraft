@@ -502,7 +502,8 @@ impl Renderer {
             .map(|c| c.prepare(settings.width as f32 / settings.height as f32));
         // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
         // uses the plain one.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        // The cel-shading style traces first surfaces only, with the plain estimator.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && settings.integrator.toon.is_none();
         let restir = (no_hair && settings.integrator.restir.active(&settings.integrator, film.sum.len()))
             .then(|| crate::restir::RestirState::new(settings.width, settings.height));
         // Learned sampling and resampled direct lighting are separate estimators; the latter wins.
