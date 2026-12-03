@@ -258,6 +258,8 @@ pub struct ModelApp {
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
     pub sculpt_groups: crate::sculpt_groups_ui::State,
+    /// Boolean parts while sculpting: the outline of the part being sculpted.
+    pub sculpt_bool: crate::sculpt_bool_ui::State,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
@@ -479,6 +481,7 @@ impl ModelApp {
             gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
+            sculpt_bool: Default::default(),
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
@@ -550,6 +553,13 @@ impl ModelApp {
                 }
                 app.workspace = Workspace::Sculpt;
                 app.views[0].camera = Camera { target: Vec3::new(0.0, 1.15, 0.0), yaw: 0.45, pitch: 0.18, distance: 4.6, ..Camera::default() };
+            }
+            Demo::BooleanParts => {
+                if let Some(id) = crate::demo::boolean_parts(&mut app.doc) {
+                    app.select_only(id);
+                }
+                app.set_workspace(Workspace::Sculpt);
+                app.views[0].camera = Camera { target: Vec3::new(0.2, 0.2, 0.0), yaw: 0.6, pitch: 0.3, distance: 5.2, ..Camera::default() };
             }
             Demo::None => {}
         }
@@ -842,7 +852,8 @@ impl ModelApp {
     }
 
     pub fn begin_sculpt(&mut self) {
-        let Some(id) = self.edit_target() else {
+        // A boolean of sculpted parts: sculpt one of its parts.
+        let Some(id) = self.edit_target().or_else(|| crate::sculpt_bool_ui::sculpt_target(self)) else {
             self.status = tl!("Select a mesh to sculpt");
             return;
         };
@@ -1201,6 +1212,7 @@ impl ModelApp {
             Organize(op) => crate::organize_ui::run(self, op),
             Cut(op) => crate::cut_ui::run(self, op),
             Parts(op) => crate::parts_ui::run(self, op),
+            BoolParts(op) => crate::sculpt_bool_ui::run(self, op),
             BridgeOp(op) => crate::bridge_ui::run(self, op),
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),

@@ -29,6 +29,7 @@ mod hair_import_tests;
 pub mod ik_options;
 mod layers;
 pub mod links;
+pub mod live_bool;
 pub mod live_link;
 pub mod motion;
 pub mod organize;
@@ -63,6 +64,7 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use links::LinkCommand;
+pub use live_bool::LiveBoolCommand;
 pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
@@ -132,6 +134,8 @@ mod ik_options_tests;
 mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod live_bool_tests;
 #[cfg(test)]
 mod morph_tests;
 #[cfg(test)]

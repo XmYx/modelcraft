@@ -118,6 +118,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::sculpt_bool_ui::ALL {
+                    action_button(app, ui, Action::BoolParts(o));
+                }
             });
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
@@ -1326,6 +1330,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     crate::sculpt_ui::layers(app, ui);
     crate::sculpt_groups_ui::panel(app, ui);
+    crate::sculpt_bool_ui::section(app, ui);
 }
 
 fn falloff_label(f: Falloff) -> String {

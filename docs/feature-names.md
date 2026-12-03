@@ -34,6 +34,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Text (generator); Letter spacing, Line spacing | an extruded-text generator | Generic word | Use |
 | Text (spline); Add Text Spline | a spline primitive made of the outlines of a text's letters | Generic word | Use |
 | Bake to Mesh | turning a generator into an editable mesh | Plain words for what it does | Use |
+| Boolean Parts; Part Role (Union, Subtract, Intersect); Make Boolean Real; Release Parts | live booleans between sculpted parts and baking them into one mesh | Generic geometry words; the reference sculpting app's own names for the feature and its bake command are not used | Use |
 | Attribute Nodes; Read Attribute, Drive Attribute, Math, Function, Clamp, Remap, Condition, Distance, Number, Time (nodes) | the reference products' node editors for attribute connections and their utility nodes | Generic words; the reference products' node and editor names avoided | Use |
 | Honeycomb (clone layout); Clone weights, Clone numbers, Set Weight, Use Every Clone | the honeycomb cloner mode and clone selections and weight maps | Generic words; the reference product's selection and weight tag names avoided | Use |
 | Collision, Wrap (deformers); Bind Wrap, Keep outside, Keep inside, Relax passes | the collision deformer and the wrap / surface deformers and their binding | Generic words; the reference products' deformer names avoided | Use |
