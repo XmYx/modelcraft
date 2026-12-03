@@ -12,6 +12,8 @@
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+#[cfg(test)]
+mod bool_faces_tests;
 mod command;
 mod constraints;
 pub mod control;

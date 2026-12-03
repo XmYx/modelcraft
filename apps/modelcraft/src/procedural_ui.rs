@@ -95,7 +95,12 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 *op = o;
                 discrete = true;
             }
-            note(ui, tl!("Combines the first mesh inside with each of the others. The meshes must be closed. Move one and the result follows."));
+            note(
+                ui,
+                tl!(
+                    "Combines the first mesh inside with each of the others. An open sheet cuts: Subtract removes the side its normals point to; an open first mesh is trimmed. Move one and the result follows."
+                ),
+            );
         }
         Generator::Fracture { pieces, seed, gap } => {
             ui.horizontal(|ui| {

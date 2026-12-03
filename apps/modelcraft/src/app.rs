@@ -1192,6 +1192,7 @@ impl ModelApp {
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),
             Transfer(op) => crate::transfer_ui::run(self, op),
+            BoolSelect(op) => crate::bool_select_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),

@@ -977,6 +977,18 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
+        StepOp::BooleanFaces { faces, mode, caps, cutter } => {
+            edit::check_selection(faces, nf, "face")?;
+            let limits = modelcraft_ops::boolean::Limits::interactive();
+            let r = match cutter {
+                None => modelcraft_ops::boolean::boolean_faces(m, faces, *mode, *caps, &limits)?,
+                Some(c) => modelcraft_ops::boolean::boolean_faces_with(m, faces, c, *mode, *caps, &limits)?,
+            };
+            if r.attempt > 0 {
+                warnings.push("some faces lie in one plane; the cutting faces were moved by a hair to resolve them, so the result is not exact".into());
+            }
+            Ok(r.mesh)
+        }
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
         StepOp::Decimate { ratio, keep } => {
             let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();

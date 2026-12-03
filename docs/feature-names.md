@@ -136,6 +136,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Set Crease, Clear Crease, Mark Hard Edges, Mark Soft Edges | edge crease / sharpness and hard-edge tools | Generic modeling terms | Use |
 | Harden Normals, Average Normals, Average Normals by Face Area, Reset Normals | custom per-corner shading normals | Generic modeling terms | Use |
 | Transfer Positions, Transfer Normals, Copy Positions by Point Order | copying point positions and normals from one mesh to another | Generic modeling terms | Use |
+| Booleans (Mesh menu group); Union, Difference, Intersect, Slice with Selection; Union, Difference, Intersect, Slice with Object; Close Boolean Cuts | booleans of a face selection within a mesh, booleans with open sheets, slicing a mesh into separate parts | Generic geometry words; the reference products' tool names are not used | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |

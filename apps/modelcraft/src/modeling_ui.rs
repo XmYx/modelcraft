@@ -42,6 +42,8 @@ pub struct State {
     pub extrude_rows: u32,
     pub extrude_caps: bool,
     pub crease: f32,
+    /// Booleans on faces leave the cut open instead of closing it with the cutting faces.
+    pub bool_open_cuts: bool,
     pub slide_amount: f32,
     pub smooth: modelcraft_engine::ops::slide::SmoothOptions,
 }
@@ -59,6 +61,7 @@ impl Default for State {
             extrude_rows: 1,
             extrude_caps: true,
             crease: 10.0,
+            bool_open_cuts: false,
             slide_amount: 0.25,
             smooth: Default::default(),
         }
