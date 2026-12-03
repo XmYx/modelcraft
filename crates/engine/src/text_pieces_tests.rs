@@ -18,8 +18,16 @@ fn a_step_modifier_lifts_text_letter_by_letter_or_word_by_word() {
     let mut d = Document::new();
     modelcraft_text::testing::register_tiny().unwrap();
     let text = d.execute(Command::Procedural(ProceduralCommand::AddGenerator { kind: "text".into(), inputs: vec![] })).unwrap().created[0];
-    let generator =
-        Generator::Text { text: "AO OA".into(), font: "Tiny".into(), size: 1.0, depth: 0.2, letter_spacing: 0.0, line_spacing: 1.0, align: TextAlign::Left };
+    let generator = Generator::Text {
+        text: "AO OA".into(),
+        font: "Tiny".into(),
+        size: 1.0,
+        depth: 0.2,
+        letter_spacing: 0.0,
+        line_spacing: 1.0,
+        align: TextAlign::Left,
+        bevel: Default::default(),
+    };
     d.execute(Command::Procedural(ProceduralCommand::SetGenerator { id: text, generator })).unwrap();
     let flat = tops(&mut d, text);
     assert_eq!(flat.len(), 4, "four letters");
