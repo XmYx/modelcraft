@@ -58,6 +58,8 @@ fn pick_focus_sets_the_cameras_focus_on_the_surface_under_the_click() {
     assert_eq!(h.state().focus_pick, Some(cam), "and starts again");
     h.key_press(Key::Escape);
     h.run();
+    assert_eq!(h.state().focus_pick, None, "Escape cancels the pick");
+    assert_eq!(h.state().selection, vec![cam], "and keeps the selection, so Properties still shows the camera");
     // A click along the camera's own axis meets the cube's front face: the focus is that depth.
     let (p, _) = h.state().doc.scene.camera_view(cam).unwrap();
     let (_, hi) = {

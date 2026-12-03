@@ -1740,6 +1740,7 @@ impl ModelApp {
             || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
+            || crate::focus_pick_ui::escape(self, ctx)
         {
             return;
         }

@@ -32,6 +32,17 @@ pub fn start(app: &mut ModelApp) {
     }
 }
 
+/// Escape while waiting for the click cancels the pick and nothing else (the selection, and so
+/// Properties, stay as they are). Returns `true` when it took the key.
+pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
+    if app.focus_pick.is_none() || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return false;
+    }
+    app.focus_pick = None;
+    app.status = tl!("Pick Focus cancelled");
+    true
+}
+
 /// Focus camera `camera` on the first surface along `ray` in view `view`: one undo step. `false`
 /// (and a message) when the ray meets nothing or the point is behind the camera.
 pub fn focus_along(app: &mut ModelApp, view: usize, camera: ObjectId, ray: &Ray) -> bool {
