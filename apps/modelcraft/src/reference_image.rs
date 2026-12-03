@@ -71,7 +71,7 @@ pub fn add(app: &mut ModelApp, path: &Path) -> Option<ObjectId> {
         Command::SetTransform { id, transform },
         Command::SetMaterial { id, material },
         Command::SetTemplate { ids: vec![id], template: true },
-        Command::Organize(OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } }),
+        Command::Organize(OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }),
     ];
     for c in steps {
         if let Err(e) = app.doc.execute(c) {

@@ -48,6 +48,9 @@ reference is copied and named in a `warning:` line on stderr. A `.usdz` package 
 `export` to `.abc` writes an Alembic archive. A scene with keys or simulations is sampled at every
 frame of the playback range (each object's transform, and the points of meshes that move; their
 polygons must stay the same), a still scene as one sample.
+`import` of an animated `.abc` keeps the animation: points that move become a Cache simulation on
+their mesh and transforms that move are keyed at every sample (only without `up`/`scale`
+conversions, which would apply to the first sample alone).
 
 ## Commands
 
@@ -77,8 +80,8 @@ Object ids are numbers (`info` prints them).
 | | A collision deformer is `{"kind":"collide","side":"outside","offset":0,"passes":3}`: it keeps the points on one side (outside or inside) of its target's surface, `offset` away, then relaxes the points around the dent `passes` times. A wrap deformer is `{"kind":"wrap","strength":1}`; `bind_wrap` binds it. |
 | `deformer_weights` | `id`, `op`: `paint` (`center`, `radius`, `strength`, negative takes away) · `fill` (`value`) · `set` (`points`, `value`) · `invert` · `smooth` (`passes`, at most 50) · `clear`: each point's share of a deformer's move, measured on the mesh before its deformers; at most 8,000,000 points |
 | `bind_wrap` | `id`: binds a wrap deformer to its target as both are now (each point keeps its place from the target surface) |
-| `add_step` | `id`, `op`: {op: extrude, faces, distance, offset?, subdivisions?, variation?, seed?, caps?, individual?} · {op: extrude_edges, edges, distance, lift?} (border edges of an open mesh) · {op: inset, faces, amount} · {op: bevel, edges, width, segments? (1–16), profile? (flat, round, custom), tension?} · {op: bevel_vertices, verts, width} · {op: extrude_vertices, verts, width, distance} (each vertex pulled out into a spike) · {op: extrude_along_path, faces, path [[x, y, z]…] (mesh space, from its first point), segments?, twist? (degrees), taper? (end scale), caps?, individual?} · {op: loop_cut, edge, cuts, offset?, symmetric?, profile?} · {op: slice_plane, point, normal, faces?} · {op: cut_line, a, b, view, front_only?} (a knife line between two points, along the direction looked in) · {op: connect, verts} · {op: add_polygon, points [{at: vertex, v} / {at: position, p} / {at: edge, a, b, t}], toward?} · {op: merge, verts} · {op: weld, distance} · {op: delete_faces/delete_edges/delete_vertices, …} · {op: move_vertices, verts, translate, rotate, scale, soft? {radius, curve {points}}, symmetry? {axis (0 X, 1 Y, 2 Z), tolerance}} · {op: flip, faces} · {op: triangulate} · {op: subdivide, levels} · {op: set_patch, faces, patch} · {op: bridge, a, b} · {op: fill_hole, edge} · {op: mirror, axis (0 X, 1 Y, 2 Z), weld} · {op: even_remesh, cell} (closed meshes; even quads of about `cell` size) · {op: close_holes, max_edges?} (fills every hole with up to `max_edges` border edges, 0 for all; the fills continue the UVs and colours) · {op: unwrap, seams [[v, v]…], angle?, pins [{corner, uv}]…, auto_cut, margin, method (lscm, abf), from_patches?} · {op: stitch_uvs, edges, align?, scale?} · {op: relax_uvs, corners, iterations, mode (rigid, conformal)} · {op: straighten_uvs, corners, strength} · {op: group_patches, grouping: {by: angle, degrees} or {by: shells}} · {op: clean_up, distance} · {op: pack_uvs, margin, rotation (none, quarter, fit), density (keep, uniform), tiles?, texel_density?} · {op: project_uvs, projection {kind: planar/box/cylindrical/spherical/camera, from/axis/view_proj}, fit (none, uniform, stretch), faces} · {op: corner_colors, rgba} (every corner's colour as eight hex digits, RGBA8 sRGB, in corner order) · {op: trim_plane, point, normal, cap} (cuts away the side the normal points to; `cap` closes the cut) · {op: split_plane, point, normal, apart?, cap?} (keeps both sides: joined along the cut with the normal's side in new patches, or `apart` as two shells, capped with `cap`) · {op: decimate, ratio} (keeps about `ratio` of the triangles, 0..1, with UVs and patches; the result is triangles) |
-| `add_step` | `id`, `op`: {op: extrude, faces, distance, offset?, subdivisions?, variation?, seed?, caps?, individual?} · {op: extrude_edges, edges, distance, lift?} (border edges of an open mesh) · {op: inset, faces, amount} · {op: bevel, edges, width, segments? (1–16), profile? (flat, round, custom), tension?} · {op: bevel_vertices, verts, width} · {op: extrude_vertices, verts, width, distance} (each vertex pulled out into a spike) · {op: extrude_along_path, faces, path [[x, y, z]…] (mesh space, from its first point), segments?, twist? (degrees), taper? (end scale), caps?, individual?} · {op: loop_cut, edge, cuts, offset?, symmetric?, profile?} · {op: slice_plane, point, normal, faces?} · {op: cut_line, a, b, view, front_only?} (a knife line between two points, along the direction looked in) · {op: connect, verts} · {op: add_polygon, points [{at: vertex, v} / {at: position, p} / {at: edge, a, b, t}], toward?} · {op: merge, verts} · {op: weld, distance} · {op: delete_faces/delete_edges/delete_vertices, …} · {op: move_vertices, verts, translate, rotate, scale, soft? {radius, curve {points}}, symmetry? {axis (0 X, 1 Y, 2 Z), tolerance}} · {op: flip, faces} · {op: triangulate} · {op: subdivide, levels} · {op: set_patch, faces, patch} · {op: bridge, a, b} · {op: fill_hole, edge} · {op: mirror, axis (0 X, 1 Y, 2 Z), weld} · {op: even_remesh, cell} (closed meshes; even quads of about `cell` size) · {op: close_holes, max_edges?} (fills every hole with up to `max_edges` border edges, 0 for all; the fills continue the UVs and colours) · {op: unwrap, seams [[v, v]…], angle?, pins [{corner, uv}]…, auto_cut, margin, method (lscm, abf), from_patches?} · {op: stitch_uvs, edges, align?, scale?} · {op: relax_uvs, corners, iterations, mode (rigid, conformal)} · {op: straighten_uvs, corners, strength} · {op: group_patches, grouping: {by: angle, degrees} or {by: shells}} · {op: clean_up, distance} · {op: pack_uvs, margin, rotation (none, quarter, fit), density (keep, uniform), tiles?, texel_density?} · {op: project_uvs, projection {kind: planar/box/cylindrical/spherical/camera, from/axis/view_proj}, fit (none, uniform, stretch), faces} · {op: trim_plane, point, normal, cap} (cuts away the side the normal points to; `cap` closes the cut) · {op: split_plane, point, normal, apart?, cap?} (keeps both sides: joined along the cut with the normal's side in new patches, or `apart` as two shells, capped with `cap`) · {op: decimate, ratio, keep?} (keeps about `ratio` of the triangles, 0..1, with UVs and patches; the result is triangles; free vertices move to the best place on the collapsed edge; `keep` is two hex digits a vertex, higher keeping more detail there) · {op: set_normals, mode (harden, average, area_weighted, reset), elements (vertices, edges, faces), ids?} (custom shading normals of the corners at the selection, the whole mesh when `ids` is empty) |
+| `add_step` | `id`, `op`: {op: extrude, faces, distance, offset?, subdivisions?, variation?, seed?, caps?, individual?} · {op: extrude_edges, edges, distance, lift?} (border edges of an open mesh) · {op: inset, faces, amount} · {op: bevel, edges, width, segments? (1–16), profile? (flat, round, custom), tension?} · {op: bevel_vertices, verts, width} · {op: extrude_vertices, verts, width, distance} (each vertex pulled out into a spike) · {op: extrude_along_path, faces, path [[x, y, z]…] (mesh space, from its first point), segments?, twist? (degrees), taper? (end scale), caps?, individual?} · {op: loop_cut, edge, cuts, offset?, symmetric?, profile?} · {op: slice_plane, point, normal, faces?} · {op: cut_line, a, b, view, front_only?} (a knife line between two points, along the direction looked in) · {op: connect, verts} · {op: add_polygon, points [{at: vertex, v} / {at: position, p} / {at: edge, a, b, t}], toward?} · {op: add_faces, faces [[{at: vertex, v} / {at: point, p}]…]} (faces of 3 or 4 corners; equal points become one vertex) · {op: place_points, verts, positions} · {op: merge, verts} · {op: weld, distance} · {op: delete_faces/delete_edges/delete_vertices, …} · {op: move_vertices, verts, translate, rotate, scale, soft? {radius, curve {points}}, symmetry? {axis (0 X, 1 Y, 2 Z), tolerance}} · {op: flip, faces} · {op: triangulate} · {op: subdivide, levels} · {op: set_patch, faces, patch} · {op: bridge, a, b} · {op: fill_hole, edge} · {op: mirror, axis (0 X, 1 Y, 2 Z), weld} · {op: even_remesh, cell} (closed meshes; even quads of about `cell` size) · {op: close_holes, max_edges?} (fills every hole with up to `max_edges` border edges, 0 for all; the fills continue the UVs and colours) · {op: unwrap, seams [[v, v]…], angle?, pins [{corner, uv}]…, auto_cut, margin, method (lscm, abf), from_patches?} · {op: stitch_uvs, edges, align?, scale?} · {op: relax_uvs, corners, iterations, mode (rigid, conformal)} · {op: straighten_uvs, corners, strength} · {op: group_patches, grouping: {by: angle, degrees} or {by: shells}} · {op: clean_up, distance} · {op: pack_uvs, margin, rotation (none, quarter, fit), density (keep, uniform), tiles?, texel_density?} · {op: project_uvs, projection {kind: planar/box/cylindrical/spherical/camera, from/axis/view_proj}, fit (none, uniform, stretch), faces} · {op: corner_colors, rgba} (every corner's colour as eight hex digits, RGBA8 sRGB, in corner order) · {op: trim_plane, point, normal, cap} (cuts away the side the normal points to; `cap` closes the cut) · {op: split_plane, point, normal, apart?, cap?} (keeps both sides: joined along the cut with the normal's side in new patches, or `apart` as two shells, capped with `cap`) · {op: decimate, ratio} (keeps about `ratio` of the triangles, 0..1, with UVs and patches; the result is triangles) |
+| `add_step` | `id`, `op`: {op: extrude, faces, distance, offset?, subdivisions?, variation?, seed?, caps?, individual?} · {op: extrude_edges, edges, distance, lift?} (border edges of an open mesh) · {op: inset, faces, amount} · {op: bevel, edges, width, segments? (1–16), profile? (flat, round, custom), tension?} · {op: bevel_vertices, verts, width} · {op: extrude_vertices, verts, width, distance} (each vertex pulled out into a spike) · {op: extrude_along_path, faces, path [[x, y, z]…] (mesh space, from its first point), segments?, twist? (degrees), taper? (end scale), caps?, individual?} · {op: loop_cut, edge, cuts, offset?, symmetric?, profile?} · {op: slice_plane, point, normal, faces?} · {op: cut_line, a, b, view, front_only?} (a knife line between two points, along the direction looked in) · {op: connect, verts} · {op: add_polygon, points [{at: vertex, v} / {at: position, p} / {at: edge, a, b, t}], toward?} · {op: add_faces, faces [[{at: vertex, v} / {at: point, p}]…]} (faces of 3 or 4 corners; equal points become one vertex) · {op: place_points, verts, positions} · {op: merge, verts} · {op: weld, distance} · {op: delete_faces/delete_edges/delete_vertices, …} · {op: move_vertices, verts, translate, rotate, scale, soft? {radius, curve {points}}, symmetry? {axis (0 X, 1 Y, 2 Z), tolerance}} · {op: flip, faces} · {op: triangulate} · {op: subdivide, levels} · {op: set_patch, faces, patch} · {op: bridge, a, b} · {op: fill_hole, edge} · {op: mirror, axis (0 X, 1 Y, 2 Z), weld} · {op: even_remesh, cell} (closed meshes; even quads of about `cell` size) · {op: close_holes, max_edges?} (fills every hole with up to `max_edges` border edges, 0 for all; the fills continue the UVs and colours) · {op: unwrap, seams [[v, v]…], angle?, pins [{corner, uv}]…, auto_cut, margin, method (lscm, abf), from_patches?} · {op: stitch_uvs, edges, align?, scale?} · {op: relax_uvs, corners, iterations, mode (rigid, conformal)} · {op: straighten_uvs, corners, strength} · {op: group_patches, grouping: {by: angle, degrees} or {by: shells}} · {op: clean_up, distance} · {op: pack_uvs, margin, rotation (none, quarter, fit), density (keep, uniform), tiles?, texel_density?} · {op: project_uvs, projection {kind: planar/box/cylindrical/spherical/camera, from/axis/view_proj}, fit (none, uniform, stretch), faces} · {op: trim_plane, point, normal, cap} (cuts away the side the normal points to; `cap` closes the cut) · {op: split_plane, point, normal, apart?, cap?} (keeps both sides: joined along the cut with the normal's side in new patches, or `apart` as two shells, capped with `cap`) · {op: decimate, ratio, keep?} (keeps about `ratio` of the triangles, 0..1, with UVs and patches; the result is triangles; free vertices move to the best place on the collapsed edge; `keep` is two hex digits a vertex, higher keeping more detail there) · {op: set_normals, mode (harden, average, area_weighted, reset), elements (vertices, edges, faces), ids?} (custom shading normals of the corners at the selection, the whole mesh when `ids` is empty) |
 | `set_step` | `id`, `index`, `op` |
 | `enable_step` | `id`, `index`, `enabled` |
 | `remove_step` | `id`, `index` |
@@ -102,7 +105,10 @@ Object ids are numbers (`info` prints them).
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
 | `transfer_attributes` | `id` (the mesh to change), `source` (another mesh), `positions?`, `normals?`, `sample?` (`closest`: the closest point of the source's surface in world space, the default; `order`: point by point and corner by corner, same topology), `max_distance?` (world units; points further keep their values). Stored as `set_positions` and `set_corner_normals` history steps, one undo step |
 | `sculpt_deform` | `id`, `deformer` (`{"kind": "bend", "angle": 45}`; also `twist {angle}`, `taper {amount}`, `shear {x, z}`, `bulge {amount}`, `squash {amount}`), `axis?` ([x, y, z], the object's Y when left out), `center?` (the middle of the mesh when left out): deforms the mesh being sculpted, as far as the mask allows, over the box that fits it; one undo step |
+| `sculpt_insert` | `id`, `part` (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`, or `{"object": id}` for a copy of a mesh object, brought to a box of side 1), `place` `{point, normal, size, turn?, lift?}` (object space; the part's +Y follows the normal, `turn` in degrees about it, `lift` in sizes above the surface; the size is capped at ten times the object), `symmetry?` (as a brush's): new shells in a new patch, one undo step |
+| `sculpt_tube` | `id`, `tube` `{points [[x,y,z]…] (up to 4096, object space), pressure? (one per point, 0..1), radius, segments? (3 to 64, 12), caps? (true)}`, `symmetry?`: a tube along the smoothed stroke as a new shell in a new patch, one undo step |
 | `sculpt_detail` | `id`, `op`: up, down (one detail level; the sculpted detail is kept as a displacement per level) |
+| `sculpt_topo_pairs` | `id`, `edge?` ([a, b], two vertex ids of an edge on the mirror line or across it), `axis?` (0 X, 1 Y, 2 Z; without an edge an edge on that plane through the origin is searched): finds each vertex's mirror partner from the mesh's connectivity; changes nothing, and fails with the count of unmatched vertices when the topology is not symmetric. Strokes then name the seed in `brush.symmetry.topo` (`{"a", "b", "across"?}`) |
 | `sculpt_morph` | `id`, `op`: `store` (keep the current shape as the morph target) · `clear` · `switch` (swap the shape and the target); the `restore` brush brings the surface back to the target |
 | `sculpt_shape` | `id`, `op`: {add: {name?}} · {remove: {index}} · {merge: {index}} · {strength: {index, strength −1..1}} · {select: {index or null}} · {rename: {index, name}} |
 | `add_mesh` | `positions` [[x,y,z]…], `faces` [[i,j,k…]…], `name?`, `parent?` (a mesh from raw geometry; faces that do not fit are dropped with a warning) |
@@ -335,6 +341,27 @@ lets them write in `--out-dir`).
 Errors print as `file:line:column: message` and give a non-zero exit status. Commands the script
 ran before an error stay applied in memory but nothing is saved.
 
+### Texture paint
+
+One command, `texture_paint`, with the operation in `op`:
+`{"cmd":"texture_paint","op":"setup","id":3,"size":2048}`. Every operation is one undo step; a stroke
+paints the same texels from the window, a script or the journal. Channels are `base_color`,
+`roughness`, `metallic`, `height` and `emission`; values are linear (colour as red, green, blue;
+the other channels in the first number).
+
+| `op` | Fields |
+|---|---|
+| `setup` | `id`, `size?` (16 to 8192, default 1024): texture paint with one empty base-colour layer; the mesh needs UVs |
+| `remove` | `id` |
+| `add_layer` | `id`, `channel`, `name?` (at most 64 layers per channel) |
+| `delete_layer` | `id`, `channel`, `layer` |
+| `move_layer` | `id`, `channel`, `layer`, `to` (0 is the bottom) |
+| `set_layer` | `id`, `channel`, `layer`, `name?`, `opacity?`, `blend?` (`normal`, `multiply`, `add`, `overlay`), `visible?` |
+| `fill` | `id`, `channel`, `layer`, `value` |
+| `clear` | `id`, `channel`, `layer` |
+| `set_bump` | `id`, `bump` (0 to 100) |
+| `stroke` | `id`, `channel`, `layer`, `points` (on the surface, in the object's space), `normals?`, `pressure?`, `radius`, `strength`, `falloff?`, `value`, `erase?` |
+
 ### Hair
 
 One command, `hair`, with the operation in `op`: `{"cmd":"hair","op":"add","mesh":3}`. Hair is an
@@ -397,6 +424,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_ik` | `end` (the chain's end joint), `goal?` (an object; a group is created at the end joint without it), `pole?`, `bones` (default 2), `solver` (auto, two_bone, fabrik, ccd), `name?` |
 | `set_driven_key` | `driver`, `driver_path`, `target`, `path`, `driver_value?`, `value?` (the attributes' current values without them): one key of the curve that maps the driver's value to the driven attribute |
 | `set_expression` | `target`, `path`, `expr` (empty removes it) |
+| `set_shake` | `target`, `position?` (`[x, y, z]` units, 0 to 10000), `rotation?` (`[x, y, z]` degrees, 0 to 360), `scale?` (fraction, 0 to 0.95), `frequency?` (changes a second, default 4), `seed?`: the object shakes about where it would be, the same for the same seed and frame; one per object, all amounts zero remove it |
 | `set_constraint` | `id`, `weight?` (0–1; the IK/FK blend of an IK constraint), `enabled?`, `name?`, `source_weights?`, `solver?`, `iterations?`, `pole?` (an object id, 0 for none) |
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
@@ -418,6 +446,9 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `copy_weights` | `from` (a bound mesh), `to` (a mesh), `influences` (default 4): the weights at the closest point of `from`'s rest surface, blended by barycentric coordinates; `to` is bound to the same joints when it has no skin, and joints its skin lacks are added |
 | `import_motion` | `path` (a BVH file), `scale` (default 1; 0.01 turns centimetres into metres), `start?` (the scene frame of the file's first frame; the playback start without it), `parent?`: joints keyed every file frame at `start + i · frame time · fps` |
 | `retarget` | `from`, `to` (the top joints of the two skeletons), `map?` (`[[source name, target name], …]`; by name without it, ignoring case, namespaces and punctuation), `start?`, `end?` (the playback range), `step` (default 1), `rest_frame?` (the frame both stand in the same rest pose; the current frame), `translate` (default true: the top joint moves too, scaled by the roots' heights) |
+| `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
+| `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
+| `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute
@@ -495,6 +526,23 @@ in the viewport, in renders and in exports; a layer with Render off shows them o
 viewport; a locked layer refuses edits like a locked object. A number or switch user attribute is
 the attribute `user.<name>` (a vector part is `user.<name>.x`), so `anim set_key` keys it.
 
+### Retopology
+
+One command, `retopo`, draws a new low-poly mesh on top of a reference object (any object with a
+mesh, a sculpt included, as it shows): `{"cmd":"retopo","op":"face","reference":2,"corners":[…]}`.
+Every new or moved point goes to the closest point of the reference's surface, lifted along its
+normal by `offset?` (0.2 % of the reference's size when left out). With `symmetry`, faces are
+mirrored across X = 0 of the retopology mesh and points near that plane stay on it. Each command is
+one undo step, stored as `add_faces` / `place_points` history steps on the retopology mesh, so the
+history replays without the reference.
+
+| `op` | Fields |
+|---|---|
+| `face` | `id?` (the retopology mesh; without it a new mesh object is made of the face), `reference`, `corners` (3 or 4: `{"at":"vertex","v":3}` or `{"at":"point","p":[x,y,z]}` in world space), `symmetry?`, `offset?`. Corners on a line or on one spot, a face crossing over itself and a face over an edge that already has two faces are refused |
+| `extend` | `id`, `reference`, `edges` (border edges; a run of them makes a strip of quads), `distance?` (the edges' mean length), `to?` (a world point the edges move toward instead), `symmetry?`, `offset?` |
+| `relax` | `id`, `reference`, `verts?` (all when empty), `iterations?` (5; at most 200), `symmetry?`, `offset?`: border points stay |
+| `project` | `id`, `reference`, `verts?`, `symmetry?`, `offset?`: moves the points back onto the surface |
+
 ### Scene variants
 
 One command, `variant`: `{"cmd":"variant","op":"switch","id":1}`. A variant is a named set of
@@ -515,7 +563,10 @@ subtract, multiply, divide, minimum, maximum, power; a, b), `function` (func neg
 cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), `remap` (in_min,
 in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
 greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
-`number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
+`number` (value), `time` (frame), `read_vector` (object, path: a vector attribute such as
+`translate`; outputs 0–2 are X, Y, Z), `vector_math` (op add, subtract, cross, scale, normalize; a, b:
+three numbers each; inputs 0–2 are a, 3–5 are b; outputs X, Y, Z) and `vector_measure` (op length,
+dot; a, b). Operations: `add` (kind, node?), `remove` (id), `set` (id,
 node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
 title?: groups only arrange the editor) and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
@@ -540,8 +591,11 @@ window's Export Library). Poses are saved with the project.
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
 model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
-prints one JSON line: device, size, samples, triangles, scene and render seconds, and million
-samples per second.
+prints one JSON line: device, size, samples, triangles, scene and render seconds, million
+samples per second (the samples actually taken), the mean samples per pixel, and, when asked
+for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and
+`time_limit_hit`, and `buckets` (size, order, buckets done of all). Rays per second are not
+counted: a sample is one camera path, whose rays vary with the bounces.
 
 | Option | Meaning |
 |---|---|
@@ -562,6 +616,12 @@ samples per second.
 | `--sun ELEVATION[,AZIMUTH]` | Daylight: a physical sky with the sun at these angles in degrees |
 | `--env FILE.hdr`, `--env-rotation DEG` | Light the scene with a Radiance HDR panorama, optionally turned |
 | `--seed N` | The same seed gives the same image |
+| `--adaptive` | Adaptive sampling: after `--min-samples`, a pixel whose estimated relative error (the larger of the standard error from its samples' variance and half the gap between its even and odd halves, over its mean luminance) is below `--noise-threshold` takes no more samples; the render ends when every pixel has stopped or `--samples` (now the most a pixel takes) is reached. CPU and GPU; resampled direct light (`--restir`) samples every pixel. Saved with a project as Render Settings ▸ Sampling |
+| `--noise-threshold X` | The relative error at which a pixel stops, 0.0001 to 1 (default 0.01, one percent); implies `--adaptive` |
+| `--min-samples N` | Samples every pixel takes before it may stop (default 16) |
+| `--time-limit SECONDS` | Stop at the end of the pass running when the time is up (passes start at one sample and grow, at most 16 on the CPU and 64 on the GPU; buckets: at the end of the bucket). With `--frames`, each frame gets the limit. The JSON says `time_limit_hit` and how many samples were done |
+| `--buckets SIZE` | Render the picture in square buckets of SIZE pixels (16 to 4096), each finished before the next starts: the same image, to the last bit, as without buckets for the same seed and samples. `--guiding`, `--splitting` and `--restir` need whole-image passes and render without buckets |
+| `--bucket-order spiral\|rows` | Buckets outward from the centre, ring by ring (default), or row by row |
 
 A project with light objects is lit by them alone; one without any is lit by a studio set-up (a
 soft sky and one key light sized to the scene) on a matte ground plane. A project with a render
@@ -605,13 +665,17 @@ encrypted: use a LAN or a VPN. The job carries the render options, the project o
 the `--env` panorama; every machine builds the scene from them and a machine whose scene comes
 out different (a linked file it does not have, another version of the program) is not used.
 `--guiding`, `--splitting` and `--denoise` act on this machine only: learning cannot be shared,
-and the filter runs once on the finished picture. `--frames` and `--restir viewport` are refused.
+and the filter runs once on the finished picture. `--frames`, `--restir viewport`, `--adaptive`,
+`--time-limit` and `--buckets` are refused (each decides as one render runs, which a farm splits).
+Films travel with each pixel's sample count (protocol version 3).
 A machine that fails or disappears costs only the piece it held.
 
 `modelcraft-cli render-bench [--scenes a,b] [--size N] [--spp 1,4,16] [--seeds N] [--reference N]
-[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting]` measures error against samples and time on the
+[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting] [--adaptive X [--min-samples N]]` measures error against samples and time on the
 benchmark scenes, each against its own converged reference, and prints one JSON line per scene and
-a table ([performance.md](performance.md) explains the protocol).
+a table ([performance.md](performance.md) explains the protocol). With `--adaptive X` each budget
+is the most samples a pixel takes, and the rows add `mean_spp`, the samples actually taken; compare
+the efficiency column (one over error times seconds) with a run without it for equal-time error.
 
 ## Baking maps
 

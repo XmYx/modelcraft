@@ -45,7 +45,13 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+#[cfg(test)]
+mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
+#[cfg(test)]
+mod clone_pieces_ui_tests;
+#[cfg(test)]
+mod clone_spline_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
@@ -66,6 +72,8 @@ mod coord_ui;
 mod coord_ui_tests;
 #[cfg(test)]
 mod copy_weights_ui_tests;
+#[cfg(test)]
+mod corrective_ui_tests;
 mod crease_ui;
 #[cfg(test)]
 mod crease_ui_tests;
@@ -93,6 +101,8 @@ mod extrude_path_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
+#[cfg(test)]
+mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
@@ -133,6 +143,9 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+mod lattice_pick_ui;
+#[cfg(test)]
+mod lattice_pick_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
@@ -215,12 +228,17 @@ mod reference_image;
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+#[cfg(test)]
+mod render_sampling_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
 mod render_view;
 #[cfg(test)]
 mod retarget_ui_tests;
+mod retopo_ui;
+#[cfg(test)]
+mod retopo_ui_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
@@ -263,10 +281,16 @@ mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
+mod sculpt_insert_ui;
+#[cfg(test)]
+mod sculpt_insert_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
+#[cfg(test)]
+mod sculpt_topo_sym_ui_tests;
+mod sculpt_topo_ui;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
@@ -323,10 +347,15 @@ mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
 #[cfg(test)]
+mod tags_ui_tests;
+#[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
 mod text_ui_tests;
+mod texture_paint_ui;
+#[cfg(test)]
+mod texture_paint_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]
@@ -335,6 +364,9 @@ mod tool_hints;
 mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
+mod tree_menu;
+#[cfg(test)]
+mod tree_menu_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
@@ -360,6 +392,10 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wind_melt_ui_tests;
+#[cfg(test)]
+mod wire_ui_tests;
 #[cfg(test)]
 mod wireframe_ui_tests;
 
