@@ -166,6 +166,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                         }
                     }
                     ui.separator();
+                    action_button(app, ui, Action::StackedLayout);
                     if ui.button(tl!("Reset Panels")).clicked() {
                         app.layouts.reset(app.workspace);
                         app.status = tl!("Panels reset");

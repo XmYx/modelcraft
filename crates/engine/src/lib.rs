@@ -18,6 +18,8 @@ pub mod control;
 pub mod deformer_weights;
 mod deformers;
 mod document;
+#[cfg(test)]
+mod extrude_path_tests;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -51,6 +53,9 @@ pub mod texture_paint;
 mod texture_paint_tests;
 pub mod trace;
 mod undo;
+mod usd_refs;
+#[cfg(test)]
+mod usd_refs_tests;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};

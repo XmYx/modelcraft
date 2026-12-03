@@ -234,6 +234,7 @@ impl Shared {
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
             | Command::TransferUvs { .. }
+            | Command::ExtrudeAlongSpline { .. }
             | Command::TransferAttributes { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }

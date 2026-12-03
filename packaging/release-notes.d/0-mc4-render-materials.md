@@ -1,0 +1,3 @@
+- Rendering animations with many node-graph materials is faster: up to about 60 graphs stay evaluated between frames instead of 16.
+- Clones and particles now render with their source's node-graph or linked MaterialCraft material, and clone tints colour them in the final render as in the viewport.
+- A sample MaterialCraft material, `assets/materials/tile-floor.mcmat`, to link to an object and try.

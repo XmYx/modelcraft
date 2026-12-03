@@ -389,6 +389,22 @@ pub fn export(items: &[Item], kind: Kind) -> Result<Vec<u8>> {
 /// `variants` each variant's name and items (the same objects in the same order, as the scene
 /// exports with that variant applied).
 pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], convert: Convert) -> Result<Vec<u8>> {
+    export_usd_variants_referencing(main, variants, &[], convert)
+}
+
+/// USD text of `items` where each `(item, asset path)` of `references` is written as a reference
+/// to that file instead of its contents ([`crate::usd::write_in_referencing`]).
+pub fn export_usd_referencing(items: &[Item], references: &[(usize, String)], convert: Convert) -> Result<Vec<u8>> {
+    let z = convert.up == Up::Z;
+    let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
+    let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
+    let mut items = items.to_vec();
+    convert_roots(&mut items, Mat4::from_scale(Vec3::splat(1.0 / scale)) * axes);
+    crate::usd::write_in_referencing(&items, references, z, scale)
+}
+
+/// [`export_usd_variants`] with [`export_usd_referencing`]'s references (items of `main`).
+pub fn export_usd_variants_referencing(main: &[Item], variants: &[(String, Vec<Item>)], references: &[(usize, String)], convert: Convert) -> Result<Vec<u8>> {
     let z = convert.up == Up::Z;
     let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
     let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
@@ -401,7 +417,7 @@ pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], conv
         convert_roots(&mut items, c);
         vs.push((name.clone(), items));
     }
-    crate::usd::write_variants(&main, &vs, z, scale)
+    crate::usd::write_variants_referencing(&main, &vs, references, z, scale)
 }
 
 /// An Alembic archive of the same items at several frames ([`crate::abc_write::write_frames`]),
