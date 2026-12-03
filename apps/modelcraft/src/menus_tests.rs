@@ -52,14 +52,15 @@ fn the_mesh_menu_keeps_every_tool_in_a_submenu() {
     names.dedup();
     assert_eq!(names.len(), groups.len(), "submenu names do not repeat");
 
-    // Open Mesh ▸ Add Geometry from the keyboard: Extrude is in it.
+    // Open Mesh ▸ Add Geometry from the keyboard: Extrude and Extrude Along Spline are in it.
     let mut h = harness();
     h.run();
     press(&mut h, Role::Button, "Mesh", Key::Enter);
     h.get_by_label("Add Geometry").click();
     h.run();
     h.run();
-    h.get_by_label_contains("Extrude");
+    h.get_by_label_contains("Extrude Along Spline");
+    assert!(h.get_all_by_label_contains("Extrude").count() >= 2);
 }
 
 #[test]

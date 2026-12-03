@@ -1,0 +1,1 @@
+- In the light theme, the scene tree's object badges and the warning marks keep their contrast, and box selection uses the theme's accent.

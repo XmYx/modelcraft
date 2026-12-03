@@ -1,0 +1,1 @@
+- View ▸ Panels ▸ Tree over Properties Layout stacks the scene tree over Properties on the right of the view, with the Coordinates panel under them. Reset Panels goes back to the default.

@@ -178,7 +178,7 @@ fn muscle_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, m: modelcraf
     let now = at(m.origin).distance(at(m.insertion));
     let pct = if m.rest_length > 0.0 { (now / m.rest_length * 100.0).round() } else { 100.0 };
     let summary = crate::tlf!("From {origin} to {insertion}, now {pct}% of its rest length", origin = name(m.origin), insertion = name(m.insertion), pct = pct);
-    egui::CollapsingHeader::new(tl!("Muscle")).id_salt("muscle").default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Muscle")).id_salt("muscle").default_open(true).show(ui, |ui| {
         ui.label(summary);
         let set = |app: &mut ModelApp, radius: Option<f32>, bulge: Option<f32>, slide: Option<f32>, rest_now: bool| {
             app.run(Command::Rig(RigCommand::SetMuscle { id, radius, bulge, slide, rest_now }));
@@ -239,7 +239,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             Some(ObjectKind::PointDeformer { deformer: PointDeformer::BlendShapes { targets } }) => targets,
             _ => Vec::new(),
         };
-        egui::CollapsingHeader::new(crate::tlf!("Blend Shapes ({count})", count = targets.len())).id_salt("blend-shapes").default_open(true).show(ui, |ui| {
+        crate::theme::Section::new(crate::tlf!("Blend Shapes ({count})", count = targets.len())).id_salt("blend-shapes").default_open(true).show(ui, |ui| {
             for (i, t) in targets.iter().enumerate() {
                 ui.push_id(("shape", i), |ui| {
                     if let Some(d) = t.driver {
@@ -271,7 +271,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(ObjectKind::PointDeformer { deformer }) = app.doc.scene.get(id).map(|o| o.kind.clone()) else { return };
     match deformer {
         PointDeformer::Lattice { divisions, linear, points } => {
-            egui::CollapsingHeader::new(tl!("Lattice")).id_salt("lattice").default_open(true).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Lattice")).id_salt("lattice").default_open(true).show(ui, |ui| {
                 ui.label(
                     RichText::new(crate::tlf!(
                         "{x} × {y} × {z} cells, {count} control points",
@@ -318,6 +318,14 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                         });
                     }
                 });
+                let on = app.lattice_edit.as_ref().is_some_and(|e| e.id == id);
+                let label = if on { tl!("Stop Editing Points") } else { crate::proc_ui::ProcAction::EditLatticePoints.label() };
+                if ui.button(label).clicked() {
+                    if !on {
+                        app.select_only(id);
+                    }
+                    crate::lattice_pick_ui::toggle(app);
+                }
                 if ui.button(tl!("Reset Lattice")).clicked() {
                     app.run(Command::Rig(RigCommand::EditLattice { id, points: vec![], translate: None, to: None, reset: true, linear: None }));
                 }
@@ -329,7 +337,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             });
         }
         PointDeformer::Cluster { points, .. } => {
-            egui::CollapsingHeader::new(tl!("Cluster")).id_salt("cluster").default_open(true).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Cluster")).id_salt("cluster").default_open(true).show(ui, |ui| {
                 ui.label(crate::tlf!("{count} points follow this object. Move, rotate or scale it.", count = points.len()));
             });
         }

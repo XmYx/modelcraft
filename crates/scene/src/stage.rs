@@ -35,10 +35,13 @@ pub enum LightKind {
     /// The whole sky: a flat colour or a panorama picture, turned by the object's rotation about
     /// the vertical axis.
     Dome,
+    /// A physical daytime sky (air and haze scattering sunlight) with the sun in it, shining along
+    /// -Z: turning the object moves the sun, so it can be keyed like any rotation.
+    Sky,
 }
 
 impl LightKind {
-    pub const ALL: [LightKind; 5] = [LightKind::Point, LightKind::Spot, LightKind::Area, LightKind::Sun, LightKind::Dome];
+    pub const ALL: [LightKind; 6] = [LightKind::Point, LightKind::Spot, LightKind::Area, LightKind::Sun, LightKind::Dome, LightKind::Sky];
 
     /// The name in commands and files.
     pub fn id(self) -> &'static str {
@@ -48,6 +51,7 @@ impl LightKind {
             LightKind::Area => "area",
             LightKind::Sun => "sun",
             LightKind::Dome => "dome",
+            LightKind::Sky => "sky",
         }
     }
 
@@ -63,6 +67,7 @@ impl LightKind {
             LightKind::Area => "Area light",
             LightKind::Sun => "Sun light",
             LightKind::Dome => "Dome light",
+            LightKind::Sky => "Physical sky",
         }
     }
 }
@@ -92,6 +97,9 @@ impl AreaShape {
     }
 }
 
+/// The haziest air a physical sky takes.
+pub const MAX_HAZE: f32 = 50.0;
+
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +122,8 @@ pub struct LightData {
     pub image: Option<String>,
     /// Area: the shape that glows (a disk or sphere is `size` across and ignores `height`).
     pub shape: AreaShape,
+    /// Physical sky: how hazy the air is, 1 a clear day, up to 50 for thick mist.
+    pub haze: f32,
 }
 
 impl Default for LightData {
@@ -131,8 +141,9 @@ impl LightData {
             LightKind::Area => (8.0, 1.0, 1.0),
             LightKind::Sun => (3.0, 0.5, 0.0),
             LightKind::Dome => (1.0, 0.0, 0.0),
+            LightKind::Sky => (4.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle }
+        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle, haze: 1.0 }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -149,6 +160,7 @@ impl LightData {
             softness: num(self.softness, 0.0, 1.0, d.softness),
             image: self.image.clone().filter(|p| p.len() <= 4096),
             shape: self.shape,
+            haze: num(self.haze, 0.0, MAX_HAZE, d.haze),
         }
     }
 
@@ -610,9 +622,11 @@ mod tests {
             softness: 9.0,
             image: None,
             shape: AreaShape::Disk,
+            haze: f32::NAN,
         };
         let s = l.sanitized();
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
+        assert_eq!(s.haze, 1.0, "a haze that is not a number becomes a clear day");
         assert_eq!((s.intensity, s.size, s.height, s.spread, s.softness), (300.0, 0.0, MAX_SIZE, 1.0, 1.0));
         let c = CameraData {
             focal_length: f32::NAN,
