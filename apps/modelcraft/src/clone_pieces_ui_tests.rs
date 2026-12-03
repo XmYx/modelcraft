@@ -58,6 +58,7 @@ fn a_fractures_pieces_are_moved_by_a_clone_modifier() {
     h.run();
     h.key_press(Key::Space);
     h.run();
+    h.run();
     h.key_press(Key::ArrowDown);
     h.run();
     h.key_press(Key::Tab);
