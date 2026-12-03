@@ -285,7 +285,13 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         }
         if depth == max_depth || last {
             if first {
-                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
+                features = Features {
+                    albedo: Vec3A::from(material.base_color),
+                    normal: sf.frame.n,
+                    depth: hit.t,
+                    position: Some(sf.p),
+                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                };
             }
             break;
         }
@@ -295,7 +301,13 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         let params = material.params(sf.uv, &scene.textures);
         if first {
             first = false;
-            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.tri_object.get(hit.prim as usize).copied() };
+            features = Features {
+                albedo: params.base,
+                normal: sf.frame.n,
+                depth: hit.t,
+                position: Some(sf.p),
+                object: scene.tri_object.get(hit.prim as usize).copied(),
+            };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
 
