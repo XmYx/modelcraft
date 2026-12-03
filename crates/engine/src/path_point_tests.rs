@@ -8,8 +8,7 @@ use crate::anim::AnimCommand as A;
 use crate::{Command, Document};
 
 fn cube(d: &mut Document, parent: Option<ObjectId>) -> ObjectId {
-    let id = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent }).unwrap().created[0];
-    id
+    d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent }).unwrap().created[0]
 }
 
 fn key(d: &mut Document, id: ObjectId, path: &str, frame: f64, v: f64) {
