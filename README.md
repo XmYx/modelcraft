@@ -59,15 +59,17 @@ The [user guide](docs/user-guide.md) covers each area in full. In short:
   switch off later; smooth cages; vertex, edge and face editing with extrude (also along a spline),
   inset, bevel, loop cut, knife, bridge, fill, slide, creases, custom normals and cleanup; booleans
   on objects and on selected faces, open sheets included; arrays, symmetry and text; retopology
-  over a surface and automatic Quad Remesh; NURBS surfaces with trims, blends and fillets.
+  over a surface and automatic Quad Remesh (with density by region and spline guides); volume
+  modeling with voxel booleans, smoothing and meshing; NURBS surfaces with trims, blends and fillets.
 - **Deformers, fields and cloners.** Bend, twist, taper, lattice, wire, wind, melt, wrinkle,
   formula and other deformers with falloff fields that can lag, trail or freeze over time; cloners
   of up to a million clones, along splines, by letter or by fracture piece, with effectors and
   clone dynamics.
 - **Sculpting.** Brushes for drawing, clay, smoothing, grabbing, pinching, flattening, creasing and
   more, with stamps, falloff curves, mirror, radial and topological symmetry, masks, detail levels
-  (rebuilt from imported subdivided meshes too), shape layers, live detail, inserted parts and
-  tubes, live booleans between parts, even remesh and decimate, on meshes of millions of polygons.
+  (rebuilt from imported subdivided meshes too), shape layers, live detail that adds and collapses
+  triangles, inserted parts and tubes, live booleans between parts, even remesh and decimate, on
+  meshes of millions of polygons.
 - **UVs, painting and baking.** Unwrapping, packing (UDIM tiles too), the UV Editor, UVs kept
   through modeling edits, vertex colour painting, texture painting in layers of base colour,
   roughness, metallic, height and emission, projection painting from a picture, materials painted
@@ -83,8 +85,9 @@ The [user guide](docs/user-guide.md) covers each area in full. In short:
   drawn as cards or with trails), liquids, smoke and fire, ropes and forces, baked to caches the
   timeline plays; hair and fur with guides, interpolation and grooming brushes.
 - **Rendering.** A path tracer on the CPU and the GPU with the same picture on both: hair, smoke
-  and fire, subsurface scattering, motion blur, light linking and light groups, render tags
-  (holdouts, visibility, object IDs), adaptive sampling, time limits and buckets, toon shading and
+  and fire, subsurface scattering, render-time displacement, instancing of shared meshes, fog
+  volumes, motion blur, light linking and light groups, render tags (holdouts, visibility, object
+  IDs), adaptive sampling, time limits and buckets, toon shading and
   contour lines, render passes (EXR), denoising, a render queue for frame ranges, and the Render
   View. The viewport shows roughness, metallic, normal and emission maps.
 - **Files and exchange.** Crash-safe `.modelcraft` projects with a journal and autosave;

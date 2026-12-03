@@ -367,6 +367,26 @@ Notes:
 - **Bake to Mesh** (Mesh ▸ Merge and Remove) turns any generator into an ordinary editable mesh in
   one undo step.
 
+### Volumes
+
+A volume object is a grid of voxels holding either a **Signed distance** (a solid with a surface)
+or a **Fog** density. Its commands are in **Create ▸ Volumes** and the command palette; each is one
+undo step:
+
+- **Mesh to Volume** makes a volume of the selected closed mesh.
+- **Volume Boolean: Union**, **Subtract** and **Intersect** combine two selected volumes: the first
+  is kept, and the second joins, cuts or overlaps it.
+- **Smooth Volume**, **Dilate Volume**, **Erode Volume** and **Volume Noise** change the grid.
+- **Volume to Mesh** turns it back into a mesh you can edit.
+
+In Properties, the Volume block sets the **Kind**, **Voxel size**, **Iso value** (where the surface
+lies), **Density**, **Colour** and **Adaptivity** (how far the mesh is reduced). Fog volumes
+render like smoke, on the CPU and the GPU, with the colour as their albedo; signed-distance volumes
+render as their surface.
+
+Limits: a volume holds at most 16.7 million voxels; above that, the command asks for a larger
+voxel size. OpenVDB files cannot be read or written yet.
+
 ### The build history
 
 Every edit you make to a mesh's components is recorded as a step in its **Build History**
@@ -474,7 +494,9 @@ live; Apply or Enter makes one undo step, Esc cancels.
 Extrude on the border edges of an open mesh extrudes them outwards and up. In vertex mode, Extrude
 pulls each selected vertex out into a spike, with its width and height in the tool options.
 **Extrude Along Spline** keeps the path in its history step, so you can change or delete the spline
-afterwards.
+afterwards. Its walls unfold from the cap edge at the mesh's texel density, row by row along the
+path, so a checker keeps square cells on straight and curved paths (a taper narrows the wall but
+not its UVs, so cells stretch there).
 
 New faces from extrude, bridge, thicken, fill hole, trim, bevel and booleans get UVs at the mesh's
 texel density, so a checker keeps square cells.
@@ -638,7 +660,8 @@ Formula and Picture.
 **Create ▸ Clones** adds a Clones object that copies the objects inside it. Layouts: Linear,
 Radial, Grid, Honeycomb, Scatter, Surface, Vertices, Along a Spline and Pieces. Layouts are seeded
 and make up to a million clones. All the clones of one object are drawn in a single GPU call, so
-the viewport keeps drawing them all.
+the viewport keeps drawing them all, and the path tracer renders them as instances of one shared
+mesh instead of a copy each.
 
 - **Anything that makes geometry** can be cloned: put a revolve, extrude, array or other generator
   inside, and it is cloned as it is, without baking it to a mesh first.
@@ -937,7 +960,15 @@ it was.
    faces** (up to 50,000; a larger number is taken as 50,000), or an **Edge length**.
 3. Set the **Crease angle** above which edges count as sharp, and tick **Mirror-symmetric across
    X** for a symmetric result.
-4. Choose **Remesh** (Enter). Esc closes the window.
+4. For smaller faces in some places, tick **Face size by region** and choose **Density from the
+   sculpt mask** or **Density from vertex colours**: masked or light regions get smaller faces.
+   **Density strength** and **Density range** (the largest size change either way) set how much;
+   **Invert density** swaps it.
+5. Under **Follow splines**, tick the spline objects the edge loops should follow; they are
+   projected onto the surface.
+6. Choose **Remesh** (Enter). The remesh runs while the window shows its progress, and **Stop** or
+   Esc stops it without making anything. Esc closes the window otherwise. The result is one undo
+   step.
 
 Target faces always makes a mesh: a dense surface is sampled more coarsely instead of refused.
 
@@ -1512,7 +1543,32 @@ Shading for Renders** and **Contour Lines for Renders**):
   a layer of their own.
 - Both work with either style, in the Render View, frames written to files and the command line.
 
-Not available yet: render-time displacement and render-time instancing.
+### Displacement at render time
+
+A material can move its surface when the scene goes to the path tracer, so the CPU and the GPU
+render the same detail. Select the object and open the **Displacement** block under its material
+rows in Properties:
+
+- Tick **Displace at render time**. The height comes from a linked material's height map or from
+  the painted height channel; its bump is then left out, so it does not count twice.
+- **Displacement height** is how far the surface moves at full height, and **Neutral height** is
+  the height that does not move it.
+- **Edge length in pixels** sets how finely the surface is split, measured from the render camera,
+  so near parts get more triangles than far ones. **Subdivision limit** caps the splitting.
+
+The splitting is crack-free: neighbouring triangles always agree. Each object gets at most 4
+million triangles and each render 24 million; past that the detail is coarsened, and the Render
+View's status bar (or the command line's JSON report) says so. Clones are displaced once per
+shared mesh.
+
+Limits: a material node graph cannot be the height source, there is no vector displacement, hard
+edges are smoothed, and the viewport does not preview the displaced surface.
+
+### Instancing
+
+Clones, particles, fur copies and instances render as copies of one shared mesh, on the CPU and
+the GPU, so a scene of a million clones does not hold a million meshes. A render holds up to about
+4.2 million instances; above that, the render stops with a warning naming the cloner.
 
 ### Render Settings and the frame queue
 
