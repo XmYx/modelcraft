@@ -43,7 +43,13 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+#[cfg(test)]
+mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
+#[cfg(test)]
+mod clone_pieces_ui_tests;
+#[cfg(test)]
+mod clone_spline_ui_tests;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
@@ -91,6 +97,8 @@ mod extrude_path_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
+#[cfg(test)]
+mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
@@ -131,6 +139,9 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
+mod lattice_pick_ui;
+#[cfg(test)]
+mod lattice_pick_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
@@ -358,6 +369,10 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wind_melt_ui_tests;
+#[cfg(test)]
+mod wire_ui_tests;
 #[cfg(test)]
 mod wireframe_ui_tests;
 

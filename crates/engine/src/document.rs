@@ -1011,16 +1011,19 @@ impl Document {
             }
             Command::AddCloner { kind, input } => {
                 let cloner = Cloner::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone layout {kind:?}")))?;
+                // A spline given to the Spline layout is the path the clones follow, not their source.
+                let path = input.filter(|i| cloner.layout.needs_spline() && self.scene.is_spline(*i));
+                let input = input.filter(|_| path.is_none());
                 if let Some(i) = input
-                    && !matches!(self.scene.get(*i).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }))
+                    && !self.scene.get(i).is_some_and(|o| o.kind.makes_geometry())
                 {
-                    return invalid("clones need a mesh or smooth cage as their source");
+                    return invalid("clones need an object that makes geometry as their source: a mesh, smooth cage, generator or spline generator");
                 }
-                let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
+                let parent = input.or(path).and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Clones");
-                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: None }, parent)?;
+                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: path }, parent)?;
                 match input {
-                    Some(i) => self.scene.reparent(*i, Some(id))?,
+                    Some(i) => self.scene.reparent(i, Some(id))?,
                     None => {
                         let primitive = Primitive::Cube { size: glam::Vec3::splat(0.5), segments: 1 };
                         let name = self.scene.unique_name("Clone source");
@@ -1181,6 +1184,38 @@ impl Document {
                 }
             }
             Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
+            Command::BindWrap { id } if matches!(self.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wire { .. }, .. })) => {
+                // A wire records its spline as it is now (its first curve), in the mesh's space.
+                let Some((mesh, target)) = self.scene.get(*id).and_then(|o| match &o.kind {
+                    ObjectKind::Deformer { target, .. } => Some((o.parent?, *target)),
+                    _ => None,
+                }) else {
+                    return invalid("a wire deformer goes under a mesh");
+                };
+                let Some(target) = target.filter(|t| self.scene.is_spline(*t)) else {
+                    return invalid("choose the spline the wire follows first");
+                };
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                let rest: Vec<glam::Vec3> = self
+                    .eval
+                    .spline(&self.scene, target)
+                    .and_then(|s| {
+                        s.lines.first().map(|l| {
+                            let mut pts: Vec<glam::Vec3> = l.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                            if let Some(first) = pts.first().copied().filter(|_| l.closed) {
+                                pts.push(first);
+                            }
+                            pts
+                        })
+                    })
+                    .unwrap_or_default();
+                if rest.len() < 2 || rest.len() > modelcraft_ops::deform::MAX_CURVE_POINTS || !rest.iter().all(|p| p.is_finite()) {
+                    return invalid("the spline has no curve the wire can follow");
+                }
+                if let ObjectKind::Deformer { deformer: Deformer::Wire { rest: r, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *r = Some(Arc::new(rest));
+                }
+            }
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
@@ -1228,6 +1263,9 @@ impl Document {
             Command::SetCloner { id, cloner, target } => {
                 if target.is_some_and(|t| t == *id || self.scene.get(t).is_none()) {
                     return invalid("the target must be another object in the scene");
+                }
+                if cloner.layout.needs_spline() && target.is_some_and(|t| !self.scene.is_spline(t)) {
+                    return invalid("the Spline layout follows a spline object; choose a spline as its target");
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Cloner { cloner: c, target: t } => {
@@ -1485,6 +1523,7 @@ impl Document {
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
             Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::SimulateClones { id } => crate::clone_dynamics::simulate(self, *id, &mut out)?,
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,

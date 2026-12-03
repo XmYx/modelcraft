@@ -288,6 +288,9 @@ pub struct ModelApp {
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
     pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
+    /// The lattice whose control points are picked and dragged in the viewport
+    /// ([`crate::lattice_pick_ui`]).
+    pub lattice_edit: Option<crate::lattice_pick_ui::LatticeEdit>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -495,6 +498,7 @@ impl ModelApp {
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
             clone_pick: None,
+            lattice_edit: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -1027,10 +1031,13 @@ impl ModelApp {
                 }
             }
             AddCloner(kind) => {
-                // The selected mesh (or smooth cage) becomes the source; with none, a small cube is made.
-                let input = self
-                    .active()
-                    .filter(|id| matches!(self.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. })));
+                // The selected object that makes geometry (a mesh, smooth cage or generator) becomes
+                // the source; a selected spline is the path of the Spline layout; with neither, a
+                // small cube is made.
+                let input = self.active().filter(|id| {
+                    let scene = &self.doc.scene;
+                    scene.get(*id).is_some_and(|o| o.kind.makes_geometry()) || (kind == "spline" && scene.is_spline(*id))
+                });
                 self.run(Command::AddCloner { kind: kind.into(), input });
             }
             AddCloneModifier(kind) => {

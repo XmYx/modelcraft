@@ -198,6 +198,14 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                         });
                     }
                 });
+                let on = app.lattice_edit.as_ref().is_some_and(|e| e.id == id);
+                let label = if on { tl!("Stop Editing Points") } else { crate::proc_ui::ProcAction::EditLatticePoints.label() };
+                if ui.button(label).clicked() {
+                    if !on {
+                        app.select_only(id);
+                    }
+                    crate::lattice_pick_ui::toggle(app);
+                }
                 if ui.button(tl!("Reset Lattice")).clicked() {
                     app.run(Command::Rig(RigCommand::EditLattice { id, points: vec![], translate: None, to: None, reset: true, linear: None }));
                 }
