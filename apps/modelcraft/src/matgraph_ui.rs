@@ -140,6 +140,8 @@ pub struct MaterialUi {
     message: String,
     /// Nodes copied on the canvas, to paste into this or another material's graph.
     pub clip: Vec<modelcraft_engine::scene::matgraph::Node>,
+    /// The Channels view's state (the chosen channel, the preview ball).
+    pub editor: crate::material_editor::EditorState,
 }
 
 /// How the Material Nodes window shows the graph.
@@ -150,6 +152,8 @@ pub enum MatView {
     Canvas,
     /// One card per node, inputs chosen from lists.
     Cards,
+    /// The material as a list of channels beside a rendered preview ([`crate::material_editor`]).
+    Channels,
 }
 
 /// The thumbnails of one graph, kept while the graph does not change.
@@ -527,6 +531,20 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         return;
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
+    let view = app.materials.view;
+    ui.horizontal(|ui| {
+        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
+            let r = ui.selectable_label(view == v, label.clone());
+            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
+            if r.clicked() {
+                app.materials.view = v;
+            }
+        }
+    });
+    if view == MatView::Channels {
+        crate::material_editor::show(app, ui, ctx, id, &obj);
+        return;
+    }
     let Some(graph) = obj.material.graph.clone() else {
         ui.label(RichText::new(crate::tlf!("{name} has a plain material.", name = obj.name)).color(theme::TEXT_DIM));
         let r = ui.button(tl!("Add Material Graph"));
@@ -542,16 +560,7 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     thumbnails(app, ctx, id, &graph);
     let mut g = (*graph).clone();
     let mut error: Option<GraphError> = None;
-    let view = app.materials.view;
     ui.horizontal(|ui| {
-        for (v, label) in [(MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
-            let r = ui.selectable_label(view == v, label.clone());
-            set_name(ui, &r, crate::tlf!("Show the graph as {view}", view = label));
-            if r.clicked() {
-                app.materials.view = v;
-            }
-        }
-        ui.separator();
         if view == MatView::Cards {
             let r = ui.button(tl!("Add Node…"));
             if std::mem::take(&mut app.materials.focus_pending) {
@@ -575,6 +584,8 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut discrete = g != *graph;
     let mut remove = None;
     match view {
+        // Shown above, before the graph.
+        MatView::Channels => {}
         MatView::Cards => {
             let ids: Vec<NodeId> = g.nodes.iter().map(|n| n.id).collect();
             egui::ScrollArea::both().id_salt("material-cards").show(ui, |ui| {

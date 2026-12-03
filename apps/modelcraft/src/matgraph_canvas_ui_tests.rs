@@ -180,12 +180,12 @@ fn esc_cancels_a_link_first_and_then_closes_the_window() {
 #[test]
 fn the_view_switch_shows_the_cards_and_back() {
     let (mut h, _cube) = open_canvas();
-    focus(&mut h, Role::Button, "Show the graph as Cards");
+    focus(&mut h, Role::Button, "Show the material as Cards");
     key(&mut h, Key::Enter);
     assert_eq!(h.state().materials.view, crate::matgraph_ui::MatView::Cards);
     assert!(h.query_by_label_contains("Node graph, ").is_none(), "no node canvas in the card view");
     h.get_by_role_and_label(Role::Button, "Add Node…");
-    focus(&mut h, Role::Button, "Show the graph as Canvas");
+    focus(&mut h, Role::Button, "Show the material as Canvas");
     key(&mut h, Key::Enter);
     h.get_by_role_and_label(Role::Canvas, "Node graph, 1 nodes and 0 links");
 }
