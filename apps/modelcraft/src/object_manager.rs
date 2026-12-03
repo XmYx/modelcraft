@@ -58,6 +58,8 @@ pub struct State {
     pub copied: Option<Copied>,
     /// The name typed for a new selection set.
     pub set_name: String,
+    /// The kinds of object the tree leaves out (bits of [`crate::tree_menu::Kind`]).
+    pub hidden_kinds: u16,
 }
 
 /// The selected objects that exist, in selection order.
@@ -278,7 +280,8 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
     let mut keep = std::collections::HashSet::new();
     for (id, _) in order {
         let Some(o) = scene.get(*id) else { continue };
-        if needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle) {
+        let matches = needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle);
+        if matches && crate::tree_menu::kind_shown(app, o) {
             let mut cur = Some(*id);
             let mut guard = 0;
             while let Some(c) = cur {
@@ -294,6 +297,7 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
 }
 
 pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
+    crate::tree_menu::menu_row(app, ui);
     let ctx = ui.ctx().clone();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
