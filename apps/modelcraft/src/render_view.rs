@@ -357,7 +357,9 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
         },
     };
     let aspect = app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32;
-    let options = ExportOptions { lighting, aspect, picture_height: app.render_view.height.clamp(16, 8192), ..ExportOptions::default() };
+    // Motion blur from the project's Render Settings, around the current frame.
+    let shutter = app.doc.scene.render.shutter_interval(app.doc.scene.anim.frame);
+    let options = ExportOptions { lighting, aspect, shutter, picture_height: app.render_view.height.clamp(16, 8192), ..ExportOptions::default() };
     let builder = match export_builder_report(&app.doc.scene, &mut app.doc.eval, &camera, &options) {
         Ok((b, report)) => {
             if report.cap_hit() {

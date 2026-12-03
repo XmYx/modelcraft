@@ -1,0 +1,1 @@
+- Projection painting: load a picture over the view in the Paint workspace, place it by numbers or by dragging, then Project Image onto the texture in one step, paint it on with the brush, or paint through it as a stencil.

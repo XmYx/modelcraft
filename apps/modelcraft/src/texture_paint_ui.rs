@@ -7,7 +7,9 @@
 //! shares the vertex brush's radius, strength, falloff, pressure, erase setting and colour; scalar
 //! channels paint the value set here. A stroke is previewed dab by dab and becomes one
 //! `texture_paint` stroke command when the pointer is released, which paints exactly what the
-//! preview showed and undoes in one step.
+//! preview showed and undoes in one step. With a projection brush on
+//! ([`crate::projection_paint_ui`]), the stroke takes its colour (or a stencil mask) from the
+//! picture over the view and becomes a `project_stroke` command instead.
 
 use std::sync::Arc;
 
@@ -16,6 +18,7 @@ use glam::Vec3;
 use modelcraft_engine::Command;
 use modelcraft_engine::TexturePaintCommand as T;
 use modelcraft_engine::ops::texpaint::brush::{Mask, Surface, apply as apply_mask, dabs};
+use modelcraft_engine::ops::texpaint::project::{Projection, Projector};
 use modelcraft_engine::ops::texpaint::{Blend, Channel, DEFAULT_SIDE, MAX_SIDE, MIN_SIDE, TexturePaint};
 use modelcraft_engine::scene::{ObjectId, ObjectKind, pick};
 
@@ -126,6 +129,8 @@ pub struct Active {
     points: Vec<Vec3>,
     normals: Vec<Vec3>,
     pressure: Vec<f32>,
+    /// The picture the stroke paints from (projection brush), fixed when the stroke starts.
+    projection: Option<(Projection, Projector)>,
 }
 
 pub struct State {
@@ -162,7 +167,7 @@ impl State {
 /// Texture sides offered for a new setup.
 pub const SIZES: [u32; 6] = [256, 512, 1024, 2048, 4096, 8192];
 
-fn target(app: &ModelApp) -> Option<ObjectId> {
+pub(crate) fn target(app: &ModelApp) -> Option<ObjectId> {
     let id = app.edit_target()?;
     matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })).then_some(id)
 }
@@ -176,7 +181,7 @@ pub fn current_layer(app: &ModelApp, id: ObjectId) -> Option<u64> {
 }
 
 /// The value the brush paints into the current channel (linear).
-fn brush_value(app: &ModelApp) -> [f32; 3] {
+pub(crate) fn brush_value(app: &ModelApp) -> [f32; 3] {
     let c = app.texpaint.channel;
     if c.is_colour() {
         let l = app.paint.linear();
@@ -280,7 +285,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         let w = app.doc.scene.world_matrix(id);
         let ray = world_ray(&cam, rect, at).transformed(w.inverse());
         if let Some(hit) = pick::pick_face(&mesh, &ray) {
-            if app.texpaint.stroke.is_none() && !begin_stroke(app, id, &mesh) {
+            if app.texpaint.stroke.is_none() && !begin_stroke(app, id, &mesh, view, rect) {
                 return true;
             }
             let normal = mesh.face_normal(hit.face);
@@ -305,7 +310,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     true
 }
 
-fn begin_stroke(app: &mut ModelApp, id: ObjectId, mesh: &modelcraft_engine::mesh::PolyMesh) -> bool {
+fn begin_stroke(app: &mut ModelApp, id: ObjectId, mesh: &modelcraft_engine::mesh::PolyMesh, view: usize, rect: Rect) -> bool {
     let channel = app.texpaint.channel;
     let Some(paint) = app.doc.scene.paint(id).cloned() else {
         app.status = tl!("Set up texture paint first");
@@ -331,6 +336,20 @@ fn begin_stroke(app: &mut ModelApp, id: ObjectId, mesh: &modelcraft_engine::mesh
             return false;
         }
     };
+    // A projection brush paints from the picture over the view (not when erasing).
+    let projection = match crate::projection_paint_ui::stroke_projection(app, id, view, rect) {
+        Some((p, image)) if !app.paint.erase => match Projector::new(&image, &p, &surface, channel, brush_value(app)) {
+            Ok(mut projector) => {
+                projector.keep_tiles();
+                Some((p, projector))
+            }
+            Err(e) => {
+                app.status = e.to_string();
+                return false;
+            }
+        },
+        _ => None,
+    };
     app.texpaint.stroke = Some(Active {
         object: id,
         channel,
@@ -341,6 +360,7 @@ fn begin_stroke(app: &mut ModelApp, id: ObjectId, mesh: &modelcraft_engine::mesh
         points: Vec::new(),
         normals: Vec::new(),
         pressure: Vec::new(),
+        projection,
     });
     true
 }
@@ -365,7 +385,17 @@ fn add_dab(app: &mut ModelApp, point: Vec3, normal: Vec3, pressure: f32) {
         return;
     }
     let Some(layer) = s.before.layer(s.channel, s.layer) else { return };
-    let Ok(texels) = apply_mask(&layer.texels, &s.mask, s.channel, value, erase) else { return };
+    let texels = match s.projection.as_mut() {
+        Some((_, projector)) => projector.paint(&s.surface, &layer.texels, 1.0, Some(&s.mask)),
+        None => apply_mask(&layer.texels, &s.mask, s.channel, value, erase),
+    };
+    let texels = match texels {
+        Ok(t) => t,
+        Err(e) => {
+            app.status = e.to_string();
+            return;
+        }
+    };
     let mut p = (*s.before).clone();
     if let Some(l) = p.layer_mut(s.channel, s.layer) {
         l.texels = texels;
@@ -383,6 +413,23 @@ pub fn end_stroke(app: &mut ModelApp, keep: bool) {
     }
     // A mouse (pressure 1 everywhere): nothing to keep.
     let pressure = if s.pressure.iter().any(|p| *p < 1.0) { s.pressure } else { Vec::new() };
+    if let Some((projection, _)) = s.projection {
+        let cmd = T::ProjectStroke {
+            id: s.object,
+            channel: s.channel,
+            layer: s.layer,
+            projection,
+            points: s.points,
+            normals: s.normals,
+            pressure,
+            radius: app.paint.radius,
+            strength: app.paint.strength.clamp(0.0, 1.0),
+            falloff: app.paint.falloff,
+            value: brush_value(app),
+        };
+        app.run(Command::TexturePaint(cmd));
+        return;
+    }
     let cmd = T::Stroke {
         id: s.object,
         channel: s.channel,
@@ -416,6 +463,10 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.separator();
     for o in ALL {
         crate::panels::action_button(app, ui, crate::actions::Action::TexPaint(o));
+    }
+    ui.separator();
+    for o in crate::projection_paint_ui::ALL {
+        crate::panels::action_button(app, ui, crate::actions::Action::ProjPaint(o));
     }
 }
 
