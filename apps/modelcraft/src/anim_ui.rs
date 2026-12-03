@@ -697,7 +697,7 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
             act(app, AnimAction::CachedPlayback);
         }
         if let Some(c) = app.doc.eval.playback_cache() {
-            ui.label(RichText::new(crate::tlf!("{count} cached, {mb} MB", count = c.len(), mb = c.used() / 1_048_576)).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tlf!("{count} cached, {mb} MB", count = c.len(), mb = c.used() / 1_048_576)).color(theme::text_dim()).small());
         }
         layer_controls(app, ui);
         ui.separator();
