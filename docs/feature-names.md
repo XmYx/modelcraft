@@ -117,6 +117,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
+| Particles hit each other | particles colliding with one another | Generic words | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |

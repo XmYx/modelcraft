@@ -9,7 +9,10 @@
 //!   (curl-free random acceleration), and attractors (pull or swirl, with a falloff radius).
 //! - **Collisions**: the path of every particle in a substep is tested against the triangles of
 //!   the colliders (swept, so a fast particle cannot tunnel), with bounce, friction and the
-//!   collider's own motion.
+//!   collider's own motion. With `self_collide`, particles also hit each other: after every
+//!   substep, overlapping pairs (each the radius of its slot) are pushed apart along the line
+//!   between their centres and their approaching speed along it is traded as between two equal
+//!   balls, keeping `bounciness` of it (at most [`MAX_NEIGHBOURS`] neighbours each, in slot order).
 //! - **The pool** has `capacity` slots, filled in ascending order; a dead slot is stored as
 //!   [`DEAD`] (NaN), so a frame of the cache is the whole pool and a particle keeps its slot (and
 //!   so its size) for its life. A pool that is full simply stops emitting.
@@ -32,6 +35,8 @@ use crate::{DEAD, MAX_POINTS, Rng, SimError, Solver, StepContext};
 pub const MAX_CAPACITY: u32 = 1_000_000;
 /// Most attractors one system has.
 pub const MAX_ATTRACTORS: usize = 64;
+/// Most other particles one particle is tested against per substep when they hit each other.
+pub const MAX_NEIGHBOURS: usize = 32;
 /// Most triangles an emitter mesh may have for volume sampling.
 const MAX_VOLUME_TRIANGLES: usize = 20_000;
 
@@ -131,6 +136,9 @@ pub struct ParticleSettings {
     /// How much sliding speed a hit removes, 0 to 1.
     pub friction: f32,
     pub collide_with: Vec<u64>,
+    /// Particles hit each other (each a ball of its size), with the same bounciness.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub self_collide: bool,
     /// Slots in the pool: the most particles alive at once.
     pub capacity: u32,
     /// Radius of a particle when drawn, metres.
@@ -176,6 +184,10 @@ impl ColorBy {
 fn white() -> [f32; 4] {
     [1.0; 4]
 }
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn is_white(c: &[f32; 4]) -> bool {
     *c == [1.0; 4]
 }
@@ -217,6 +229,7 @@ impl Default for ParticleSettings {
             bounciness: 0.4,
             friction: 0.2,
             collide_with: Vec::new(),
+            self_collide: false,
             capacity: 5000,
             size: 0.03,
             size_variation: 0.3,
@@ -357,6 +370,8 @@ pub struct ParticleSolver {
     coll_boxes: Vec<(Vec3, Vec3)>,
     coll_hash: SpatialHash,
     coll_static: bool,
+    /// The live particles by place, for hitting each other.
+    self_hash: SpatialHash,
     /// How many particles were born and have died, for tests and statistics.
     born: u64,
     died: u64,
@@ -442,6 +457,7 @@ impl ParticleSolver {
             coll_boxes: Vec::new(),
             coll_hash: SpatialHash::new(1.0),
             coll_static: false,
+            self_hash: SpatialHash::new(1.0),
             forces: ForceSet::default(),
             born: 0,
             died: 0,
@@ -454,6 +470,11 @@ impl ParticleSolver {
         self.pos.iter().filter(|p| p.is_finite()).count()
     }
 
+    /// The velocity of every slot (a dead slot keeps its last one), metres per second.
+    pub fn velocities(&self) -> &[Vec3] {
+        &self.vel
+    }
+
     /// Particles born and died since the start of the run.
     pub fn counts(&self) -> (u64, u64) {
         (self.born, self.died)
@@ -461,6 +482,56 @@ impl ParticleSolver {
 
     pub fn settings(&self) -> &ParticleSettings {
         &self.desc.settings
+    }
+
+    /// Particles that overlap are pushed apart and bounce off each other (equal masses), in slot
+    /// order so a run is deterministic.
+    fn separate(&mut self, bounciness: f32) {
+        let s = &self.desc.settings;
+        let largest = s.size * (1.0 + s.size_variation);
+        self.self_hash = SpatialHash::new(2.0 * largest);
+        for (i, p) in self.pos.iter().enumerate() {
+            if p.is_finite() {
+                self.self_hash.insert_point(i as u32, *p);
+            }
+        }
+        self.self_hash.finish();
+        let mut near: Vec<u32> = Vec::with_capacity(MAX_NEIGHBOURS);
+        for i in 0..self.pos.len() {
+            if !self.pos[i].is_finite() {
+                continue;
+            }
+            let ri = self.desc.settings.size_of(i);
+            near.clear();
+            self.self_hash.query(self.pos[i], ri + largest, |j| {
+                if j as usize > i && near.len() < MAX_NEIGHBOURS {
+                    near.push(j);
+                }
+            });
+            for &j in &near {
+                let j = j as usize;
+                if !self.pos[j].is_finite() {
+                    continue;
+                }
+                let reach = ri + self.desc.settings.size_of(j);
+                let d = self.pos[j] - self.pos[i];
+                let dist = d.length();
+                if dist >= reach {
+                    continue;
+                }
+                // Two at one place part along a direction fixed by their slots.
+                let n = if dist > 1e-9 { d / dist } else { Vec3::new(1.0, (i % 7) as f32 * 0.1, (j % 5) as f32 * 0.1).normalize() };
+                let push = n * ((reach - dist) * 0.5);
+                self.pos[i] -= push;
+                self.pos[j] += push;
+                let closing = (self.vel[j] - self.vel[i]).dot(n);
+                if closing < 0.0 {
+                    let impulse = n * (-(1.0 + bounciness) * closing * 0.5);
+                    self.vel[i] -= impulse;
+                    self.vel[j] += impulse;
+                }
+            }
+        }
     }
 
     /// The emitter's matrix at `frame` (frames since the start) and the one before it.
@@ -782,6 +853,9 @@ impl Solver for ParticleSolver {
                 self.pos[i] = DEAD;
                 self.died += 1;
             }
+        }
+        if s.self_collide {
+            self.separate(s.bounciness);
         }
     }
 
