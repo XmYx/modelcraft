@@ -981,6 +981,11 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 app.run(Command::SetMaterial { id, material: m });
             }
         });
+        if ui.button(tl!("Import MaterialX…")).clicked()
+            && let Some(p) = rfd::FileDialog::new().add_filter("MaterialX", &[modelcraft_engine::formats::materialx::EXTENSION]).pick_file()
+        {
+            crate::assets_ui::import_materialx(app, id, &p);
+        }
         if obj.material.linked.is_some() || obj.material.graph.is_some() {
             crate::material_ui::map_rows(app, ui, id, &obj);
         }

@@ -49,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clips_ui;
+#[cfg(test)]
+mod clips_ui_tests;
 #[cfg(test)]
 mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
@@ -240,6 +243,8 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 mod radial;
+#[cfg(test)]
+mod radial_tests;
 mod reference_image;
 #[cfg(test)]
 mod reference_image_tests;
