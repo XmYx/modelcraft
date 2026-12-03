@@ -144,7 +144,7 @@ pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) 
     if app.props_pages.all() {
         return;
     }
-    egui::CollapsingHeader::new(tl!("Basic")).open(Some(true)).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Basic")).open(Some(true)).show(ui, |ui| {
         // Name: typed into a draft, renamed when the field is left.
         ui.horizontal(|ui| {
             ui.label(tl!("Name"));

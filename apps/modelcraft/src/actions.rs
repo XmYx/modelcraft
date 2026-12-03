@@ -46,6 +46,7 @@ pub enum Action {
     AddCloneModifier(&'static str),
     AddGroup,
     Extrude,
+    ExtrudeAlongSpline,
     Inset,
     Bevel,
     LoopCut,
@@ -59,6 +60,8 @@ pub enum Action {
     SelectNone,
     Brush(BrushKind),
     Symmetry,
+    TopoSymmetry,
+    FindTopoPairs,
     MaskClear,
     MaskInvert,
     MaskFill,
@@ -88,6 +91,8 @@ pub enum Action {
     ViewExtra(crate::view_extras::ViewAction),
     SaveView,
     TimeBar,
+    /// Lay the workspace out with the scene tree over Properties on the right ([`crate::dock::stacked_layout`]).
+    StackedLayout,
     About,
     SaveIncremental,
     SelectLoop,
@@ -108,6 +113,7 @@ pub enum Action {
     Anim(crate::anim_ui::AnimAction),
     Rig(crate::rig_ui::RigAction),
     Sim(crate::sim_ui::SimAction),
+    Nurbs(crate::nurbs_ui::NurbsAction),
     Stage(crate::stage_ui::StageAction),
     Render(crate::render_ui::RenderAction),
     Bake(crate::bake_ui::BakeAction),
@@ -130,6 +136,7 @@ pub enum Action {
     Transfer(crate::transfer_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
+    Retopo(crate::retopo_ui::Op),
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
     Assets(crate::assets_ui::Op),
@@ -197,7 +204,24 @@ pub fn all() -> Vec<Action> {
     v.extend(FIELDS.iter().map(|f| AddField(f)));
     v.extend(CLONERS.iter().map(|c| AddCloner(c)));
     v.extend(MODIFIERS.iter().map(|m| AddCloneModifier(m)));
-    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse, BakeToMesh]);
+    v.extend([
+        Extrude,
+        ExtrudeAlongSpline,
+        Inset,
+        Bevel,
+        LoopCut,
+        Merge,
+        Bridge,
+        FillHole,
+        Mirror(0),
+        Mirror(1),
+        Mirror(2),
+        Subdivide,
+        Triangulate,
+        Flip,
+        Collapse,
+        BakeToMesh,
+    ]);
     v.extend(crate::mesh_tools::ALL.iter().map(|t| MeshTool(*t)));
     v.extend(crate::object_manager::ALL.iter().map(|o| Objects(*o)));
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
@@ -210,6 +234,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
+    v.extend(crate::retopo_ui::ALL.iter().map(|o| Retopo(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
     v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
@@ -219,6 +244,8 @@ pub fn all() -> Vec<Action> {
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
     v.extend([
         Symmetry,
+        TopoSymmetry,
+        FindTopoPairs,
         MaskClear,
         MaskInvert,
         MaskFill,
@@ -260,6 +287,7 @@ pub fn all() -> Vec<Action> {
         ReferenceImage,
         SaveView,
         TimeBar,
+        StackedLayout,
         Palette,
         KeyboardShortcuts,
         NextPanel,
@@ -268,6 +296,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::anim_ui::AnimAction::ALL.map(Anim));
     v.extend(crate::rig_ui::RigAction::ALL.map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
+    v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
     v.extend(crate::stage_ui::StageAction::ALL.map(Stage));
     v.extend(crate::render_ui::RenderAction::ALL.map(Render));
     v.extend(crate::bake_ui::BakeAction::ALL.map(Bake));
@@ -324,6 +353,12 @@ pub fn deformer_label(d: &str) -> String {
         "along_spline" => tl!("Along Spline"),
         "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
+        "wind" => tl!("Wind"),
+        "melt" => tl!("Melt"),
+        "inflate" => tl!("Inflate"),
+        "wire" => tl!("Wire"),
+        "wrinkle" => tl!("Wrinkle"),
+        "push_sphere" => tl!("Push Sphere"),
         _ => d.to_string(),
     }
 }
@@ -434,6 +469,7 @@ impl Action {
             AddCloneModifier(m) => crate::tlf!("Add {mode} Clone Modifier", mode = crate::modifier_ui::mode_label(m)),
             AddGroup => tl!("Add Group"),
             Extrude => tl!("Extrude"),
+            ExtrudeAlongSpline => tl!("Extrude Along Spline"),
             Inset => tl!("Inset"),
             Bevel => tl!("Bevel"),
             LoopCut => tl!("Loop Cut"),
@@ -447,6 +483,8 @@ impl Action {
             SelectNone => tl!("Select None"),
             Brush(k) => crate::tlf!("{brush} Brush", brush = brush_label(k)),
             Symmetry => tl!("Toggle X Symmetry"),
+            TopoSymmetry => tl!("Toggle Topological Symmetry"),
+            FindTopoPairs => tl!("Find Pairs from the Selected Edge"),
             MaskClear => tl!("Clear Mask"),
             MaskInvert => tl!("Invert Mask"),
             MaskFill => tl!("Mask All"),
@@ -497,6 +535,7 @@ impl Action {
             Transfer(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
+            Retopo(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
             Link(o) => o.label(),
@@ -512,6 +551,7 @@ impl Action {
             ReferenceImage => tl!("Reference Image…"),
             SaveView => tl!("Save View"),
             TimeBar => tl!("Time Bar"),
+            StackedLayout => tl!("Tree over Properties Layout"),
             About => tl!("About ModelCraft"),
             SaveIncremental => tl!("Save Incremental"),
             SelectLoop => tl!("Select Edge Loop"),
@@ -528,6 +568,7 @@ impl Action {
             Anim(a) => a.label(),
             Rig(a) => a.label(),
             Sim(a) => a.label(),
+            Nurbs(a) => a.label(),
             Stage(a) => a.label(),
             Render(a) => a.label(),
             Bake(a) => a.label(),
@@ -589,6 +630,7 @@ impl Action {
             AddCloneModifier(m) => return format!("create.clone_modifier.{m}"),
             AddGroup => "create.group",
             Extrude => "mesh.extrude",
+            ExtrudeAlongSpline => "mesh.extrude_along_spline",
             Inset => "mesh.inset",
             Bevel => "mesh.bevel",
             LoopCut => "mesh.loop_cut",
@@ -610,6 +652,8 @@ impl Action {
             ToggleSnap => "view.snap",
             Brush(k) => return format!("sculpt.brush.{}", brush_label_id(k)),
             Symmetry => "sculpt.symmetry_x",
+            TopoSymmetry => "sculpt.symmetry_topological",
+            FindTopoPairs => "sculpt.symmetry_find_pairs",
             MaskClear => "sculpt.mask_clear",
             MaskInvert => "sculpt.mask_invert",
             MaskFill => "sculpt.mask_fill",
@@ -659,6 +703,7 @@ impl Action {
             Transfer(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
+            Retopo(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
             Link(o) => o.id(),
@@ -669,6 +714,7 @@ impl Action {
             Anim(a) => a.id(),
             Rig(a) => a.id(),
             Sim(a) => a.id(),
+            Nurbs(a) => a.id(),
             Stage(a) => a.id(),
             Render(a) => a.id(),
             Bake(a) => a.id(),
@@ -688,6 +734,7 @@ impl Action {
             ReferenceImage => "create.reference_image",
             SaveView => "view.save_view",
             TimeBar => "view.time_bar",
+            StackedLayout => "view.stacked_layout",
             About => "help.about",
         };
         s.to_string()
@@ -760,6 +807,8 @@ impl Action {
                 _ => return None,
             },
             Symmetry => "Sculpt: X",
+            TopoSymmetry => "Sculpt: Alt+X",
+            FindTopoPairs => "Sculpt: Shift+X",
             MaskInvert => "Sculpt: Cmd+9",
             MaskClear => "Sculpt: Alt+M",
             MaskOp(modelcraft_engine::MaskOp::Grow) => "Sculpt: Cmd+]",
@@ -787,6 +836,7 @@ impl Action {
             Anim(a) => return a.default_binding(),
             Rig(a) => return a.default_binding(),
             Sim(a) => return a.default_binding(),
+            Nurbs(_) => return None,
             Stage(a) => return a.default_binding(),
             Render(a) => return a.default_binding(),
             Spline(a) => return a.default_binding(),
@@ -795,6 +845,7 @@ impl Action {
             Uv(a) => return a.default_binding(),
             ViewExtra(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
+            Retopo(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
             Assets(o) => return o.default_binding(),
             Link(o) => return o.default_binding(),
@@ -813,17 +864,18 @@ impl Action {
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
-            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
+            Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
+            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
-            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
-            | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
+            | DetailUp | DetailDown | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
             Anim(_) => "Animate",
             Rig(_) => "Rig",
             Sim(_) => "Simulate",
+            Nurbs(_) => "Create",
             Stage(a) => a.menu(),
             Render(_) => "Render",
             Bake(_) => "UV",

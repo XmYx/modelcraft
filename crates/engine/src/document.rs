@@ -538,7 +538,7 @@ impl Document {
                 }
                 if made {
                     rec.push(single(cmd, created, true));
-                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
                     rec.push(single(cmd, created, false));
                 }
             }
@@ -704,6 +704,15 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptTopoPairs { id, edge, axis } => {
+                self.ensure_session(*id)?;
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                s.mesh.find_topo_pairs(edge.map(|[a, b]| (a, b)), usize::from(*axis)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                Outcome::default()
+            }
             Command::SculptDeform { id, deformer, axis, center } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -765,7 +774,7 @@ impl Document {
             }
         };
         self.log(&cmd);
-        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
             self.revision += 1;
         }
@@ -935,6 +944,7 @@ impl Document {
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
+            Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -1011,16 +1021,19 @@ impl Document {
             }
             Command::AddCloner { kind, input } => {
                 let cloner = Cloner::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone layout {kind:?}")))?;
+                // A spline given to the Spline layout is the path the clones follow, not their source.
+                let path = input.filter(|i| cloner.layout.needs_spline() && self.scene.is_spline(*i));
+                let input = input.filter(|_| path.is_none());
                 if let Some(i) = input
-                    && !matches!(self.scene.get(*i).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }))
+                    && !self.scene.get(i).is_some_and(|o| o.kind.makes_geometry())
                 {
-                    return invalid("clones need a mesh or smooth cage as their source");
+                    return invalid("clones need an object that makes geometry as their source: a mesh, smooth cage, generator or spline generator");
                 }
-                let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
+                let parent = input.or(path).and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Clones");
-                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: None }, parent)?;
+                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: path }, parent)?;
                 match input {
-                    Some(i) => self.scene.reparent(*i, Some(id))?,
+                    Some(i) => self.scene.reparent(i, Some(id))?,
                     None => {
                         let primitive = Primitive::Cube { size: glam::Vec3::splat(0.5), segments: 1 };
                         let name = self.scene.unique_name("Clone source");
@@ -1181,6 +1194,38 @@ impl Document {
                 }
             }
             Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
+            Command::BindWrap { id } if matches!(self.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wire { .. }, .. })) => {
+                // A wire records its spline as it is now (its first curve), in the mesh's space.
+                let Some((mesh, target)) = self.scene.get(*id).and_then(|o| match &o.kind {
+                    ObjectKind::Deformer { target, .. } => Some((o.parent?, *target)),
+                    _ => None,
+                }) else {
+                    return invalid("a wire deformer goes under a mesh");
+                };
+                let Some(target) = target.filter(|t| self.scene.is_spline(*t)) else {
+                    return invalid("choose the spline the wire follows first");
+                };
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                let rest: Vec<glam::Vec3> = self
+                    .eval
+                    .spline(&self.scene, target)
+                    .and_then(|s| {
+                        s.lines.first().map(|l| {
+                            let mut pts: Vec<glam::Vec3> = l.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                            if let Some(first) = pts.first().copied().filter(|_| l.closed) {
+                                pts.push(first);
+                            }
+                            pts
+                        })
+                    })
+                    .unwrap_or_default();
+                if rest.len() < 2 || rest.len() > modelcraft_ops::deform::MAX_CURVE_POINTS || !rest.iter().all(|p| p.is_finite()) {
+                    return invalid("the spline has no curve the wire can follow");
+                }
+                if let ObjectKind::Deformer { deformer: Deformer::Wire { rest: r, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *r = Some(Arc::new(rest));
+                }
+            }
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
@@ -1229,6 +1274,9 @@ impl Document {
                 if target.is_some_and(|t| t == *id || self.scene.get(t).is_none()) {
                     return invalid("the target must be another object in the scene");
                 }
+                if cloner.layout.needs_spline() && target.is_some_and(|t| !self.scene.is_spline(t)) {
+                    return invalid("the Spline layout follows a spline object; choose a spline as its target");
+                }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Cloner { cloner: c, target: t } => {
                         *c = cloner.sanitized();
@@ -1247,6 +1295,52 @@ impl Document {
                 let sid = self.scene.fresh_id();
                 self.mesh_steps(*id)?.push(Step { id: sid, enabled: true, op: op.clone() });
                 let e = self.eval.evaluate(&self.scene, *id);
+                out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
+            }
+            Command::ExtrudeAlongSpline { id, faces, spline, segments, twist, taper, caps, individual } => {
+                let (id, spline) = (*id, *spline);
+                if !matches!(self.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+                    return invalid("extrude along a spline works on a mesh object");
+                }
+                if faces.is_empty() {
+                    return invalid("select the faces to extrude");
+                }
+                let Some(curve) = self.eval.spline(&self.scene, spline) else {
+                    return invalid("pick a spline object to extrude along");
+                };
+                if let Some(e) = &curve.error {
+                    return invalid(format!("the spline cannot be used: {e}"));
+                }
+                let Some(line) = curve.lines.iter().find(|l| l.points.len() >= 2) else {
+                    return invalid("the spline has no curve to follow");
+                };
+                // The curve as placed in the scene, in the mesh's own space, from its start.
+                let to_mesh = self.scene.world_matrix(id).inverse() * self.scene.world_matrix(spline);
+                let mut pts: Vec<glam::Vec3> = line.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                if line.closed
+                    && let Some(first) = pts.first().copied()
+                {
+                    pts.push(first);
+                }
+                let Some(path) = modelcraft_ops::extrude_path::clean_path(&pts) else {
+                    return invalid("the spline has no length to extrude along");
+                };
+                let mesh = self.eval.steps_output(&self.scene, id, usize::MAX).mesh;
+                if let Some(f) = faces.iter().find(|f| **f as usize >= mesh.face_count()) {
+                    return invalid(format!("face {f} does not exist (the mesh has {})", mesh.face_count()));
+                }
+                let op = StepOp::ExtrudeAlongPath {
+                    faces: faces.clone(),
+                    path: std::sync::Arc::new(path.iter().map(|p| p.to_array()).collect()),
+                    segments: (*segments).clamp(1, modelcraft_ops::extrude_path::MAX_PATH_SEGMENTS),
+                    twist: if twist.is_finite() { *twist } else { 0.0 },
+                    taper: if taper.is_finite() { *taper } else { 1.0 },
+                    caps: *caps,
+                    individual: *individual,
+                };
+                let sid = self.scene.fresh_id();
+                self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                let e = self.eval.evaluate(&self.scene, id);
                 out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
             }
             Command::TransferUvs { id, source, max_distance, per_island } => {
@@ -1435,10 +1529,12 @@ impl Document {
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
+            Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
             Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::SimulateClones { id } => crate::clone_dynamics::simulate(self, *id, &mut out)?,
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,
@@ -1504,6 +1600,7 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");

@@ -244,7 +244,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The Organize section of Properties for the active object `id`.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
-    egui::CollapsingHeader::new(tl!("Organization")).default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Organization")).default_open(false).show(ui, |ui| {
         layer_row(app, ui, id, &obj);
         tags(app, ui, id, &obj);
         pivot(app, ui, id, &obj);
