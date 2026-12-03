@@ -7,6 +7,12 @@
 //! the same objects and comes back to them every loop, so this cache keeps the results of
 //! *every* key seen, by `(object, key)`, until a memory budget is used up; the oldest go first.
 //! An edit gives new keys, so stale results are never returned, only left to age out.
+//!
+//! An object whose own parameters are keyed gets a new key on every frame change (setting an
+//! attribute counts as a change), so it would never be found again by key. While playback runs,
+//! results are therefore also kept by `(object, frame)`, together with a stamp of the document's
+//! edits (frame changes left out): playing the same frames again with nothing edited since finds
+//! them, and any edit clears them ([`PlaybackCache::frame_get`]).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -29,6 +35,11 @@ pub struct PlaybackCache {
     order: VecDeque<(ObjectId, u64)>,
     pub hits: u64,
     pub misses: u64,
+    /// Results by object and frame, valid for edit stamp `stamp`.
+    frames: HashMap<(ObjectId, u64), Evaluated>,
+    frame_order: VecDeque<(ObjectId, u64)>,
+    frame_used: usize,
+    stamp: u64,
 }
 
 /// Roughly how much memory a result holds.
@@ -39,7 +50,18 @@ fn bytes(e: &Evaluated) -> usize {
 
 impl PlaybackCache {
     pub fn new(budget: usize) -> PlaybackCache {
-        PlaybackCache { budget: budget.min(MAX_BUDGET), used: 0, map: HashMap::new(), order: VecDeque::new(), hits: 0, misses: 0 }
+        PlaybackCache {
+            budget: budget.min(MAX_BUDGET),
+            used: 0,
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            hits: 0,
+            misses: 0,
+            frames: HashMap::new(),
+            frame_order: VecDeque::new(),
+            frame_used: 0,
+            stamp: 0,
+        }
     }
 
     pub fn budget(&self) -> usize {
@@ -48,15 +70,53 @@ impl PlaybackCache {
 
     /// Bytes held now.
     pub fn used(&self) -> usize {
-        self.used
+        self.used + self.frame_used
     }
 
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.map.len() + self.frames.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.map.is_empty() && self.frames.is_empty()
+    }
+
+    /// Forget the results kept by frame when the document was edited since (`stamp` changed).
+    pub fn set_stamp(&mut self, stamp: u64) {
+        if stamp != self.stamp {
+            self.frames.clear();
+            self.frame_order.clear();
+            self.frame_used = 0;
+            self.stamp = stamp;
+        }
+    }
+
+    /// The result kept for `id` at `frame` (during playback, see the module docs).
+    pub fn frame_get(&mut self, id: ObjectId, frame: f64) -> Option<Evaluated> {
+        let e = self.frames.get(&(id, frame.to_bits())).cloned();
+        if e.is_some() {
+            self.hits += 1;
+        }
+        e
+    }
+
+    /// Keep a result by frame, within the same budget (the oldest go first).
+    pub fn frame_insert(&mut self, id: ObjectId, frame: f64, e: &Evaluated) {
+        let size = bytes(e);
+        let k = (id, frame.to_bits());
+        if size > self.budget || self.frames.contains_key(&k) {
+            return;
+        }
+        while (self.used.saturating_add(self.frame_used).saturating_add(size) > self.budget || self.frames.len() >= MAX_ENTRIES)
+            && let Some(old) = self.frame_order.pop_front()
+        {
+            if let Some(o) = self.frames.remove(&old) {
+                self.frame_used = self.frame_used.saturating_sub(bytes(&o));
+            }
+        }
+        self.frames.insert(k, e.clone());
+        self.frame_order.push_back(k);
+        self.frame_used = self.frame_used.saturating_add(size);
     }
 
     pub fn get(&mut self, id: ObjectId, key: u64) -> Option<Evaluated> {
@@ -95,6 +155,9 @@ impl PlaybackCache {
         self.map.clear();
         self.order.clear();
         self.used = 0;
+        self.frames.clear();
+        self.frame_order.clear();
+        self.frame_used = 0;
         self.hits = 0;
         self.misses = 0;
     }

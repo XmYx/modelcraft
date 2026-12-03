@@ -86,6 +86,8 @@ pub struct Evaluator {
     render: bool,
     /// Results of every key seen, while cached playback is on ([`crate::playback`]).
     playback: Option<crate::playback::PlaybackCache>,
+    /// While playback runs: the document's edit stamp, and results are also kept by frame.
+    playing: Option<u64>,
 }
 
 impl Evaluator {
@@ -109,6 +111,15 @@ impl Evaluator {
             Some(b) => Some(crate::playback::PlaybackCache::new(b)),
             None => None,
         };
+    }
+
+    /// Playback is running (`Some` with the document's edit stamp, which leaves frame changes
+    /// out) or not (`None`): while it runs, results are also kept and found by frame.
+    pub fn set_playback_running(&mut self, stamp: Option<u64>) {
+        self.playing = stamp;
+        if let (Some(s), Some(c)) = (stamp, self.playback.as_mut()) {
+            c.set_stamp(s);
+        }
     }
 
     /// The playback cache, while it is on.
@@ -237,6 +248,13 @@ impl Evaluator {
             return e.clone();
         }
         if let Some(e) = self.playback.as_mut().and_then(|c| c.get(id, key)) {
+            self.finals.insert(id, (key, e.clone()));
+            return e;
+        }
+        let frame = scene.anim.frame;
+        if self.playing.is_some()
+            && let Some(e) = self.playback.as_mut().and_then(|c| c.frame_get(id, frame))
+        {
             self.finals.insert(id, (key, e.clone()));
             return e;
         }
@@ -444,6 +462,9 @@ impl Evaluator {
         if self.cycle_hits == hits_before {
             if let Some(c) = self.playback.as_mut() {
                 c.insert(id, key, &result);
+                if self.playing.is_some() {
+                    c.frame_insert(id, scene.anim.frame, &result);
+                }
             }
             self.finals.insert(id, (key, result.clone()));
         } else {

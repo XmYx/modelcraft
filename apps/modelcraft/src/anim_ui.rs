@@ -448,6 +448,10 @@ fn sync_cache(app: &mut ModelApp) {
     } else if !app.anim.cached && on {
         app.doc.eval.set_playback_cache(None);
     }
+    // Results kept by frame are only trusted while playback runs (a drag edits the scene
+    // without a command, so it must not be answered from them).
+    let stamp = (app.anim.cached && app.anim.playback.playing).then_some(app.doc.edits);
+    app.doc.eval.set_playback_running(stamp);
 }
 
 pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {

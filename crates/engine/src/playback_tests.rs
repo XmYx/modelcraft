@@ -63,3 +63,34 @@ fn a_second_pass_comes_from_the_cache_and_edits_are_never_stale() {
     d.eval.clear_playback_cache();
     assert!(d.eval.playback_cache().is_some_and(|c| c.is_empty()));
 }
+
+#[test]
+fn keyed_parameters_are_read_back_by_frame_while_playing_until_an_edit() {
+    let mut d = Document::new();
+    let id = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
+    for (f, v) in [(0.0, 0.5), (10.0, 2.0)] {
+        d.execute(Command::Anim(A::SetKey { id, path: "primitive.radius".into(), frame: Some(f), value: Some(v) })).unwrap();
+    }
+    d.eval.set_playback_cache(Some(DEFAULT_BUDGET));
+    // Not playing: a keyed parameter gives a new key every frame, so a second pass evaluates again.
+    pass(&mut d, id);
+    let before = d.eval.evaluations;
+    pass(&mut d, id);
+    assert!(d.eval.evaluations > before);
+    // Playing: the second pass comes from the results kept by frame, and is the same.
+    d.eval.set_playback_running(Some(d.edits));
+    let first = pass(&mut d, id);
+    let evaluations = d.eval.evaluations;
+    let second = pass(&mut d, id);
+    assert_eq!(d.eval.evaluations, evaluations, "nothing evaluated again");
+    assert_eq!(first, second);
+    // An edit changes the stamp: the kept frames go and the edit shows.
+    d.execute(Command::Anim(A::SetKey { id, path: "primitive.radius".into(), frame: Some(10.0), value: Some(4.0) })).unwrap();
+    d.eval.set_playback_running(Some(d.edits));
+    let after = pass(&mut d, id);
+    assert_ne!(after[10], second[10], "frame 10 shows the edit");
+    // Going to a frame is not an edit.
+    let edits = d.edits;
+    d.execute(Command::Anim(A::SetTime { frame: 3.0 })).unwrap();
+    assert_eq!(d.edits, edits);
+}
