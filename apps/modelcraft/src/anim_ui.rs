@@ -136,7 +136,7 @@ pub enum AnimAction {
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 21] = [
+    pub const ALL: [AnimAction; 22] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -183,8 +183,8 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
-            AnimAction::MakeClip => tl!("Make Clip from Selection"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
     }
 
@@ -210,8 +210,8 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
-            AnimAction::MakeClip => "anim.make_clip",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::MakeClip => "anim.make_clip",
         }
     }
 
@@ -237,8 +237,8 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
-            | AnimAction::MakeClip => return None,
-            AnimAction::CameraSequencer => return None,
+            | AnimAction::MakeClip
+            | AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -340,12 +340,12 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::MakeClip => {
             crate::clips_ui::make_clip(app);
             app.anim.open = true;
             app.anim.view = AnimView::Clips;
         }
-        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");

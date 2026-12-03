@@ -59,12 +59,6 @@ pub enum AnimCommand {
     MakeClip {
         name: String,
         ids: Vec<ObjectId>,
-    /// Add a shot to the camera sequencer: `camera` is looked through from `start` (after the
-    /// last shot) to `end` (48 frames on).
-    AddShot {
-        #[serde(default)]
-        name: Option<String>,
-        camera: ObjectId,
         #[serde(default)]
         start: Option<f64>,
         #[serde(default)]
@@ -107,6 +101,16 @@ pub enum AnimCommand {
     RemoveClip {
         clip: u32,
     },
+    /// Add a shot to the camera sequencer: `camera` is looked through from `start` (after the
+    /// last shot) to `end` (48 frames on).
+    AddShot {
+        #[serde(default)]
+        name: Option<String>,
+        camera: ObjectId,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
     },
     /// Change a shot: its name, camera, first or last frame.
     SetShot {
@@ -363,14 +367,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("key_layer_weight", "Key a layer's weight: layer, frame?, value?, clear? (removes its weight keys)"),
     ("move_layer", "Move a layer up or down the stack: layer, delta"),
     ("set_attr", "Set a numeric attribute by path without keying it: id, path, value"),
+    ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
+    ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
+    ("remove_shot", "Remove a shot: index"),
     ("make_clip", "Lift objects' base curves into a motion clip, a strip taking their place: name, ids, start?, end?, keep_keys?"),
     ("add_strip", "Place a motion clip on the timeline: clip, start? (current frame), speed?, cycles?"),
     ("set_strip", "Change a clip strip: index, start?, speed?, cycles?, weight?, blend_in?, blend_out?, mute?"),
     ("remove_strip", "Remove a clip strip: index"),
     ("remove_clip", "Remove a motion clip and its strips: clip"),
-    ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
-    ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
-    ("remove_shot", "Remove a shot: index"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -385,14 +389,14 @@ impl AnimCommand {
     pub fn label(&self) -> String {
         match self {
             AnimCommand::SetKey { .. } => "Set key",
+            AnimCommand::AddShot { .. } => "Add shot",
+            AnimCommand::SetShot { .. } => "Shot",
+            AnimCommand::RemoveShot { .. } => "Remove shot",
             AnimCommand::MakeClip { .. } => "Make clip",
             AnimCommand::AddStrip { .. } => "Add clip strip",
             AnimCommand::SetStrip { .. } => "Clip strip",
             AnimCommand::RemoveStrip { .. } => "Remove clip strip",
             AnimCommand::RemoveClip { .. } => "Remove clip",
-            AnimCommand::AddShot { .. } => "Add shot",
-            AnimCommand::SetShot { .. } => "Shot",
-            AnimCommand::RemoveShot { .. } => "Remove shot",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
@@ -456,6 +460,7 @@ fn resolve(scene: &Scene, keys: &[KeyRef]) -> Result<Vec<(ObjectId, String, Vec<
 pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<(), EngineError> {
     let now = scene.anim.frame;
     match cmd {
+        AnimCommand::AddShot { .. } | AnimCommand::SetShot { .. } | AnimCommand::RemoveShot { .. } => return crate::shots::apply(scene, cmd, out),
         AnimCommand::MakeClip { .. }
         | AnimCommand::AddStrip { .. }
         | AnimCommand::SetStrip { .. }
@@ -463,7 +468,6 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
         | AnimCommand::RemoveClip { .. } => {
             return crate::clips::apply(scene, cmd, out);
         }
-        AnimCommand::AddShot { .. } | AnimCommand::SetShot { .. } | AnimCommand::RemoveShot { .. } => return crate::shots::apply(scene, cmd, out),
         AnimCommand::SetKey { id, path, frame, value } => {
             if scene.get(*id).is_none() {
                 return Err(SceneError::NoObject(*id).into());
