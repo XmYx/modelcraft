@@ -1,0 +1,1 @@
+| 2026-12-03 | Particles hit each other (`self_collide`): overlapping particles push apart and bounce as equal balls; new parity rows for particle trails, sprites and single-guide grooming, marked missing |
