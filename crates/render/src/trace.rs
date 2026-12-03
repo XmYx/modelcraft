@@ -765,19 +765,68 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
 pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
-    let mut converted = trace_material(&object.material);
+    full_slot_material(object, 0, options, b)
+}
+
+/// [`full_material`] of one surface-material slot of an object (0: its own material).
+fn full_slot_material(object: &modelcraft_scene::Object, slot: u32, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+    let material = object.slot_material(slot);
+    let mut converted = trace_material(material);
     if options.linked_materials
-        && let Some(path) = &object.material.linked
+        && let Some(path) = &material.linked
         && let Err(e) = apply_linked(path, b, &mut converted)
     {
         log::warn!("linked material {path}: {e}; rendering its plain parameters");
     }
-    if let Some(graph) = &object.material.graph
+    if let Some(graph) = &material.graph
         && let Err(e) = apply_graph(graph, options.linked_materials, b, &mut converted)
     {
         log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
     }
     converted
+}
+
+/// The triangles of [`trace_mesh`] split by the surface-material slot of the face each comes
+/// from, in increasing slot order, each part with only the points it uses. A mesh without
+/// painted materials is one part of slot 0.
+pub fn slot_parts(m: &PolyMesh, data: MeshData) -> Vec<(u32, MeshData)> {
+    let (_, owner) = m.triangulate();
+    if !m.has_materials() || owner.len() != data.indices.len() {
+        return vec![(0, data)];
+    }
+    let mut by_slot: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    for (t, f) in owner.iter().enumerate() {
+        by_slot.entry(m.material(*f)).or_default().push(t);
+    }
+    by_slot
+        .into_iter()
+        .map(|(slot, tris)| {
+            let mut remap: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+            let mut part = MeshData {
+                positions: Vec::new(),
+                indices: Vec::with_capacity(tris.len()),
+                normals: data.normals.as_ref().map(|_| Vec::with_capacity(tris.len())),
+                uvs: data.uvs.as_ref().map(|_| Vec::with_capacity(tris.len())),
+            };
+            for t in tris {
+                let Some(tri) = data.indices.get(t) else { continue };
+                let local = tri.map(|i| {
+                    *remap.entry(i).or_insert_with(|| {
+                        part.positions.push(data.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO));
+                        (part.positions.len() - 1) as u32
+                    })
+                });
+                part.indices.push(local);
+                if let (Some(out), Some(src)) = (&mut part.normals, &data.normals) {
+                    out.push(src.get(t).copied().unwrap_or([Vec3::ZERO; 3]));
+                }
+                if let (Some(out), Some(src)) = (&mut part.uvs, &data.uvs) {
+                    out.push(src.get(t).copied().unwrap_or([Vec2::ZERO; 3]));
+                }
+            }
+            (slot, part)
+        })
+        .collect()
 }
 
 /// Give a render object what the scene object's Render tag says: which rays see it, whether it is
@@ -813,19 +862,29 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         if mesh.face_count() == 0 {
             continue;
         }
-        let mut converted = full_material(object, options, &mut b);
-        if let Some(paint) = scene.paint(id) {
-            crate::paint_maps::apply(paint, &object.material, &mut b, &mut converted);
-        }
-        let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
-        let data = trace_mesh(&mesh);
-        let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, Mat4::IDENTITY, mesh.bounds(), true));
-        let object = add_keyed(&mut b, &data, world, keys.as_deref(), material)?;
-        objects.entry(id).or_default().push(object);
-        apply_render_tag(&mut b, scene, id, object, object.saturating_add(1));
-        if let Some(m) = to_previous(options, id, world) {
-            b.set_object_motion(object, m);
+        // One mesh per surface-material slot painted on it, each with its slot's material. All of
+        // an object's parts take one object ID, the first part's, so the ID pass shows one object.
+        // Motion blur keys each part; a deformation is blurred only on an object of one part (a
+        // part's triangles cannot be matched against the whole shape at the shutter's ends).
+        let parts = slot_parts(&mesh, trace_mesh(&mesh));
+        let whole = parts.len() == 1;
+        let mut first: Option<u32> = None;
+        for (slot, part) in parts {
+            let mut converted = full_slot_material(object, slot, options, &mut b);
+            // Texture paint layers lie over every region's material.
+            if let Some(paint) = scene.paint(id) {
+                crate::paint_maps::apply(paint, object.slot_material(slot), &mut b, &mut converted);
+            }
+            let material = b.add_material(converted)?;
+            let keys = shutter.as_mut().and_then(|k| k.keys(id, &part, Mat4::IDENTITY, mesh.bounds(), whole));
+            let added = add_keyed(&mut b, &part, world, keys.as_deref(), material)?;
+            objects.entry(id).or_default().push(added);
+            let id_of_first = *first.get_or_insert(added);
+            apply_render_tag(&mut b, scene, id, added, id_of_first.saturating_add(1));
+            if let Some(m) = to_previous(options, id, world) {
+                b.set_object_motion(added, m);
+            }
         }
     }
     // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
@@ -1293,6 +1352,40 @@ mod tests {
         assert!(c[0] > 2.0 * c[1] && c[0] > 0.05, "{c:?}");
         let mean = mean_rgb(&img);
         assert!(mean[1] > 0.05 && mean[1] < 2.0, "{mean:?}");
+    }
+
+    #[test]
+    fn painted_surface_materials_render_on_their_own_triangles() {
+        use modelcraft_scene::{Step, StepOp, SurfaceMaterial};
+        let mut scene = cube_scene();
+        let cube = scene.objects()[0].id;
+        let gold = Material { base_color: [1.0, 0.8, 0.1, 1.0], metallic: 1.0, roughness: 0.2, ..Material::default() };
+        let glow = Material { base_color: [0.1, 0.2, 1.0, 1.0], emission: [0.1, 0.2, 1.0], emission_strength: 2.0, ..Material::default() };
+        let o = scene.edit(cube).unwrap();
+        o.surface_materials = vec![SurfaceMaterial { name: "Gold".into(), material: gold }, SurfaceMaterial { name: "Glow".into(), material: glow }];
+        if let ObjectKind::Mesh { steps, .. } = &mut o.kind {
+            steps.push(Step { id: 900, enabled: true, op: StepOp::FillMaterial { faces: vec![0, 1], slot: 1 } });
+            steps.push(Step { id: 901, enabled: true, op: StepOp::FillMaterial { faces: vec![4], slot: 2 } });
+        }
+        let mut eval = Evaluator::new();
+        let mesh = eval.evaluate(&scene, cube).mesh;
+        let mut cam = Camera::default();
+        cam.frame(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let t = export_scene(&scene, &mut eval, &cam, &ExportOptions::default()).unwrap();
+        assert_eq!(t.triangle_count(), 16);
+        // Three cube materials (own, gold, glow), the ground and the key light.
+        assert_eq!(t.materials.len(), 5);
+        let count = |pred: &dyn Fn(&TraceMaterial) -> bool| t.tri_material.iter().filter(|m| t.materials.get(**m as usize).is_some_and(pred)).count();
+        assert_eq!(count(&|m| m.base_metalness == 1.0), 4, "faces 0 and 1 are gold");
+        assert_eq!(count(&|m| m.emission_luminance == 2.0), 2, "face 4 glows");
+        // The gold triangles are exactly the ones of faces 0 and 1.
+        let gold_tris: Vec<[Vec3; 3]> =
+            t.positions.iter().zip(&t.tri_material).filter(|(_, m)| t.materials[**m as usize].base_metalness == 1.0).map(|(p, _)| *p).collect();
+        for tri in gold_tris {
+            let c = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let near = (0..6u32).min_by(|a, b| mesh.face_center(*a).distance(c).total_cmp(&mesh.face_center(*b).distance(c))).unwrap();
+            assert!(near == 0 || near == 1, "a gold triangle on face {near}");
+        }
     }
 
     #[test]

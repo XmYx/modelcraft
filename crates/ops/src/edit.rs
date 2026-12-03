@@ -250,6 +250,7 @@ pub fn triangulate(m: &PolyMesh) -> OpResult {
             let mut t = Polygon::new(vec![pick(0), pick(i), pick(i + 1)]);
             t.uvs = p.uvs.as_ref().map(|u| [0, i, i + 1].iter().map(|k| u.get(*k).copied().unwrap_or_default()).collect());
             t.patch = p.patch;
+            t.material = p.material;
             // The fan's sides that were the polygon's own edges keep their tags; diagonals are plain.
             t.edges = p.edges.as_ref().map(|e| {
                 let tag = |k: usize| e.get(k).copied().unwrap_or_default();

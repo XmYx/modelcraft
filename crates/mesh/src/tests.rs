@@ -176,3 +176,24 @@ fn updating_tags_clamps_and_drops_them_when_plain() {
     m.update_edge_tags(&[0, 1], |t| t.crease = 0.0);
     assert!(!m.has_edge_tags(), "nothing tagged: the array goes");
 }
+
+#[test]
+fn material_slots_survive_polygons_and_serde_and_bad_counts_are_refused() {
+    let mut m = cube();
+    assert!(!m.has_materials());
+    assert_eq!(m.material(0), 0);
+    m.set_materials(&[0, 2, 0, 1, 0, 0]).unwrap();
+    assert_eq!((m.material(1), m.material(3), m.material(99)), (2, 1, 0));
+    let back = PolyMesh::build(m.positions().to_vec(), m.to_polygons()).unwrap().0;
+    assert_eq!(back.face_materials(), &[0, 2, 0, 1, 0, 0]);
+    let json = serde_json::to_string(&m).unwrap();
+    let read: PolyMesh = serde_json::from_str(&json).unwrap();
+    assert_eq!(read.face_materials(), m.face_materials());
+    // All slot 0 is the same as none; a wrong count is an error, not a panic.
+    m.set_materials(&[0; 6]).unwrap();
+    assert!(!m.has_materials());
+    assert!(m.set_materials(&[1; 5]).is_err());
+    // A polygon list without the field reads as slot 0.
+    let old: Polygon = serde_json::from_str(r#"{"verts":[0,1,2]}"#).unwrap();
+    assert_eq!(old.material, 0);
+}
