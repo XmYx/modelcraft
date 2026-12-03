@@ -1,0 +1,1 @@
+- Hair now renders on the graphics card too: GPU and automatic renders of scenes with hair no longer fall back to the processor, and give the same picture.
