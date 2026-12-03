@@ -115,7 +115,7 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         let id = egui::Id::unique(("nav-triad", i, *side as u8));
         let r = ui.interact(Rect::from_center_size(*at, Vec2::splat(16.0)), id, Sense::click());
         let name = side.label();
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         let lit = r.hovered() || r.has_focus();
         if positive {
             painter.circle_filled(*at, 7.0, c);
@@ -140,7 +140,7 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     let id = egui::Id::unique(("nav-triad-centre", i));
     let r = ui.interact(Rect::from_center_size(o, Vec2::splat(12.0)), id, Sense::click());
     let name = tl!("Perspective view");
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     painter.circle_filled(o, 4.0, if r.hovered() || r.has_focus() { theme::accent() } else { theme::text_dim() });
     let centre = r.clicked();
     let _ = r.on_hover_text(name);
