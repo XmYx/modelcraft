@@ -347,7 +347,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     depth: hit.t,
                     position: Some(sf.p),
                     object: scene.tri_object.get(hit.prim as usize).copied(),
-                    ..Features::default(),
+                    ..Features::default()
                 };
             }
             break;
@@ -364,7 +364,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 depth: hit.t,
                 position: Some(sf.p),
                 object: scene.tri_object.get(hit.prim as usize).copied(),
-                ..Features::default(),
+                ..Features::default()
             };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
