@@ -560,6 +560,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         {
             log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
         }
+        if let Some(paint) = scene.paint(id) {
+            crate::paint_maps::apply(paint, &object.material, &mut b, &mut converted);
+        }
         let material = b.add_material(converted)?;
         b.add_mesh(&trace_mesh(&mesh), scene.world_matrix(id), material)?;
     }

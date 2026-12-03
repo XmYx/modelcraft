@@ -46,6 +46,9 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod texture_paint;
+#[cfg(test)]
+mod texture_paint_tests;
 pub mod trace;
 mod undo;
 pub mod variants;
@@ -67,6 +70,7 @@ pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
 

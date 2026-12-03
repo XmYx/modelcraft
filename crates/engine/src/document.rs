@@ -79,6 +79,9 @@ pub struct Document {
     pub revision: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
+    /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
+    /// tiles it did not share with the scene before); added to its undo entry.
+    pub(crate) undo_extra_bytes: usize,
 }
 
 /// Default bound on the history a save stores: 256 MiB of commands.
@@ -110,6 +113,7 @@ impl Document {
             history_note: None,
             revision: 0,
             sim_ready: None,
+            undo_extra_bytes: 0,
         }
     }
 
@@ -776,6 +780,7 @@ impl Document {
     fn scene_change(&mut self, cmd: &Command, f: impl FnOnce(&mut Document) -> Result<Outcome, EngineError>) -> Result<Outcome, EngineError> {
         self.sync_sculpt();
         let before = self.scene.clone();
+        self.undo_extra_bytes = 0;
         match f(self) {
             Ok(out) => {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
@@ -788,7 +793,8 @@ impl Document {
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
+                let bytes =
+                    512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes() + std::mem::take(&mut self.undo_extra_bytes);
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -1442,6 +1448,7 @@ impl Document {
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,
+            Command::TexturePaint(c) => crate::texture_paint::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1620,7 +1627,13 @@ impl Document {
 
     /// The scene as export items: evaluated meshes, smooth cages replacing their inputs.
     pub fn export_items(&mut self) -> Vec<Item> {
+        self.export_items_with_ids().0
+    }
+
+    /// [`Document::export_items`], with the object each item stands for (`None` for a clone).
+    pub fn export_items_with_ids(&mut self) -> (Vec<Item>, Vec<Option<ObjectId>>) {
         self.sync_sculpt();
+        let mut ids = Vec::new();
         let order = self.scene.tree_order();
         let mut index: std::collections::HashMap<ObjectId, usize> = std::collections::HashMap::new();
         let mut items = Vec::new();
@@ -1649,6 +1662,8 @@ impl Document {
             let mesh = if instances.is_some() { None } else { evaluated.map(|e| e.mesh) };
             let here = items.len();
             items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
+            ids.resize(items.len() - 1, None);
+            ids.push(Some(id));
             if let Some(inst) = instances {
                 // Instanced fur without a mesh of its own takes the hair's colour.
                 let material = inst
@@ -1670,7 +1685,19 @@ impl Document {
                 }
             }
         }
-        items
+        ids.resize(items.len(), None);
+        (items, ids)
+    }
+
+    /// The painted maps of the exported items that have texture paint, by item index.
+    fn painted_maps(&mut self, items: &[Item], ids: &[Option<ObjectId>]) -> Result<Vec<(usize, exchange::ItemMaps)>, EngineError> {
+        let mut out = Vec::new();
+        for (i, (item, id)) in items.iter().zip(ids).enumerate() {
+            let (Some(id), Some(mesh)) = (id, &item.mesh) else { continue };
+            let Some(paint) = self.scene.paint(*id).cloned() else { continue };
+            out.push((i, modelcraft_formats::paint_export::item_maps(&paint, &item.material, mesh)?));
+        }
+        Ok(out)
     }
 
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
@@ -1702,6 +1729,10 @@ impl Document {
         }
         let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
             self.usd_with_variants(convert)?
+        } else if kind == Kind::Glb && !self.scene.texture_paint.is_empty() {
+            let (items, ids) = self.export_items_with_ids();
+            let maps = self.painted_maps(&items, &ids)?;
+            exchange::export_with_maps(&items, kind, convert, &maps)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };

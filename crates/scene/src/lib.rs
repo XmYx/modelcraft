@@ -43,6 +43,7 @@ pub mod sound;
 pub mod spline_gen;
 pub mod splines;
 pub mod stage;
+pub mod texture_paint;
 pub mod variants;
 pub mod views;
 
@@ -1280,6 +1281,10 @@ pub struct Scene {
     /// history does not copy the pictures.
     #[serde(default, skip_serializing_if = "stamps_empty")]
     pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+    /// Layers painted on objects' material channels ([`texture_paint`]); their texels are
+    /// project blobs, not JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texture_paint: Vec<texture_paint::PaintedObject>,
 }
 
 fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
@@ -1394,6 +1399,7 @@ impl Scene {
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
         views::repair(&mut self.views);
+        texture_paint::repair(&mut self);
         Ok(self)
     }
 
