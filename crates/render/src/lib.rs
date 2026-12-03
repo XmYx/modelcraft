@@ -27,6 +27,7 @@ pub mod gpu;
 pub mod hair_gpu;
 pub mod hair_trace;
 pub mod output;
+pub mod paint_maps;
 pub mod preview;
 pub mod smoke_media;
 pub mod subdiv_gpu;

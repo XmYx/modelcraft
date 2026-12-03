@@ -252,7 +252,7 @@ fn stand_in(doc: &mut Document, root: ObjectId, bounds: Option<(glam::Vec3, glam
     o.transform.translation = (lo + hi) * 0.5;
     o.locked = true;
     o.tags.push(Tag::Display { mode: DisplayMode::Wireframe });
-    o.tags.push(Tag::Render { visible: false });
+    o.tags.push(Tag::hidden_from_renders());
     Ok(())
 }
 

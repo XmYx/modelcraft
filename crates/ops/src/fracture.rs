@@ -60,18 +60,48 @@ pub fn seeds(bvh: &TriBvh, count: u32, seed: u32) -> Vec<Vec3> {
 /// Returns the mesh and how many pieces it has.
 pub fn fracture(m: &PolyMesh, pieces: u32, seed: u32, gap: f32) -> Result<(PolyMesh, usize), OpError> {
     let pieces = pieces.clamp(1, MAX_PIECES);
-    let work = (pieces as usize).saturating_mul(pieces.saturating_sub(1) as usize).saturating_mul(m.face_count());
+    check_work(pieces as usize, m)?;
+    let bvh = TriBvh::from_mesh(m, glam::Mat4::IDENTITY);
+    let points = seeds(&bvh, pieces, seed);
+    if points.is_empty() {
+        return Err(OpError::Invalid("no point inside the mesh was found: fracture needs a closed mesh".into()));
+    }
+    cut(m, &points, gap)
+}
+
+/// The pieces of `m` around the given seed points (the first [`MAX_PIECES`] finite ones, a point
+/// given twice counted once), joined, with patch `i` for piece `i`. A seed outside the mesh makes
+/// no piece unless its cell reaches into it.
+pub fn fracture_at(m: &PolyMesh, points: &[Vec3], gap: f32) -> Result<(PolyMesh, usize), OpError> {
+    let mut seeds: Vec<Vec3> = Vec::new();
+    for p in points.iter().filter(|p| p.is_finite()) {
+        if seeds.len() >= MAX_PIECES as usize {
+            break;
+        }
+        if !seeds.iter().any(|s| (*s - *p).length_squared() < 1e-12) {
+            seeds.push(*p);
+        }
+    }
+    if seeds.is_empty() {
+        return Err(OpError::Invalid("there are no seed points: the points object inside has no points".into()));
+    }
+    check_work(seeds.len(), m)?;
+    cut(m, &seeds, gap)
+}
+
+fn check_work(pieces: usize, m: &PolyMesh) -> Result<(), OpError> {
+    let work = pieces.saturating_mul(pieces.saturating_sub(1)).saturating_mul(m.face_count());
     if work > MAX_WORK {
         return Err(OpError::Invalid(format!(
             "{pieces} pieces of a mesh of {} faces is more cutting than allowed ({MAX_WORK} face-cuts): use fewer pieces or fewer faces",
             m.face_count()
         )));
     }
-    let bvh = TriBvh::from_mesh(m, glam::Mat4::IDENTITY);
-    let points = seeds(&bvh, pieces, seed);
-    if points.is_empty() {
-        return Err(OpError::Invalid("no point inside the mesh was found: fracture needs a closed mesh".into()));
-    }
+    Ok(())
+}
+
+/// Cut `m` into the Voronoi cells of `points`.
+fn cut(m: &PolyMesh, points: &[Vec3], gap: f32) -> Result<(PolyMesh, usize), OpError> {
     let gap = if gap.is_finite() { gap.clamp(0.0, 100_000.0) } else { 0.0 };
     let mut positions: Vec<Vec3> = Vec::new();
     let mut polygons: Vec<Polygon> = Vec::new();
@@ -131,6 +161,34 @@ mod tests {
     fn volume(m: &PolyMesh) -> f32 {
         let (tris, _) = m.triangulate();
         tris.iter().map(|t| m.position(t[0]).dot(m.position(t[1]).cross(m.position(t[2]))) / 6.0).sum()
+    }
+
+    #[test]
+    fn given_points_seed_the_pieces_and_bad_points_are_left_out() {
+        let m = cube();
+        // Two points either side of x = 0 cut the cube in half there.
+        let pts = [Vec3::new(-0.2, 0.0, 0.0), Vec3::new(0.2, 0.0, 0.0), Vec3::new(0.2, 0.0, 0.0), Vec3::splat(f32::NAN)];
+        let (pieces, n) = fracture_at(&m, &pts, 0.0).unwrap();
+        assert_eq!(n, 2, "a repeated point and a broken one make no piece");
+        assert!((volume(&pieces) - volume(&m)).abs() < 1e-3 * volume(&m).abs());
+        for f in 0..pieces.face_count() as u32 {
+            let c = pieces.face_center(f);
+            let side = if c.x < -1e-4 {
+                0
+            } else if c.x > 1e-4 {
+                1
+            } else {
+                pieces.patch(f)
+            };
+            assert_eq!(pieces.patch(f), side, "piece 0 on the -X side");
+        }
+        assert!(fracture_at(&m, &[], 0.0).is_err());
+        // More points than the cap are cut to it before any work.
+        let many: Vec<Vec3> =
+            (0..1000).map(|i| Vec3::new((i % 10) as f32 * 0.09 - 0.4, (i / 10 % 10) as f32 * 0.09 - 0.4, (i / 100) as f32 * 0.09 - 0.4)).collect();
+        let tiny = Primitive::Cube { size: Vec3::splat(1.0), segments: 1 }.build().unwrap();
+        let (_, n) = fracture_at(&tiny, &many, 0.0).unwrap();
+        assert!(n <= MAX_PIECES as usize);
     }
 
     #[test]
