@@ -168,12 +168,12 @@ pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) 
         if ui.checkbox(&mut visible, tl!("Visible in the viewport")).changed() {
             app.run(Command::SetVisible { id, visible });
         }
-        let mut rendered = !obj.tags.iter().any(|t| matches!(t, Tag::Render { visible: false }));
+        let mut rendered = !obj.tags.iter().any(|t| t.hides_from_renders());
         if ui.checkbox(&mut rendered, tl!("In renders")).changed() {
             if rendered {
                 org(app, OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() });
             } else {
-                org(app, OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } });
+                org(app, OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() });
             }
         }
         let see = obj.tags.iter().any(|t| matches!(t, Tag::Display { mode: DisplayMode::SeeThrough }));

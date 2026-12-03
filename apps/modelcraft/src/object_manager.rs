@@ -213,7 +213,7 @@ fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 
 /// Whether the object goes into renders (no Render tag that keeps it out).
 fn rendered(o: &modelcraft_engine::scene::Object) -> bool {
-    !o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false }))
+    !o.tags.iter().any(|t| t.hides_from_renders())
 }
 
 /// A material being dragged from one row's swatch onto another row.
@@ -247,6 +247,16 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
             Tag::LookAt { .. } => {
                 p.circle_stroke(c, 4.5, s);
                 p.circle_filled(c, 1.5, col);
+            }
+            // A curve meeting a corner: smooth up to an angle.
+            Tag::Smoothing { .. } => {
+                p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
+                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [c + egui::vec2(-4.0, 4.0), c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0)],
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
             }
         }
     }
@@ -468,7 +478,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         let c = if on {
             OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
         } else {
-            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } }
+            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }
         };
         app.run(Command::Organize(c));
     }
