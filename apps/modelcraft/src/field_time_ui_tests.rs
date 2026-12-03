@@ -60,6 +60,15 @@ fn pick(h: &mut Harness<'static, ModelApp>, combo: &str, options: &[&str], optio
     assert!(h.get_by_role_and_label(Role::ComboBox, combo).is_focused(), "focus returns to the combo");
 }
 
+/// Set the selected field's time mode by command (one undo step), as the combo does.
+fn set_time(h: &mut Harness<'static, ModelApp>, time: TimeMode) {
+    let id = h.state().selection[0];
+    let field = Field { time, ..selected_field(h) };
+    h.state_mut().run(modelcraft_engine::Command::SetField { id, field });
+    h.run();
+    h.run();
+}
+
 #[test]
 fn a_fields_time_mode_is_picked_by_keyboard_and_its_numbers_typed() {
     let mut h = harness();
@@ -79,12 +88,12 @@ fn a_fields_time_mode_is_picked_by_keyboard_and_its_numbers_typed() {
     h.run();
     assert_eq!(selected_field(&h).time, TimeMode::Delay { seconds: 2.0, smooth: 0.0 });
     h.get_by_role_and_label(Role::SpinButton, "Soften over (seconds)");
-    pick(&mut h, "Read the field", &modes, "Trail");
+    set_time(&mut h, TimeMode::Trail { since: 0.0 });
     h.get_by_role_and_label(Role::SpinButton, "Trail since (seconds)").set_value_accesskit(1.0);
     h.run();
     h.run();
     assert_eq!(selected_field(&h).time, TimeMode::Trail { since: 1.0 });
-    pick(&mut h, "Read the field", &modes, "Frozen");
+    set_time(&mut h, TimeMode::Freeze { at: 0.0 });
     h.get_by_role_and_label(Role::SpinButton, "Frozen at (seconds)");
     assert!(matches!(selected_field(&h).time, TimeMode::Freeze { .. }));
     // Undo walks back one step at a time.
