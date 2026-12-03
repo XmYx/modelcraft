@@ -250,6 +250,12 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
                 p.circle_stroke(c, 4.5, s);
                 p.circle_filled(c, 1.5, col);
             }
+            // Four dots: stored selections.
+            Tag::Selection { .. } => {
+                for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+                    p.circle_filled(c + egui::vec2(dx, dy), 1.3, col);
+                }
+            }
             // A curve meeting a corner: smooth up to an angle.
             Tag::Smoothing { .. } => {
                 p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
@@ -508,7 +514,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
 }
 
 fn selection_sets(app: &mut ModelApp, ui: &mut egui::Ui) {
-    crate::theme::Section::new(tl!("Selection Sets")).default_open(!app.doc.scene.sets.is_empty()).show(ui, |ui| {
+    egui::CollapsingHeader::new(tl!("Selection Sets")).default_open(!app.doc.scene.sets.is_empty()).show(ui, |ui| {
         let sets = app.doc.scene.sets.clone();
         let mut remove = None;
         for (i, s) in sets.iter().enumerate() {
