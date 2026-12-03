@@ -433,3 +433,38 @@ fn a_saved_project_keeps_the_dynamics_settings_and_bakes_again_on_request() {
     assert_eq!(data(&back, hair).baked.as_ref().unwrap().checksum(), checksum);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn chosen_guides_are_edited_by_number_from_json_in_one_undo_and_a_bad_number_changes_nothing() {
+    let mut d = Document::new();
+    let (_, hair) = grown(&mut d);
+    let g0 = data(&d, hair).guides.clone();
+    let json = format!(r#"{{"cmd":"hair","op":"edit_guides","id":{},"guides":[3,7],"edit":{{"type":"bend","offset":[0.0,0.5,0.0]}}}}"#, hair.0);
+    let cmd: Command = serde_json::from_str(&json).unwrap();
+    let steps = d.undo.len();
+    d.execute(cmd).unwrap();
+    assert_eq!(d.undo.len(), steps + 1);
+    let g1 = data(&d, hair).guides.clone();
+    let tip = g0.points_per_strand() - 1;
+    for i in [3, 7] {
+        assert_eq!(g1.strand(i)[0], g0.strand(i)[0], "the root stays");
+        assert!((g1.strand(i)[tip] - g0.strand(i)[tip] - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5);
+    }
+    assert_eq!(g1.strand(4), g0.strand(4), "guides not named stay");
+    // Straighten and length go through the same command.
+    d.execute(Command::Hair(H::EditGuides { id: hair, guides: vec![3], edit: modelcraft_hair::GuideEdit::Straighten })).unwrap();
+    d.execute(Command::Hair(H::EditGuides { id: hair, guides: vec![3], edit: modelcraft_hair::GuideEdit::Length { factor: 0.5 } })).unwrap();
+    let g3 = data(&d, hair).guides.clone();
+    assert!((g3.strand_length(3) - 0.5 * g1.strand_length(3)).abs() < 1e-4);
+    // A number past the end is refused and leaves no step.
+    let steps = d.undo.len();
+    let past = g0.len() as u32;
+    assert!(d.execute(Command::Hair(H::EditGuides { id: hair, guides: vec![0, past], edit: modelcraft_hair::GuideEdit::Straighten })).is_err());
+    assert_eq!(d.undo.len(), steps);
+    assert_eq!(data(&d, hair).guides, g3);
+    for _ in 0..3 {
+        d.execute(Command::Undo).unwrap();
+    }
+    assert_eq!(data(&d, hair).guides, g0);
+    assert!(crate::hair::COMMANDS.iter().any(|(n, _)| *n == "edit_guides"));
+}

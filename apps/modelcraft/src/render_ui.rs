@@ -2,7 +2,8 @@
 //!
 //! The Render Settings window edits what the project keeps for its renders
 //! ([`modelcraft_engine::scene::stage::RenderConfig`]): the camera, picture size, the range of
-//! frames, how files are saved, which passes an EXR holds, the region kept, and quality. Every
+//! frames, how files are saved, which passes an EXR holds, the region kept, quality, and the
+//! toon shading and contour lines of the picture. Every
 //! change is a `stage` command, so it is undoable and saved with the project.
 //!
 //! The queue renders the project's frame range on a worker thread from a copy of the scene
@@ -17,7 +18,9 @@ use std::thread::JoinHandle;
 
 use egui::{Key, RichText};
 use modelcraft_engine::scene::ObjectId;
-use modelcraft_engine::scene::stage::{BucketOrder, MAX_BUCKET, MAX_SIDE, MAX_TIME_LIMIT, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{
+    BucketOrder, MAX_BUCKET, MAX_CONTOUR_WIDTH, MAX_SIDE, MAX_TIME_LIMIT, MAX_TOON_BANDS, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ViewTransform,
+};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::batch::{self, Frame, Job, Progress};
 use modelcraft_render::trace::Lighting;
@@ -43,10 +46,14 @@ pub enum RenderAction {
     ChooseLook,
     /// Choose a colour config file.
     ChooseColourConfig,
+    /// Turn the project's toon shading for renders on or off.
+    ToggleToon,
+    /// Turn the project's contour lines for renders on or off.
+    ToggleContours,
 }
 
 impl RenderAction {
-    pub const ALL: [RenderAction; 8] = [
+    pub const ALL: [RenderAction; 10] = [
         RenderAction::Settings,
         RenderAction::Pictures,
         RenderAction::RenderFrames,
@@ -55,6 +62,8 @@ impl RenderAction {
         RenderAction::ClearRegion,
         RenderAction::ChooseLook,
         RenderAction::ChooseColourConfig,
+        RenderAction::ToggleToon,
+        RenderAction::ToggleContours,
     ];
 
     pub fn label(self) -> String {
@@ -67,6 +76,8 @@ impl RenderAction {
             RenderAction::ClearRegion => tl!("Clear Render Region"),
             RenderAction::ChooseLook => tl!("Choose Look File…"),
             RenderAction::ChooseColourConfig => tl!("Choose Colour Config…"),
+            RenderAction::ToggleToon => tl!("Toon Shading for Renders"),
+            RenderAction::ToggleContours => tl!("Contour Lines for Renders"),
         }
     }
 
@@ -80,6 +91,8 @@ impl RenderAction {
             RenderAction::ClearRegion => "render.clear_region",
             RenderAction::ChooseLook => "render.choose_look",
             RenderAction::ChooseColourConfig => "render.choose_colour_config",
+            RenderAction::ToggleToon => "render.toggle_toon",
+            RenderAction::ToggleContours => "render.toggle_contours",
         }
     }
 
@@ -139,6 +152,23 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: RenderAction) {
             if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Colour config"), &["toml"]).pick_file() {
                 set_colour_file(app, ColourFile::Config, path.display().to_string());
             }
+        }
+        RenderAction::ToggleToon | RenderAction::ToggleContours => {
+            let mut c = app.doc.scene.render.clone();
+            let on = if a == RenderAction::ToggleToon {
+                c.toon.enabled = !c.toon.enabled;
+                c.toon.enabled
+            } else {
+                c.contours.enabled = !c.contours.enabled;
+                c.contours.enabled
+            };
+            app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            app.status = match (a, on) {
+                (RenderAction::ToggleToon, true) => tl!("Renders use toon shading"),
+                (RenderAction::ToggleToon, false) => tl!("Renders use physically based light"),
+                (_, true) => tl!("Renders draw contour lines"),
+                (_, false) => tl!("Renders draw no contour lines"),
+            };
         }
     }
 }
@@ -235,12 +265,22 @@ pub enum Category {
     Colour,
     Quality,
     Sampling,
+    Style,
     Frames,
 }
 
 impl Category {
-    const ALL: [Category; 8] =
-        [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Colour, Category::Quality, Category::Sampling, Category::Frames];
+    const ALL: [Category; 9] = [
+        Category::Output,
+        Category::Save,
+        Category::Passes,
+        Category::Region,
+        Category::Colour,
+        Category::Quality,
+        Category::Sampling,
+        Category::Style,
+        Category::Frames,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -251,6 +291,7 @@ impl Category {
             Category::Colour => tl!("Colour"),
             Category::Quality => tl!("Quality"),
             Category::Sampling => tl!("Sampling"),
+            Category::Style => tl!("Toon and contours"),
             Category::Frames => tl!("Frame Queue"),
         }
     }
@@ -498,6 +539,66 @@ fn drag_u32(
     });
 }
 
+fn drag_f32(
+    app: &mut ModelApp,
+    ui: &mut egui::Ui,
+    c: &mut RenderConfig,
+    name: String,
+    (range, speed): (std::ops::RangeInclusive<f32>, f64),
+    pick: impl Fn(&mut RenderConfig) -> &mut f32,
+) {
+    ui.horizontal(|ui| {
+        ui.label(name.clone());
+        let r = ui.add(egui::DragValue::new(pick(c)).range(range).speed(speed).max_decimals(3));
+        set_name(ui, &r, name);
+        commit(app, &r, c);
+    });
+}
+
+/// The Toon and contours page: the cel-shading style and the contour lines of renders.
+fn style_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    let r = ui.checkbox(&mut c.toon.enabled, tl!("Toon shading"));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.toon.enabled, |ui| {
+        drag_u32(app, ui, c, tl!("Tone bands"), 1..=MAX_TOON_BANDS, |c| &mut c.toon.bands);
+        drag_f32(app, ui, c, tl!("Tone softness"), (0.0..=1.0, 0.01), |c| &mut c.toon.softness);
+        drag_f32(app, ui, c, tl!("Shadow tone"), (0.0..=1.0, 0.01), |c| &mut c.toon.shadow);
+        drag_f32(app, ui, c, tl!("Rim light"), (0.0..=4.0, 0.01), |c| &mut c.toon.rim);
+    });
+    ui.label(
+        RichText::new(tl!("Surfaces are drawn in flat tones of their base colour, one step per band, with no reflections or bounced light."))
+            .color(theme::text_dim())
+            .small(),
+    );
+    ui.separator();
+    let r = ui.checkbox(&mut c.contours.enabled, tl!("Contour lines"));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.contours.enabled, |ui| {
+        drag_f32(app, ui, c, tl!("Line width (pixels)"), (0.5..=MAX_CONTOUR_WIDTH, 0.05), |c| &mut c.contours.width);
+        for (k, name) in [tl!("Line red"), tl!("Line green"), tl!("Line blue")].into_iter().enumerate() {
+            drag_f32(app, ui, c, name, (0.0..=1.0, 0.01), |c| &mut c.contours.color[k]);
+        }
+        drag_f32(app, ui, c, tl!("Depth step"), (0.001..=10.0, 0.005), |c| &mut c.contours.depth);
+        drag_f32(app, ui, c, tl!("Crease angle (degrees)"), (1.0..=180.0, 0.5), |c| &mut c.contours.angle);
+    });
+    ui.label(
+        RichText::new(tl!(
+            "Lines are drawn where depth jumps by more than the depth step, or the surface turns by more than the crease angle (180 draws outlines only)."
+        ))
+        .color(theme::text_dim())
+        .small(),
+    );
+    ui.label(
+        RichText::new(tl!("Used by frames written to files, the Render View and the command line; an EXR can keep the lines as their own layer."))
+            .color(theme::text_dim())
+            .small(),
+    );
+}
+
 fn drag_i32(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig, name: String, pick: impl Fn(&mut RenderConfig) -> &mut i32) {
     ui.horizontal(|ui| {
         ui.label(name.clone());
@@ -696,6 +797,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             );
         }
         Category::Sampling => sampling_page(app, ui, c),
+        Category::Style => style_page(app, ui, c),
         Category::Frames => {
             ui.horizontal(|ui| {
                 let busy = app.render_ui.busy();

@@ -392,6 +392,7 @@ impl Evaluator {
                 if let (modelcraft_sim::SimKind::Particles(p), Some(cache)) = (&sim.kind, &sim.cache) {
                     let (source, source_object) = match scene.generator_input(id) {
                         Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None if p.sprites => (crate::sim::particle_card(), None),
                         None => (crate::sim::particle_sphere(), None),
                     };
                     let inst = crate::sim::particle_instances(scene, id, p, cache, source, source_object);
@@ -402,6 +403,14 @@ impl Evaluator {
                         });
                     }
                     out.instances = Some(Arc::new(inst));
+                    // Trails: the system's own mesh, drawn and rendered with its material.
+                    if p.trail_frames > 0 {
+                        let (trails, note) = crate::sim::particle_trails(scene, id, p, cache);
+                        out.mesh = Arc::new(trails);
+                        if let Some(message) = note {
+                            out.errors.push(StepError { step: usize::MAX, message });
+                        }
+                    }
                 }
                 if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
                     let inst = crate::sim::smoke_instances(scene, id, grid, cache);

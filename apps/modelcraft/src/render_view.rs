@@ -221,6 +221,7 @@ fn worker(
     plan: Plan,
     device: Device,
     denoise: bool,
+    contours: modelcraft_engine::scene::stage::ContourConfig,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -238,9 +239,13 @@ fn worker(
             (true, false) => DenoiseMode::Svgf,
             (true, true) => DenoiseMode::Nfor,
         };
-        let image = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => image,
-            _ => film.mean(),
+        let filtered = film.denoise(mode).ok().filter(|_| mode != DenoiseMode::Off);
+        // The project's contour lines, drawn over the picture in linear light as finished
+        // renders draw them; they come from the geometry, so the view and exposure, applied
+        // below and on the display side, never draw them again.
+        let image = match modelcraft_render::style::with_contours(film, filtered.as_deref(), &contours).or(filtered) {
+            Some(image) => image,
+            None => film.mean(),
         };
         let (colour, exposure) = lock(&shared).colour.clone().unwrap_or_else(|| (Arc::new(Colour::default()), 0.0));
         let mut pixels = colour.display(&image, exposure);
@@ -363,6 +368,11 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
+    // The cel-shading style and contour lines change the light rendered, so changing them
+    // renders again.
+    for b in format!("{:?}{:?}", app.doc.scene.render.toon.sanitized(), app.doc.scene.render.contours.sanitized()).bytes() {
+        h = mix(h, u64::from(b));
+    }
     // The project's sampling settings and region, which the view renders with (the colour
     // settings only change how the light is shown: see `display_key`).
     let r = app.doc.scene.render.sanitized();
@@ -455,6 +465,8 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     (settings.integrator.guiding, settings.integrator.adaptive_splitting) = (v.learn_light, v.learn_light);
     // The view accumulates passes on a still picture, which is what temporal reuse needs.
     settings.integrator.restir.mode = if v.resample_light { RestirMode::Viewport } else { RestirMode::Off };
+    // The project's toon shading (it replaces the estimators above while it is on).
+    settings.integrator.toon = modelcraft_render::style::toon(&app.doc.scene.render.toon);
     let target = v.samples.clamp(1, 1 << 20);
     // Adaptive sampling, the time limit and buckets come from the project's render settings.
     let config = &app.doc.scene.render;
@@ -466,9 +478,11 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let colour = colour_of(app);
     let shared = Arc::new(Mutex::new(Shared { colour: Some((colour, app.doc.scene.render.exposure)), ..Shared::default() }));
     app.render_view.display_key = display_key(app);
+    let contours = app.doc.scene.render.contours;
     let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, c, s, repaint));
+    let spawned =
+        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, contours, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -514,7 +528,13 @@ pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
         };
         let passes: Vec<modelcraft_engine::scene::stage::Pass> =
             modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
-        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &modelcraft_render::output::ExrOptions::default()) {
+        let contours = app.doc.scene.render.contours;
+        let options = modelcraft_render::output::ExrOptions {
+            contour: modelcraft_render::style::coverage(&film, &contours),
+            contour_color: contours.sanitized().color,
+            ..modelcraft_render::output::ExrOptions::default()
+        };
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &options) {
             Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
             Err(e) => crate::tlf!("Save failed: {error}", error = e),
         };
