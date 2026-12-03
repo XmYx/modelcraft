@@ -55,7 +55,7 @@ pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, LightGroupImage, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
-pub use scene::{LightLink, LightLinks, LinkCap, MeshHandle, ObjectVisibility, Scene, SceneBuilder, SceneError, SharedMesh};
+pub use scene::{LightLink, LightLinks, LinkCap, MeshHandle, MeshKey, MotionGeometry, ObjectVisibility, Scene, SceneBuilder, SceneError, SharedMesh};
 pub use shapes::MeshData;
 pub use toon::ToonSettings;
 
@@ -71,6 +71,8 @@ mod light_link_tests;
 mod light_pass_tests;
 #[cfg(test)]
 mod medium_tests;
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod restir_tests;
 #[cfg(test)]

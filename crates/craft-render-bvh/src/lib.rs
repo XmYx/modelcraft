@@ -23,6 +23,7 @@ pub mod curves;
 pub mod instance;
 #[cfg(test)]
 mod instance_tests;
+pub mod motion;
 pub mod ploc;
 pub mod wide;
 #[cfg(test)]

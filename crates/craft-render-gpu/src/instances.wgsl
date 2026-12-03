@@ -233,8 +233,11 @@ fn intersect_instances(o: vec3<f32>, d: vec3<f32>, mode: u32, best: ptr<function
 
 // The triangle a hit is on, in the world.
 fn hit_tri(h: Hit) -> Tri {
+    if h.inst == NO_HIT {
+        return slot_tri(h.slot);
+    }
     var tri = tris[h.slot];
-    if h.inst != NO_HIT {
+    {
         let row = params.instancing.w + h.inst * INSTANCE_ROWS;
         let r0 = blob[row];
         let r1 = blob[row + 1u];
@@ -249,8 +252,11 @@ fn hit_tri(h: Hit) -> Tri {
 // The attributes of the triangle a hit is on: world normals, and for an instance its material,
 // its object and a number of its own for cut-out patterns; instanced meshes never glow.
 fn hit_attr(h: Hit) -> Attr {
+    if h.inst == NO_HIT {
+        return slot_attr(h.slot);
+    }
     var at = attrs[h.slot];
-    if h.inst != NO_HIT {
+    {
         let row = params.instancing.w + h.inst * INSTANCE_ROWS;
         let l0 = blob[row + 3u];
         let l1 = blob[row + 4u];

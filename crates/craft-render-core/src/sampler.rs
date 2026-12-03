@@ -97,13 +97,20 @@ pub struct Sampler {
     index: u32,
     seed: u32,
     dim: u32,
+    /// The moment of the shutter this sample's path is traced at (0: open, 1: closed); the
+    /// middle unless motion blur set it.
+    time: f32,
 }
+
+/// The branch ([`Sampler::fork`]) the shutter time is drawn from, so drawing it leaves every
+/// other number of the sample unchanged.
+const TIME_BRANCH: u32 = 0x7469_6d65;
 
 impl Sampler {
     /// `pixel_seed` identifies the pixel (and the render); `index` is the sample number.
     #[inline]
     pub fn new(pixel_seed: u32, index: u32) -> Sampler {
-        Sampler { index, seed: pixel_seed, dim: 0 }
+        Sampler { index, seed: pixel_seed, dim: 0, time: 0.5 }
     }
 
     /// The seed for a pixel of a render.
@@ -125,14 +132,14 @@ impl Sampler {
         if bits >= 32 || (bits > 0 && sample >= (1u32 << (32 - bits))) {
             return None;
         }
-        Some(Sampler { index: (sample << bits) | morton(x, y), seed: hash32(render_seed ^ 0x5bd1_e995), dim: 0 })
+        Some(Sampler { index: (sample << bits) | morton(x, y), seed: hash32(render_seed ^ 0x5bd1_e995), dim: 0, time: 0.5 })
     }
 
     /// An independent sequence for a branch of this sample's path (branch `id`), continuing at
     /// the same dimension.
     #[inline]
     pub fn fork(&self, id: u32) -> Sampler {
-        Sampler { index: self.index, seed: hash_combine(self.seed ^ 0x3c6e_f372, id), dim: self.dim }
+        Sampler { index: self.index, seed: hash_combine(self.seed ^ 0x3c6e_f372, id), dim: self.dim, time: self.time }
     }
 
     /// Two numbers in `[0, 1)` that are well distributed together across sample indices.
@@ -150,6 +157,22 @@ impl Sampler {
     #[inline]
     pub fn next1(&mut self) -> f32 {
         self.next2().x
+    }
+
+    /// The moment of the shutter this sample is traced at.
+    #[inline]
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// Draw this sample's moment of the shutter (motion blur) from its own branch of the
+    /// sequence, stratified over the pixel's samples, and keep it for the whole path. Call it
+    /// before drawing anything else; the other numbers do not change.
+    #[inline]
+    pub fn draw_time(&mut self) -> f32 {
+        let mut branch = Sampler { dim: 0, ..self.fork(TIME_BRANCH) };
+        self.time = branch.next1();
+        self.time
     }
 }
 

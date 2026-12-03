@@ -128,6 +128,8 @@ pub struct Exit {
 /// what the medium does to it. `eta` is the object's index of refraction. `None` when the light
 /// was absorbed or the walk ran out of steps.
 pub fn walk(scene: &Scene, p: Vec3A, ng: Vec3A, dir: Vec3A, c: &Coefficients, eta: f32, sampler: &mut Sampler, beta: &mut Rgb) -> Option<Exit> {
+    // The walk happens at the path's moment of the shutter.
+    let time = sampler.time();
     let mut rng = Rng::new(sampler);
     let mut ray = Scene::spawn(p, ng, dir, f32::INFINITY);
     let inv_eta = 1.0 / if eta.is_finite() { eta.clamp(1.0, 5.0) } else { 1.5 };
@@ -147,7 +149,7 @@ pub fn walk(scene: &Scene, p: Vec3A, ng: Vec3A, dir: Vec3A, c: &Coefficients, et
             c.extinction.z
         };
         let t = -(1.0 - rng.next()).ln() / sigma;
-        let hit = scene.intersect(&ray);
+        let hit = scene.intersect(&ray, time);
         match hit {
             Some(h) if h.t <= t => {
                 // The surface comes first: the light got there without a collision.
@@ -157,7 +159,7 @@ pub fn walk(scene: &Scene, p: Vec3A, ng: Vec3A, dir: Vec3A, c: &Coefficients, et
                     return None;
                 }
                 *beta *= tr / pdf;
-                let sf = scene.surface(&h, &ray)?;
+                let sf = scene.surface_at(&h, &ray, time)?;
                 // `sf.ng` faces the inside, where the walk comes from.
                 let cos = ray.dir.dot(sf.ng).abs();
                 if rng.next() < fresnel_dielectric(cos, inv_eta) {

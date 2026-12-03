@@ -1,6 +1,9 @@
 //! The scene a render reads: triangles in world space, materials, lights and a camera.
 
+use std::sync::Arc;
+
 use craft_render_bvh::instance::{Instance, InstancedBvh, MAX_INSTANCES};
+use craft_render_bvh::motion::{MAX_KEYED_TRIANGLES, MAX_KEYS, MotionBvh, key_at};
 use craft_render_bvh::{Aabb, Hit, Ray, TriangleBvh};
 use craft_texture::Image;
 use glam::{Mat3A, Mat4, Vec2, Vec3, Vec3A};
@@ -134,6 +137,13 @@ pub struct Scene {
     /// Per instance (same order as `instanced.instances`): its material and its object.
     pub inst_material: Vec<u32>,
     pub inst_object: Vec<u32>,
+    /// Triangles that move while the shutter is open (motion blur), or `None` when nothing does.
+    /// Their entries in `positions` and `normals` hold them at the middle of the shutter, which
+    /// light sampling and texture axes use; the main tree leaves them out.
+    pub motion: Option<Arc<MotionGeometry>>,
+    /// The camera when the shutter opens and when it closes, when it moves in between (rays are
+    /// then sent from where it is at their moment). `camera` stays the middle one.
+    pub shutter_cameras: Option<[Camera; 2]>,
     /// Which rays see each object (by `tri_object`); objects past its end use the default
     /// (seen by every ray, not a holdout).
     pub object_visibility: Vec<ObjectVisibility>,
@@ -181,6 +191,62 @@ pub enum LinkCap {
     TooManyGroups,
     /// More than [`MAX_LINKED_LIGHTS`] linked lights: the light reaches every object.
     TooManyLinkedLights,
+}
+
+/// Geometry that moves while the shutter is open (see [`craft_render_bvh::motion`]). Times are
+/// fractions of the shutter interval, 0 when it opens and 1 when it closes.
+#[derive(Clone, Debug, Default)]
+pub struct MotionGeometry {
+    /// The moving triangles' paths; its build input is numbered by moving index.
+    pub bvh: MotionBvh,
+    /// Moving index → the scene's triangle.
+    pub tris: Vec<u32>,
+    /// The scene's triangle → moving index (`u32::MAX`: it does not move).
+    pub moving: Vec<u32>,
+    /// Moving index → leaf slot of the tree (where its keyed corners are).
+    pub slots: Vec<u32>,
+    /// Corner normals per moving index and key (`m * keys + k`).
+    pub normals: Vec<[Vec3; 3]>,
+}
+
+impl MotionGeometry {
+    /// The moving index of scene triangle `tri`, if it moves.
+    #[inline]
+    pub fn moving_index(&self, tri: u32) -> Option<usize> {
+        self.moving.get(tri as usize).copied().filter(|m| *m != u32::MAX).map(|m| m as usize)
+    }
+
+    /// Corners and corner normals of moving triangle `m` at `time`.
+    #[inline]
+    pub fn at(&self, m: usize, time: f32) -> Option<([Vec3A; 3], [Vec3A; 3])> {
+        let slot = *self.slots.get(m)? as usize;
+        let corners = self.bvh.corners_at(slot, time)?;
+        let keys = self.bvh.keys;
+        let (k, f) = key_at(time, keys);
+        let (a, b) = (self.normals.get(m * keys + k)?, self.normals.get(m * keys + k + 1)?);
+        let n = [0, 1, 2].map(|c| Vec3A::from(a[c]).lerp(Vec3A::from(b[c]), f));
+        Some((corners, n))
+    }
+}
+
+/// One moment of a moving mesh ([`SceneBuilder::add_moving_mesh`]): where it is placed and, for
+/// a mesh that deforms, its own vertex positions and corner normals there. `mesh` must have the
+/// same triangles as the moving mesh (the same `indices` and as many positions); otherwise that
+/// moment uses the moving mesh's own shape.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshKey<'a> {
+    pub transform: Mat4,
+    pub mesh: Option<&'a MeshData>,
+}
+
+/// A moving object waiting for [`SceneBuilder::build`]: its first triangle, its key count and its
+/// corners and normals per triangle and key.
+#[derive(Clone, Debug)]
+struct PendingMotion {
+    first: usize,
+    keys: usize,
+    corners: Vec<[Vec3; 3]>,
+    normals: Vec<[Vec3; 3]>,
 }
 
 impl Scene {
@@ -260,17 +326,6 @@ impl Scene {
         self.accel.enable_wide()
     }
 
-    /// The closest surface along the ray: the scene's own triangles and the instances.
-    #[inline]
-    pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
-        let own = self.accel.intersect(ray);
-        if self.instanced.is_empty() {
-            return own;
-        }
-        let limited = Ray { tmax: own.map_or(ray.tmax, |h| h.t), ..*ray };
-        self.instanced.intersect(&limited).or(own)
-    }
-
     /// The object a hit belongs to (in the order meshes and instances were added).
     #[inline]
     pub fn object_of(&self, hit: &Hit) -> Option<u32> {
@@ -318,6 +373,11 @@ impl Scene {
 
     /// Whether anything blocks the segment from a fibre hit along `dir` up to `distance`.
     pub fn occluded_from_fibre(&self, hit: &FibreHit, dir: Vec3A, distance: f32) -> bool {
+        self.occluded_from_fibre_at(hit, dir, distance, 0.5)
+    }
+
+    /// [`Scene::occluded_from_fibre`] at moment `time` of the shutter.
+    pub fn occluded_from_fibre_at(&self, hit: &FibreHit, dir: Vec3A, distance: f32, time: f32) -> bool {
         let mut ray = leave_fibre(hit, dir, f32::INFINITY);
         if distance.is_finite() {
             let to = hit.p + dir * distance - ray.origin;
@@ -328,18 +388,62 @@ impl Scene {
             }
             ray.dir = to / len;
         }
-        self.blocked(&ray)
+        self.blocked(&ray, time)
     }
 
-    /// Geometry and shading data at a hit of `ray`.
+    /// Whether anything moves while the shutter is open (triangles or the camera).
+    #[inline]
+    pub fn has_motion(&self) -> bool {
+        self.motion.is_some() || self.shutter_cameras.is_some()
+    }
+
+    /// The closest surface along `ray` at moment `time` of the shutter (0..=1; it only matters
+    /// for moving triangles): the scene's own triangles, the instances and the moving triangles.
+    /// `Hit::prim` is the scene's triangle, or the mesh's for an instanced hit ([`Hit::inst`]);
+    /// moving triangles are never instanced.
+    #[inline]
+    pub fn intersect(&self, ray: &Ray, time: f32) -> Option<Hit> {
+        let mut hit = self.accel.intersect(ray);
+        if !self.instanced.is_empty() {
+            let limited = Ray { tmax: hit.map_or(ray.tmax, |h| h.t), ..*ray };
+            hit = self.instanced.intersect(&limited).or(hit);
+        }
+        let Some(m) = &self.motion else { return hit };
+        let nearer = Ray { tmax: hit.map_or(ray.tmax, |h| h.t), ..*ray };
+        m.bvh
+            .intersect_with(&nearer, time, |_| true)
+            .and_then(|h| Some(Hit { prim: *m.tris.get(h.prim as usize)?, inst: craft_render_bvh::NO_INSTANCE, ..h }))
+            .or(hit)
+    }
+
+    /// Geometry and shading data at a hit of `ray` (moving triangles at the middle of the shutter).
     #[inline]
     pub fn surface(&self, hit: &Hit, ray: &Ray) -> Option<Surface> {
+        self.surface_at(hit, ray, 0.5)
+    }
+
+    /// Geometry and shading data at a hit of `ray` made at moment `time` of the shutter.
+    #[inline]
+    pub fn surface_at(&self, hit: &Hit, ray: &Ray, time: f32) -> Option<Surface> {
         if hit.is_instanced() {
             return self.instanced_surface(hit, ray);
         }
         let i = hit.prim as usize;
+        if let Some(m) = &self.motion
+            && let Some(k) = m.moving_index(hit.prim)
+        {
+            let (c, n) = m.at(k, time)?;
+            return self.surface_from(hit, ray, c, Some(n));
+        }
         let t = self.positions.get(i)?;
-        let (p0, p1, p2) = (Vec3A::from(t[0]), Vec3A::from(t[1]), Vec3A::from(t[2]));
+        let n = self.normals.get(i).map(|n| n.map(Vec3A::from));
+        self.surface_from(hit, ray, [Vec3A::from(t[0]), Vec3A::from(t[1]), Vec3A::from(t[2])], n)
+    }
+
+    #[inline]
+    fn surface_from(&self, hit: &Hit, ray: &Ray, corners: [Vec3A; 3], normals: Option<[Vec3A; 3]>) -> Option<Surface> {
+        let i = hit.prim as usize;
+        let [p0, p1, p2] = corners;
         let w = 1.0 - hit.u - hit.v;
         let p = p0 * w + p1 * hit.u + p2 * hit.v;
         let mut ng = (p1 - p0).cross(p2 - p0).normalize_or_zero();
@@ -350,8 +454,8 @@ impl Scene {
         if !front {
             ng = -ng;
         }
-        let mut ns = match self.normals.get(i) {
-            Some(n) => (Vec3A::from(n[0]) * w + Vec3A::from(n[1]) * hit.u + Vec3A::from(n[2]) * hit.v).normalize_or(ng),
+        let mut ns = match normals {
+            Some(n) => (n[0] * w + n[1] * hit.u + n[2] * hit.v).normalize_or(ng),
             None => ng,
         };
         if ns.dot(ng) < 0.0 {
@@ -407,6 +511,12 @@ impl Scene {
     /// repeatable).
     #[inline]
     pub fn occluded(&self, p: Vec3A, ng: Vec3A, dir: Vec3A, distance: f32) -> bool {
+        self.occluded_at(p, ng, dir, distance, 0.5)
+    }
+
+    /// [`Scene::occluded`] at moment `time` of the shutter.
+    #[inline]
+    pub fn occluded_at(&self, p: Vec3A, ng: Vec3A, dir: Vec3A, distance: f32, time: f32) -> bool {
         let mut ray = Scene::spawn(p, ng, dir, f32::INFINITY);
         if distance.is_finite() {
             // Aim from the offset origin at the very point on the light, and stop just short of
@@ -420,19 +530,27 @@ impl Scene {
             }
             ray.dir = to / len;
         }
-        self.blocked(&ray)
+        self.blocked(&ray, time)
     }
 
     /// Whether a surface blocks the segment from `p`, a point in open space (inside a medium, say),
     /// along `dir` up to `distance`.
     pub fn occluded_from_point(&self, p: Vec3A, dir: Vec3A, distance: f32) -> bool {
+        self.occluded_from_point_at(p, dir, distance, 0.5)
+    }
+
+    /// [`Scene::occluded_from_point`] at moment `time` of the shutter.
+    pub fn occluded_from_point_at(&self, p: Vec3A, dir: Vec3A, distance: f32, time: f32) -> bool {
         let tmax = if distance.is_finite() { distance * (1.0 - 2e-4) - 1e-5 } else { f32::INFINITY };
-        tmax > 0.0 && self.blocked(&Ray { origin: p, dir, tmin: 0.0, tmax })
+        tmax > 0.0 && self.blocked(&Ray { origin: p, dir, tmin: 0.0, tmax }, time)
     }
 
     /// Whether triangles (cut-outs by opacity, objects that cast no shadows not at all) or fibres
-    /// lie inside the ray's interval.
-    fn blocked(&self, ray: &Ray) -> bool {
+    /// lie inside the ray's interval at moment `time` of the shutter: the scene's own triangles,
+    /// the instances and the moving triangles.
+    fn blocked(&self, ray: &Ray, time: f32) -> bool {
+        // `hit.prim` is the scene's triangle for own and moving hits (moving hits are mapped
+        // before they get here) and the mesh's triangle for instanced hits.
         let blocks = |hit: &Hit| {
             if self.has_shadow_skips && !self.visibility_of_hit(hit).shadows {
                 return false;
@@ -444,14 +562,22 @@ impl Scene {
                 || (opacity > 0.0
                     && (crate::sampler::hash_combine(key, hit.u.to_bits() ^ hit.v.to_bits().rotate_left(16)) >> 8) as f32 / 16_777_216.0 < opacity)
         };
-        let triangles = if !self.has_cutouts && !self.has_shadow_skips {
+        let filtered = self.has_cutouts || self.has_shadow_skips;
+        // Any hit that blocks: the traversal visits each triangle at most once, so skipping the
+        // ones that cast no shadow is bounded by the scene's size.
+        let triangles = if !filtered {
             self.accel.occluded(ray) || self.instanced.occluded(ray)
         } else {
-            // Any hit that blocks: the traversal visits each triangle at most once, so skipping
-            // the ones that cast no shadow is bounded by the scene's size.
             self.accel.occluded_with(ray, blocks) || self.instanced.occluded_with(ray, blocks)
         };
-        triangles || self.curves.iter().any(|c| c.occluded(ray))
+        let moving = || {
+            self.motion.as_ref().is_some_and(|m| {
+                m.bvh.occluded_with(ray, time, |h| {
+                    !filtered || m.tris.get(h.prim as usize).is_some_and(|tri| blocks(&Hit { prim: *tri, inst: craft_render_bvh::NO_INSTANCE, ..*h }))
+                })
+            })
+        };
+        triangles || moving() || self.curves.iter().any(|c| c.occluded(ray))
     }
 
     /// Opacity of the surface at a hit.
@@ -544,6 +670,54 @@ fn instanced_bounds(shared: &[SharedMesh], two: &InstancedBvh) -> Aabb {
         .reduce(|| Aabb::EMPTY, Aabb::union)
 }
 
+/// Whether `a` has the same triangles as `b` (a deformed copy of it).
+fn same_triangles(a: &MeshData, b: &MeshData) -> bool {
+    a.indices == b.indices && a.positions.len() == b.positions.len()
+}
+
+/// The moving objects as one tree, every object resampled to the largest key count among them
+/// (fewer when the budget of keyed triangles asks for it).
+fn motion_geometry(pending: &[PendingMotion], triangles: usize) -> MotionGeometry {
+    let moving: usize = pending.iter().map(|p| p.corners.len() / p.keys.max(1)).sum();
+    let most = pending.iter().map(|p| p.keys).max().unwrap_or(2);
+    let keys = most.min(MAX_KEYED_TRIANGLES / moving.max(1)).clamp(2, MAX_KEYS);
+    let mut corners = Vec::with_capacity(moving * keys);
+    let mut normals = Vec::with_capacity(moving * keys);
+    let mut tris = Vec::with_capacity(moving);
+    for p in pending {
+        let count = p.keys.max(1);
+        for t in 0..p.corners.len() / count {
+            tris.push((p.first + t) as u32);
+            for j in 0..keys {
+                let (k, f) = key_at(j as f32 / (keys - 1) as f32, count);
+                let pick = |v: &Vec<[Vec3; 3]>| {
+                    let (a, b) = (v.get(t * count + k).copied().unwrap_or_default(), v.get(t * count + (k + 1).min(count - 1)).copied().unwrap_or_default());
+                    [a[0].lerp(b[0], f), a[1].lerp(b[1], f), a[2].lerp(b[2], f)]
+                };
+                corners.push(pick(&p.corners));
+                normals.push(pick(&p.normals));
+            }
+        }
+    }
+    let bvh = MotionBvh::build(&corners, keys).unwrap_or_default();
+    let mut slots = vec![u32::MAX; tris.len()];
+    for (slot, m) in bvh.bvh.prim_order.iter().enumerate() {
+        if let Some(s) = slots.get_mut(*m as usize) {
+            *s = slot as u32;
+        }
+    }
+    let mut map = vec![u32::MAX; triangles];
+    for (m, t) in tris.iter().enumerate() {
+        // Left out of the tree (not finite): it stays where it is in neither tree.
+        if slots.get(m).is_some_and(|s| *s != u32::MAX)
+            && let Some(e) = map.get_mut(*t as usize)
+        {
+            *e = m as u32;
+        }
+    }
+    MotionGeometry { bvh, tris, moving: map, slots, normals }
+}
+
 /// Collects meshes, materials and lights, then builds the acceleration structure.
 #[derive(Clone, Debug, Default)]
 pub struct SceneBuilder {
@@ -552,6 +726,10 @@ pub struct SceneBuilder {
     /// Triangles of the shared meshes, and of the instances' meshes counted per instance.
     shared_triangles: usize,
     instanced_triangles: usize,
+    motion: Vec<PendingMotion>,
+    /// Moving triangles so far, and moving meshes left still because the budget ran out.
+    moving_triangles: usize,
+    motion_refused: usize,
     /// Per object: the tag its emissive triangles carry (objects past the end: none).
     object_tags: Vec<LightTag>,
     /// Per link bit: whether the list is the objects reached (else the objects not reached), and
@@ -714,6 +892,95 @@ impl SceneBuilder {
     /// Instances added so far (emissive ones, stored flat, not counted).
     pub fn instance_count(&self) -> usize {
         self.scene.instanced.instances.len()
+    }
+
+    /// Add a mesh that moves while the shutter is open: `keys` are its moments spread evenly over
+    /// the shutter (open first, close last; 2 to [`MAX_KEYS`], more are thinned out evenly), each
+    /// with its placement and, if it deforms, its shape there. Between keys every corner moves in
+    /// a straight line. A mesh that does not move, or that would take the scene over its budget of
+    /// keyed triangles ([`MAX_KEYED_TRIANGLES`]), is added still, at the middle of the shutter
+    /// (see [`SceneBuilder::motion_refused`]). Returns the object's index.
+    pub fn add_moving_mesh(&mut self, mesh: &MeshData, keys: &[MeshKey<'_>], material: u32) -> Result<u32, SceneError> {
+        let n = mesh.indices.len();
+        if self.stored_triangle_count().saturating_add(n) > MAX_TRIANGLES {
+            return Err(SceneError::TooManyTriangles);
+        }
+        let picked: Vec<MeshKey<'_>> = if keys.len() > MAX_KEYS {
+            (0..MAX_KEYS).filter_map(|j| keys.get((j * (keys.len() - 1) + (MAX_KEYS - 1) / 2) / (MAX_KEYS - 1))).copied().collect()
+        } else {
+            keys.to_vec()
+        };
+        if picked.len() < 2 {
+            let transform = picked.first().map_or(Mat4::IDENTITY, |k| k.transform);
+            return self.add_mesh(picked.first().and_then(|k| k.mesh).filter(|m| same_triangles(m, mesh)).unwrap_or(mesh), transform, material);
+        }
+        let count = picked.len();
+        // Corners and normals per triangle and key.
+        let mut corners = vec![[Vec3::ZERO; 3]; n * count];
+        let mut normals = vec![[Vec3::ZERO; 3]; n * count];
+        for (k, key) in picked.iter().enumerate() {
+            let shape = key.mesh.filter(|m| same_triangles(m, mesh)).unwrap_or(mesh);
+            let transform = if key.transform.is_finite() { key.transform } else { Mat4::IDENTITY };
+            let linear = Mat3A::from_mat4(transform);
+            let det = linear.determinant();
+            let normal_matrix = (det.is_finite() && det.abs() > 1e-20).then(|| linear.inverse().transpose());
+            let shape_normals = shape.normals.as_ref().filter(|nn| nn.len() == n);
+            for (t, tri) in shape.indices.iter().enumerate() {
+                let mut c = [Vec3::ZERO; 3];
+                for (out, i) in c.iter_mut().zip(tri) {
+                    let p = transform.transform_point3(*shape.positions.get(*i as usize).ok_or(SceneError::BadIndex(*i))?);
+                    *out = if p.is_finite() { p } else { Vec3::ZERO };
+                }
+                let ng = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero();
+                let ns = match (shape_normals.and_then(|nn| nn.get(t)), normal_matrix) {
+                    (Some(nn), Some(nm)) => nn.map(|v| {
+                        let w = Vec3::from(nm * Vec3A::from(v)).normalize_or_zero();
+                        if w.is_finite() && w != Vec3::ZERO { w } else { ng }
+                    }),
+                    _ => [ng; 3],
+                };
+                if let (Some(cc), Some(nn)) = (corners.get_mut(t * count + k), normals.get_mut(t * count + k)) {
+                    *cc = c;
+                    *nn = ns;
+                }
+            }
+        }
+        let moves = (0..n).any(|t| (1..count).any(|k| corners.get(t * count + k) != corners.get(t * count)));
+        let fits = self.moving_triangles.saturating_add(n).saturating_mul(2) <= MAX_KEYED_TRIANGLES;
+        if moves && !fits {
+            self.motion_refused += 1;
+        }
+        // The triangles as the scene keeps them: at the middle of the shutter.
+        let (mk, mf) = key_at(0.5, count);
+        let lerp3 = |a: [Vec3; 3], b: [Vec3; 3], f: f32| [a[0].lerp(b[0], f), a[1].lerp(b[1], f), a[2].lerp(b[2], f)];
+        let uvs = mesh.uvs.as_ref().filter(|u| u.len() == n);
+        let first = self.scene.positions.len();
+        for t in 0..n {
+            let at = |v: &Vec<[Vec3; 3]>| lerp3(v.get(t * count + mk).copied().unwrap_or_default(), v.get(t * count + mk + 1).copied().unwrap_or_default(), mf);
+            let s = &mut self.scene;
+            s.positions.push(at(&corners));
+            s.normals.push(at(&normals));
+            s.uvs.push(uvs.and_then(|u| u.get(t)).copied().map_or([Vec2::ZERO; 3], |tt| tt.map(|v| if v.is_finite() { v } else { Vec2::ZERO })));
+            s.tri_material.push(material);
+            s.tri_object.push(self.objects);
+        }
+        if moves && fits && n > 0 {
+            self.moving_triangles += n;
+            self.motion.push(PendingMotion { first, keys: count, corners, normals });
+        }
+        self.objects += 1;
+        Ok(self.objects - 1)
+    }
+
+    /// Moving meshes that were added still because the scene's budget of keyed triangles ran out.
+    pub fn motion_refused(&self) -> usize {
+        self.motion_refused
+    }
+
+    /// Say where the camera is when the shutter opens and when it closes, so rays leave from where
+    /// it is at their moment. Ignored when both are the same.
+    pub fn set_shutter_cameras(&mut self, open: Camera, close: Camera) {
+        self.scene.shutter_cameras = (open != close).then_some([open, close]);
     }
 
     /// Add hair or fibres: `points` holds `points_per_strand` points per strand back to back (world
@@ -911,13 +1178,29 @@ impl SceneBuilder {
         }
         s.has_cutouts = s.materials.iter().any(Material::has_cutouts);
         s.has_shadow_skips = s.object_visibility.iter().any(|v| !v.shadows);
-        s.accel = TriangleBvh::build(&s.positions);
+        if self.motion.is_empty() {
+            s.accel = TriangleBvh::build(&s.positions);
+        } else {
+            let geometry = motion_geometry(&self.motion, s.positions.len());
+            // The main tree leaves the moving triangles out (not-finite triangles are skipped).
+            let mut still = s.positions.clone();
+            for t in &geometry.tris {
+                if let Some(c) = still.get_mut(*t as usize) {
+                    *c = [Vec3::NAN; 3];
+                }
+            }
+            s.accel = TriangleBvh::build(&still);
+            s.motion = Some(Arc::new(geometry));
+        }
         // Instanced geometry: a tree per shared mesh, one over the instances.
         if !s.shared.is_empty() {
             let meshes = s.shared.iter().map(|m| TriangleBvh::build(&m.positions)).collect();
             s.instanced = InstancedBvh::build(meshes, std::mem::take(&mut s.instanced.instances));
         }
         s.bounds = s.accel.bvh.bounds().union(instanced_bounds(&s.shared, &s.instanced));
+        if let Some(m) = &s.motion {
+            s.bounds = s.bounds.union(m.bvh.bvh.bounds());
+        }
         for c in &s.curves {
             s.bounds = s.bounds.union(c.bounds());
         }

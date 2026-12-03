@@ -118,7 +118,8 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonS
     let mut parts = LightParts::default();
     let mut passes = 0u32;
     loop {
-        let tri = scene.intersect(&ray);
+        // Cel shading draws no shutter moment: everything at the middle of the shutter.
+        let tri = scene.intersect(&ray, 0.5);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
         if let Some((set, fh)) = fibre {
             let Some(curves) = scene.curves.get(set) else { break };

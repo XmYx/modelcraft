@@ -85,7 +85,7 @@ fn instance_hits_carry_their_object_and_material() {
     assert_eq!(b.triangle_count(), uv_sphere(Vec3::ZERO, 0.5, 8, 4).triangle_count() + 24);
     let scene = b.build();
     let ray = crate::bvh::Ray::new(Vec3::new(2.0, 0.3, 10.0), -Vec3::Z);
-    let hit = scene.intersect(&ray).unwrap();
+    let hit = scene.intersect(&ray, 0.5).unwrap();
     assert!(hit.is_instanced());
     assert!((hit.t - 9.0).abs() < 1e-4, "{hit:?}");
     assert_eq!(scene.object_of(&hit), Some(2));
@@ -95,7 +95,7 @@ fn instance_hits_carry_their_object_and_material() {
     assert!(scene.emitted(&hit, true).is_none());
     assert!(scene.occluded(glam::Vec3A::new(-2.0, 0.0, 5.0), glam::Vec3A::Z, -glam::Vec3A::Z, 10.0));
     // The scene's own sphere behind is still found when no instance is in the way.
-    let behind = scene.intersect(&crate::bvh::Ray::new(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z)).unwrap();
+    let behind = scene.intersect(&crate::bvh::Ray::new(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z), 0.5).unwrap();
     assert!(!behind.is_instanced() && scene.object_of(&behind) == Some(0));
 }
 

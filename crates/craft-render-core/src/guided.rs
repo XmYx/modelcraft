@@ -158,7 +158,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
                 *unsplit += luminance(c) * scale;
             };
-            let Some(hit) = scene.intersect(&ray) else {
+            let Some(hit) = scene.intersect(&ray, rng.time()) else {
                 if first {
                     features.albedo = scene.lights.environment_radiance(ray.dir).min(Vec3A::ONE);
                 }
@@ -195,7 +195,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
                 break;
             };
-            let Some(mut sf) = scene.surface(&hit, &ray) else { break };
+            let Some(mut sf) = scene.surface_at(&hit, &ray, rng.time()) else { break };
             let Some(material) = scene.material(sf.material) else { break };
             if let Some(sigma) = medium {
                 throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
@@ -347,7 +347,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                         let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
                         let f = wide + narrow;
                         let to = if depth == 0 { Route::Split(diffuse_share(wide, narrow)) } else { route };
-                        if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
+                        if f.max_element() > 0.0 && !scene.occluded_at(sf.p, sf.ng, ls.wi, ls.distance, rng.time()) {
                             // BSDF sampling here is the mixture with the guide; its density is what MIS weighs.
                             let pdf_scatter = match learned {
                                 Some(cell) => {

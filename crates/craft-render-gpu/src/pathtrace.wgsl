@@ -52,6 +52,15 @@ struct Params {
     hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
     media: vec4<u32>,         // x: media, y: their table in `words`, z: black-body table in `blob`, w: its rows (media.wgsl)
     motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
+    // Motion blur: x where the moving triangles' tree starts in `words` (8 words a node), y its
+    // nodes (0: nothing moves), z keys per triangle, w where their keyed rows start in `blob`
+    shutter: vec4<u32>,
+    // x: slot of the first moving triangle in `tris` and `attrs`, y: 1 when the camera moves
+    shutter_info: vec4<u32>,
+    close_origin: vec4<f32>,  // the camera when the shutter closes (`cam_*` is it when it opens)
+    close_right: vec4<f32>,
+    close_up: vec4<f32>,
+    close_forward: vec4<f32>,
     // x: number of this renderer's first sample, y: samples a pixel takes before adaptive
     // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
     sampling: vec4<u32>,
@@ -488,6 +497,9 @@ fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
     if params.instancing.y != 0u {
         intersect_instances(o, d, 0u, &best);
     }
+    if params.shutter.y != 0u {
+        best = motion_intersect(o, d, best, 0u);
+    }
     return best;
 }
 
@@ -499,9 +511,168 @@ fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
     }
     if params.instancing.y != 0u {
         var best = Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT);
-        return intersect_instances(o, d, mode, &best);
+        if intersect_instances(o, d, mode, &best) {
+            return true;
+        }
     }
-    return false;
+    return params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT), mode).slot != NO_HIT;
+}
+
+// ---- motion blur ------------------------------------------------------------------------
+// Triangles that move while the shutter is open have their corners at `params.shutter.z` keys
+// spread over it and move in straight lines between keys; every path is traced at its own
+// moment `g_time` (0: open, 1: closed). They have their own tree (bounding every key) in `words`
+// and six rows per key in `blob` (three corners, three corner normals), in the tree's slot order;
+// in `tris` and `attrs` they follow the still triangles. Mirrors craft-render-bvh's motion module.
+
+var<private> g_time: f32;
+
+// The key before `g_time` and how far towards the next, as (key, fraction).
+fn motion_key() -> vec2<f32> {
+    let segments = f32(max(params.shutter.z, 2u) - 1u);
+    let t = clamp(g_time, 0.0, 1.0) * segments;
+    let k = min(floor(t), segments - 1.0);
+    return vec2<f32>(k, t - k);
+}
+
+fn motion_row(slot: u32, key: u32, row: u32) -> vec3<f32> {
+    return blob[params.shutter.w + (slot * params.shutter.z + key) * 6u + row].xyz;
+}
+
+// Corner (rows 0 to 2) or corner normal (rows 3 to 5) of moving slot `slot` at `g_time`.
+fn motion_at(slot: u32, row: u32) -> vec3<f32> {
+    let k = motion_key();
+    let key = u32(k.x);
+    return mix(motion_row(slot, key, row), motion_row(slot, key + 1u, row), k.y);
+}
+
+fn motion_tri(slot: u32) -> Tri {
+    let p0 = motion_at(slot, 0u);
+    return Tri(p0, 0u, motion_at(slot, 1u) - p0, 0u, motion_at(slot, 2u) - p0, 0u);
+}
+
+// The triangle and the attributes at a slot of `tris` and `attrs` that is not an instance's
+// (instances.wgsl's `hit_tri` and `hit_attr` handle those), moving ones where they are at
+// `g_time`. Moving slots follow the still ones; instanced meshes' slots follow the moving ones.
+fn slot_tri(slot: u32) -> Tri {
+    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+        return motion_tri(slot - params.shutter_info.x);
+    }
+    return tris[slot];
+}
+
+fn slot_attr(slot: u32) -> Attr {
+    var at = attrs[slot];
+    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+        let m = slot - params.shutter_info.x;
+        at.n0 = motion_at(m, 3u);
+        at.n1 = motion_at(m, 4u);
+        at.n2 = motion_at(m, 5u);
+    }
+    return at;
+}
+
+fn motion_box(index: u32, o: vec3<f32>, inv: vec3<f32>, tmax: f32) -> f32 {
+    let at = params.shutter.x + index * 8u;
+    let lo = vec3<f32>(wordf(at), wordf(at + 1u), wordf(at + 2u));
+    let hi = vec3<f32>(wordf(at + 4u), wordf(at + 5u), wordf(at + 6u));
+    let t0 = (lo - o) * inv;
+    let t1 = (hi - o) * inv;
+    let near = max(max(min(t0.x, t1.x), max(min(t0.y, t1.y), min(t0.z, t1.z))), 0.0);
+    let far = min(min(max(t0.x, t1.x), min(max(t0.y, t1.y), max(t0.z, t1.z))), tmax);
+    if near <= far {
+        return near;
+    }
+    return INF;
+}
+
+// `best` with the moving triangles taken into account: the closest hit (mode 0), any hit (mode 1)
+// or any hit that blocks light (mode 2), at `g_time`.
+fn motion_intersect(o: vec3<f32>, d: vec3<f32>, start: Hit, mode: u32) -> Hit {
+    var best = start;
+    let inv = vec3<f32>(1.0) / d;
+    if motion_box(0u, o, inv, best.t) >= INF {
+        return best;
+    }
+    var stack: array<u32, 64>;
+    var sp = 0u;
+    var at = 0u;
+    for (var guard = 0u; guard < 1048576u; guard++) {
+        let base = params.shutter.x + at * 8u;
+        let a = words[base + 3u];
+        let count = words[base + 7u];
+        var next_node = NO_HIT;
+        if count > 0u {
+            for (var slot = a; slot < a + count; slot++) {
+                let tri = motion_tri(slot);
+                let p = cross(d, tri.e2);
+                let det = dot(tri.e1, p);
+                if det == 0.0 {
+                    continue;
+                }
+                let idet = 1.0 / det;
+                let s = o - tri.p0;
+                let u = dot(s, p) * idet;
+                if !(u >= 0.0 && u <= 1.0) {
+                    continue;
+                }
+                let q = cross(s, tri.e1);
+                let v = dot(d, q) * idet;
+                if !(v >= 0.0 && u + v <= 1.0) {
+                    continue;
+                }
+                let t = dot(tri.e2, q) * idet;
+                if t > 0.0 && t < best.t {
+                    let gslot = params.shutter_info.x + slot;
+                    if mode == 2u && !blocks(gslot, u, v) {
+                        continue;
+                    }
+                    best = Hit(t, u, v, gslot, NO_HIT);
+                    if mode != 0u {
+                        return best;
+                    }
+                }
+            }
+        } else {
+            let l = at + 1u;
+            let r = at + a;
+            let tl = motion_box(l, o, inv, best.t);
+            let tr = motion_box(r, o, inv, best.t);
+            if tl < INF && tr < INF {
+                next_node = select(r, l, tl <= tr);
+                if sp < 64u {
+                    stack[sp] = select(l, r, tl <= tr);
+                    sp += 1u;
+                }
+            } else if tl < INF {
+                next_node = l;
+            } else if tr < INF {
+                next_node = r;
+            }
+        }
+        if next_node == NO_HIT {
+            if sp == 0u {
+                break;
+            }
+            sp -= 1u;
+            next_node = stack[sp];
+        }
+        at = next_node;
+    }
+    return best;
+}
+
+// The moment of the shutter a sample is traced at, drawn as craft-render-core's
+// `Sampler::draw_time` does: from a branch of the sample's sequence, leaving the rest unchanged.
+fn draw_time() -> f32 {
+    let seed = s_seed;
+    let dim = s_dim;
+    s_seed = hash_combine(seed ^ 0x3c6ef372u, 0x74696d65u);
+    s_dim = 0u;
+    let t = next2().x;
+    s_seed = seed;
+    s_dim = dim;
+    return t;
 }
 
 fn spawn_origin(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
@@ -2161,11 +2332,22 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
         sy *= f;
     }
     var o = params.cam_origin.xyz;
-    var d = params.cam_forward.xyz;
+    var c_right = params.cam_right.xyz;
+    var c_up = params.cam_up.xyz;
+    var c_forward = params.cam_forward.xyz;
+    if params.shutter_info.y != 0u {
+        // A camera moving while the shutter is open, as PreparedCamera::lerp.
+        let t = clamp(g_time, 0.0, 1.0);
+        o = mix(o, params.close_origin.xyz, t);
+        c_forward = normalize_or(mix(c_forward, params.close_forward.xyz, t), params.cam_forward.xyz);
+        c_right = normalize_or(cross(c_forward, mix(c_up, params.close_up.xyz, t)), params.cam_right.xyz);
+        c_up = cross(c_right, c_forward);
+    }
+    var d = c_forward;
     if params.ortho != 0u {
-        o += params.cam_right.xyz * sx + params.cam_up.xyz * sy;
+        o += c_right * sx + c_up * sy;
     } else {
-        let dir = params.cam_forward.xyz + params.cam_right.xyz * sx + params.cam_up.xyz * sy;
+        let dir = c_forward + c_right * sx + c_up * sy;
         d = normalize(dir);
         if params.cam_up.w > 0.0 {
             let focus = o + dir * params.cam_forward.w;
@@ -2173,7 +2355,7 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
             if params.lens.x >= 3.0 {
                 l = polygon_point(lens, u32(params.lens.x), params.lens.y) * params.cam_up.w;
             }
-            o += params.cam_right.xyz * l.x + params.cam_up.xyz * l.y;
+            o += c_right * l.x + c_up * l.y;
             d = normalize(focus - o);
         }
     }
@@ -2253,6 +2435,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if params.z_bits < 32u && (params.z_bits == 0u || s_index < (1u << (32u - params.z_bits))) {
             s_index = (s_index << params.z_bits) | spread_bits(px) | (spread_bits(py) << 1u);
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
+        }
+        g_time = 0.5;
+        if params.shutter.y > 0u || params.shutter_info.y != 0u {
+            g_time = draw_time();
         }
         let jitter = next2();
         let lens = next2();
