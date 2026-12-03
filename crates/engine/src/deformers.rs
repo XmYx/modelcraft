@@ -99,7 +99,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
                     if targets.len() >= MAX_TARGETS {
                         return invalid(format!("a mesh holds at most {MAX_TARGETS} blend shapes"));
                     }
-                    targets.push(Target { name: clean_name(name, &fallback), weight: 0.0, frames: vec![frame] });
+                    targets.push(Target { name: clean_name(name, &fallback), weight: 0.0, frames: vec![frame], driver: None });
                 }
             }
             out.warnings.push(format!("{moved} points move in the shape"));

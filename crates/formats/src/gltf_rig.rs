@@ -539,6 +539,7 @@ pub fn import_into(
                         name: target.name.clone(),
                         weight: m.target_weights.get(t).copied().unwrap_or(0.0),
                         frames: vec![Frame { at: 1.0, indices: Arc::new(indices), deltas: Arc::new(deltas) }],
+                        driver: None,
                     }
                 })
                 .collect();
