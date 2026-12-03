@@ -1,0 +1,1 @@
+| 2026-12-03 | Attribute graph vectors: Read Vector, Vector Math (add, subtract, cross, scale, normalize) and Vector Measure (length, dot) nodes, with the compiler writing each output of a many-output node on its own; engine test |

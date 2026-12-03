@@ -16,6 +16,7 @@ pub mod cloth;
 pub mod deform;
 pub mod detail;
 pub mod groups;
+pub mod insert;
 pub mod live;
 mod live_tidy;
 pub mod preset;
@@ -761,5 +762,7 @@ impl SculptMesh {
 mod brush_more_tests;
 #[cfg(test)]
 mod groups_tests;
+#[cfg(test)]
+mod insert_tests;
 #[cfg(test)]
 mod tests;
