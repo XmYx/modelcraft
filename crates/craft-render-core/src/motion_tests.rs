@@ -166,3 +166,32 @@ fn a_moving_camera_blurs_a_still_scene() {
     let lit = |img: &[[f32; 3]]| img[row..row + SIZE as usize].iter().filter(|p| p[0] < 0.9).count();
     assert!(lit(&c) > lit(&a), "the moving camera spreads the sphere over more pixels: {} against {}", lit(&c), lit(&a));
 }
+
+/// A timing, not a check: `cargo test --release -p craft-render-core -- --ignored --nocapture bench_motion`.
+/// The showcase scene still, then with one sphere moving, at 128² and 16 samples.
+#[test]
+#[ignore = "benchmark"]
+fn bench_motion_blur_cost() {
+    let time = |scene: Scene| {
+        let t = std::time::Instant::now();
+        let settings = RenderSettings { width: 128, height: 128, ..RenderSettings::default() };
+        render_image(Arc::new(scene), settings, 16).unwrap();
+        t.elapsed().as_secs_f64()
+    };
+    let still = || {
+        stage(|b, m, mat| {
+            b.add_mesh(m, at(0.0), mat).unwrap();
+        })
+    };
+    let moving = || {
+        stage(|b, m, mat| {
+            b.add_moving_mesh(m, &[MeshKey { transform: at(-0.8), mesh: None }, MeshKey { transform: at(0.8), mesh: None }], mat).unwrap();
+        })
+    };
+    let showcase = || crate::scenes::showcase().unwrap();
+    // Warm up, then the best of three of each.
+    time(still());
+    let best = |f: &dyn Fn() -> Scene| (0..3).map(|_| time(f())).fold(f64::INFINITY, f64::min);
+    let (a, b, c) = (best(&still), best(&moving), best(&showcase));
+    eprintln!("sphere still {:.3} s, sphere moving {:.3} s ({:.2}×), showcase {:.3} s", a, b, b / a, c);
+}
