@@ -110,7 +110,16 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::Brush(*k));
                 }
                 ui.separator();
-                for a in [Action::Symmetry, Action::MaskClear, Action::MaskInvert, Action::MaskFill, Action::BrushBigger, Action::BrushSmaller] {
+                for a in [
+                    Action::Symmetry,
+                    Action::TopoSymmetry,
+                    Action::FindTopoPairs,
+                    Action::MaskClear,
+                    Action::MaskInvert,
+                    Action::MaskFill,
+                    Action::BrushBigger,
+                    Action::BrushSmaller,
+                ] {
                     action_button(app, ui, a);
                 }
                 ui.separator();
@@ -119,6 +128,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
             });
+            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -165,6 +175,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                         }
                     }
                     ui.separator();
+                    action_button(app, ui, Action::StackedLayout);
                     if ui.button(tl!("Reset Panels")).clicked() {
                         app.layouts.reset(app.workspace);
                         app.status = tl!("Panels reset");
@@ -195,6 +206,14 @@ fn tab(ui: &mut egui::Ui, on: bool, label: String, tip: String) -> bool {
     r.clicked()
 }
 
+/// A toolbar toggle drawn as the suite's icon button (craft-ui `IconButton`, an icon of the suite
+/// set): `label` is its accessible name, `tip` its tooltip, `on` its selected look.
+pub(crate) fn icon_tab(ui: &mut egui::Ui, on: bool, icon: &'static str, label: String, tip: String) -> bool {
+    use craft_ui::contract::{Props as _, Show as _};
+    let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+    craft_ui::buttons::IconButton::new(spec).label(label).tooltip(tip).selected(on).id_salt(("modelcraft-toolbar", icon)).show(ui).clicked()
+}
+
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
@@ -207,25 +226,25 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             ui.separator();
             if app.workspace.models() {
-                for (m, a, l) in [
-                    (SelectMode::Object, Action::ModeObject, tl!("Object")),
-                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex")),
-                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge")),
-                    (SelectMode::Face, Action::ModeFace, tl!("Face")),
+                for (m, a, l, icon) in [
+                    (SelectMode::Object, Action::ModeObject, tl!("Object"), "square"),
+                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex"), "circle_filled"),
+                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge"), "slash"),
+                    (SelectMode::Face, Action::ModeFace, tl!("Face"), "triangle"),
                 ] {
-                    if tab(ui, app.mode == m, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
+                    if icon_tab(ui, app.mode == m, icon, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
                         app.act(&ctx, a);
                     }
                 }
                 ui.separator();
-                for (t, a, l) in [
-                    (Tool::Select, Action::ToolSelect, tl!("Select")),
-                    (Tool::Move, Action::ToolMove, tl!("Move")),
-                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate")),
-                    (Tool::Scale, Action::ToolScale, tl!("Scale")),
+                for (t, a, l, icon) in [
+                    (Tool::Select, Action::ToolSelect, tl!("Select"), "mouse_pointer_2"),
+                    (Tool::Move, Action::ToolMove, tl!("Move"), "move"),
+                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate"), "rotate_cw"),
+                    (Tool::Scale, Action::ToolScale, tl!("Scale"), "scaling"),
                 ] {
                     let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
-                    if tab(ui, app.tool == t, l, tip) {
+                    if icon_tab(ui, app.tool == t, icon, l, tip) {
                         app.act(&ctx, a);
                     }
                 }
@@ -247,12 +266,12 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             if app.workspace.models() {
                 let tip = format!("{} ({})", Action::ToggleSnap.label(), Action::ToggleSnap.shortcut_text(app));
-                if tab(ui, app.snap, tl!("Snap"), tip) {
+                if icon_tab(ui, app.snap, "snap", tl!("Snap"), tip) {
                     app.act(&ctx, Action::ToggleSnap);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tab(ui, app.quad, tl!("Four Views"), Action::ToggleQuad.label()) {
+                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), Action::ToggleQuad.label()) {
                     app.quad = !app.quad;
                 }
                 let nav = egui::ComboBox::from_id_salt("nav")
@@ -416,34 +435,45 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
+/// The status bar, as in the suite's apps: the status and the tool's hint on the left, measured
+/// numbers on the right, each a "name: value" item between thin dividers.
 pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let tris = app.doc.triangle_count();
-    egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
+    let frame = egui::Frame::NONE.fill(theme::chrome()).inner_margin(egui::Margin::symmetric(8, 3)).stroke(egui::Stroke::new(1.0, theme::divider()));
+    egui::Panel::bottom("status").frame(frame).show(ui, |ui| {
         ui.horizontal(|ui| {
-            let status = ui.label(RichText::new(&app.status).color(theme::text()));
+            let status = ui.label(RichText::new(&app.status).color(theme::text()).small());
             ui.ctx().accesskit_node_builder(status.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if let Some(hint) = crate::tool_hints::hint(app) {
                 ui.separator();
                 ui.label(RichText::new(hint).color(theme::text_dim()).small());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let dim = |s: String| RichText::new(s).color(theme::text_dim()).small();
+                let mut items: Vec<String> = Vec::new();
+                items.push(crate::tlf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
                 let ft: Vec<f32> = app.frame_times.iter().copied().collect();
                 if !ft.is_empty() {
                     let mean = ft.iter().sum::<f32>() / ft.len() as f32;
-                    ui.label(dim(crate::tlf!("{fps} fps", fps = format!("{:.0}", 1.0 / mean.max(1e-4)))));
+                    items.push(crate::tlf!("{fps} fps", fps = format!("{:.0}", 1.0 / mean.max(1e-4))));
                 }
-                match &app.gpu {
-                    Some(g) => ui.label(dim(g.rs.adapter.get_info().name)),
-                    None => ui.label(dim(tl!("no GPU"))),
-                };
-                ui.label(dim(crate::tlf!("{count} history steps", count = app.doc.undo.len())));
-                ui.label(dim(crate::tlf!("{count} triangles", count = group_digits(tris))));
-                if app.mode != SelectMode::Object && app.workspace.models() {
-                    ui.label(dim(crate::tlf!("{count} components selected", count = app.components.len())));
-                }
+                items.push(match &app.gpu {
+                    Some(g) => crate::tlf!("GPU: {name}", name = g.rs.adapter.get_info().name),
+                    None => tl!("no GPU"),
+                });
                 if let (Some(g), Some(_)) = (&app.gpu, &app.doc.sculpt) {
-                    ui.label(dim(crate::tlf!("upload {ms} ms", ms = format!("{:.2}", g.upload_ms))));
+                    items.push(crate::tlf!("upload {ms} ms", ms = format!("{:.2}", g.upload_ms)));
+                }
+                items.push(crate::tlf!("{count} history steps", count = app.doc.undo.len()));
+                if app.mode != SelectMode::Object && app.workspace.models() {
+                    items.push(crate::tlf!("{count} components selected", count = app.components.len()));
+                }
+                items.push(crate::tlf!("{count} triangles", count = group_digits(tris)));
+                // Right to left: the first item sits at the far right.
+                for (i, item) in items.into_iter().enumerate() {
+                    if i > 0 {
+                        ui.add(egui::Separator::default().vertical().spacing(10.0));
+                    }
+                    ui.label(RichText::new(item).color(theme::text_dim()).small());
                 }
             });
         });
@@ -462,44 +492,47 @@ pub fn group_digits(n: usize) -> String {
     out
 }
 
+/// A panel's body in its dock group. Its options sit in the group's tab row ([`panel_header`]).
 pub fn dock_panel(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
-    let idx = PanelId::ALL.iter().position(|x| *x == p).unwrap_or(0);
-    ui.horizontal(|ui| {
-        let header_id = egui::Id::unique(("panel-focus", idx));
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 44.0, 20.0), egui::Sense::hover());
-        let resp = ui.interact(rect, header_id, egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.label()));
-        // The tab above names the panel; the header shows the name while it has keyboard focus
-        // (F6 lands here), so the focus is visible.
-        if resp.has_focus() {
-            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, p.label().to_uppercase(), egui::FontId::proportional(11.0), theme::accent());
-        }
-        let menu = ui.menu_button("...", |ui| {
-            for (m, l) in [
-                (Move::Left, tl!("Dock Left")),
-                (Move::Right, tl!("Dock Right")),
-                (Move::Below, tl!("Dock Below the Viewport")),
-                (Move::Float, tl!("Float")),
-                (Move::Hide, tl!("Hide")),
-            ] {
-                if ui.button(l).clicked() {
-                    crate::dock::move_panel(app, p, m);
-                    ui.close();
-                }
-            }
-            for other in app.layouts.shown_panels(app.workspace).into_iter().filter(|o| *o != p) {
-                if ui.button(crate::tlf!("Tab With {panel}", panel = other.label())).clicked() {
-                    crate::dock::move_panel(app, p, Move::TabWith(other));
-                    ui.close();
-                }
-            }
-        });
-        set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
-    });
-    ui.add_space(2.0);
     panel_body(app, ui, p);
     ui.add_space(8.0);
-    ui.separator();
+}
+
+/// The panel's controls in its dock group's tab row: the keyboard focus target F6 lands on (it
+/// shows the panel's name while focused) and the options menu (Dock Left, Dock Right, Tab With …,
+/// Float, Hide), the keyboard path for every move a drag makes.
+pub fn panel_header(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
+    let idx = PanelId::ALL.iter().position(|x| *x == p).unwrap_or(0);
+    let header_id = egui::Id::unique(("panel-focus", idx));
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, ui.spacing().interact_size.y), egui::Sense::hover());
+    let resp = ui.interact(rect, header_id, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.label()));
+    let menu = ui.menu_button("...", |ui| {
+        for (m, l) in [
+            (Move::Left, tl!("Dock Left")),
+            (Move::Right, tl!("Dock Right")),
+            (Move::Below, tl!("Dock Below the Viewport")),
+            (Move::Float, tl!("Float")),
+            (Move::Hide, tl!("Hide")),
+        ] {
+            if ui.button(l).clicked() {
+                crate::dock::move_panel(app, p, m);
+                ui.close();
+            }
+        }
+        for other in app.layouts.shown_panels(app.workspace).into_iter().filter(|o| *o != p) {
+            if ui.button(crate::tlf!("Tab With {panel}", panel = other.label())).clicked() {
+                crate::dock::move_panel(app, p, Move::TabWith(other));
+                ui.close();
+            }
+        }
+    });
+    set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
+    // F6 lands on the focus target; its ring goes round the options button, so the focus shows.
+    if resp.has_focus() {
+        let ring = menu.response.rect.union(rect).expand(1.0);
+        ui.painter().rect_stroke(ring, 3.0, egui::Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+    }
 }
 
 pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
@@ -523,7 +556,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     let p = ui.painter();
     let c = rect.center();
-    let blue = Color32::from_rgb(120, 180, 240);
+    let blue = theme::readable(Color32::from_rgb(120, 180, 240));
     match &o.kind {
         ObjectKind::Group => {
             p.rect_stroke(rect.shrink(2.0), 1.0, egui::Stroke::new(1.2, theme::text_dim()), egui::StrokeKind::Inside);
@@ -537,12 +570,12 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
             }
         }
         ObjectKind::SmoothCage { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.circle_stroke(c, 5.0, egui::Stroke::new(1.2, g));
             p.circle_filled(c, 2.0, g);
         }
         ObjectKind::Array { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             for dx in [-4.0, 0.0, 4.0] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.5, 8.0)),
@@ -553,7 +586,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
             }
         }
         ObjectKind::Symmetry { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.line_segment([c + egui::vec2(0.0, -6.0), c + egui::vec2(0.0, 6.0)], egui::Stroke::new(1.0, g));
             p.rect_stroke(
                 egui::Rect::from_center_size(c + egui::vec2(-3.5, 0.0), egui::vec2(5.0, 8.0)),
@@ -570,13 +603,13 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Field { .. } => {
             // A soft disc: strong in the middle, fading out.
-            let t = Color32::from_rgb(110, 210, 200);
+            let t = theme::readable(Color32::from_rgb(110, 210, 200));
             p.circle_stroke(c, 5.0, egui::Stroke::new(1.0, t.gamma_multiply(0.5)));
             p.circle_filled(c, 2.5, t);
         }
         ObjectKind::CloneModifier { .. } => {
             // Three squares that grow: a change that ramps along the clones.
-            let o = Color32::from_rgb(240, 170, 90);
+            let o = theme::readable(Color32::from_rgb(240, 170, 90));
             for (dx, s) in [(-4.0, 2.0), (0.0, 3.0), (4.0, 4.0)] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(s, s)),
@@ -588,7 +621,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Generator { .. } => {
             // Two squares with a plus between them: meshes joined into one.
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             for dx in [-4.0, 4.0] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(4.0, 7.0)),
@@ -601,14 +634,14 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Cloner { .. } => {
             // Three small squares: one source, many clones.
-            let o = Color32::from_rgb(240, 170, 90);
+            let o = theme::readable(Color32::from_rgb(240, 170, 90));
             for dx in [-4.0, 0.0, 4.0] {
                 p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 3.0)), 0.0, o);
             }
         }
         ObjectKind::SplineGenerator { .. } => {
             // A profile and the surface it makes.
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.circle_stroke(c + egui::vec2(0.0, -3.5), 2.5, egui::Stroke::new(1.2, g));
             p.line_segment([c + egui::vec2(-2.5, -3.5), c + egui::vec2(-4.0, 4.5)], egui::Stroke::new(1.0, g));
             p.line_segment([c + egui::vec2(2.5, -3.5), c + egui::vec2(4.0, 4.5)], egui::Stroke::new(1.0, g));
@@ -616,25 +649,25 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Spline { .. } => {
             // A curve with a handle.
-            let k = Color32::from_rgb(130, 200, 240);
+            let k = theme::readable(Color32::from_rgb(130, 200, 240));
             let pts: Vec<egui::Pos2> = (0..=10).map(|j| c + egui::vec2(j as f32 - 5.0, -(j as f32 * 0.63).sin() * 4.0)).collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.4, k)));
             p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(-5.0, 0.0), egui::vec2(3.0, 3.0)), 0.0, k);
         }
         ObjectKind::Deformer { .. } => {
-            let m = Color32::from_rgb(200, 140, 230);
+            let m = theme::readable(Color32::from_rgb(200, 140, 230));
             let pts: Vec<egui::Pos2> = (0..=10).map(|k| c + egui::vec2(k as f32 - 5.0, (k as f32 * 1.2).sin() * 3.0)).collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.4, m)));
         }
         ObjectKind::Joint { .. } => {
             // A bone: a small circle with a line.
-            let j = Color32::from_rgb(115, 205, 240);
+            let j = theme::readable(Color32::from_rgb(115, 205, 240));
             p.circle_stroke(c + egui::vec2(-3.0, 3.0), 2.5, egui::Stroke::new(1.2, j));
             p.line_segment([c + egui::vec2(-1.0, 1.0), c + egui::vec2(5.0, -5.0)], egui::Stroke::new(1.4, j));
         }
         ObjectKind::Hair { .. } => {
             // Hair: three curved strands.
-            let k = Color32::from_rgb(215, 170, 110);
+            let k = theme::readable(Color32::from_rgb(215, 170, 110));
             for dx in [-4.0f32, 0.0, 4.0] {
                 let pts: Vec<egui::Pos2> = (0..=6).map(|j| c + egui::vec2(dx + (j as f32 * 0.6).sin() * 1.5, 5.0 - j as f32 * 1.6)).collect();
                 p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, k)));
@@ -642,14 +675,14 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::PointDeformer { .. } => {
             // A stack deformer: a small grid.
-            let g = Color32::from_rgb(200, 140, 230);
+            let g = theme::readable(Color32::from_rgb(200, 140, 230));
             p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)), 0.0, egui::Stroke::new(1.2, g), egui::StrokeKind::Inside);
             p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0)], egui::Stroke::new(1.0, g));
             p.line_segment([c + egui::vec2(0.0, -5.0), c + egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, g));
         }
         ObjectKind::Skin { .. } => {
             // A skin: two linked circles.
-            let k = Color32::from_rgb(240, 200, 120);
+            let k = theme::readable(Color32::from_rgb(240, 200, 120));
             p.circle_stroke(c + egui::vec2(-2.5, 0.0), 3.0, egui::Stroke::new(1.2, k));
             p.circle_stroke(c + egui::vec2(2.5, 0.0), 3.0, egui::Stroke::new(1.2, k));
         }
@@ -661,7 +694,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         ObjectKind::Light { .. } | ObjectKind::Camera { .. } => crate::stage_ui::badge(p, c, &o.kind),
         ObjectKind::Sim { .. } => {
             // A simulation: a falling dot over a small arc.
-            let t = Color32::from_rgb(120, 220, 200);
+            let t = theme::readable(Color32::from_rgb(120, 220, 200));
             p.circle_filled(c + egui::vec2(0.0, -3.0), 2.0, t);
             p.line_segment([c + egui::vec2(-5.0, 5.0), c + egui::vec2(5.0, 5.0)], egui::Stroke::new(1.2, t));
         }
@@ -787,7 +820,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Coordinates) {
         // Transform.
-        egui::CollapsingHeader::new(tl!("Transform")).default_open(true).show(ui, |ui| {
+        crate::theme::Section::new(tl!("Transform")).default_open(true).show(ui, |ui| {
             let mut t = obj.transform;
             let mut euler = t.euler_degrees();
             let per = app.unit.per_metre();
@@ -812,11 +845,11 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
         match &obj.kind {
             ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => {
-                egui::CollapsingHeader::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
+                crate::theme::Section::new(tl!("Shape")).default_open(true).show(ui, |ui| primitive_fields(app, ui, id, *primitive));
             }
             ObjectKind::SmoothCage { levels, render_levels } => {
                 let render_levels = *render_levels;
-                egui::CollapsingHeader::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
+                crate::theme::Section::new(tl!("Smooth Cage")).default_open(true).show(ui, |ui| {
                     let mut l = *levels;
                     ui.horizontal(|ui| {
                         ui.label(tl!("Levels"));
@@ -849,47 +882,47 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 });
             }
             ObjectKind::Array { array } => {
-                egui::CollapsingHeader::new(tl!("Array")).default_open(true).show(ui, |ui| crate::generator_ui::array_fields(app, ui, id, *array));
+                crate::theme::Section::new(tl!("Array")).default_open(true).show(ui, |ui| crate::generator_ui::array_fields(app, ui, id, *array));
             }
             ObjectKind::Symmetry { axis, weld } => {
-                egui::CollapsingHeader::new(tl!("Symmetry")).default_open(true).show(ui, |ui| crate::generator_ui::symmetry_fields(app, ui, id, *axis, *weld));
+                crate::theme::Section::new(tl!("Symmetry")).default_open(true).show(ui, |ui| crate::generator_ui::symmetry_fields(app, ui, id, *axis, *weld));
             }
             ObjectKind::Generator { generator } => {
-                egui::CollapsingHeader::new(crate::procedural_ui::generator_label(generator.kind()))
+                crate::theme::Section::new(crate::procedural_ui::generator_label(generator.kind()))
                     .default_open(true)
                     .show(ui, |ui| crate::procedural_ui::fields(app, ui, id, generator));
             }
             ObjectKind::SplineGenerator { generator } => {
-                egui::CollapsingHeader::new(crate::spline_gen_ui::kind_label(generator.kind()))
+                crate::theme::Section::new(crate::spline_gen_ui::kind_label(generator.kind()))
                     .default_open(true)
                     .show(ui, |ui| crate::spline_gen_ui::fields(app, ui, id, generator));
             }
             ObjectKind::Spline { source, tess } => {
-                egui::CollapsingHeader::new(tl!("Spline")).default_open(true).show(ui, |ui| crate::spline_ui::fields(app, ui, id, source, *tess));
+                crate::theme::Section::new(tl!("Spline")).default_open(true).show(ui, |ui| crate::spline_ui::fields(app, ui, id, source, *tess));
             }
             ObjectKind::Field { field } => {
-                egui::CollapsingHeader::new(tl!("Falloff Field")).default_open(true).show(ui, |ui| crate::field_ui::fields(app, ui, id, field));
+                crate::theme::Section::new(tl!("Falloff Field")).default_open(true).show(ui, |ui| crate::field_ui::fields(app, ui, id, field));
             }
             ObjectKind::CloneModifier { modifier, target } => {
-                egui::CollapsingHeader::new(tl!("Clone Modifier"))
+                crate::theme::Section::new(tl!("Clone Modifier"))
                     .default_open(true)
                     .show(ui, |ui| crate::modifier_ui::fields(app, ui, id, modifier.clone(), *target));
                 crate::field_layers_ui::list(app, ui, id);
             }
             ObjectKind::Cloner { cloner, target } => {
-                egui::CollapsingHeader::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
+                crate::theme::Section::new(tl!("Clones")).default_open(true).show(ui, |ui| crate::clone_ui::fields(app, ui, id, *cloner, *target));
             }
             ObjectKind::Deformer { deformer, limits, target, .. } => {
-                egui::CollapsingHeader::new(actions::deformer_label(deformer.kind()))
+                crate::theme::Section::new(actions::deformer_label(deformer.kind()))
                     .default_open(true)
                     .show(ui, |ui| crate::deformer_params_ui::fields(app, ui, id, deformer.clone(), *limits, *target));
                 crate::field_layers_ui::list(app, ui, id);
             }
             ObjectKind::Light { light } => {
-                egui::CollapsingHeader::new(tl!("Light")).default_open(true).show(ui, |ui| crate::stage_ui::light_fields(app, ui, id, light));
+                crate::theme::Section::new(tl!("Light")).default_open(true).show(ui, |ui| crate::stage_ui::light_fields(app, ui, id, light));
             }
             ObjectKind::Camera { camera } => {
-                egui::CollapsingHeader::new(tl!("Camera")).default_open(true).show(ui, |ui| crate::stage_ui::camera_fields(app, ui, id, camera));
+                crate::theme::Section::new(tl!("Camera")).default_open(true).show(ui, |ui| crate::stage_ui::camera_fields(app, ui, id, camera));
             }
             _ => {}
         }
@@ -906,7 +939,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 | ObjectKind::Instance { .. }
         )
     {
-        egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
+        crate::theme::Section::new(tl!("Material")).default_open(false).show(ui, |ui| {
         if obj.material.graph.is_some() {
             // The graph's surface node decides these where it renders; say so where they are.
             ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::text_dim()));
@@ -973,7 +1006,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object)
         && let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count()))
     {
-        egui::CollapsingHeader::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
+        crate::theme::Section::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
             ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));
             ui.label(crate::tlf!("{count} triangles", count = group_digits(tris)));
             ui.horizontal_wrapped(|ui| {
@@ -992,7 +1025,7 @@ fn history(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
     let evaluated = app.doc.eval.evaluate(&app.doc.scene, id);
     let errors: Vec<_> = evaluated.errors.into_iter().chain(evaluated.warnings).collect();
-    egui::CollapsingHeader::new(tl!("Build History")).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Build History")).default_open(true).show(ui, |ui| {
         let base = match &obj.kind {
             ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => crate::tlf!("Source: {shape}", shape = primitive.kind().replace('_', " ")),
             _ => tl!("Source: stored mesh"),
@@ -1014,7 +1047,7 @@ fn history(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     app.run(Command::EnableStep { id, index: i, enabled: on });
                 }
                 if let Some(e) = err {
-                    ui.label(RichText::new("!").strong().color(Color32::from_rgb(240, 180, 60))).on_hover_text(&e.message);
+                    ui.label(RichText::new("!").strong().color(theme::readable(theme::palette().warn))).on_hover_text(&e.message);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let x = ui.small_button("x");
@@ -1330,6 +1363,8 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    ui.separator();
+    crate::texture_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1360,6 +1395,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);
     if app.about {
