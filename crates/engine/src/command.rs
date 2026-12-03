@@ -387,7 +387,10 @@ pub enum Command {
     /// `crease_angle` degrees, or marked hard), its borders and the guide edges `guides` (edge
     /// numbers of the evaluated mesh). It aims for `target_faces` faces, or for edges of
     /// `edge_length` when `target_faces` is 0; `symmetry` makes the result mirror-symmetric across
-    /// the object's X = 0 plane. The source stays as it is.
+    /// the object's X = 0 plane. `density` scales the edge length by region (from the sculpt
+    /// mask, the vertex colours' lightness or one weight a vertex), and the curves of the spline
+    /// objects `guide_splines`, projected onto the surface, become edge loops too. The source
+    /// stays as it is. See [`crate::quad_remesh`].
     QuadRemesh {
         id: ObjectId,
         #[serde(default = "default_quad_faces")]
@@ -400,6 +403,10 @@ pub enum Command {
         guides: Vec<u32>,
         #[serde(default)]
         symmetry: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        density: Option<modelcraft_ops::quad_remesh::DensitySpec>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guide_splines: Vec<ObjectId>,
     },
     /// Extrude the faces `faces` of the mesh object `id` along the spline object `spline` (its
     /// first curve, as placed in the scene): the curve is taken into the mesh's space, its start
@@ -706,7 +713,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
     (
         "quad_remesh",
-        "New object: the surface rebuilt as quads following its shape, creases and guide edges: id, target_faces? (2000), edge_length? (used when target_faces is 0), crease_angle? (35 degrees), guides? (edges), symmetry? (across X = 0)",
+        "New object: the surface rebuilt as quads following its shape, creases, guide edges and guide splines: id, target_faces? (2000), edge_length? (used when target_faces is 0), crease_angle? (35 degrees), guides? (edges), symmetry? (across X = 0), density? {source (mask, vertex_color, weights), weights? (one a vertex, 0..1), strength? (0..1, 1), invert?, range? (1..4, 2)}, guide_splines? (spline objects)",
     ),
     (
         "transfer_attributes",
