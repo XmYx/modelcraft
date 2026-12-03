@@ -109,6 +109,44 @@ fn default_iterations() -> u32 {
 fn default_tolerance() -> f32 {
     1e-4
 }
+fn shake_frequency() -> f32 {
+    4.0
+}
+
+/// Largest shake offset, in units.
+pub const MAX_SHAKE_DISTANCE: f32 = 1e4;
+/// Largest shake turn, in degrees.
+pub const MAX_SHAKE_TURN: f32 = 360.0;
+/// Largest shake in size (a fraction; the size never reaches zero).
+pub const MAX_SHAKE_SCALE: f32 = 0.95;
+/// Most changes a second.
+pub const MAX_SHAKE_FREQUENCY: f32 = 240.0;
+
+/// A number in -1..1 for `seed`, `channel` and the whole step `k`, the same every time.
+fn shake_lattice(seed: u32, channel: u32, k: i64) -> f32 {
+    fn mix(mut z: u64) -> u64 {
+        // SplitMix64's finaliser.
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    let h = mix(mix(mix(u64::from(seed)) ^ u64::from(channel)) ^ k as u64);
+    (h >> 40) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+}
+
+/// Smooth noise in -1..1 over time `t` (in steps): values at whole steps, eased between.
+pub fn shake_noise(seed: u32, channel: u32, t: f64) -> f32 {
+    if !t.is_finite() {
+        return 0.0;
+    }
+    let i = t.floor();
+    let f = (t - i) as f32;
+    let k = i as i64;
+    let (a, b) = (shake_lattice(seed, channel, k), shake_lattice(seed, channel, k.wrapping_add(1)));
+    let s = f * f * (3.0 - 2.0 * f);
+    a + (b - a) * s
+}
 
 /// An object a constraint follows, with its share and its offset.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +324,22 @@ pub enum ConstraintKind {
         path: String,
         expr: String,
     },
+    /// The target shakes about where it would otherwise be: up to `position` units along each
+    /// axis, `rotation` degrees about each axis and `scale` (a fraction) in size, changing
+    /// smoothly `frequency` times a second. The shake depends only on `seed` and the frame, so
+    /// scrubbing, rendering and replaying give the same motion. The weight scales it.
+    Shake {
+        #[serde(default)]
+        seed: u32,
+        #[serde(default)]
+        position: Vec3,
+        #[serde(default)]
+        rotation: Vec3,
+        #[serde(default)]
+        scale: f32,
+        #[serde(default = "shake_frequency")]
+        frequency: f32,
+    },
 }
 
 impl ConstraintKind {
@@ -301,6 +355,7 @@ impl ConstraintKind {
             ConstraintKind::Path { .. } => "Path",
             ConstraintKind::Driven { .. } => "Driven key",
             ConstraintKind::Expression { .. } => "Expression",
+            ConstraintKind::Shake { .. } => "Shake",
         }
     }
     pub fn sources(&self) -> &[Source] {
@@ -482,7 +537,7 @@ impl Constraints {
                 ConstraintKind::SplineIk { spline, .. } => *spline != id,
                 ConstraintKind::Driven { driver, .. } => *driver != id,
                 ConstraintKind::Path { spline, .. } => *spline != id,
-                ConstraintKind::Expression { .. } => true,
+                ConstraintKind::Expression { .. } | ConstraintKind::Shake { .. } => true,
                 ConstraintKind::Aim { sources, up_object, .. } => {
                     if *up_object == Some(id) {
                         *up_object = None;
@@ -645,6 +700,13 @@ fn sanitize(c: &mut Constraint) {
         ConstraintKind::Expression { path, expr } => {
             truncate(path, attr::MAX_PATH);
             truncate(expr, modelcraft_anim::expr::MAX_SOURCE);
+        }
+        ConstraintKind::Shake { position, rotation, scale, frequency, .. } => {
+            let amount = |v: f32, max: f32| if v.is_finite() { v.abs().min(max) } else { 0.0 };
+            *position = Vec3::from_array(position.to_array().map(|v| amount(v, MAX_SHAKE_DISTANCE)));
+            *rotation = Vec3::from_array(rotation.to_array().map(|v| amount(v, MAX_SHAKE_TURN)));
+            *scale = amount(*scale, MAX_SHAKE_SCALE);
+            *frequency = if frequency.is_finite() { frequency.clamp(0.0, MAX_SHAKE_FREQUENCY) } else { shake_frequency() };
         }
         ConstraintKind::Path { position, aim, up, up_vector, .. } => {
             *position = if position.is_finite() { position.clamp(-MAX_PATH_POSITION, MAX_PATH_POSITION) } else { 0.0 };
@@ -886,6 +948,7 @@ impl Scene {
                 io.reads.push((*driver, chan_of(driver_path)));
                 io.writes.push((t, chan_of(path)));
             }
+            ConstraintKind::Shake { .. } => io.writes.extend([(t, Chan::Translate), (t, Chan::Rotate), (t, Chan::Scale)]),
             ConstraintKind::Expression { path, .. } => {
                 if let Some(Ok(e)) = f.parsed.get(&c.id) {
                     for v in e.variables() {
@@ -1204,6 +1267,17 @@ impl Scene {
                 let input = self.attr(*driver, driver_path).ok_or_else(|| format!("its driver has no attribute {driver_path:?}"))?;
                 let value = curve.eval(input).ok_or("its curve has no keys")?;
                 return self.set_attr(c.target, path, value).map_err(|e| e.to_string());
+            }
+            ConstraintKind::Shake { seed, position, rotation, scale, frequency } => {
+                let fps = self.anim.time.fps;
+                let t = if fps > 0.0 { self.anim.frame / fps * f64::from(*frequency) } else { 0.0 };
+                let n = |channel: u32| shake_noise(*seed, channel, t);
+                let moved = Vec3::new(n(0), n(1), n(2)) * *position * w;
+                let turned = Vec3::new(n(3), n(4), n(5)) * *rotation * w;
+                next.translation = now.translation + moved;
+                let q = Quat::from_euler(glam::EulerRot::XYZ, turned.x.to_radians(), turned.y.to_radians(), turned.z.to_radians());
+                next.rotation = (now.rotation * q).normalize();
+                next.scale = now.scale * (1.0 + n(6) * *scale * w);
             }
             ConstraintKind::Expression { path, expr } => {
                 let e = match f.parsed.get(&c.id) {
