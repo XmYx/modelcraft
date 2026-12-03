@@ -73,6 +73,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
+| Add Muscle Between Selected, thickness, bulge, slide, Use Current Length as Rest | muscle systems, skin sliding | Generic words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
@@ -190,3 +191,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Reference File…, Reload References, Make Reference Local, Show Reference as Boxes, Unload Reference (proxies) | file referencing, external references and stand-ins | Generic words ("reference", "proxy" in its plain sense); the references' own product terms for referenced scenes are not used as labels | Use |
 | Subdivide Smooth Cages on the GPU | drawing subdivided cages with the graphics card | Plain description | Use |
 | Live Link; Send to Live Link, Follow Referenced File, Follow changes to the file | links between applications | Generic words; the references' own bridge product names are not used | Use |
+| Subsurface, Subsurface colour, Subsurface distance, Distance by colour, Scatter direction; Material Preset: Skin, Marble, Milk, Jade wax | subsurface scattering weight, colour, radius, radius scale and anisotropy in production surface shaders; ready-made translucent materials | Generic words ("subsurface scattering" is the optics term); the reference products' parameter names (radius, scale, anisotropy) avoided as labels; preset names are the substances | Use |

@@ -8,6 +8,7 @@
 
 #[macro_use]
 mod i18n;
+mod action_icons;
 mod actions;
 mod agents;
 mod anim_ui;
@@ -164,6 +165,8 @@ mod material_editor;
 mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
+#[cfg(test)]
+mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
 mod matgraph_canvas_ui_tests;
@@ -186,6 +189,8 @@ mod modifier_ui;
 mod modifier_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
+#[cfg(test)]
+mod muscle_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
