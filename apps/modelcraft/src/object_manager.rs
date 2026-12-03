@@ -505,6 +505,26 @@ fn selection_sets(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.selection = s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
                     app.status = crate::tlf!("Selected the set {name}", name = s.name);
                 }
+                crate::context_menu::attach(ui, &r, |ui| {
+                    if ui.button(tl!("Select")).clicked() {
+                        app.selection = s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
+                        app.status = crate::tlf!("Selected the set {name}", name = s.name);
+                        ui.close();
+                    }
+                    if ui.button(tl!("Add to Selection")).clicked() {
+                        for id in s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()) {
+                            if !app.selection.contains(&id) {
+                                app.selection.push(id);
+                            }
+                        }
+                        app.status = crate::tlf!("Added the set {name} to the selection", name = s.name);
+                        ui.close();
+                    }
+                    if ui.button(tl!("Remove Set")).clicked() {
+                        remove = Some(i);
+                        ui.close();
+                    }
+                });
                 let x = ui.small_button("×");
                 ui.ctx().accesskit_node_builder(x.id, |n| n.set_label(crate::tlf!("Remove set {name}", name = s.name)));
                 if x.clicked() {

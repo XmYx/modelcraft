@@ -57,6 +57,8 @@ mod constraint_ui;
 mod constraint_ui_tests;
 mod context_menu;
 #[cfg(test)]
+mod context_menu_more_tests;
+#[cfg(test)]
 mod context_menu_tests;
 mod coord_ui;
 #[cfg(test)]

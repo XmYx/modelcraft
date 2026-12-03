@@ -475,6 +475,40 @@ fn presets(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
 }
 
 /// The Layers window: every layer with its Show, Render and Lock switches.
+/// A layer's context menu in the Layers window (on its name field): select what is on it, put
+/// the selection on it, switch it, delete it.
+fn layer_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scene::DisplayLayer) {
+    if ui.button(tl!("Select Objects on Layer")).clicked() {
+        app.selection = app.doc.scene.objects().iter().filter(|o| o.layer == Some(l.id)).map(|o| o.id).collect();
+        app.components.clear();
+        ui.close();
+    }
+    if !app.selection.is_empty() && ui.button(tl!("Move Selection to Layer")).clicked() {
+        let ids = app.selection.clone();
+        org(app, O::AssignLayer { ids, layer: Some(l.id) });
+        ui.close();
+    }
+    ui.separator();
+    let flip = |visible: Option<bool>, render: Option<bool>, locked: Option<bool>| O::EditLayer { id: l.id, name: None, color: None, visible, render, locked };
+    if ui.button(if l.visible { tl!("Hide Layer") } else { tl!("Show Layer") }).clicked() {
+        org(app, flip(Some(!l.visible), None, None));
+        ui.close();
+    }
+    if ui.button(if l.render { tl!("Leave Layer out of Renders") } else { tl!("Render Layer") }).clicked() {
+        org(app, flip(None, Some(!l.render), None));
+        ui.close();
+    }
+    if ui.button(if l.locked { tl!("Unlock Layer") } else { tl!("Lock Layer") }).clicked() {
+        org(app, flip(None, None, Some(!l.locked)));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(tl!("Delete Layer")).clicked() {
+        org(app, O::RemoveLayer { id: l.id });
+        ui.close();
+    }
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.organize.layers_open {
         return;
@@ -497,6 +531,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 if r.lost_focus() && name.trim() != l.name && !name.trim().is_empty() {
                     org(app, O::EditLayer { id: l.id, name: Some(name), color: None, visible: None, render: None, locked: None });
                 }
+                crate::context_menu::attach(ui, &r, |ui| layer_menu(app, ui, l));
                 for (label, on, which) in [(tl!("Show"), l.visible, 0), (tl!("Render"), l.render, 1), (tl!("Lock"), l.locked, 2)] {
                     let mut v = on;
                     let r = ui.checkbox(&mut v, label.clone());
