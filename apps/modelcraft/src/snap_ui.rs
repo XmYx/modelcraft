@@ -332,7 +332,7 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, cam: &modelcraft_render:
             egui::Align2::CENTER_TOP,
             tl!("Measure: click two points"),
             egui::FontId::proportional(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 }

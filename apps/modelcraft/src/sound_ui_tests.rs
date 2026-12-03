@@ -65,7 +65,10 @@ fn harness(path: &std::path::Path) -> Harness<'static, ModelApp> {
     app.sound.silent = true;
     app.anim.open = true;
     crate::sound_ui::link(&mut app, path);
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1600.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     crate::sound_ui::finish_loading(h.state_mut());
     h.run();

@@ -152,7 +152,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui) {
         for (name, n, tool) in rows {
             ui.horizontal(|ui| {
                 let text = format!("{name}: {n}");
-                ui.label(if n == 0 { RichText::new(text).color(theme::TEXT_DIM) } else { RichText::new(text) });
+                ui.label(if n == 0 { RichText::new(text).color(theme::text_dim()) } else { RichText::new(text) });
                 if let Some(t) = tool
                     && n > 0
                 {

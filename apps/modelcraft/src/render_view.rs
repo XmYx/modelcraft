@@ -542,7 +542,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             }
             if v.light == Light::Panorama {
                 let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
-                ui.label(RichText::new(shown).color(theme::TEXT_DIM));
+                ui.label(RichText::new(shown).color(theme::text_dim()));
                 if ui.button(tl!("Choose Panorama…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
@@ -566,10 +566,10 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         });
         let (done, target) = app.render_view.progress();
         ui.horizontal(|ui| {
-            let state = ui.label(RichText::new(&app.render_view.state).color(theme::TEXT));
+            let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
             ui.ctx().accesskit_node_builder(state.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if app.render_view.rendering() {
-                ui.label(RichText::new(crate::tlf!("{done} of {target} samples", done = done, target = target)).color(theme::TEXT_DIM));
+                ui.label(RichText::new(crate::tlf!("{done} of {target} samples", done = done, target = target)).color(theme::text_dim()));
             }
         });
         match &app.render_view.texture {
@@ -586,7 +586,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 });
             }
             None => {
-                ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::text_dim()));
             }
         }
         let layer = ui.layer_id();
@@ -619,7 +619,10 @@ mod tests {
         // Small and on the CPU, so the test is quick and the same everywhere.
         app.render_view = RenderView { width: 64, height: 48, samples: 4, device: Device::Cpu, ..RenderView::default() };
         app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
-        Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1500.0, 950.0))
+            .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
     /// A pass that finishes after Stop leaves the render stopped (it used to mark it running
