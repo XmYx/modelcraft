@@ -374,6 +374,31 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "f32_is_zero")]
         lift: f32,
     },
+    /// Pull each vertex out into a spike: the edges around it are cut `width` from it and the
+    /// vertex moves `distance` along its normal, with a fan of triangles up to it.
+    ExtrudeVertices {
+        verts: Vec<u32>,
+        width: f32,
+        distance: f32,
+    },
+    /// Extrude faces along a path (mesh space, relative to its first point, which goes to the
+    /// centre of the faces), resampled to `segments` rings; `twist` (degrees) and `taper` (end
+    /// scale) are spread along it by length. The path is stored, so the step replays without the
+    /// spline it was taken from.
+    ExtrudeAlongPath {
+        faces: Vec<u32>,
+        path: Arc<Vec<[f32; 3]>>,
+        #[serde(default = "eight")]
+        segments: u32,
+        #[serde(default, skip_serializing_if = "f32_is_zero")]
+        twist: f32,
+        #[serde(default = "one_f32")]
+        taper: f32,
+        #[serde(default = "yes", skip_serializing_if = "bool_is_true")]
+        caps: bool,
+        #[serde(default, skip_serializing_if = "bool_is_false")]
+        individual: bool,
+    },
     Inset {
         faces: Vec<u32>,
         amount: f32,
@@ -748,6 +773,14 @@ pub enum StepOp {
     },
 }
 
+fn eight() -> u32 {
+    8
+}
+
+fn one_f32() -> f32 {
+    1.0
+}
+
 fn one() -> u32 {
     1
 }
@@ -874,6 +907,8 @@ impl StepOp {
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
+            StepOp::ExtrudeVertices { .. } => "Extrude vertices",
+            StepOp::ExtrudeAlongPath { .. } => "Extrude along spline",
             StepOp::LoopCut { .. } => "Loop cut",
             StepOp::Merge { .. } => "Merge",
             StepOp::Weld { .. } => "Weld",
@@ -933,6 +968,8 @@ impl StepOp {
             StepOp::StitchUvs { edges, .. } => edges.len() * 4,
             StepOp::RelaxUvs { corners, .. } | StepOp::StraightenUvs { corners, .. } => corners.len() * 4,
             StepOp::SetUvs { uvs } => uvs.len() * 8,
+            StepOp::ExtrudeAlongPath { faces, path, .. } => faces.len() * 4 + path.len() * 12,
+            StepOp::ExtrudeVertices { verts, .. } => verts.len() * 4,
             StepOp::SetPositions { positions } => positions.len() * 12,
             StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,

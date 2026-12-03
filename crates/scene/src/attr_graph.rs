@@ -322,9 +322,75 @@ pub struct AttrGraph {
     pub links: Vec<GraphLink>,
     #[serde(default)]
     next_id: u64,
+    /// Groups of nodes in the editor (layout only): each node in at most one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<NodeGroup>,
 }
 
+/// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeGroup {
+    pub id: u64,
+    pub title: String,
+    pub nodes: Vec<u64>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+/// Most groups in a graph.
+pub const MAX_GROUPS: usize = 64;
+
 impl AttrGraph {
+    /// Put `ids` in a new group called `title` (out of any group they were in). Returns its id.
+    pub fn group(&mut self, ids: &[u64], title: &str) -> Result<u64, GraphError> {
+        let ids: Vec<u64> = ids.iter().copied().filter(|i| self.node(*i).is_some()).collect();
+        if ids.is_empty() {
+            return refuse("no nodes to group");
+        }
+        for g in &mut self.groups {
+            g.nodes.retain(|n| !ids.contains(n));
+        }
+        self.groups.retain(|g| !g.nodes.is_empty());
+        if self.groups.len() >= MAX_GROUPS {
+            return refuse(format!("a graph holds at most {MAX_GROUPS} groups"));
+        }
+        let id = self.groups.iter().map(|g| g.id).max().map_or(1, |m| m.saturating_add(1));
+        self.groups.push(NodeGroup { id, title: title.chars().take(64).collect(), nodes: ids, collapsed: false });
+        Ok(id)
+    }
+
+    /// Dissolve a group; its nodes stay.
+    pub fn ungroup(&mut self, id: u64) -> Result<(), GraphError> {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != id);
+        if self.groups.len() == before { refuse(format!("no group {id}")) } else { Ok(()) }
+    }
+
+    /// Collapse a group or open it, or give it a new title.
+    pub fn set_group(&mut self, id: u64, collapsed: Option<bool>, title: Option<&str>) -> Result<(), GraphError> {
+        let Some(g) = self.groups.iter_mut().find(|g| g.id == id) else { return refuse(format!("no group {id}")) };
+        if let Some(c) = collapsed {
+            g.collapsed = c;
+        }
+        if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            g.title = t.chars().take(64).collect();
+        }
+        Ok(())
+    }
+
+    /// Groups with members that exist, each node in one group, short titles, unique ids.
+    fn tidy_groups(&mut self) {
+        let live: BTreeSet<u64> = self.nodes.iter().map(|n| n.id).collect();
+        let mut taken = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        self.groups.truncate(MAX_GROUPS);
+        for g in &mut self.groups {
+            g.nodes.retain(|n| live.contains(n) && taken.insert(*n));
+            g.title = g.title.chars().take(64).collect();
+        }
+        self.groups.retain(|g| !g.nodes.is_empty() && ids.insert(g.id));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.links.is_empty()
     }
@@ -350,6 +416,7 @@ impl AttrGraph {
         let Some(i) = self.nodes.iter().position(|n| n.id == id) else { return refuse(format!("no node {id}")) };
         self.nodes.remove(i);
         self.links.retain(|l| l.from != id && l.to != id);
+        self.tidy_groups();
         Ok(())
     }
 
@@ -385,6 +452,29 @@ impl AttrGraph {
         }
         self.links.push(l);
         Ok(())
+    }
+
+    /// Add `nodes` and the `links` between them (`(from, output, to, input)`, indices into
+    /// `nodes`) all at once: either everything is added or nothing is. Returns the new ids in
+    /// the order of `nodes`. Used to paste and duplicate nodes as one step.
+    pub fn paste(&mut self, nodes: &[NodeKind], links: &[(usize, usize, usize, usize)]) -> Result<Vec<u64>, GraphError> {
+        if self.nodes.len().saturating_add(nodes.len()) > MAX_NODES {
+            return refuse(format!("a graph holds at most {MAX_NODES} nodes"));
+        }
+        if self.links.len().saturating_add(links.len()) > MAX_LINKS {
+            return refuse(format!("a graph holds at most {MAX_LINKS} links"));
+        }
+        let mut g = self.clone();
+        let mut ids = Vec::with_capacity(nodes.len());
+        for k in nodes {
+            ids.push(g.add(k.clone())?);
+        }
+        for &(from, output, to, input) in links {
+            let (Some(&from), Some(&to)) = (ids.get(from), ids.get(to)) else { return refuse("a pasted link names a node that is not pasted") };
+            g.link(GraphLink { from, output, to, input })?;
+        }
+        *self = g;
+        Ok(ids)
     }
 
     pub fn unlink(&mut self, to: u64, input: usize) -> Result<(), GraphError> {
@@ -435,6 +525,7 @@ impl AttrGraph {
             // `link` checks the ports and loops and keeps one link per input.
             let _ = self.link(l);
         }
+        self.tidy_groups();
     }
 
     /// Forget an object that left the scene.

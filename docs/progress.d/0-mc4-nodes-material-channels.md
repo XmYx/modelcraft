@@ -1,0 +1,1 @@
+| 2026-12-03 | Material editor channels: a Channels view in Material Nodes with the material's channels as a keyboard list, on/off switches, each channel's settings and a preview ball path traced on a worker thread (`modelcraft_render::preview::material_ball`); kittest by keyboard |

@@ -84,13 +84,14 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Learn where light comes from (Render View) | path guiding, light cache or irradiance-map style options (the references use product-specific names) | A plain description of what it does; no product name used | Use |
 | Resample direct light (Render View) | reservoir-based many-light options (the references use product-specific names for theirs) | A plain description of what it does; "ReSTIR" appears only in engineering notes as the name of the published technique, not in the interface | Use |
 | Denoise (Render View, `--denoise`) | denoiser options (the references name theirs after vendors) | A plain verb; the filters are named after their published papers in engineering notes only | Use |
-| Studio, Daylight, Panorama image (Render View lighting) | dome lights, physical sun-and-sky systems, HDRI lighting | Generic words; the references' product names for their skies and domes avoided | Use |
+| Studio, Daylight, Panorama image (Render View lighting); Physical sky (light object) | dome lights, physical sun-and-sky systems, HDRI lighting | Generic words; the references' product names for their skies and domes avoided | Use |
 | Mask, Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease | sculpt brushes | Generic sculpting verbs used across tools; no product-specific brush names (with trademarks or prefixes) used | Use |
 | Bend, Twist, Taper | deformers | Generic | Use |
 | Extrude, Inset, Bevel, Loop Cut, Merge, Weld, Subdivide, Triangulate | polygon tools | Generic modeling terms | Use |
 | Bevel width, Bevel segments, Bevel shape (Chamfer, Round), Bevel on (Both caps, Start cap, End cap; Front and back, Front, Back) | bevelled caps of the Extrude and Text generators | Generic modeling words; the references' option names for their caps are not used | Use |
 | Scripts (window and menu), Run Script, Run Selection, Output, Quick Scripts | script editors, script consoles and shelves of the references (their product names for them are avoided) | Generic words. A web search (2026-11-17) found no 3D software mark for "Quick Scripts"; the USPTO register itself was not queried, so treat this row as unconfirmed until a maintainer checks it | Use, pending that check |
 | Export UV Layout | UV snapshot / UV template export | Generic description; product terms avoided | Use |
+| Tree over Properties Layout | the reference modeller's standard panel arrangement | Generic description of the panels it stacks | Use |
 | Seams, Mark Seam, Clear Seam, Unwrap UVs, Pin | UV cutting and flattening tools | Generic modeling terms; no product-specific tool names used | Use |
 | Pack UV Islands, Project UVs, Planar, Box, Cylindrical, Spherical, Camera (projections) | UV layout and projection tools | Generic geometry terms; no product-specific tool names used | Use |
 | UV Editor, UV Vertex / Edge / Face / Island, Weld, Pin, Heat map | UV editor tools | Generic terms; product tool names avoided | Use |
@@ -106,7 +107,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
 | Paint Pin Weights, Cloth Pins, Brush radius, Brush strength, Pin weight, Set Weight of Selected Vertices, Pin Sculpt-Masked Cloth Vertices, Release Sculpt-Masked Cloth Vertices | holding cloth vertices softly or firmly, painted or typed | Plain verbs and nouns; no reference product's pin or weight tool names | Use |
 | Pushes rigid bodies | cloth that moves the rigid bodies it touches (two-way coupling) | Plain description; no reference product's coupling setting names | Use |
-| Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
+| Smoke, Fire, Buoyancy, Smoke weight, Smoke fade, Cooling, Burn rate, Ignition heat, Grid resolution, Render density, Glow | gas simulation | Generic physical words; the references' smoke and fire product and module names are not used | Use |
 | Rope, Pin the start, Pin the end | dynamic curves | Generic words; the references' rope and dynamic-curve tool names are not used | Use |
 | Liquid, Fills the mesh, Pours from the surface, Particle spacing, Viscosity, Swirl, Show as a surface | liquid simulation | Generic words; the references' fluid product and module names are not used | Use |
 | Soft Body, Keep volume, Keep shape, Inflate | soft-body simulation | Generic physical words; the references' soft-body tag and setting names are not used | Use |
@@ -131,6 +132,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Copy Attributes, Paste Attributes | attribute copy tools | Generic | Use |
 | Search objects | outliner filters | Generic | Use |
 | Tool Options (window), Slide, Spacing curve, Rows, Variation, Caps, Lift, Segments, Profile (Flat, Round, Custom), Bevel Vertices, Extrude Edges | per-tool settings pages and bevel/extrude/loop-cut parameters in the reference products | Plain modeling words; the reference products' option names avoided | Use |
+| Extrude Along Spline, Extrude Vertices; Twist (degrees), Scale at the end, Each face on its own, Spline (picker) | extruding faces along a curve and pulling a single vertex out in the reference products | Plain modeling words; the reference products' command names avoided | Use |
 | Knife, Knife by Numbers, Slice by Plane, Connect Vertices, Polygon Pen, Polygon by Numbers | knife / line cut, plane cut, connect, create-polygon tools | Plain verbs and nouns; the reference products' tool names avoided | Use |
 | Detach Faces, Duplicate Faces, Separate Shells, Combine Objects, Align, Distribute (Parts and Arrangement) | detach/extract, separate, combine and align/distribute tools | Plain verbs | Use |
 | Bridge Edge Loops, Grid Fill | bridge-loop and grid-fill tools | Generic modeling terms | Use |
@@ -149,6 +151,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Trim Surface with Curve, Cut Hole with Curve, Remove Trim; Trim (outline kept, a hole) | trimmed NURBS objects | Generic geometry words; "trim" is the plain word for cutting a surface back | Use |
 | Rebuild Surface; Rebuild degree U, Rebuild degree V, Rebuild points U, Rebuild points V | a NURBS surface re-approximated to a chosen degree and point count | "Rebuild" is the plain word for making it again from its own points | Use |
 | Stitch Selected Surfaces | surfaces joined into one mesh without cracks | "Stitch" is the plain word for joining along an edge | Use |
+| NURBS Blend, Blend NURBS Surfaces, Blend Surfaces; This edge, Other edge, Nearest, U start, U end, V start, V end, Tension | a surface between two surfaces' edges, tangent to both | Generic geometry words ("blend" for a surface joining two others smoothly) | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |
