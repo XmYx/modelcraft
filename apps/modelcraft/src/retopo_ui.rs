@@ -264,21 +264,40 @@ fn finish(app: &mut ModelApp) {
     }
 }
 
-/// Escape closes the window, then forgets the placed points, then stops the mode.
+/// The mode's keys, taken before the shortcuts: Escape closes the window, then forgets the placed
+/// points, then stops the mode; from the viewport, Enter makes a face of the placed points and
+/// Backspace takes the last one back.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
-    if !app.modeling.retopo.is_open() || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if !app.modeling.retopo.is_open() || ctx.text_edit_focused() {
         return false;
     }
-    let st = &mut app.modeling.retopo;
-    if st.numbers.take().is_some() {
+    let pressed = |k: egui::Key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    if pressed(egui::Key::Escape) {
+        let st = &mut app.modeling.retopo;
+        if st.numbers.take().is_some() {
+            return true;
+        }
+        if !st.points.is_empty() {
+            st.points.clear();
+            return true;
+        }
+        stop(app);
         return true;
     }
-    if !st.points.is_empty() {
-        st.points.clear();
+    // Enter and Backspace belong to a focused control; the mode takes them only from the viewport.
+    let on_viewport = ctx.memory(|m| m.focused()).is_none_or(|f| (0..4usize).any(|i| f == egui::Id::unique(("viewport", i))));
+    if !app.modeling.retopo.on || app.modeling.retopo.points.is_empty() || !on_viewport {
+        return false;
+    }
+    if pressed(egui::Key::Enter) {
+        finish(app);
         return true;
     }
-    stop(app);
-    true
+    if pressed(egui::Key::Backspace) {
+        app.modeling.retopo.points.pop();
+        return true;
+    }
+    false
 }
 
 // ---------------------------------------------------------------- the pointer
@@ -427,14 +446,6 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             add_point(app, reference, view, rect, at);
         }
     }
-    if resp.has_focus() {
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            finish(app);
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
-            app.modeling.retopo.points.pop();
-        }
-    }
     true
 }
 
@@ -450,7 +461,7 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
         for e in 0..m.edge_count().min(MAX_OVERLAY_EDGES) as u32 {
             let (a, b) = m.edge_vertices(e);
             if let (Some(pa), Some(pb)) = (to_screen(&cam, rect, w.transform_point3(m.position(a))), to_screen(&cam, rect, w.transform_point3(m.position(b)))) {
-                let colour = if m.is_boundary_edge(e) { theme::ACCENT } else { theme::SELECT };
+                let colour = if m.is_boundary_edge(e) { theme::accent() } else { theme::select() };
                 painter.line_segment([pa, pb], Stroke::new(1.2, colour));
             }
         }
@@ -458,14 +469,14 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
     let pts: Vec<Pos2> = app.modeling.retopo.points.iter().filter_map(|(_, p)| to_screen(&cam, rect, *p)).collect();
     for w in pts.windows(2) {
         if let [a, b] = w {
-            painter.line_segment([*a, *b], Stroke::new(1.5, theme::ACCENT));
+            painter.line_segment([*a, *b], Stroke::new(1.5, theme::accent()));
         }
     }
     if let (Some(last), Some(at)) = (pts.last(), hover) {
-        painter.line_segment([*last, at], Stroke::new(1.0, theme::TEXT_DIM));
+        painter.line_segment([*last, at], Stroke::new(1.0, theme::text_dim()));
     }
     for p in &pts {
-        painter.circle_filled(*p, 3.5, theme::SELECT);
+        painter.circle_filled(*p, 3.5, theme::select());
     }
 }
 

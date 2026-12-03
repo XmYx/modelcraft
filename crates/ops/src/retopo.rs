@@ -204,7 +204,8 @@ fn check_shape(ps: &[Vec3], size: f32) -> Result<(), OpError> {
     }
     let an = area_normal(ps);
     let perimeter: f32 = (0..n).map(|i| ps[i].distance(ps[(i + 1) % n])).sum();
-    if !(an.length() > perimeter * perimeter * 1e-4) {
+    let area = an.length();
+    if area.is_nan() || area <= perimeter * perimeter * 1e-4 {
         return invalid("the corners lie on a line: the face would have no area");
     }
     // A quad whose corners were placed out of order crosses over itself: two corners turn the
