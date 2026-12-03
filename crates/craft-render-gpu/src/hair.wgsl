@@ -488,7 +488,7 @@ fn fibre_step(cset: u32, f: Fibre, d: vec3<f32>) -> FibreStep {
                 if !ls.delta && params.strategy == 0u {
                     weight = power_heuristic(ls.pdf, fe.w);
                 }
-                direct = sanitize(fe.rgb * ls.radiance * (weight / ls.pdf));
+                direct = sanitize(fe.rgb * shadow_media(f.p, ls.wi, ls.distance) * ls.radiance * (weight / ls.pdf));
             }
         }
     }

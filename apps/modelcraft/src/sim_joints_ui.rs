@@ -134,7 +134,7 @@ pub fn fields(ui: &mut egui::Ui, r: &mut RigidSettings, owner: u64, bodies: &[(u
     ui.separator();
     ui.label(RichText::new(tl!("Collision groups")).strong());
     ui.label(RichText::new(tl!("Two bodies collide when each is in a group the other collides with")).color(theme::text_dim()).small());
-    egui::CollapsingHeader::new(tl!("Groups")).id_salt(("rigid-groups", owner)).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Groups")).id_salt(("rigid-groups", owner)).show(ui, |ui| {
         for g in 0..GROUPS {
             ui.horizontal(|ui| {
                 let bit = 1u16 << g;
