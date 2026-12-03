@@ -45,6 +45,7 @@ pub mod retarget;
 pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
+pub mod sculpt_insert;
 pub mod shots;
 pub mod sim;
 pub mod sim_bake;
@@ -172,6 +173,8 @@ mod retarget_tests;
 mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod sculpt_insert_tests;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]

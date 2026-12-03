@@ -234,6 +234,8 @@ impl Shared {
             | Command::QuadRemesh { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
             | Command::ExtrudeAlongSpline { .. }

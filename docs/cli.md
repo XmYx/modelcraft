@@ -106,6 +106,8 @@ Object ids are numbers (`info` prints them).
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
 | `transfer_attributes` | `id` (the mesh to change), `source` (another mesh), `positions?`, `normals?`, `sample?` (`closest`: the closest point of the source's surface in world space, the default; `order`: point by point and corner by corner, same topology), `max_distance?` (world units; points further keep their values). Stored as `set_positions` and `set_corner_normals` history steps, one undo step |
 | `sculpt_deform` | `id`, `deformer` (`{"kind": "bend", "angle": 45}`; also `twist {angle}`, `taper {amount}`, `shear {x, z}`, `bulge {amount}`, `squash {amount}`), `axis?` ([x, y, z], the object's Y when left out), `center?` (the middle of the mesh when left out): deforms the mesh being sculpted, as far as the mask allows, over the box that fits it; one undo step |
+| `sculpt_insert` | `id`, `part` (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`, or `{"object": id}` for a copy of a mesh object, brought to a box of side 1), `place` `{point, normal, size, turn?, lift?}` (object space; the part's +Y follows the normal, `turn` in degrees about it, `lift` in sizes above the surface; the size is capped at ten times the object), `symmetry?` (as a brush's): new shells in a new patch, one undo step |
+| `sculpt_tube` | `id`, `tube` `{points [[x,y,z]…] (up to 4096, object space), pressure? (one per point, 0..1), radius, segments? (3 to 64, 12), caps? (true)}`, `symmetry?`: a tube along the smoothed stroke as a new shell in a new patch, one undo step |
 | `sculpt_detail` | `id`, `op`: up, down (one detail level; the sculpted detail is kept as a displacement per level) |
 | `sculpt_topo_pairs` | `id`, `edge?` ([a, b], two vertex ids of an edge on the mirror line or across it), `axis?` (0 X, 1 Y, 2 Z; without an edge an edge on that plane through the origin is searched): finds each vertex's mirror partner from the mesh's connectivity; changes nothing, and fails with the count of unmatched vertices when the topology is not symmetric. Strokes then name the seed in `brush.symmetry.topo` (`{"a", "b", "across"?}`) |
 | `sculpt_morph` | `id`, `op`: `store` (keep the current shape as the morph target) · `clear` · `switch` (swap the shape and the target); the `restore` brush brings the surface back to the target |
@@ -423,6 +425,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_ik` | `end` (the chain's end joint), `goal?` (an object; a group is created at the end joint without it), `pole?`, `bones` (default 2), `solver` (auto, two_bone, fabrik, ccd), `name?` |
 | `set_driven_key` | `driver`, `driver_path`, `target`, `path`, `driver_value?`, `value?` (the attributes' current values without them): one key of the curve that maps the driver's value to the driven attribute |
 | `set_expression` | `target`, `path`, `expr` (empty removes it) |
+| `set_shake` | `target`, `position?` (`[x, y, z]` units, 0 to 10000), `rotation?` (`[x, y, z]` degrees, 0 to 360), `scale?` (fraction, 0 to 0.95), `frequency?` (changes a second, default 4), `seed?`: the object shakes about where it would be, the same for the same seed and frame; one per object, all amounts zero remove it |
 | `set_constraint` | `id`, `weight?` (0–1; the IK/FK blend of an IK constraint), `enabled?`, `name?`, `source_weights?`, `solver?`, `iterations?`, `pole?` (an object id, 0 for none) |
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
@@ -589,8 +592,11 @@ window's Export Library). Poses are saved with the project.
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
 model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
-prints one JSON line: device, size, samples, triangles, scene and render seconds, and million
-samples per second.
+prints one JSON line: device, size, samples, triangles, scene and render seconds, million
+samples per second (the samples actually taken), the mean samples per pixel, and, when asked
+for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and
+`time_limit_hit`, and `buckets` (size, order, buckets done of all). Rays per second are not
+counted: a sample is one camera path, whose rays vary with the bounces.
 
 | Option | Meaning |
 |---|---|
@@ -611,6 +617,12 @@ samples per second.
 | `--sun ELEVATION[,AZIMUTH]` | Daylight: a physical sky with the sun at these angles in degrees |
 | `--env FILE.hdr`, `--env-rotation DEG` | Light the scene with a Radiance HDR panorama, optionally turned |
 | `--seed N` | The same seed gives the same image |
+| `--adaptive` | Adaptive sampling: after `--min-samples`, a pixel whose estimated relative error (the larger of the standard error from its samples' variance and half the gap between its even and odd halves, over its mean luminance) is below `--noise-threshold` takes no more samples; the render ends when every pixel has stopped or `--samples` (now the most a pixel takes) is reached. CPU and GPU; resampled direct light (`--restir`) samples every pixel. Saved with a project as Render Settings ▸ Sampling |
+| `--noise-threshold X` | The relative error at which a pixel stops, 0.0001 to 1 (default 0.01, one percent); implies `--adaptive` |
+| `--min-samples N` | Samples every pixel takes before it may stop (default 16) |
+| `--time-limit SECONDS` | Stop at the end of the pass running when the time is up (passes start at one sample and grow, at most 16 on the CPU and 64 on the GPU; buckets: at the end of the bucket). With `--frames`, each frame gets the limit. The JSON says `time_limit_hit` and how many samples were done |
+| `--buckets SIZE` | Render the picture in square buckets of SIZE pixels (16 to 4096), each finished before the next starts: the same image, to the last bit, as without buckets for the same seed and samples. `--guiding`, `--splitting` and `--restir` need whole-image passes and render without buckets |
+| `--bucket-order spiral\|rows` | Buckets outward from the centre, ring by ring (default), or row by row |
 
 A project with light objects is lit by them alone; one without any is lit by a studio set-up (a
 soft sky and one key light sized to the scene) on a matte ground plane. A project with a render
@@ -654,13 +666,17 @@ encrypted: use a LAN or a VPN. The job carries the render options, the project o
 the `--env` panorama; every machine builds the scene from them and a machine whose scene comes
 out different (a linked file it does not have, another version of the program) is not used.
 `--guiding`, `--splitting` and `--denoise` act on this machine only: learning cannot be shared,
-and the filter runs once on the finished picture. `--frames` and `--restir viewport` are refused.
+and the filter runs once on the finished picture. `--frames`, `--restir viewport`, `--adaptive`,
+`--time-limit` and `--buckets` are refused (each decides as one render runs, which a farm splits).
+Films travel with each pixel's sample count (protocol version 3).
 A machine that fails or disappears costs only the piece it held.
 
 `modelcraft-cli render-bench [--scenes a,b] [--size N] [--spp 1,4,16] [--seeds N] [--reference N]
-[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting]` measures error against samples and time on the
+[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting] [--adaptive X [--min-samples N]]` measures error against samples and time on the
 benchmark scenes, each against its own converged reference, and prints one JSON line per scene and
-a table ([performance.md](performance.md) explains the protocol).
+a table ([performance.md](performance.md) explains the protocol). With `--adaptive X` each budget
+is the most samples a pixel takes, and the rows add `mean_spp`, the samples actually taken; compare
+the efficiency column (one over error times seconds) with a run without it for equal-time error.
 
 ## Baking maps
 
