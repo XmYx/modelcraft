@@ -122,19 +122,30 @@ fn settings_resample_convert_and_refuse_bad_values() {
     let mut d = Document::new();
     let s = ball(&mut d, Vec3::ZERO);
     let v = to_volume(&mut d, s, GridClass::Sdf);
-    let set = |id| VolumeCommand::Set { id, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None };
-    d.execute(Command::Volume(VolumeCommand::Set { voxel: Some(0.2), ..set(v) })).unwrap();
+    // `Set` with only the given fields (an enum variant takes no `..base`).
+    #[derive(Default)]
+    struct Fields {
+        iso: Option<f32>,
+        density: Option<f32>,
+        color: Option<[f32; 3]>,
+        voxel: Option<f32>,
+        mode: Option<GridClass>,
+    }
+    let set = |id, f: Fields| {
+        Command::Volume(VolumeCommand::Set { id, iso: f.iso, density: f.density, color: f.color, adaptivity: None, voxel: f.voxel, mode: f.mode })
+    };
+    d.execute(set(v, Fields { voxel: Some(0.2), ..Fields::default() })).unwrap();
     assert!((d.scene.volume(v).unwrap().grid.voxel() - 0.2).abs() < 1e-6);
-    d.execute(Command::Volume(VolumeCommand::Set { mode: Some(GridClass::Fog), ..set(v) })).unwrap();
+    d.execute(set(v, Fields { mode: Some(GridClass::Fog), ..Fields::default() })).unwrap();
     let fog = d.scene.volume(v).unwrap().clone();
     assert_eq!((fog.class(), fog.iso), (GridClass::Fog, 0.5));
-    d.execute(Command::Volume(VolumeCommand::Set { density: Some(4.0), color: Some([0.9, 0.5, 0.2]), ..set(v) })).unwrap();
+    d.execute(set(v, Fields { density: Some(4.0), color: Some([0.9, 0.5, 0.2]), ..Fields::default() })).unwrap();
     assert_eq!(d.scene.volume(v).unwrap().density, 4.0);
     assert!(d.eval.evaluate(&d.scene, v).mesh.face_count() > 0, "fog shows its surface at half density");
     let undo = d.undo.len();
-    assert!(d.execute(Command::Volume(VolumeCommand::Set { density: Some(-1.0), ..set(v) })).is_err());
-    assert!(d.execute(Command::Volume(VolumeCommand::Set { iso: Some(f32::NAN), ..set(v) })).is_err());
-    assert!(d.execute(Command::Volume(VolumeCommand::Set { voxel: Some(1e-5), ..set(v) })).is_err(), "too many voxels");
+    assert!(d.execute(set(v, Fields { density: Some(-1.0), ..Fields::default() })).is_err());
+    assert!(d.execute(set(v, Fields { iso: Some(f32::NAN), ..Fields::default() })).is_err());
+    assert!(d.execute(set(v, Fields { voxel: Some(1e-5), ..Fields::default() })).is_err(), "too many voxels");
     assert_eq!(d.undo.len(), undo);
     // A locked volume is not edited.
     d.execute(Command::SetLocked { ids: vec![v], locked: true }).unwrap();
