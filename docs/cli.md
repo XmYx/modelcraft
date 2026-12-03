@@ -379,6 +379,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
 | `follow_spline` | `target`, `spline` (a spline object), `position` (0 start … 1 end, by length; keyable as `constraint.<id>.position`), `follow` (default true: the `aim` axis, default z, points along the curve and `up`, default y, keeps up), `loops?` (positions past the ends wrap), `animate?` (key the position 0 → 1 from `start?` to `end?`, the playback range without them), `name?` |
 | `set_path` | `id`, `follow?`, `loops?`, `aim?`, `up?`, `spline?` |
+| `add_spline_ik` | `end` (the chain's end joint), `spline` (a spline object), `bones` (default 2), `start` (0 … 1 of the curve's length, where the root goes), `stretch?` (the bones scale so the end reaches the curve's end), `twist?` (degrees, spread from root to end), `name?` |
+| `set_ik` | `id`, `stretch?` (IK and spline IK), `start?` and `twist?` (spline IK), `limit?` (`{"joint": id, "min": [x, y, z], "max": [x, y, z]}` in degrees, a joint the IK turns), `clear_limit?` (a joint) |
 | `bake_simulation` | `meshes` (meshes with a baked rigid-body simulation), `step` (default 1), `keep?`: key each body's motion from its cache on its transform channels (base layer, in its parent's space), then switch the simulation off |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
@@ -457,6 +459,7 @@ One command, `organize`, with the operation in `op`: `{"cmd":"organize","op":"se
 |---|---|
 | `set_tag`, `remove_tag` | `ids`, `tag` (`display` + `mode`: auto, smooth, flat, wireframe, see_through, bounding_box; `render` + `visible`; `protection` + `position`, `rotation`, `scale`; `look_at` + `target`) or `kind` |
 | `add_layer`, `edit_layer`, `remove_layer`, `assign_layer` | `name`, `ids`, `id`, `color`, `visible`, `render`, `locked`, `layer` |
+| `set_display_color` | `ids`, `color` ([r,g,b] from 0 to 1; none: the material's colour): the viewport only, renders keep the material |
 | `set_user_attr`, `remove_user_attr` | `ids`, `name`, `value` (`{"type":"number","value":2.5}`; types number, switch, text, colour, vector) |
 | `save_preset`, `apply_preset`, `remove_preset` | `from`, `name`, `parts`, `index`, `ids` |
 | `set_pivot`, `pivot_to_center` | `ids`, `pivot` (object space), `keep_in_place` (default true) |

@@ -1,0 +1,1 @@
+| 2026-12-02 | Time clone modifier: the change grows by a set amount per second from a start time (steady spins and drifts without keys), capped at 86,400; Properties fields Start and Change per second; `time_grows_the_change_by_the_second_from_its_start` and the hostile-number and property tests cover it |
