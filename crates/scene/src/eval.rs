@@ -119,68 +119,53 @@ impl Evaluator {
         let Some(obj) = scene.get(id) else { return Evaluated::default() };
         let ObjectKind::Mesh { source, steps } = &obj.kind else { return Evaluated::default() };
         let cache = self.steps.entry(id).or_default();
-        if cache.rev != obj.rev {
-            // Keep the outputs of the leading steps that did not change.
-            cache.rev = obj.rev;
-            let same_source = cache.seen_source.as_ref().is_some_and(|s| same_source(s, source));
-            let keep = if same_source { cache.seen_steps.iter().zip(steps).take_while(|(a, b)| same_step(a, b)).count() } else { 0 };
-            cache.outputs.truncate(keep);
-            cache.errors.retain(|e| e.step < keep);
-            cache.warnings.retain(|e| e.step < keep);
-            if !same_source {
-                cache.source = None;
-                cache.seen_source = Some(source.clone());
-            }
-            cache.seen_steps = steps.clone();
-        }
-        let src = match &cache.source {
-            Some(s) => s.clone(),
-            None => {
-                let s = match source {
-                    Source::Mesh { mesh } => mesh.clone(),
-                    Source::Primitive { primitive } => match primitive.build() {
-                        Ok(m) => Arc::new(m),
-                        Err(e) => {
-                            cache.errors.push(StepError { step: usize::MAX, message: e.to_string() });
-                            Arc::new(PolyMesh::default())
-                        }
-                    },
-                };
-                cache.source = Some(s.clone());
-                s
-            }
-        };
         let want = upto.min(steps.len());
-        while cache.outputs.len() < want {
-            let i = cache.outputs.len();
-            let prev = cache.outputs.last().cloned().unwrap_or_else(|| src.clone());
-            let Some(step) = steps.get(i) else { break };
-            let out = if step.enabled && step.op.is_marker() {
-                // Nothing to compute: share the previous output instead of copying it.
-                prev
-            } else if step.enabled {
-                self.runs += 1;
-                let mut warned = Vec::new();
-                let result = run_step_warn(&prev, &step.op, &mut warned);
-                cache.warnings.extend(warned.into_iter().map(|message| StepError { step: i, message }));
-                match result {
-                    Ok(m) => Arc::new(m),
-                    Err(e) => {
-                        cache.errors.push(StepError { step: i, message: e.to_string() });
-                        prev
-                    }
-                }
-            } else {
-                prev
-            };
-            cache.outputs.push(out);
-        }
+        self.runs += advance(cache, obj.rev, source, steps, want);
+        let src = cache.source.clone().unwrap_or_default();
         let mesh = if want == 0 { src } else { cache.outputs.get(want - 1).cloned().unwrap_or(src) };
         Evaluated {
             mesh,
             errors: cache.errors.iter().filter(|e| e.step < want || e.step == usize::MAX).cloned().collect(),
             warnings: cache.warnings.iter().filter(|e| e.step < want).cloned().collect(),
             instances: None,
+        }
+    }
+
+    /// Bring the step chains of the mesh objects among `ids` and their descendants up to date,
+    /// several objects at once. A chain depends only on its own object's source and steps, so the
+    /// chains are independent: each one runs on one thread exactly as
+    /// [`Evaluator::steps_output`] would run it, and the results are the same as evaluating the
+    /// objects one after another. Call it before a loop that evaluates many objects (a render, the
+    /// viewport, `modelcraft-cli info`); chains already cached cost a revision check.
+    pub fn prepare(&mut self, scene: &Scene, ids: &[ObjectId]) {
+        use rayon::prelude::*;
+        // The objects asked for and everything under them (smooth cage inputs, meshes in groups).
+        let mut wanted = std::collections::HashSet::new();
+        let mut stack: Vec<(ObjectId, usize)> = ids.iter().map(|id| (*id, 0)).collect();
+        while let Some((id, depth)) = stack.pop() {
+            if depth <= crate::MAX_DEPTH && wanted.insert(id) {
+                stack.extend(scene.children(id).into_iter().map(|c| (c, depth + 1)));
+            }
+        }
+        let mut jobs: Vec<(ObjectId, StepCache, u64, &Source, &[Step])> = Vec::new();
+        for obj in scene.objects() {
+            if !wanted.contains(&obj.id) {
+                continue;
+            }
+            let ObjectKind::Mesh { source, steps } = &obj.kind else { continue };
+            let fresh = self.steps.get(&obj.id).is_some_and(|c| c.rev == obj.rev && c.source.is_some() && c.outputs.len() >= steps.len());
+            if !fresh {
+                let cache = self.steps.remove(&obj.id).unwrap_or_default();
+                jobs.push((obj.id, cache, obj.rev, source, steps.as_slice()));
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        let runs: u64 = jobs.par_iter_mut().map(|(_, cache, rev, source, steps)| advance(cache, *rev, source, steps, steps.len())).sum();
+        self.runs += runs;
+        for (id, cache, ..) in jobs {
+            self.steps.insert(id, cache);
         }
     }
 
@@ -678,6 +663,70 @@ fn apply_modifiers(scene: &Scene, id: ObjectId, seed: u32, set: &mut modelcraft_
         modifier.apply(set, &modelcraft_clone::Context { seed, time: seconds, target: point, weight: &weight });
     }
     problems
+}
+
+/// Bring `cache` up to `want` steps of an object with revision `rev`, `source` and `steps`:
+/// keep the outputs of leading steps that did not change and run the rest. Returns how many
+/// steps ran.
+fn advance(cache: &mut StepCache, rev: u64, source: &Source, steps: &[Step], want: usize) -> u64 {
+    if cache.rev != rev || cache.seen_source.is_none() {
+        // Keep the outputs of the leading steps that did not change.
+        cache.rev = rev;
+        let same_source = cache.seen_source.as_ref().is_some_and(|s| same_source(s, source));
+        let keep = if same_source { cache.seen_steps.iter().zip(steps).take_while(|(a, b)| same_step(a, b)).count() } else { 0 };
+        cache.outputs.truncate(keep);
+        cache.errors.retain(|e| e.step < keep);
+        cache.warnings.retain(|e| e.step < keep);
+        if !same_source {
+            cache.source = None;
+            cache.seen_source = Some(source.clone());
+        }
+        cache.seen_steps = steps.to_vec();
+    }
+    let src = match &cache.source {
+        Some(s) => s.clone(),
+        None => {
+            let s = match source {
+                Source::Mesh { mesh } => mesh.clone(),
+                Source::Primitive { primitive } => match primitive.build() {
+                    Ok(m) => Arc::new(m),
+                    Err(e) => {
+                        cache.errors.push(StepError { step: usize::MAX, message: e.to_string() });
+                        Arc::new(PolyMesh::default())
+                    }
+                },
+            };
+            cache.source = Some(s.clone());
+            s
+        }
+    };
+    let mut runs = 0;
+    let want = want.min(steps.len());
+    while cache.outputs.len() < want {
+        let i = cache.outputs.len();
+        let prev = cache.outputs.last().cloned().unwrap_or_else(|| src.clone());
+        let Some(step) = steps.get(i) else { break };
+        let out = if step.enabled && step.op.is_marker() {
+            // Nothing to compute: share the previous output instead of copying it.
+            prev
+        } else if step.enabled {
+            runs += 1;
+            let mut warned = Vec::new();
+            let result = run_step_warn(&prev, &step.op, &mut warned);
+            cache.warnings.extend(warned.into_iter().map(|message| StepError { step: i, message }));
+            match result {
+                Ok(m) => Arc::new(m),
+                Err(e) => {
+                    cache.errors.push(StepError { step: i, message: e.to_string() });
+                    prev
+                }
+            }
+        } else {
+            prev
+        };
+        cache.outputs.push(out);
+    }
+    runs
 }
 
 fn same_source(a: &Source, b: &Source) -> bool {

@@ -125,7 +125,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 app.act(&ui.ctx().clone(), action);
             }
         }
-        Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
+        Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align, bevel } => {
             ui.label(tl!("Text"));
             let r =
                 ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(f32::INFINITY).char_limit(modelcraft_engine::scene::generator::MAX_TEXT));
@@ -148,7 +148,13 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 *align = *a;
                 discrete = true;
             }
-            note(ui, tl!("Solid letters, one patch per letter. The text previews while you type and becomes one undo step when the box loses focus."));
+            discrete |= crate::bevel_ui::fields(ui, id, bevel, &mut drags, true);
+            note(
+                ui,
+                tl!(
+                    "Solid letters, one patch per letter. The text previews while you type and becomes one undo step when the box loses focus. A bevel width above 0 cuts the edges of the letters' faces; it is narrowed on letters too thin for it."
+                ),
+            );
         }
         Generator::Metaballs { threshold, cell } => {
             ui.horizontal(|ui| drags.push(drag(ui, threshold, 0.005, 0.01..=0.99, tl!("Threshold"))));

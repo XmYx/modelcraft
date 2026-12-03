@@ -88,12 +88,12 @@ pub fn decode_keep(text: &str) -> Option<Vec<f32>> {
 /// How much dearer a collapse at a vertex with full keep weight is.
 pub const KEEP_FACTOR: f64 = 30.0;
 
-/// A candidate: move vertex `from` onto `to`, and `to` a share `t` of the way to `from`.
+/// A candidate: move vertex `from` onto `to`. Where `to` goes is worked out again when the
+/// candidate's turn comes.
 struct Candidate {
     cost: f64,
     from: u32,
     to: u32,
-    t: f64,
     /// The versions of both vertices when the cost was computed; a stale candidate is skipped.
     stamp: (u32, u32),
 }
@@ -126,6 +126,13 @@ struct Work {
     patch: Vec<u32>,
     alive: Vec<bool>,
     vtris: Vec<Vec<u32>>,
+    /// The vertices joined to each vertex by an edge (sorted), whether it is free
+    /// ([`Work::is_free`]) and whether it lies on an open edge: all depend only on the triangles
+    /// around the vertex, so they are worked out again only for the vertices a collapse touches
+    /// ([`Work::refresh`]).
+    nbr: Vec<Vec<u32>>,
+    free: Vec<bool>,
+    open: Vec<bool>,
     quadric: Vec<Quadric>,
     version: Vec<u32>,
     has_uvs: bool,
@@ -154,18 +161,54 @@ impl Work {
         ts.iter().copied().filter(|t| self.tris.get(*t as usize).is_some_and(|tri| tri.contains(&b))).collect()
     }
 
-    /// The vertices joined to `v` by an edge, sorted.
-    fn neighbours(&self, v: u32) -> Vec<u32> {
-        let mut out: Vec<u32> =
-            self.vtris.get(v as usize).into_iter().flatten().filter_map(|t| self.tris.get(*t as usize)).flatten().copied().filter(|w| *w != v).collect();
+    /// How many live triangles lie on the edge between `a` and `b` ([`Work::edge_tris`]'s length).
+    fn edge_count(&self, a: u32, b: u32) -> usize {
+        let ts = self.vtris.get(a as usize).map(Vec::as_slice).unwrap_or_default();
+        ts.iter().filter(|t| self.tris.get(**t as usize).is_some_and(|tri| tri.contains(&b))).count()
+    }
+
+    /// The vertices joined to `v` by an edge, sorted, into `out`.
+    fn neighbours_into(&self, v: u32, out: &mut Vec<u32>) {
+        out.clear();
+        out.extend(self.vtris.get(v as usize).into_iter().flatten().filter_map(|t| self.tris.get(*t as usize)).flatten().copied().filter(|w| *w != v));
         out.sort_unstable();
         out.dedup();
-        out
+    }
+
+    /// The vertices joined to `v` by an edge, sorted, as last worked out.
+    fn neighbours(&self, v: u32) -> &[u32] {
+        self.nbr.get(v as usize).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Whether `v` was free when it last changed (see [`Work::is_free`]).
+    fn free(&self, v: u32) -> bool {
+        self.free.get(v as usize).copied().unwrap_or(false)
+    }
+
+    /// Work out the neighbours of each vertex in `vs`, then whether each is free.
+    fn refresh(&mut self, vs: &[u32]) {
+        for v in vs {
+            let mut out = self.nbr.get_mut(*v as usize).map(std::mem::take).unwrap_or_default();
+            self.neighbours_into(*v, &mut out);
+            if let Some(x) = self.nbr.get_mut(*v as usize) {
+                *x = out;
+            }
+        }
+        for v in vs {
+            let f = self.is_free(*v);
+            if let Some(x) = self.free.get_mut(*v as usize) {
+                *x = f;
+            }
+            let o = self.neighbours(*v).iter().any(|w| self.edge_count(*v, *w) == 1);
+            if let Some(x) = self.open.get_mut(*v as usize) {
+                *x = o;
+            }
+        }
     }
 
     /// A vertex inside one patch with one UV and one colour, away from open edges: it may move
-    /// along an edge, carrying its UV and colour with it.
-    fn free(&self, v: u32) -> bool {
+    /// along an edge, carrying its UV and colour with it. Needs its neighbours worked out.
+    fn is_free(&self, v: u32) -> bool {
         let Some(around) = self.vtris.get(v as usize) else { return false };
         let Some(first) = around.first() else { return false };
         let patch = self.patch.get(*first as usize);
@@ -176,17 +219,26 @@ impl Work {
             self.patch.get(*t as usize) == patch
                 && (!self.has_uvs || at(*t).and_then(|c| self.uvs.get(*t as usize).map(|u| u[c])).zip(uv0).is_some_and(|(a, b)| same_uv(a, b)))
                 && (!self.has_colors || at(*t).and_then(|c| self.colors.get(*t as usize).map(|k| k[c])) == col0)
-        }) && self.neighbours(v).iter().all(|w| self.edge_tris(v, *w).len() == 2)
+        }) && self.neighbours(v).iter().all(|w| self.edge_count(v, *w) == 2)
     }
 
     /// May `from` move onto `to`, and what would it cost? `None`: not allowed. With it, how far
     /// `to` moves towards `from` (0: stays).
     fn cost(&self, from: u32, to: u32) -> Option<(f64, f64)> {
-        let on_edge = self.edge_tris(from, to);
-        if on_edge.is_empty() || on_edge.len() > 2 {
+        let around = self.vtris.get(from as usize)?;
+        // The triangles on the edge, in the order `from` lists them; more than two: not allowed.
+        let mut edge = [0u32; 2];
+        let mut count = 0;
+        for t in around {
+            if self.tris.get(*t as usize).is_some_and(|tri| tri.contains(&to)) {
+                *edge.get_mut(count)? = *t;
+                count += 1;
+            }
+        }
+        let on_edge = edge.get(..count)?;
+        if on_edge.is_empty() {
             return None;
         }
-        let around = self.vtris.get(from as usize)?;
         // The link condition: the two ends share exactly the vertices opposite the edge, or the
         // collapse would pinch the surface.
         let (nf, nt) = (self.neighbours(from), self.neighbours(to));
@@ -195,8 +247,7 @@ impl Work {
             return None;
         }
         // An open edge keeps its outline: a vertex on one only moves along it.
-        let open = |a: u32, b: u32| self.edge_tris(a, b).len() == 1;
-        if on_edge.len() == 2 && nf.iter().any(|w| open(from, *w)) {
+        if on_edge.len() == 2 && self.open.get(from as usize).copied().unwrap_or(false) {
             return None;
         }
         // Patches: every patch around `from` must also lie on the edge, so the line between two
@@ -211,7 +262,7 @@ impl Work {
                 let Some(c) = self.corner(*t, from) else { continue };
                 let uv = self.uvs.get(*t as usize).map(|u| u[c])?;
                 let mut target: Option<Vec2> = None;
-                for e in &on_edge {
+                for e in on_edge {
                     let (Some(cf), Some(ct)) = (self.corner(*e, from), self.corner(*e, to)) else { continue };
                     let Some(eu) = self.uvs.get(*e as usize) else { continue };
                     if same_uv(eu[cf], uv) {
@@ -268,9 +319,9 @@ impl Work {
     }
 
     fn push(&self, heap: &mut BinaryHeap<Candidate>, from: u32, to: u32) {
-        if let Some((cost, t)) = self.cost(from, to) {
+        if let Some((cost, _)) = self.cost(from, to) {
             let stamp = (self.version.get(from as usize).copied().unwrap_or(0), self.version.get(to as usize).copied().unwrap_or(0));
-            heap.push(Candidate { cost, from, to, t, stamp });
+            heap.push(Candidate { cost, from, to, stamp });
         }
     }
 
@@ -374,6 +425,9 @@ pub fn decimate_keeping(m: &PolyMesh, ratio: f32, keep: &[f32]) -> OpResult {
         patch: Vec::with_capacity(m.triangle_count()),
         alive: Vec::new(),
         vtris: vec![Vec::new(); n],
+        nbr: vec![Vec::new(); n],
+        free: vec![false; n],
+        open: vec![false; n],
         quadric: vec![Quadric::default(); n],
         version: vec![0; n],
         has_uvs,
@@ -419,8 +473,10 @@ pub fn decimate_keeping(m: &PolyMesh, ratio: f32, keep: &[f32]) -> OpResult {
         // Border planes: through the edge, at right angles to the triangle.
         for c in 0..3 {
             let (a, b) = (tri[c], tri[(c + 1) % 3]);
-            let others: Vec<u32> = w.edge_tris(a, b).into_iter().filter(|x| *x as usize != t).collect();
-            let border = match others.first() {
+            // The first other triangle on the edge, in the order `a` lists them.
+            let other =
+                w.vtris.get(a as usize).into_iter().flatten().find(|x| **x as usize != t && w.tris.get(**x as usize).is_some_and(|tri| tri.contains(&b)));
+            let border = match other {
                 None => true,
                 Some(o) => {
                     let seam = has_uvs && {
@@ -443,25 +499,38 @@ pub fn decimate_keeping(m: &PolyMesh, ratio: f32, keep: &[f32]) -> OpResult {
             }
         }
     }
+    let all: Vec<u32> = (0..n as u32).collect();
+    w.refresh(&all);
     let mut heap = BinaryHeap::new();
     for v in 0..n as u32 {
         for to in w.neighbours(v) {
-            w.push(&mut heap, v, to);
+            w.push(&mut heap, v, *to);
         }
     }
+    // Candidates go stale when either end changes and are skipped when their turn comes; most
+    // of them do, so the heap is cleared of them whenever it has grown to twice its size after
+    // the last clearing. Which candidates are taken, and in what order, stays the same.
+    let mut clean_at = heap.len().saturating_mul(2).max(256);
+    let mut touched = Vec::new();
     let mut live = w.tris.len();
     while live > target {
+        if heap.len() >= clean_at {
+            heap.retain(|c| (w.version.get(c.from as usize).copied().unwrap_or(0), w.version.get(c.to as usize).copied().unwrap_or(0)) == c.stamp);
+            clean_at = heap.len().saturating_mul(2).max(256);
+        }
         let Some(c) = heap.pop() else { break };
         let now = (w.version.get(c.from as usize).copied().unwrap_or(0), w.version.get(c.to as usize).copied().unwrap_or(0));
         if now != c.stamp || w.vtris.get(c.from as usize).is_none_or(Vec::is_empty) {
             continue;
         }
-        // The neighbourhood may have changed without either end moving: check again.
-        if w.cost(c.from, c.to).is_none() {
-            continue;
-        }
-        // The best place may have changed with the neighbourhood: take the fresh one.
-        let t = w.cost(c.from, c.to).map_or(c.t, |(_, t)| t);
+        // The neighbourhood may have changed without either end moving: check again, and take
+        // the fresh best place, which may have changed with it.
+        let Some((_, t)) = w.cost(c.from, c.to) else { continue };
+        // The collapse changes only the triangles around `from` (and the corners of `to`):
+        // their vertices are the ones whose neighbours and freedom can change.
+        touched.clear();
+        touched.extend_from_slice(w.neighbours(c.from));
+        touched.push(c.from);
         live -= w.collapse(c.from, c.to, t);
         // Only the merged vertex has a new quadric: its edges get new costs, both ways. Other
         // candidates keep theirs and are checked again when their turn comes.
@@ -470,9 +539,10 @@ pub fn decimate_keeping(m: &PolyMesh, ratio: f32, keep: &[f32]) -> OpResult {
                 *x = x.wrapping_add(1);
             }
         }
+        w.refresh(&touched);
         for other in w.neighbours(c.to) {
-            w.push(&mut heap, c.to, other);
-            w.push(&mut heap, other, c.to);
+            w.push(&mut heap, c.to, *other);
+            w.push(&mut heap, *other, c.to);
         }
     }
     // Pack what is left.
@@ -659,5 +729,127 @@ mod tests {
         assert!((back[1] - 0.502).abs() < 0.01 && back[2] == 1.0 && back[3] == 0.0 && back[4] == 1.0);
         assert!(decode_keep("abc").is_none() && decode_keep("zz").is_none());
         assert_eq!(decode_keep(""), Some(Vec::new()));
+    }
+
+    /// A small integer hash in 0..1, so test meshes are the same on every machine.
+    fn noise(i: u32, salt: u32) -> f32 {
+        let mut x = i.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2c1b_3c6d);
+        x ^= x >> 12;
+        (x & 0xffff) as f32 / 65535.0
+    }
+
+    /// Move every vertex along its direction from the centre by up to `amount`.
+    fn bumpy(mut m: PolyMesh, amount: f32, salt: u32) -> PolyMesh {
+        let p: Vec<Vec3> = m.positions().iter().enumerate().map(|(i, p)| *p * (1.0 + amount * (noise(i as u32, salt) - 0.5))).collect();
+        m.set_positions(&p).unwrap();
+        m
+    }
+
+    /// A segmented cube pushed out to a ball with bumps: six patches with UV seams between them,
+    /// like a sculpted cube.
+    fn sculpted_cube(segments: u32) -> PolyMesh {
+        let mut m = Primitive::Cube { size: Vec3::splat(2.0), segments }.build().unwrap();
+        let p: Vec<Vec3> = m
+            .positions()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| p.normalize_or_zero() * (1.0 + 0.02 * noise(i as u32, 7) + 0.05 * (p.x * 3.0).sin() * (p.y * 2.0).cos()))
+            .collect();
+        m.set_positions(&p).unwrap();
+        m
+    }
+
+    /// The same mesh, bit for bit: topology, positions, UVs, colours and patches.
+    fn assert_same(new: &PolyMesh, old: &PolyMesh, what: &str) {
+        let bits = |v: &[Vec3]| v.iter().flat_map(|p| p.to_array().map(f32::to_bits)).collect::<Vec<u32>>();
+        assert_eq!(bits(new.positions()), bits(old.positions()), "{what}: positions");
+        let uv = |m: &PolyMesh| m.corner_uvs().iter().flat_map(|u| u.to_array().map(f32::to_bits)).collect::<Vec<u32>>();
+        assert_eq!(uv(new), uv(old), "{what}: UVs");
+        let col = |m: &PolyMesh| m.corner_colors().iter().flat_map(|c| c.map(f32::to_bits)).collect::<Vec<u32>>();
+        assert_eq!(col(new), col(old), "{what}: colours");
+        assert!(new == old, "{what}: topology or patches");
+    }
+
+    fn check(m: &PolyMesh, ratios: &[f32], keep: &[f32], what: &str) {
+        for r in ratios {
+            let new = decimate_keeping(m, *r, keep).unwrap();
+            let old = crate::decimate_reference::decimate_keeping(m, *r, keep).unwrap();
+            assert_same(&new, &old, &format!("{what} at {r}"));
+        }
+    }
+
+    #[test]
+    fn the_result_is_the_same_as_before_bit_for_bit() {
+        // A UV sphere: one patch, a UV seam and poles.
+        let sphere = Primitive::Sphere { radius: 1.0, segments: 40, rings: 20 }.build().unwrap();
+        check(&sphere, &[0.0, 0.05, 0.3, 0.8], &[], "sphere");
+        let mut plain = bumpy(sphere.clone(), 0.05, 3);
+        plain.clear_uvs();
+        check(&plain, &[0.04, 0.2], &[], "bumpy sphere without UVs");
+        // A noisy grid with UVs and vertex colours: open edges, smooth colours over most of it and
+        // a colour seam (a different colour per face) over one corner.
+        let mut grid = Primitive::Plane { width: 2.0, depth: 2.0, segments: 30 }.build().unwrap();
+        let p: Vec<Vec3> = grid.positions().iter().enumerate().map(|(i, p)| *p + Vec3::Y * 0.1 * noise(i as u32, 11)).collect();
+        grid.set_positions(&p).unwrap();
+        let mut colors = Vec::new();
+        for f in 0..grid.face_count() as u32 {
+            for h in grid.face_half_edges(f) {
+                let v = grid.origin(h);
+                let at = grid.position(v);
+                colors.push(if at.x > 0.5 && at.z > 0.5 { [noise(f, 5), 0.2, 0.3, 1.0] } else { [noise(v, 1), noise(v, 2), 0.5, 1.0] });
+            }
+        }
+        grid.set_colors(&colors).unwrap();
+        check(&grid, &[0.03, 0.1, 0.5], &[], "noisy grid with colours");
+        // Patches and seams, with and without keep weights (a painted area).
+        let cube = sculpted_cube(14);
+        check(&cube, &[0.04, 0.06, 0.25], &[], "sculpted cube");
+        let keep: Vec<f32> = cube.positions().iter().enumerate().map(|(i, p)| if p.y > 0.3 { 1.0 } else { 0.3 * noise(i as u32, 9) }).collect();
+        check(&cube, &[0.04, 0.1], &keep, "sculpted cube with keep weights");
+        // A torus whose UVs wrap both ways.
+        let torus = bumpy(Primitive::Torus { radius: 1.0, tube: 0.3, segments: 36, sides: 14 }.build().unwrap(), 0.04, 13);
+        check(&torus, &[0.05, 0.4], &[], "torus");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+        #[test]
+        fn any_mesh_and_ratio_gives_what_it_gave_before(ratio in 0.0f32..1.0, seg in 2u32..10, kind in 0usize..4, salt in 0u32..1000) {
+            let m = match kind {
+                0 => bumpy(ball(seg), 0.1, salt),
+                1 => bumpy(Primitive::Torus { radius: 1.0, tube: 0.3, segments: seg * 3, sides: seg + 2 }.build().unwrap(), 0.1, salt),
+                2 => bumpy(Primitive::Cube { size: Vec3::ONE, segments: seg }.build().unwrap(), 0.2, salt),
+                _ => bumpy(Primitive::Plane { width: 1.0, depth: 1.0, segments: seg * 2 }.build().unwrap(), 0.3, salt),
+            };
+            let keep: Vec<f32> = (0..m.vertex_count() as u32).map(|i| noise(i, salt + 1)).collect();
+            let keep = if salt % 2 == 0 { keep } else { Vec::new() };
+            check(&m, &[ratio], &keep, "random mesh");
+        }
+    }
+
+    /// Times the reference and this version on a sculpted cube and checks they agree. Set
+    /// `MODELCRAFT_DECIMATE_BENCH=1` for the 96,776-vertex size the measurements use (release:
+    /// `cargo test --release -p modelcraft-ops decimate_timings -- --nocapture`).
+    #[test]
+    fn decimate_timings() {
+        let segments = if std::env::var_os("MODELCRAFT_DECIMATE_BENCH").is_some() { 127 } else { 20 };
+        let m = sculpted_cube(segments);
+        for ratio in [0.04f32, 0.06] {
+            let start = std::time::Instant::now();
+            let old = crate::decimate_reference::decimate_keeping(&m, ratio, &[]).unwrap();
+            let t_old = start.elapsed();
+            let start = std::time::Instant::now();
+            let new = decimate(&m, ratio).unwrap();
+            let t_new = start.elapsed();
+            eprintln!(
+                "{} vertices, {} triangles, ratio {ratio}: before {t_old:?}, now {t_new:?} ({} vertices left)",
+                m.vertex_count(),
+                m.triangle_count(),
+                new.vertex_count()
+            );
+            assert_same(&new, &old, "timing mesh");
+        }
     }
 }
