@@ -205,6 +205,9 @@ mod motion_path_ui_tests;
 mod motion_ui_tests;
 #[cfg(test)]
 mod muscle_ui_tests;
+mod nav_triad;
+#[cfg(test)]
+mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
