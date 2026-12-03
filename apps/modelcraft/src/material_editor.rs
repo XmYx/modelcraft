@@ -271,7 +271,7 @@ fn channel_settings(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &O
                 commit_edit(app, &r, |o| o.material = done.clone(), || Command::SetMaterial { id, material: done.clone() }, id);
             });
             if m.graph.as_ref().is_some_and(|g| g.surface().is_some_and(|s| s.inputs.first().copied().flatten().is_some())) {
-                ui.label(RichText::new(tl!("The material graph feeds the base colour.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("The material graph feeds the base colour.")).color(theme::text_dim()).small());
             }
         }
         Channel::Reflectance => {
