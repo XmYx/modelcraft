@@ -58,3 +58,17 @@ fn biped_and_quadruped_rigs_come_from_the_palette_and_key_as_one_set() {
     palette(&mut h, "Add Quadruped Rig");
     assert_eq!(joints(&h), 29);
 }
+
+#[test]
+fn the_views_menu_offers_the_rig_templates_when_nothing_is_selected() {
+    use crate::actions::Action;
+    use crate::rig_ui::RigAction;
+    let mut h = harness();
+    h.run();
+    h.state_mut().selection.clear();
+    let offered = |h: &Harness<'static, ModelApp>, a: RigAction| crate::view_menu::groups(h.state()).iter().any(|(_, items)| items.contains(&Action::Rig(a)));
+    assert!(offered(&h, RigAction::AddBiped) && offered(&h, RigAction::AddQuadruped), "the view's menu with nothing selected has Create's rig templates");
+    // With a joint selected the menu is about that joint instead.
+    palette(&mut h, "Add Biped Rig");
+    assert!(!offered(&h, RigAction::AddBiped));
+}
