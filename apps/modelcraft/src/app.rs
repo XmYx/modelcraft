@@ -1213,6 +1213,7 @@ impl ModelApp {
             Transfer(op) => crate::transfer_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
+            Retopo(op) => crate::retopo_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
@@ -1689,6 +1690,7 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)

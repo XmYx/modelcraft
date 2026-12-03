@@ -506,6 +506,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
             || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
+            || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
@@ -1185,6 +1186,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     let cam = app.views[i].camera;
     crate::snap_ui::overlay(app, &painter, &cam, rect);
     crate::cut_ui::overlay(app, &painter, i, rect, resp.hover_pos());
+    crate::retopo_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::spline_pen::overlay(app, &painter, i, rect);
     // Focus/active outline (the view's name is in its header).
     let active = app.active_view == i;
