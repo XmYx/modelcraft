@@ -97,7 +97,10 @@ fn harness() -> Harness<'static, ModelApp> {
     app.capture.hand_in = true;
     app.doc.execute(Command::Anim(AnimCommand::SetTimeRange { start: Some(10.0), end: Some(12.0), fps: None })).unwrap();
     app.doc.execute(Command::Anim(AnimCommand::SetTime { frame: 5.0 })).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run();
