@@ -42,11 +42,25 @@ pub struct NforSettings {
     pub depth_tolerance: f32,
     /// The smallest albedo the image is divided by.
     pub albedo_floor: f32,
+    /// Fireflies: a pixel of one half brighter than this many times the brightest of the other
+    /// half's 3×3 neighbourhood is turned down to that bound before filtering (0 turns it off).
+    /// One very bright sample would otherwise raise the variance around it so far that every
+    /// neighbour in the window takes a share of it, leaving a bright square.
+    pub firefly_ratio: f32,
 }
 
 impl Default for NforSettings {
     fn default() -> Self {
-        NforSettings { radius: 8, patch: 1, bandwidth: 0.5, ridge: 1e-2, normal_power: 16.0, depth_tolerance: 0.25, albedo_floor: crate::DEFAULT_ALBEDO_FLOOR }
+        NforSettings {
+            radius: 8,
+            patch: 1,
+            bandwidth: 0.5,
+            ridge: 1e-2,
+            normal_power: 16.0,
+            depth_tolerance: 0.25,
+            albedo_floor: crate::DEFAULT_ALBEDO_FLOOR,
+            firefly_ratio: 6.0,
+        }
     }
 }
 
@@ -70,7 +84,12 @@ pub fn nfor(frame: &Frame<'_>, halves: &Halves<'_>, settings: &NforSettings) -> 
     let albedo: Vec<[f32; 3]> = frame.albedo.iter().map(|a| albedo_floor(*a, s.albedo_floor)).collect();
     let demod =
         |img: &[[f32; 3]]| -> Vec<[f32; 3]> { img.iter().zip(&albedo).map(|(c, a)| [clean(c[0]) / a[0], clean(c[1]) / a[1], clean(c[2]) / a[2]]).collect() };
-    let (a, b) = (demod(halves.a), demod(halves.b));
+    let (mut a, mut b) = (demod(halves.a), demod(halves.b));
+    if s.firefly_ratio.is_finite() && s.firefly_ratio > 0.0 {
+        // Both bounds come from the halves as they arrived, so the order does not matter.
+        let (ca, cb) = (fireflies_clamped(w, h, &a, &b, s.firefly_ratio), fireflies_clamped(w, h, &b, &a, s.firefly_ratio));
+        (a, b) = (ca, cb);
+    }
     // The variance of one half's pixel: half the squared difference, averaged over 5×5.
     let raw: Vec<[f32; 3]> = a.iter().zip(&b).map(|(p, q)| [0, 1, 2].map(|k| 0.5 * (p[k] - q[k]) * (p[k] - q[k]))).collect();
     let variance = box_blur(w, h, &raw, 2);
@@ -84,6 +103,34 @@ pub fn nfor(frame: &Frame<'_>, halves: &Halves<'_>, settings: &NforSettings) -> 
         .map(|((p, q), al)| [0.5 * (p[0] + q[0]) * al[0], 0.5 * (p[1] + q[1]) * al[1], 0.5 * (p[2] + q[2]) * al[2]])
         .collect())
 }
+
+/// `target` with each pixel's luminance held to `ratio` times the brightest pixel of `other`'s
+/// 3×3 neighbourhood around it (a small floor keeps dark regions from clamping ordinary noise).
+/// A highlight that is really there shows in both halves and is kept; a firefly shows in one.
+fn fireflies_clamped(w: usize, h: usize, target: &[[f32; 3]], other: &[[f32; 3]], ratio: f32) -> Vec<[f32; 3]> {
+    let lum = |c: [f32; 3]| crate::luminance(c);
+    let mut out = target.to_vec();
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut brightest = 0.0f32;
+            for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    brightest = brightest.max(lum(other[yy * w + xx]));
+                }
+            }
+            let bound = ratio * brightest.max(FIREFLY_FLOOR);
+            let l = lum(*o);
+            if l > bound {
+                let k = bound / l;
+                *o = o.map(|v| v * k);
+            }
+        }
+    });
+    out
+}
+
+/// Below this luminance a neighbourhood counts as this bright when clamping fireflies.
+const FIREFLY_FLOOR: f32 = 0.05;
 
 struct Geometry {
     normal: Vec<[f32; 3]>,
@@ -309,6 +356,56 @@ mod tests {
         // Across the ramp the output keeps the slope (the left quarter is darker than the right).
         let at = |x: usize| out[16 * w + x][0];
         assert!(at(48) - at(12) > 0.35, "{} {}", at(12), at(48));
+    }
+
+    /// The showcase's finals had bright squares around single very bright samples (caustics seen
+    /// through glass): one sample raised the variance of its neighbourhood so far that the window
+    /// around it averaged it in everywhere. Now it stays a point of light that is turned down.
+    #[test]
+    fn a_firefly_in_one_half_leaves_no_bright_square() {
+        let scene = walls(64, 48);
+        let (mut a, b, _) = halves(&scene, 0.15);
+        let spots = [(20usize, 30usize), (45, 20), (50, 40)];
+        for &(x, y) in &spots {
+            a[y * 64 + x] = [400.0; 3];
+        }
+        let mean: Vec<[f32; 3]> = a.iter().zip(&b).map(|(p, q)| [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))).collect();
+        let frame = scene.frame(&mean, None);
+        let worst = |out: &[[f32; 3]]| {
+            let mut worst = 0.0f32;
+            for &(x, y) in &spots {
+                for yy in y - 8..=y + 8 {
+                    for xx in x.saturating_sub(8)..=(x + 8).min(63) {
+                        if (xx, yy) == (x, y) || yy >= 48 {
+                            continue;
+                        }
+                        let (o, c) = (out[yy * 64 + xx], scene.clean[yy * 64 + xx]);
+                        worst = worst.max((o[0] - c[0]).abs());
+                    }
+                }
+            }
+            worst
+        };
+        let off = nfor(&frame, &Halves { a: &a, b: &b }, &NforSettings { firefly_ratio: 0.0, ..NforSettings::default() }).unwrap();
+        let on = nfor(&frame, &Halves { a: &a, b: &b }, &NforSettings::default()).unwrap();
+        let (before, after) = (worst(&off), worst(&on));
+        eprintln!("worst error around fireflies: {before:.3} without, {after:.3} with the clamp");
+        assert!(before > 0.5, "without the clamp the firefly spreads: {before}");
+        assert!(after < 0.25, "with it the neighbourhood stays clean: {after}");
+        // The rest of the picture is denoised as well as before.
+        assert!(relative_mse(&on, &scene.clean) < relative_mse(&off, &scene.clean));
+    }
+
+    #[test]
+    fn a_highlight_in_both_halves_is_kept() {
+        let scene = walls(48, 32);
+        let (mut a, mut b, _) = halves(&scene, 0.1);
+        a[20 * 48 + 30] = [40.0; 3];
+        b[20 * 48 + 30] = [40.0; 3];
+        let mean: Vec<[f32; 3]> = a.iter().zip(&b).map(|(p, q)| [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))).collect();
+        let on = nfor(&scene.frame(&mean, None), &Halves { a: &a, b: &b }, &NforSettings::default()).unwrap();
+        let off = nfor(&scene.frame(&mean, None), &Halves { a: &a, b: &b }, &NforSettings { firefly_ratio: 0.0, ..NforSettings::default() }).unwrap();
+        assert_eq!(on[20 * 48 + 30], off[20 * 48 + 30], "a sparkle both halves agree on is not a firefly");
     }
 
     #[test]

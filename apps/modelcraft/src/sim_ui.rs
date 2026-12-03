@@ -822,6 +822,10 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         drags.push(drag(ui, &mut s.ignition, 0.01, 0.0..=100.0, tl!("Ignition heat")));
         drags.push(count(ui, &mut s.iterations, 1..=200, tl!("Pressure iterations")));
     });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.render_density, 0.5, 0.0..=10000.0, tl!("Render density")));
+        drags.push(drag(ui, &mut s.glow, 0.1, 0.0..=10000.0, tl!("Glow")));
+    });
     false
 }
 

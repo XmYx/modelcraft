@@ -46,6 +46,7 @@ pub enum Action {
     AddCloneModifier(&'static str),
     AddGroup,
     Extrude,
+    ExtrudeAlongSpline,
     Inset,
     Bevel,
     LoopCut,
@@ -199,7 +200,24 @@ pub fn all() -> Vec<Action> {
     v.extend(FIELDS.iter().map(|f| AddField(f)));
     v.extend(CLONERS.iter().map(|c| AddCloner(c)));
     v.extend(MODIFIERS.iter().map(|m| AddCloneModifier(m)));
-    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse, BakeToMesh]);
+    v.extend([
+        Extrude,
+        ExtrudeAlongSpline,
+        Inset,
+        Bevel,
+        LoopCut,
+        Merge,
+        Bridge,
+        FillHole,
+        Mirror(0),
+        Mirror(1),
+        Mirror(2),
+        Subdivide,
+        Triangulate,
+        Flip,
+        Collapse,
+        BakeToMesh,
+    ]);
     v.extend(crate::mesh_tools::ALL.iter().map(|t| MeshTool(*t)));
     v.extend(crate::object_manager::ALL.iter().map(|o| Objects(*o)));
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
@@ -437,6 +455,7 @@ impl Action {
             AddCloneModifier(m) => crate::tlf!("Add {mode} Clone Modifier", mode = crate::modifier_ui::mode_label(m)),
             AddGroup => tl!("Add Group"),
             Extrude => tl!("Extrude"),
+            ExtrudeAlongSpline => tl!("Extrude Along Spline"),
             Inset => tl!("Inset"),
             Bevel => tl!("Bevel"),
             LoopCut => tl!("Loop Cut"),
@@ -593,6 +612,7 @@ impl Action {
             AddCloneModifier(m) => return format!("create.clone_modifier.{m}"),
             AddGroup => "create.group",
             Extrude => "mesh.extrude",
+            ExtrudeAlongSpline => "mesh.extrude_along_spline",
             Inset => "mesh.inset",
             Bevel => "mesh.bevel",
             LoopCut => "mesh.loop_cut",
@@ -818,8 +838,8 @@ impl Action {
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
-            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
+            Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
+            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

@@ -1,0 +1,1 @@
+- Exporting to USD (.usda) keeps references to other USD files as references, so the exported stage follows those files; File ▸ Export says when something had to be copied instead.
