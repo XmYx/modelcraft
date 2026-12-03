@@ -687,7 +687,7 @@ reports this area's row parity as the UI parity.
 | Simulation settings in tabbed pages per body | C | P | S | One scroll with collapsing sections per body |
 | Per-view header menus and camera picker | C | D | M | View, Display, Options, Camera, Filter and Panel menus per view (`view_header_tests`, `view_filter_tests`): the Camera menu lists the editor camera and every camera object to look through (`view_extras_tests`); Filter hides meshes, splines, lights and cameras, bones, motion paths, hair guides or wireframes in that view only, drawing and picking; Panel switches between one view and four or shows this view alone |
 | In-view statistics, grid-spacing and view-transform readouts | C Z | P | S | Statistics overlay: object, points, polygons, detail level, memory, grid spacing, announced politely; no view-transform readout |
-| Axis triad, gizmos, field and deformer outlines with handles | C | P | M | Triad, move, rotate and scale gizmos; field outlines and the lattice cage are drawn but have no handles to drag |
+| Axis triad, gizmos, field and deformer outlines with handles | C | P | M | Triad (a navigation aid: each axis end is a named button that turns the view to look along it, the centre goes back to perspective; `nav_triad_tests`), move, rotate and scale gizmos; field outlines and the lattice cage are drawn but have no handles to drag |
 | Tool hints in the status line, tooltips with descriptions | C | D | M | The status line says what the current tool or brush does and which keys change it (Shift, Ctrl, the transform-by-numbers and brush-size shortcuts as bound), next to the last result; the tool buttons' tooltips carry the same description (`menus_tests`) |
 
 ## What works today (evidence)

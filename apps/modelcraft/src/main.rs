@@ -176,6 +176,9 @@ mod modifier_ui;
 mod modifier_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
+mod nav_triad;
+#[cfg(test)]
+mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
