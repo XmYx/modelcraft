@@ -336,6 +336,27 @@ lets them write in `--out-dir`).
 Errors print as `file:line:column: message` and give a non-zero exit status. Commands the script
 ran before an error stay applied in memory but nothing is saved.
 
+### Texture paint
+
+One command, `texture_paint`, with the operation in `op`:
+`{"cmd":"texture_paint","op":"setup","id":3,"size":2048}`. Every operation is one undo step; a stroke
+paints the same texels from the window, a script or the journal. Channels are `base_color`,
+`roughness`, `metallic`, `height` and `emission`; values are linear (colour as red, green, blue;
+the other channels in the first number).
+
+| `op` | Fields |
+|---|---|
+| `setup` | `id`, `size?` (16 to 8192, default 1024): texture paint with one empty base-colour layer; the mesh needs UVs |
+| `remove` | `id` |
+| `add_layer` | `id`, `channel`, `name?` (at most 64 layers per channel) |
+| `delete_layer` | `id`, `channel`, `layer` |
+| `move_layer` | `id`, `channel`, `layer`, `to` (0 is the bottom) |
+| `set_layer` | `id`, `channel`, `layer`, `name?`, `opacity?`, `blend?` (`normal`, `multiply`, `add`, `overlay`), `visible?` |
+| `fill` | `id`, `channel`, `layer`, `value` |
+| `clear` | `id`, `channel`, `layer` |
+| `set_bump` | `id`, `bump` (0 to 100) |
+| `stroke` | `id`, `channel`, `layer`, `points` (on the surface, in the object's space), `normals?`, `pressure?`, `radius`, `strength`, `falloff?`, `value`, `erase?` |
+
 ### Hair
 
 One command, `hair`, with the operation in `op`: `{"cmd":"hair","op":"add","mesh":3}`. Hair is an

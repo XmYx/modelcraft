@@ -232,6 +232,7 @@ pub struct ModelApp {
     pub mesh_tools: crate::mesh_tools::State,
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
+    pub texpaint: crate::texture_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
     pub prefs_window: crate::prefs_ui::PrefsWindow,
     /// Action ids on the shelf.
@@ -461,6 +462,7 @@ impl ModelApp {
             mesh_tools: Default::default(),
             modeling: Default::default(),
             paint: Default::default(),
+            texpaint: Default::default(),
             radial: None,
             prefs_window: Default::default(),
             shelf: Vec::new(),
@@ -1218,6 +1220,7 @@ impl ModelApp {
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            TexPaint(op) => crate::texture_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
     }
@@ -1692,6 +1695,7 @@ impl ModelApp {
             || crate::cut_ui::escape(self, ctx)
             || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
+            || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
         {
