@@ -7,11 +7,11 @@
 
 use std::io::{Read, Write};
 
-use craft_render_core::Film;
 use craft_render_core::render::MAX_IMAGE_SIDE;
+use craft_render_core::{Film, MAX_LIGHT_GROUPS};
 
-/// Version of the protocol; both ends must speak the same one.
-pub const VERSION: u32 = 2;
+/// Version of the protocol; both ends must speak the same one. 3: films carry light groups.
+pub const VERSION: u32 = 3;
 /// Longest token, in bytes.
 pub const MAX_TOKEN: usize = 256;
 /// Longest text (a node's name, an error) in bytes.
@@ -22,7 +22,12 @@ pub const DEFAULT_MAX_JOB_BYTES: u64 = 1 << 30;
 const MAGIC: [u8; 4] = *b"CRFM";
 /// Bytes one pixel of a film takes: 25 numbers of four bytes.
 const FILM_PIXEL_BYTES: u64 = 100;
-const FILM_HEADER_BYTES: u64 = 12;
+/// Bytes one pixel of one light group image takes: three numbers.
+const GROUP_PIXEL_BYTES: u64 = 12;
+/// Width, height, sample count and the number of light groups.
+const FILM_HEADER_BYTES: u64 = 16;
+/// Longest light group name, in bytes.
+pub const MAX_GROUP_NAME: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
@@ -145,11 +150,28 @@ fn get_rows<const N: usize>(r: &mut Reader<'_>, into: &mut [[f32; N]]) -> Result
     Ok(())
 }
 
-/// The bytes of a film: width, height and sample count, then its ten images one after another.
+/// Most bytes a film's header may take with its light group names.
+fn film_header_limit() -> u64 {
+    FILM_HEADER_BYTES + MAX_LIGHT_GROUPS as u64 * (4 + MAX_GROUP_NAME as u64)
+}
+
+/// The bytes of a film: width, height, sample count and the number of light groups, the groups'
+/// names, then its ten images one after another, then the light group images.
 pub fn encode_film(film: &Film) -> Vec<u8> {
-    let mut out = Vec::with_capacity((FILM_HEADER_BYTES + film.sum.len() as u64 * FILM_PIXEL_BYTES) as usize);
-    for v in [film.width, film.height, film.samples] {
+    let groups = &film.light_groups[..film.light_groups.len().min(MAX_LIGHT_GROUPS)];
+    let per_pixel = FILM_PIXEL_BYTES + GROUP_PIXEL_BYTES * groups.len() as u64;
+    let mut out = Vec::with_capacity((film_header_limit() + film.sum.len() as u64 * per_pixel) as usize);
+    for v in [film.width, film.height, film.samples, groups.len() as u32] {
         out.extend_from_slice(&v.to_le_bytes());
+    }
+    for g in groups {
+        let mut end = g.name.len().min(MAX_GROUP_NAME);
+        while end > 0 && !g.name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let name = g.name.as_bytes().get(..end).unwrap_or_default();
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(name);
     }
     put_rows(&mut out, &film.sum);
     put_rows(&mut out, &film.albedo);
@@ -165,22 +187,39 @@ pub fn encode_film(film: &Film) -> Vec<u8> {
     put_rows(&mut out, &film.diffuse);
     put_rows(&mut out, &film.specular);
     put_rows(&mut out, &film.emission);
+    for g in groups {
+        // A group image of the wrong size is sent as black rather than as a broken film.
+        if g.sum.len() == film.sum.len() {
+            put_rows(&mut out, &g.sum);
+        } else {
+            put_rows(&mut out, &vec![[0.0f32; 3]; film.sum.len()]);
+        }
+    }
     out
 }
 
 /// A film from bytes written by [`encode_film`]. The size is checked before anything is set aside.
 pub fn decode_film(bytes: &[u8]) -> Result<Film, WireError> {
     let mut r = Reader { bytes };
-    let (width, height, samples) = (r.u32()?, r.u32()?, r.u32()?);
-    if width == 0 || height == 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+    let (width, height, samples, groups) = (r.u32()?, r.u32()?, r.u32()?, r.u32()? as usize);
+    if width == 0 || height == 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || groups > MAX_LIGHT_GROUPS {
         return Err(WireError::BadFrame);
     }
+    let mut names = Vec::with_capacity(groups);
+    for _ in 0..groups {
+        let n = r.u32()? as usize;
+        if n > MAX_GROUP_NAME {
+            return Err(WireError::BadFrame);
+        }
+        names.push(String::from_utf8_lossy(r.take(n)?).into_owned());
+    }
     let pixels = u64::from(width) * u64::from(height);
-    if r.bytes.len() as u64 != pixels * FILM_PIXEL_BYTES {
+    if r.bytes.len() as u64 != pixels * (FILM_PIXEL_BYTES + GROUP_PIXEL_BYTES * groups as u64) {
         return Err(WireError::BadFrame);
     }
     let mut film = Film::new(width, height).map_err(|_| WireError::BadFrame)?;
     film.samples = samples;
+    film.set_light_groups(&names);
     get_rows(&mut r, &mut film.sum)?;
     get_rows(&mut r, &mut film.albedo)?;
     get_rows(&mut r, &mut film.normal)?;
@@ -195,6 +234,9 @@ pub fn decode_film(bytes: &[u8]) -> Result<Film, WireError> {
     get_rows(&mut r, &mut film.diffuse)?;
     get_rows(&mut r, &mut film.specular)?;
     get_rows(&mut r, &mut film.emission)?;
+    for g in &mut film.light_groups {
+        get_rows(&mut r, &mut g.sum)?;
+    }
     r.done()?;
     Ok(film)
 }
@@ -282,7 +324,7 @@ impl Message {
             3 => limits.job_bytes,
             4 => 40,
             5 => 8,
-            6 => FILM_HEADER_BYTES + limits.film_pixels.saturating_mul(FILM_PIXEL_BYTES),
+            6 => film_header_limit().saturating_add(limits.film_pixels.saturating_mul(FILM_PIXEL_BYTES + GROUP_PIXEL_BYTES * MAX_LIGHT_GROUPS as u64)),
             8 => 0,
             _ => return Err(WireError::BadFrame),
         };
@@ -315,7 +357,15 @@ impl Message {
                 Message::Ready(Prepared { fingerprint, width, height, bounds })
             }
             5 => Message::Render { first_sample: b.u32()?, samples: b.u32()? },
-            6 => return Ok(Message::Film(Box::new(decode_film(&body)?))),
+            6 => {
+                // The length allowed for a film leaves room for light groups; a film without them
+                // may still not have more pixels than asked for.
+                let film = decode_film(&body)?;
+                if u64::from(film.width) * u64::from(film.height) > limits.film_pixels {
+                    return Err(WireError::TooLarge(length, allowed));
+                }
+                return Ok(Message::Film(Box::new(film)));
+            }
             7 => Message::Failed(b.text()?),
             _ => Message::Bye,
         };

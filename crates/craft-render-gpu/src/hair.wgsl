@@ -461,6 +461,7 @@ fn hair_sample(hb: Hair, lobe: f32, u: vec2<f32>, u_phi: f32) -> HairSample {
 // weighted), then the continuing ray, its throughput factor and the density of its direction.
 struct FibreStep {
     direct: vec3<f32>,
+    info: u32, // the light `direct` came from (light groups)
     o: vec3<f32>,
     d: vec3<f32>,
     weight: vec3<f32>,
@@ -477,6 +478,7 @@ fn fibre_step(cset: u32, f: Fibre, d: vec3<f32>) -> FibreStep {
     let w = cross(t, n);
     let hb = hair_new(cset, vec3<f32>(dot(to_viewer, t), dot(to_viewer, n), dot(to_viewer, w)));
     var direct = vec3<f32>(0.0);
+    var info = NO_INFO;
     if params.strategy != 2u && params.light_count > 0u {
         let pick = next1();
         let u = next2();
@@ -489,6 +491,7 @@ fn fibre_step(cset: u32, f: Fibre, d: vec3<f32>) -> FibreStep {
                     weight = power_heuristic(ls.pdf, fe.w);
                 }
                 direct = sanitize(fe.rgb * ls.radiance * (weight / ls.pdf));
+                info = light_info(ls.entry);
             }
         }
     }
@@ -497,8 +500,8 @@ fn fibre_step(cset: u32, f: Fibre, d: vec3<f32>) -> FibreStep {
     let u_phi = next1();
     let hs = hair_sample(hb, lobe, u, u_phi);
     if !(hs.pdf > 0.0) {
-        return FibreStep(direct, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+        return FibreStep(direct, info, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     }
     let wi = normalize_or(t * hs.wi.x + n * hs.wi.y + w * hs.wi.z, vec3<f32>(0.0, 1.0, 0.0));
-    return FibreStep(direct, leave_fibre(f, wi), wi, hs.weight, hs.pdf);
+    return FibreStep(direct, info, leave_fibre(f, wi), wi, hs.weight, hs.pdf);
 }

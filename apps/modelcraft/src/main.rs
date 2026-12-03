@@ -132,6 +132,8 @@ mod key_marker;
 mod key_marker_tests;
 mod keys;
 #[cfg(test)]
+mod light_link_ui_tests;
+#[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]

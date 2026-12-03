@@ -141,7 +141,7 @@ fn films_are_checked_when_they_arrive() {
     film.specular[7] = [1.5; 3];
     film.emission[14] = [4.0, 0.0, 1.0];
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 12 + 15 * 100);
+    assert_eq!(bytes.len(), 16 + 15 * 100);
     assert_eq!(decode_film(&bytes).unwrap(), film);
     // Sizes that do not match the bytes, or that no film has.
     assert!(decode_film(&bytes[..bytes.len() - 1]).is_err());
@@ -160,6 +160,23 @@ fn films_are_checked_when_they_arrive() {
     poisoned.depth[2] = f32::NEG_INFINITY;
     let back = decode_film(&encode_film(&poisoned)).unwrap();
     assert_eq!((back.sum[0], back.depth[2]), ([0.0, 0.0, 1.0], 0.0));
+    // Light groups travel with their names; a film that lies about how many it has is refused.
+    let mut grouped = film.clone();
+    grouped.set_light_groups(&["key".to_string(), "rim é".to_string()]);
+    grouped.light_groups[1].sum[3] = [0.5, 1.0, 2.0];
+    let bytes = encode_film(&grouped);
+    assert_eq!(bytes.len(), 16 + (4 + 3) + (4 + 6) + 15 * (100 + 2 * 12));
+    assert_eq!(decode_film(&bytes).unwrap(), grouped);
+    let mut lying = bytes.clone();
+    lying[12..16].copy_from_slice(&3u32.to_le_bytes());
+    assert!(decode_film(&lying).is_err());
+    lying[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode_film(&lying).is_err());
+    let frame = Message::Film(Box::new(grouped.clone()));
+    let mut wire = Vec::new();
+    frame.write(&mut wire).unwrap();
+    let back = Message::read(&mut std::io::Cursor::new(&wire), &Limits { job_bytes: 0, film_pixels: 15 }).unwrap();
+    assert_eq!(back, frame);
 
     assert!(same_token(b"abc", b"abc") && same_token(b"", b""));
     assert!(!same_token(b"abc", b"abd") && !same_token(b"abc", b"ab") && !same_token(b"", b"a") && !same_token(b"a\0", b"a"));

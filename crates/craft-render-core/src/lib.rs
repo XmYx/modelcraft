@@ -44,18 +44,20 @@ pub use craft_render_guide as guide;
 pub use craft_texture as texture;
 pub use denoise::DenoiseMode;
 pub use integrator::{IntegratorSettings, Strategy};
-pub use light::{Light, LightSampling};
+pub use light::{Light, LightSampling, LightTag, MAX_LIGHT_GROUPS, MAX_LINKED_LIGHTS};
 pub use material::Material;
 pub use medium::{Field, Grid, Medium, MediumError};
-pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
+pub use render::{Film, LightGroupImage, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
-pub use scene::{Scene, SceneBuilder, SceneError};
+pub use scene::{LightLink, LightLinks, LinkCap, Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
 
 #[cfg(test)]
 mod denoise_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod light_link_tests;
 #[cfg(test)]
 mod light_pass_tests;
 #[cfg(test)]

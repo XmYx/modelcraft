@@ -7,7 +7,7 @@
 
 use egui::{Pos2, Rect, RichText};
 use glam::{Mat4, Quat, Vec3};
-use modelcraft_engine::scene::stage::{AreaShape, CameraData, LightData, LightKind, Placement};
+use modelcraft_engine::scene::stage::{AreaShape, CameraData, LightData, LightKind, LinkMode, Placement};
 use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::{Camera, Projection};
@@ -28,10 +28,19 @@ pub enum StageAction {
     StopLookingThrough,
     /// Renders look through the selected camera.
     UseForRender,
+    /// Light linking: the active light reaches only the other selected objects.
+    LinkSelected,
+    /// Light linking: the active light reaches every object but the other selected ones.
+    ExcludeSelected,
+    /// Light linking: the active light reaches every object.
+    LinkAll,
 }
 
+/// The light linking actions, listed in the Rendering menu.
+pub const LINK_ACTIONS: [StageAction; 3] = [StageAction::LinkSelected, StageAction::ExcludeSelected, StageAction::LinkAll];
+
 impl StageAction {
-    pub const ALL: [StageAction; 11] = [
+    pub const ALL: [StageAction; 14] = [
         StageAction::AddLight(LightKind::Point),
         StageAction::AddLight(LightKind::Spot),
         StageAction::AddLight(LightKind::Area),
@@ -43,6 +52,9 @@ impl StageAction {
         StageAction::LookThrough,
         StageAction::StopLookingThrough,
         StageAction::UseForRender,
+        StageAction::LinkSelected,
+        StageAction::ExcludeSelected,
+        StageAction::LinkAll,
     ];
 
     pub fn label(self) -> String {
@@ -58,6 +70,9 @@ impl StageAction {
             StageAction::LookThrough => tl!("Look Through Selected Camera"),
             StageAction::StopLookingThrough => tl!("Stop Looking Through Camera"),
             StageAction::UseForRender => tl!("Render Through Selected Camera"),
+            StageAction::LinkSelected => tl!("Light Only the Selected Objects"),
+            StageAction::ExcludeSelected => tl!("Keep the Light Off the Selected Objects"),
+            StageAction::LinkAll => tl!("Light Every Object"),
         }
     }
 
@@ -74,6 +89,9 @@ impl StageAction {
             StageAction::LookThrough => "view.look_through_camera",
             StageAction::StopLookingThrough => "view.stop_looking_through_camera",
             StageAction::UseForRender => "render.use_camera",
+            StageAction::LinkSelected => "render.light_link_include",
+            StageAction::ExcludeSelected => "render.light_link_exclude",
+            StageAction::LinkAll => "render.light_link_all",
         }
     }
 
@@ -88,6 +106,7 @@ impl StageAction {
     pub fn menu(self) -> &'static str {
         match self {
             StageAction::AddLight(_) | StageAction::AddCamera | StageAction::CameraFromView => "Create",
+            StageAction::LinkSelected | StageAction::ExcludeSelected | StageAction::LinkAll => "Render",
             _ => "View",
         }
     }
@@ -135,7 +154,33 @@ pub fn act(app: &mut ModelApp, a: StageAction) {
             }
             None => app.status = tl!("Select a camera first"),
         },
+        StageAction::LinkSelected | StageAction::ExcludeSelected | StageAction::LinkAll => link_selection(app, a),
     }
+}
+
+/// Light linking from the selection: the active object is the light, the other selected objects
+/// (lights and cameras left out) are its list.
+fn link_selection(app: &mut ModelApp, a: StageAction) {
+    let Some(light) = app.active().filter(|id| matches!(app.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Light { .. }))) else {
+        app.status = tl!("Make a light the active object first (select it last)");
+        return;
+    };
+    let objects: Vec<ObjectId> = app
+        .selection
+        .iter()
+        .copied()
+        .filter(|o| *o != light && !matches!(app.doc.scene.get(*o).map(|x| &x.kind), Some(ObjectKind::Light { .. } | ObjectKind::Camera { .. }) | None))
+        .collect();
+    let mode = match a {
+        StageAction::LinkSelected => LinkMode::Include,
+        StageAction::ExcludeSelected => LinkMode::Exclude,
+        _ => LinkMode::All,
+    };
+    if mode != LinkMode::All && objects.is_empty() {
+        app.status = tl!("Select the objects too, then the light last");
+        return;
+    }
+    app.run(Command::Stage(StageCommand::LinkLight { id: light, mode: mode.id().into(), objects }));
 }
 
 fn selected_camera(app: &ModelApp) -> Option<ObjectId> {
@@ -471,7 +516,7 @@ pub fn badge(p: &egui::Painter, c: Pos2, kind: &ObjectKind) {
 
 /// The View menu's camera entries.
 pub fn view_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
-    for a in StageAction::ALL.iter().skip(8) {
+    for a in StageAction::ALL.iter().skip(8).filter(|a| !LINK_ACTIONS.contains(a)) {
         menu_button(app, ui, *a);
     }
 }
@@ -507,7 +552,14 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
             for k in LightKind::ALL {
                 if ui.selectable_label(q.kind == k, kind_label(k)).clicked() && q.kind != k {
                     // A new kind starts from its own useful numbers, keeping the colour.
-                    q = LightData { color: q.color, image: q.image.clone(), ..LightData::of(k) };
+                    q = LightData {
+                        color: q.color,
+                        image: q.image.clone(),
+                        link: q.link,
+                        link_objects: q.link_objects.clone(),
+                        group: q.group.clone(),
+                        ..LightData::of(k)
+                    };
                     discrete = true;
                 }
             }
@@ -597,6 +649,100 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
             .color(theme::text_dim())
             .small(),
     );
+    link_fields(app, ui, id, light);
+}
+
+fn link_mode_label(m: LinkMode) -> String {
+    match m {
+        LinkMode::All => tl!("Every object"),
+        LinkMode::Include => tl!("Only the listed objects"),
+        LinkMode::Exclude => tl!("All but the listed objects"),
+    }
+}
+
+/// The light group and light linking of a light: a group name (committed when the field is left),
+/// which objects the light reaches, and its list of objects.
+fn link_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: &LightData) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(tl!("Light group"));
+        let key = egui::Id::unique(("light-group", id.0));
+        let mut text = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| light.group.clone());
+        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0).hint_text(tl!("none")));
+        set_name(ui, &r, tl!("Light group"));
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(key, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(key));
+            let group = modelcraft_engine::scene::stage::group_name(&text);
+            if group != light.group {
+                app.run(Command::Stage(StageCommand::SetLightGroup { id, group }));
+            }
+        }
+    });
+    ui.label(RichText::new(tl!("Lights of one group make one picture of their own in an EXR (the Light groups pass).")).color(theme::text_dim()).small());
+    let mut mode = light.link;
+    ui.horizontal(|ui| {
+        ui.label(tl!("Light linking"));
+        let mut chosen = false;
+        let r = egui::ComboBox::from_id_salt(("light-link", id.0)).selected_text(link_mode_label(mode)).show_ui(ui, |ui| {
+            for m in LinkMode::ALL {
+                if ui.selectable_label(mode == m, link_mode_label(m)).clicked() && mode != m {
+                    mode = m;
+                    chosen = true;
+                }
+            }
+        });
+        set_name(ui, &r.response, tl!("Light linking"));
+        if chosen {
+            app.run(Command::Stage(StageCommand::LinkLight { id, mode: mode.id().into(), objects: light.link_objects.clone() }));
+            r.response.request_focus();
+        }
+    });
+    if light.link == LinkMode::All {
+        return;
+    }
+    let names: Vec<(ObjectId, String)> =
+        light.link_objects.iter().map(|o| (*o, app.doc.scene.get(*o).map_or_else(|| tl!("(deleted object)"), |x| x.name.clone()))).collect();
+    if names.is_empty() {
+        ui.label(RichText::new(tl!("No objects listed yet.")).color(theme::text_dim()).small());
+    }
+    let mut keep: Option<Vec<ObjectId>> = None;
+    for (o, name) in names.iter().take(200) {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            let r = ui.small_button(tl!("Remove"));
+            set_name(ui, &r, crate::tlf!("Remove {object}", object = name));
+            if r.clicked() {
+                keep = Some(light.link_objects.iter().copied().filter(|x| x != o).collect());
+            }
+        });
+    }
+    if names.len() > 200 {
+        ui.label(RichText::new(crate::tlf!("…and {count} more", count = names.len() - 200)).color(theme::text_dim()).small());
+    }
+    let picked: Vec<ObjectId> = app
+        .selection
+        .iter()
+        .copied()
+        .filter(|o| {
+            *o != id
+                && !light.link_objects.contains(o)
+                && !matches!(app.doc.scene.get(*o).map(|x| &x.kind), Some(ObjectKind::Light { .. } | ObjectKind::Camera { .. }) | None)
+        })
+        .collect();
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!picked.is_empty(), egui::Button::new(tl!("Add Selected Objects"))).clicked() {
+            keep = Some(light.link_objects.iter().copied().chain(picked.iter().copied()).collect());
+        }
+        if ui.add_enabled(!light.link_objects.is_empty(), egui::Button::new(tl!("Clear List"))).clicked() {
+            keep = Some(Vec::new());
+        }
+    });
+    if let Some(objects) = keep {
+        app.run(Command::Stage(StageCommand::LinkLight { id, mode: light.link.id().into(), objects }));
+    }
 }
 
 /// Largest intensity the page offers.
