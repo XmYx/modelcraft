@@ -233,6 +233,7 @@ impl Shared {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
             | Command::ExtrudeAlongSpline { .. }
             | Command::TransferAttributes { .. }
@@ -245,10 +246,12 @@ impl Shared {
             | Command::Sim(_)
             | Command::Procedural(_)
             | Command::Parts(_)
+            | Command::Retopo(_)
             | Command::Stage(_)
             | Command::Spline(_)
             | Command::Variant(_)
             | Command::TraceClones { .. }
+            | Command::SimulateClones { .. }
             | Command::AttrGraph(_)
             | Command::Pose(_)
             | Command::AddCloner { .. }
@@ -268,6 +271,8 @@ impl Shared {
             // The picture's values travel in the command; no file is read.
             | Command::AddStampPicture { .. }
             | Command::RemoveStampPicture { .. }
+            // Texture paint strokes and layers carry their values; no file is read or written.
+            | Command::TexturePaint(_)
             | Command::Undo
             | Command::Redo => {}
         }
