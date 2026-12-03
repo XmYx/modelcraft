@@ -248,6 +248,12 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
                 p.circle_stroke(c, 4.5, s);
                 p.circle_filled(c, 1.5, col);
             }
+            // Four dots: stored selections.
+            Tag::Selection { .. } => {
+                for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+                    p.circle_filled(c + egui::vec2(dx, dy), 1.3, col);
+                }
+            }
             // A curve meeting a corner: smooth up to an angle.
             Tag::Smoothing { .. } => {
                 p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
