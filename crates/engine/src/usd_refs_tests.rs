@@ -151,5 +151,8 @@ fn asset_paths_are_relative_to_the_exported_file() {
     assert_eq!(relative_asset(&root.join("shots").join("props").join("cup.usda"), &out), "./props/cup.usda");
     assert_eq!(relative_asset(&root.join("assets").join("tree.usdc"), &out), "../assets/tree.usdc");
     assert_eq!(relative_asset(&root.join("shots").join(".").join("x").join("..").join("set.usda"), &out), "./set.usda");
-    assert_eq!(relative_asset(Path::new("parts/cup.usda"), &out), "parts/cup.usda", "a relative path stays as given");
+    // Relative paths are taken from the working folder, like the command line's.
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(relative_asset(Path::new("parts/cup.usda"), Path::new("out.usda")), "./parts/cup.usda");
+    assert_eq!(relative_asset(&here.join("cup.usda"), Path::new("shots/out.usda")), "../cup.usda");
 }

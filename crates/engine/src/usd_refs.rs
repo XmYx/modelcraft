@@ -6,8 +6,9 @@
 //! layer whose axis and unit are the export's (Y up, metres), the reference reads it without
 //! converting axes or units, and the export converts nothing either. Everything else is copied
 //! as before, with a note saying why. The asset path is written relative to the exported file's
-//! folder when both are absolute (`../` where needed), which other USD tools and ModelCraft
-//! itself (for files in that folder or below it) resolve.
+//! folder (`../` where needed; relative paths count from the working folder), which other USD tools
+//! and ModelCraft itself (for files in that folder or below it) resolve; a file on another drive
+//! keeps its full path.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -62,9 +63,13 @@ fn keepable(file: &Path, up: LinkUp, scale: Option<f32>, out: &Path, convert: Co
     Ok(asset)
 }
 
-/// `file` as an asset path seen from the folder of `out`: relative (with `/`) when both paths
-/// are absolute, else as given.
+/// `file` as an asset path seen from the folder of `out` (with `/`), both made absolute from the
+/// working folder first; a file with no root in common keeps its full path.
 pub(crate) fn relative_asset(file: &Path, out: &Path) -> String {
+    // A relative output path (`modelcraft-cli export s.modelcraft out.usda`) is in the working folder.
+    let out = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    let (file, out) = (file.as_path(), out.as_path());
     let base = out.parent().unwrap_or(Path::new(""));
     if !(file.is_absolute() && base.is_absolute()) {
         return slashes(file);
