@@ -48,8 +48,8 @@ pub(crate) fn formula_text(
         let r = ui.add(egui::TextEdit::singleline(&mut draft.text).hint_text(hint).desired_width(200.0));
         let error = draft.error.clone().or_else(|| problem.clone());
         if error.is_some() {
-            ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
-            ui.label(RichText::new("!").color(theme::ACCENT).strong());
+            ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
+            ui.label(RichText::new("!").color(theme::accent()).strong());
         }
         let description = match &error {
             Some(e) => crate::tlf!("Formula error: {error}", error = e),
@@ -76,7 +76,7 @@ pub(crate) fn formula_text(
         }
     });
     if let Some(e) = draft.error.clone().or(problem) {
-        ui.label(RichText::new(crate::tlf!("Formula error: {error}", error = e)).color(theme::ACCENT).small());
+        ui.label(RichText::new(crate::tlf!("Formula error: {error}", error = e)).color(theme::accent()).small());
     }
     // Keep the draft only while it differs from the formula (being typed, or waiting to be fixed).
     if out.is_some() || (draft.error.is_none() && draft.text == current) {

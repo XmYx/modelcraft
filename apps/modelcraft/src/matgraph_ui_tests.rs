@@ -19,7 +19,10 @@ fn harness() -> Harness<'static, ModelApp> {
     app.selection = vec![cube];
     // These tests drive the card view; `matgraph_canvas_ui_tests` drives the canvas.
     app.materials.view = crate::matgraph_ui::MatView::Cards;
-    Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {

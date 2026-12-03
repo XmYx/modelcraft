@@ -257,7 +257,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     egui::CollapsingHeader::new(header).id_salt("constraints").default_open(true).show(ui, |ui| {
         if list.is_empty() {
             ui.label(
-                RichText::new(tl!("None. Select what to follow, then this object, and pick a constraint from the Rig menu.")).color(theme::TEXT_DIM).small(),
+                RichText::new(tl!("None. Select what to follow, then this object, and pick a constraint from the Rig menu.")).color(theme::text_dim()).small(),
             );
         }
         for c in &list {
@@ -282,7 +282,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                         app.run(Command::Rig(RigCommand::RemoveConstraint { id: cid }));
                     }
                 });
-                ui.label(RichText::new(follows(app, c)).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(follows(app, c)).color(theme::text_dim()).small());
                 let weighted = !matches!(c.kind, ConstraintKind::Driven { .. } | ConstraintKind::Expression { .. });
                 if weighted {
                     ui.horizontal(|ui| {
@@ -395,7 +395,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     _ => {}
                 }
                 for p in app.doc.scene.constraints.problems().iter().filter(|p| p.constraint == cid) {
-                    ui.label(RichText::new(crate::tlf!("Skipped: {reason}", reason = p.message)).color(theme::ACCENT));
+                    ui.label(RichText::new(crate::tlf!("Skipped: {reason}", reason = p.message)).color(theme::accent()));
                 }
                 ui.separator();
             });
