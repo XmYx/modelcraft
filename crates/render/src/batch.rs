@@ -121,13 +121,19 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let start = Instant::now();
         let mut scene = job.scene.clone();
         scene.set_frame(f64::from(frame));
-        let options = ExportOptions { lighting: job.lighting.clone(), aspect: config.width as f32 / config.height as f32, ..ExportOptions::default() };
-        let mut eval = Evaluator::new();
-        let built = export_builder(&scene, &mut eval, &job.viewport, &options).map_err(|e| format!("frame {frame}: {e}"))?.build();
-        // The motion pass is the camera's movement since the frame before (one frame, whatever
-        // the queue's step), so the vectors are in pixels per frame as compositors expect.
+        // The motion pass is the movement of the camera and the objects since the frame before
+        // (one frame, whatever the queue's step), so the vectors are in pixels per frame as
+        // compositors expect.
         let mut before = job.scene.clone();
         before.set_frame(f64::from(frame) - 1.0);
+        let options = ExportOptions {
+            lighting: job.lighting.clone(),
+            aspect: config.width as f32 / config.height as f32,
+            previous_world: Some(std::sync::Arc::new(crate::trace::world_matrices(&before))),
+            ..ExportOptions::default()
+        };
+        let mut eval = Evaluator::new();
+        let built = export_builder(&scene, &mut eval, &job.viewport, &options).map_err(|e| format!("frame {frame}: {e}"))?.build();
         let previous_camera = Some(export_camera(&before, &job.viewport, &options));
         let mut settings = RenderSettings { width: config.width, height: config.height, previous_camera, ..RenderSettings::default() };
         settings.integrator = IntegratorSettings {
@@ -291,6 +297,31 @@ mod tests {
         // Sliding sideways a little every frame: the cube moves across the picture.
         j.scene.set_key(cam, "translate.x", 0.0, Some(0.0)).unwrap();
         j.scene.set_key(cam, "translate.x", 10.0, Some(2.0)).unwrap();
+        let moving = run(&j, &AtomicBool::new(false), &Progress::default(), &mut |_| {}).unwrap();
+        assert_eq!(moving.len(), 2);
+        for f in &moving {
+            let m = largest_motion(f);
+            assert!(m > 0.1 && m < 32.0, "{}: {m}", f.display());
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The showcase's vault: objects moved under a still camera and the motion pass stayed zero.
+    #[test]
+    fn the_motion_pass_follows_moving_objects_under_a_still_camera() {
+        use modelcraft_scene::stage::{CameraData, OutputFormat, Pass};
+        let dir = std::env::temp_dir().join(format!("mc-batch-objmotion-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut j = job(
+            RenderConfig { format: OutputFormat::Exr, passes: vec![Pass::Beauty, Pass::Motion], ..small((5, 6), &dir.join("o.exr").display().to_string()) },
+            true,
+        );
+        let cam = j.scene.add("Camera", ObjectKind::Camera { camera: CameraData::default() }, None).unwrap();
+        j.scene.edit(cam).unwrap().transform = Transform { translation: glam::Vec3::new(0.0, 0.0, 8.0), ..Transform::default() };
+        j.scene.render.camera = Some(cam);
+        let object = crate::trace::renderable(&j.scene)[0];
+        j.scene.set_key(object, "translate.x", 0.0, Some(0.0)).unwrap();
+        j.scene.set_key(object, "translate.x", 10.0, Some(2.0)).unwrap();
         let moving = run(&j, &AtomicBool::new(false), &Progress::default(), &mut |_| {}).unwrap();
         assert_eq!(moving.len(), 2);
         for f in &moving {

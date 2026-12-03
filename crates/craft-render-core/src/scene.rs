@@ -81,6 +81,10 @@ pub struct Scene {
     pub curves: Vec<SharedCurves>,
     /// Smoke, fog and fire: boxes of participating media ([`crate::medium`]).
     pub media: Vec<Volume>,
+    /// Object motion for the motion image: per object (by `tri_object`), the matrix that takes a
+    /// point of the object now to where it was in the previous frame. Objects past its end, or
+    /// with the identity, did not move.
+    pub object_motion: Vec<glam::Mat4>,
 }
 
 impl Scene {
@@ -314,6 +318,20 @@ impl SceneBuilder {
         }
         s.curves.push(std::sync::Arc::new(CurveSet::new(points, radii, points_per_strand, params)));
         Ok(s.curves.len() - 1)
+    }
+
+    /// Say where object `object` (as [`SceneBuilder::add_mesh`] numbered it) was in the previous
+    /// frame: `to_previous` takes its points now to its points then (the previous world matrix
+    /// times the inverse of the current one). Feeds the motion image; ignored when not finite.
+    pub fn set_object_motion(&mut self, object: u32, to_previous: Mat4) {
+        if !to_previous.is_finite() || object >= self.objects {
+            return;
+        }
+        let m = &mut self.scene.object_motion;
+        if m.len() <= object as usize {
+            m.resize(object as usize + 1, Mat4::IDENTITY);
+        }
+        m[object as usize] = to_previous;
     }
 
     /// Add a box of smoke, fog or fire. Returns the medium's index.
