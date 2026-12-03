@@ -433,7 +433,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         }
         // Instanced hits never glow (`Scene::emitted`), so the tag is only read for the scene's own
         // triangles.
-        if let Some(le) = scene.emitted(&hit, sf.front).filter(|_| scene.reaches(scene.lights.tri_tag(hit.prim), from)) {
+        let le_tag = scene.lights.tri_tag(hit.prim);
+        if let Some(le) = scene.emitted(&hit, sf.front).filter(|_| scene.reaches(le_tag, from)) {
             let w = if prev_pdf.is_infinite() {
                 1.0
             } else {

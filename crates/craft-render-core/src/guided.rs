@@ -237,9 +237,10 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     continue;
                 }
             }
+            let le_tag = scene.lights.tri_tag(hit.prim);
             if !forced
                 && let Some(le) = scene.emitted(&hit, sf.front)
-                && scene.reaches(scene.lights.tri_tag(hit.prim), from)
+                && scene.reaches(le_tag, from)
             {
                 let w = if prev_pdf.is_infinite() {
                     1.0
