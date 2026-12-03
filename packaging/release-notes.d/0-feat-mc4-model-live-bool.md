@@ -1,0 +1,1 @@
+- Boolean parts while sculpting: select two or more closed objects and choose Sculpt > Boolean Parts. Give each part a role (Union, Subtract or Intersect), sculpt any part and the boolean follows when the stroke ends; Make Boolean Real turns the result into one mesh and keeps the parts, hidden.

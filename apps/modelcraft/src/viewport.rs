@@ -510,7 +510,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
-            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
+            || crate::motion_path_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
@@ -944,13 +945,30 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             let e = app.doc.eval.evaluate(&app.doc.scene, *id);
             match e.instances {
                 // Clones share one mesh (and so one GPU upload); each gets its own matrix and tint.
-                Some(inst) => items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color))),
+                Some(inst) => {
+                    // Particles drawn as cards turn to face this view's camera.
+                    let turn = app.doc.scene.draws_cards(*id).then(|| modelcraft_engine::scene::sim::camera_turn(cam.view()));
+                    let place = |m: Mat4| turn.map_or(m, |t| modelcraft_engine::scene::sim::facing(m, t));
+                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), place(w * c.matrix), c.color)));
+                    // A particle system's own mesh is its trails, drawn beside its particles.
+                    if app.doc.scene.is_particles(*id) && e.mesh.face_count() > 0 {
+                        items.push((*id, Some(e.mesh), w, WHITE));
+                    }
+                }
                 None => items.push((*id, Some(e.mesh), w, WHITE)),
             }
         }
     }
+    // A boolean part being sculpted is hidden inside its boolean: drawn whole while a stroke runs.
+    if let Some(part) = crate::sculpt_bool_ui::drawn_part(app) {
+        items.push((part, None, app.doc.scene.world_matrix(part), WHITE));
+    }
     let patches = crate::view_header::patches_of(app, i);
     let mut lines = scene_lines(app, i);
+    // ... and outlined between strokes.
+    for (a, b, color) in crate::sculpt_bool_ui::outline(app, cam.eye()) {
+        lines.extend(line(a, b, color));
+    }
     let mut overlay = face_overlay(app);
     let extras = crate::display_modes::plan(&app.doc.scene, crate::view_header::display_of(app, i), &|id| app.selection.contains(&id), &items);
     lines.extend(extras.lines);

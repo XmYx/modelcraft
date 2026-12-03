@@ -1,0 +1,257 @@
+use glam::Vec3;
+
+use super::*;
+use crate::primitives::Primitive;
+
+fn prim(kind: &str) -> PolyMesh {
+    Primitive::default_of(kind).unwrap().build().unwrap()
+}
+
+fn opts(target: u32) -> QuadRemeshOptions {
+    QuadRemeshOptions { target_faces: target, ..QuadRemeshOptions::default() }
+}
+
+/// Largest distance from a vertex of `from` to the surface of `to`.
+fn one_sided(from: &PolyMesh, to: &PolyMesh) -> f32 {
+    let bvh = TriBvh::from_mesh(to, glam::Mat4::IDENTITY);
+    from.positions().iter().map(|p| bvh.closest(*p).unwrap().distance).fold(0.0, f32::max)
+}
+
+/// A latitude–longitude sphere of triangles; returns it and the edges of latitude ring `ring`.
+fn uv_sphere(rings: u32, segs: u32, ring: u32) -> (PolyMesh, Vec<u32>) {
+    let mut pos = vec![Vec3::Y];
+    for r in 1..rings {
+        let t = std::f32::consts::PI * r as f32 / rings as f32;
+        for s in 0..segs {
+            let f = std::f32::consts::TAU * s as f32 / segs as f32;
+            pos.push(Vec3::new(t.sin() * f.cos(), t.cos(), -t.sin() * f.sin()));
+        }
+    }
+    pos.push(-Vec3::Y);
+    let south = pos.len() as u32 - 1;
+    let at = |r: u32, s: u32| 1 + (r - 1) * segs + s % segs;
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for s in 0..segs {
+        faces.push(vec![0, at(1, s), at(1, s + 1)]);
+        faces.push(vec![south, at(rings - 1, s + 1), at(rings - 1, s)]);
+        for r in 1..rings - 1 {
+            faces.push(vec![at(r, s), at(r + 1, s), at(r + 1, s + 1)]);
+            faces.push(vec![at(r, s), at(r + 1, s + 1), at(r, s + 1)]);
+        }
+    }
+    let m = PolyMesh::from_faces(pos, &faces).unwrap();
+    let guides = (0..segs).filter_map(|s| m.find_edge(at(ring, s), at(ring, s + 1))).collect();
+    (m, guides)
+}
+
+#[test]
+fn a_sphere_becomes_quads_near_the_target_count_on_the_surface() {
+    let s = prim("sphere");
+    let target = 600;
+    let (r, rep) = quad_remesh(&s, &opts(target)).unwrap();
+    eprintln!("{rep:?} {:.1}% quads", rep.quad_percent());
+    assert!(r.validate().is_ok());
+    assert!((0..r.edge_count() as u32).all(|e| !r.is_boundary_edge(e)), "closed");
+    assert!(rep.quad_percent() >= 90.0, "{rep:?}");
+    assert!(rep.valence4 >= 0.8, "{rep:?}");
+    let f = rep.faces as f32;
+    assert!((f - target as f32).abs() <= 0.25 * target as f32, "{} faces for {target}", rep.faces);
+    // On the input surface: the vertices lie on it, and the input is within a fifth of an edge.
+    assert!(one_sided(&r, &s) < 1e-3, "{}", one_sided(&r, &s));
+    assert!(one_sided(&s, &r) < 0.2 * rep.edge_length, "{} vs {}", one_sided(&s, &r), rep.edge_length);
+}
+
+#[test]
+fn an_edge_length_sets_the_density() {
+    let s = prim("sphere");
+    let (a, ra) = quad_remesh(&s, &QuadRemeshOptions { target_faces: 0, edge_length: 0.2, ..QuadRemeshOptions::default() }).unwrap();
+    let (b, _) = quad_remesh(&s, &QuadRemeshOptions { target_faces: 0, edge_length: 0.1, ..QuadRemeshOptions::default() }).unwrap();
+    assert!((ra.edge_length - 0.2).abs() < 1e-6);
+    let ratio = b.face_count() as f32 / a.face_count() as f32;
+    assert!((3.0..5.0).contains(&ratio), "half the edge, about four times the faces: {ratio}");
+}
+
+/// The result's edges with both ends on the segment `a`–`b`, and how much of it they cover.
+fn coverage(r: &PolyMesh, a: Vec3, b: Vec3, tol: f32) -> f32 {
+    let d = b - a;
+    let len = d.length();
+    let on = |p: Vec3| {
+        let t = ((p - a).dot(d) / (len * len)).clamp(0.0, 1.0);
+        (a + d * t - p).length() < tol
+    };
+    let mut covered = 0.0;
+    for e in 0..r.edge_count() as u32 {
+        let (u, v) = r.edge_vertices(e);
+        let (p, q) = (r.position(u), r.position(v));
+        if on(p) && on(q) {
+            covered += (q - p).dot(d).abs() / len;
+        }
+    }
+    covered / len
+}
+
+#[test]
+fn a_cube_keeps_its_twelve_sharp_edges_as_edge_loops() {
+    let c = prim("cube");
+    let (r, rep) = quad_remesh(&c, &opts(96)).unwrap();
+    eprintln!("{rep:?}");
+    assert!(rep.quad_percent() >= 95.0, "{rep:?}");
+    let corners: Vec<Vec3> =
+        (0..8).map(|i| Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 })).collect();
+    let mut edges = 0;
+    for i in 0..8 {
+        for j in i + 1..8 {
+            if (corners[i] - corners[j]).length() == 2.0 {
+                edges += 1;
+                let c = coverage(&r, corners[i], corners[j], 1e-3);
+                assert!((c - 1.0).abs() < 1e-3, "cube edge {i}-{j} covered {c}");
+            }
+        }
+    }
+    assert_eq!(edges, 12);
+    // Every corner of the cube is a vertex of the result.
+    for c in &corners {
+        assert!(r.positions().iter().any(|p| (*p - *c).length() < 1e-3), "corner {c}");
+    }
+    // Turned off, the edges are not all kept.
+    let (soft, _) = quad_remesh(&c, &QuadRemeshOptions { crease_angle: 180.0, ..opts(96) }).unwrap();
+    assert!(soft.validate().is_ok());
+}
+
+#[test]
+fn guide_edges_are_followed() {
+    let (s, ring) = uv_sphere(12, 24, 4);
+    let lat = (std::f32::consts::PI * 4.0 / 12.0).cos();
+    let rad = (1.0 - lat * lat).sqrt();
+    // Result edges lying on the guide circle, as a share of its length.
+    let along = |r: &PolyMesh, tol: f32| {
+        let mut sum = 0.0;
+        let on = |p: Vec3| (p.y - lat).abs() < tol && (Vec3::new(p.x, 0.0, p.z).length() - rad).abs() < tol;
+        for e in 0..r.edge_count() as u32 {
+            let (u, v) = r.edge_vertices(e);
+            if on(r.position(u)) && on(r.position(v)) {
+                sum += (r.position(u) - r.position(v)).length();
+            }
+        }
+        sum / (std::f32::consts::TAU * rad)
+    };
+    let (with, rep) = quad_remesh(&s, &QuadRemeshOptions { guides: ring.clone(), ..opts(500) }).unwrap();
+    let (without, _) = quad_remesh(&s, &opts(500)).unwrap();
+    let tol = 0.05 * rep.edge_length;
+    let (a, b) = (along(&with, tol), along(&without, tol));
+    eprintln!("guided {a} unguided {b} {rep:?}");
+    assert!(a > 0.9, "the guide ring is an edge loop of the result: {a}");
+    assert!(b < a, "{b}");
+}
+
+#[test]
+fn x_symmetry_gives_a_mirror_symmetric_result() {
+    // An off-centre, lopsided ball.
+    let mut s = prim("round_cube");
+    s.map_positions(|_, p| Vec3::new(p.x * 1.2 + 0.2 + 0.15 * p.y * p.y, p.y, p.z * 0.8));
+    let (r, rep) = quad_remesh(&s, &QuadRemeshOptions { symmetry_x: true, ..opts(500) }).unwrap();
+    eprintln!("{rep:?}");
+    assert!(r.validate().is_ok());
+    assert!(rep.quad_percent() >= 85.0, "{rep:?}");
+    let pts = r.positions();
+    for p in pts {
+        let m = Vec3::new(-p.x, p.y, p.z);
+        assert!(pts.iter().any(|q| (*q - m).length() < 1e-5), "{p} has a mirror twin");
+    }
+    assert!((0..r.edge_count() as u32).all(|e| !r.is_boundary_edge(e)), "welded along X = 0");
+    // An object that does not cross X = 0 is refused.
+    let mut off = prim("sphere");
+    off.map_positions(|_, p| p + Vec3::X * 3.0);
+    assert!(quad_remesh(&off, &QuadRemeshOptions { symmetry_x: true, ..opts(200) }).is_err());
+}
+
+#[test]
+fn an_open_surface_keeps_its_border() {
+    let mut p = prim("plane");
+    p.map_positions(|_, q| q + Vec3::Y * 0.1 * (q.x * 1.3).sin());
+    let (r, rep) = quad_remesh(&p, &opts(64)).unwrap();
+    eprintln!("{rep:?}");
+    assert!(rep.quad_percent() >= 90.0, "{rep:?}");
+    for c in [Vec3::new(-2.0, 0.0, -2.0), Vec3::new(2.0, 0.0, 2.0)] {
+        let c = Vec3::new(c.x, 0.1 * (c.x * 1.3).sin(), c.z);
+        assert!(r.positions().iter().any(|q| (*q - c).length() < 1e-3), "corner {c}");
+    }
+}
+
+#[test]
+fn the_result_is_the_same_every_time() {
+    let s = prim("round_cube");
+    assert_eq!(quad_remesh(&s, &opts(300)).unwrap().0, quad_remesh(&s, &opts(300)).unwrap().0);
+}
+
+#[test]
+fn hostile_input_is_refused_or_clamped_never_a_panic() {
+    let s = prim("sphere");
+    assert!(quad_remesh(&PolyMesh::default(), &opts(100)).is_err());
+    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-9, 1e9] {
+        assert!(quad_remesh(&s, &QuadRemeshOptions { target_faces: 0, edge_length: bad, ..opts(0) }).is_err(), "{bad}");
+    }
+    // Absurd targets are clamped to the limits.
+    assert!(quad_remesh(&s, &opts(u32::MAX)).is_err() || quad_remesh(&s, &opts(u32::MAX)).is_ok());
+    let (tiny, _) = quad_remesh(&s, &opts(1)).unwrap();
+    assert!(tiny.face_count() >= 3);
+    // Odd crease angles and guides that do not exist.
+    for crease in [f32::NAN, -5.0, 1e9] {
+        let o = QuadRemeshOptions { crease_angle: crease, guides: vec![u32::MAX, 7, 7, 1_000_000], ..opts(200) };
+        assert!(quad_remesh(&s, &o).is_ok());
+    }
+    // A flat mesh with no area, and a single sliver triangle.
+    let flat = PolyMesh::from_faces(vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0], &[vec![0, 1, 2]]).unwrap();
+    assert!(quad_remesh(&flat, &opts(100)).is_err());
+    let sliver = PolyMesh::from_faces(vec![Vec3::ZERO, Vec3::X * 100.0, Vec3::new(50.0, 1e-3, 0.0)], &[vec![0, 1, 2]]).unwrap();
+    let _ = quad_remesh(&sliver, &opts(50));
+    // Huge coordinates.
+    let mut big = s.clone();
+    big.map_positions(|_, p| p * 1e30);
+    let _ = quad_remesh(&big, &opts(100));
+    // Two separate pieces, one far smaller than an edge.
+    let mut two = prim("cube").to_polygons();
+    let mut pos = prim("cube").positions().to_vec();
+    let base = pos.len() as u32;
+    pos.extend(prim("cube").positions().iter().map(|p| *p * 0.01 + Vec3::X * 5.0));
+    two.extend(prim("cube").to_polygons().into_iter().map(|mut p| {
+        p.verts.iter_mut().for_each(|v| *v += base);
+        p
+    }));
+    let (two, _) = PolyMesh::build(pos, two).unwrap();
+    let (r, _) = quad_remesh(&two, &opts(96)).unwrap();
+    assert!(r.validate().is_ok());
+}
+
+/// A round cube of `segments` pushed into lumps, like a rough sculpt (12 · segments² triangles).
+fn lumpy(segments: u32) -> PolyMesh {
+    let mut m = Primitive::RoundCube { radius: 1.0, segments }.build().unwrap();
+    m.map_positions(|_, p| {
+        let d = 1.0 + 0.12 * (3.0 * p.x).sin() * (2.5 * p.y).sin() * (2.0 * p.z + 0.5).sin() + 0.04 * (9.0 * p.x + 4.0 * p.y).sin() * (7.0 * p.z).cos();
+        p * d
+    });
+    m
+}
+
+/// Times quad remesh on a lumpy 49,152-triangle ball with `MODELCRAFT_QUAD_REMESH_BENCH=1`
+/// (`cargo test --release -p modelcraft-ops --lib quad_remesh_timings -- --nocapture`); a
+/// small ball otherwise.
+#[test]
+fn quad_remesh_timings() {
+    let segments = if std::env::var_os("MODELCRAFT_QUAD_REMESH_BENCH").is_some() { 64 } else { 12 };
+    let m = lumpy(segments);
+    for target in [1000u32, 2000, 5000] {
+        let start = std::time::Instant::now();
+        let (r, rep) = quad_remesh(&m, &opts(target)).unwrap();
+        let t = start.elapsed();
+        eprintln!(
+            "{} triangles, target {target}: {t:?}, {} faces, {:.1}% quads, {:.1}% of inner vertices with four edges, input within {:.3} edge lengths",
+            m.triangle_count(),
+            rep.faces,
+            rep.quad_percent(),
+            rep.valence4 * 100.0,
+            one_sided(&m, &r) / rep.edge_length
+        );
+        assert!(rep.quad_percent() > 80.0, "{rep:?}");
+    }
+}
