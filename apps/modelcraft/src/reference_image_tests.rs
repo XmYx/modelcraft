@@ -1,7 +1,6 @@
 //! Tests of reference images: a picture becomes a reference-only image plane at its aspect, out
 //! of renders, with the picture as its material's base colour, in one undo step.
 
-use modelcraft_engine::scene::Tag;
 use modelcraft_engine::scene::matgraph::NodeKind;
 
 use crate::ui_tests::harness;
