@@ -425,7 +425,6 @@ fn copy_and_paste_keep_the_links_among_the_copies_and_duplicate_does_both() {
     h.run();
     focus(&mut h, Part::Node(0));
     press(&mut h, Key::Enter);
-    chord(&mut h, Modifiers::SHIFT, Key::Enter);
     focus(&mut h, Part::Node(1));
     chord(&mut h, Modifiers::SHIFT, Key::Enter);
     chord(&mut h, Modifiers::COMMAND, Key::C);
