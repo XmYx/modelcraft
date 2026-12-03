@@ -719,6 +719,7 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(drag(ui, &mut p.noise_strength, 0.05, 0.0..=1000.0, tl!("Noise")));
     });
     discrete |= check(ui, &mut p.collide, tl!("Collide with other objects"));
+    discrete |= check(ui, &mut p.self_collide, tl!("Particles hit each other"));
     ui.horizontal(|ui| {
         drags.push(drag(ui, &mut p.bounciness, 0.01, 0.0..=1.0, tl!("Bounciness")));
         drags.push(drag(ui, &mut p.friction, 0.01, 0.0..=1.0, tl!("Friction")));
@@ -726,6 +727,11 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
     ui.horizontal(|ui| {
         drags.push(count(ui, &mut p.capacity, 1..=1_000_000, tl!("Pool size")));
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
+    });
+    discrete |= check(ui, &mut p.sprites, tl!("Draw as cards facing the camera"));
+    ui.horizontal(|ui| {
+        drags.push(count(ui, &mut p.trail_frames, 0..=modelcraft_engine::simulation::particles::MAX_TRAIL_FRAMES, tl!("Trail length (frames)")));
+        drags.push(drag(ui, &mut p.trail_width, 0.01, 0.01..=10.0, tl!("Trail width")));
     });
     ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::text_dim()).small());
     discrete |= combo(
