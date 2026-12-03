@@ -63,6 +63,7 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod template;
 pub mod texture_paint;
 #[cfg(test)]
 mod texture_paint_tests;
@@ -250,6 +251,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]

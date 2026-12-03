@@ -74,6 +74,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Add Control to Joint, Character Sets, Make Character Set from Selection, Key Character Set | rig controls (control curves), character sets | Generic animation terms ("character set" is a common description, not a product name) | Use |
+| Add Biped Rig, Add Quadruped Rig | rig templates / auto-rig presets | Generic words | Use |
 | Add Face Rig to Head Joint, Eyes target, Add Sliders for Blend Shapes, knob | facial rigs, face control boards / shape sliders | Generic words | Use |
 | Export Point Cache… | point cache / geometry cache export | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
