@@ -506,6 +506,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
             || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
+            || crate::focus_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
@@ -692,6 +693,23 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         }
         return;
     }
+    match surface_hit(app, i, &ray) {
+        Some((_, id)) if add => {
+            if let Some(p) = app.selection.iter().position(|s| *s == id) {
+                app.selection.remove(p);
+            } else {
+                app.selection.push(id);
+            }
+        }
+        Some((_, id)) => app.select_only(id),
+        None if !add => app.selection.clear(),
+        None => {}
+    }
+}
+
+/// The nearest surface a world ray meets among what view `i` draws (templates left out): the
+/// distance along the ray and the object.
+pub fn surface_hit(app: &mut ModelApp, i: usize, ray: &Ray) -> Option<(f32, ObjectId)> {
     let mut best: Option<(f32, ObjectId)> = None;
     for id in drawables(app, i) {
         if app.doc.scene.get(id).is_some_and(|o| o.template) {
@@ -704,7 +722,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
             _ => {
                 let e = app.doc.eval.evaluate(&app.doc.scene, id);
                 match e.instances {
-                    Some(inst) => pick_instances(&inst, &ray, w),
+                    Some(inst) => pick_instances(&inst, ray, w),
                     None => pick::pick_face(&e.mesh, &r).map(|h| w.transform_vector3(r.dir * h.t).length()),
                 }
             }
@@ -715,18 +733,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
             best = Some((dist, id));
         }
     }
-    match best {
-        Some((_, id)) if add => {
-            if let Some(p) = app.selection.iter().position(|s| *s == id) {
-                app.selection.remove(p);
-            } else {
-                app.selection.push(id);
-            }
-        }
-        Some((_, id)) => app.select_only(id),
-        None if !add => app.selection.clear(),
-        None => {}
-    }
+    best
 }
 
 /// The nearest distance at which a world ray hits any clone of a generator (each clone is tested

@@ -1,0 +1,1 @@
+- In the Scene, Attribute and Material Nodes editors the radial menu (Shift+Q) offers node edits: add, duplicate, copy, paste, delete, group, select all and frame. They are in the command palette too.
