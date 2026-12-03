@@ -79,6 +79,9 @@ pub struct Document {
     pub revision: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
+    /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
+    /// tiles it did not share with the scene before); added to its undo entry.
+    pub(crate) undo_extra_bytes: usize,
 }
 
 /// Default bound on the history a save stores: 256 MiB of commands.
@@ -110,6 +113,7 @@ impl Document {
             history_note: None,
             revision: 0,
             sim_ready: None,
+            undo_extra_bytes: 0,
         }
     }
 
@@ -200,6 +204,11 @@ impl Document {
         d.sculpt = None;
         d.replaying = false;
         d.dirty = false;
+        // Going to a frame is not an undo step, so the replay ends on the frame of the last edit;
+        // the saved scene is posed at the frame it was saved on.
+        if d.scene.anim.frame != saved.anim.frame {
+            d.scene.set_frame(saved.anim.frame);
+        }
         if !same_content(&d.scene, saved) {
             return Err("replaying it does not give the saved scene".into());
         }
@@ -538,7 +547,7 @@ impl Document {
                 }
                 if made {
                     rec.push(single(cmd, created, true));
-                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
                     rec.push(single(cmd, created, false));
                 }
             }
@@ -704,6 +713,15 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptTopoPairs { id, edge, axis } => {
+                self.ensure_session(*id)?;
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                s.mesh.find_topo_pairs(edge.map(|[a, b]| (a, b)), usize::from(*axis)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                Outcome::default()
+            }
             Command::SculptDeform { id, deformer, axis, center } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -726,6 +744,7 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptInsert { .. } | Command::SculptTube { .. } => self.sculpt_add(&cmd)?,
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -769,7 +788,7 @@ impl Document {
             }
         };
         self.log(&cmd);
-        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
             self.revision += 1;
         }
@@ -780,6 +799,7 @@ impl Document {
     fn scene_change(&mut self, cmd: &Command, f: impl FnOnce(&mut Document) -> Result<Outcome, EngineError>) -> Result<Outcome, EngineError> {
         self.sync_sculpt();
         let before = self.scene.clone();
+        self.undo_extra_bytes = 0;
         match f(self) {
             Ok(out) => {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
@@ -792,7 +812,8 @@ impl Document {
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
+                let bytes =
+                    512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes() + std::mem::take(&mut self.undo_extra_bytes);
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -939,6 +960,7 @@ impl Document {
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
+            Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -1015,16 +1037,19 @@ impl Document {
             }
             Command::AddCloner { kind, input } => {
                 let cloner = Cloner::default_of(kind).ok_or_else(|| EngineError::Invalid(format!("unknown clone layout {kind:?}")))?;
+                // A spline given to the Spline layout is the path the clones follow, not their source.
+                let path = input.filter(|i| cloner.layout.needs_spline() && self.scene.is_spline(*i));
+                let input = input.filter(|_| path.is_none());
                 if let Some(i) = input
-                    && !matches!(self.scene.get(*i).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }))
+                    && !self.scene.get(i).is_some_and(|o| o.kind.makes_geometry())
                 {
-                    return invalid("clones need a mesh or smooth cage as their source");
+                    return invalid("clones need an object that makes geometry as their source: a mesh, smooth cage, generator or spline generator");
                 }
-                let parent = input.and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
+                let parent = input.or(path).and_then(|i| self.scene.get(i)).and_then(|o| o.parent);
                 let name = self.scene.unique_name("Clones");
-                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: None }, parent)?;
+                let id = self.scene.add(name, ObjectKind::Cloner { cloner, target: path }, parent)?;
                 match input {
-                    Some(i) => self.scene.reparent(*i, Some(id))?,
+                    Some(i) => self.scene.reparent(i, Some(id))?,
                     None => {
                         let primitive = Primitive::Cube { size: glam::Vec3::splat(0.5), segments: 1 };
                         let name = self.scene.unique_name("Clone source");
@@ -1185,6 +1210,38 @@ impl Document {
                 }
             }
             Command::DeformerWeights { id, op } => crate::deformer_weights::apply(self, *id, op)?,
+            Command::BindWrap { id } if matches!(self.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer: Deformer::Wire { .. }, .. })) => {
+                // A wire records its spline as it is now (its first curve), in the mesh's space.
+                let Some((mesh, target)) = self.scene.get(*id).and_then(|o| match &o.kind {
+                    ObjectKind::Deformer { target, .. } => Some((o.parent?, *target)),
+                    _ => None,
+                }) else {
+                    return invalid("a wire deformer goes under a mesh");
+                };
+                let Some(target) = target.filter(|t| self.scene.is_spline(*t)) else {
+                    return invalid("choose the spline the wire follows first");
+                };
+                let to_mesh = self.scene.world_matrix(mesh).inverse() * self.scene.world_matrix(target);
+                let rest: Vec<glam::Vec3> = self
+                    .eval
+                    .spline(&self.scene, target)
+                    .and_then(|s| {
+                        s.lines.first().map(|l| {
+                            let mut pts: Vec<glam::Vec3> = l.points.iter().map(|p| to_mesh.transform_point3(*p)).collect();
+                            if let Some(first) = pts.first().copied().filter(|_| l.closed) {
+                                pts.push(first);
+                            }
+                            pts
+                        })
+                    })
+                    .unwrap_or_default();
+                if rest.len() < 2 || rest.len() > modelcraft_ops::deform::MAX_CURVE_POINTS || !rest.iter().all(|p| p.is_finite()) {
+                    return invalid("the spline has no curve the wire can follow");
+                }
+                if let ObjectKind::Deformer { deformer: Deformer::Wire { rest: r, .. }, .. } = &mut self.scene.edit(*id)?.kind {
+                    *r = Some(Arc::new(rest));
+                }
+            }
             Command::BindWrap { id } => {
                 let (mesh, target) = match self.scene.get(*id).map(|o| (o.parent, &o.kind)) {
                     Some((Some(m), ObjectKind::Deformer { deformer: Deformer::Wrap { .. }, target, .. })) => (m, *target),
@@ -1232,6 +1289,9 @@ impl Document {
             Command::SetCloner { id, cloner, target } => {
                 if target.is_some_and(|t| t == *id || self.scene.get(t).is_none()) {
                     return invalid("the target must be another object in the scene");
+                }
+                if cloner.layout.needs_spline() && target.is_some_and(|t| !self.scene.is_spline(t)) {
+                    return invalid("the Spline layout follows a spline object; choose a spline as its target");
                 }
                 match &mut self.scene.edit(*id)?.kind {
                     ObjectKind::Cloner { cloner: c, target: t } => {
@@ -1446,6 +1506,13 @@ impl Document {
                     o.material = it.material;
                     ids.push(id);
                 }
+                // An Alembic cache's later samples: moving points play as a Cache simulation,
+                // moving transforms as keys ([`crate::abc_anim`]).
+                if kind == Kind::Abc {
+                    let converted = *up == exchange::Up::Z || scale.is_some_and(|s| (s - 1.0).abs() > 1e-9);
+                    let notes = crate::abc_anim::apply(self, &bytes, &ids, converted);
+                    out.warnings.extend(notes);
+                }
                 out.created.extend(ids);
             }
             Command::Anim(a) => crate::anim::apply(&mut self.scene, a, &mut out)?,
@@ -1485,13 +1552,16 @@ impl Document {
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
+            Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
             Command::TraceClones { cloner, mode } => crate::trace::apply(self, *cloner, mode, &mut out)?,
+            Command::SimulateClones { id } => crate::clone_dynamics::simulate(self, *id, &mut out)?,
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,
+            Command::TexturePaint(c) => crate::texture_paint::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1554,6 +1624,9 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
@@ -1728,6 +1801,20 @@ impl Document {
         (items, index)
     }
 
+    /// The painted maps of the exported items that have texture paint, by item index.
+    fn painted_maps(&mut self, items: &[Item], index: &std::collections::HashMap<ObjectId, usize>) -> Result<Vec<(usize, exchange::ItemMaps)>, EngineError> {
+        let mut found: Vec<(usize, ObjectId)> = index.iter().map(|(id, i)| (*i, *id)).collect();
+        found.sort_unstable_by_key(|(i, _)| *i);
+        let mut out = Vec::new();
+        for (i, id) in found {
+            let Some(item) = items.get(i) else { continue };
+            let Some(mesh) = &item.mesh else { continue };
+            let Some(paint) = self.scene.paint(id).cloned() else { continue };
+            out.push((i, modelcraft_formats::paint_export::item_maps(&paint, &item.material, mesh)?));
+        }
+        Ok(out)
+    }
+
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
         self.export_with(path, exchange::Convert::default())
     }
@@ -1766,6 +1853,10 @@ impl Document {
             let (references, why) = crate::usd_refs::references(self, &index, path, convert);
             notes.extend(why);
             exchange::export_usd_referencing(&items, &references, convert)?
+        } else if kind == Kind::Glb && !self.scene.texture_paint.is_empty() {
+            let (items, index) = self.export_items_indexed();
+            let maps = self.painted_maps(&items, &index)?;
+            exchange::export_with_maps(&items, kind, convert, &maps)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };

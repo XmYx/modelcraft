@@ -232,6 +232,7 @@ pub struct ModelApp {
     pub mesh_tools: crate::mesh_tools::State,
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
+    pub texpaint: crate::texture_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
     pub prefs_window: crate::prefs_ui::PrefsWindow,
     /// Action ids on the shelf.
@@ -258,6 +259,8 @@ pub struct ModelApp {
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
     pub sculpt_groups: crate::sculpt_groups_ui::State,
+    /// The edge selected when the Sculpt workspace opened: the seed for topological symmetry.
+    pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
@@ -288,6 +291,9 @@ pub struct ModelApp {
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
     pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
+    /// The lattice whose control points are picked and dragged in the viewport
+    /// ([`crate::lattice_pick_ui`]).
+    pub lattice_edit: Option<crate::lattice_pick_ui::LatticeEdit>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -456,6 +462,7 @@ impl ModelApp {
             mesh_tools: Default::default(),
             modeling: Default::default(),
             paint: Default::default(),
+            texpaint: Default::default(),
             radial: None,
             prefs_window: Default::default(),
             shelf: Vec::new(),
@@ -476,6 +483,7 @@ impl ModelApp {
             gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
+            topo_edge: None,
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
@@ -495,6 +503,7 @@ impl ModelApp {
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
             clone_pick: None,
+            lattice_edit: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -830,6 +839,7 @@ impl ModelApp {
             _ => {}
         }
         if ws == Workspace::Sculpt {
+            crate::sculpt_topo_ui::remember_edge(self);
             self.mode = SelectMode::Object;
             self.components.clear();
             self.begin_sculpt();
@@ -1027,10 +1037,13 @@ impl ModelApp {
                 }
             }
             AddCloner(kind) => {
-                // The selected mesh (or smooth cage) becomes the source; with none, a small cube is made.
-                let input = self
-                    .active()
-                    .filter(|id| matches!(self.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. })));
+                // The selected object that makes geometry (a mesh, smooth cage or generator) becomes
+                // the source; a selected spline is the path of the Spline layout; with neither, a
+                // small cube is made.
+                let input = self.active().filter(|id| {
+                    let scene = &self.doc.scene;
+                    scene.get(*id).is_some_and(|o| o.kind.makes_geometry()) || (kind == "spline" && scene.is_spline(*id))
+                });
                 self.run(Command::AddCloner { kind: kind.into(), input });
             }
             AddCloneModifier(kind) => {
@@ -1110,7 +1123,14 @@ impl ModelApp {
                 (self.brush.symmetry, self.brush.falloff, self.brush.live_detail) = (keep.symmetry, keep.falloff, keep.live_detail);
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
+                // Choosing a brush leaves the tools that add geometry.
+                if self.sculpt_groups.tool.adds() {
+                    self.sculpt_groups.tool = crate::sculpt_groups_ui::RegionTool::Brush;
+                    crate::sculpt_insert_ui::cancel(self);
+                }
             }
+            TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
+            FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),
             Symmetry => {
                 self.brush.symmetry.x = !self.brush.symmetry.x;
                 self.status = if self.brush.symmetry.x { tl!("X symmetry on") } else { tl!("X symmetry off") };
@@ -1201,10 +1221,12 @@ impl ModelApp {
             Transfer(op) => crate::transfer_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
+            Retopo(op) => crate::retopo_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            TexPaint(op) => crate::texture_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
     }
@@ -1677,7 +1699,9 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
+            || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
         {

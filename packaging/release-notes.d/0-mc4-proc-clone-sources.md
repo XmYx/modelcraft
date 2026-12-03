@@ -1,0 +1,2 @@
+- Clones of anything that makes geometry: put a revolve, extrude, array or other generator inside a clone generator and it is cloned as it is, without baking it to a mesh first.
+- Along a Spline clones: select a spline and add Along a Spline Clones to spread copies evenly along it, over a range you set, turned to follow the curve. Move or edit the spline and the clones follow.

@@ -105,6 +105,9 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
             name(ui, &r.response, crate::tl!("Radial axis"));
         });
         ui.end_row();
+        ui.label(crate::tl!("Topology"));
+        ui.vertical(|ui| crate::sculpt_topo_ui::row(app, ui));
+        ui.end_row();
         if let Some(turn) = app.brush.stamp.turn_mut() {
             ui.label(crate::tl!("Stamp turn"));
             let mut deg = turn.to_degrees();
