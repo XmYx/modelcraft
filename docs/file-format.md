@@ -31,6 +31,14 @@ lengths of alternating runs starting with a shown one (`[3, 2]`: three faces sho
 Both are optional and left out when empty, so the schema number did not change; a reader refuses
 runs that would expand past the element limit.
 
+An object may carry `surface_materials` (`[{name, material}…]`, left out when empty): materials
+painted on regions of its mesh. Faces pick one by their slot (0 is the object's `material`, `k` is
+entry `k - 1`), which comes from the `material_stroke`, `fill_material` and `remove_material_slot`
+history steps, and, for a stored mesh, from the `MATS` tail of its `MCMB` blob (one slot per face,
+written only when a face has a slot other than 0, so older blobs and readers are unaffected). A
+slot past the end of the list renders with the object's own material. Older files have neither and
+open with every face on slot 0; the schema number did not change.
+
 A newer `schema_version` is refused with a clear message; `0` is invalid. Scenes are repaired on
 load (unique ids, parents exist, no cycles, depth ≤ 64, finite transforms).
 

@@ -95,6 +95,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Pack UV Islands, Project UVs, Planar, Box, Cylindrical, Spherical, Camera (projections) | UV layout and projection tools | Generic geometry terms; no product-specific tool names used | Use |
 | UV Editor, UV Vertex / Edge / Face / Island, Weld, Pin, Heat map | UV editor tools | Generic terms; product tool names avoided | Use |
 | Model / Sculpt / Paint (workspaces) | workspace layouts | Generic | Use |
+| Materials on surface, Surface Material, Material Brush, Fill Selected Faces with Material, Fill All with Material, Fill Region with Material, Fill Patch with Material, Pick Material from Surface | painting materials on regions of one mesh (material painting with a material-capture look) | Generic words; the reference product's material-painting names are not used | Use |
 | Array, Symmetry, Shear | array / symmetry generators and the shear deformer | Generic modeling words | Use |
 | Falloff Field; Remap, Curve, Slow start, Slow finish, Combine with earlier fields | fields and field layers | Generic geometry and animation words; the reference's field and layer names are not used | Use |
 | Clones, Clone generator; layouts Linear, Radial, Grid, Scatter, Surface, Vertices | the cloner object and its modes | Plain descriptive words. The reference's object name, its motion-graphics brand and "honeycomb" are not used as labels (the internal command id `add_cloner` is not a label) | Use |

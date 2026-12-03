@@ -1,0 +1,1 @@
+- Paint materials onto parts of a mesh: add surface materials in the Paint panel, then paint them with the Material Brush (M) or fill selected faces, a connected region or a patch; each region renders with its own material and exports as its own material to GLB and OBJ.

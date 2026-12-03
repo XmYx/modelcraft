@@ -247,6 +247,9 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             for (name, help) in modelcraft_engine::parts::COMMANDS {
                 println!("parts op={name}\t{help}");
             }
+            for (name, help) in modelcraft_engine::surface_materials::COMMANDS {
+                println!("surface_material op={name}\t{help}");
+            }
             for (name, help) in modelcraft_engine::stage::COMMANDS {
                 println!("stage op={name}\t{help}");
             }

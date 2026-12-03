@@ -205,6 +205,7 @@ fn place(doc: &mut Document, root: ObjectId, items: Vec<Item>, proxy: Proxy) -> 
         let o = doc.scene.edit(id)?;
         o.transform = it.transform;
         o.material = it.material;
+        o.surface_materials = it.surface_materials;
         o.locked = true;
         if proxy == Proxy::Boxes {
             o.tags.push(Tag::Display { mode: DisplayMode::BoundingBox });

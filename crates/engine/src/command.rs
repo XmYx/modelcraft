@@ -496,6 +496,9 @@ pub enum Command {
     Pose(crate::pose::PoseCommand),
     /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
     Link(crate::links::LinkCommand),
+    /// Materials painted on regions of a mesh: `{"cmd":"surface_material","op":"add","id":3}`
+    /// ([`crate::surface_materials::SurfaceMaterialCommand`]).
+    SurfaceMaterial(crate::surface_materials::SurfaceMaterialCommand),
 }
 
 fn default_axis() -> u32 {
@@ -751,6 +754,7 @@ impl Command {
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
             Command::Link(c) => c.label(),
+            Command::SurfaceMaterial(c) => c.label(),
         }
     }
 }

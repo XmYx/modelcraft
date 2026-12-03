@@ -158,6 +158,9 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 return;
             }
             app.paint.brush = !app.paint.brush;
+            if app.paint.brush {
+                app.matpaint.tool = crate::matpaint_ui::Tool::Off;
+            }
             app.status = if app.paint.brush { tl!("Paint brush on: drag over the mesh") } else { tl!("Paint brush off") };
         }
         Op::RadiusUp | Op::RadiusDown => {

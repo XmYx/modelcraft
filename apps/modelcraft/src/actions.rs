@@ -140,6 +140,7 @@ pub enum Action {
     /// File references ([`crate::links_ui`]).
     Link(crate::links_ui::Op),
     Paint(crate::paint_ui::Op),
+    MatPaint(crate::matpaint_ui::Op),
     Proc(crate::proc_ui::ProcAction),
 }
 
@@ -235,6 +236,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
     v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
     v.extend(crate::paint_ui::ALL.iter().map(|o| Paint(*o)));
+    v.extend(crate::matpaint_ui::ALL.iter().map(|o| MatPaint(*o)));
     v.extend(crate::proc_ui::ProcAction::ALL.iter().map(|o| Proc(*o)));
     v.extend([SelectAll, SelectNone, SelectLoop, SelectRing, GrowSelection, ShrinkSelection, ToggleSnap]);
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
@@ -525,6 +527,7 @@ impl Action {
             Assets(o) => o.label(),
             Link(o) => o.label(),
             Paint(o) => o.label(),
+            MatPaint(o) => o.label(),
             Proc(o) => o.label(),
             Palette => tl!("Command Palette…"),
             NextPanel => tl!("Focus Next Panel"),
@@ -690,6 +693,7 @@ impl Action {
             Assets(o) => o.id(),
             Link(o) => o.id(),
             Paint(o) => o.id(),
+            MatPaint(o) => o.id(),
             Proc(o) => o.id(),
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
@@ -829,6 +833,7 @@ impl Action {
             Assets(o) => return o.default_binding(),
             Link(o) => return o.default_binding(),
             Paint(o) => return o.default_binding(),
+            MatPaint(o) => return o.default_binding(),
             _ => return None,
         })
     }
@@ -862,7 +867,7 @@ impl Action {
             Material(_) => "Render",
             Hair(_) => "Hair",
             Uv(_) => "UV",
-            Paint(_) => "Paint",
+            Paint(_) | MatPaint(_) => "Paint",
             Proc(_) => "Create",
             _ => "View",
         }

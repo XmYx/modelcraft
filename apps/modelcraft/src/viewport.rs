@@ -506,6 +506,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
+            || crate::matpaint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
     {
@@ -915,6 +916,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         app.uv.view_aspect = aspect;
     }
     let ids = drawables(app, i);
+    crate::matpaint_ui::retain_shown(&mut app.matpaint, &app.doc.scene);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
@@ -967,6 +969,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             continue;
         }
         let cage = cages.iter().find(|(i, _)| *i == n).map(|(_, c)| c);
+        let material = &material_source(&app.doc.scene, o).material;
+        // A display colour wins in the viewport; else a material graph with a base-colour map shows
+        // its texture (in white light), else the material colour.
+        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
+        // Materials painted on regions: the mesh is drawn with each region's colour as vertex
+        // colour, over a white object colour.
+        let painted = m.as_ref().and_then(|m| crate::matpaint_ui::shown_mesh(&mut app.matpaint, o, m, texture.is_some()));
+        let m = painted.as_ref().or(m.as_ref());
         let key = match cage {
             // Smooth shading straight from the GPU's subdivision; flat shading, or a cage the GPU
             // declines, draws the CPU's subdivided mesh.
@@ -977,16 +987,12 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
                     Some(if mode == DisplayMode::Flat { g.mesh_flat(&cpu) } else { g.mesh(&cpu) })
                 }
             },
-            None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
-            None => m.as_ref().map(|m| g.mesh(m)),
+            None if mode == DisplayMode::Flat => m.map(|m| g.mesh_flat(m)),
+            None => m.map(|m| g.mesh(m)),
         };
-        let material = &material_source(&app.doc.scene, o).material;
-        // A display colour wins in the viewport; else a material graph with a base-colour map shows
-        // its texture (in white light), else the material colour.
-        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
         let base = match o.display_color {
             Some([r, g, b]) => [r, g, b, 1.0],
-            None if texture.is_some() => [1.0; 4],
+            None if texture.is_some() || painted.is_some() => [1.0, 1.0, 1.0, material.base_color[3]],
             None => material.base_color,
         };
         specs.push(crate::gpu::DrawSpec {
@@ -995,8 +1001,9 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             color: [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]],
             selected: app.selection.contains(id) && !sculpting,
             show_mask: Some(*id) == session,
-            patch_tint: patches || paint,
-            uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
+            // Painted materials show their own colours in the Paint workspace, not patch tints.
+            patch_tint: patches || (paint && painted.is_none()),
+            uv_checker: app.uv.viewport_checker && m.is_some_and(|m| m.has_uvs()),
             roughness: o.material.roughness,
             texture,
         });

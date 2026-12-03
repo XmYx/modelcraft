@@ -14,7 +14,7 @@ use std::sync::Arc;
 use craft_mesh as cm;
 use glam::{DMat4, Mat4, Quat, Vec2, Vec3};
 use modelcraft_mesh::{PolyMesh, Polygon};
-use modelcraft_scene::{Material, Transform};
+use modelcraft_scene::{Material, SurfaceMaterial, Transform};
 
 use crate::{FormatError, Result};
 
@@ -111,6 +111,10 @@ pub struct Item {
     pub transform: Transform,
     pub mesh: Option<Arc<PolyMesh>>,
     pub material: Material,
+    /// The materials painted on regions of the mesh: faces with surface-material slot `k` (1
+    /// and up) use entry `k - 1`. GLB and OBJ write one primitive (OBJ: one `usemtl` group) per
+    /// slot in use; other formats write the item's own material only.
+    pub surface_materials: Vec<SurfaceMaterial>,
 }
 
 fn mesh_err(e: cm::Error) -> FormatError {
@@ -180,21 +184,50 @@ fn items_of(scene: cm::Scene) -> (Vec<Item>, Vec<String>) {
         .iter()
         .map(|m| Material { base_color: m.base_color, metallic: m.metallic.clamp(0.0, 1.0), roughness: m.roughness.clamp(0.0, 1.0), ..Material::default() })
         .collect();
-    let meshes: Vec<(Arc<PolyMesh>, Material)> = scene
+    // A mesh whose parts use several materials: the first is the item's own, the others become
+    // surface materials and each face keeps its part's slot.
+    let meshes: Vec<(Arc<PolyMesh>, Material, Vec<SurfaceMaterial>)> = scene
         .meshes
         .iter()
         .map(|m| {
-            let (pm, w) = convert_in(m);
+            let mut order: Vec<Option<usize>> = Vec::new();
+            let slots: Vec<u32> = m
+                .parts
+                .iter()
+                .map(|p| {
+                    let at = order.iter().position(|o| *o == p.material).unwrap_or_else(|| {
+                        order.push(p.material);
+                        order.len() - 1
+                    });
+                    u32::try_from(at).ok().filter(|s| *s <= modelcraft_ops::surface::MAX_SLOT).unwrap_or(0)
+                })
+                .collect();
+            let (pm, w) = convert_in(m, &slots);
             warnings.extend(w);
-            let mat = m.parts.iter().find_map(|p| p.material).and_then(|i| mats.get(i)).cloned().unwrap_or_default();
-            (Arc::new(pm), mat)
+            let material_of = |o: &Option<usize>| o.and_then(|i| mats.get(i)).cloned().unwrap_or_default();
+            let mat = order.first().map(material_of).unwrap_or_default();
+            let surface = order
+                .iter()
+                .enumerate()
+                .skip(1)
+                .take(modelcraft_ops::surface::MAX_SLOT as usize)
+                .map(|(k, o)| SurfaceMaterial {
+                    name: o
+                        .and_then(|i| scene.materials.get(i))
+                        .map(|cm| cm.name.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| format!("Material {k}")),
+                    material: material_of(o),
+                })
+                .collect();
+            (Arc::new(pm), mat, surface)
         })
         .collect();
     let mut items = Vec::new();
     if scene.nodes.is_empty() {
-        for (i, (mesh, material)) in meshes.into_iter().enumerate() {
+        for (i, (mesh, material, surface_materials)) in meshes.into_iter().enumerate() {
             let name = scene.meshes.get(i).map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Mesh {}", i + 1));
-            items.push(Item { name, parent: None, transform: Transform::default(), mesh: Some(mesh), material });
+            items.push(Item { name, parent: None, transform: Transform::default(), mesh: Some(mesh), material, surface_materials });
         }
         return (items, warnings);
     }
@@ -208,12 +241,12 @@ fn items_of(scene: cm::Scene) -> (Vec<Item>, Vec<String>) {
         }
         let m = DMat4::from_cols_array(&node.transform).as_mat4();
         let (scale, rotation, translation) = if m.is_finite() { m.to_scale_rotation_translation() } else { (Vec3::ONE, Quat::IDENTITY, Vec3::ZERO) };
-        let (mesh, material) = match node.mesh.and_then(|i| meshes.get(i)) {
-            Some((m, mat)) => (Some(m.clone()), mat.clone()),
-            None => (None, Material::default()),
+        let (mesh, material, surface_materials) = match node.mesh.and_then(|i| meshes.get(i)) {
+            Some((m, mat, surface)) => (Some(m.clone()), mat.clone(), surface.clone()),
+            None => (None, Material::default(), Vec::new()),
         };
         let name = if node.name.is_empty() { format!("Node {}", n + 1) } else { node.name.clone() };
-        items.push(Item { name, parent, transform: Transform { translation, rotation, scale }.sanitized(), mesh, material });
+        items.push(Item { name, parent, transform: Transform { translation, rotation, scale }.sanitized(), mesh, material, surface_materials });
         let me = items.len() - 1;
         if let Some(slot) = index_of.get_mut(n) {
             *slot = Some(me);
@@ -225,7 +258,9 @@ fn items_of(scene: cm::Scene) -> (Vec<Item>, Vec<String>) {
     (items, warnings)
 }
 
-fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
+/// A file mesh as a polygon mesh: each part a patch, its faces on surface-material slot
+/// `slots[part]` (0 when the list is short).
+fn convert_in(m: &cm::Mesh, slots: &[u32]) -> (PolyMesh, Vec<String>) {
     let pos: Vec<Vec3> = m.positions.iter().map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)).collect();
     let uvset = m.uv_sets.first();
     // glTF COLOR_0 and the like: one colour per point.
@@ -237,7 +272,8 @@ fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
             let uvs: Option<Vec<Vec2>> =
                 uvset.and_then(|s| face.iter().map(|c| s.get(c.uv as usize).map(|uv| Vec2::new(uv[0], uv[1]))).collect::<Option<Vec<Vec2>>>());
             let colors = point_colors.map(|cs| face.iter().map(|c| cs.get(c.position as usize).copied().unwrap_or([1.0; 4])).collect());
-            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None, normals: None });
+            let material = slots.get(pi).copied().unwrap_or(0);
+            polys.push(Polygon { verts, uvs, patch: pi as u32, colors, edges: None, normals: None, material });
         }
     }
     let mut warnings = Vec::new();
@@ -257,7 +293,9 @@ fn convert_in(m: &cm::Mesh) -> (PolyMesh, Vec<String>) {
     (welded, warnings)
 }
 
-fn convert_out(name: &str, m: &PolyMesh, material: Option<usize>) -> cm::Mesh {
+/// A polygon mesh as a file mesh: one part per surface-material slot in use (in slot order),
+/// each with the file material `material_of(slot)` gives.
+fn convert_out(name: &str, m: &PolyMesh, material_of: &dyn Fn(u32) -> Option<usize>) -> cm::Mesh {
     let normals = m.vertex_normals();
     let mut out = cm::Mesh {
         name: name.to_string(),
@@ -266,8 +304,14 @@ fn convert_out(name: &str, m: &PolyMesh, material: Option<usize>) -> cm::Mesh {
         ..Default::default()
     };
     let mut uvs = Vec::new();
-    let mut part = cm::Part { name: name.to_string(), material, ..Default::default() };
+    let mut parts: std::collections::BTreeMap<u32, cm::Part> = std::collections::BTreeMap::new();
     for f in 0..m.face_count() as u32 {
+        let slot = m.material(f);
+        let part = parts.entry(slot).or_insert_with(|| cm::Part {
+            name: if slot == 0 { name.to_string() } else { format!("{name} {slot}") },
+            material: material_of(slot),
+            ..Default::default()
+        });
         let mut n = 0;
         for h in m.face_half_edges(f) {
             let v = m.origin(h);
@@ -288,8 +332,15 @@ fn convert_out(name: &str, m: &PolyMesh, material: Option<usize>) -> cm::Mesh {
     if m.has_colors() {
         out.colors = modelcraft_ops::paint::vertex_colors(m);
     }
-    out.parts.push(part);
+    out.parts = parts.into_values().collect();
+    if out.parts.is_empty() {
+        out.parts.push(cm::Part { name: name.to_string(), material: material_of(0), ..Default::default() });
+    }
     out
+}
+
+fn file_material(name: String, m: &Material) -> cm::Material {
+    cm::Material { name, base_color: m.base_color, metallic: m.metallic, roughness: m.roughness, ..Default::default() }
 }
 
 /// Build the neutral scene for writing.
@@ -297,14 +348,21 @@ fn neutral(items: &[Item]) -> cm::Scene {
     let mut s = cm::Scene::default();
     for (i, it) in items.iter().enumerate() {
         let mesh = it.mesh.as_ref().filter(|m| m.face_count() > 0).map(|m| {
-            s.materials.push(cm::Material {
-                name: format!("{} material", it.name),
-                base_color: it.material.base_color,
-                metallic: it.material.metallic,
-                roughness: it.material.roughness,
-                ..Default::default()
-            });
-            s.meshes.push(convert_out(&it.name, m, Some(s.materials.len() - 1)));
+            let own = s.materials.len();
+            s.materials.push(file_material(format!("{} material", it.name), &it.material));
+            // A file material for each surface material a face uses; a slot without one uses
+            // the item's own.
+            let mut used: Vec<u32> = m.face_materials().to_vec();
+            used.sort_unstable();
+            used.dedup();
+            let mut index: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+            for slot in used {
+                if let Some(sm) = slot.checked_sub(1).and_then(|k| it.surface_materials.get(k as usize)) {
+                    s.materials.push(file_material(format!("{} {}", it.name, sm.name), &sm.material));
+                    index.insert(slot, s.materials.len() - 1);
+                }
+            }
+            s.meshes.push(convert_out(&it.name, m, &|slot| Some(index.get(&slot).copied().unwrap_or(own))));
             s.meshes.len() - 1
         });
         let mat: Mat4 = it.transform.matrix();
@@ -431,7 +489,14 @@ fn flatten(items: &[Item]) -> Vec<Item> {
             let w = world(i);
             let mut m = (**it.mesh.as_ref()?).clone();
             m.map_positions(|_, p| w.transform_point3(p));
-            Some(Item { name: it.name.clone(), parent: None, transform: Transform::default(), mesh: Some(Arc::new(m)), material: it.material.clone() })
+            Some(Item {
+                name: it.name.clone(),
+                parent: None,
+                transform: Transform::default(),
+                mesh: Some(Arc::new(m)),
+                material: it.material.clone(),
+                surface_materials: it.surface_materials.clone(),
+            })
         })
         .collect()
 }
@@ -445,13 +510,14 @@ mod tests {
         let cube = Arc::new(Primitive::Cube { size: Vec3::ONE, segments: 2 }.build().unwrap());
         let t = Transform { translation: Vec3::new(0.0, 1.0, 0.0), ..Default::default() };
         vec![
-            Item { name: "Root".into(), parent: None, transform: t, mesh: None, material: Material::default() },
+            Item { name: "Root".into(), parent: None, transform: t, mesh: None, material: Material::default(), surface_materials: Vec::new() },
             Item {
                 name: "Cube".into(),
                 parent: Some(0),
                 transform: Transform::default(),
                 mesh: Some(cube),
                 material: Material { base_color: [1.0, 0.0, 0.0, 1.0], ..Default::default() },
+                surface_materials: Vec::new(),
             },
         ]
     }
@@ -555,6 +621,7 @@ mod tests {
                 transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), ..Transform::default() },
                 mesh: None,
                 material: Material::default(),
+                surface_materials: Vec::new(),
             },
             Item {
                 name: "Quad".into(),
@@ -562,6 +629,7 @@ mod tests {
                 transform: Transform { translation: Vec3::new(1.0, 0.0, 0.0), ..Transform::default() },
                 mesh: Some(Arc::new(cube)),
                 material: Material::default(),
+                surface_materials: Vec::new(),
             },
         ];
         let bytes = export(&items, Kind::Abc).unwrap();
@@ -671,7 +739,14 @@ mod tests {
     }
 
     fn one(mesh: PolyMesh) -> Vec<Item> {
-        vec![Item { name: "Mesh".into(), parent: None, transform: Transform::default(), mesh: Some(Arc::new(mesh)), material: Material::default() }]
+        vec![Item {
+            name: "Mesh".into(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: Some(Arc::new(mesh)),
+            material: Material::default(),
+            surface_materials: Vec::new(),
+        }]
     }
 
     fn assert_uvs_survive(m: &PolyMesh, kind: Kind) {

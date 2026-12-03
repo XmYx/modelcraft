@@ -935,6 +935,7 @@ impl Document {
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
+            Command::SurfaceMaterial(c) => return crate::surface_materials::check_unlocked(self, c),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -1440,6 +1441,7 @@ impl Document {
                     let o = self.scene.edit(id)?;
                     o.transform = it.transform;
                     o.material = it.material;
+                    o.surface_materials = it.surface_materials;
                     ids.push(id);
                 }
                 out.created.extend(ids);
@@ -1481,6 +1483,7 @@ impl Document {
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
+            Command::SurfaceMaterial(c) => crate::surface_materials::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
@@ -1699,7 +1702,14 @@ impl Document {
             let instances = evaluated.as_ref().and_then(|e| e.instances.clone());
             let mesh = if instances.is_some() { None } else { evaluated.map(|e| e.mesh) };
             let here = items.len();
-            items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
+            items.push(Item {
+                name: o.name.clone(),
+                parent,
+                transform: o.effective_transform(),
+                mesh,
+                material: o.material.clone(),
+                surface_materials: o.surface_materials.clone(),
+            });
             if let Some(inst) = instances {
                 // Instanced fur without a mesh of its own takes the hair's colour.
                 let material = inst
@@ -1717,6 +1727,7 @@ impl Document {
                         transform,
                         mesh: Some(mesh),
                         material: material.clone(),
+                        surface_materials: Vec::new(),
                     });
                 }
             }

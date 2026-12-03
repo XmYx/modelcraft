@@ -48,6 +48,7 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod surface_materials;
 pub mod trace;
 mod undo;
 mod usd_refs;
@@ -72,6 +73,7 @@ pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use surface_materials::SurfaceMaterialCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
 
@@ -195,6 +197,8 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod surface_materials_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]

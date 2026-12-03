@@ -189,6 +189,26 @@ fn is_default_ior(v: &f32) -> bool {
     *v == 1.5
 }
 
+/// A material painted on regions of a mesh: the faces whose surface-material slot points at it
+/// render with it instead of the object's own material.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceMaterial {
+    pub name: String,
+    #[serde(default)]
+    pub material: Material,
+}
+
+impl Object {
+    /// The material of surface-material slot `slot`: the object's own for 0 and for a slot with
+    /// no entry (a slot out of range never fails).
+    pub fn slot_material(&self, slot: u32) -> &Material {
+        match slot.checked_sub(1) {
+            Some(i) => self.surface_materials.get(i as usize).map_or(&self.material, |s| &s.material),
+            None => &self.material,
+        }
+    }
+}
+
 impl Default for Material {
     fn default() -> Self {
         Material {
@@ -461,6 +481,25 @@ pub enum StepOp {
         color: [f32; 4],
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         verts: Vec<u32>,
+    },
+    /// Material brush stroke: paint surface-material `slot` (0 is the object's own material) on
+    /// the faces under stamps of `radius` at the points (in the mesh's space), in order
+    /// ([`modelcraft_ops::surface::stroke`]).
+    MaterialStroke {
+        points: Vec<Vec3>,
+        radius: f32,
+        slot: u32,
+    },
+    /// Give the listed faces (every face when empty) surface-material `slot`.
+    FillMaterial {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<u32>,
+        slot: u32,
+    },
+    /// A surface material was deleted: its faces go back to slot 0 and the slots above it move
+    /// down one.
+    RemoveMaterialSlot {
+        slot: u32,
     },
     /// Join the listed vertices across the faces that have them as corners.
     Connect {
@@ -873,6 +912,12 @@ impl StepOp {
         matches!(self, StepOp::Seams { .. })
     }
 
+    /// Whether the step sets the faces' surface-material slots itself (others that drop them get
+    /// them back from the faces before; see [`modelcraft_ops::surface::carry`]).
+    pub fn sets_materials(&self) -> bool {
+        matches!(self, StepOp::MaterialStroke { .. } | StepOp::FillMaterial { .. } | StepOp::RemoveMaterialSlot { .. })
+    }
+
     /// Stable id of the operation (also the English label key).
     pub fn name(&self) -> &'static str {
         match self {
@@ -903,6 +948,9 @@ impl StepOp {
             StepOp::Quadrangulate { .. } => "Quadrangulate",
             StepOp::PaintStroke { .. } => "Paint stroke",
             StepOp::FillColor { .. } => "Fill colour",
+            StepOp::MaterialStroke { .. } => "Material stroke",
+            StepOp::FillMaterial { .. } => "Fill material",
+            StepOp::RemoveMaterialSlot { .. } => "Remove surface material",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
@@ -975,6 +1023,8 @@ impl StepOp {
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
+            StepOp::MaterialStroke { points, .. } => points.len() * 12,
+            StepOp::FillMaterial { faces, .. } => faces.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
             | StepOp::Connect { verts }
@@ -1192,6 +1242,10 @@ pub struct Object {
     /// ([`links`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Box<links::FileLink>>,
+    /// Materials painted on the surface: slot `k` (1 and up) of a face is entry `k - 1`; slot 0
+    /// is `material` ([`SurfaceMaterial`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surface_materials: Vec<SurfaceMaterial>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1517,6 +1571,7 @@ impl Scene {
             pivot: Vec3::ZERO,
             display_color: None,
             link: None,
+            surface_materials: Vec::new(),
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
