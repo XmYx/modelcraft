@@ -41,6 +41,7 @@ fn a_wire_is_given_its_spline_and_bound_from_the_keyboard() {
     h.run();
     h.key_press(Key::Space);
     h.run();
+    h.run();
     h.key_press(Key::ArrowDown);
     h.run();
     h.key_press(Key::Tab);
@@ -74,6 +75,6 @@ fn wrinkle_and_push_sphere_are_added_and_set_by_number() {
         h.run();
         h.run();
         assert_eq!(h.state().doc.undo.len(), before + 1, "{name}");
-        assert_eq!(h.state().doc.scene.attr(id, path), Some(0.3), "{name}");
+        assert!(h.state().doc.scene.attr(id, path).is_some_and(|v| (v - 0.3).abs() < 1e-6), "{name}");
     }
 }
