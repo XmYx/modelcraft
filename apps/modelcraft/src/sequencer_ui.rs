@@ -113,7 +113,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
 
 fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(
-        RichText::new(tl!("Renders look through each shot's camera over its frames; outside the shots, the render camera.")).color(theme::TEXT_DIM).small(),
+        RichText::new(tl!("Renders look through each shot's camera over its frames; outside the shots, the render camera.")).color(theme::text_dim()).small(),
     );
     ui.horizontal(|ui| {
         let b = ui.button(tl!("Add Shot"));
@@ -128,7 +128,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.separator();
     let shots: Vec<_> = app.doc.scene.shots.iter().take(MAX_ROWS).cloned().collect();
     if shots.is_empty() {
-        ui.label(RichText::new(tl!("No shots yet. Select a camera and add a shot.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No shots yet. Select a camera and add a shot.")).color(theme::text_dim()));
         return;
     }
     let cams = cameras(app);
@@ -138,7 +138,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
             ui.push_id(("shot", i), |ui| {
                 ui.horizontal(|ui| {
                     if current == Some(i) {
-                        ui.label(RichText::new(tl!("Now")).strong().color(theme::ACCENT));
+                        ui.label(RichText::new(tl!("Now")).strong().color(theme::accent()));
                     }
                     let key = ui.scope_id().with("name");
                     let mut text = ui.data_mut(|d| d.get_temp::<String>(key)).unwrap_or_else(|| s.name.clone());

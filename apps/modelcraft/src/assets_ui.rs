@@ -301,13 +301,13 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     });
     if app.assets.folders.is_empty() && app.assets.session.is_none() {
-        ui.label(RichText::new(tl!("Add a folder to see the models, scenes, materials and panoramas in it.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Add a folder to see the models, scenes, materials and panoramas in it.")).color(theme::text_dim()));
         return;
     }
     let mut remove = None;
     for (i, f) in app.assets.folders.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(f.display().to_string()).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(f.display().to_string()).color(theme::text_dim()).small());
             let r = ui.small_button(tl!("Remove"));
             set_name(ui, &r, crate::tlf!("Remove library folder {path}", path = f.display()));
             if r.clicked() {
@@ -335,10 +335,10 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
     let Some(scan) = app.assets.scan.clone() else { return };
     if scan.truncated {
-        ui.label(RichText::new(tl!("The folders hold more than the library lists; showing the first part.")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("The folders hold more than the library lists; showing the first part.")).color(theme::text_dim()).small());
     }
     let shown: Vec<Asset> = library::filter(&scan.assets, &app.assets.query, app.assets.kind).into_iter().cloned().collect();
-    ui.label(RichText::new(crate::tlf!("{n} assets", n = shown.len())).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(crate::tlf!("{n} assets", n = shown.len())).color(theme::text_dim()).small());
     let mut activated = None;
     egui::ScrollArea::vertical().id_salt("asset-library").show_rows(ui, THUMB as f32 * 0.5 + 8.0, shown.len(), |ui, rows| {
         for a in &shown[rows] {
@@ -352,9 +352,9 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
                     None => {
                         app.assets.request(a);
                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 4.0, theme::WIDGET);
+                        ui.painter().rect_filled(rect, 4.0, theme::widget());
                         let letter = kind_label(a.kind).chars().next().unwrap_or('?').to_string();
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(18.0), theme::TEXT_DIM);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(18.0), theme::text_dim());
                     }
                 }
                 let r = ui.button(&a.name);
