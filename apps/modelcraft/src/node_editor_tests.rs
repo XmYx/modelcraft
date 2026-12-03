@@ -15,6 +15,8 @@ struct Toy {
     nodes: Vec<(u64, String, Option<[f32; 2]>)>,
     links: Vec<Link>,
     next: u64,
+    /// Copied nodes (title, place) and the links among them by index.
+    clip: Option<(Vec<(String, Option<[f32; 2]>)>, Vec<(usize, usize, usize, usize)>)>,
 }
 
 impl Toy {
@@ -61,6 +63,41 @@ impl Toy {
                     n.2 = Some(*pos);
                 }
             }
+            Edit::Copy(ids) => self.clip = Some(self.copy(ids)),
+            Edit::Paste { pos } => {
+                if let Some(c) = self.clip.clone() {
+                    self.paste(&c, Some(*pos));
+                }
+            }
+            Edit::Duplicate(ids) => {
+                let c = self.copy(ids);
+                self.paste(&c, None);
+            }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn copy(&self, ids: &[u64]) -> (Vec<(String, Option<[f32; 2]>)>, Vec<(usize, usize, usize, usize)>) {
+        let kept: Vec<&(u64, String, Option<[f32; 2]>)> = self.nodes.iter().filter(|n| ids.contains(&n.0)).collect();
+        let at = |id: u64| kept.iter().position(|n| n.0 == id);
+        let links = self.links.iter().filter_map(|l| Some((at(l.from)?, l.output, at(l.to)?, l.input))).collect();
+        (kept.iter().map(|n| (n.1.clone(), n.2)).collect(), links)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn paste(&mut self, c: &(Vec<(String, Option<[f32; 2]>)>, Vec<(usize, usize, usize, usize)>), at: Option<[f32; 2]>) {
+        let ids: Vec<u64> =
+            c.0.iter()
+                .map(|(t, p)| {
+                    let id = self.add(&format!("{t} copy"));
+                    if let Some(n) = self.nodes.iter_mut().find(|n| n.0 == id) {
+                        n.2 = at.or(p.map(|p| [p[0] + 40.0, p[1] + 40.0]));
+                    }
+                    id
+                })
+                .collect();
+        for (f, o, t, i) in &c.1 {
+            self.links.push(Link { from: ids[*f], output: *o, to: ids[*t], input: *i });
         }
     }
 }
@@ -88,6 +125,10 @@ impl GraphSource for Toy {
         l.from != l.to && !self.reaches(l.from, l.to)
     }
 
+    fn can_paste(&self) -> bool {
+        self.clip.is_some()
+    }
+
     fn catalog(&self) -> Vec<Entry> {
         [("Wave", "Sources"), ("Noise", "Sources"), ("Clamp", "Maths"), ("Remap", "Maths")]
             .iter()
@@ -113,8 +154,12 @@ fn harness(graph: Toy) -> Harness<'static, State> {
             {
                 s.graph = g;
             }
-            for e in s.editor.show(ui, "toy", &s.graph, s.limits) {
+            // The edits of one frame are one action: one undo step.
+            let edits = s.editor.show(ui, "toy", &s.graph, s.limits);
+            if edits.iter().any(|e| !matches!(e, Edit::Copy(_))) {
                 s.undo.push(s.graph.clone());
+            }
+            for e in edits {
                 s.graph.apply(&e);
             }
         },
@@ -310,4 +355,203 @@ fn the_layout_places_nodes_in_columns_and_survives_a_loop() {
     // A loop from a host that let one through still finishes.
     g.links.push(Link { from: 2, output: 0, to: 0, input: 1 });
     assert_eq!(layout(&g.nodes(), &g.links()).len(), 3);
+}
+
+fn three() -> Toy {
+    let mut g = two();
+    g.add("Gamma");
+    g.links.push(Link { from: 0, output: 0, to: 1, input: 0 });
+    g
+}
+
+fn chord(h: &mut Harness<'static, State>, m: Modifiers, k: Key) {
+    h.key_press_modifiers(m, k);
+    h.run();
+    h.run();
+}
+
+#[test]
+fn shift_enter_builds_a_selection_that_delete_removes_as_one_step() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(0));
+    press(&mut h, Key::Enter);
+    focus(&mut h, Part::Node(2));
+    chord(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert_eq!(h.state().editor.chosen(), vec![2, 0]);
+    assert!(h.state().editor.announcement.contains("2 selected"), "{}", h.state().editor.announcement);
+    assert!(h.get_by_role_and_label(Role::Group, "Alpha, Toy node").accesskit_node().is_selected() == Some(true));
+    assert!(h.get_by_role_and_label(Role::Group, "Gamma, Toy node").accesskit_node().is_selected() == Some(true));
+    // Shift+Enter again takes a node out.
+    chord(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert_eq!(h.state().editor.chosen(), vec![0]);
+    chord(&mut h, Modifiers::SHIFT, Key::Enter);
+    // Delete on a selected node removes the whole selection, as one undo step.
+    press(&mut h, Key::Delete);
+    let titles: Vec<String> = h.state().graph.nodes.iter().map(|n| n.1.clone()).collect();
+    assert_eq!(titles, vec!["Beta"]);
+    assert_eq!(h.state().editor.announcement, "2 nodes removed");
+    assert_eq!(h.state().undo.len(), 1, "one step");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().graph.nodes.len(), 3, "undo brings both back");
+}
+
+#[test]
+fn ctrl_a_selects_every_node_and_the_arrows_move_them_together() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Canvas);
+    chord(&mut h, Modifiers::COMMAND, Key::A);
+    assert_eq!(h.state().editor.chosen().len(), 3);
+    assert_eq!(h.state().editor.announcement, "3 nodes selected");
+    let before: Vec<[f32; 2]> = {
+        let g = &h.state().graph;
+        let placed = crate::node_editor::layout(&g.nodes(), &g.links());
+        g.nodes.iter().map(|n| placed[&n.0]).collect()
+    };
+    focus(&mut h, Part::Node(1));
+    press(&mut h, Key::ArrowRight);
+    let after: Vec<[f32; 2]> = h.state().graph.nodes.iter().map(|n| n.2.unwrap()).collect();
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!(*a, [b[0] + crate::node_editor::NUDGE, b[1]], "every selected node moved");
+    }
+    assert_eq!(h.state().undo.len(), 1, "one step");
+}
+
+#[test]
+fn copy_and_paste_keep_the_links_among_the_copies_and_duplicate_does_both() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(0));
+    press(&mut h, Key::Enter);
+    focus(&mut h, Part::Node(1));
+    chord(&mut h, Modifiers::SHIFT, Key::Enter);
+    chord(&mut h, Modifiers::COMMAND, Key::C);
+    assert_eq!(h.state().editor.announcement, "2 nodes copied");
+    assert_eq!(h.state().graph.nodes.len(), 3, "copying changes nothing");
+    assert!(h.state().undo.is_empty(), "and is no undo step");
+    focus(&mut h, Part::Canvas);
+    chord(&mut h, Modifiers::COMMAND, Key::V);
+    let g = &h.state().graph;
+    assert_eq!(g.nodes.len(), 5);
+    let copies: Vec<u64> = g.nodes.iter().filter(|n| n.1.ends_with("copy")).map(|n| n.0).collect();
+    assert_eq!(copies.len(), 2);
+    assert!(g.links.iter().any(|l| l.from == copies[0] && l.to == copies[1]), "the link between the copies came along");
+    // Ctrl+D duplicates the focused node (not in the selection) on its own.
+    focus(&mut h, Part::Node(2));
+    chord(&mut h, Modifiers::COMMAND, Key::D);
+    assert!(h.state().graph.nodes.iter().any(|n| n.1 == "Gamma copy"));
+    assert_eq!(h.state().editor.announcement, "1 nodes duplicated");
+    // Cut copies and removes.
+    focus(&mut h, Part::Node(2));
+    chord(&mut h, Modifiers::COMMAND, Key::X);
+    assert!(!h.state().graph.nodes.iter().any(|n| n.1 == "Gamma"));
+    focus(&mut h, Part::Canvas);
+    chord(&mut h, Modifiers::COMMAND, Key::V);
+    assert!(h.state().graph.nodes.iter().filter(|n| n.1 == "Gamma copy").count() == 2, "the cut node pastes back");
+}
+
+#[test]
+fn shift_f10_opens_the_node_menu_whose_entries_run_from_the_keyboard() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(2));
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    h.get_by_role_and_label(Role::Menu, "Node editor menu");
+    assert_eq!(focused_label(&h), "Copy", "the first entry has the focus");
+    h.get_by_role_and_label(Role::MenuItem, "Copy");
+    for name in ["Cut", "Duplicate", "Delete", "Select All"] {
+        h.get_by_role_and_label(Role::MenuItem, name);
+    }
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Paste").is_none(), "nothing copied yet: no dead Paste entry");
+    // Esc closes the menu and gives the focus back to the node.
+    press(&mut h, Key::Escape);
+    assert!(h.query_by_role(Role::Menu).is_none());
+    assert_eq!(focused_label(&h), "Gamma, Toy node");
+    // The Menu key opens it too; Down twice reaches Duplicate, Enter runs it.
+    press(&mut h, Key::Menu);
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(focused_label(&h), "Duplicate");
+    press(&mut h, Key::Enter);
+    assert!(h.query_by_role(Role::Menu).is_none(), "running an entry closes the menu");
+    assert!(h.state().graph.nodes.iter().any(|n| n.1 == "Gamma copy"));
+}
+
+#[test]
+fn the_canvas_and_port_menus_hold_only_what_applies() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Canvas);
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    for name in ["Add Node…", "Select All", "Reset View"] {
+        h.get_by_role_and_label(Role::MenuItem, name);
+    }
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Paste").is_none());
+    press(&mut h, Key::Escape);
+    // A linked input offers Remove Link, which works.
+    focus(&mut h, Part::Input(1, 0));
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    assert_eq!(focused_label(&h), "Remove Link");
+    press(&mut h, Key::Enter);
+    assert!(h.state().graph.links.is_empty());
+    // An input with no link has nothing to offer, and says so instead of an empty menu.
+    focus(&mut h, Part::Input(1, 0));
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    assert!(h.query_by_role(Role::Menu).is_none());
+    assert_eq!(h.state().editor.announcement, "No actions here");
+    // An output offers to start a link.
+    focus(&mut h, Part::Output(0, 0));
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    assert_eq!(focused_label(&h), "Start Link");
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().editor.pending, Some((0, 0)));
+}
+
+#[test]
+fn a_right_click_opens_the_menu_and_a_click_elsewhere_closes_it() {
+    let mut h = harness(three());
+    h.run();
+    let node = h.get_by_role_and_label(Role::Group, "Beta, Toy node").rect().center();
+    h.event(egui::Event::PointerMoved(node));
+    h.event(egui::Event::PointerButton { pos: node, button: egui::PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+    h.event(egui::Event::PointerButton { pos: node, button: egui::PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Delete");
+    assert_eq!(h.state().editor.selected, Some(1), "the node right-clicked is selected");
+    let far = egui::pos2(880.0, 580.0);
+    h.event(egui::Event::PointerMoved(far));
+    h.event(egui::Event::PointerButton { pos: far, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.event(egui::Event::PointerButton { pos: far, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+    assert!(h.query_by_role(Role::Menu).is_none());
+}
+
+#[test]
+fn commands_from_outside_the_editor_run_like_their_shortcuts() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(2));
+    press(&mut h, Key::Enter);
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::Duplicate);
+    h.run();
+    h.run();
+    assert!(h.state().graph.nodes.iter().any(|n| n.1 == "Gamma copy"), "the selected node was duplicated");
+    // Frame All brings every node into view, far-away ones included.
+    h.state_mut().editor.pan = egui::vec2(5000.0, 5000.0);
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::FrameAll);
+    h.run();
+    h.run();
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    for n in ["Alpha, Toy node", "Beta, Toy node", "Gamma, Toy node"] {
+        assert!(canvas.contains(h.get_by_role_and_label(Role::Group, n).rect().center()), "{n} is in view");
+    }
+    assert_eq!(h.state().editor.announcement, "Every node in view");
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::AddNode);
+    h.run();
+    h.run();
+    assert!(h.state().editor.wants_escape(), "Add Node opened the browser");
 }
