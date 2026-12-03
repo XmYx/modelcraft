@@ -225,6 +225,7 @@ impl Generator {
                 NurbsShape::Torus => "NURBS Torus",
                 NurbsShape::Patch => "NURBS Patch",
                 NurbsShape::Blend => "NURBS Blend",
+                NurbsShape::Fillet => "NURBS Fillet",
             },
         }
     }
