@@ -1,0 +1,1 @@
+- Right-click an object for its procedural actions: add a deformer or clones to a mesh, bind a wrap or wire, edit a lattice's points, split a fracture into pieces, and add modifiers, trace paths or simulate a clone generator.

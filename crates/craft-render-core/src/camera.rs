@@ -229,6 +229,17 @@ impl PreparedCamera {
         self.forward
     }
 
+    /// The camera a fraction `t` of the way from this one to `to` (a moving camera during the
+    /// shutter): the position in a straight line, the axes turned between the two (renormalised,
+    /// so small steps are exact to first order). The lens and the picture stay this camera's.
+    #[inline]
+    pub fn lerp(&self, to: &PreparedCamera, t: f32) -> PreparedCamera {
+        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.5 };
+        let forward = self.forward.lerp(to.forward, t).normalize_or(self.forward);
+        let right = forward.cross(self.up.lerp(to.up, t)).normalize_or(self.right);
+        PreparedCamera { origin: self.origin.lerp(to.origin, t), right, up: right.cross(forward), forward, ..*self }
+    }
+
     /// The gain every sample's radiance is multiplied by (the camera's white balance).
     #[inline]
     pub fn white_balance(&self) -> Vec3A {

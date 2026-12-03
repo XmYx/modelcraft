@@ -109,6 +109,8 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             lighting: job.lighting.clone(),
             aspect: config.width as f32 / config.height as f32,
             previous_world: Some(std::sync::Arc::new(crate::trace::world_matrices(&before))),
+            // Motion blur: the scene is also evaluated where the shutter opens and closes.
+            shutter: config.shutter_interval(f64::from(frame)),
             ..ExportOptions::default()
         };
         let mut eval = Evaluator::new();
@@ -188,6 +190,25 @@ mod tests {
             .unwrap();
         s.edit(id).unwrap().transform = Transform::default();
         s
+    }
+
+    #[test]
+    fn the_frame_queue_blurs_moving_objects_over_the_shutter() {
+        let mut j = job(RenderConfig { width: 48, height: 32, samples: 8, frame_start: 1, frame_end: 1, ..Default::default() }, false);
+        let cube = j.scene.objects().first().map(|o| o.id).unwrap();
+        j.scene.set_key(cube, "translate.x", 0.0, Some(-3.0)).unwrap();
+        j.scene.set_key(cube, "translate.x", 2.0, Some(3.0)).unwrap();
+        let picture = |j: &Job| {
+            let mut out = Vec::new();
+            run(j, &AtomicBool::new(false), &Progress::default(), &mut |f| out.push(f.picture.pixels)).unwrap();
+            out.pop().unwrap()
+        };
+        let sharp = picture(&j);
+        j.config.shutter = 1.0;
+        let blurred = picture(&j);
+        assert_eq!(sharp.len(), blurred.len());
+        let differ = sharp.iter().zip(&blurred).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+        assert!(differ > 40, "the moving cube smears: {differ} bytes differ");
     }
 
     fn job(config: RenderConfig, write: bool) -> Job {

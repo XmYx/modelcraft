@@ -131,6 +131,45 @@ fn default_placements_face_the_scene() {
 }
 
 #[test]
+fn set_focus_puts_a_point_or_an_object_in_focus_along_the_view_axis() {
+    let mut d = Document::new();
+    let cam = camera(&mut d);
+    let focus = |d: &Document| d.scene.camera_data(cam).unwrap().focus_distance;
+    // No render camera and none named: refused.
+    assert!(d.execute(Command::Stage(S::SetFocus { id: None, point: Some([0.0; 3]), object: None })).is_err());
+    d.execute(Command::Stage(S::SetRenderCamera { id: Some(cam) })).unwrap();
+    // The default camera sits at (0, 1.5, 6) looking at the origin: the origin is that far away.
+    let json = r#"{"cmd":"stage","op":"set_focus","point":[0,0,0]}"#;
+    d.execute(serde_json::from_str::<Command>(json).unwrap()).unwrap();
+    assert!((focus(&d) - Vec3::new(0.0, 1.5, 6.0).length()).abs() < 1e-4, "{}", focus(&d));
+    // A point off the axis counts by its depth along it, not its distance.
+    let (p, _) = d.scene.camera_view(cam).unwrap();
+    let side = p.forward.cross(p.up).normalize();
+    let target = p.eye + p.forward * 3.0 + side * 2.0;
+    d.execute(Command::Stage(S::SetFocus { id: Some(cam), point: Some(target.to_array()), object: None })).unwrap();
+    assert!((focus(&d) - 3.0).abs() < 1e-4);
+    // On an object: its origin.
+    let lamp = light(&mut d, "point");
+    d.scene.edit(lamp).unwrap().transform = Transform { translation: p.eye + p.forward * 8.0, ..Transform::default() };
+    d.execute(Command::Stage(S::SetFocus { id: None, point: None, object: Some(lamp) })).unwrap();
+    assert!((focus(&d) - 8.0).abs() < 1e-3);
+    // One undo step back.
+    d.execute(Command::Undo).unwrap();
+    assert!((focus(&d) - 3.0).abs() < 1e-4);
+    // Behind the camera, not a number, both or neither, not a camera: refused, nothing changes.
+    for bad in [
+        S::SetFocus { id: None, point: Some((p.eye - p.forward).to_array()), object: None },
+        S::SetFocus { id: None, point: Some([f32::NAN, 0.0, 0.0]), object: None },
+        S::SetFocus { id: None, point: Some([0.0; 3]), object: Some(lamp) },
+        S::SetFocus { id: None, point: None, object: None },
+        S::SetFocus { id: Some(lamp), point: Some([0.0; 3]), object: None },
+    ] {
+        assert!(d.execute(Command::Stage(bad)).is_err());
+    }
+    assert!((focus(&d) - 3.0).abs() < 1e-4);
+}
+
+#[test]
 fn light_linking_and_groups_are_commands_with_one_undo_step_and_are_saved() {
     use modelcraft_scene::stage::LinkMode;
     let mut d = Document::new();

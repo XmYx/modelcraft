@@ -10,7 +10,7 @@ use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
 use craft_render_core::{
-    Camera as TraceCamera, Light as TraceLight, LightLink, LinkCap, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError,
+    Camera as TraceCamera, Light as TraceLight, LightLink, LinkCap, Material as TraceMaterial, MeshData, MeshKey, Scene as TraceScene, SceneBuilder, SceneError,
 };
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
@@ -51,11 +51,23 @@ pub struct ExportOptions {
     /// World matrices of the objects in the previous frame ([`world_matrices`]), for the motion
     /// image: an object whose matrix changed is given its motion. `None`: nothing moved.
     pub previous_world: Option<Arc<std::collections::HashMap<ObjectId, Mat4>>>,
+    /// Motion blur: the frames (fractional) at which the shutter opens and closes
+    /// ([`modelcraft_scene::stage::RenderConfig::shutter_interval`]). The scene itself is the one
+    /// at the frame rendered. `None`: no motion blur.
+    pub shutter: Option<(f64, f64)>,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 16.0 / 9.0, scene_camera: true, previous_world: None }
+        ExportOptions {
+            lighting: Lighting::Studio,
+            ground: true,
+            linked_materials: true,
+            aspect: 16.0 / 9.0,
+            scene_camera: true,
+            previous_world: None,
+            shutter: None,
+        }
     }
 }
 
@@ -71,6 +83,136 @@ fn to_previous(options: &ExportOptions, id: ObjectId, now: Mat4) -> Option<Mat4>
     let before = options.previous_world.as_ref()?.get(&id)?;
     let m = *before * now.inverse();
     (m.is_finite() && !m.abs_diff_eq(Mat4::IDENTITY, 1e-6)).then_some(m)
+}
+
+/// Moments of the shutter at which object placements are read; each object keeps the fewest of
+/// them (2, 3 or all 5) that follow its path closely enough.
+const SHUTTER_SAMPLES: usize = 5;
+/// The key subsets tried, fewest first.
+const KEY_SETS: [&[usize]; 3] = [&[0, 4], &[0, 2, 4], &[0, 1, 2, 3, 4]];
+
+/// The scene at the moments of an open shutter (motion blur): every object's world matrix at
+/// [`SHUTTER_SAMPLES`] moments, and the scene when the shutter opens and closes, whose meshes
+/// are evaluated for deformation.
+struct ShutterKeys {
+    worlds: Vec<std::collections::HashMap<ObjectId, Mat4>>,
+    open: Scene,
+    close: Scene,
+    eval: Evaluator,
+}
+
+/// One moment of a moving mesh: its world matrix and, when it deforms, its shape then.
+type Key = (Mat4, Option<MeshData>);
+
+impl ShutterKeys {
+    fn new(scene: &Scene, render: bool, open: f64, close: f64) -> Option<ShutterKeys> {
+        if !(open.is_finite() && close.is_finite() && close > open) {
+            return None;
+        }
+        let at = |t: f64| {
+            let mut s = scene.clone();
+            s.set_frame(t);
+            s
+        };
+        let times: Vec<f64> = (0..SHUTTER_SAMPLES).map(|j| open + (close - open) * j as f64 / (SHUTTER_SAMPLES - 1) as f64).collect();
+        let mut scenes: Vec<Scene> = times.iter().map(|t| at(*t)).collect();
+        let worlds = scenes.iter().map(world_matrices).collect();
+        let close = scenes.pop()?;
+        let open = scenes.into_iter().next()?;
+        Some(ShutterKeys { worlds, open, close, eval: if render { Evaluator::for_render() } else { Evaluator::new() } })
+    }
+
+    /// Object `id`'s matrix at every sample, or `None` when one is missing.
+    fn matrices(&self, id: ObjectId) -> Option<Vec<Mat4>> {
+        self.worlds.iter().map(|w| w.get(&id).copied().filter(|m| m.is_finite())).collect()
+    }
+
+    /// Its shape when the shutter opens and closes, when it deforms in between and keeps its
+    /// triangles (`centre` is its shape at the frame); otherwise `None` (with a note when the
+    /// triangles change, which leaves its deformation unblurred).
+    fn deformation(&mut self, id: ObjectId, centre: &MeshData) -> Option<(MeshData, MeshData)> {
+        let a = self.eval.evaluate(&self.open, id).mesh;
+        let b = self.eval.evaluate(&self.close, id).mesh;
+        if Arc::ptr_eq(&a, &b) {
+            return None;
+        }
+        let (a, b) = (trace_mesh(&a), trace_mesh(&b));
+        let same = |m: &MeshData| m.indices == centre.indices && m.positions.len() == centre.positions.len();
+        if !(same(&a) && same(&b)) {
+            log::info!("object {}: its triangles change while the shutter is open, so its deformation is not blurred", id.0);
+            return None;
+        }
+        (a.positions != centre.positions || b.positions != centre.positions).then_some((a, b))
+    }
+
+    /// The keys of object `id` (shape `centre` at the frame, local bounds `lo..hi`) placed by
+    /// `local` in its object: `None` when it neither moves nor deforms.
+    fn keys(&mut self, id: ObjectId, centre: &MeshData, local: Mat4, (lo, hi): (Vec3, Vec3), deforms: bool) -> Option<Vec<Key>> {
+        let mats: Vec<Mat4> = self.matrices(id)?.into_iter().map(|m| m * local).collect();
+        let shape = if deforms { self.deformation(id, centre) } else { None };
+        let first = *mats.first()?;
+        let moves = mats.iter().any(|m| *m != first);
+        if !moves && shape.is_none() {
+            return None;
+        }
+        let set = if moves { pick_keys(&mats, lo, hi) } else { KEY_SETS[0] };
+        Some(
+            set.iter()
+                .map(|j| {
+                    let t = *j as f32 / (SHUTTER_SAMPLES - 1) as f32;
+                    let mesh = shape.as_ref().map(|(a, b)| MeshData {
+                        positions: a.positions.iter().zip(&b.positions).map(|(p, q)| p.lerp(*q, t)).collect(),
+                        normals: a
+                            .normals
+                            .as_ref()
+                            .zip(b.normals.as_ref())
+                            .map(|(na, nb)| na.iter().zip(nb).map(|(x, y)| [0, 1, 2].map(|c| x[c].lerp(y[c], t))).collect()),
+                        ..a.clone()
+                    });
+                    (mats.get(*j).copied().unwrap_or(Mat4::IDENTITY), mesh)
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The fewest keys among [`KEY_SETS`] whose straight-line steps keep the corners of the box
+/// `lo..hi` within half a percent of its size of where `mats` put them at the other samples.
+fn pick_keys(mats: &[Mat4], lo: Vec3, hi: Vec3) -> &'static [usize] {
+    let corners: Vec<Vec3> =
+        (0..8).map(|k| Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z })).collect();
+    let size = mats.get(SHUTTER_SAMPLES / 2).map_or(0.0, |m| (m.transform_point3(hi) - m.transform_point3(lo)).length());
+    let tolerance = 0.005 * size.max(1e-3);
+    for set in KEY_SETS {
+        let fits = set.windows(2).all(|w| {
+            let (a, b) = (w[0], w[1]);
+            (a + 1..b).all(|j| {
+                let f = (j - a) as f32 / (b - a) as f32;
+                let (Some(ma), Some(mb), Some(mj)) = (mats.get(a), mats.get(b), mats.get(j)) else { return false };
+                corners.iter().all(|c| (ma.transform_point3(*c).lerp(mb.transform_point3(*c), f) - mj.transform_point3(*c)).length() <= tolerance)
+            })
+        });
+        if fits {
+            return set;
+        }
+    }
+    KEY_SETS[KEY_SETS.len() - 1]
+}
+
+/// Add a mesh still or, with keys, moving (see [`SceneBuilder::add_moving_mesh`]).
+fn add_keyed(b: &mut SceneBuilder, data: &MeshData, world: Mat4, keys: Option<&[Key]>, material: u32) -> Result<u32, SceneError> {
+    match keys {
+        Some(keys) => {
+            let refs: Vec<MeshKey<'_>> = keys.iter().map(|(m, d)| MeshKey { transform: *m, mesh: d.as_ref() }).collect();
+            let before = b.motion_refused();
+            let object = b.add_moving_mesh(data, &refs, material)?;
+            if b.motion_refused() > before {
+                log::warn!("motion blur: the scene has too many moving triangles; one moving object renders still");
+            }
+            Ok(object)
+        }
+        None => b.add_mesh(data, world, material),
+    }
 }
 
 /// Triangles with auto-smoothed corner normals, as the viewport shades them, and the mesh's
@@ -662,6 +804,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
+    let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval.is_render(), open, close));
     // The render objects each scene object became, for light linking.
     let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
     for id in renderable(scene) {
@@ -676,7 +819,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         }
         let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
-        let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;
+        let data = trace_mesh(&mesh);
+        let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, Mat4::IDENTITY, mesh.bounds(), true));
+        let object = add_keyed(&mut b, &data, world, keys.as_deref(), material)?;
         objects.entry(id).or_default().push(object);
         apply_render_tag(&mut b, scene, id, object, object.saturating_add(1));
         if let Some(m) = to_previous(options, id, world) {
@@ -726,6 +871,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             return Err(SceneError::TooManyTriangles);
         }
         let world = scene.world_matrix(id);
+        let bounds = inst.source.bounds();
         // Particles drawn as cards turn to face the render camera.
         let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
@@ -747,9 +893,15 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
+            // Motion blur: clones move with their generator (their own placement as at the frame).
+            // Cards face the camera at every key too.
+            let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, c.matrix, bounds, false)).map(|keys| match turn {
+                Some(t) => keys.into_iter().map(|(m, d)| (modelcraft_scene::sim::facing(m, t), d)).collect(),
+                None => keys,
+            });
             let placed = world * c.matrix;
             let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
-            let object = b.add_mesh(&data, placed, m)?;
+            let object = add_keyed(&mut b, &data, placed, keys.as_deref(), m)?;
             objects.entry(id).or_default().push(object);
             let shared = *first_clone.get_or_insert(object.saturating_add(1));
             apply_render_tag(&mut b, scene, id, object, shared);
@@ -803,6 +955,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     }
     add_scene_lights(&mut b, scene, &scene_lights, options, &objects)?;
     b.set_camera(export_camera(scene, camera, options));
+    if let Some(k) = &shutter {
+        b.set_shutter_cameras(export_camera(&k.open, camera, options), export_camera(&k.close, camera, options));
+    }
     Ok(b)
 }
 
@@ -1058,6 +1213,59 @@ mod tests {
         s.edit(hidden).unwrap().visible = false;
         s.add("Group", ObjectKind::Group, None).unwrap();
         s
+    }
+
+    #[test]
+    fn motion_blur_exports_moving_objects_at_the_shutters_ends_and_leaves_still_ones() {
+        let opts = |shutter| ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), shutter, ..ExportOptions::default() };
+        let export = |s: &Scene, shutter| export_scene(s, &mut Evaluator::new(), &Camera::default(), &opts(shutter)).unwrap();
+        // Nothing animated: a shutter changes nothing.
+        let still = cube_scene();
+        assert!(export(&still, Some((4.5, 5.5))).motion.is_none());
+        // The cube slides along x from frame 0 to 10; at frame 5 the shutter is open a frame.
+        let mut s = cube_scene();
+        let cube = renderable(&s)[0];
+        s.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        s.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        s.set_frame(5.0);
+        assert!(export(&s, None).motion.is_none(), "no shutter, no motion blur");
+        let blurred = export(&s, Some((4.5, 5.5)));
+        let m = blurred.motion.as_ref().expect("the cube moves");
+        assert_eq!(m.tris.len(), 12);
+        assert!((2..=5).contains(&m.bvh.keys));
+        let x = |s: &Scene, f: f64| {
+            let mut s = s.clone();
+            s.set_frame(f);
+            s.world_matrix(cube).w_axis.x
+        };
+        let travel = x(&s, 5.5) - x(&s, 4.5);
+        assert!(travel > 0.1, "{travel}");
+        for slot in 0..m.bvh.triangle_count() {
+            let (a, b) = (m.bvh.corners_at(slot, 0.0).unwrap(), m.bvh.corners_at(slot, 1.0).unwrap());
+            for c in 0..3 {
+                let d = b[c] - a[c];
+                assert!((d.x - travel).abs() < 1e-3 && d.y.abs() < 1e-4 && d.z.abs() < 1e-4, "{d:?} against {travel}");
+            }
+        }
+        // The middle of the shutter is the frame itself.
+        assert!((blurred.bounds.max.x - still_bounds_max(&s) - travel * 0.5).abs() < 1e-3);
+        // Hostile intervals are no blur.
+        for bad in [(5.5, 4.5), (f64::NAN, 5.0), (5.0, f64::INFINITY), (5.0, 5.0)] {
+            assert!(export(&s, Some(bad)).motion.is_none(), "{bad:?}");
+        }
+    }
+
+    fn still_bounds_max(s: &Scene) -> f32 {
+        export_scene(
+            s,
+            &mut Evaluator::new(),
+            &Camera::default(),
+            &ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), ..ExportOptions::default() },
+        )
+        .unwrap()
+        .bounds
+        .max
+        .x
     }
 
     #[test]

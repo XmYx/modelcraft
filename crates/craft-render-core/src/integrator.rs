@@ -270,11 +270,13 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut last = false;
     // The ray's cone, for the mip levels of image maps.
     let mut cone = cfg.primary_cone;
+    // The moment of the shutter the whole path is traced at (motion blur).
+    let time = sampler.time();
     // The object of the surface the path last left (light linking): `None` from the camera, a
     // fibre or a point in a medium, which every light reaches.
     let mut from: Option<u32> = None;
     while depth <= max_depth {
-        let tri = scene.accel.intersect(&ray);
+        let tri = scene.intersect(&ray, time);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
         if !scene.media.is_empty() {
             // Smoke, fog and fire between here and the nearest surface.
@@ -392,7 +394,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             }
             break;
         };
-        let Some(mut sf) = scene.surface(&hit, &ray) else { break };
+        let Some(mut sf) = scene.surface_at(&hit, &ray, time) else { break };
         let Some(material) = scene.material(sf.material) else { break };
         let at = Scene::map_point(&sf, cone.footprint(hit.t, sf.ng.dot(ray.dir)));
         if let Some(sigma) = medium {
@@ -489,7 +491,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 if side * wi.z > 0.0 && (side > 0.0 || transmissive) {
                     let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
                     let f = wide + narrow;
-                    if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
+                    if f.max_element() > 0.0 && !scene.occluded_at(sf.p, sf.ng, ls.wi, ls.distance, time) {
                         let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
                         let through = shadow_media(scene, sf.p, ls.wi, ls.distance, sampler);
                         let to = if depth == 0 { Route::Split(diffuse_share(wide, narrow)) } else { route };
@@ -588,7 +590,7 @@ fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &m
             && ls.pdf > 0.0
         {
             let f = medium::phase(dir.dot(ls.wi), anisotropy);
-            if f > 0.0 && !scene.occluded_from_point(p, ls.wi, ls.distance) {
+            if f > 0.0 && !scene.occluded_from_point_at(p, ls.wi, ls.distance, sampler.time()) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, f) };
                 direct = sanitize(medium::transmittance(scene, p, ls.wi, ls.distance, sampler) * ls.radiance * (f * weight / ls.pdf));
                 group = scene.lights.tag(ls.entry).group;
@@ -624,7 +626,7 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
             && ls.pdf > 0.0
         {
             let (f, pdf_bsdf) = bsdf.eval(local(ls.wi));
-            if f.max_element() > 0.0 && !scene.occluded_from_fibre(fh, ls.wi, ls.distance) {
+            if f.max_element() > 0.0 && !scene.occluded_from_fibre_at(fh, ls.wi, ls.distance, sampler.time()) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
                 direct = sanitize(f * shadow_media(scene, fh.p, ls.wi, ls.distance, sampler) * ls.radiance * (weight / ls.pdf));
                 group = scene.lights.tag(ls.entry).group;
