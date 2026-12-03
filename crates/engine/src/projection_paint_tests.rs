@@ -115,7 +115,15 @@ fn a_projected_checker_lands_on_the_plane_as_one_undo_step() {
     assert!(paint(&d, id).layers(Channel::BaseColor)[0].texels.is_empty());
     d.execute(Command::Redo).unwrap();
     assert_eq!(*paint(&d, id), *done);
-    // The object's mesh revision does not change.
+    // Projecting the same picture again changes nothing: refused with that reason, not as a
+    // miss, and the undo history is untouched.
+    let msg = |r: Result<Outcome, EngineError>| r.err().map(|e| e.to_string()).unwrap_or_default();
+    let steps = d.undo.len();
+    let again = msg(d.execute(project(id, layer, from_above(image, ProjectMode::Image))));
+    assert!(again.contains("already holds") && !again.contains("does not cover"), "{again}");
+    assert_eq!(d.undo.len(), steps);
+    // Painting changes the texture, never the object's mesh revision.
+    d.execute(Command::Undo).unwrap();
     let rev = d.scene.get(id).unwrap().rev;
     d.execute(project(id, layer, from_above(image, ProjectMode::Image))).unwrap();
     assert_eq!(d.scene.get(id).unwrap().rev, rev);

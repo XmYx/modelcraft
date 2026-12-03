@@ -19,7 +19,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use modelcraft_ops::texpaint::brush::{MAX_DABS, Mask, Surface, SurfaceError, apply as apply_mask, dabs};
 use modelcraft_ops::texpaint::project::{ImageBytes, MAX_IMAGES, PaintImage, Projection, Projector};
-use modelcraft_ops::texpaint::{Blend, Channel, DEFAULT_SIDE, MAX_LAYERS, MAX_PAINT_BYTES, MAX_SIDE, MIN_SIDE, TexturePaint, encode};
+use modelcraft_ops::texpaint::{Blend, Channel, DEFAULT_SIDE, MAX_LAYERS, MAX_PAINT_BYTES, MAX_SIDE, MIN_SIDE, TexturePaint, Tiles, encode};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError};
 use modelcraft_sculpt::brush::Falloff;
 use serde::{Deserialize, Serialize};
@@ -423,7 +423,15 @@ pub fn apply(doc: &mut Document, cmd: &TexturePaintCommand, _out: &mut Outcome) 
             let mut projector = Projector::new(&image, projection, &surface, *channel, *value).map_err(|e| EngineError::Invalid(e.to_string()))?;
             let texels = projector.paint(&surface, &target.texels, strength.clamp(0.0, 1.0), None).map_err(|e| EngineError::Invalid(e.to_string()))?;
             if texels == target.texels {
-                return invalid(format!("the image does not cover any part of {name} that faces the view"));
+                // Nothing changed: either the picture reaches no part of the object that faces
+                // the view, or the layer already holds what it paints (projecting twice).
+                let empty = Tiles::new(target.texels.side());
+                let reach = projector.paint(&surface, &empty, 1.0, None).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let covers = reach.painted().any(|i| reach.tile(i).is_some_and(|b| b.chunks_exact(4).any(|px| px.get(3).is_some_and(|a| *a > 0))));
+                if !covers {
+                    return invalid(format!("the image does not cover any part of {name} that faces the view"));
+                }
+                return invalid(format!("nothing to change: the layer already holds what the image paints on {name}"));
             }
             let mut p = (*before).clone();
             if let Some(l) = p.layer_mut(*channel, *layer) {
