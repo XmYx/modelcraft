@@ -169,9 +169,9 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         let at = if on && edit.drag_from.is_some() { *p + offset } else { *p };
         if let Some(s) = crate::viewport::to_screen(&cam, rect, at) {
             if on {
-                painter.circle_filled(s, 5.0, theme::ACCENT);
+                painter.circle_filled(s, 5.0, theme::accent());
             }
-            painter.circle_stroke(s, 5.0, egui::Stroke::new(1.5, if on { theme::ACCENT } else { theme::TEXT_DIM }));
+            painter.circle_stroke(s, 5.0, egui::Stroke::new(1.5, if on { theme::accent() } else { theme::text_dim() }));
         }
     }
     true

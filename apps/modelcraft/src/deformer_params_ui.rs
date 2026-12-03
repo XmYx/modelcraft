@@ -238,7 +238,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             } else {
                 tl!("Not bound yet: bind with the spline in its rest shape.")
             };
-            ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(note).color(theme::text_dim()).small());
         }
         Deformer::Explode { .. } => {
             ui.label(RichText::new(tl!("Breaks the mesh into its faces; runs after the other deformers.")).color(theme::text_dim()).small());

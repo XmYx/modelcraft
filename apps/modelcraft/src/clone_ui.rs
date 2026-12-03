@@ -175,7 +175,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
                 RichText::new(tl!(
                     "Each piece of the source (a text's letters, a fracture's pieces) is one clone, moved by the clone modifiers about its own centre."
                 ))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
             );
         }

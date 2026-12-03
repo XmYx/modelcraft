@@ -174,7 +174,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
                 Some(b) => {
                     ui.label(
                         RichText::new(crate::tlf!("Simulated: {clones} clones over {frames} frames.", clones = b.clones, frames = b.frames()))
-                            .color(theme::TEXT_DIM)
+                            .color(theme::text_dim())
                             .small(),
                     );
                     if ui.button(tl!("Clear Simulation")).clicked() {
@@ -183,7 +183,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
                     }
                 }
                 None => {
-                    ui.label(RichText::new(tl!("Not simulated yet: the clones stay where the layout puts them.")).color(theme::TEXT_DIM).small());
+                    ui.label(RichText::new(tl!("Not simulated yet: the clones stay where the layout puts them.")).color(theme::text_dim()).small());
                 }
             }
         }
