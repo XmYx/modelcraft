@@ -1,0 +1,1 @@
+- The Linux .deb and .rpm packages now install the ALSA sound library ModelCraft needs to start, and the Flatpak can play timeline sound.
