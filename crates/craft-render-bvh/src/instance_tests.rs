@@ -138,7 +138,7 @@ fn hostile_transforms_are_refused_and_bad_meshes_left_out() {
     // A NaN ray finds nothing and does not hang.
     let two = build(&[cube()], &[i]);
     assert!(two.intersect(&Ray::new(Vec3::ZERO, Vec3::splat(f32::NAN))).is_none());
-    assert!(MAX_INSTANCES >= 4_000_000);
+    const { assert!(MAX_INSTANCES >= 4_000_000) };
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn deep_and_coincident_top_trees_stay_bounded() {
     assert!(two.tlas.stats().max_depth <= MAX_DEPTH + 1);
     for x in [-5.0f32, 3.3, 100.0, 1e6, 1e14] {
         let ray = Ray::new(Vec3::new(x, 0.1, 0.05), Vec3::X);
-        assert_eq!(two.intersect(&ray).map(|h| h.t), brute(&[mesh.clone()], &line, &ray).map(|h| h.t), "{x}");
+        assert_eq!(two.intersect(&ray).map(|h| h.t), brute(std::slice::from_ref(&mesh), &line, &ray).map(|h| h.t), "{x}");
     }
 }
 
