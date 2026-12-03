@@ -1,0 +1,2 @@
+- Light linking: a light can light only some objects, or all but some (Properties, or select the objects and then the light and use Rendering > Light Only the Selected Objects / Keep the Light Off the Selected Objects).
+- Light groups: give lights a group name in Properties and an EXR render keeps each group's light as a layer of its own (`light_<group>`; Render Settings, Passes: Light groups), to rebalance lights after the render.

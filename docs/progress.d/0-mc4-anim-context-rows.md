@@ -1,0 +1,1 @@
+| 2026-12-03 | Object and time bar menus reach corrective shapes, muscles, clips, motion paths, cached playback, the camera sequencer, point caches, controls, character sets and the face rig; screenshot states for the Clips view, Motion Path window and Camera Sequencer |

@@ -9,7 +9,7 @@ use glam::{Mat3A, Mat4, Vec2, Vec3, Vec3A};
 
 use crate::camera::Camera;
 use crate::hair::{CurveSet, FibreHit, HairParams, SharedCurves, leave_fibre};
-pub use crate::light::{EmissiveTri, EnvMap, Light, LightSample, LightSampling, Lights};
+pub use crate::light::{EmissiveTri, EnvMap, Light, LightSample, LightSampling, LightTag, Lights, MAX_LIGHT_GROUPS, MAX_LINKED_LIGHTS, NO_GROUP, NO_LINK};
 use crate::material::Material;
 use crate::math::Frame;
 use crate::medium::{MAX_MEDIA, Medium, MediumError, Volume};
@@ -127,6 +127,41 @@ pub struct Scene {
     /// The lights and object centres as the cel-shading style sees them, worked out on first use
     /// ([`crate::toon::cache`]).
     pub(crate) toon_cache: std::sync::OnceLock<crate::toon::ToonCache>,
+    /// Light linking and light groups.
+    pub links: LightLinks,
+}
+
+/// Which objects each linked light reaches, and the names of the light groups.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LightLinks {
+    /// The light groups in order of their index ([`LightTag::group`]); the film accumulates one
+    /// image per group.
+    pub group_names: Vec<String>,
+    /// Per object (by `tri_object`): the bits of the linked lights that do not reach it. Objects
+    /// past its end are reached by every light.
+    pub object_mask: Vec<u32>,
+}
+
+/// Which objects a light reaches, by the objects' indices as [`SceneBuilder::add_mesh`] numbers
+/// them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LightLink {
+    /// Every object (no link).
+    #[default]
+    All,
+    /// Only these objects.
+    Include(Vec<u32>),
+    /// Every object but these.
+    Exclude(Vec<u32>),
+}
+
+/// A light's link or group that went over a cap and was dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkCap {
+    /// More than [`MAX_LIGHT_GROUPS`] groups: the light is in none.
+    TooManyGroups,
+    /// More than [`MAX_LINKED_LIGHTS`] linked lights: the light reaches every object.
+    TooManyLinkedLights,
 }
 
 /// Geometry that moves while the shutter is open (see [`craft_render_bvh::motion`]). Times are
@@ -186,6 +221,28 @@ struct PendingMotion {
 }
 
 impl Scene {
+    /// Whether a light with `tag` reaches a surface of object `receiver` (`None`: a point that
+    /// belongs to no object, such as a fibre, a point in a medium or the camera, which every
+    /// light reaches).
+    #[inline]
+    pub fn reaches(&self, tag: LightTag, receiver: Option<u32>) -> bool {
+        match receiver {
+            Some(o) if tag.link != NO_LINK => tag.reaches_mask(self.links.object_mask.get(o as usize).copied().unwrap_or(0)),
+            _ => true,
+        }
+    }
+
+    /// The object a triangle belongs to.
+    #[inline]
+    pub fn object_of(&self, tri: u32) -> Option<u32> {
+        self.tri_object.get(tri as usize).copied()
+    }
+
+    /// How many light groups the scene has.
+    pub fn light_group_count(&self) -> usize {
+        self.links.group_names.len().min(MAX_LIGHT_GROUPS)
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.positions.len()
     }
@@ -481,6 +538,11 @@ pub struct SceneBuilder {
     /// Moving triangles so far, and moving meshes left still because the budget ran out.
     moving_triangles: usize,
     motion_refused: usize,
+    /// Per object: the tag its emissive triangles carry (objects past the end: none).
+    object_tags: Vec<LightTag>,
+    /// Per link bit: whether the list is the objects reached (else the objects not reached), and
+    /// the list.
+    links: Vec<(bool, Vec<u32>)>,
 }
 
 impl SceneBuilder {
@@ -696,6 +758,73 @@ impl SceneBuilder {
         Ok(self.scene.media.len() as u32 - 1)
     }
 
+    /// The tag for a light in group `group` (empty: none) that reaches the objects of `link`. Over
+    /// a cap the group or the link is dropped (the light is in no group, or reaches every
+    /// object), and the caps that were hit are returned for the caller to report.
+    pub fn light_tag(&mut self, group: &str, link: &LightLink) -> (LightTag, Vec<LinkCap>) {
+        let mut tag = LightTag::NONE;
+        let mut capped = Vec::new();
+        let names = &mut self.scene.links.group_names;
+        if !group.is_empty() {
+            match names.iter().position(|n| n == group) {
+                Some(i) => tag.group = i as u8,
+                None if names.len() < MAX_LIGHT_GROUPS => {
+                    names.push(group.chars().take(64).collect());
+                    tag.group = (names.len() - 1) as u8;
+                }
+                None => capped.push(LinkCap::TooManyGroups),
+            }
+        }
+        let list = match link {
+            LightLink::All => None,
+            LightLink::Include(objects) => Some((true, objects)),
+            LightLink::Exclude(objects) => Some((false, objects)),
+        };
+        if let Some((include, objects)) = list {
+            if self.links.len() < MAX_LINKED_LIGHTS {
+                let mut objects: Vec<u32> = objects.iter().copied().take(MAX_TRIANGLES).collect();
+                objects.sort_unstable();
+                objects.dedup();
+                self.links.push((include, objects));
+                tag.link = (self.links.len() - 1) as u8;
+            } else {
+                capped.push(LinkCap::TooManyLinkedLights);
+            }
+        }
+        (tag, capped)
+    }
+
+    /// Give the emissive triangles of object `object` (as [`SceneBuilder::add_mesh`] numbered it)
+    /// a light's group and link: an area light, say.
+    pub fn set_object_light(&mut self, object: u32, tag: LightTag) {
+        if object >= self.objects {
+            return;
+        }
+        if self.object_tags.len() <= object as usize {
+            self.object_tags.resize(object as usize + 1, LightTag::NONE);
+        }
+        if let Some(t) = self.object_tags.get_mut(object as usize) {
+            *t = tag;
+        }
+    }
+
+    /// [`SceneBuilder::add_light`] with a group and link from [`SceneBuilder::light_tag`].
+    pub fn add_tagged_light(&mut self, light: Light, tag: LightTag) -> Result<(), SceneError> {
+        let before = self.scene.lights.analytic.len();
+        self.add_light(light)?;
+        if self.scene.lights.analytic.len() > before {
+            let tags = &mut self.scene.lights.analytic_tags;
+            tags.resize(before, LightTag::NONE);
+            tags.push(tag);
+        }
+        Ok(())
+    }
+
+    /// Give the environment (constant or image) a light's group and link.
+    pub fn set_environment_tag(&mut self, tag: LightTag) {
+        self.scene.lights.env_tag = tag;
+    }
+
     pub fn add_light(&mut self, light: Light) -> Result<(), SceneError> {
         if self.scene.lights.analytic.len() >= MAX_LIGHTS {
             return Err(SceneError::TooManyLights);
@@ -793,7 +922,22 @@ impl SceneBuilder {
             }
             let area = 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length();
             if area.is_finite() && area > 0.0 {
-                s.lights.emissive.push(EmissiveTri { tri: i as u32, area, radiance: m.emission(), two_sided: m.emission_two_sided });
+                let tag = s.tri_object.get(i).and_then(|o| self.object_tags.get(*o as usize)).copied().unwrap_or_default();
+                s.lights.emissive.push(EmissiveTri { tri: i as u32, area, radiance: m.emission(), two_sided: m.emission_two_sided, tag });
+            }
+        }
+        // Light linking: per object, the bits of the linked lights that do not reach it.
+        s.links.object_mask.clear();
+        if !self.links.is_empty() {
+            let objects = self.objects as usize;
+            s.links.object_mask = vec![0; objects];
+            for (bit, (include, list)) in self.links.iter().enumerate() {
+                let listed = |o: usize| list.binary_search(&(o as u32)).is_ok();
+                for (o, mask) in s.links.object_mask.iter_mut().enumerate() {
+                    if listed(o) != *include {
+                        *mask |= 1 << bit;
+                    }
+                }
             }
         }
         let radius = if s.bounds.is_empty() { 1.0 } else { ((s.bounds.max - s.bounds.min).length() * 0.5).max(1e-3) };

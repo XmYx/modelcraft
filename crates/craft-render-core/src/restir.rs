@@ -190,6 +190,8 @@ struct Shade {
     sf: Surface,
     bsdf: Bsdf,
     transmissive: bool,
+    /// The object the surface belongs to (light linking).
+    object: Option<u32>,
 }
 
 fn shade(scene: &Scene, g: &Gbuf) -> Option<Shade> {
@@ -205,7 +207,7 @@ fn shade(scene: &Scene, g: &Gbuf) -> Option<Shade> {
     let inside = transmissive && !sf.front;
     let params = m.params(sf.uv, &scene.textures);
     let bsdf = Bsdf::new(&params, sf.frame.to_local(-g.dir), inside);
-    Some(Shade { sf, bsdf, transmissive })
+    Some(Shade { sf, bsdf, transmissive, object: scene.object_of(hit.prim) })
 }
 
 /// What the surface sends back along the camera ray per unit of the point's measure, and the
@@ -223,9 +225,14 @@ fn eval(s: &Shade, lp: &LightPoint) -> Option<(Rgb, f32)> {
     }
 }
 
-/// The target function: luminance of the unshadowed contribution of a point.
+/// The target function: luminance of the unshadowed contribution of a point of light `entry`.
+/// A light that is not linked to the surface's object contributes nothing there, so its target
+/// is zero: it is never kept, and a pixel it does not reach never counts towards `Z`.
 #[inline]
-fn target(s: &Shade, lp: &LightPoint) -> f32 {
+fn target(scene: &Scene, s: &Shade, entry: u32, lp: &LightPoint) -> f32 {
+    if !scene.reaches(scene.lights.tag(entry), s.object) {
+        return 0.0;
+    }
     match eval(s, lp) {
         Some((f, _)) => {
             let t = luminance(sanitize(f * lp.contrib));
@@ -298,7 +305,7 @@ impl Merger {
             return;
         }
         let Some(lp) = scene.lights.point(&scene.positions, r.entry, at.sf.p, r.u) else { return };
-        let t = target(at, &lp);
+        let t = target(scene, at, r.entry, &lp);
         if !positive(t) {
             return;
         }
@@ -365,7 +372,7 @@ fn initial_reservoir(scene: &Scene, cfg: &IntegratorSettings, r: &RestirSettings
         let rand = rng.next1();
         let Some((e, pmf)) = scene.lights.pick(at.sf.p, pick, cfg.light_sampling) else { continue };
         let Some(lp) = scene.lights.point(&scene.positions, e, at.sf.p, u) else { continue };
-        let t = target(at, &lp);
+        let t = target(scene, at, e, &lp);
         let src = pmf * lp.density;
         if !(t > 0.0 && src > 0.0) {
             continue;
@@ -516,7 +523,7 @@ fn finish_unbiased(scene: &Scene, at: &Shade, m: &Merger, used: &[usize], src: &
             &other
         };
         let Some(lp) = scene.lights.point(&scene.positions, m.entry, sh.sf.p, m.u) else { continue };
-        if !positive(target(sh, &lp)) {
+        if !positive(target(scene, sh, m.entry, &lp)) {
             continue;
         }
         // A reservoir's own kept point was found visible already.
@@ -533,6 +540,15 @@ fn finish_unbiased(scene: &Scene, at: &Shade, m: &Merger, used: &[usize], src: &
     Resv { entry: m.entry, u: m.u, w: m.w_sum / (z * m.target), m: m.m }
 }
 
+/// Where one pass's samples are summed: the pixels' sums, and the light group sums in rows of
+/// `group_row` (`group_count` per pixel).
+pub(crate) struct Scratch<'a> {
+    pub pixels: &'a mut [PixelSums],
+    pub groups: &'a mut [[f32; 3]],
+    pub group_row: usize,
+    pub group_count: usize,
+}
+
 /// Stage 4: shade every pixel with its final reservoir and continue the path. The final
 /// reservoirs are left in `out` (with an occluded point zeroed) for the next pass's temporal reuse.
 fn shade_stage(
@@ -543,14 +559,16 @@ fn shade_stage(
     settings: &RenderSettings,
     z_bits: u32,
     s: u32,
-    scratch: &mut [PixelSums],
+    scratch: Scratch<'_>,
     cancel: &std::sync::atomic::AtomicBool,
 ) {
     let (w, h) = (state.width, state.height);
     let cfg = &settings.integrator;
     let unbiased = cfg.restir.mode == RestirMode::Unbiased;
     let light_only = cfg.strategy == Strategy::LightOnly;
-    state.out.par_chunks_mut(w).zip(scratch.par_chunks_mut(w)).enumerate().for_each(|(y, (orow, srow))| {
+    let groups = scratch.group_count;
+    let rows = scratch.pixels.par_chunks_mut(w).zip(scratch.groups.par_chunks_mut(scratch.group_row.max(1)));
+    state.out.par_chunks_mut(w).zip(rows).enumerate().for_each(|(y, (orow, (srow, grow)))| {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
@@ -561,29 +579,34 @@ fn shade_stage(
             let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
             let r = *resv;
             let mut killed = false;
-            let mut hook = |sf: &Surface, bsdf: &Bsdf, transmissive: bool| -> (Rgb, Rgb) {
+            let mut hook = |sf: &Surface, bsdf: &Bsdf, transmissive: bool, object: Option<u32>| -> (Rgb, Rgb, u8) {
+                let none = (Vec3A::ZERO, Vec3A::ZERO, crate::light::NO_GROUP);
                 if r.entry == NONE || !positive(r.w) {
-                    return (Vec3A::ZERO, Vec3A::ZERO);
+                    return none;
                 }
-                let Some(lp) = scene.lights.point(&scene.positions, r.entry, sf.p, r.u) else { return (Vec3A::ZERO, Vec3A::ZERO) };
+                let tag = scene.lights.tag(r.entry);
+                if !scene.reaches(tag, object) {
+                    return none;
+                }
+                let Some(lp) = scene.lights.point(&scene.positions, r.entry, sf.p, r.u) else { return none };
                 let wi = sf.frame.to_local(lp.wi);
                 let side = lp.wi.dot(sf.ng);
                 if !(side * wi.z > 0.0 && (side > 0.0 || transmissive)) {
-                    return (Vec3A::ZERO, Vec3A::ZERO);
+                    return none;
                 }
                 let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
                 let f = wide + narrow;
                 if !positive(f.max_element()) {
-                    return (Vec3A::ZERO, Vec3A::ZERO);
+                    return none;
                 }
                 if !unbiased && scene.occluded(sf.p, sf.ng, lp.wi, lp.distance) {
                     killed = true;
-                    return (Vec3A::ZERO, Vec3A::ZERO);
+                    return none;
                 }
                 let source = scene.lights.selection_pdf(r.entry, sf.p, cfg.light_sampling) * lp.density * lp.to_solid;
                 let weight = if lp.delta || light_only { 1.0 } else { power_heuristic(source, pdf_bsdf) };
                 let k = lp.contrib * (r.w * weight);
-                (wide * k, narrow * k)
+                (wide * k, narrow * k, tag.group)
             };
             let (l, f) = radiance_with(scene, camera.ray(ndc, lens), &mut sampler, cfg, Some(&mut hook));
             if killed {
@@ -591,7 +614,8 @@ fn shade_stage(
                 // history it would leave counts for nothing.
                 *resv = Resv::EMPTY;
             }
-            add_sample(px, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
+            let gpx = grow.get_mut(x * groups..(x + 1) * groups).unwrap_or_default();
+            add_sample(px, gpx, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
         }
     });
 }
@@ -604,7 +628,7 @@ pub(crate) fn run_sample(
     previous: &Option<PreparedCamera>,
     settings: &RenderSettings,
     s: u32,
-    scratch: &mut [PixelSums],
+    scratch: Scratch<'_>,
     cancel: &std::sync::atomic::AtomicBool,
 ) {
     let z_bits = crate::sampler::z_order_bits(state.width as u32, state.height as u32);

@@ -508,7 +508,9 @@ lists the operations.
 | `op` | Fields |
 |---|---|
 | `add_light` | `kind` (point, spot, area, sun, dome, sky: a physical sky whose sun shines along the object's -Z), `name`, `parent`, `transform` |
-| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`) |
+| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`, `link`, `link_objects`, `group`) |
+| `link_light` | `id`, `mode` (`all`, `include`, `exclude`), `objects` [ids]: light linking, the light reaches only (or every object but) the listed objects; one undo step |
+| `set_light_group` | `id`, `group`: the light group the light's light is counted in (letters, digits, `_` and `-`; empty: none); one undo step |
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_focus` | `id`? (default: the render camera) and either `point` `[x, y, z]` or `object`: the camera's focus distance becomes the distance to that point (or the object's origin) along its view axis; refused behind the camera. One undo step, keyed by auto-key. The app's Pick Focus sends it with the clicked surface point |
@@ -524,6 +526,20 @@ Radiance HDR panorama in `image`, turned with the object about the vertical axis
 is an attribute that can be keyed (`light.intensity`, `light.color.0`, `force.strength` (a force object; the bake samples it at every frame), `camera.focal_length`,
 `camera.focus_distance`, `camera.f_stop` …). Values outside their range are held at the nearest
 end.
+
+**Light linking and light groups.** A light reaches every object unless `link_light` lists
+objects for it: `include` lights only those, `exclude` every object but those. An object the light
+does not reach gets no direct light from it (neither aimed at nor found by a bounce from that
+object), but light the light puts on other objects still bounces onto it, and it still casts
+shadows. Points, spots, suns, area lights, domes and physical skies link; glowing materials are
+not light objects and reach everything; hair and smoke receive every light. A render takes at most
+32 linked lights and 8 light groups; further ones light every object or are in no group, with a
+warning. With the `light_groups` pass each group is an EXR layer `light_<group>`:
+
+```
+{"cmd":"stage","op":"link_light","id":4,"mode":"exclude","objects":[2]}
+{"cmd":"stage","op":"set_light_group","id":4,"group":"key"}
+```
 
 ### Organising objects
 
@@ -657,7 +673,7 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,contour` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object; `contour` (`contour.A`, how much of each pixel a line covers) is written when contour lines are on |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,light_groups,contour` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object; `light_groups` writes a layer `light_<group>` per light group (the light of that group's lights; the picture less all of them is the light of lights in no group); `contour` (`contour.A`, how much of each pixel a line covers) is written when contour lines are on |
 
 A project's saved toon shading and contour lines (Render Settings, Toon and contours; the
 `set_render_settings` fields `toon` and `contours`) apply to `render` and `render --frames`, under

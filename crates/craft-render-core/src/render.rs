@@ -99,6 +99,17 @@ pub struct Film {
     pub diffuse: Vec<[f32; 3]>,
     pub specular: Vec<[f32; 3]>,
     pub emission: Vec<[f32; 3]>,
+    /// Sums of the light group images, one per light group of the scene (none without groups):
+    /// each holds the light that came from the lights of its group. Light from lights in no group
+    /// is in none of them, so `sum` less all of them is that light.
+    pub light_groups: Vec<LightGroupImage>,
+}
+
+/// The light of one light group, summed per pixel like [`Film::sum`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LightGroupImage {
+    pub name: String,
+    pub sum: Vec<[f32; 3]>,
 }
 
 /// The transfer function of sRGB displays (IEC 61966-2-1).
@@ -132,7 +143,16 @@ impl Film {
             diffuse: vec![[0.0; 3]; n],
             specular: vec![[0.0; 3]; n],
             emission: vec![[0.0; 3]; n],
+            light_groups: Vec::new(),
         })
+    }
+
+    /// Give the film one empty light group image per name (at most
+    /// [`crate::light::MAX_LIGHT_GROUPS`]), replacing any it had.
+    pub fn set_light_groups(&mut self, names: &[String]) {
+        let n = self.sum.len();
+        self.light_groups =
+            names.iter().take(crate::light::MAX_LIGHT_GROUPS).map(|name| LightGroupImage { name: name.clone(), sum: vec![[0.0; 3]; n] }).collect();
     }
 
     /// Samples pixel `i` holds.
@@ -318,6 +338,17 @@ impl Film {
         if other.width != self.width || other.height != self.height || !whole(self) || !whole(other) || !fits {
             return Err(SceneError::BadImageSize(other.width, other.height));
         }
+        // An empty film takes the light groups of the first film added to it; after that the
+        // groups must be the same.
+        let names = |f: &Film| f.light_groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>();
+        let adopt = self.samples == 0 && self.light_groups.is_empty();
+        let groups_fit = |f: &Film| f.light_groups.iter().all(|g| g.sum.len() == n);
+        if !groups_fit(other) || (!adopt && names(self) != names(other)) {
+            return Err(SceneError::BadImageSize(other.width, other.height));
+        }
+        if adopt {
+            self.set_light_groups(&names(other));
+        }
         fn add<const N: usize>(into: &mut [[f32; N]], from: &[[f32; N]]) {
             for (a, b) in into.iter_mut().zip(from) {
                 for (x, y) in a.iter_mut().zip(b) {
@@ -333,6 +364,9 @@ impl Film {
         add(&mut self.diffuse, &other.diffuse);
         add(&mut self.specular, &other.specular);
         add(&mut self.emission, &other.emission);
+        for (a, b) in self.light_groups.iter_mut().zip(&other.light_groups) {
+            add(&mut a.sum, &b.sum);
+        }
         for (a, b) in self.depth.iter_mut().zip(&other.depth) {
             *a += *b;
         }
@@ -398,6 +432,8 @@ pub struct Renderer {
     film: Film,
     previous: Option<PreparedCamera>,
     scratch: Vec<PixelSums>,
+    /// What one pass adds to the light group images: per pixel, one sum per group.
+    group_scratch: Vec<[f32; 3]>,
     /// The learned sampling state, when the settings ask for guiding or adaptive splitting.
     guide: Option<Guide>,
     /// Per pixel, the root of the mean squared luminance of its samples so far, blurred (what a
@@ -440,9 +476,10 @@ pub(crate) struct PixelSums {
 }
 
 /// Add sample number `index` (its radiance `l`, the features of its first surface, its place `ndc` on the
-/// image plane) to a pixel's sums.
+/// image plane) to a pixel's sums, and its light groups to `groups` (one sum per group).
 pub(crate) fn add_sample(
     acc: &mut PixelSums,
+    groups: &mut [[f32; 3]],
     index: u32,
     l: glam::Vec3A,
     white_balance: glam::Vec3A,
@@ -457,6 +494,12 @@ pub(crate) fn add_sample(
     let l = l * white_balance;
     let parts = &f.light;
     let (d, sp, e) = (parts.diffuse * white_balance, parts.specular * white_balance, parts.emission * white_balance);
+    for (sum, g) in groups.iter_mut().zip(&parts.groups) {
+        let g = *g * white_balance;
+        for k in 0..3 {
+            sum[k] += g[k];
+        }
+    }
     for k in 0..3 {
         acc.diffuse[k] += d[k];
         acc.specular[k] += sp[k];
@@ -494,7 +537,9 @@ pub(crate) fn add_sample(
 
 impl Renderer {
     pub fn new(scene: Arc<Scene>, settings: RenderSettings) -> Result<Renderer, SceneError> {
-        let film = Film::new(settings.width, settings.height)?;
+        let mut film = Film::new(settings.width, settings.height)?;
+        film.set_light_groups(&scene.links.group_names);
+        let group_scratch = vec![[0.0; 3]; film.sum.len() * film.light_groups.len()];
         let camera = scene.camera.prepare(settings.width as f32 / settings.height as f32);
         let scratch = vec![PixelSums::default(); film.sum.len()];
         // Without a previous camera, moving objects still move against the camera that stayed.
@@ -523,6 +568,7 @@ impl Renderer {
             film,
             previous,
             scratch,
+            group_scratch,
             guide,
             reference: Vec::new(),
             next_update: 1,
@@ -646,12 +692,19 @@ impl Renderer {
     /// count it holds.
     fn pass(&mut self, region: Option<Tile>, samples: u32, cancel: &AtomicBool) -> bool {
         let (w, h) = (self.film.width as usize, self.film.height as usize);
+        let groups = self.film.light_groups.len();
+        // Rows of the group sums: `w × groups` each (one entry per row when there are none, so
+        // the rows still pair up with the pixel rows).
+        let group_row = (w * groups).max(1);
+        self.group_scratch.clear();
+        self.group_scratch.resize(group_row * h, [0.0; 3]);
         if let Some(state) = &mut self.restir {
             let first = self.first_sample + self.film.samples;
             // One sample at a time: reuse needs the whole image's reservoirs of one sample.
             self.scratch.iter_mut().for_each(|p| *p = PixelSums::default());
             for s in first..first + samples {
-                crate::restir::run_sample(state, &self.scene, &self.camera, &self.previous, &self.settings, s, &mut self.scratch, cancel);
+                let scratch = crate::restir::Scratch { pixels: &mut self.scratch, groups: &mut self.group_scratch, group_row, group_count: groups };
+                crate::restir::run_sample(state, &self.scene, &self.camera, &self.previous, &self.settings, s, scratch, cancel);
                 if cancel.load(Ordering::Relaxed) {
                     return false;
                 }
@@ -667,64 +720,67 @@ impl Renderer {
         let first_sample = self.first_sample;
         let rows = region.y as usize..(region.y + region.height) as usize;
         let cols = region.x as usize..(region.x + region.width) as usize;
-        self.scratch.par_chunks_mut(w).enumerate().filter(|(y, _)| rows.contains(y)).for_each(|(y, row)| {
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            for (x, px) in row.iter_mut().enumerate() {
-                if !cols.contains(&x) {
-                    continue;
+        self.scratch.par_chunks_mut(w).zip(self.group_scratch.par_chunks_mut(group_row)).enumerate().filter(|(y, _)| rows.contains(y)).for_each(
+            |(y, (row, group_sums))| {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
                 }
-                let i = y * w + x;
-                let seed = Sampler::pixel_seed(x as u32, y as u32, settings.seed);
-                let mut acc = PixelSums::default();
-                // The pixel's own next sample: the same as the image's unless adaptive sampling
-                // stopped it or a bucket render has not reached it.
-                let start = first_sample + film.count(i);
-                let held = (film.count(i), film.odd_count(i));
-                let sums = (
-                    film.sum.get(i).copied().unwrap_or_default(),
-                    film.odd.get(i).copied().unwrap_or_default(),
-                    film.luminance_sq.get(i).copied().unwrap_or(0.0),
-                );
-                for s in start..start + samples {
-                    if adaptive.active() {
-                        let add = |a: [f32; 3], b: [f32; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-                        if adaptive.converged(
-                            held.0 + acc.count,
-                            held.1 + acc.odd_count,
-                            add(sums.0, acc.radiance),
-                            add(sums.1, acc.odd),
-                            sums.2 + acc.luminance_sq,
-                        ) {
-                            break;
-                        }
+                for (x, px) in row.iter_mut().enumerate() {
+                    if !cols.contains(&x) {
+                        continue;
                     }
-                    let ordered =
-                        if settings.pixel_order == PixelOrder::ZCurve { Sampler::z_ordered(x as u32, y as u32, s, z_bits, settings.seed) } else { None };
-                    let mut sampler = ordered.unwrap_or_else(|| Sampler::new(seed, s));
-                    if timed {
-                        sampler.draw_time();
-                    }
-                    let jitter = sampler.next2();
-                    let lens = sampler.next2();
-                    let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
-                    let ray = match &shutter {
-                        Some([open, close]) => open.lerp(close, sampler.time()).ray(ndc, lens),
-                        None => camera.ray(ndc, lens),
-                    };
-                    let (l, f) = match guide {
-                        Some(guide) => {
-                            let ctx = GuideContext { guide, reference: reference.get(i).copied().unwrap_or(0.0), learn: true };
-                            radiance_guided(scene, ray, &mut sampler, &settings.integrator, &ctx)
+                    let i = y * w + x;
+                    let seed = Sampler::pixel_seed(x as u32, y as u32, settings.seed);
+                    let mut acc = PixelSums::default();
+                    let gpx = group_sums.get_mut(x * groups..(x + 1) * groups).unwrap_or_default();
+                    // The pixel's own next sample: the same as the image's unless adaptive sampling
+                    // stopped it or a bucket render has not reached it.
+                    let start = first_sample + film.count(i);
+                    let held = (film.count(i), film.odd_count(i));
+                    let sums = (
+                        film.sum.get(i).copied().unwrap_or_default(),
+                        film.odd.get(i).copied().unwrap_or_default(),
+                        film.luminance_sq.get(i).copied().unwrap_or(0.0),
+                    );
+                    for s in start..start + samples {
+                        if adaptive.active() {
+                            let add = |a: [f32; 3], b: [f32; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+                            if adaptive.converged(
+                                held.0 + acc.count,
+                                held.1 + acc.odd_count,
+                                add(sums.0, acc.radiance),
+                                add(sums.1, acc.odd),
+                                sums.2 + acc.luminance_sq,
+                            ) {
+                                break;
+                            }
                         }
-                        None => radiance_and_features(scene, ray, &mut sampler, &settings.integrator),
-                    };
-                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
+                        let ordered =
+                            if settings.pixel_order == PixelOrder::ZCurve { Sampler::z_ordered(x as u32, y as u32, s, z_bits, settings.seed) } else { None };
+                        let mut sampler = ordered.unwrap_or_else(|| Sampler::new(seed, s));
+                        if timed {
+                            sampler.draw_time();
+                        }
+                        let jitter = sampler.next2();
+                        let lens = sampler.next2();
+                        let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
+                        let ray = match &shutter {
+                            Some([open, close]) => open.lerp(close, sampler.time()).ray(ndc, lens),
+                            None => camera.ray(ndc, lens),
+                        };
+                        let (l, f) = match guide {
+                            Some(guide) => {
+                                let ctx = GuideContext { guide, reference: reference.get(i).copied().unwrap_or(0.0), learn: true };
+                                radiance_guided(scene, ray, &mut sampler, &settings.integrator, &ctx)
+                            }
+                            None => radiance_and_features(scene, ray, &mut sampler, &settings.integrator),
+                        };
+                        add_sample(&mut acc, gpx, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
+                    }
+                    *px = acc;
                 }
-                *px = acc;
-            }
-        });
+            },
+        );
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
@@ -745,6 +801,7 @@ impl Renderer {
             self.film.own_counts();
         }
         let film = &mut self.film;
+        let film_groups = film.light_groups.len();
         for y in rows {
             for x in cols.clone() {
                 let i = y * w + x;
@@ -766,6 +823,13 @@ impl Renderer {
                         diffuse[k] += add.diffuse[k];
                         specular[k] += add.specular[k];
                         emission[k] += add.emission[k];
+                    }
+                }
+                for (g, image) in film.light_groups.iter_mut().enumerate() {
+                    if let (Some(to), Some(from)) = (image.sum.get_mut(i), self.group_scratch.get(i * film_groups + g)) {
+                        for k in 0..3 {
+                            to[k] += from[k];
+                        }
                     }
                 }
                 if let Some(d) = film.depth.get_mut(i) {
