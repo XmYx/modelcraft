@@ -1134,6 +1134,11 @@ impl ModelApp {
                 (self.brush.symmetry, self.brush.falloff, self.brush.live_detail) = (keep.symmetry, keep.falloff, keep.live_detail);
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
+                // Choosing a brush leaves the tools that add geometry.
+                if self.sculpt_groups.tool.adds() {
+                    self.sculpt_groups.tool = crate::sculpt_groups_ui::RegionTool::Brush;
+                    crate::sculpt_insert_ui::cancel(self);
+                }
             }
             TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
             FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),

@@ -433,6 +433,26 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         center: Option<glam::Vec3>,
     },
+    /// Insert a copy of a part on the surface of the mesh being sculpted: a built-in part
+    /// (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`) or a mesh object
+    /// (`{"object": id}`), its +Y along `place.normal`, as new shells in a new patch (and a copy
+    /// for every symmetry pass). One undo step.
+    SculptInsert {
+        id: ObjectId,
+        #[serde(default)]
+        part: crate::sculpt_insert::InsertPart,
+        place: modelcraft_sculpt::insert::Placement,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
+    /// Lay a tube along a stroke on the mesh being sculpted (points in object space), as a new
+    /// shell in a new patch (and a copy for every symmetry pass). One undo step.
+    SculptTube {
+        id: ObjectId,
+        tube: modelcraft_sculpt::insert::TubeSpec,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
     /// Find which vertex of the mesh being sculpted mirrors which, from how it is connected
     /// (topological symmetry): from the edge between the two vertices of `edge` (lying on the
     /// mirror plane, else crossing it), or without one from an edge on the plane through the
@@ -647,6 +667,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
     (
+        "sculpt_insert",
+        "Insert a part on the sculpted surface: id, part (sphere, cube, cylinder, torus, ring, or {object}), place {point, normal, size, turn? (degrees), lift? (in sizes)}, symmetry?",
+    ),
+    (
+        "sculpt_tube",
+        "Lay a tube along a stroke on the sculpted surface: id, tube {points [[x,y,z]…], pressure?, radius, segments? (3 to 64), caps?}, symmetry?",
+    ),
+    (
         "sculpt_topo_pairs",
         "Find mirror partners from the mesh's connectivity for topological symmetry: id, edge? [a, b] (vertex ids), axis? (0 X, 1 Y, 2 Z; used without an edge); strokes then name the seed in brush.symmetry.topo {a, b, across?}",
     ),
@@ -765,6 +793,8 @@ impl Command {
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
+            Command::SculptInsert { .. } => "Insert part".into(),
+            Command::SculptTube { .. } => "Tube".into(),
             Command::SculptTopoPairs { .. } => "Find symmetry pairs".into(),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::ExtrudeAlongSpline { .. } => "Extrude along spline".into(),
