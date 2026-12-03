@@ -107,6 +107,8 @@ mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
 #[cfg(test)]
+mod field_time_tests;
+#[cfg(test)]
 mod formats_tests;
 #[cfg(test)]
 mod gltf_tests;

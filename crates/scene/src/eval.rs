@@ -525,6 +525,11 @@ fn target_frame(scene: &Scene, generator: ObjectId, target: ObjectId) -> Mat4 {
 /// target sits relative to it, which the subtree revision does not cover.
 fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
     let mut key = scene.deep_rev(id);
+    // A field read at other moments (delayed, trailing or frozen) changes with the frame even
+    // when nothing in the scene moves now.
+    if scene.subtree(id).iter().any(|c| matches!(scene.get(*c).map(|o| &o.kind), Some(ObjectKind::Field { field }) if !field.time.is_now())) {
+        key = (key ^ scene.anim.frame.to_bits().rotate_left(7)).wrapping_mul(0x0100_0000_01b3);
+    }
     // A shrink-wrap also depends on its target object and on where it sits relative to the mesh.
     let is_mesh = matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }));
     for t in if is_mesh { crate::rig::target_closure(scene, id) } else { Vec::new() } {
@@ -664,16 +669,7 @@ fn apply_modifiers(scene: &Scene, id: ObjectId, seed: u32, set: &mut modelcraft_
             continue;
         }
         // The fields inside the modifier weigh each clone, seen in the generator's space.
-        let mut stack = modelcraft_field::FieldStack::new();
-        let to_modifier = o.transform.matrix().inverse();
-        for c in scene.children(m) {
-            if let Some(f) = scene.get(c)
-                && f.visible
-                && let ObjectKind::Field { field } = &f.kind
-            {
-                stack.push(f.transform.matrix().inverse() * to_modifier, field.clone());
-            }
-        }
+        let stack = scene.field_stack_from(m, o.transform.matrix().inverse());
         if let Some(problem) = modifier.problem(set.instances.len()) {
             problems.push(format!("{} was skipped: {problem}", o.name));
             continue;
