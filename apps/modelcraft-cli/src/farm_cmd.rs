@@ -147,12 +147,15 @@ impl Scratch {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!("modelcraft-node-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = std::env::temp_dir().join(name);
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = std::fs::DirBuilder::new();
+        // Only the owner may enter it on Unix; elsewhere the builder needs no change (and no `mut`).
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         // Not `create_dir_all`: a folder somebody else put there first is not ours to trust.
         builder.create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Scratch(path))
