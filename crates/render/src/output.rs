@@ -112,28 +112,17 @@ pub struct ExrOptions {
     pub space: FileSpace,
 }
 
-<<<<<<< HEAD
-/// Save an OpenEXR of float channels: `R G B` (linear radiance, neither exposed nor tone mapped),
-/// then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`,
-/// `variance`); a filtered picture is `R G B` and the original `noisy.R/G/B`. With
-/// [`ExrOptions::multi_part`] each layer is a part of its own (`rgba`, `noisy`, `albedo`, `normal`,
-/// `depth`, `motion`, `variance`) with plain channel names. With [`ExrOptions::half`] every channel
-/// but depth is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
-/// names the renderer, the sample count, the working space and the caller's attributes, and the
-/// file carries the chromaticities of [`ExrOptions::space`], the colour layers converted into it.
-/// With a region, the display window is the whole picture and the data window the region's
-/// pixels, where they lie in it.
-=======
 /// Save an OpenEXR of float channels: `R G B A` (linear radiance, neither exposed nor tone mapped,
 /// and the share of samples not covered by a holdout object), then each pass in the customary
 /// layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`, `variance`, `object_id`); a filtered
 /// picture is `R G B A` and the original `noisy.R/G/B`. With [`ExrOptions::multi_part`] each layer
 /// is a part of its own (`rgba`, `noisy`, `albedo`, `normal`, `depth`, `motion`, `variance`,
 /// `object_id` with the channel `id`) with plain channel names. With [`ExrOptions::half`] every
-/// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
-/// names the renderer, the sample count and the caller's attributes, and the file carries the
-/// Rec. 709 chromaticities of its light.
->>>>>>> origin/staging
+/// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing
+/// becomes infinite). Every part names the renderer, the sample count, the working space and the
+/// caller's attributes, and the file carries the chromaticities of [`ExrOptions::space`], the
+/// colour layers converted into it. With a region, the display window is the whole picture and
+/// the data window the region's pixels, where they lie in it.
 pub fn write_exr(
     path: &Path,
     film: &Film,
@@ -169,14 +158,10 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     let mut layers = Vec::new();
     match filtered {
         Some(image) => {
-<<<<<<< HEAD
             let image = options.space.convert(image);
-            layers.push(Layer { part: "rgba", depth: false, channels: rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]) });
-=======
             let mut channels = rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]);
             channels.push(alpha());
             layers.push(Layer { part: "rgba", depth: false, channels });
->>>>>>> origin/staging
             layers.push(Layer { part: "noisy", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
         }
         None => {
