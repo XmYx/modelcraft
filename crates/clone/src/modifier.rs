@@ -197,6 +197,15 @@ pub enum Mode {
         #[serde(default = "default_formula")]
         expr: String,
     },
+    /// The factor grows with the time: `rate` per second from `start` seconds on (0 before), so a
+    /// turn of 90 degrees with a rate of 1 spins every clone a quarter turn each second. Kept
+    /// within [`MAX_TIME_FACTOR`].
+    Time {
+        #[serde(default)]
+        start: f32,
+        #[serde(default = "one")]
+        rate: f32,
+    },
     /// The clones as a rigid-body simulation moved them: each falls, bounces and knocks into
     /// the others, and onto a floor at `floor` (world height) when it is set. The motion is
     /// baked by the `simulate_clones` command into `baked`; until then the modifier changes
@@ -212,6 +221,10 @@ pub enum Mode {
         baked: Option<Arc<CloneMotion>>,
     },
 }
+
+/// The largest factor the time mode reaches (a day at a rate of 1, about a full turn per second
+/// for an hour at 90 degrees and a rate of 4).
+pub const MAX_TIME_FACTOR: f32 = 86_400.0;
 
 fn zero_floor() -> Option<f32> {
     Some(0.0)
@@ -261,7 +274,7 @@ impl CloneMotion {
     }
 }
 
-pub const MODES: &[&str] = &["plain", "random", "noise", "step", "delay", "target", "formula", "dynamics"];
+pub const MODES: &[&str] = &["plain", "random", "noise", "step", "delay", "target", "formula", "time", "dynamics"];
 
 impl Mode {
     pub fn default_of(kind: &str) -> Option<Mode> {
@@ -273,6 +286,7 @@ impl Mode {
             "delay" => Mode::Delay { start: 0.0, stagger: 0.05, duration: 0.5, ease: Ease::Smooth, reverse: false },
             "target" => Mode::Target { pull: 0.5, aim: true, aim_axis: Axis::Z, reach: 0.0 },
             "formula" => Mode::Formula { expr: default_formula() },
+            "time" => Mode::Time { start: 0.0, rate: 1.0 },
             "dynamics" => Mode::Dynamics { floor: Some(0.0), bounce: 0.2, friction: 0.5, baked: None },
             _ => return None,
         })
@@ -287,6 +301,7 @@ impl Mode {
             Mode::Delay { .. } => "delay",
             Mode::Target { .. } => "target",
             Mode::Formula { .. } => "formula",
+            Mode::Time { .. } => "time",
             Mode::Dynamics { .. } => "dynamics",
         }
     }
@@ -417,6 +432,7 @@ impl Modifier {
     pub fn is_time_dependent(&self) -> bool {
         match &self.mode {
             Mode::Delay { .. } => true,
+            Mode::Time { rate, .. } => *rate != 0.0,
             Mode::Dynamics { baked, .. } => baked.is_some(),
             Mode::Noise { speed, .. } => *speed != Vec3::ZERO,
             // A text scan, not a parse: this runs on every cache-key check and every paint.
@@ -463,6 +479,9 @@ impl Modifier {
                 ease,
                 reverse,
             },
+            Mode::Time { start, rate } => {
+                Mode::Time { start: finite_or(start, 0.0).clamp(-MAX_SECONDS, MAX_SECONDS), rate: finite_or(rate, 0.0).clamp(-1000.0, 1000.0) }
+            }
             Mode::Target { pull, aim, aim_axis, reach } => {
                 Mode::Target { pull: finite_or(pull, 0.0).clamp(0.0, 1.0), aim, aim_axis, reach: finite_or(reach, 0.0).clamp(0.0, MAX_LEN) }
             }
@@ -655,6 +674,7 @@ impl Modifier {
                 let t = if duration <= 1e-6 { f32::from(time >= begin) } else { (time - begin) / duration };
                 Factors::all(ease.apply(t))
             }
+            Mode::Time { start, rate } => Factors::all(((time - start).max(0.0) * rate).clamp(-MAX_TIME_FACTOR, MAX_TIME_FACTOR)),
             // Moved by `apply_motion`, never through the factors.
             Mode::Dynamics { .. } => Factors::all(0.0),
             Mode::Target { reach, .. } => {

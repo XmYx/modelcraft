@@ -323,6 +323,7 @@ fn hostile_numbers_give_finite_clones() {
             Mode::Delay { .. } => Mode::Delay { start: nan, stagger: inf, duration: nan, ease: Ease::Smooth, reverse: true },
             Mode::Step { .. } => Mode::Step { steps: u32::MAX, ease: Ease::Out, reverse: false },
             Mode::Target { aim_axis, .. } => Mode::Target { pull: inf, aim: true, aim_axis, reach: nan },
+            Mode::Time { .. } => Mode::Time { start: nan, rate: inf },
             other => other,
         };
         let mut set = row(40);
@@ -366,7 +367,7 @@ proptest! {
 
     #[test]
     fn any_modifier_keeps_the_clones_finite_and_in_order(
-        kind in 0usize..6,
+        kind in 0usize..MODES.len(),
         strength in any_f32(),
         position in any_vec(),
         rotation in any_vec(),
@@ -387,6 +388,7 @@ proptest! {
             Mode::Random { .. } => Mode::Random { seed, signed: seed % 2 == 0 },
             Mode::Plain => Mode::Plain,
             Mode::Formula { .. } => Mode::Formula { expr: format!("x * {} + sin(time * {}) / (i - {})", p1, p2, seed % 7) },
+            Mode::Time { .. } => Mode::Time { start: p1, rate: p2 },
             Mode::Dynamics { .. } => Mode::Dynamics { floor: Some(p1), bounce: p2, friction: p3, baked: None },
         };
         let mut set = row(count);
@@ -581,4 +583,37 @@ fn dynamics_plays_baked_poses_back_by_the_time_and_blends_by_strength() {
     let bad = CloneMotion { poses: vec![[f32::NAN; 7]; 4], ..motion };
     m.mode = Mode::Dynamics { floor: None, bounce: 0.2, friction: 0.5, baked: Some(Arc::new(bad)) };
     assert!(finite(&at(&m, 5.0)));
+}
+
+#[test]
+fn time_grows_the_change_by_the_second_from_its_start() {
+    let mut m = made("time");
+    m.position = Vec3::ZERO;
+    m.rotation = Vec3::new(0.0, 90.0, 0.0);
+    m.mode = Mode::Time { start: 1.0, rate: 1.0 };
+    assert!(m.is_time_dependent());
+    let turn = |m: &Modifier, time: f32| {
+        let mut set = row(3);
+        m.apply(&mut set, &ctx(time, None));
+        set.instances[2].matrix.transform_vector3(Vec3::X)
+    };
+    // Before its start nothing turns; a second after, a quarter turn; two seconds, a half.
+    assert!((turn(&m, 0.5) - Vec3::X).length() < 1e-5);
+    assert!((turn(&m, 2.0) - Vec3::NEG_Z).length() < 1e-4, "{}", turn(&m, 2.0));
+    assert!((turn(&m, 3.0) - Vec3::NEG_X).length() < 1e-4, "{}", turn(&m, 3.0));
+    // Every clone gets the same change (it does not depend on the order).
+    let mut set = row(3);
+    m.apply(&mut set, &ctx(2.0, None));
+    assert!((set.instances[0].matrix.transform_vector3(Vec3::X) - Vec3::NEG_Z).length() < 1e-4);
+    // A rate of 0 stands still and is not animated; a negative rate goes the other way.
+    m.mode = Mode::Time { start: 0.0, rate: 0.0 };
+    assert!(!m.is_time_dependent());
+    m.mode = Mode::Time { start: 0.0, rate: -1.0 };
+    assert!((turn(&m, 1.0) - Vec3::Z).length() < 1e-4);
+    // The factor is capped, so a far time gives finite clones.
+    m.mode = Mode::Time { start: 0.0, rate: 1000.0 };
+    m.position = Vec3::splat(1.0e5);
+    let mut set = row(3);
+    m.apply(&mut set, &ctx(3.0e6, None));
+    assert!(finite(&set));
 }
