@@ -68,6 +68,9 @@ mod usd_refs;
 #[cfg(test)]
 mod usd_refs_tests;
 pub mod variants;
+pub mod volume;
+#[cfg(test)]
+mod volume_tests;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
 pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, MorphOp, Outcome, ShapeOp};
@@ -91,6 +94,7 @@ pub use stage::StageCommand;
 pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
+pub use volume::VolumeCommand;
 
 pub use modelcraft_anim as animation;
 pub use modelcraft_clone as clone;

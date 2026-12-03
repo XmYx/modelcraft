@@ -425,6 +425,11 @@ impl Evaluator {
                 }
                 out
             }
+            // A volume shows its iso-surface (cached like any evaluation, by the object's revision).
+            ObjectKind::Volume { volume } => {
+                self.runs += 1;
+                volume.surface()
+            }
             ObjectKind::Instance { .. }
             | ObjectKind::Group
             | ObjectKind::Deformer { .. }

@@ -251,6 +251,7 @@ impl Shared {
             | Command::Procedural(_)
             | Command::Parts(_)
             | Command::LiveBool(_)
+            | Command::Volume(_)
             | Command::Retopo(_)
             | Command::Stage(_)
             | Command::Spline(_)

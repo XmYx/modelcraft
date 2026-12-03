@@ -12,6 +12,10 @@
 //! paint: "MCTX" u32:version=1 u32:side u32:tile=64 u32:tiles
 //!        tiles × (u32:index  tile×tile × u8[4])   (painted tiles of a texture paint layer, RGBA,
 //!                                                  rows from the top; missing tiles are clear)
+//! volume: "MCVL" u32:version=1 u32:class (0 signed distance, 1 fog) f32:voxel f32[3]:origin
+//!        f32:background u32:leaves  leaves × (i32[3]:leaf coordinate  512 × f32, x fastest)
+//!                                                 (the leaves of a sparse volume, 8 × 8 × 8 voxels
+//!                                                  each; see modelcraft_ops::sparse_volume)
 //! ```
 //!
 //! Version 1 layer blobs (project schema 1) still read.
@@ -297,11 +301,104 @@ pub fn read_paint_layer(b: &[u8], side: u32) -> Result<modelcraft_ops::texpaint:
     Ok(t)
 }
 
+/// The leaves of a sparse volume.
+pub fn write_volume(g: &modelcraft_ops::sparse_volume::SparseGrid) -> Vec<u8> {
+    use modelcraft_ops::sparse_volume::{GridClass, LEAF_VOXELS};
+    let mut out = Vec::with_capacity(40 + g.leaf_count() * (12 + LEAF_VOXELS * 4));
+    out.extend_from_slice(b"MCVL");
+    put(&mut out, 1);
+    put(&mut out, u32::from(g.class() == GridClass::Fog));
+    putf(&mut out, g.voxel());
+    for c in g.origin().to_array() {
+        putf(&mut out, c);
+    }
+    putf(&mut out, g.background());
+    put(&mut out, g.leaf_count() as u32);
+    for (key, leaf) in g.leaves() {
+        for c in key {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+        for v in leaf {
+            putf(&mut out, *v);
+        }
+    }
+    out
+}
+
+/// Read a sparse volume: the counts are checked against the bytes present and the leaf limit
+/// before anything is allocated, and the volume itself checks every value and leaf
+/// ([`modelcraft_ops::sparse_volume::SparseGrid::from_parts`]).
+pub fn read_volume(b: &[u8]) -> Result<modelcraft_ops::sparse_volume::SparseGrid> {
+    use modelcraft_ops::sparse_volume::{GridClass, LEAF_VOXELS, Leaf, MAX_LEAVES, SparseGrid};
+    let mut r = Rd { b, at: 0 };
+    if r.take(4)? != b"MCVL" {
+        return Err(FormatError::Malformed("not a volume blob".into()));
+    }
+    if r.u32()? != 1 {
+        return Err(FormatError::Unsupported("volume blob version".into()));
+    }
+    let class = match r.u32()? {
+        0 => GridClass::Sdf,
+        1 => GridClass::Fog,
+        other => return Err(FormatError::Malformed(format!("volume blob kind {other}"))),
+    };
+    let voxel = r.f32()?;
+    let origin = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+    let background = r.f32()?;
+    let count = r.u32()?;
+    let count = r.fits(count, 12 + LEAF_VOXELS * 4)?;
+    if count > MAX_LEAVES {
+        return Err(FormatError::Malformed(format!("a volume blob holds {count} leaves, more than {MAX_LEAVES}")));
+    }
+    let mut leaves: Vec<([i32; 3], Leaf)> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let key = [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32];
+        let mut leaf: Leaf = Box::new([0.0; LEAF_VOXELS]);
+        for v in leaf.iter_mut() {
+            *v = r.f32()?;
+        }
+        leaves.push((key, leaf));
+    }
+    SparseGrid::from_parts(class, voxel, origin, background, leaves).map_err(|e| FormatError::Malformed(format!("volume blob: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use modelcraft_ops::primitives::Primitive;
     use proptest::prelude::*;
+
+    #[test]
+    fn volumes_round_trip_and_hostile_volume_blobs_are_refused() {
+        use modelcraft_ops::sparse_volume::{self, GridClass};
+        let m = Primitive::Sphere { radius: 1.0, segments: 16, rings: 8 }.build().unwrap();
+        for class in [GridClass::Sdf, GridClass::Fog] {
+            let g = sparse_volume::from_mesh(&m, class, 0.2, 2.0, true).unwrap();
+            assert!(!g.is_empty());
+            assert_eq!(read_volume(&write_volume(&g)).unwrap(), g);
+        }
+        let g = sparse_volume::from_mesh(&m, GridClass::Sdf, 0.2, 2.0, true).unwrap();
+        let bytes = write_volume(&g);
+        // Truncated, a leaf count past the data, another kind, a bad voxel size.
+        assert!(read_volume(&bytes[..bytes.len() - 1]).is_err());
+        let mut more = bytes.clone();
+        more[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read_volume(&more).is_err());
+        let mut kind = bytes.clone();
+        kind[8..12].copy_from_slice(&7u32.to_le_bytes());
+        assert!(read_volume(&kind).is_err());
+        let mut voxel = bytes.clone();
+        voxel[12..16].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(read_volume(&voxel).is_err());
+        // A leaf given twice.
+        let mut twice = bytes[..36].to_vec();
+        twice[32..36].copy_from_slice(&2u32.to_le_bytes());
+        let leaf = &bytes[36..36 + 12 + 2048];
+        twice.extend_from_slice(leaf);
+        twice.extend_from_slice(leaf);
+        assert!(read_volume(&twice).is_err());
+        assert!(read_volume(b"MCVL").is_err());
+    }
 
     #[test]
     fn mesh_and_layer_round_trip() {

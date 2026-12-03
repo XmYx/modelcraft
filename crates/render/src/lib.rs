@@ -32,6 +32,9 @@ pub mod preview;
 pub mod smoke_media;
 pub mod subdiv_gpu;
 pub mod trace;
+pub mod volume_media;
+#[cfg(test)]
+mod volume_media_tests;
 
 pub use craft_render_core as pathtrace;
 pub use craft_render_gpu as pathtrace_gpu;

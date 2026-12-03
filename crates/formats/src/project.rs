@@ -9,6 +9,7 @@
 //! | `blobs/<object>-<step>-topology.bin` | the triangles of a sculpt layer changed by live detail (a mesh blob) |
 //! | `blobs/<object>-cache.mcpc` | the baked points of a simulation object (a `.mcpc` point cache, see [`crate::pointcache`]) |
 //! | `blobs/<object>-paint-<channel>-<layer>.mctx` | the painted tiles of a texture paint layer ([`crate::blob`]) |
+//! | `blobs/<object>-volume.mcvl` | the leaves of a volume object's sparse voxel volume ([`crate::blob`]) |
 //! | `history/base.modelcraft` | optional: the scene before the oldest kept undo step, itself a project (without history) |
 //! | `history/commands.json` | optional: `{format, version, done, undone}`, the commands of the undo history ([`History`]) |
 //!
@@ -70,6 +71,9 @@ fn cache_key(id: ObjectId) -> String {
 }
 fn attributes_key(id: ObjectId) -> String {
     format!("{}/attributes", id.0)
+}
+fn volume_key(id: ObjectId) -> String {
+    format!("{}/volume", id.0)
 }
 fn hair_bake_key(id: ObjectId) -> String {
     format!("{}/hair-bake", id.0)
@@ -141,6 +145,13 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
                 data.push((entry.clone(), crate::pointcache::PointCache::from_frame_cache(attrs).to_bytes()?));
                 blobs.insert(attributes_key(id), entry);
             }
+        }
+        if let ObjectKind::Volume { volume } = &o.kind
+            && !volume.grid.is_empty()
+        {
+            let entry = format!("blobs/{}-volume.mcvl", id.0);
+            data.push((entry.clone(), blob::write_volume(&volume.grid)));
+            blobs.insert(volume_key(id), entry);
         }
         if let ObjectKind::Hair { hair } = &o.kind
             && let Some(cache) = &hair.baked
@@ -275,6 +286,13 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
             let s = Arc::make_mut(sim);
             s.cache = Some(Arc::new(cache));
             s.attributes = attributes;
+            continue;
+        }
+        if let ObjectKind::Volume { volume } = &mut o.kind {
+            if let Some(entry) = env.blobs.get(&volume_key(id)) {
+                let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+                Arc::make_mut(volume).grid = Arc::new(blob::read_volume(&b)?);
+            }
             continue;
         }
         if let ObjectKind::Hair { hair } = &mut o.kind
@@ -468,6 +486,45 @@ mod tests {
             Arc::make_mut(sim).cache = None;
         }
         assert!(!String::from_utf8_lossy(&to_bytes(&empty).unwrap()).contains("-cache.mcpc"));
+    }
+
+    #[test]
+    fn a_volume_object_is_saved_as_a_volume_blob_and_comes_back() {
+        use modelcraft_ops::sparse_volume::{self, GridClass};
+        use modelcraft_scene::volume::VolumeObject;
+        let mut s = sample();
+        let ball = Primitive::Sphere { radius: 1.0, segments: 16, rings: 8 }.build().unwrap();
+        let grid = sparse_volume::from_mesh(&ball, GridClass::Fog, 0.2, 2.0, true).unwrap();
+        let mut v = VolumeObject::new(grid.clone());
+        v.density = 3.5;
+        v.color = [0.2, 0.4, 0.8];
+        let id = s.add("Fog", ObjectKind::Volume { volume: Arc::new(v) }, None).unwrap();
+        let bytes = to_bytes(&s).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(&format!("blobs/{}-volume.mcvl", id.0)));
+        let back = from_bytes(&bytes).unwrap();
+        let got = back.volume(id).unwrap();
+        assert_eq!(*got.grid, grid);
+        assert_eq!((got.density, got.color, got.iso), (3.5, [0.2, 0.4, 0.8], 0.5));
+        // A damaged blob is an error, not a crash.
+        let mut lone = Scene::new();
+        let lone_id = lone.add("Fog", ObjectKind::Volume { volume: Arc::new(VolumeObject::new(grid.clone())) }, None).unwrap();
+        let lone_bytes = to_bytes(&lone).unwrap();
+        let entry = format!("blobs/{}-volume.mcvl", lone_id.0);
+        let mut archive = craft_zip::Archive::open(&lone_bytes, craft_zip::Limits { max_entries: 100, max_total_bytes: 1 << 30 }).unwrap();
+        let mut w = craft_zip::Writer::new();
+        for n in ["mimetype", "project.json", entry.as_str()] {
+            let data = archive.read(n, 1 << 30).unwrap().unwrap();
+            let data = if n == entry { data[..data.len() / 2].to_vec() } else { data };
+            w.add(n, &data, craft_zip::Compression::Stored).unwrap();
+        }
+        assert!(from_bytes(&w.finish().unwrap()).is_err());
+        assert!(from_bytes(&lone_bytes).is_ok(), "the undamaged copy opens");
+        let mut bad = s.clone();
+        // An empty volume stores no blob.
+        if let ObjectKind::Volume { volume } = &mut bad.edit(id).unwrap().kind {
+            Arc::make_mut(volume).grid = Arc::default();
+        }
+        assert!(!String::from_utf8_lossy(&to_bytes(&bad).unwrap()).contains("-volume.mcvl"));
     }
 
     #[test]

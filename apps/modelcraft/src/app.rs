@@ -1239,6 +1239,7 @@ impl ModelApp {
             Cut(op) => crate::cut_ui::run(self, op),
             Parts(op) => crate::parts_ui::run(self, op),
             BoolParts(op) => crate::sculpt_bool_ui::run(self, op),
+            Volume(op) => crate::volume_ui::run(self, op),
             BridgeOp(op) => crate::bridge_ui::run(self, op),
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),

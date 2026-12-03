@@ -134,6 +134,8 @@ pub enum Action {
     Parts(crate::parts_ui::Op),
     /// Boolean parts while sculpting ([`crate::sculpt_bool_ui`]).
     BoolParts(crate::sculpt_bool_ui::Op),
+    /// Volume modeling ([`crate::volume_ui`]).
+    Volume(crate::volume_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
     Normals(crate::normals_ui::Op),
@@ -235,6 +237,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::sculpt_bool_ui::ALL.iter().map(|o| BoolParts(*o)));
+    v.extend(crate::volume_ui::ALL.iter().map(|o| Volume(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
@@ -543,6 +546,7 @@ impl Action {
             Cut(o) => o.label(),
             Parts(o) => o.label(),
             BoolParts(o) => o.label(),
+            Volume(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
             Normals(o) => o.label(),
@@ -741,6 +745,7 @@ impl Action {
             Spline(a) => return a.id(),
             Parts(o) => return o.id(),
             BoolParts(o) => o.id(),
+            Volume(o) => o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -907,7 +912,7 @@ impl Action {
             Hair(_) => "Hair",
             Uv(_) => "UV",
             Paint(_) | TexPaint(_) => "Paint",
-            Proc(_) => "Create",
+            Proc(_) | Volume(_) => "Create",
             _ => "View",
         }
     }
