@@ -1,0 +1,1 @@
+- Looking through a camera now shows it rolled as it is and clipped at its own near and far distances; moving the view keeps the roll.
