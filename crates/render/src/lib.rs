@@ -13,6 +13,8 @@
 //!   picture history behind the picture viewer.
 //! - [`style`]: the project's cel-shading style and contour lines as the engine takes them.
 //! - [`batch`]: a queue of frames rendered to numbered files on a worker thread.
+//! - [`drive`]: a render run to its end (samples, time limit, adaptive sampling, buckets) on the
+//!   CPU or a GPU, shared by the queue, the Render View and the command line.
 //! - [`trace`]: the scene graph exported to the Craft render engine (the path tracer in the
 //!   `craft-render-*` crates, re-exported here as [`pathtrace`] and [`pathtrace_gpu`]).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -21,10 +23,12 @@
 pub mod batch;
 pub mod buffers;
 pub mod camera;
+pub mod drive;
 pub mod gpu;
 pub mod hair_gpu;
 pub mod hair_trace;
 pub mod output;
+pub mod paint_maps;
 pub mod preview;
 pub mod smoke_media;
 pub mod style;

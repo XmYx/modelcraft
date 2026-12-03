@@ -1,0 +1,1 @@
+- Corrective shapes (Rig menu): copy a skinned mesh as posed, sculpt the fix, and add it back as a blend shape that turns on as a joint reaches that pose.

@@ -149,8 +149,9 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     use craft_exr::decode::{Compression, Window, f16};
     use craft_exr::write::{Channel, Metadata, Part, RowSamples, write_scanlines_with_metadata};
     let rect = crop_rect(film.width, film.height, region);
-    let k = if film.samples > 0 { 1.0 / film.samples as f32 } else { 0.0 };
-    let of3 = |src: &[[f32; 3]], c: usize| src.iter().map(|p| p[c] * k).collect::<Vec<f32>>();
+    // Every layer is a per-pixel mean: each pixel divides by its own sample count (adaptive
+    // sampling and buckets give pixels different counts).
+    let of3 = |src: &[[f32; 3]], c: usize| film.mean_of(src).iter().map(|p| p[c]).collect::<Vec<f32>>();
     let rgb = |src: &dyn Fn(usize) -> Vec<f32>, names: [&str; 3]| names.iter().enumerate().map(|(c, n)| (n.to_string(), src(c))).collect::<Vec<_>>();
     let mut layers = Vec::new();
     // The picture carries its contour lines; the noisy original and the passes do not.
@@ -176,10 +177,11 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         layers.push(Layer { part: "normal", depth: false, channels: rgb(&|c| of3(&film.normal, c), ["X", "Y", "Z"]) });
     }
     if passes.contains(&Pass::Depth) {
-        layers.push(Layer { part: "depth", depth: true, channels: vec![("Z".into(), film.depth.iter().map(|d| d * k).collect())] });
+        layers.push(Layer { part: "depth", depth: true, channels: vec![("Z".into(), film.mean_scalar(&film.depth))] });
     }
     if passes.contains(&Pass::Motion) {
-        let m = |c: usize| film.motion.iter().map(|m| m[c] * k).collect::<Vec<f32>>();
+        let motion = film.mean_of2(&film.motion);
+        let m = |c: usize| motion.iter().map(|m| m[c]).collect::<Vec<f32>>();
         layers.push(Layer { part: "motion", depth: false, channels: vec![("X".into(), m(0)), ("Y".into(), m(1))] });
     }
     if passes.contains(&Pass::Variance) {
@@ -235,7 +237,12 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         .map(|((name, _), channels)| Part { name: *name, data_window: window, channels, compression: Compression::Zip16 })
         .collect();
     let samples = film.samples.to_string();
+    let mean_samples = format!("{:.2}", film.total_samples() as f64 / film.sum.len().max(1) as f64);
     let mut text: Vec<(&str, &str)> = vec![("renderer", concat!("ModelCraft ", env!("CARGO_PKG_VERSION"))), ("samples", samples.as_str())];
+    // With adaptive sampling or a stopped bucket render, pixels hold different numbers of samples.
+    if !film.is_uniform() {
+        text.push(("meanSamples", mean_samples.as_str()));
+    }
     text.extend(options.attributes.iter().take(64).map(|(k, v)| (k.as_str(), v.as_str())));
     let per_part: Vec<&[(&str, &str)]> = parts.iter().map(|_| text.as_slice()).collect();
     let metadata = Metadata { chromaticities: Some(REC709), text_attributes: &per_part };
@@ -633,6 +640,25 @@ mod tests {
         let r = rgba.channels.iter().find(|c| c.name.ends_with('R')).unwrap().samples.to_f32();
         // The film's red is its pixel index (over 2 samples, times 2): row 1 of the cut starts at pixel 8.
         assert!((r[4] - 4.0).abs() < 1e-2, "{:?}", &r[..8]);
+    }
+
+    #[test]
+    fn exr_layers_divide_each_pixel_by_its_own_samples() {
+        use craft_exr::decode::{Limits, decode_part, parts};
+        // Pixel 1 holds one sample where the others hold two (adaptive sampling stopped it).
+        let mut f = film(4, 1);
+        f.depth = vec![4.0, 3.0, 4.0, 4.0];
+        f.motion = vec![[2.0, 0.0], [1.0, 1.0], [0.0; 2], [0.0; 2]];
+        f.set_counts(vec![2, 1, 2, 2], vec![1, 0, 1, 1]).unwrap();
+        let bytes = exr_bytes(&f, None, &[Pass::Depth, Pass::Motion], None, &ExrOptions::default()).unwrap();
+        let part = decode_part(&bytes, 0, &|_| true, &Limits::default()).unwrap();
+        let get = |name: &str| part.channels.iter().find(|c| c.name == name).unwrap().samples.to_f32();
+        assert_eq!(get("R"), vec![0.0, 1.0, 1.0, 1.5], "sum over count: 0/2, 1/1, 2/2, 3/2");
+        assert_eq!(get("Z"), vec![2.0, 3.0, 2.0, 2.0]);
+        assert_eq!(get("motion.X"), vec![1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(parts(&bytes, &Limits::default()).unwrap()[0].text("meanSamples"), Some("1.75"));
+        let uniform = exr_bytes(&film(4, 1), None, &[], None, &ExrOptions::default()).unwrap();
+        assert_eq!(parts(&uniform, &Limits::default()).unwrap()[0].text("meanSamples"), None);
     }
 
     #[test]

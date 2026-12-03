@@ -177,7 +177,7 @@ pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool) -> (Rgb, R
 /// when there is one (indirect bounces always use next-event estimation).
 pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &IntegratorSettings, mut primary: Option<PrimaryDirect<'_>>) -> (Rgb, Features) {
     if let Some(toon) = &cfg.toon {
-        return crate::toon::radiance(scene, ray, sampler, cfg, toon);
+        return crate::toon::radiance(scene, ray, sampler, toon);
     }
     let mut features = Features::default();
     let mut first = true;

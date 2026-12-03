@@ -85,6 +85,9 @@ pub struct Scene {
     /// point of the object now to where it was in the previous frame. Objects past its end, or
     /// with the identity, did not move.
     pub object_motion: Vec<glam::Mat4>,
+    /// The lights and object centres as the cel-shading style sees them, worked out on first use
+    /// ([`crate::toon::cache`]).
+    pub(crate) toon_cache: std::sync::OnceLock<crate::toon::ToonCache>,
 }
 
 impl Scene {

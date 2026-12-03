@@ -204,7 +204,7 @@ pub fn composite(image: &mut [[f32; 3]], coverage: &[f32], color: [f32; 3]) {
 impl Film {
     /// The contour coverage of this film's feature images (see [`coverage`]).
     pub fn contours(&self, settings: &ContourSettings) -> Vec<f32> {
-        let depth = self.mean_of_scalar(&self.depth);
+        let depth = self.mean_scalar(&self.depth);
         let normal = self.mean_of(&self.normal);
         // Object edges: the film has no object image yet. When it gets one, pass it here as
         // `object` (one id per pixel, `u32::MAX` for none) and every object outline is drawn

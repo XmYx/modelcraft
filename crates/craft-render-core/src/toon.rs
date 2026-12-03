@@ -5,10 +5,14 @@
 //! "Stylized Rendering Techniques for Scalable Real-Time 3D Animation", NPAR 2000, describe the
 //! idea: a lookup of N·L into a few flat tones). The step replaces the cosine of a Lambertian
 //! surface, so a surface facing a light straight on is as bright as it is in the physically based
-//! style. One light is chosen per sample exactly as next-event estimation chooses it, and its
-//! banded term divided by the choice's density, so the image converges to the sum of every
-//! light's banded term (lights with an area average theirs over the light). The sky and
-//! panoramas light surfaces flatly, by their radiance in the direction of the normal.
+//! style. Every light is evaluated at every pixel as one point: a lamp at its position, a sun or
+//! distant light along its direction, and each glowing object at the centre of its glowing
+//! surface (with its shadow tested towards that point), so N·L is one value per pixel and the
+//! steps stay hard however large the light is; the softness setting is the only blur. A
+//! light's brightness on an object is measured once, at the centre of the object's bounding box,
+//! so each tone is flat across the object rather than shaded by distance. At most
+//! [`MAX_LIGHTS`] lights take part, the strongest. The sky and panoramas light surfaces flatly,
+//! by their radiance in the direction of the normal. No random numbers are drawn for light.
 //!
 //! The style has no bounces: what a surface shows is its base colour under the banded lights,
 //! plus an optional rim; emitters and the background are seen as they are. Smoke, fog and fire
@@ -20,7 +24,7 @@
 use craft_render_bvh::Ray;
 use glam::Vec3A;
 
-use crate::integrator::{Features, IntegratorSettings, LightParts, shading_frame};
+use crate::integrator::{Features, LightParts, shading_frame};
 use crate::math::{Rgb, sanitize};
 use crate::sampler::Sampler;
 use crate::scene::Scene;
@@ -108,7 +112,7 @@ impl ToonSettings {
 /// One camera ray in the cel-shading style: the colour it sees and the features of its first
 /// surface (as [`crate::integrator::radiance_and_features`] returns them). The banded light is
 /// the diffuse light pass; emitters and the background are the emission pass.
-pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &IntegratorSettings, toon: &ToonSettings) -> (Rgb, Features) {
+pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonSettings) -> (Rgb, Features) {
     let toon = toon.sanitized();
     let mut features = Features::default();
     let mut parts = LightParts::default();
@@ -121,7 +125,7 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &Integr
             let base = Vec3A::from_array(curves.params.sigma_a.to_array().map(|s| (-s).exp()));
             features = Features { albedo: base, normal: fh.frame.normal, depth: fh.t, position: Some(fh.p), ..Features::default() };
             let n = if fh.frame.normal.dot(-ray.dir) < 0.0 { -fh.frame.normal } else { fh.frame.normal };
-            let lit = direct(scene, fh.p, n, sampler, cfg, &toon, |wi, distance| !scene.occluded_from_fibre(&fh, wi, distance));
+            let lit = direct(scene, fh.p, fh.p, n, &toon, |wi, distance| !scene.occluded_from_fibre(&fh, wi, distance));
             parts.diffuse = sanitize(base * lit + base * toon.rim_amount(n.dot(-ray.dir)));
             break;
         }
@@ -162,7 +166,8 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &Integr
         let n = sf.frame.n;
         // A light below the real surface is in shadow whatever the shading normal says.
         let visible = |wi: Vec3A, distance| sf.ng.dot(wi) > 0.0 && !scene.occluded(sf.p, sf.ng, wi, distance);
-        let lit = direct(scene, sf.p, n, sampler, cfg, &toon, visible);
+        let centre = features.object.and_then(|o| cache(scene).centres.get(o as usize)).copied().unwrap_or(sf.p);
+        let lit = direct(scene, sf.p, centre, n, &toon, visible);
         parts.diffuse = sanitize(base * lit + base * toon.rim_amount(n.dot(-ray.dir)));
         break;
     }
@@ -170,50 +175,237 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &Integr
     (parts.diffuse + parts.emission, features)
 }
 
-/// The light at `p` with shading normal `n`. The surroundings (the sky, a panorama) light it
-/// flatly by their radiance in the direction of `n`, without bands or shadows: averaged over the
-/// sphere, banded sky light would only blur the bands into a gradient. One of the other lights is
-/// chosen as next-event estimation chooses it, the surroundings left out of the choice:
-/// its radiance times its tone over π, divided by the density of the choice. `visible` says
-/// whether the light is seen along a direction up to a distance (it runs only for lights in
-/// front of `n`).
-fn direct(
-    scene: &Scene,
-    p: Vec3A,
-    n: Vec3A,
-    sampler: &mut Sampler,
-    cfg: &IntegratorSettings,
-    toon: &ToonSettings,
-    visible: impl Fn(Vec3A, f32) -> bool,
-) -> Rgb {
-    let lights = &scene.lights;
-    let ambient = if lights.has_environment() { sanitize(lights.environment_radiance(n)) } else { Vec3A::ZERO };
-    if lights.is_empty() {
-        return ambient;
+/// Most lights the style evaluates at every pixel: the strongest (suns and distant lights first).
+pub const MAX_LIGHTS: usize = 64;
+
+/// How a [`ToonLight`] sends light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ToonKind {
+    /// The same intensity every way (a point light).
+    Point = 0,
+    /// A glowing surface lit on its front: `axis` is the sum of its triangles' areas times their
+    /// normals, `a` what it adds every way (the part of the area that is not flat, a quarter).
+    Front = 1,
+    /// A glowing surface lit on both faces (`a`: the same, a half).
+    TwoSided = 2,
+    /// A spot light along `axis`, its cone from cosine `a` (outer) to `b` (inner).
+    Spot = 3,
+    /// A distant light: `position` is the direction towards it, `color` its irradiance.
+    Distant = 4,
+}
+
+/// One light as the style evaluates it: a point (or a direction).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToonLight {
+    pub kind: ToonKind,
+    pub position: Vec3A,
+    /// Intensity (radiance for glowing surfaces, irradiance for distant lights).
+    pub color: Vec3A,
+    pub axis: Vec3A,
+    pub a: f32,
+    /// Spot: inner cone cosine. Glowing surfaces: how far in front of the centre shadows are
+    /// tested from (the radius of a closed emitter, which would otherwise shadow its own centre).
+    pub b: f32,
+}
+
+impl ToonLight {
+    /// The direction from `p` towards the light and how far shadows are tested along it.
+    #[inline]
+    pub fn toward(&self, p: Vec3A) -> Option<(Vec3A, f32)> {
+        if self.kind == ToonKind::Distant {
+            return Some((self.position, f32::INFINITY));
+        }
+        let d = self.position - p;
+        let dist2 = d.length_squared();
+        if !(dist2 > 1e-12 && dist2.is_finite()) {
+            return None;
+        }
+        let dist = dist2.sqrt();
+        let shadow = if matches!(self.kind, ToonKind::Front | ToonKind::TwoSided) { (dist - self.b.max(0.0)).max(0.0) } else { dist };
+        Some((d / dist, shadow))
     }
-    let pick = sampler.next1();
-    let u = sampler.next2();
-    // The surroundings are the last entry of the choice: choose among the others only, by
-    // squeezing `pick` below the surroundings' share and dividing that share out of the density
-    // (choosing them would add nothing and leave the other lights noisier).
-    let rest = 1.0 - if lights.has_environment() { lights.pmf(lights.selection_cdf().len().saturating_sub(1)) } else { 0.0 };
-    if rest.is_nan() || rest <= 1e-6 {
-        return ambient;
+
+    /// The irradiance the light sends to a surface facing it at `c` (zero when it sends none).
+    #[inline]
+    pub fn irradiance(&self, c: Vec3A) -> Rgb {
+        if self.kind == ToonKind::Distant {
+            return self.color;
+        }
+        let d = self.position - c;
+        let dist2 = d.length_squared();
+        if !(dist2 > 1e-12 && dist2.is_finite()) {
+            return Vec3A::ZERO;
+        }
+        let wi = d / dist2.sqrt();
+        let scale = match self.kind {
+            ToonKind::Point | ToonKind::Distant => 1.0,
+            ToonKind::Front => (-wi).dot(self.axis).max(0.0) + self.a,
+            ToonKind::TwoSided => wi.dot(self.axis).abs() + self.a,
+            ToonKind::Spot => {
+                let c = -wi.dot(self.axis);
+                if c <= self.a {
+                    0.0
+                } else if c < self.b && self.b - self.a >= 1e-6 {
+                    let t = (c - self.a) / (self.b - self.a);
+                    t * t * (3.0 - 2.0 * t)
+                } else {
+                    1.0
+                }
+            }
+        };
+        self.color * (scale / dist2)
     }
-    let Some((entry, pmf)) = lights.pick(p, pick * rest, cfg.light_sampling) else { return ambient };
-    // Entries past the emitters and the analytic lights are the surroundings (rounding only).
-    if entry as usize >= lights.emissive.len() + lights.analytic.len() {
-        return ambient;
+
+    fn strength(&self) -> f32 {
+        let lum = crate::math::luminance(self.color);
+        match self.kind {
+            ToonKind::Distant => f32::INFINITY,
+            ToonKind::Point => lum * 4.0 * std::f32::consts::PI,
+            ToonKind::Spot => lum * 2.0 * std::f32::consts::PI * (1.0 - self.a),
+            ToonKind::Front | ToonKind::TwoSided => lum * (self.axis.length() + 4.0 * self.a) * std::f32::consts::PI,
+        }
     }
-    let Some(lp) = lights.point(&scene.positions, entry, p, u) else { return ambient };
-    let pdf = pmf / rest * lp.density * lp.to_solid;
-    // A NaN density is no sample either.
-    if pdf.is_nan() || pdf <= 0.0 {
-        return ambient;
+}
+
+/// What the style works out once per scene.
+#[derive(Clone, Debug, Default)]
+pub struct ToonCache {
+    /// The lights (see [`lights`]).
+    pub lights: Vec<ToonLight>,
+    /// The centre of each object's bounding box, by the scene's object number: where a light's
+    /// brightness is measured for the whole object, so its tones stay flat across it.
+    pub centres: Vec<Vec3A>,
+}
+
+/// The scene's lights and object centres for the style, worked out on first use.
+pub fn cache(scene: &Scene) -> &ToonCache {
+    scene.toon_cache.get_or_init(|| ToonCache { lights: build_lights(scene), centres: object_centres(scene) })
+}
+
+/// The scene's lights as the style evaluates them (see the module notes), strongest first, at
+/// most [`MAX_LIGHTS`]; distant lights come before the rest, by brightness.
+pub fn lights(scene: &Scene) -> &[ToonLight] {
+    &cache(scene).lights
+}
+
+/// The centre of the bounding box of each object's triangles (objects without any: the origin).
+fn object_centres(scene: &Scene) -> Vec<Vec3A> {
+    let count = scene.tri_object.iter().copied().max().map_or(0, |m| m as usize + 1).min(scene.tri_object.len());
+    let mut boxes = vec![(Vec3A::splat(f32::INFINITY), Vec3A::splat(f32::NEG_INFINITY)); count];
+    for (t, object) in scene.positions.iter().zip(&scene.tri_object) {
+        if let Some(b) = boxes.get_mut(*object as usize) {
+            for v in t {
+                let v = Vec3A::from(*v);
+                b.0 = b.0.min(v);
+                b.1 = b.1.max(v);
+            }
+        }
     }
-    let cos = n.dot(lp.wi);
-    let x = if cos > 0.0 && visible(lp.wi, lp.distance) { cos } else { 0.0 };
-    ambient + sanitize(lp.contrib * lp.to_solid * (toon.tone(x) / (std::f32::consts::PI * pdf)))
+    boxes.into_iter().map(|(lo, hi)| if lo.cmple(hi).all() { (lo + hi) * 0.5 } else { Vec3A::ZERO }).collect()
+}
+
+fn build_lights(scene: &Scene) -> Vec<ToonLight> {
+    let mut out: Vec<ToonLight> = Vec::new();
+    // Glowing triangles grouped by object and by whether both faces glow.
+    let mut groups: std::collections::BTreeMap<(u32, bool), (f32, Vec3A, Vec3A, Vec3A)> = std::collections::BTreeMap::new();
+    for e in &scene.lights.emissive {
+        let Some(t) = scene.positions.get(e.tri as usize) else { continue };
+        let (p0, p1, p2) = (Vec3A::from(t[0]), Vec3A::from(t[1]), Vec3A::from(t[2]));
+        let cross = (p1 - p0).cross(p2 - p0);
+        let area = 0.5 * cross.length();
+        if !(area > 0.0 && area.is_finite()) {
+            continue;
+        }
+        let object = scene.tri_object.get(e.tri as usize).copied().unwrap_or(u32::MAX);
+        let g = groups.entry((object, e.two_sided)).or_insert((0.0, Vec3A::ZERO, Vec3A::ZERO, Vec3A::ZERO));
+        g.0 += area;
+        g.1 += (p0 + p1 + p2) * (area / 3.0);
+        g.2 += cross * 0.5;
+        g.3 += Vec3A::from(e.radiance) * area;
+    }
+    // How far each group's corners reach from its centre (a closed emitter's shadow rays stop
+    // before they reach any of its own triangles).
+    let mut reach: std::collections::BTreeMap<(u32, bool), f32> = std::collections::BTreeMap::new();
+    for e in &scene.lights.emissive {
+        let Some(t) = scene.positions.get(e.tri as usize) else { continue };
+        let key = (scene.tri_object.get(e.tri as usize).copied().unwrap_or(u32::MAX), e.two_sided);
+        let Some((area, weighted, ..)) = groups.get(&key) else { continue };
+        let centre = *weighted / area.max(1e-30);
+        let r = reach.entry(key).or_insert(0.0);
+        for v in t {
+            *r = r.max((Vec3A::from(*v) - centre).length());
+        }
+    }
+    for (key, (area, weighted, axis, power)) in groups {
+        let rest = (area - axis.length()).max(0.0);
+        let kind = if key.1 { ToonKind::TwoSided } else { ToonKind::Front };
+        let a = if key.1 { rest * 0.5 } else { rest * 0.25 };
+        // A closed emitter (a ball of light) is tested for shadows from its bounding sphere, not
+        // its centre, which its own surface would hide.
+        let b = if rest > 0.5 * area { reach.get(&key).copied().unwrap_or(0.0) * 1.01 } else { 0.0 };
+        out.push(ToonLight { kind, position: weighted / area, color: power / area, axis, a, b });
+    }
+    for l in &scene.lights.analytic {
+        out.push(match *l {
+            crate::light::Light::Point { position, intensity } => {
+                ToonLight { kind: ToonKind::Point, position: position.into(), color: intensity.into(), axis: Vec3A::ZERO, a: 0.0, b: 0.0 }
+            }
+            crate::light::Light::Spot { position, direction, intensity, cone_angle, blend } => {
+                let outer = cone_angle.clamp(1e-3, std::f32::consts::PI);
+                ToonLight {
+                    kind: ToonKind::Spot,
+                    position: position.into(),
+                    color: intensity.into(),
+                    axis: Vec3A::from(direction).normalize_or_zero(),
+                    a: outer.cos(),
+                    b: (outer * (1.0 - blend.clamp(0.0, 1.0))).cos(),
+                }
+            }
+            crate::light::Light::Directional { direction, irradiance } | crate::light::Light::Sun { direction, irradiance, .. } => ToonLight {
+                kind: ToonKind::Distant,
+                position: Vec3A::from(direction).normalize_or_zero(),
+                color: irradiance.into(),
+                axis: Vec3A::ZERO,
+                a: 0.0,
+                b: 0.0,
+            },
+        });
+    }
+    out.retain(|l| l.color.is_finite() && l.position.is_finite() && l.axis.is_finite() && l.color.max_element() > 0.0);
+    // Strongest first (a stable sort keeps the scene's order between equals).
+    out.sort_by(|x, y| {
+        let distant = |l: &ToonLight| l.kind == ToonKind::Distant;
+        distant(y).cmp(&distant(x)).then_with(|| {
+            let (sx, sy) =
+                if distant(x) && distant(y) { (crate::math::luminance(x.color), crate::math::luminance(y.color)) } else { (x.strength(), y.strength()) };
+            sy.total_cmp(&sx)
+        })
+    });
+    out.truncate(MAX_LIGHTS);
+    out
+}
+
+/// The light at `p` with shading normal `n`: the surroundings flatly by their radiance along `n`
+/// (banded sky light, averaged over the sphere, would only blur the bands into a gradient), plus
+/// every light of [`lights`] at its own band: its irradiance at `centre` (the centre of the
+/// object hit, so one object gets one brightness per light) times its tone over π. `visible`
+/// says whether the light is seen from `p` along a direction up to a distance (it runs only for
+/// lights in front of `n`).
+fn direct(scene: &Scene, p: Vec3A, centre: Vec3A, n: Vec3A, toon: &ToonSettings, visible: impl Fn(Vec3A, f32) -> bool) -> Rgb {
+    let env = &scene.lights;
+    let mut total = if env.has_environment() { sanitize(env.environment_radiance(n)) } else { Vec3A::ZERO };
+    for l in lights(scene) {
+        let Some((wi, distance)) = l.toward(p) else { continue };
+        let e = l.irradiance(centre);
+        if e.max_element() <= 0.0 {
+            continue;
+        }
+        let cos = n.dot(wi);
+        let x = if cos > 0.0 && visible(wi, distance) { cos } else { 0.0 };
+        total += sanitize(e * (toon.tone(x) / std::f32::consts::PI));
+    }
+    total
 }
 
 #[cfg(test)]

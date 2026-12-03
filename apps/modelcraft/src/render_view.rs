@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use egui::{Key, RichText};
-use modelcraft_render::pathtrace::{DenoiseMode, RenderSettings, Renderer, RestirMode, SceneBuilder};
-use modelcraft_render::pathtrace_gpu::{GpuContext, GpuRenderer};
+use modelcraft_render::drive::{Plan, Step, adaptive_of, drive};
+use modelcraft_render::pathtrace::{DenoiseMode, RenderSettings, RestirMode, SceneBuilder};
+use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions};
 use modelcraft_render::trace::{ExportOptions, Lighting, export_builder};
 
 use crate::app::ModelApp;
@@ -73,6 +74,15 @@ struct Shared {
     /// The finished film (kept only once the render is done: copying it every pass would cost
     /// as much as the pass), for saving as EXR.
     film: Option<Arc<modelcraft_render::pathtrace::Film>>,
+    /// The render ran to its end (its samples, its time limit, or adaptive sampling's
+    /// convergence), as opposed to being stopped.
+    finished: bool,
+    /// The time limit ended it.
+    time_limit_hit: bool,
+    /// Samples per pixel on average (adaptive sampling gives pixels different counts).
+    mean_samples: f64,
+    /// Buckets finished and buckets in all, in a bucket render.
+    buckets: Option<(usize, usize)>,
 }
 
 struct Job {
@@ -171,11 +181,13 @@ fn mix(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23)
 }
 
-/// The worker: build the scene, then add passes until the target, an error or a cancel.
+/// The worker: build the scene, then render it through the shared driver (passes or buckets
+/// until the target, the time limit, convergence, an error or a cancel), publishing each step.
+#[allow(clippy::too_many_arguments)]
 fn worker(
     builder: SceneBuilder,
     settings: RenderSettings,
-    target: u32,
+    plan: Plan,
     device: Device,
     denoise: bool,
     view: modelcraft_engine::scene::stage::ViewTransform,
@@ -185,10 +197,13 @@ fn worker(
     ctx: egui::Context,
 ) {
     let start = Instant::now();
-    let scene = Arc::new(builder.build());
-    let publish = |film: &modelcraft_render::pathtrace::Film, label: &str, done: bool| {
+    let scene = builder.build();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut publish = |film: &modelcraft_render::pathtrace::Film, step: &Step| {
+        let done = step.last;
         // The picture on screen: the film, or its filtered version (the quick filter while
-        // passes are still arriving, the slower regression once it is finished).
+        // passes are still arriving, the slower regression once it is finished). Buckets not
+        // rendered yet stay black, so the finished ones show as they arrive.
         let mode = match (denoise, done) {
             (false, _) => DenoiseMode::Off,
             (true, false) => DenoiseMode::Svgf,
@@ -200,13 +215,21 @@ fn worker(
             Some(image) => modelcraft_render::output::image_to_display(&image, 0.0, view),
             None => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
+        let label = match &step.gpu {
+            Some(name) => crate::tlf!("GPU: {name}", name = name),
+            None => crate::tlf!("CPU: {count} threads", count = threads),
+        };
         let stored = store(&shared, &cancel, |s| {
             s.pixels = pixels;
             s.samples = film.samples;
+            s.mean_samples = film.total_samples() as f64 / film.sum.len().max(1) as f64;
+            s.buckets = step.buckets;
             s.generation += 1;
-            s.device = label.to_string();
+            s.device = label;
             s.seconds = start.elapsed().as_secs_f64();
             s.done = done;
+            s.finished = done;
+            s.time_limit_hit = step.time_limit_hit;
             s.film = done.then(|| Arc::new(film.clone()));
         });
         if stored {
@@ -220,10 +243,6 @@ fn worker(
         drop(s);
         ctx.request_repaint();
     };
-    // Passes start at one sample (a first image at once) and grow, so later passes spend
-    // their time rendering rather than copying the film.
-    let pass_size = |done: u32, most: u32| (done.max(1)).min(most).min(target - done);
-
     let gpu = match device {
         Device::Cpu => None,
         Device::Gpu => GpuContext::new(),
@@ -232,42 +251,14 @@ fn worker(
     if device == Device::Gpu && gpu.is_none() {
         return fail(tl!("No graphics card is available; choose the processor instead."));
     }
-    if let Some(gpu) = gpu {
-        let label = crate::tlf!("GPU: {name}", name = gpu.caps.adapter);
-        match GpuRenderer::new(&gpu, &scene, settings) {
-            Ok(mut r) => {
-                let mut failed = None;
-                while r.samples() < target && !cancel.load(Ordering::Relaxed) {
-                    let n = pass_size(r.samples(), 64);
-                    match r.render(&gpu, n).and_then(|()| r.film(&gpu)) {
-                        Ok(film) => publish(&film, &label, film.samples >= target),
-                        Err(e) => {
-                            failed = Some(e.to_string());
-                            break;
-                        }
-                    }
-                }
-                match failed {
-                    None => return,
-                    Some(e) if device == Device::Gpu => return fail(e),
-                    Some(e) => log::warn!("render view: the GPU failed ({e}); continuing on the CPU"),
-                }
+    match drive(scene, settings, &plan, gpu.as_ref(), GpuOptions::default(), device == Device::Auto, &cancel, Some(&mut publish)) {
+        Ok(r) => {
+            if let Some(e) = &r.fallback {
+                log::warn!("render view: the GPU could not render this ({e}); the CPU rendered it");
             }
-            Err(e) if device == Device::Gpu => return fail(e.to_string()),
-            Err(e) => log::warn!("render view: the GPU cannot render this scene ({e}); using the CPU"),
         }
-    }
-    let label = crate::tlf!("CPU: {count} threads", count = std::thread::available_parallelism().map_or(1, usize::from));
-    let mut r = match Renderer::new(scene, settings) {
-        Ok(r) => r,
-        Err(e) => return fail(e.to_string()),
-    };
-    while r.film().samples < target {
-        let n = pass_size(r.film().samples, 16);
-        if !r.render(n, &cancel) {
-            return;
-        }
-        publish(r.film(), &label, r.film().samples >= target);
+        Err(e) if e == "cancelled" => {}
+        Err(e) => fail(e),
     }
 }
 
@@ -280,6 +271,11 @@ impl RenderView {
     /// Samples in the image on screen and the number the render aims for.
     pub fn progress(&self) -> (u32, u32) {
         self.job.as_ref().map_or((0, self.samples), |j| (lock(&j.shared).samples, j.target))
+    }
+
+    /// Buckets finished and buckets in all, while a bucket render runs.
+    pub fn bucket_progress(&self) -> Option<(usize, usize)> {
+        self.job.as_ref().and_then(|j| lock(&j.shared).buckets)
     }
 
     pub fn stop(&mut self) {
@@ -336,6 +332,13 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in format!("{:?}{:?}", app.doc.scene.render.toon.sanitized(), app.doc.scene.render.contours.sanitized()).bytes() {
         h = mix(h, u64::from(b));
     }
+    // So do the project's sampling settings, which the view renders with.
+    let r = app.doc.scene.render.sanitized();
+    for n in
+        [u32::from(r.adaptive), r.noise_threshold.to_bits(), r.min_samples, r.time_limit.to_bits(), u32::from(r.buckets), r.bucket_size, r.bucket_order as u32]
+    {
+        h = mix(h, u64::from(n));
+    }
     h
 }
 
@@ -369,13 +372,17 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     // The project's toon shading (it replaces the estimators above while it is on).
     settings.integrator.toon = modelcraft_render::style::toon(&app.doc.scene.render.toon);
     let target = v.samples.clamp(1, 1 << 20);
+    // Adaptive sampling, the time limit and buckets come from the project's render settings.
+    let config = &app.doc.scene.render;
+    settings.adaptive = adaptive_of(config);
+    let plan = Plan { samples: target, ..Plan::of(config) };
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
     let (view, contours) = (app.doc.scene.render.view, app.doc.scene.render.contours);
     let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
     let spawned =
-        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, target, device, denoise, view, contours, c, s, repaint));
+        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, view, contours, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -469,16 +476,30 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         if let Some(e) = &s.error {
             finished_now = Some(crate::tlf!("Render failed: {error}", error = e));
-        } else if s.done && s.samples >= j.target {
+        } else if s.done && s.finished {
             if app.render_view.recorded != s.generation && !s.pixels.is_empty() {
                 keep = Some((s.generation, s.pixels.clone(), j.size, s.samples, s.seconds));
             }
-            finished_now = Some(crate::tlf!(
-                "Render finished: {samples} samples in {seconds} s ({device})",
-                samples = s.samples,
-                seconds = format!("{:.1}", s.seconds),
-                device = s.device
-            ));
+            let seconds = format!("{:.1}", s.seconds);
+            finished_now = Some(if s.time_limit_hit {
+                crate::tlf!(
+                    "Render reached its time limit: {samples} samples in {seconds} s ({device})",
+                    samples = s.samples,
+                    seconds = seconds,
+                    device = s.device
+                )
+            } else if s.mean_samples + 0.005 < f64::from(s.samples) && s.buckets.is_none_or(|(done, all)| done == all) {
+                // Adaptive sampling stopped some pixels early.
+                crate::tlf!(
+                    "Render finished: {samples} samples at most, {mean} on average, in {seconds} s ({device})",
+                    samples = s.samples,
+                    mean = format!("{:.1}", s.mean_samples),
+                    seconds = seconds,
+                    device = s.device
+                )
+            } else {
+                crate::tlf!("Render finished: {samples} samples in {seconds} s ({device})", samples = s.samples, seconds = seconds, device = s.device)
+            });
         } else if s.done {
             finished_now = Some(crate::tlf!("Render stopped at {samples} samples", samples = s.samples));
         }
@@ -584,7 +605,11 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
             ui.ctx().accesskit_node_builder(state.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if app.render_view.rendering() {
-                ui.label(RichText::new(crate::tlf!("{done} of {target} samples", done = done, target = target)).color(theme::text_dim()));
+                let line = match app.render_view.bucket_progress() {
+                    Some((finished, all)) => crate::tlf!("{done} of {total} buckets", done = finished, total = all),
+                    None => crate::tlf!("{done} of {target} samples", done = done, target = target),
+                };
+                ui.label(RichText::new(line).color(theme::text_dim()));
             }
         });
         match &app.render_view.texture {

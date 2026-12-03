@@ -99,6 +99,40 @@ fn a_lit_sphere_shows_only_its_bands() {
 }
 
 #[test]
+fn a_large_area_light_still_gives_hard_bands_and_a_ball_of_light_shines() {
+    // A sphere under a wide glowing quad (and a ball of light beside it): with hard steps, every
+    // pixel of the sphere is one of the three tones at one sample per pixel. The light is one
+    // point per object, so no sample draws differ from another.
+    let mut b = SceneBuilder::new();
+    let grey = b.add_material(Material::diffuse(Vec3::splat(0.6))).unwrap();
+    b.add_mesh(&uv_sphere(Vec3::ZERO, 1.0, 48, 24), Mat4::IDENTITY, grey).unwrap();
+    let lamp = b.add_material(Material::emitter(Vec3::splat(4.0))).unwrap();
+    b.add_mesh(&quad(Vec3::new(-2.0, 3.0, -2.0), Vec3::X * 4.0, Vec3::Z * 4.0), Mat4::IDENTITY, lamp).unwrap();
+    b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, fov_y: 40f32.to_radians(), ..Camera::default() });
+    let with_quad = b.clone().build();
+    let one = render(with_quad.clone(), 48, 1, toon(HARD));
+    let tones = |f: &Film| -> std::collections::BTreeSet<u32> {
+        let m = f.mean();
+        (0..m.len()).filter(|i| f.depth[*i] > 0.0 && f.depth[*i] < 3.5).map(|i| (m[i][0] * 1e4).round() as u32).collect()
+    };
+    assert_eq!(tones(&one).len(), 3, "{:?}", tones(&one));
+    // More samples change nothing: no noise.
+    let many = render(with_quad, 48, 4, toon(HARD));
+    let (a, c) = (one.mean(), many.mean());
+    let sphere: Vec<usize> = (0..a.len()).filter(|i| one.depth[*i] > 0.0 && one.depth[*i] < 3.5 && many.depth[*i] > 0.0).collect();
+    let same = sphere.iter().filter(|i| (a[**i][0] - c[**i][0]).abs() < 1e-4).count();
+    assert!(same * 10 > sphere.len() * 8, "{same} of {} pixels kept their tone (edges average)", sphere.len());
+    // A ball of light lights the sphere from its surface, not from inside itself.
+    b.add_mesh(&uv_sphere(Vec3::new(2.5, 0.0, 0.0), 0.4, 16, 8), Mat4::IDENTITY, lamp).unwrap();
+    let ball = crate::toon::lights(&b.clone().build()).to_vec();
+    assert_eq!(ball.len(), 2);
+    let f = render(b.build(), 48, 1, toon(HARD));
+    let right = f.mean()[(24 * 48 + 33) as usize][0];
+    let left = f.mean()[(24 * 48 + 15) as usize][0];
+    assert!(right > left, "the side facing the ball is brighter: {right} {left}");
+}
+
+#[test]
 fn the_physically_based_style_is_untouched() {
     // Rendering in the cel style leaves nothing behind: a physically based render afterwards is
     // the same, bit for bit, as one that never saw the style, and the default has no style.

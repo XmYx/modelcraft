@@ -23,9 +23,13 @@ pub const HARDWARE_RAYS_BUILT: bool = cfg!(feature = "hw-ray-query");
 use bytemuck::{Pod, Zeroable};
 use craft_render_core::bsdf::AlbedoTable;
 use craft_render_core::integrator::{MAX_DEPTH, Strategy};
+use craft_render_core::medium::{Field, Grid};
 use craft_render_core::render::{MAX_SAMPLES, RenderSettings};
+use craft_render_core::sampling::{AdaptiveSampling, Tile};
 use craft_render_core::scene::Light;
+use craft_render_core::spectrum;
 use craft_render_core::{Film, Scene};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, thiserror::Error)]
@@ -202,11 +206,22 @@ struct Params {
     white_balance: [f32; 4],
     /// Hair: curve sets, where their table starts in `words`, unused (see hair.wgsl).
     hair: [u32; 4],
+    /// Media: how many, where their table starts in `words`, where the black-body table starts
+    /// in `blob` and its rows (see media.wgsl).
+    media: [u32; 4],
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
+    /// Number of this renderer's first sample, the samples a pixel takes before adaptive sampling
+    /// may stop it, the bits of the noise threshold (0: off), unused.
+    sampling: [u32; 4],
+    /// The pixels the main kernel renders: left, top, width, height.
+    tile: [u32; 4],
     /// The cel-shading style: bands (0: the physically based style), softness, shadow tone, rim.
     toon: [f32; 4],
+    /// The cel-shading style's lights: where their rows start in `blob` (three each), how many,
+    /// where the object centres start in `blob` (one row each), how many.
+    toon_lights: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -396,6 +411,8 @@ pub struct GpuRenderer {
     samples: u32,
     /// Number of the first sample this renderer draws.
     sample_offset: u32,
+    /// Adaptive sampling as this render applies it.
+    adaptive: AdaptiveSampling,
     hardware: bool,
     /// Keeps the acceleration structures of the hardware path alive.
     _accel: Option<Box<dyn std::any::Any + Send>>,
@@ -413,6 +430,84 @@ fn storage<T: Pod>(ctx: &GpuContext, label: &'static str, data: &[T], fallback: 
     Ok(ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage: wgpu::BufferUsages::STORAGE }))
 }
 
+/// Words per medium in the media table (see media.wgsl).
+const MEDIUM_WORDS: usize = 12;
+
+/// A field as two words: its kind (0: the same everywhere, 1: a grid, 2: none) and its value's
+/// bits or where its grid starts in `words`.
+fn field_words(field: Option<&Field>, words: &mut Vec<u32>, grids: &mut Vec<(Arc<Grid>, u32)>, fits: &Fits<'_>) -> Result<[u32; 2], GpuError> {
+    let grid = match field {
+        None => return Ok([2, 0]),
+        Some(Field::Uniform(v)) => return Ok([0, v.to_bits()]),
+        Some(Field::Grid(g)) => g,
+    };
+    // A grid that several fields share (a fire's density and its flame, say) is stored once.
+    if let Some((_, at)) = grids.iter().find(|(g, _)| Arc::ptr_eq(g, grid)) {
+        return Ok([1, *at]);
+    }
+    let parts = grid.parts();
+    fits("media grids", words.len(), parts.top.len().saturating_add(parts.data.len()).saturating_add(8), 4)?;
+    let at = words.len() as u32;
+    let top_at = at + 8;
+    let data_at = top_at + parts.top.len() as u32;
+    words.extend(parts.dims);
+    words.extend(parts.block_dims);
+    words.extend([top_at, data_at]);
+    words.extend_from_slice(parts.top);
+    words.extend(parts.data.iter().map(|v| v.to_bits()));
+    grids.push((grid.clone(), at));
+    Ok([1, at])
+}
+
+type Fits<'a> = dyn Fn(&'static str, usize, usize, u64) -> Result<(), GpuError> + 'a;
+
+/// Smoke, fog and fire: per medium six rows in `blob` (the world-to-box transform as three rows,
+/// then absorption and anisotropy, scattering and black-body reference, emission and whether it
+/// glows) and [`MEDIUM_WORDS`] words in a table in `words` (where its rows are, its majorant grid's
+/// size and where its rates are, and its density, flame and temperature fields), each grid once,
+/// and the black-body table. Returns where the table starts, where the black-body table starts in
+/// `blob` and its rows.
+fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fits: &Fits<'_>) -> Result<(u32, u32, u32), GpuError> {
+    if scene.media.is_empty() {
+        return Ok((0, 0, 0));
+    }
+    fits("media", words.len(), scene.media.len().saturating_mul(MEDIUM_WORDS), 4)?;
+    let table = words.len() as u32;
+    words.resize(words.len() + scene.media.len() * MEDIUM_WORDS, 0);
+    let mut grids: Vec<(Arc<Grid>, u32)> = Vec::new();
+    for (k, volume) in scene.media.iter().enumerate() {
+        let v = volume.parts();
+        fits("media", blob.len(), 6, 16)?;
+        let rows_at = blob.len() as u32;
+        let (m, t) = (v.to_local.matrix3, v.to_local.translation);
+        blob.push([m.x_axis.x, m.y_axis.x, m.z_axis.x, t.x]);
+        blob.push([m.x_axis.y, m.y_axis.y, m.z_axis.y, t.y]);
+        blob.push([m.x_axis.z, m.y_axis.z, m.z_axis.z, t.z]);
+        blob.push([v.absorption.x, v.absorption.y, v.absorption.z, v.anisotropy]);
+        blob.push([v.scattering.x, v.scattering.y, v.scattering.z, v.blackbody_reference]);
+        blob.push([v.emission.x, v.emission.y, v.emission.z, f32::from(u8::from(v.emissive))]);
+        fits("media majorants", words.len(), v.rates.len(), 4)?;
+        let rates_at = words.len() as u32;
+        words.extend(v.rates.iter().map(|r| r.to_bits()));
+        let density = field_words(Some(v.density), words, &mut grids, fits)?;
+        let flame = field_words(Some(v.flame), words, &mut grids, fits)?;
+        let temperature = field_words(v.temperature, words, &mut grids, fits)?;
+        let d = v.majorant_dims;
+        let entry = [rows_at, d[0], d[1], d[2], rates_at, density[0], density[1], flame[0], flame[1], temperature[0], temperature[1], 0];
+        if let Some(row) = words.get_mut(table as usize + k * MEDIUM_WORDS..table as usize + (k + 1) * MEDIUM_WORDS) {
+            row.copy_from_slice(&entry);
+        }
+    }
+    // The black-body table: a row with its range and step, then a row per temperature. A body that
+    // gives no light has a very large negative logarithm rather than an infinite one.
+    let rows = spectrum::blackbody_table();
+    fits("black-body table", blob.len(), rows.len().saturating_add(1), 16)?;
+    let at = blob.len() as u32;
+    blob.push([spectrum::MIN_KELVIN, spectrum::MAX_KELVIN, spectrum::STEPS_PER_OCTAVE, rows.len() as f32]);
+    blob.extend(rows.iter().map(|r| [r[0], r[1], r[2], if r[3].is_finite() { r[3] } else { -1e30 }]));
+    Ok((table, at, rows.len() as u32))
+}
+
 /// What answers the kernel's two ray queries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Traversal {
@@ -425,18 +520,33 @@ enum Traversal {
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
         Traversal::Binary => {
-            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("toon.wgsl"), include_str!("bvh_binary.wgsl"))
+            format!(
+                "{}\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
+                include_str!("toon.wgsl"),
+                include_str!("bvh_binary.wgsl")
+            )
         }
         Traversal::Wide => {
-            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("toon.wgsl"), include_str!("bvh_wide.wgsl"))
+            format!(
+                "{}\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
+                include_str!("toon.wgsl"),
+                include_str!("bvh_wide.wgsl")
+            )
         }
         // The directive must come before every declaration. Hair fibres are traced in software
         // beside the hardware's triangles.
         Traversal::RayQuery => {
             format!(
-                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}",
+                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}",
                 include_str!("pathtrace.wgsl"),
                 include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
                 include_str!("toon.wgsl"),
                 include_str!("bvh_rayquery.wgsl")
             )
@@ -474,15 +584,12 @@ impl GpuRenderer {
 
     /// [`GpuRenderer::new`] with options.
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
-        if !scene.media.is_empty() {
-            return Err(GpuError::Unsupported("smoke, fog and fire"));
-        }
         let (w, h) = (settings.width, settings.height);
-        // As on the CPU, a scene with hair uses the plain estimator whatever the settings ask for:
-        // resampling, guiding and splitting do not trace fibres.
-        // The cel-shading style traces first surfaces only, with the plain kernel.
+        // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
+        // ask for: resampling, guiding and splitting do not trace fibres or media. The cel-shading
+        // style traces first surfaces only, with the plain kernel.
         let toon = settings.integrator.toon.map(|t| t.sanitized());
-        let no_hair = scene.curves.is_empty() && toon.is_none();
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && toon.is_none();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -613,6 +720,19 @@ impl GpuRenderer {
             let t = m.transpose();
             blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
         }
+        // The cel-shading style's lights, three rows each (`toon::ToonLight`).
+        let toon_lights_at = blob.len() as u32;
+        let toon_cache = toon.map(|_| craft_render_core::toon::cache(scene));
+        let (toon_lights, toon_centres): (&[craft_render_core::toon::ToonLight], &[glam::Vec3A]) =
+            toon_cache.map_or((&[], &[]), |c| (c.lights.as_slice(), c.centres.as_slice()));
+        fits("toon lights", blob.len(), toon_lights.len() * 3 + toon_centres.len(), 16)?;
+        for l in toon_lights {
+            blob.push([l.position.x, l.position.y, l.position.z, l.kind as u32 as f32]);
+            blob.push([l.color.x, l.color.y, l.color.z, l.a]);
+            blob.push([l.axis.x, l.axis.y, l.axis.z, l.b]);
+        }
+        let toon_centres_at = blob.len() as u32;
+        blob.extend(toon_centres.iter().map(|c| [c.x, c.y, c.z, 0.0]));
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -647,6 +767,7 @@ impl GpuRenderer {
                 row.copy_from_slice(&entry);
             }
         }
+        let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
         // (anything that does not fit falls back), else the compressed 8-wide hierarchy if the scene
@@ -695,6 +816,8 @@ impl GpuRenderer {
         }
 
         let restir_cfg = settings.integrator.restir.clamped();
+        // Resampled direct light renders whole-image samples: adaptive sampling does not apply.
+        let adaptive = if restir { AdaptiveSampling::OFF } else { settings.adaptive.clamped() };
         let cam = scene.camera.prepare(w as f32 / h as f32).data();
         let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         let i = settings.integrator;
@@ -758,8 +881,12 @@ impl GpuRenderer {
             lens: [cam.blades as f32, cam.blade_rotation, cam.distortion, 0.0],
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
+            media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
+            sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
+            tile: [0, 0, w, h],
             toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
+            toon_lights: [toon_lights_at, toon_lights.len() as u32, toon_centres_at, toon_centres.len() as u32],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -834,6 +961,7 @@ impl GpuRenderer {
                     params,
                     samples: 0,
                     sample_offset: 0,
+                    adaptive,
                     hardware: is_hardware,
                     _accel: keep_alive(hardware),
                 };
@@ -890,6 +1018,7 @@ impl GpuRenderer {
                 params,
                 samples: 0,
                 sample_offset: 0,
+                adaptive,
                 hardware: is_hardware,
                 _accel: keep_alive(hardware),
             }
@@ -930,7 +1059,6 @@ impl GpuRenderer {
     /// Add `samples` samples to every pixel and wait for the GPU to finish them.
     pub fn render(&mut self, ctx: &GpuContext, samples: u32) -> Result<(), GpuError> {
         let mut left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
-        let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let (gx, gy) = (self.params.size[0].div_ceil(8), self.params.size[1].div_ceil(8));
         if let Kernels::Restir(k) = &self.kernels {
             // One sample at a time: reuse needs the reservoirs of the whole image for one sample.
@@ -961,8 +1089,23 @@ impl GpuRenderer {
             }
             return Ok(());
         }
+        let full = Tile { x: 0, y: 0, width: self.params.size[0], height: self.params.size[1] };
+        self.dispatch(ctx, full, left)?;
+        self.samples += left;
+        Ok(())
+    }
+
+    /// Run the main kernel over `tile` until each of its pixels has `samples` more samples (or
+    /// adaptive sampling stopped it). The work is split into dispatches by the whole image's size,
+    /// so a bucket's pixels get their samples in the same groups as a whole-image render.
+    fn dispatch(&mut self, ctx: &GpuContext, tile: Tile, samples: u32) -> Result<(), GpuError> {
         let Kernels::Plain(pipeline) = &self.kernels else { return Ok(()) };
+        let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let per_dispatch = (WORK_PER_DISPATCH / pixels.max(1)).clamp(1, 64) as u32;
+        let (gx, gy) = (tile.width.div_ceil(8), tile.height.div_ceil(8));
+        self.params.tile = [tile.x, tile.y, tile.width, tile.height];
+        self.params.sampling[0] = self.sample_offset;
+        let mut left = samples;
         while left > 0 {
             let n = left.min(per_dispatch);
             self.params.first_sample = self.sample_offset + self.samples;
@@ -979,10 +1122,65 @@ impl GpuRenderer {
                 ctx.queue.submit([enc.finish()]);
                 ctx.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| GpuError::Device(e.to_string()))
             })??;
-            self.samples += n;
             left -= n;
         }
         Ok(())
+    }
+
+    /// Whether this render can go bucket by bucket (resampled direct light needs whole-image
+    /// passes, and renders the image as one bucket).
+    pub fn renders_buckets(&self) -> bool {
+        matches!(self.kernels, Kernels::Plain(_))
+    }
+
+    /// Adaptive sampling as this render applies it.
+    pub fn adaptive(&self) -> AdaptiveSampling {
+        self.adaptive
+    }
+
+    /// Render `samples` samples of every pixel bucket by bucket, as
+    /// [`craft_render_core::Renderer::render_buckets`] does on the CPU: the result is the film
+    /// `render(samples)` makes. `on_tile` gets the index of each finished bucket and stops the
+    /// render by returning `false` (the finished buckets stay). Returns whether every bucket was
+    /// rendered.
+    pub fn render_buckets(
+        &mut self,
+        ctx: &GpuContext,
+        samples: u32,
+        tiles: &[Tile],
+        on_tile: &mut dyn FnMut(&mut GpuRenderer, &GpuContext, usize) -> bool,
+    ) -> Result<bool, GpuError> {
+        if !self.renders_buckets() {
+            self.render(ctx, samples)?;
+            return Ok(on_tile(self, ctx, tiles.len().saturating_sub(1)));
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
+        if left == 0 {
+            return Ok(true);
+        }
+        // As on the CPU, the render is given its samples up front; pixels of buckets not rendered
+        // yet hold fewer.
+        self.samples += left;
+        for (k, tile) in tiles.iter().enumerate() {
+            let tile = tile.clipped(self.params.size[0], self.params.size[1]);
+            if tile.is_empty() {
+                continue;
+            }
+            self.dispatch(ctx, tile, left)?;
+            if !on_tile(self, ctx, k) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether adaptive sampling has stopped every pixel (reads the film back; `false` when
+    /// adaptive sampling is off).
+    pub fn converged(&self, ctx: &GpuContext) -> Result<bool, GpuError> {
+        if !self.adaptive.active() {
+            return Ok(false);
+        }
+        Ok(self.film(ctx)?.unconverged(&self.adaptive) == 0)
     }
 
     /// Copy the accumulated image back.
@@ -1007,7 +1205,15 @@ impl GpuRenderer {
             Ok(view.to_vec())
         })??;
         let pixels: &[GpuPixel] = bytemuck::try_cast_slice(&data).map_err(|e| GpuError::Device(e.to_string()))?;
-        for (i, src) in pixels.iter().enumerate().take(film.sum.len()) {
+        let n = film.sum.len();
+        let (mut counts, mut odd_counts) = (vec![0u32; n], vec![0u32; n]);
+        // Counts are whole numbers below 2^24, exact in a float; anything else is held in range.
+        let whole = |v: f32| if v.is_finite() { v.round().clamp(0.0, MAX_SAMPLES as f32) as u32 } else { 0 };
+        for (i, src) in pixels.iter().enumerate().take(n) {
+            if let (Some(c), Some(o)) = (counts.get_mut(i), odd_counts.get_mut(i)) {
+                *c = whole(src.radiance[3]);
+                *o = whole(src.odd[3]).min(*c);
+            }
             film.sum[i] = [src.radiance[0], src.radiance[1], src.radiance[2]];
             film.albedo[i] = [src.albedo[0], src.albedo[1], src.albedo[2]];
             film.normal[i] = [src.normal[0], src.normal[1], src.normal[2]];
@@ -1020,6 +1226,7 @@ impl GpuRenderer {
             film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
         }
         film.samples = self.samples;
+        film.set_counts(counts, odd_counts).map_err(|e| GpuError::Device(e.to_string()))?;
         Ok(film)
     }
 }
@@ -1037,8 +1244,13 @@ mod wide_tests;
 mod restir_tests;
 
 #[cfg(test)]
+mod sampling_tests;
+
+#[cfg(test)]
 mod hair_tests;
 
+#[cfg(test)]
+mod media_tests;
 #[cfg(test)]
 mod toon_tests;
 

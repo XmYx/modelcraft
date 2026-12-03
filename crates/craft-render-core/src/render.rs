@@ -10,6 +10,7 @@ use crate::camera::PreparedCamera;
 use crate::guided::{GuideContext, radiance_guided};
 use crate::integrator::{IntegratorSettings, radiance_and_features};
 use crate::sampler::Sampler;
+use crate::sampling::{AdaptiveSampling, Tile};
 use crate::scene::{Scene, SceneError};
 use craft_render_guide::{Guide, GuideConfig};
 
@@ -29,6 +30,8 @@ pub struct RenderSettings {
     pub pixel_order: PixelOrder,
     /// The camera of the previous frame, for the motion feature image (`None`: no motion).
     pub previous_camera: Option<crate::camera::Camera>,
+    /// Stop sampling pixels whose noise is low enough (off by default; see [`crate::sampling`]).
+    pub adaptive: AdaptiveSampling,
 }
 
 /// How pixels draw from the sample sequence.
@@ -43,7 +46,15 @@ pub enum PixelOrder {
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { width: 640, height: 360, integrator: IntegratorSettings::default(), seed: 0, pixel_order: PixelOrder::ZCurve, previous_camera: None }
+        RenderSettings {
+            width: 640,
+            height: 360,
+            integrator: IntegratorSettings::default(),
+            seed: 0,
+            pixel_order: PixelOrder::ZCurve,
+            previous_camera: None,
+            adaptive: AdaptiveSampling::OFF,
+        }
     }
 }
 
@@ -54,8 +65,16 @@ pub struct Film {
     pub height: u32,
     /// Sum of the samples of each pixel (linear RGB).
     pub sum: Vec<[f32; 3]>,
-    /// Samples accumulated in every pixel.
+    /// Samples the render has set out to give every pixel. A pixel holds fewer when adaptive
+    /// sampling stopped it or a bucket render has not reached it yet; [`Film::counts`] then says
+    /// how many. No pixel holds more.
     pub samples: u32,
+    /// Samples each pixel holds; empty when every pixel holds [`Film::samples`] (always, unless
+    /// adaptive sampling or buckets are used). Every per-pixel mean divides by these.
+    pub counts: Vec<u32>,
+    /// How many of each pixel's samples have an odd index (its share of [`Film::odd`]); empty
+    /// with `counts`, when it is `samples / 2`.
+    pub odd_counts: Vec<u32>,
     /// Sums of the first-hit features, for denoising and compositing: base colour, world-space
     /// shading normal, distance from the camera, and screen motion in pixels since the previous
     /// frame's camera.
@@ -94,6 +113,8 @@ impl Film {
             height,
             sum: vec![[0.0; 3]; n],
             samples: 0,
+            counts: Vec::new(),
+            odd_counts: Vec::new(),
             albedo: vec![[0.0; 3]; n],
             normal: vec![[0.0; 3]; n],
             depth: vec![0.0; n],
@@ -106,38 +127,161 @@ impl Film {
         })
     }
 
+    /// Samples pixel `i` holds.
+    #[inline]
+    pub fn count(&self, i: usize) -> u32 {
+        if self.counts.is_empty() { self.samples } else { self.counts.get(i).copied().unwrap_or(0) }
+    }
+
+    /// How many of pixel `i`'s samples have an odd index.
+    #[inline]
+    pub fn odd_count(&self, i: usize) -> u32 {
+        if self.odd_counts.is_empty() { self.samples / 2 } else { self.odd_counts.get(i).copied().unwrap_or(0) }
+    }
+
+    /// One over the samples of pixel `i` (zero without samples).
+    #[inline]
+    fn inv(&self, i: usize) -> f32 {
+        match self.count(i) {
+            0 => 0.0,
+            n => 1.0 / n as f32,
+        }
+    }
+
+    /// Samples held by all pixels together.
+    pub fn total_samples(&self) -> u64 {
+        if self.counts.is_empty() { self.samples as u64 * self.sum.len() as u64 } else { self.counts.iter().map(|c| u64::from(*c)).sum() }
+    }
+
+    /// Whether every pixel holds [`Film::samples`] samples.
+    pub fn is_uniform(&self) -> bool {
+        self.counts.is_empty() || self.counts.iter().all(|c| *c == self.samples)
+    }
+
+    /// Set the samples of each pixel and how many of them have an odd index (read back from a
+    /// GPU, say). Fails, changing nothing, when the lengths are not one per pixel or a pixel holds
+    /// more than [`MAX_SAMPLES`] or more odd samples than samples.
+    pub fn set_counts(&mut self, counts: Vec<u32>, odd_counts: Vec<u32>) -> Result<(), SceneError> {
+        let n = self.sum.len();
+        if counts.len() != n || odd_counts.len() != n || counts.iter().zip(&odd_counts).any(|(c, o)| *c > MAX_SAMPLES || o > c) {
+            return Err(SceneError::BadImageSize(self.width, self.height));
+        }
+        self.counts = counts;
+        self.odd_counts = odd_counts;
+        self.compact_counts();
+        Ok(())
+    }
+
+    /// Give every pixel its own count (the uniform ones, when they were implied).
+    fn own_counts(&mut self) {
+        let n = self.sum.len();
+        if self.counts.len() != n || self.odd_counts.len() != n {
+            self.counts = vec![self.samples; n];
+            self.odd_counts = vec![self.samples / 2; n];
+        }
+    }
+
+    /// Drop the per-pixel counts when they say what [`Film::samples`] says.
+    fn compact_counts(&mut self) {
+        let (s, h) = (self.samples, self.samples / 2);
+        if self.counts.iter().zip(&self.odd_counts).all(|(c, o)| *c == s && *o == h) {
+            self.counts = Vec::new();
+            self.odd_counts = Vec::new();
+        }
+    }
+
+    /// Per-pixel means of `sums` (one value per pixel and channel).
+    fn mean_n<const N: usize>(&self, sums: &[[f32; N]]) -> Vec<[f32; N]> {
+        sums.iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let k = self.inv(i);
+                p.map(|v| v * k)
+            })
+            .collect()
+    }
+
     /// Mean radiance per pixel (linear RGB).
     pub fn mean(&self) -> Vec<[f32; 3]> {
-        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
-        self.sum.iter().map(|p| [p[0] * k, p[1] * k, p[2] * k]).collect()
+        self.mean_n(&self.sum)
+    }
+
+    /// Per-pixel means of a one-value image (depth, say).
+    pub fn mean_scalar(&self, sums: &[f32]) -> Vec<f32> {
+        sums.iter().enumerate().map(|(i, v)| v * self.inv(i)).collect()
+    }
+
+    /// Per-pixel means of a two-value image (motion).
+    pub fn mean_of2(&self, sums: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        self.mean_n(sums)
+    }
+
+    /// Whether some pixel holds two samples or more.
+    pub fn has_two_samples(&self) -> bool {
+        if self.counts.is_empty() { self.samples >= 2 } else { self.counts.iter().any(|c| *c >= 2) }
     }
 
     /// Variance of each pixel's mean luminance, estimated from its samples (zero below two samples).
     pub fn variance(&self) -> Vec<f32> {
-        let n = self.samples as f32;
-        if self.samples < 2 {
-            return vec![0.0; self.sum.len()];
-        }
         self.sum
             .iter()
             .zip(&self.luminance_sq)
-            .map(|(s, sq)| {
+            .enumerate()
+            .map(|(i, (s, sq))| {
+                let count = self.count(i);
+                if count < 2 {
+                    return 0.0;
+                }
+                let n = count as f32;
                 let mean = crate::math::luminance(glam::Vec3A::from_array(*s)) / n;
                 ((sq / n - mean * mean).max(0.0)) / (n - 1.0)
             })
             .collect()
     }
 
-    /// The means of the two half renderings (even and odd samples), when each has a sample.
+    /// The means of the two half renderings (even and odd samples), when some pixel has a sample
+    /// in each. A pixel without one of the halves gets its mean in both.
     pub fn halves(&self) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> {
-        let (n_odd, n_even) = (self.samples / 2, self.samples - self.samples / 2);
-        if n_odd == 0 || n_even == 0 {
+        if self.counts.is_empty() {
+            let (n_odd, n_even) = (self.samples / 2, self.samples - self.samples / 2);
+            if n_odd == 0 || n_even == 0 {
+                return None;
+            }
+        } else if !(0..self.sum.len()).any(|i| self.odd_count(i) > 0 && self.count(i) > self.odd_count(i)) {
             return None;
         }
-        let (ko, ke) = (1.0 / n_odd as f32, 1.0 / n_even as f32);
-        let a = self.sum.iter().zip(&self.odd).map(|(s, o)| [0, 1, 2].map(|k| (s[k] - o[k]) * ke)).collect();
-        let b = self.odd.iter().map(|o| [o[0] * ko, o[1] * ko, o[2] * ko]).collect();
+        let mut a = Vec::with_capacity(self.sum.len());
+        let mut b = Vec::with_capacity(self.sum.len());
+        for (i, (s, o)) in self.sum.iter().zip(&self.odd).enumerate() {
+            let (n_odd, n_even) = (self.odd_count(i), self.count(i).saturating_sub(self.odd_count(i)));
+            if n_odd == 0 || n_even == 0 {
+                let k = self.inv(i);
+                a.push(s.map(|v| v * k));
+                b.push(s.map(|v| v * k));
+                continue;
+            }
+            let (ko, ke) = (1.0 / n_odd as f32, 1.0 / n_even as f32);
+            a.push([0, 1, 2].map(|k| (s[k] - o[k]) * ke));
+            b.push([o[0] * ko, o[1] * ko, o[2] * ko]);
+        }
         Some((a, b))
+    }
+
+    /// How many pixels adaptive sampling would still give samples to (all of them when it is off).
+    pub fn unconverged(&self, adaptive: &AdaptiveSampling) -> usize {
+        if !adaptive.active() {
+            return self.sum.len();
+        }
+        (0..self.sum.len())
+            .into_par_iter()
+            .filter(|&i| {
+                let (s, o, q) = (self.sum.get(i), self.odd.get(i), self.luminance_sq.get(i));
+                match (s, o, q) {
+                    (Some(s), Some(o), Some(q)) => !adaptive.converged(self.count(i), self.odd_count(i), *s, *o, *q),
+                    _ => false,
+                }
+            })
+            .count()
     }
 
     /// Add the samples of `other`, a film of the same size holding other samples of the same
@@ -156,6 +300,9 @@ impl Film {
                 && f.diffuse.len() == n
                 && f.specular.len() == n
                 && f.emission.len() == n
+                && (f.counts.is_empty() || f.counts.len() == n)
+                && (f.odd_counts.is_empty() || f.odd_counts.len() == n)
+                && f.counts.is_empty() == f.odd_counts.is_empty()
         };
         let fits = self.samples.checked_add(other.samples).is_some_and(|total| total <= MAX_SAMPLES);
         if other.width != self.width || other.height != self.height || !whole(self) || !whole(other) || !fits {
@@ -182,27 +329,31 @@ impl Film {
         for (a, b) in self.luminance_sq.iter_mut().zip(&other.luminance_sq) {
             *a += *b;
         }
-        self.samples += other.samples;
+        if !self.counts.is_empty() || !other.counts.is_empty() {
+            self.own_counts();
+            for i in 0..n {
+                let (c, o) = (other.count(i), other.odd_count(i));
+                if let (Some(a), Some(b)) = (self.counts.get_mut(i), self.odd_counts.get_mut(i)) {
+                    *a = a.saturating_add(c).min(MAX_SAMPLES);
+                    *b = b.saturating_add(o).min(*a);
+                }
+            }
+            self.samples += other.samples;
+            self.compact_counts();
+        } else {
+            self.samples += other.samples;
+        }
         Ok(())
     }
 
-    /// A feature image divided by the sample count.
+    /// A feature image divided by each pixel's sample count.
     pub fn mean_of(&self, sums: &[[f32; 3]]) -> Vec<[f32; 3]> {
-        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
-        sums.iter().map(|p| [p[0] * k, p[1] * k, p[2] * k]).collect()
-    }
-
-    /// A one-channel feature image (depth) divided by the sample count.
-    pub fn mean_of_scalar(&self, sums: &[f32]) -> Vec<f32> {
-        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
-        sums.iter().map(|v| v * k).collect()
+        self.mean_n(sums)
     }
 
     /// The image as 8-bit sRGB with opaque alpha, after scaling by `2^exposure`.
     pub fn to_srgb8(&self, exposure: f32) -> Vec<u8> {
-        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
-        let mean: Vec<[f32; 3]> = self.sum.iter().map(|p| [p[0] * k, p[1] * k, p[2] * k]).collect();
-        Film::image_to_srgb8(&mean, exposure)
+        Film::image_to_srgb8(&self.mean(), exposure)
     }
 
     /// An image of mean radiance (a denoised one, say) as 8-bit sRGB with opaque alpha, after
@@ -239,6 +390,11 @@ pub struct Renderer {
     restir: Option<crate::restir::RestirState>,
     /// Number of the first sample this renderer draws (see [`Renderer::set_first_sample`]).
     first_sample: u32,
+    /// Adaptive sampling as this render applies it (off with resampled direct lighting, whose
+    /// passes need every pixel).
+    adaptive: AdaptiveSampling,
+    /// Pixels adaptive sampling still gives samples to, after the last pass.
+    unconverged: usize,
 }
 
 /// What one pass adds to one pixel.
@@ -254,6 +410,9 @@ pub(crate) struct PixelSums {
     diffuse: [f32; 3],
     specular: [f32; 3],
     emission: [f32; 3],
+    /// Samples added, and how many of them have an odd index.
+    count: u32,
+    odd_count: u32,
 }
 
 /// Add sample number `index` (its radiance `l`, the features of its first surface, its place `ndc` on the
@@ -284,6 +443,8 @@ pub(crate) fn add_sample(
         acc.albedo[k] += f.albedo[k];
         acc.normal[k] += f.normal[k];
     }
+    acc.count += 1;
+    acc.odd_count += index & 1;
     let lum = crate::math::luminance(l);
     acc.luminance_sq += lum * lum;
     acc.depth += f.depth;
@@ -319,7 +480,23 @@ impl Renderer {
         // Learned sampling and resampled direct lighting are separate estimators; the latter wins.
         let learns = (settings.integrator.guiding || settings.integrator.adaptive_splitting) && restir.is_none() && no_hair;
         let guide = learns.then(|| Guide::new(scene.bounds.min, scene.bounds.max, GuideConfig::default()));
-        Ok(Renderer { scene, settings, camera, film, previous, scratch, guide, reference: Vec::new(), next_update: 1, restir, first_sample: 0 })
+        let adaptive = if restir.is_some() { AdaptiveSampling::OFF } else { settings.adaptive.clamped() };
+        let unconverged = film.sum.len();
+        Ok(Renderer {
+            scene,
+            settings,
+            camera,
+            film,
+            previous,
+            scratch,
+            guide,
+            reference: Vec::new(),
+            next_update: 1,
+            restir,
+            first_sample: 0,
+            adaptive,
+            unconverged,
+        })
     }
 
     /// Start at sample number `first` instead of zero: this renderer then draws the samples
@@ -351,13 +528,13 @@ impl Renderer {
     pub fn render(&mut self, samples: u32, cancel: &AtomicBool) -> bool {
         let mut left = samples.min(MAX_SAMPLES.saturating_sub(self.first_sample).saturating_sub(self.film.samples));
         if self.guide.is_none() {
-            return left == 0 || self.pass(left, cancel);
+            return left == 0 || self.pass(None, left, cancel);
         }
         // Learning passes end at 1, 2, 4, 8, … samples; each samples from what the passes before
         // it recorded.
         while left > 0 {
             let n = self.next_update.saturating_sub(self.film.samples).clamp(1, left);
-            if !self.pass(n, cancel) {
+            if !self.pass(None, n, cancel) {
                 return false;
             }
             left -= n;
@@ -372,10 +549,71 @@ impl Renderer {
         true
     }
 
-    fn pass(&mut self, samples: u32, cancel: &AtomicBool) -> bool {
+    /// Whether adaptive sampling has stopped every pixel: more passes add nothing.
+    pub fn converged(&self) -> bool {
+        self.adaptive.active() && self.unconverged == 0
+    }
+
+    /// Pixels that still take samples (all of them without adaptive sampling).
+    pub fn unconverged(&self) -> usize {
+        self.unconverged
+    }
+
+    /// Adaptive sampling as this render applies it.
+    pub fn adaptive(&self) -> AdaptiveSampling {
+        self.adaptive
+    }
+
+    /// Whether this render can go bucket by bucket: learned sampling and resampled direct light
+    /// need whole-image passes, so they render progressively instead.
+    pub fn renders_buckets(&self) -> bool {
+        self.guide.is_none() && self.restir.is_none()
+    }
+
+    /// Render `samples` samples of every pixel bucket by bucket, in the order of `tiles` (from
+    /// [`crate::sampling::buckets`]): each bucket is finished before the next starts. Every pixel
+    /// draws the samples it would draw in [`Renderer::render`], and a single pass adds them in the
+    /// same order, so the film is the one `render(samples)` makes. `on_tile` sees the film after
+    /// each bucket with its index, and stops the render by returning `false`; the film then
+    /// holds the finished buckets (its counts say which pixels have their samples). Returns
+    /// whether every bucket was rendered. A render that cannot go
+    /// by buckets ([`Renderer::renders_buckets`]) renders the whole image as one bucket.
+    pub fn render_buckets(&mut self, samples: u32, tiles: &[Tile], cancel: &AtomicBool, on_tile: &mut dyn FnMut(&Film, usize) -> bool) -> bool {
+        if !self.renders_buckets() {
+            let done = self.render(samples, cancel);
+            return done && on_tile(&self.film, tiles.len().saturating_sub(1));
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.first_sample).saturating_sub(self.film.samples));
+        if left == 0 {
+            return true;
+        }
+        // The film is given its samples up front; the pixels of buckets not rendered yet hold
+        // fewer, as their counts say.
+        self.film.own_counts();
+        self.film.samples += left;
+        let mut finished = true;
+        for (k, tile) in tiles.iter().enumerate() {
+            let tile = tile.clipped(self.film.width, self.film.height);
+            if tile.is_empty() {
+                continue;
+            }
+            if !self.pass(Some(tile), left, cancel) || !on_tile(&self.film, k) {
+                finished = false;
+                break;
+            }
+        }
+        self.film.compact_counts();
+        self.unconverged = self.film.unconverged(&self.adaptive);
+        finished
+    }
+
+    /// Add up to `samples` samples to each pixel of `region` (every pixel for `None`): adaptive
+    /// sampling may stop a pixel before. Each pixel draws its next samples in order, from the
+    /// count it holds.
+    fn pass(&mut self, region: Option<Tile>, samples: u32, cancel: &AtomicBool) -> bool {
         let (w, h) = (self.film.width as usize, self.film.height as usize);
-        let first = self.first_sample + self.film.samples;
         if let Some(state) = &mut self.restir {
+            let first = self.first_sample + self.film.samples;
             // One sample at a time: reuse needs the whole image's reservoirs of one sample.
             self.scratch.iter_mut().for_each(|p| *p = PixelSums::default());
             for s in first..first + samples {
@@ -384,19 +622,48 @@ impl Renderer {
                     return false;
                 }
             }
-            return self.commit(samples);
+            return self.commit(None, samples);
         }
-        let (scene, camera, settings, previous) = (&*self.scene, &self.camera, &self.settings, &self.previous);
+        let region = region.unwrap_or(Tile { x: 0, y: 0, width: self.film.width, height: self.film.height }).clipped(self.film.width, self.film.height);
+        let (scene, camera, settings, previous, film, adaptive) = (&*self.scene, &self.camera, &self.settings, &self.previous, &self.film, self.adaptive);
         let (guide, reference) = (self.guide.as_ref(), &self.reference);
         let z_bits = crate::sampler::z_order_bits(self.film.width, self.film.height);
-        self.scratch.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let first_sample = self.first_sample;
+        let rows = region.y as usize..(region.y + region.height) as usize;
+        let cols = region.x as usize..(region.x + region.width) as usize;
+        self.scratch.par_chunks_mut(w).enumerate().filter(|(y, _)| rows.contains(y)).for_each(|(y, row)| {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
             for (x, px) in row.iter_mut().enumerate() {
+                if !cols.contains(&x) {
+                    continue;
+                }
+                let i = y * w + x;
                 let seed = Sampler::pixel_seed(x as u32, y as u32, settings.seed);
                 let mut acc = PixelSums::default();
-                for s in first..first + samples {
+                // The pixel's own next sample: the same as the image's unless adaptive sampling
+                // stopped it or a bucket render has not reached it.
+                let start = first_sample + film.count(i);
+                let held = (film.count(i), film.odd_count(i));
+                let sums = (
+                    film.sum.get(i).copied().unwrap_or_default(),
+                    film.odd.get(i).copied().unwrap_or_default(),
+                    film.luminance_sq.get(i).copied().unwrap_or(0.0),
+                );
+                for s in start..start + samples {
+                    if adaptive.active() {
+                        let add = |a: [f32; 3], b: [f32; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+                        if adaptive.converged(
+                            held.0 + acc.count,
+                            held.1 + acc.odd_count,
+                            add(sums.0, acc.radiance),
+                            add(sums.1, acc.odd),
+                            sums.2 + acc.luminance_sq,
+                        ) {
+                            break;
+                        }
+                    }
                     let ordered =
                         if settings.pixel_order == PixelOrder::ZCurve { Sampler::z_ordered(x as u32, y as u32, s, z_bits, settings.seed) } else { None };
                     let mut sampler = ordered.unwrap_or_else(|| Sampler::new(seed, s));
@@ -405,7 +672,7 @@ impl Renderer {
                     let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
                     let (l, f) = match guide {
                         Some(guide) => {
-                            let ctx = GuideContext { guide, reference: reference.get(y * w + x).copied().unwrap_or(0.0), learn: true };
+                            let ctx = GuideContext { guide, reference: reference.get(i).copied().unwrap_or(0.0), learn: true };
                             radiance_guided(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator, &ctx)
                         }
                         None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
@@ -418,28 +685,71 @@ impl Renderer {
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
-        self.commit(samples)
+        let whole = region.width == self.film.width && region.height == self.film.height;
+        self.commit((!whole).then_some(region), samples)
     }
 
-    /// Add the pass in `scratch` to the film.
-    fn commit(&mut self, samples: u32) -> bool {
-        let film = &mut self.film;
-        for (i, add) in self.scratch.iter().enumerate() {
-            for k in 0..3 {
-                film.sum[i][k] += add.radiance[k];
-                film.albedo[i][k] += add.albedo[k];
-                film.normal[i][k] += add.normal[k];
-                film.odd[i][k] += add.odd[k];
-                film.diffuse[i][k] += add.diffuse[k];
-                film.specular[i][k] += add.specular[k];
-                film.emission[i][k] += add.emission[k];
-            }
-            film.depth[i] += add.depth;
-            film.motion[i][0] += add.motion[0];
-            film.motion[i][1] += add.motion[1];
-            film.luminance_sq[i] += add.luminance_sq;
+    /// Add the pass in `scratch` (over `region`, or every pixel) to the film; a whole-image pass
+    /// raises [`Film::samples`] by `samples`.
+    fn commit(&mut self, region: Option<Tile>, samples: u32) -> bool {
+        let w = self.film.width as usize;
+        let all = Tile { x: 0, y: 0, width: self.film.width, height: self.film.height };
+        let r = region.unwrap_or(all);
+        let (rows, cols) = (r.y as usize..(r.y + r.height) as usize, r.x as usize..(r.x + r.width) as usize);
+        // Every pixel took every sample of a whole-image pass: the counts stay implied.
+        let uniform = region.is_none() && self.film.counts.is_empty() && self.scratch.iter().all(|p| p.count == samples);
+        if !uniform {
+            self.film.own_counts();
         }
-        self.film.samples += samples;
+        let film = &mut self.film;
+        for y in rows {
+            for x in cols.clone() {
+                let i = y * w + x;
+                let Some(add) = self.scratch.get(i) else { continue };
+                if let (Some(sum), Some(albedo), Some(normal), Some(odd), Some(diffuse), Some(specular), Some(emission)) = (
+                    film.sum.get_mut(i),
+                    film.albedo.get_mut(i),
+                    film.normal.get_mut(i),
+                    film.odd.get_mut(i),
+                    film.diffuse.get_mut(i),
+                    film.specular.get_mut(i),
+                    film.emission.get_mut(i),
+                ) {
+                    for k in 0..3 {
+                        sum[k] += add.radiance[k];
+                        albedo[k] += add.albedo[k];
+                        normal[k] += add.normal[k];
+                        odd[k] += add.odd[k];
+                        diffuse[k] += add.diffuse[k];
+                        specular[k] += add.specular[k];
+                        emission[k] += add.emission[k];
+                    }
+                }
+                if let Some(d) = film.depth.get_mut(i) {
+                    *d += add.depth;
+                }
+                if let Some(m) = film.motion.get_mut(i) {
+                    m[0] += add.motion[0];
+                    m[1] += add.motion[1];
+                }
+                if let Some(q) = film.luminance_sq.get_mut(i) {
+                    *q += add.luminance_sq;
+                }
+                if !uniform && let (Some(c), Some(o)) = (film.counts.get_mut(i), film.odd_counts.get_mut(i)) {
+                    *c += add.count;
+                    *o += add.odd_count;
+                }
+            }
+        }
+        if region.is_none() {
+            self.film.samples += samples;
+            if !uniform {
+                self.film.compact_counts();
+            }
+            if self.adaptive.active() {
+                self.unconverged = self.film.unconverged(&self.adaptive);
+            }
+        }
         true
     }
 }
@@ -452,8 +762,7 @@ fn sample_magnitude(film: &Film) -> Vec<f32> {
     if film.samples == 0 {
         return Vec::new();
     }
-    let k = 1.0 / film.samples as f32;
-    let lum: Vec<f32> = film.luminance_sq.iter().map(|sq| if sq.is_finite() { (sq * k).max(0.0) } else { 0.0 }).collect();
+    let lum: Vec<f32> = film.mean_scalar(&film.luminance_sq).into_iter().map(|sq| if sq.is_finite() { sq.max(0.0) } else { 0.0 }).collect();
     let blur = |src: &[f32], horizontal: bool| -> Vec<f32> {
         let mut out = vec![0.0f32; src.len()];
         out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
