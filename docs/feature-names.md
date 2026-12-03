@@ -18,6 +18,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
+| Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
@@ -70,6 +71,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Export Point Cache… | point cache / geometry cache export | Generic words | Use |
+| Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
@@ -149,6 +151,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Set Crease, Clear Crease, Mark Hard Edges, Mark Soft Edges | edge crease / sharpness and hard-edge tools | Generic modeling terms | Use |
 | Harden Normals, Average Normals, Average Normals by Face Area, Reset Normals | custom per-corner shading normals | Generic modeling terms | Use |
 | Transfer Positions, Transfer Normals, Copy Positions by Point Order | copying point positions and normals from one mesh to another | Generic modeling terms | Use |
+| Booleans (Mesh menu group); Union, Difference, Intersect, Slice with Selection; Union, Difference, Intersect, Slice with Object; Close Boolean Cuts | booleans of a face selection within a mesh, booleans with open sheets, slicing a mesh into separate parts | Generic geometry words; the reference products' tool names are not used | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
 | Retopology, Retopology Mode, Retopology Face from Points, Retopology Face by Numbers, Quads from Border Edges, Relax on Surface, Snap Points to Surface, Retopology Symmetry X | quad-drawing / topology-drawing retopology tools | Generic modeling words ("retopology" is the common technical term); the reference products' tool names avoided | Use |
@@ -170,6 +173,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Sampling (Render Settings page); Adaptive sampling, Noise threshold, Minimum samples | the references' adaptive image samplers and their noise-limit settings | Generic rendering terms used across the literature; the references' own sampler names avoided | Use |
 | Time limit (seconds) | render time limits | Generic words | Use |
 | Buckets, Bucket size (pixels), Bucket order (Spiral from the centre, Rows) | bucket rendering and bucket sequences | Generic rendering term ("bucket" for an image tile is common usage with no single owner); the references' own sequence names avoided | Use |
+| Object ID (render pass) | an object-index ID layer | Generic words for what it holds | Use |
 | Bake Maps; Cage distance, Ray distance; Cavity | map baking, bake cages, cavity maps | Generic words for what they do; the reference products' bake dialog and map names avoided | Use |
 | Spline; Circle, Rectangle, Star, N-Side, Arc, Helix (spline kinds); Intermediate points, Fixed steps, Uniform length, Adaptive, Tolerance, Largest turn (tessellation) | spline objects and their primitives | Plain geometry words; the references' "Points", "Intermediate points" and primitive names are generic nouns, no product term (such as their object type name) is used as a label | Use |
 | Pen Tool; Point, Handle in, Handle out, Handles (Free, Aligned, Mirrored, Smooth), Curve type (Polyline, Bezier, B-spline), Closed, Add Point, Insert Point, Delete Points | spline drawing and point editing | Plain drawing words; the references' pen and tangent terms are generic craft terms, no product tool name is used | Use |

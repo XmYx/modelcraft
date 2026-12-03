@@ -34,11 +34,16 @@ mod bake_vector_ui_tests;
 mod bevel_ui;
 #[cfg(test)]
 mod bevel_ui_tests;
+mod bool_select_ui;
+#[cfg(test)]
+mod bool_select_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
+#[cfg(test)]
+mod camera_view_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
@@ -65,6 +70,11 @@ mod cloth_pins_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_more_tests;
+#[cfg(test)]
+mod context_menu_tests;
 mod coord_ui;
 #[cfg(test)]
 mod coord_ui_tests;
@@ -197,6 +207,8 @@ mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
+#[cfg(test)]
+mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
@@ -391,6 +403,7 @@ mod view_header;
 mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
+mod view_menu;
 mod viewport;
 #[cfg(test)]
 mod wind_melt_ui_tests;
