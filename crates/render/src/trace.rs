@@ -691,6 +691,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             return Err(SceneError::TooManyTriangles);
         }
         let world = scene.world_matrix(id);
+        // Particles drawn as cards turn to face the render camera.
+        let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
         // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
         let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
@@ -710,7 +712,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
-            let object = b.add_mesh(&data, world * c.matrix, m)?;
+            let placed = world * c.matrix;
+            let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
+            let object = b.add_mesh(&data, placed, m)?;
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);

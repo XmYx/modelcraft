@@ -170,6 +170,10 @@ pub struct ParticleSettings {
     /// fifth of that at its tail.
     #[serde(default = "trail_width_default")]
     pub trail_width: f32,
+    /// Particles without a source object of their own are drawn as flat cards that turn to face
+    /// the camera (in every view and in a render), not as small spheres.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sprites: bool,
 }
 
 /// What colours a particle.
@@ -256,6 +260,7 @@ impl Default for ParticleSettings {
             size_end: one_f(),
             trail_frames: 0,
             trail_width: trail_width_default(),
+            sprites: false,
         }
     }
 }
