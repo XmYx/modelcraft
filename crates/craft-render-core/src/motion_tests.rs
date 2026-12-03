@@ -7,7 +7,7 @@ use glam::{Mat4, Vec3};
 use crate::camera::Camera;
 use crate::material::Material;
 use crate::render::{Film, RenderSettings, relative_mse, render_image};
-use crate::scene::{MeshKey, Scene, SceneBuilder};
+use crate::scene::{MeshKey, ObjectVisibility, Scene, SceneBuilder};
 use crate::shapes::{MeshData, quad, uv_sphere};
 
 const SIZE: u32 = 32;
@@ -143,6 +143,35 @@ fn static_scenes_trace_as_before_and_hostile_keys_are_harmless() {
     assert_eq!(motion.tris.len(), mesh.triangle_count() * 2);
     let film = render_image(Arc::new(scene), RenderSettings { width: 8, height: 8, ..RenderSettings::default() }, 2).unwrap();
     assert!(film.mean().iter().flatten().all(|v| v.is_finite()));
+}
+
+#[test]
+fn a_moving_object_that_casts_no_shadow_blocks_no_shadow_ray() {
+    // A card sliding sideways while the shutter is open, always over the point below it.
+    let card = quad(Vec3::new(-1.0, -1.0, 0.0), Vec3::X * 2.0, Vec3::Y * 2.0);
+    let keys = [MeshKey { transform: at(-0.2), mesh: None }, MeshKey { transform: at(0.2), mesh: None }];
+    let build = |shadows: bool| {
+        let mut b = SceneBuilder::new();
+        let m = b.add_material(Material::diffuse(Vec3::ONE)).unwrap();
+        let o = b.add_moving_mesh(&card, &keys, m).unwrap();
+        b.set_object_visibility(o, ObjectVisibility { shadows, ..ObjectVisibility::default() });
+        b.build()
+    };
+    let (p, ng, dir) = (glam::Vec3A::new(0.0, 0.0, 3.0), glam::Vec3A::Z, -glam::Vec3A::Z);
+    let casts = build(true);
+    assert!(casts.motion.is_some() && !casts.has_shadow_skips);
+    let skips = build(false);
+    assert!(skips.motion.is_some() && skips.has_shadow_skips);
+    // The card's triangles are only in the moving tree, so this is the moving path's skip.
+    assert!(skips.accel.intersect(&craft_render_bvh::Ray::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Z)).is_none());
+    for i in 0..8 {
+        let time = (i as f32 + 0.5) / 8.0;
+        assert!(casts.occluded_at(p, ng, dir, 10.0, time), "the card casts a shadow at {time}");
+        assert!(!skips.occluded_at(p, ng, dir, 10.0, time), "the card casts no shadow at {time}");
+        assert!(!skips.occluded_from_point_at(p, dir, 10.0, time));
+        // Camera and other rays still hit it.
+        assert!(skips.intersect(&craft_render_bvh::Ray::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Z), time).is_some());
+    }
 }
 
 #[test]

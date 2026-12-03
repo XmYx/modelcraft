@@ -47,6 +47,26 @@ pub enum SceneError {
     BadImageSize(u32, u32),
 }
 
+/// Which rays see an object (Scene::object_visibility).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectVisibility {
+    /// Camera rays (the path before its first scattering, cut-out passes included) see it.
+    pub camera: bool,
+    /// Rays after the first bounce (reflection, refraction, diffuse bounces) see it.
+    pub secondary: bool,
+    /// It blocks shadow rays.
+    pub shadows: bool,
+    /// Holdout: a camera ray whose first hit is this object returns no radiance and leaves the
+    /// pixel transparent for that sample; other rays treat it as usual.
+    pub matte: bool,
+}
+
+impl Default for ObjectVisibility {
+    fn default() -> Self {
+        ObjectVisibility { camera: true, secondary: true, shadows: true, matte: false }
+    }
+}
+
 /// What the integrator needs at a hit.
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -95,6 +115,15 @@ pub struct Scene {
     /// The camera when the shutter opens and when it closes, when it moves in between (rays are
     /// then sent from where it is at their moment). `camera` stays the middle one.
     pub shutter_cameras: Option<[Camera; 2]>,
+    /// Which rays see each object (by `tri_object`); objects past its end use the default
+    /// (seen by every ray, not a holdout).
+    pub object_visibility: Vec<ObjectVisibility>,
+    /// The ID each object writes to the object-ID image (by `tri_object`); objects past its end
+    /// write their index plus one. 0 means nothing was hit.
+    pub object_ids: Vec<u32>,
+    /// Whether some object does not block shadow rays (set by [`SceneBuilder::build`]), so shadow
+    /// rays must look at what they hit.
+    pub has_shadow_skips: bool,
 }
 
 /// Geometry that moves while the shutter is open (see [`craft_render_bvh::motion`]). Times are
@@ -156,6 +185,27 @@ struct PendingMotion {
 impl Scene {
     pub fn triangle_count(&self) -> usize {
         self.positions.len()
+    }
+
+    /// Which rays see object `object`.
+    #[inline]
+    pub fn visibility_of(&self, object: u32) -> ObjectVisibility {
+        self.object_visibility.get(object as usize).copied().unwrap_or_default()
+    }
+
+    /// The object-ID image's value for object `object`.
+    #[inline]
+    pub fn id_of(&self, object: u32) -> u32 {
+        self.object_ids.get(object as usize).copied().unwrap_or(object.saturating_add(1))
+    }
+
+    /// Which rays see the object triangle `prim` belongs to.
+    #[inline]
+    pub fn visibility_of_triangle(&self, prim: u32) -> ObjectVisibility {
+        if self.object_visibility.is_empty() {
+            return ObjectVisibility::default();
+        }
+        self.tri_object.get(prim as usize).map_or_else(ObjectVisibility::default, |o| self.visibility_of(*o))
     }
 
     /// Answer ray queries (and, on the GPU, trace) with the compressed 8-wide form of the
@@ -313,19 +363,26 @@ impl Scene {
         tmax > 0.0 && self.blocked(&Ray { origin: p, dir, tmin: 0.0, tmax }, time)
     }
 
-    /// Whether triangles (cut-outs by opacity) or fibres lie inside the ray's interval at moment
-    /// `time` of the shutter.
+    /// Whether triangles (cut-outs by opacity, objects that cast no shadows not at all) or fibres
+    /// lie inside the ray's interval at moment `time` of the shutter.
     fn blocked(&self, ray: &Ray, time: f32) -> bool {
+        // `hit.prim` is the scene's triangle (moving hits are mapped before they get here).
         let blocks = |hit: &Hit| {
+            if self.has_shadow_skips && !self.visibility_of_triangle(hit.prim).shadows {
+                return false;
+            }
             let opacity = self.opacity_at(hit);
             opacity >= 1.0
                 || (opacity > 0.0
                     && (crate::sampler::hash_combine(hit.prim, hit.u.to_bits() ^ hit.v.to_bits().rotate_left(16)) >> 8) as f32 / 16_777_216.0 < opacity)
         };
-        let triangles = if !self.has_cutouts { self.accel.occluded(ray) } else { self.accel.occluded_with(ray, blocks) };
+        let filtered = self.has_cutouts || self.has_shadow_skips;
+        // Any hit that blocks: the traversal visits each triangle at most once, so skipping the
+        // ones that cast no shadow is bounded by the scene's size.
+        let triangles = if !filtered { self.accel.occluded(ray) } else { self.accel.occluded_with(ray, blocks) };
         let moving = || {
             self.motion.as_ref().is_some_and(|m| {
-                m.bvh.occluded_with(ray, time, |h| !self.has_cutouts || m.tris.get(h.prim as usize).is_some_and(|tri| blocks(&Hit { prim: *tri, ..*h })))
+                m.bvh.occluded_with(ray, time, |h| !filtered || m.tris.get(h.prim as usize).is_some_and(|tri| blocks(&Hit { prim: *tri, ..*h })))
             })
         };
         triangles || moving() || self.curves.iter().any(|c| c.occluded(ray))
@@ -595,6 +652,33 @@ impl SceneBuilder {
         m[object as usize] = to_previous;
     }
 
+    /// Say which rays see object `object` (as [`SceneBuilder::add_mesh`] numbered it). Ignored for
+    /// an object the builder does not have.
+    pub fn set_object_visibility(&mut self, object: u32, v: ObjectVisibility) {
+        if object >= self.objects {
+            return;
+        }
+        let list = &mut self.scene.object_visibility;
+        if list.len() <= object as usize {
+            list.resize(object as usize + 1, ObjectVisibility::default());
+        }
+        list[object as usize] = v;
+    }
+
+    /// Set the value object `object` writes to the object-ID image (by default its index plus one).
+    /// Ignored for an object the builder does not have.
+    pub fn set_object_id(&mut self, object: u32, id: u32) {
+        if object >= self.objects {
+            return;
+        }
+        let ids = &mut self.scene.object_ids;
+        while ids.len() <= object as usize {
+            let next = ids.len() as u32 + 1;
+            ids.push(next);
+        }
+        ids[object as usize] = id;
+    }
+
     /// Add a box of smoke, fog or fire. Returns the medium's index.
     pub fn add_medium(&mut self, medium: &Medium) -> Result<u32, SceneError> {
         if self.scene.media.len() >= MAX_MEDIA {
@@ -668,6 +752,7 @@ impl SceneBuilder {
             *m = (*m).min(last);
         }
         s.has_cutouts = s.materials.iter().any(Material::has_cutouts);
+        s.has_shadow_skips = s.object_visibility.iter().any(|v| !v.shadows);
         if self.motion.is_empty() {
             s.accel = TriangleBvh::build(&s.positions);
         } else {

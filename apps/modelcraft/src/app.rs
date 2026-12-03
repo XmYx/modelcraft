@@ -234,6 +234,8 @@ pub struct ModelApp {
     pub paint: crate::paint_ui::State,
     pub texpaint: crate::texture_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
+    /// The user's radial menu entries per ring (Preferences ▸ Radial Menus).
+    pub radial_custom: crate::radial::Custom,
     pub prefs_window: crate::prefs_ui::PrefsWindow,
     /// Action ids on the shelf.
     pub shelf: Vec<String>,
@@ -303,6 +305,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub clips: crate::clips_ui::State,
     pub sequencer: crate::sequencer_ui::State,
     pub capture: crate::capture_ui::State,
     pub sound: crate::sound_ui::SoundUi,
@@ -466,6 +469,7 @@ impl ModelApp {
             paint: Default::default(),
             texpaint: Default::default(),
             radial: None,
+            radial_custom: Default::default(),
             prefs_window: Default::default(),
             shelf: Vec::new(),
             show_grid: true,
@@ -513,6 +517,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            clips: Default::default(),
             sequencer: Default::default(),
             capture: Default::default(),
             sound: Default::default(),
@@ -613,6 +618,7 @@ impl ModelApp {
         self.allow_agents = p.allow_agents;
         self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
+        self.radial_custom = crate::radial::cleaned(&p.radial);
         self.show_grid = p.show_grid;
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
@@ -638,6 +644,7 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
@@ -648,6 +655,7 @@ impl ModelApp {
                 p.layouts = layouts;
                 p.allow_agents = allow_agents;
                 p.shelf = shelf;
+                p.radial = radial;
                 p.show_grid = grid;
                 p.show_axes = axes;
                 p.show_wire = wire;
@@ -1147,6 +1155,7 @@ impl ModelApp {
             BrushSmaller => self.brush_px = (self.brush_px / 1.15).max(4.0),
             DetailUp => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Up }),
             DetailDown => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Down }),
+            DetailReconstruct => crate::sculpt_reconstruct_ui::reconstruct(self),
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
             CloseHoles => crate::sculpt_ui::close_holes(self),
@@ -1221,6 +1230,7 @@ impl ModelApp {
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),
             Transfer(op) => crate::transfer_ui::run(self, op),
+            BoolSelect(op) => crate::bool_select_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Retopo(op) => crate::retopo_ui::run(self, op),
@@ -1701,6 +1711,7 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::cut_ui::pen_keys(self, ctx)
             || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::texture_paint_ui::escape(self, ctx)
