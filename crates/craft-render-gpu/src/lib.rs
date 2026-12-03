@@ -217,6 +217,10 @@ struct Params {
     sampling: [u32; 4],
     /// The pixels the main kernel renders: left, top, width, height.
     tile: [u32; 4],
+    /// Object visibility: x where the objects' `[flags, id]` pairs start in `words`, y how many
+    /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
+    /// z 1 when some object casts no shadow, w unused.
+    visibility: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -252,6 +256,29 @@ const FLAG_CUTOUTS: u32 = 2;
 /// The shading frame depends on the texture axes (normal map, bump map or anisotropy).
 const FLAG_AXES: u32 = 4;
 
+/// Per-object visibility flags as the kernel reads them (0: the default).
+const VIS_NO_CAMERA: u32 = 1;
+const VIS_NO_SECONDARY: u32 = 2;
+const VIS_NO_SHADOWS: u32 = 4;
+const VIS_MATTE: u32 = 8;
+
+fn visibility_flags(v: craft_render_core::ObjectVisibility) -> u32 {
+    let mut flags = 0;
+    if !v.camera {
+        flags |= VIS_NO_CAMERA;
+    }
+    if !v.secondary {
+        flags |= VIS_NO_SECONDARY;
+    }
+    if !v.shadows {
+        flags |= VIS_NO_SHADOWS;
+    }
+    if v.matte {
+        flags |= VIS_MATTE;
+    }
+    flags
+}
+
 /// A sanitized [`craft_render_core::Material`] as the kernel reads it.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -282,24 +309,20 @@ struct GpuMaterial {
     normal_scale: f32,
     bump_scale: f32,
     flags: u32,
-    /// Base colour, roughness, metalness, normal, opacity and bump textures (−1: none), then padding.
-    textures: [i32; 8],
+    /// Base colour, roughness, metalness, normal, opacity and bump textures (−1: none).
+    textures: [i32; 6],
+    /// Where the medium inside starts in `blob`, for subsurface walks (−1: none): scattering and
+    /// the weight, then extinction and the anisotropy.
+    subsurface: i32,
+    pad: i32,
 }
 
 impl GpuMaterial {
     fn new(m: &craft_render_core::Material, texture_count: usize) -> GpuMaterial {
         // A texture the scene does not have is no texture, as on the CPU.
         let tex = |id: Option<u32>| id.filter(|t| (*t as usize) < texture_count).map_or(-1, |t| t as i32);
-        let textures = [
-            tex(m.base_color_texture),
-            tex(m.roughness_texture),
-            tex(m.metalness_texture),
-            tex(m.normal_texture),
-            tex(m.opacity_texture),
-            tex(m.bump_texture),
-            0,
-            0,
-        ];
+        let textures =
+            [tex(m.base_color_texture), tex(m.roughness_texture), tex(m.metalness_texture), tex(m.normal_texture), tex(m.opacity_texture), tex(m.bump_texture)];
         let mut flags = 0;
         if m.is_transmissive() {
             flags |= FLAG_TRANSMISSIVE;
@@ -338,12 +361,15 @@ impl GpuMaterial {
             bump_scale: m.bump_scale,
             flags,
             textures,
+            subsurface: -1,
+            pad: 0,
         }
     }
 }
 
 /// What one pixel accumulates on the GPU: radiance and samples, base colour and depth, normal and
-/// squared luminance, motion, the radiance of the odd samples.
+/// squared luminance, motion with the alpha sum and the bits of sample 0's object ID, the radiance
+/// of the odd samples.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuPixel {
@@ -601,7 +627,7 @@ impl GpuRenderer {
                 }
             })
             .collect();
-        let materials: Vec<GpuMaterial> = scene.materials.iter().map(|m| GpuMaterial::new(m, scene.textures.len())).collect();
+        let mut materials: Vec<GpuMaterial> = scene.materials.iter().map(|m| GpuMaterial::new(m, scene.textures.len())).collect();
         let cdf = lights.selection_cdf();
         let mut entries: Vec<GpuLight> = Vec::with_capacity(cdf.len());
         for (k, e) in lights.emissive.iter().enumerate() {
@@ -692,11 +718,34 @@ impl GpuRenderer {
         let tree_paths = words.len() as u32;
         words.extend(paths.iter().flat_map(|p| [*p as u32, (*p >> 32) as u32]));
         // Object motion: an affine matrix per object, as three rows.
+        // The media inside subsurface objects: two rows per material that has one.
+        let walkers: Vec<(usize, craft_render_core::subsurface::Coefficients, f32)> =
+            scene.materials.iter().enumerate().filter_map(|(i, m)| m.subsurface().map(|c| (i, c, m.subsurface_weight))).collect();
+        fits("subsurface media", blob.len(), walkers.len().saturating_mul(2), 16)?;
+        for (i, c, weight) in walkers {
+            if let Some(gm) = materials.get_mut(i) {
+                gm.subsurface = blob.len() as i32;
+                blob.push([c.scattering.x, c.scattering.y, c.scattering.z, weight]);
+                blob.push([c.extinction.x, c.extinction.y, c.extinction.z, c.anisotropy]);
+            }
+        }
         let motion_at = blob.len() as u32;
         fits("object motion", blob.len(), scene.object_motion.len() * 3, 16)?;
         for m in &scene.object_motion {
             let t = m.transpose();
             blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
+        }
+        // Object visibility and IDs: a pair of words per object, when any object asks for more
+        // than the defaults.
+        let visibility_at = words.len() as u32;
+        let objects = if scene.object_visibility.is_empty() && scene.object_ids.is_empty() {
+            0
+        } else {
+            scene.tri_object.iter().copied().max().map_or(0, |m| m as usize + 1).max(scene.object_visibility.len()).max(scene.object_ids.len())
+        };
+        fits("object visibility", words.len(), objects * 2, 4)?;
+        for o in 0..objects as u32 {
+            words.extend([visibility_flags(scene.visibility_of(o)), scene.id_of(o)]);
         }
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
@@ -850,6 +899,7 @@ impl GpuRenderer {
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
+            visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1184,6 +1234,8 @@ impl GpuRenderer {
             film.luminance_sq[i] = src.normal[3];
             film.motion[i] = [src.motion[0], src.motion[1]];
             film.odd[i] = [src.odd[0], src.odd[1], src.odd[2]];
+            film.alpha[i] = src.motion[2];
+            film.object_id[i] = src.motion[3].to_bits();
             film.diffuse[i] = [src.diffuse[0], src.diffuse[1], src.diffuse[2]];
             film.specular[i] = [src.specular[0], src.specular[1], src.specular[2]];
             film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
@@ -1211,6 +1263,11 @@ mod sampling_tests;
 
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod visibility_tests;
+
+#[cfg(test)]
+mod subsurface_tests;
 
 #[cfg(test)]
 mod media_tests;

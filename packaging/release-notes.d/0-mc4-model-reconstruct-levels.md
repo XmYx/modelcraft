@@ -1,0 +1,1 @@
+- Reconstruct Lower Levels (Sculpt menu, the Detail levels control or the command palette) gives a dense quad mesh that came from subdividing, such as an imported sculpt, its lower detail levels back, so you can step down and make broad changes while the fine detail follows. Meshes that are not a subdivision are refused with the number of quads that do not fit.

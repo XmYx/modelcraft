@@ -13,6 +13,9 @@ mod abc_anim;
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+#[cfg(test)]
+mod bool_faces_tests;
+pub mod clips;
 pub mod clone_dynamics;
 mod command;
 mod constraints;
@@ -33,11 +36,13 @@ mod layers;
 pub mod links;
 pub mod live_link;
 pub mod motion;
+pub mod muscle;
 pub mod organize;
 pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+mod reconstruct;
 pub mod record;
 #[cfg(test)]
 mod record_tests;
@@ -108,6 +113,8 @@ mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod clips_tests;
+#[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
 mod clone_source_tests;
@@ -150,6 +157,8 @@ mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
+mod muscle_tests;
+#[cfg(test)]
 mod nurbs_curve_tests;
 #[cfg(test)]
 mod nurbs_object_tests;
@@ -164,9 +173,13 @@ mod path_follow_tests;
 #[cfg(test)]
 mod picture_effector_tests;
 #[cfg(test)]
+mod playback_tests;
+#[cfg(test)]
 mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
+#[cfg(test)]
+mod reconstruct_tests;
 #[cfg(test)]
 mod retarget_tests;
 #[cfg(test)]
