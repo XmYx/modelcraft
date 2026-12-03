@@ -110,11 +110,17 @@ pub fn show(ui: &Ui, r: &Response, req: Request, add: impl FnOnce(&mut Ui)) -> b
                     ctx.data_mut(|d| d.remove::<u8>(rid));
                 }
                 // Back on the widget already.
-                Some(f) if f == anchor => ctx.data_mut(|d| d.remove::<u8>(rid)),
+                Some(f) if f == anchor => {
+                    ctx.data_mut(|d| d.remove::<u8>(rid));
+                }
                 // On something else (the entry that is going away, or a field the entry opened):
                 // only an empty focus is given back, for a few frames.
-                Some(_) if left == 0 => ctx.data_mut(|d| d.remove::<u8>(rid)),
-                Some(_) => ctx.data_mut(|d| d.insert_temp(rid, left - 1)),
+                Some(_) if left == 0 => {
+                    ctx.data_mut(|d| d.remove::<u8>(rid));
+                }
+                Some(_) => {
+                    ctx.data_mut(|d| d.insert_temp(rid, left - 1));
+                }
             }
             ctx.request_repaint();
         }
