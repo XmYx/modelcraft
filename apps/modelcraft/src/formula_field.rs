@@ -141,8 +141,8 @@ pub(crate) fn number(ui: &mut Ui, path: &str, name: &str, value: &mut f32, speed
             let edit = egui::TextEdit::singleline(&mut text).desired_width(width.map_or(120.0, |w| (w - 10.0).max(24.0)));
             let r = ui.add(edit);
             if error.is_some() {
-                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
-                ui.label(RichText::new("!").color(theme::ACCENT).strong());
+                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
+                ui.label(RichText::new("!").color(theme::accent()).strong());
             }
             r
         })

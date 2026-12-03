@@ -173,11 +173,11 @@ fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
 fn what_the_colour_controls_draw_is_visible_in_both_themes() {
     // Swatches are drawn on the panel with an outline in the text colour; the brush ring is drawn
     // twice (the colour and a dim ring) so one of them reads on any surface.
-    assert!(contrast(crate::theme::TEXT, crate::theme::PANEL) >= 4.5);
-    assert!(contrast(crate::theme::TEXT_DIM, crate::theme::PANEL) >= 3.0);
+    assert!(contrast(crate::theme::text(), crate::theme::panel()) >= 4.5);
+    assert!(contrast(crate::theme::text_dim(), crate::theme::panel()) >= 3.0);
     // And every swatch is told apart from the panel by its outline even when its fill is close to it.
     for [r, g, b] in crate::paint_ui::SWATCHES {
         let fill = egui::Color32::from_rgb(r, g, b);
-        assert!(contrast(fill, crate::theme::PANEL).max(contrast(crate::theme::TEXT_DIM, crate::theme::PANEL)) >= 3.0);
+        assert!(contrast(fill, crate::theme::panel()).max(contrast(crate::theme::text_dim(), crate::theme::panel())) >= 3.0);
     }
 }
