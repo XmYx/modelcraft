@@ -97,6 +97,7 @@ mod demo;
 mod display_modes;
 mod dock;
 mod exchange_ui;
+#[cfg(test)]
 mod extrude_path_ui_tests;
 #[cfg(test)]
 mod face_ui_tests;

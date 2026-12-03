@@ -110,6 +110,7 @@ mod bake_mesh_tests;
 mod cage_tests;
 #[cfg(test)]
 mod character_tests;
+#[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
 mod clone_source_tests;
@@ -127,6 +128,7 @@ mod deformer_tests;
 mod deformer_weights_tests;
 #[cfg(test)]
 mod face_tests;
+#[cfg(test)]
 mod field_time_tests;
 #[cfg(test)]
 mod formats_tests;
