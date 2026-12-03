@@ -156,6 +156,7 @@ mod ik_options_tests;
 mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
 mod live_bool_tests;
 #[cfg(test)]
 mod map_settings_tests;
