@@ -177,6 +177,8 @@ mod parts_tests;
 #[cfg(test)]
 mod path_follow_tests;
 #[cfg(test)]
+mod path_point_tests;
+#[cfg(test)]
 mod picture_effector_tests;
 #[cfg(test)]
 mod playback_tests;

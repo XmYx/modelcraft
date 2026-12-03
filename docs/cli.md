@@ -301,6 +301,7 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `set_path_point` | `id`, `frame`, `position` (`[x, y, z]` in world space): key the position on `frame` so the object's origin is there then, through animated parents and its pivot |
 | `make_clip` | `name`, `ids`, `start?`, `end?` (the span of their keys), `keep_keys?`: lift the objects' base curves into a motion clip; without `keep_keys` a strip of it takes their place |
 | `add_strip` | `clip`, `start?` (the current frame), `speed?`, `cycles?` |
 | `set_strip` | `index`, `start?`, `speed?` (0.01 … 100), `cycles?` (0 … 1000), `weight?` (0 … 1), `blend_in?`, `blend_out?` (frames), `mute?` |
