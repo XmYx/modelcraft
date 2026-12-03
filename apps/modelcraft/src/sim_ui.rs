@@ -719,6 +719,7 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(drag(ui, &mut p.noise_strength, 0.05, 0.0..=1000.0, tl!("Noise")));
     });
     discrete |= check(ui, &mut p.collide, tl!("Collide with other objects"));
+    discrete |= check(ui, &mut p.self_collide, tl!("Particles hit each other"));
     ui.horizontal(|ui| {
         drags.push(drag(ui, &mut p.bounciness, 0.01, 0.0..=1.0, tl!("Bounciness")));
         drags.push(drag(ui, &mut p.friction, 0.01, 0.0..=1.0, tl!("Friction")));

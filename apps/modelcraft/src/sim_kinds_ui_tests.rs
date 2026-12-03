@@ -205,3 +205,18 @@ fn every_new_kind_is_in_the_simulation_actions() {
         assert!(SimAction::ALL.contains(&a));
     }
 }
+
+#[test]
+fn particles_hit_each_other_from_a_named_check_box_and_undo() {
+    let (mut h, sim) = add("Add Cube", "Add Particles");
+    let hits = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Particles(p) => p.self_collide,
+        other => panic!("not particles: {other:?}"),
+    };
+    assert!(!hits(&h), "off by default");
+    toggle(&mut h, "Particles hit each other");
+    assert!(hits(&h), "{}", h.state().status);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(!hits(&h));
+}
