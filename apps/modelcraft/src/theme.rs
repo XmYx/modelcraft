@@ -356,10 +356,12 @@ pub fn visuals(t: &Tokens, dark: bool) -> Visuals {
     v
 }
 
-/// Spacing and text sizes for `tokens` (Compact: small controls, 12-point body text).
+/// Spacing and text sizes for `tokens`. ModelCraft's own egui widgets are the dense rows of a 3D
+/// inspector, so they stand a small control high (`size.control.sm`, 20 points at Compact) with
+/// tight row gaps; the framework's own components keep the standard size.
 fn spacing(s: &mut egui::Style, t: &Tokens) {
-    s.spacing.interact_size.y = t.size.control.md.clamp(14.0, 40.0);
-    s.spacing.item_spacing = egui::vec2(t.space.gap.inline.clamp(2.0, 12.0), t.space.gap.row.clamp(1.0, 10.0));
+    s.spacing.interact_size.y = t.size.control.sm.clamp(14.0, 40.0);
+    s.spacing.item_spacing = egui::vec2(t.space.gap.inline.clamp(2.0, 12.0), (t.space.gap.tight + 1.0).clamp(1.0, 10.0));
     s.spacing.button_padding = egui::vec2(t.space.pad.control.clamp(2.0, 12.0), 2.0);
     s.spacing.indent = 14.0;
     s.spacing.window_margin = egui::Margin::same(t.space.pad.regular.clamp(2.0, 16.0).round() as i8);

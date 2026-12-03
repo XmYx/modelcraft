@@ -445,7 +445,11 @@ fn panels_dock_tab_and_hide_without_dragging() {
     // Hide it from View > Panels, then show it again.
     h.get_by_label("View").click();
     h.run();
-    h.get_by_label("Panels").click();
+    for k in h.query_all_by_label("Panels") {
+        eprintln!("PROBE panels node {:?} {:?}", k.accesskit_node().role(), k.rect());
+    }
+    // The dock's own region is named "Panels" too: take the menu's entry.
+    h.query_all_by_label("Panels").find(|n| matches!(n.accesskit_node().role(), Role::Button | Role::MenuItem)).expect("View > Panels").click();
     h.run();
     h.get_by_role_and_label(Role::CheckBox, "Undo History").click();
     h.run();
