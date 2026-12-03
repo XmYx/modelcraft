@@ -8,6 +8,7 @@
 
 #[macro_use]
 mod i18n;
+mod action_icons;
 mod actions;
 mod agents;
 mod anim_ui;
