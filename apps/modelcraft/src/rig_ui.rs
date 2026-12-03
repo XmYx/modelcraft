@@ -39,16 +39,19 @@ pub enum RigAction {
     PlaceJoints,
     PaintWeights,
     FollowSpline,
+    Shake,
     BakeSimulation,
     CopyWeights,
     ImportMotion,
     Retarget,
     PosedCopy,
     AddCorrective,
+    AddMuscle,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 35] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[RigAction] = &[
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -78,12 +81,14 @@ impl RigAction {
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
         RigAction::FollowSpline,
+        RigAction::Shake,
         RigAction::BakeSimulation,
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
+        RigAction::AddMuscle,
     ];
 
     pub fn label(self) -> String {
@@ -117,12 +122,14 @@ impl RigAction {
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
+            RigAction::Shake => tl!("Shake"),
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
+            RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
 
@@ -157,12 +164,14 @@ impl RigAction {
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
             RigAction::FollowSpline => "rig.follow_spline",
+            RigAction::Shake => "rig.shake",
             RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
+            RigAction::AddMuscle => "rig.add_muscle",
         }
     }
 
@@ -277,7 +286,8 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater
         | RigAction::PosedCopy
-        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
+        | RigAction::AddCorrective
+        | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
@@ -347,7 +357,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Rig"), |ui| {
-        for a in RigAction::ALL {
+        for &a in RigAction::ALL {
             if a == RigAction::AddIk || a == RigAction::AddBlendShape {
                 ui.separator();
             }
@@ -396,4 +406,34 @@ pub fn import_motion(app: &mut ModelApp, path: &std::path::Path) {
     if app.run(Command::Rig(cmd)) {
         app.status = crate::tlf!("Motion capture read (centimetres to metres): {summary}", summary = app.status.clone());
     }
+}
+
+/// The rig entries of the object menu (viewport and Scene tree) for the selection: joint tools
+/// for joints, weight tools for skinned meshes, binding when a mesh and joints are selected,
+/// following a spline, and baking or removing constraints. Empty when none apply.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    let joint = sel.iter().any(|id| is_joint(app, *id));
+    let mesh = sel.iter().any(|id| is_mesh(app, *id));
+    let skinned = sel.iter().any(|id| !scene.skins_of(*id).is_empty());
+    let spline = sel.iter().any(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Spline { .. })));
+    let constrained = sel.iter().any(|id| scene.constraints.of(*id).next().is_some());
+    let mut v: Vec<RigAction> = Vec::new();
+    if joint {
+        v.extend([RigAction::AddJoint, RigAction::AddIk, RigAction::AddSplineIk, RigAction::OrientJoints, RigAction::MirrorJoints]);
+        if mesh && !skinned {
+            v.push(RigAction::BindSkin);
+        }
+    }
+    if skinned {
+        v.extend([RigAction::PaintWeights, RigAction::NormalizeWeights, RigAction::MirrorWeights, RigAction::ToggleDualQuaternion, RigAction::UnbindSkin]);
+    }
+    if spline && sel.len() > 1 {
+        v.push(RigAction::FollowSpline);
+    }
+    if constrained {
+        v.extend([RigAction::BakeConstraints, RigAction::RemoveConstraints]);
+    }
+    if v.is_empty() { Vec::new() } else { vec![(None, v.into_iter().map(crate::actions::Action::Rig).collect())] }
 }

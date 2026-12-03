@@ -8,6 +8,7 @@
 
 #[macro_use]
 mod i18n;
+mod action_icons;
 mod actions;
 mod agents;
 mod anim_ui;
@@ -34,15 +35,23 @@ mod bake_vector_ui_tests;
 mod bevel_ui;
 #[cfg(test)]
 mod bevel_ui_tests;
+mod bool_select_ui;
+#[cfg(test)]
+mod bool_select_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
+#[cfg(test)]
+mod camera_view_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clips_ui;
+#[cfg(test)]
+mod clips_ui_tests;
 #[cfg(test)]
 mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
@@ -65,6 +74,11 @@ mod cloth_pins_ui_tests;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_more_tests;
+#[cfg(test)]
+mod context_menu_tests;
 mod coord_ui;
 #[cfg(test)]
 mod coord_ui_tests;
@@ -125,6 +139,9 @@ mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+mod hair_guides_ui;
+#[cfg(test)]
+mod hair_guides_ui_tests;
 #[cfg(test)]
 mod hair_import_ui_tests;
 mod hair_ui;
@@ -154,6 +171,8 @@ mod material_editor;
 mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
+#[cfg(test)]
+mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
 mod matgraph_canvas_ui_tests;
@@ -174,8 +193,13 @@ mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+mod motion_path_ui;
+#[cfg(test)]
+mod motion_path_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
+#[cfg(test)]
+mod muscle_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -196,10 +220,16 @@ mod parts_ui;
 mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
+#[cfg(test)]
+mod pen_snap_ui_tests;
 mod picture_viewer;
+#[cfg(test)]
+mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
+#[cfg(test)]
+mod point_cache_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
@@ -220,12 +250,19 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+mod quad_remesh_ui;
+#[cfg(test)]
+mod quad_remesh_ui_tests;
 mod radial;
+#[cfg(test)]
+mod radial_tests;
 mod reference_image;
 #[cfg(test)]
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+#[cfg(test)]
+mod render_sampling_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -235,6 +272,8 @@ mod retarget_ui_tests;
 mod retopo_ui;
 #[cfg(test)]
 mod retopo_ui_tests;
+#[cfg(test)]
+mod rig_menu_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;
@@ -265,6 +304,7 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+mod sculpt_bool_ui;
 #[cfg(test)]
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
@@ -277,8 +317,16 @@ mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
+mod sculpt_insert_ui;
+#[cfg(test)]
+mod sculpt_insert_ui_tests;
+#[cfg(test)]
+mod sculpt_live_bool_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
+mod sculpt_reconstruct_ui;
+#[cfg(test)]
+mod sculpt_reconstruct_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
 #[cfg(test)]
@@ -384,6 +432,7 @@ mod view_header;
 mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
+mod view_menu;
 mod viewport;
 #[cfg(test)]
 mod wind_melt_ui_tests;

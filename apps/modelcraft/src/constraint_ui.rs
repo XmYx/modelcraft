@@ -151,6 +151,29 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
                 app.status = tl!("Follows the spline from start to end over the playback range; change the position in Properties");
             }
         }
+        RigAction::Shake => {
+            let shaking = |app: &ModelApp, id: ObjectId| app.doc.scene.constraints.of(id).any(|c| matches!(c.kind, ConstraintKind::Shake { .. }));
+            let ids: Vec<ObjectId> = app.selection.iter().copied().filter(|id| app.doc.scene.get(*id).is_some() && !shaking(app, *id)).collect();
+            if ids.is_empty() {
+                app.status = tl!("Select objects that do not shake yet");
+                return;
+            }
+            let n = ids.len();
+            // One command each; the object id seeds the shake so that neighbours differ.
+            let all = ids.into_iter().all(|id| {
+                app.run(Command::Rig(RigCommand::SetShake {
+                    target: id,
+                    position: [0.05; 3],
+                    rotation: [3.0; 3],
+                    scale: 0.0,
+                    frequency: 4.0,
+                    seed: id.0 as u32,
+                }))
+            });
+            if all {
+                app.status = crate::tlf!("{count} objects shake; set the amounts in Properties", count = n);
+            }
+        }
         RigAction::RemoveConstraints => {
             let ids: Vec<u32> = app.doc.scene.constraints.list().iter().filter(|c| app.selection.contains(&c.target)).map(|c| c.id).collect();
             if ids.is_empty() {
@@ -187,6 +210,7 @@ pub(crate) fn kind_label(k: &ConstraintKind) -> String {
         ConstraintKind::Path { .. } => tl!("Follow spline"),
         ConstraintKind::Driven { .. } => tl!("Driven key"),
         ConstraintKind::Expression { .. } => tl!("Formula"),
+        ConstraintKind::Shake { .. } => tl!("Shake"),
     }
 }
 
@@ -220,6 +244,7 @@ fn follows(app: &ModelApp, c: &Constraint) -> String {
             )
         }
         ConstraintKind::Expression { path, .. } => crate::tlf!("Drives {path}", path = path),
+        ConstraintKind::Shake { .. } => tl!("Shakes about where it would be; the weight scales it"),
         ConstraintKind::Path { spline, .. } => crate::tlf!("Follows the spline {name}", name = name_of(app, *spline)),
         ConstraintKind::SplineIk { spline, bones, .. } => crate::tlf!("{bones} bones along {spline}", bones = bones, spline = name_of(app, *spline)),
         k => crate::tlf!("Follows {names}", names = k.sources().iter().map(|s| name_of(app, s.object)).collect::<Vec<_>>().join(", ")),
@@ -377,6 +402,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     }
                     ConstraintKind::Path { position, follow, loops, .. } => path_rows(app, ui, id, c, *position, *follow, *loops),
                     ConstraintKind::SplineIk { start, stretch, twist, .. } => spline_ik_rows(app, ui, c, *start, *stretch, *twist),
+                    ConstraintKind::Shake { .. } => shake_rows(app, ui, c),
                     ConstraintKind::Expression { path, expr } => {
                         ui.horizontal(|ui| {
                             let key = ui.scope_id().with("formula");
@@ -402,6 +428,84 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         }
         add_rows(app, ui, id);
     });
+}
+
+/// A shake's settings as the command takes them.
+#[derive(Clone, Copy)]
+struct ShakeEdit {
+    position: [f32; 3],
+    rotation: [f32; 3],
+    scale: f32,
+    frequency: f32,
+    seed: u32,
+}
+
+impl ShakeEdit {
+    fn kind(self) -> ConstraintKind {
+        ConstraintKind::Shake {
+            seed: self.seed,
+            position: glam::Vec3::from_array(self.position),
+            rotation: glam::Vec3::from_array(self.rotation),
+            scale: self.scale,
+            frequency: self.frequency,
+        }
+    }
+    fn command(self, target: ObjectId) -> RigCommand {
+        RigCommand::SetShake { target, position: self.position, rotation: self.rotation, scale: self.scale, frequency: self.frequency, seed: self.seed }
+    }
+}
+
+/// A shake's amounts per axis, its size change, its speed and a button for another pattern.
+fn shake_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
+    use modelcraft_engine::scene::constraint::{MAX_SHAKE_DISTANCE, MAX_SHAKE_FREQUENCY, MAX_SHAKE_SCALE, MAX_SHAKE_TURN};
+    let ConstraintKind::Shake { seed, position, rotation, scale, frequency } = &c.kind else { return };
+    let (cid, target) = (c.id, c.target);
+    let now = ShakeEdit { position: position.to_array(), rotation: rotation.to_array(), scale: *scale, frequency: *frequency, seed: *seed };
+    let field = |app: &mut ModelApp, r: &egui::Response, next: ShakeEdit| {
+        commit(
+            app,
+            r,
+            |app| {
+                if let Some(slot) = app.doc.scene.constraints.get_mut(cid) {
+                    slot.kind = next.kind();
+                }
+            },
+            || next.command(target),
+        );
+    };
+    for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut next = now;
+            let r = crate::panels::drag(
+                ui,
+                &mut next.position[axis],
+                0.005,
+                0.0..=MAX_SHAKE_DISTANCE,
+                crate::tlf!("{name} move along {axis}", name = c.name, axis = label),
+            );
+            field(app, &r, next);
+            let mut next = now;
+            let r = crate::panels::drag(
+                ui,
+                &mut next.rotation[axis],
+                0.1,
+                0.0..=MAX_SHAKE_TURN,
+                crate::tlf!("{name} turn about {axis}", name = c.name, axis = label),
+            );
+            field(app, &r, next);
+        });
+    }
+    ui.horizontal(|ui| {
+        let mut next = now;
+        let r = crate::panels::drag(ui, &mut next.scale, 0.005, 0.0..=MAX_SHAKE_SCALE, crate::tlf!("{name} size change", name = c.name));
+        field(app, &r, next);
+        let mut next = now;
+        let r = crate::panels::drag(ui, &mut next.frequency, 0.05, 0.0..=MAX_SHAKE_FREQUENCY, crate::tlf!("{name} changes a second", name = c.name));
+        field(app, &r, next);
+    });
+    if ui.button(crate::tlf!("Another pattern for {name}", name = c.name)).clicked() {
+        app.run(Command::Rig(ShakeEdit { seed: now.seed.wrapping_add(1), ..now }.command(target)));
+    }
 }
 
 /// One IK option change; the fields not named stay as they are.
