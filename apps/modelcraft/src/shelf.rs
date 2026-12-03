@@ -53,7 +53,15 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(tl!("Quick Bar")).color(theme::text_dim()).small());
             for a in app.shelf.clone().iter().filter_map(|id| action(id)) {
-                let r = ui.button(a.label()).on_hover_text(a.shortcut_text(app));
+                // The command's suite icon beside its name, when it has one.
+                let r = match crate::action_icons::spec(a) {
+                    Some(icon) => {
+                        use craft_ui::contract::Show as _;
+                        craft_ui::buttons::Button::new(a.label()).icon(icon).show(ui).response
+                    }
+                    None => ui.button(a.label()),
+                };
+                let r = r.on_hover_text(a.shortcut_text(app));
                 // Told apart from the same command elsewhere; the name starts with the visible label.
                 let name = crate::tlf!("{action}, on the Quick Bar", action = a.label());
                 ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));

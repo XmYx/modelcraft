@@ -1282,6 +1282,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-materialx"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
+dependencies = [
+ "craft-xml",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-mcmat"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -3762,6 +3771,7 @@ dependencies = [
  "serde_json",
  "wat",
  "wgpu",
+ "winresource",
 ]
 
 [[package]]
@@ -3882,6 +3892,7 @@ dependencies = [
  "craft-atomic",
  "craft-gltf-anim",
  "craft-image-codecs",
+ "craft-materialx",
  "craft-mesh",
  "craft-usd",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
@@ -3948,6 +3959,7 @@ dependencies = [
 name = "modelcraft-ops"
 version = "0.1.0"
 dependencies = [
+ "craft-texture",
  "glam 0.33.12",
  "modelcraft-anim",
  "modelcraft-field",
@@ -3971,6 +3983,7 @@ dependencies = [
  "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "craft-render-core",
  "craft-render-gpu",
+ "craft-render-substances",
  "craft-sbs-eval",
  "glam 0.33.12",
  "log",
@@ -7473,6 +7486,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "toml",
+ "version_check",
 ]
 
 [[package]]

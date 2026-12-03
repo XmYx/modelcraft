@@ -8,10 +8,14 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod abc_anim;
 #[cfg(test)]
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+#[cfg(test)]
+mod bool_faces_tests;
+pub mod clips;
 pub mod clone_dynamics;
 mod command;
 mod constraints;
@@ -30,19 +34,24 @@ mod hair_import_tests;
 pub mod ik_options;
 mod layers;
 pub mod links;
+pub mod live_bool;
 pub mod live_link;
 pub mod motion;
+pub mod muscle;
 pub mod organize;
 pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+mod reconstruct;
 pub mod record;
 #[cfg(test)]
 mod record_tests;
 pub mod retarget;
+pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
+pub mod sculpt_insert;
 pub mod shots;
 pub mod sim;
 pub mod sim_bake;
@@ -50,6 +59,9 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod texture_paint;
+#[cfg(test)]
+mod texture_paint_tests;
 pub mod trace;
 mod undo;
 mod usd_refs;
@@ -64,16 +76,19 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use links::LinkCommand;
+pub use live_bool::LiveBoolCommand;
 pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
+pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
 pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
 
@@ -92,6 +107,8 @@ pub use modelcraft_uv as uv;
 pub use modelcraft_uvpack as uvpack;
 
 #[cfg(test)]
+mod abc_cache_tests;
+#[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
 mod attr_graph_tests;
@@ -99,6 +116,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod clips_tests;
 #[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
@@ -130,15 +149,21 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod history_frame_tests;
+#[cfg(test)]
 mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod live_bool_tests;
+#[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod muscle_tests;
 #[cfg(test)]
 mod nurbs_curve_tests;
 #[cfg(test)]
@@ -152,15 +177,25 @@ mod parts_tests;
 #[cfg(test)]
 mod path_follow_tests;
 #[cfg(test)]
+mod path_point_tests;
+#[cfg(test)]
 mod picture_effector_tests;
+#[cfg(test)]
+mod playback_tests;
 #[cfg(test)]
 mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
 #[cfg(test)]
+mod reconstruct_tests;
+#[cfg(test)]
 mod retarget_tests;
 #[cfg(test)]
+mod retopo_tests;
+#[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod sculpt_insert_tests;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]

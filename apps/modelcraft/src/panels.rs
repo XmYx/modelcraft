@@ -123,11 +123,24 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 ui.separator();
-                for a in [Action::DetailUp, Action::DetailDown, Action::ShapeAdd, Action::LiveDetail, Action::EvenRemesh] {
+                for a in [
+                    Action::DetailUp,
+                    Action::DetailDown,
+                    Action::DetailReconstruct,
+                    Action::ShapeAdd,
+                    Action::LiveDetail,
+                    Action::EvenRemesh,
+                    Action::QuadRemesh,
+                ] {
                     action_button(app, ui, a);
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::sculpt_bool_ui::ALL {
+                    action_button(app, ui, Action::BoolParts(o));
+                }
             });
+            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -980,6 +993,11 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 app.run(Command::SetMaterial { id, material: m });
             }
         });
+        if ui.button(tl!("Import MaterialX…")).clicked()
+            && let Some(p) = rfd::FileDialog::new().add_filter("MaterialX", &[modelcraft_engine::formats::materialx::EXTENSION]).pick_file()
+        {
+            crate::assets_ui::import_materialx(app, id, &p);
+        }
     });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
@@ -1280,6 +1298,20 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         }
+        // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
+        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
+            ui.end_row();
+        }
+        for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {
+            let a = Action::Sculpt(crate::sculpt_groups_ui::SculptAction::Tool(t));
+            let keys = a.shortcut_text(app);
+            let tip = if keys.is_empty() { a.label() } else { format!("{} ({keys})", a.label()) };
+            let on = app.doc.sculpt.is_some() && app.sculpt_groups.tool == t;
+            if ui.add_sized([104.0, 22.0], egui::Button::selectable(on, t.label())).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+        ui.end_row();
     });
     ui.add_space(6.0);
     egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {
@@ -1335,6 +1367,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     crate::sculpt_ui::layers(app, ui);
     crate::sculpt_groups_ui::panel(app, ui);
+    crate::sculpt_bool_ui::section(app, ui);
 }
 
 fn falloff_label(f: Falloff) -> String {
@@ -1362,6 +1395,8 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    ui.separator();
+    crate::texture_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1381,6 +1416,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
     crate::pose_ui::show(app, ctx);
+    crate::motion_path_ui::show(app, ctx);
     crate::sequencer_ui::show(app, ctx);
     crate::capture_ui::show(app, ctx);
     crate::picture_viewer::show(app, ctx);
@@ -1392,6 +1428,8 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::spline_points_ui::show(app, ctx);
+    crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);
     if app.about {

@@ -293,16 +293,9 @@ pub enum PenPoint {
     Edge { a: u32, b: u32, t: f32 },
 }
 
-/// Add one polygon made of the points. `toward`, when given, is the side the polygon should face
-/// if it does not share an edge with the mesh (a polygon that does takes the direction of its
-/// neighbours).
-pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> OpResult {
-    if points.len() < 3 {
-        return Err(OpError::Invalid("a polygon needs at least three points".into()));
-    }
-    if points.len() > MAX_PEN_POINTS.min(MAX_POLYGON_CORNERS) {
-        return Err(OpError::Invalid(format!("a polygon can have at most {MAX_PEN_POINTS} points")));
-    }
+/// The points resolved against the mesh: the positions and polygons with edge points split into
+/// both faces of their edge, and one vertex id per point. A point used twice is refused.
+fn resolve(m: &PolyMesh, points: &[PenPoint]) -> Result<(Vec<Vec3>, Vec<Polygon>, Vec<u32>), OpError> {
     let n = m.vertex_count() as u32;
     let (mut pos, mut polys) = polys_of(m);
     // Points on edges first: insert into the faces that have the edge.
@@ -364,23 +357,30 @@ pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> O
     if distinct.len() != ids.len() {
         return Err(OpError::Invalid("a point is used twice".into()));
     }
-    // Face the wanted way unless a neighbour decides.
-    let area_normal = {
-        let mut sum = Vec3::ZERO;
-        for i in 0..ids.len() {
-            let a = pos.get(ids.get(i).copied().unwrap_or(0) as usize).copied().unwrap_or_default();
-            let b = pos.get(ids.get((i + 1) % ids.len()).copied().unwrap_or(0) as usize).copied().unwrap_or_default();
-            sum += a.cross(b);
-        }
-        sum
-    };
-    let shares_edge = (0..ids.len()).any(|i| {
+    Ok((pos, polys, ids))
+}
+
+/// The area vector of a loop of vertices (twice the area along the normal).
+fn area_normal(pos: &[Vec3], ids: &[u32]) -> Vec3 {
+    let mut sum = Vec3::ZERO;
+    for i in 0..ids.len() {
+        let a = pos.get(ids.get(i).copied().unwrap_or(0) as usize).copied().unwrap_or_default();
+        let b = pos.get(ids.get((i + 1) % ids.len()).copied().unwrap_or(0) as usize).copied().unwrap_or_default();
+        sum += a.cross(b);
+    }
+    sum
+}
+
+/// Whether a loop of vertices runs along an edge the mesh already has.
+fn shares_edge(m: &PolyMesh, ids: &[u32]) -> bool {
+    let n = m.vertex_count() as u32;
+    (0..ids.len()).any(|i| {
         let (a, b) = (ids.get(i).copied().unwrap_or(NONE), ids.get((i + 1) % ids.len()).copied().unwrap_or(NONE));
         a < n && b < n && m.find_edge(a, b).is_some()
-    });
-    if !shares_edge && toward.is_some_and(|t| t.is_finite() && area_normal.dot(t) < 0.0) {
-        ids.reverse();
-    }
+    })
+}
+
+fn new_polygon(m: &PolyMesh, ids: Vec<u32>) -> Polygon {
     let mut poly = Polygon::new(ids);
     if m.has_uvs() {
         // A new island: the polygon projected onto its plane at the mesh's texel density.
@@ -388,7 +388,61 @@ pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> O
         let turned = crate::uvfill::Directed::of(&polys).turned(&poly.verts);
         poly.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), turned, &mut crate::uvfill::Placer::beside(m)));
     }
-    polys.push(poly);
+    poly
+}
+
+/// Add one polygon made of the points. `toward`, when given, is the side the polygon should face
+/// if it does not share an edge with the mesh (a polygon that does takes the direction of its
+/// neighbours).
+pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> OpResult {
+    if points.len() < 3 {
+        return Err(OpError::Invalid("a polygon needs at least three points".into()));
+    }
+    if points.len() > MAX_PEN_POINTS.min(MAX_POLYGON_CORNERS) {
+        return Err(OpError::Invalid(format!("a polygon can have at most {MAX_PEN_POINTS} points")));
+    }
+    let (pos, mut polys, mut ids) = resolve(m, points)?;
+    // Face the wanted way unless a neighbour decides.
+    if !shares_edge(m, &ids) && toward.is_some_and(|t| t.is_finite() && area_normal(&pos, &ids).dot(t) < 0.0) {
+        ids.reverse();
+    }
+    polys.push(new_polygon(m, ids));
+    rebuild(pos, polys)
+}
+
+/// Most points one quad strip may have (pairs, so half as many quads less one).
+pub const MAX_STRIP_POINTS: usize = 2048;
+
+/// Add a strip of quads. The points come in pairs, the rungs of a ladder: `a0 b0`, `a1 b1`, …;
+/// each two neighbouring rungs make one quad `a(i) b(i) b(i+1) a(i+1)`, so every quad after the
+/// first shares the edge of the rung before it. At least two rungs (four points) and an even
+/// count. `toward` is the side the strip faces when it joins no edge of the mesh (one that does
+/// takes the direction of its neighbours, as a pen polygon does).
+pub fn add_quad_strip(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> OpResult {
+    if points.len() < 4 {
+        return Err(OpError::Invalid("a quad strip needs at least four points (two pairs)".into()));
+    }
+    if !points.len().is_multiple_of(2) {
+        return Err(OpError::Invalid("a quad strip takes its points in pairs; one point is left over".into()));
+    }
+    if points.len() > MAX_STRIP_POINTS {
+        return Err(OpError::Invalid(format!("a quad strip can have at most {MAX_STRIP_POINTS} points")));
+    }
+    let (pos, mut polys, ids) = resolve(m, points)?;
+    let rungs: Vec<(u32, u32)> = ids.as_chunks::<2>().0.iter().map(|[a, b]| (*a, *b)).collect();
+    let mut quads: Vec<Vec<u32>> = rungs.windows(2).map(|w| vec![w[0].0, w[0].1, w[1].1, w[1].0]).collect();
+    let all_ids: Vec<u32> = quads.iter().flatten().copied().collect();
+    let joins = quads.iter().any(|q| shares_edge(m, q));
+    let normal: Vec3 = quads.iter().map(|q| area_normal(&pos, q)).sum();
+    if all_ids.is_empty() || normal.length_squared() < 1e-20 {
+        return Err(OpError::Invalid("the quad strip has no area".into()));
+    }
+    if !joins && toward.is_some_and(|t| t.is_finite() && normal.dot(t) < 0.0) {
+        for q in &mut quads {
+            q.reverse();
+        }
+    }
+    polys.extend(quads.into_iter().map(|q| new_polygon(m, q)));
     rebuild(pos, polys)
 }
 
@@ -625,5 +679,77 @@ mod tests {
             let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
             assert!(bad.is_empty(), "mirrored {bad:?}");
         }
+    }
+
+    fn rung(x: f32) -> [PenPoint; 2] {
+        [PenPoint::Position { p: Vec3::new(x, 0.0, 0.0) }, PenPoint::Position { p: Vec3::new(x, 1.0, 0.0) }]
+    }
+
+    #[test]
+    fn a_quad_strip_makes_connected_quads_facing_the_view() {
+        let m = PolyMesh::default();
+        let pts: Vec<PenPoint> = (0..4).flat_map(|i| rung(i as f32)).collect();
+        let s = add_quad_strip(&m, &pts, Some(Vec3::Z)).unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.face_count(), 3, "four rungs, three quads");
+        assert_eq!(s.vertex_count(), 8, "each rung is shared by the quads beside it");
+        assert!((0..3).all(|f| s.face_vertices(f).count() == 4));
+        assert!((0..3).all(|f| s.face_normal(f).z > 0.9));
+        // Inner rungs are shared edges: 3 quads have 10 edges, not 12.
+        assert_eq!(s.edge_count(), 10);
+        let back = add_quad_strip(&m, &pts, Some(-Vec3::Z)).unwrap();
+        assert!((0..3).all(|f| back.face_normal(f).z < -0.9));
+    }
+
+    #[test]
+    fn a_quad_strip_continues_from_an_edge_of_the_mesh() {
+        // Start on the top edge of a cube face with an open side: the strip joins it.
+        let c = crate::edit::delete_faces(&cube(), &[0]).unwrap();
+        let e = (0..c.edge_count() as u32).find(|e| c.is_boundary_edge(*e)).unwrap();
+        let (a, b) = c.edge_vertices(e);
+        let (pa, pb) = (c.position(a), c.position(b));
+        let out = (pa + pb) * 0.5 - c.bounds().0.lerp(c.bounds().1, 0.5);
+        let pts = [
+            PenPoint::Vertex { v: a },
+            PenPoint::Vertex { v: b },
+            PenPoint::Position { p: pa + out },
+            PenPoint::Position { p: pb + out },
+            PenPoint::Position { p: pa + out * 2.0 },
+            PenPoint::Position { p: pb + out * 2.0 },
+        ];
+        for order in [false, true] {
+            let mut p = pts.to_vec();
+            if order {
+                // The other way round along every rung.
+                for [a, b] in p.as_chunks_mut::<2>().0 {
+                    std::mem::swap(a, b);
+                }
+            }
+            let s = add_quad_strip(&c, &p, Some(Vec3::Y)).unwrap();
+            s.validate().unwrap();
+            assert_eq!(s.face_count(), c.face_count() + 2);
+            assert_eq!(s.vertex_count(), c.vertex_count() + 4, "the first rung is the mesh's own edge");
+        }
+    }
+
+    #[test]
+    fn a_quad_strip_refuses_hostile_input() {
+        let m = PolyMesh::default();
+        let c = cube();
+        let r: Vec<PenPoint> = (0..2).flat_map(|i| rung(i as f32)).collect();
+        // Too few, odd, too many, repeated, missing vertices and edges, not a number, no area.
+        assert!(add_quad_strip(&m, &r[..2], None).is_err());
+        assert!(add_quad_strip(&m, &r[..3], None).is_err());
+        let many: Vec<PenPoint> = (0..MAX_STRIP_POINTS / 2 + 1).flat_map(|i| rung(i as f32)).collect();
+        assert!(add_quad_strip(&m, &many, None).is_err());
+        assert!(add_quad_strip(&m, &[r[0], r[1], r[0], r[1]], None).is_err());
+        assert!(add_quad_strip(&c, &[PenPoint::Vertex { v: 0 }, PenPoint::Vertex { v: u32::MAX }, r[2], r[3]], None).is_err());
+        assert!(add_quad_strip(&c, &[PenPoint::Edge { a: 0, b: 6, t: f32::NAN }, r[1], r[2], r[3]], None).is_err());
+        let nan = PenPoint::Position { p: Vec3::new(f32::INFINITY, 0.0, 0.0) };
+        assert!(add_quad_strip(&m, &[nan, r[1], r[2], r[3]], None).is_err());
+        let line: Vec<PenPoint> = (0..4).map(|i| PenPoint::Position { p: Vec3::X * i as f32 }).collect();
+        assert!(add_quad_strip(&m, &line, None).is_err());
+        // A NaN direction is ignored rather than trusted.
+        assert!(add_quad_strip(&m, &r, Some(Vec3::NAN)).is_ok());
     }
 }

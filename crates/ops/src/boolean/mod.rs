@@ -23,11 +23,13 @@ mod arrange;
 pub mod core;
 pub mod exact;
 mod faces;
+pub mod open;
 mod solid;
 
 use modelcraft_mesh::{PolyMesh, Polygon};
 
 pub use self::core::{Outcome, Stats, boolean, volume};
+pub use self::open::{CUT_OPS, CutOp, CutResult, boolean_faces, boolean_faces_with, combine_open};
 pub use self::solid::TriMesh;
 use crate::{MAX_RESULT_FACES, OpError, OpResult};
 

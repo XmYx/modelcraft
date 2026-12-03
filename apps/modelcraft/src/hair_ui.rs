@@ -45,6 +45,13 @@ pub enum HairAction {
     ToTubes,
     GrowFibres,
     ImportCurves,
+    NextGuide,
+    PreviousGuide,
+    ClearGuides,
+    BendGuides,
+    LengthenGuides,
+    ShortenGuides,
+    StraightenGuides,
 }
 
 impl HairAction {
@@ -73,6 +80,13 @@ impl HairAction {
             ToTubes,
             GrowFibres,
             ImportCurves,
+            NextGuide,
+            PreviousGuide,
+            ClearGuides,
+            BendGuides,
+            LengthenGuides,
+            ShortenGuides,
+            StraightenGuides,
         ]);
         v
     }
@@ -104,6 +118,13 @@ impl HairAction {
             HairAction::ToTubes => tl!("Hair to Tubes"),
             HairAction::GrowFibres => tl!("Grow Fibres"),
             HairAction::ImportCurves => tl!("Import Hair Curves…"),
+            HairAction::NextGuide => tl!("Select Next Hair Guide"),
+            HairAction::PreviousGuide => tl!("Select Previous Hair Guide"),
+            HairAction::ClearGuides => tl!("Clear Hair Guide Choice"),
+            HairAction::BendGuides => tl!("Bend Chosen Hair Guides"),
+            HairAction::LengthenGuides => tl!("Lengthen Chosen Hair Guides"),
+            HairAction::ShortenGuides => tl!("Shorten Chosen Hair Guides"),
+            HairAction::StraightenGuides => tl!("Straighten Chosen Hair Guides"),
         }
     }
 
@@ -134,6 +155,13 @@ impl HairAction {
             HairAction::ToTubes => "hair.to_tubes".into(),
             HairAction::GrowFibres => "hair.grow_fibres".into(),
             HairAction::ImportCurves => "hair.import_curves".into(),
+            HairAction::NextGuide => "hair.guide_next".into(),
+            HairAction::PreviousGuide => "hair.guide_previous".into(),
+            HairAction::ClearGuides => "hair.guide_clear".into(),
+            HairAction::BendGuides => "hair.guide_bend".into(),
+            HairAction::LengthenGuides => "hair.guide_lengthen".into(),
+            HairAction::ShortenGuides => "hair.guide_shorten".into(),
+            HairAction::StraightenGuides => "hair.guide_straighten".into(),
         }
     }
 
@@ -227,6 +255,8 @@ pub struct GroomUi {
     dyn_draft: Option<(ObjectId, DynamicsSettings, SimTiming)>,
     /// Instanced fur and hair-to-polygon settings.
     pub geo: crate::hair_geo_ui::GeoUi,
+    /// The single guides chosen for editing.
+    pub pick: crate::hair_guides_ui::GuidePick,
 }
 
 impl Default for GroomUi {
@@ -243,6 +273,7 @@ impl Default for GroomUi {
             draft: None,
             dyn_draft: None,
             geo: crate::hair_geo_ui::GeoUi::default(),
+            pick: crate::hair_guides_ui::GuidePick::default(),
         }
     }
 }
@@ -282,6 +313,13 @@ pub fn import_curves_from(app: &mut ModelApp, path: &str) -> bool {
 
 pub fn act(app: &mut ModelApp, a: HairAction) {
     match a {
+        HairAction::NextGuide
+        | HairAction::PreviousGuide
+        | HairAction::ClearGuides
+        | HairAction::BendGuides
+        | HairAction::LengthenGuides
+        | HairAction::ShortenGuides
+        | HairAction::StraightenGuides => crate::hair_guides_ui::act(app, a),
         HairAction::ImportCurves => {
             if import_target(app).is_none() {
                 app.status = tl!("Select the mesh the groom grows on first");
@@ -548,6 +586,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 }
             }
         });
+        crate::hair_guides_ui::properties(app, ui, id);
         guides_and_render(app, ui, id);
         dynamics(app, ui, id);
         crate::hair_geo_ui::properties(app, ui, id);
@@ -743,7 +782,9 @@ pub fn guide_lines(app: &ModelApp) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
             continue;
         }
         let color = if selected { [0.95, 0.78, 0.42, 1.0] } else { [0.62, 0.55, 0.42, 0.9] };
+        let chosen = crate::hair_guides_ui::chosen(app, o.id);
         for i in 0..guides.len() {
+            let color = if chosen.binary_search(&u32::try_from(i).unwrap_or(u32::MAX)).is_ok() { crate::hair_guides_ui::CHOSEN_COLOR } else { color };
             for w in guides.strand(i).windows(2) {
                 if out.len() >= MAX_SEGMENTS {
                     return out;
@@ -806,6 +847,9 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize,
     }
     let Some(hair) = target_hair(app) else { return false };
     let Some(emitter) = emitter_of(app, hair) else { return false };
+    if app.groom.stroke.is_none() && crate::hair_guides_ui::click(app, ui, resp, i, rect, hair, emitter) {
+        return true;
+    }
     let cam = app.views[i].camera;
     let pointer = resp.interact_pointer_pos().or_else(|| resp.hover_pos());
     let (shift, ctrl) = ui.input(|inp| (inp.modifiers.shift, inp.modifiers.command));

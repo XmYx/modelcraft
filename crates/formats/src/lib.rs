@@ -9,6 +9,7 @@
 //! - [`pointcache`]: baked vertex positions per frame (`.mcpc`).
 //! - [`blob`]: the bounded binary mesh encoding used inside projects.
 //! - [`uvlayout`]: a mesh's UV layout as SVG or PNG.
+//! - [`materialx`]: MaterialX surfaces (`.mtlx`) read into a material, through `craft-materialx`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -20,6 +21,8 @@ pub mod gltf_rig;
 pub mod journal;
 pub mod library;
 pub mod material_file;
+pub mod materialx;
+pub mod paint_export;
 pub mod pointcache;
 pub mod project;
 pub mod threemf_write;
