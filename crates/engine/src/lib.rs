@@ -48,6 +48,9 @@ mod spline_bool;
 pub mod stage;
 pub mod trace;
 mod undo;
+mod usd_refs;
+#[cfg(test)]
+mod usd_refs_tests;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
