@@ -21,17 +21,20 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod clips;
 pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod muscle;
 pub mod nurbs_object;
 pub mod nurbs_stitch;
 pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;
+pub mod playback;
 pub mod point_deform;
 pub mod pose;
 pub mod rig;
@@ -169,6 +172,22 @@ pub struct Material {
     /// absorption by distance.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub transmission_depth: f32,
+    /// How much of the light under the surface goes into the object and scatters inside it before
+    /// it comes out (skin, marble, milk, wax); 0 is a plain diffuse surface. Renders only.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub subsurface: f32,
+    /// The colour the object shows from the light scattered inside it.
+    #[serde(default = "default_subsurface_color", skip_serializing_if = "is_default_subsurface_color")]
+    pub subsurface_color: [f32; 3],
+    /// How far light travels inside before it scatters, in scene units (the mean free path).
+    #[serde(default = "default_subsurface_radius", skip_serializing_if = "is_default_subsurface_radius")]
+    pub subsurface_radius: f32,
+    /// Multiplies the distance per colour channel: in skin red travels furthest.
+    #[serde(default = "default_subsurface_scale", skip_serializing_if = "is_default_subsurface_scale")]
+    pub subsurface_radius_scale: [f32; 3],
+    /// Which way light inside scatters: below 0 back, 0 evenly, above 0 onwards (up to ±0.95).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub subsurface_anisotropy: f32,
     /// A node graph that makes the surface's maps (noise, ramps, mixes, pictures); where it links
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +205,24 @@ fn is_zero_f32(v: &f32) -> bool {
 }
 fn default_ior() -> f32 {
     1.5
+}
+fn default_subsurface_color() -> [f32; 3] {
+    [0.8; 3]
+}
+fn is_default_subsurface_color(c: &[f32; 3]) -> bool {
+    *c == default_subsurface_color()
+}
+fn default_subsurface_radius() -> f32 {
+    0.01
+}
+fn is_default_subsurface_radius(v: &f32) -> bool {
+    *v == default_subsurface_radius()
+}
+fn default_subsurface_scale() -> [f32; 3] {
+    [1.0, 0.5, 0.25]
+}
+fn is_default_subsurface_scale(c: &[f32; 3]) -> bool {
+    *c == default_subsurface_scale()
 }
 fn is_default_ior(v: &f32) -> bool {
     *v == 1.5
@@ -207,6 +244,11 @@ impl Default for Material {
             ior: default_ior(),
             transmission_color: white(),
             transmission_depth: 0.0,
+            subsurface: 0.0,
+            subsurface_color: default_subsurface_color(),
+            subsurface_radius: default_subsurface_radius(),
+            subsurface_radius_scale: default_subsurface_scale(),
+            subsurface_anisotropy: 0.0,
             graph: None,
         }
     }
@@ -215,22 +257,46 @@ impl Default for Material {
 /// Ready-made materials. Values are physical where a measurement exists: water's index of
 /// refraction is 1.333 and pure water absorbs red light most (it loses about a third of the red
 /// over a metre and very little blue); sea water also absorbs and scatters towards green.
+///
+/// Skin, marble and milk scatter light inside them by the coefficients Jensen, Marschner, Levoy
+/// and Hanrahan measured ("A Practical Model for Subsurface Light Transport", SIGGRAPH 2001; skin
+/// is their "skin 2", milk "whole milk"), for a scene measured in metres: the subsurface colour and
+/// distances below give back exactly those coefficients, and the base colour (what the viewport
+/// and exported files show) is the light the paper measured coming back.
+/// `craft-render-substances` holds the table; a test in `modelcraft-render` checks these numbers
+/// against it. Jade wax is not a measurement: a green, waxy translucent chosen by eye.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialPreset {
     Water,
     SeaWater,
     ClearGlass,
+    Skin,
+    Marble,
+    Milk,
+    JadeWax,
 }
 
 impl MaterialPreset {
-    pub const ALL: [MaterialPreset; 3] = [MaterialPreset::Water, MaterialPreset::SeaWater, MaterialPreset::ClearGlass];
+    pub const ALL: [MaterialPreset; 7] = [
+        MaterialPreset::Water,
+        MaterialPreset::SeaWater,
+        MaterialPreset::ClearGlass,
+        MaterialPreset::Skin,
+        MaterialPreset::Marble,
+        MaterialPreset::Milk,
+        MaterialPreset::JadeWax,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             MaterialPreset::Water => "water",
             MaterialPreset::SeaWater => "sea_water",
             MaterialPreset::ClearGlass => "clear_glass",
+            MaterialPreset::Skin => "skin",
+            MaterialPreset::Marble => "marble",
+            MaterialPreset::Milk => "milk",
+            MaterialPreset::JadeWax => "jade_wax",
         }
     }
 
@@ -244,6 +310,10 @@ impl MaterialPreset {
             MaterialPreset::Water => "Water",
             MaterialPreset::SeaWater => "Sea water",
             MaterialPreset::ClearGlass => "Clear glass",
+            MaterialPreset::Skin => "Skin",
+            MaterialPreset::Marble => "Marble",
+            MaterialPreset::Milk => "Milk",
+            MaterialPreset::JadeWax => "Jade wax",
         }
     }
 
@@ -251,10 +321,48 @@ impl MaterialPreset {
     /// a material graph is dropped (it would override the preset's numbers).
     pub fn material(self) -> Material {
         let clear = Material { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.0, transmission: 1.0, ..Material::default() };
+        let translucent = Material { metallic: 0.0, subsurface: 1.0, ..Material::default() };
         match self {
             MaterialPreset::Water => Material { ior: 1.333, transmission_color: [0.65, 0.94, 0.97], transmission_depth: 1.0, ..clear },
             MaterialPreset::SeaWater => Material { ior: 1.34, roughness: 0.02, transmission_color: [0.32, 0.78, 0.74], transmission_depth: 1.0, ..clear },
             MaterialPreset::ClearGlass => Material { ior: 1.5, ..clear },
+            MaterialPreset::Skin => Material {
+                base_color: [0.63, 0.44, 0.34, 1.0],
+                roughness: 0.35,
+                ior: 1.3,
+                subsurface_color: [0.779, 0.6224, 0.5291],
+                subsurface_radius: 0.000_906_6,
+                subsurface_radius_scale: [1.0, 0.6645, 0.57],
+                ..translucent
+            },
+            MaterialPreset::Marble => Material {
+                base_color: [0.83, 0.79, 0.75, 1.0],
+                roughness: 0.15,
+                ior: 1.5,
+                subsurface_color: [0.9311, 0.913, 0.8941],
+                subsurface_radius: 0.000_456_2,
+                subsurface_radius_scale: [1.0, 0.8354, 0.729],
+                ..translucent
+            },
+            MaterialPreset::Milk => Material {
+                base_color: [0.91, 0.88, 0.76, 1.0],
+                roughness: 0.1,
+                ior: 1.3,
+                subsurface_color: [0.9532, 0.9389, 0.8694],
+                subsurface_radius: 0.000_392,
+                subsurface_radius_scale: [1.0, 0.7941, 0.6742],
+                ..translucent
+            },
+            MaterialPreset::JadeWax => Material {
+                base_color: [0.35, 0.62, 0.42, 1.0],
+                roughness: 0.3,
+                ior: 1.45,
+                subsurface_color: [0.45, 0.8, 0.55],
+                subsurface_radius: 0.004,
+                subsurface_radius_scale: [0.8, 1.0, 0.7],
+                subsurface_anisotropy: 0.3,
+                ..translucent
+            },
         }
     }
 }
@@ -290,8 +398,9 @@ pub struct SculptLayer {
     /// difference to `positions` is what has been sculpted into it since.
     #[serde(default, skip_serializing_if = "arc_is_empty")]
     pub anchor: Arc<Vec<Vec3>>,
-    /// Set once live detail has changed the triangles: the mesh this layer sculpts instead of
-    /// the step's input (triangles; patches kept, UVs not).
+    /// Set once live detail has changed the triangles (patches kept, UVs not), or lower levels
+    /// were reconstructed under a dense mesh (the coarsest level, with UVs): the mesh this layer
+    /// sculpts instead of the step's input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<Arc<PolyMesh>>,
     /// A patch id for every face of the mesh this layer shows (patches made while sculpting).
@@ -547,6 +656,13 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
     },
+    /// The polygon pen's strip mode: a strip of quads through pairs of points, each quad sharing
+    /// the edge of the pair before it (facing `toward` when it joins no edge).
+    AddQuadStrip {
+        points: Vec<modelcraft_ops::cut::PenPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<Vec3>,
+    },
     /// Retopology: new faces of three or four corners. Corners that are points at the same
     /// position become one new vertex, so the faces of one step join up.
     AddFaces {
@@ -775,6 +891,19 @@ pub enum StepOp {
     SetCornerNormals {
         normals: Arc<Vec<[f32; 3]>>,
     },
+    /// A boolean of the selected faces. Without a `cutter` the selected faces act on the rest of
+    /// the mesh; with one (another object's surface, kept in this mesh's space) the cutter acts
+    /// on the selected faces and the other faces stay as they are. An open cutter stands for the
+    /// side its normals point to; `slice` keeps both sides as separate shells and `caps` closes
+    /// the cut with the cutting faces.
+    BooleanFaces {
+        faces: Vec<u32>,
+        mode: modelcraft_ops::boolean::CutOp,
+        #[serde(default = "yes", skip_serializing_if = "bool_is_true")]
+        caps: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cutter: Option<Arc<PolyMesh>>,
+    },
     /// Lay the selected chains of UV edges on the line between their ends.
     StraightenUvs {
         #[serde(default)]
@@ -917,6 +1046,7 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddQuadStrip { .. } => "Add quad strip",
             StepOp::AddFaces { .. } => "Add faces",
             StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
@@ -956,6 +1086,8 @@ impl StepOp {
             StepOp::SetPositions { .. } => "Transfer positions",
             StepOp::SetCornerNormals { .. } => "Transfer normals",
             StepOp::StraightenUvs { .. } => "Straighten UVs",
+            StepOp::BooleanFaces { cutter: None, .. } => "Boolean with selection",
+            StepOp::BooleanFaces { .. } => "Boolean with object",
         }
     }
     pub fn heap_bytes(&self) -> usize {
@@ -986,10 +1118,11 @@ impl StepOp {
             StepOp::SetPositions { positions } => positions.len() * 12,
             StepOp::SetCornerNormals { normals } => normals.len() * 12,
             StepOp::SlicePlane { faces, .. } => faces.len() * 4,
+            StepOp::BooleanFaces { faces, cutter, .. } => faces.len() * 4 + cutter.as_ref().map_or(0, |c| c.heap_bytes()),
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
-            StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddPolygon { points, .. } | StepOp::AddQuadStrip { points, .. } => points.len() * 16,
             StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
             StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }
