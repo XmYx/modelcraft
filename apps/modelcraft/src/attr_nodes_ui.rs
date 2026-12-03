@@ -265,7 +265,9 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 app.run(c);
             }
         }
-        _ => app.run(Command::Batch { label: Some(tl!("Edit graph nodes")), commands: batch }),
+        _ => {
+            app.run(Command::Batch { label: Some(tl!("Edit graph nodes")), commands: batch });
+        }
     }
 }
 

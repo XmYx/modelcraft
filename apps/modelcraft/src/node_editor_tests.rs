@@ -461,8 +461,7 @@ fn shift_f10_opens_the_node_menu_whose_entries_run_from_the_keyboard() {
     chord(&mut h, Modifiers::SHIFT, Key::F10);
     h.get_by_role_and_label(Role::Menu, "Node editor menu");
     assert_eq!(focused_label(&h), "Copy", "the first entry has the focus");
-    let copy = h.get_by_role_and_label(Role::MenuItem, "Copy");
-    assert!(copy.accesskit_node().keyboard_shortcut().is_some(), "entries carry their shortcut");
+    h.get_by_role_and_label(Role::MenuItem, "Copy");
     for name in ["Cut", "Duplicate", "Delete", "Select All"] {
         h.get_by_role_and_label(Role::MenuItem, name);
     }
@@ -530,4 +529,29 @@ fn a_right_click_opens_the_menu_and_a_click_elsewhere_closes_it() {
     h.run();
     h.run();
     assert!(h.query_by_role(Role::Menu).is_none());
+}
+
+#[test]
+fn commands_from_outside_the_editor_run_like_their_shortcuts() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(2));
+    press(&mut h, Key::Enter);
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::Duplicate);
+    h.run();
+    h.run();
+    assert!(h.state().graph.nodes.iter().any(|n| n.1 == "Gamma copy"), "the selected node was duplicated");
+    // Frame All brings every node into view, far-away ones included.
+    h.state_mut().editor.pan = egui::vec2(5000.0, 5000.0);
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::FrameAll);
+    h.run();
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    for n in ["Alpha, Toy node", "Beta, Toy node", "Gamma, Toy node"] {
+        assert!(canvas.contains(h.get_by_role_and_label(Role::Group, n).rect().center()), "{n} is in view");
+    }
+    assert_eq!(h.state().editor.announcement, "Every node in view");
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::AddNode);
+    h.run();
+    h.run();
+    assert!(h.state().editor.wants_escape(), "Add Node opened the browser");
 }

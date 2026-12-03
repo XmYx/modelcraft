@@ -169,6 +169,22 @@ pub enum Part {
     MenuItem(usize),
 }
 
+/// A node-editor action asked for from outside the editor (a radial menu, a menu bar), run by
+/// [`NodeEditor::command`] on the next frame as if its shortcut had been pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeCommand {
+    /// Open the searchable node browser.
+    AddNode,
+    Delete,
+    Duplicate,
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    /// Pan and zoom so every node is in view.
+    FrameAll,
+}
+
 /// What a context-menu entry does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuAct {
@@ -180,6 +196,7 @@ enum MenuAct {
     SelectAll,
     AddNode,
     ResetView,
+    FrameAll,
     /// Take away the link into this input.
     Unlink(u64, usize),
     /// Start a link from this output.
@@ -232,6 +249,8 @@ pub struct NodeEditor {
     /// Where a box selection started (screen), while Shift-dragging the background.
     boxing: Option<Pos2>,
     menu: Option<Menu>,
+    /// Actions asked for from outside, run on the next frame.
+    queued: Vec<NodeCommand>,
     /// The last announcement, read by screen readers from a live region.
     pub announcement: String,
 }
@@ -249,6 +268,7 @@ impl Default for NodeEditor {
             focus: None,
             boxing: None,
             menu: None,
+            queued: Vec::new(),
             announcement: String::new(),
         }
     }
@@ -342,6 +362,14 @@ impl NodeEditor {
     /// Whether Esc belongs to the editor (a link being made, the browser or a menu open).
     pub fn wants_escape(&self) -> bool {
         self.pending.is_some() || self.browser.is_some() || self.menu.is_some()
+    }
+
+    /// Run `c` on the next frame, as its shortcut would (the selection, the view's middle for
+    /// a paste). For radial menus and other callers outside the editor.
+    pub fn command(&mut self, c: NodeCommand) {
+        if self.queued.len() < 16 {
+            self.queued.push(c);
+        }
     }
 
     /// Every selected node: the shown one first, then the others in id order.
@@ -531,7 +559,6 @@ impl NodeEditor {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         for n in &nodes {
             let p = place(n.id);
-            let base = positions.get(&n.id).copied().unwrap_or([0.0, 0.0]);
             let node_rect = Rect::from_min_size(view.screen(p), Vec2::new(NODE_WIDTH, node_height(n)) * view.zoom);
             let nid = id(Part::Node(n.id));
             let r = ui.interact(node_rect.intersect(rect), nid, Sense::click_and_drag());
@@ -762,6 +789,24 @@ impl NodeEditor {
             };
             self.open_menu(part, at, true);
         }
+        // Actions asked for from outside (a radial menu).
+        for c in std::mem::take(&mut self.queued) {
+            let act = match c {
+                NodeCommand::AddNode => MenuAct::AddNode,
+                NodeCommand::Delete => MenuAct::Delete,
+                NodeCommand::Duplicate => MenuAct::Duplicate,
+                NodeCommand::Copy => MenuAct::Copy,
+                NodeCommand::Cut => MenuAct::Cut,
+                NodeCommand::Paste => MenuAct::Paste,
+                NodeCommand::SelectAll => MenuAct::SelectAll,
+                NodeCommand::FrameAll => MenuAct::FrameAll,
+            };
+            self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
+        }
+        // The editor last focused or under the pointer is the one outside callers act on.
+        if focused_part.is_some() || ui.rect_contains_pointer(rect) {
+            ui.ctx().data_mut(|d| d.insert_temp(active_key(), format!("{salt:?}")));
+        }
         self.menu_ui(ui, salt, rect, graph, &nodes, &links, &titles, limits, &mut edits);
         self.browser_ui(ui, salt, rect, graph, nodes.len(), limits, &mut edits);
         // Tell the app's shortcuts which widget is ours, so its chords stay with the editor.
@@ -877,6 +922,9 @@ impl NodeEditor {
                 if !nodes.is_empty() {
                     out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
                 }
+                if !nodes.is_empty() {
+                    out.push((tl!("Frame All"), None, MenuAct::FrameAll));
+                }
                 out.push((tl!("Reset View"), Some(K::new(Modifiers::NONE, Key::Num0)), MenuAct::ResetView));
             }
             Part::Input(n, k) => {
@@ -963,6 +1011,22 @@ impl NodeEditor {
             }
             MenuAct::AddNode => self.open_browser(rect),
             MenuAct::ResetView => (self.pan, self.zoom) = (Vec2::ZERO, 1.0),
+            MenuAct::FrameAll => {
+                let placed = layout(nodes, links);
+                let mut b: Option<Rect> = None;
+                for n in nodes {
+                    let p = placed.get(&n.id).copied().unwrap_or([0.0, 0.0]);
+                    let r = Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::new(NODE_WIDTH, node_height(n)));
+                    b = Some(b.map_or(r, |b| b.union(r)));
+                }
+                if let Some(b) = b.filter(|b| b.is_finite()) {
+                    let b = b.expand(30.0);
+                    self.zoom = (rect.width() / b.width()).min(rect.height() / b.height()).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+                    // The middle of the nodes at the middle of the view.
+                    self.pan = b.center().to_vec2() - rect.size() / (2.0 * self.zoom);
+                }
+                self.say(tl!("Every node in view"));
+            }
             MenuAct::Unlink(to, input) => {
                 edits.push(Edit::Unlink { to, input });
                 self.say(tl!("Link removed"));
@@ -1163,8 +1227,24 @@ impl NodeEditor {
     }
 }
 
+fn active_key() -> Id {
+    Id::unique("node-editor-active")
+}
+
+/// The node editor that was last focused or under the pointer, for actions from outside it (a
+/// radial menu): Scene, Attribute or Material Nodes, if its window is open.
+pub fn active_mut<'a>(app: &'a mut crate::app::ModelApp, ctx: &egui::Context) -> Option<&'a mut NodeEditor> {
+    let salt = ctx.data(|d| d.get_temp::<String>(active_key()))?;
+    match salt.trim_matches('"') {
+        "scene-nodes" if app.scene_nodes.open => Some(&mut app.scene_nodes.editor),
+        "attr-nodes" if app.attr_nodes.open => Some(&mut app.attr_nodes.editor),
+        "material-canvas" if app.materials.open => Some(&mut app.materials.canvas),
+        _ => None,
+    }
+}
+
 fn focus_key() -> Id {
-    Id::new("node-editor-focus")
+    Id::unique("node-editor-focus")
 }
 
 /// Whether a node editor's canvas, node or port has the keyboard focus: then the editor answers
