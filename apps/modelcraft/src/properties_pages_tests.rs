@@ -58,7 +58,7 @@ fn the_basic_page_renames_and_switches_by_keyboard_one_step_each() {
     assert_eq!(h.state().doc.scene.get(id).unwrap().name, "Crate");
     assert_eq!(h.state().doc.undo.len(), steps + 1);
     press(&mut h, "In renders", Modifiers::NONE, Key::Space);
-    assert!(h.state().doc.scene.get(id).unwrap().tags.iter().any(|t| matches!(t, Tag::Render { visible: false })));
+    assert!(h.state().doc.scene.get(id).unwrap().tags.iter().any(|t| t.hides_from_renders()));
     press(&mut h, "See-through", Modifiers::NONE, Key::Space);
     assert!(h.state().doc.scene.get(id).unwrap().tags.iter().any(|t| matches!(t, Tag::Display { mode: DisplayMode::SeeThrough })));
     press(&mut h, "Display colour: Red", Modifiers::NONE, Key::Enter);

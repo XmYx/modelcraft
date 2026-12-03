@@ -217,7 +217,7 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
     match cmd {
         OrganizeCommand::SetTag { ids, tag } => {
             check_ids(doc, ids)?;
-            let mut tag = tag.clone();
+            let mut tag = tag.clone().sanitized();
             if let Tag::LookAt { target, .. } = &mut tag {
                 need(doc, *target)?;
             }
@@ -227,7 +227,8 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
         }
         OrganizeCommand::RemoveTag { ids, kind } => {
             check_ids(doc, ids)?;
-            let kind = TagKind::from_id(kind).ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}: display, render, protection or look_at")))?;
+            let kind = TagKind::from_id(kind)
+                .ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}: display, render, protection, look_at or smoothing")))?;
             for id in ids {
                 remove_tag(doc, *id, kind)?;
             }

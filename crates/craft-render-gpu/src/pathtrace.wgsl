@@ -50,6 +50,7 @@ struct Params {
     lens: vec4<f32>,          // x: aperture blades (0: round), y: blade turn, z: radial distortion
     white_balance: vec4<f32>, // rgb: gain on every sample
     hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
+    media: vec4<u32>,         // x: media, y: their table in `words`, z: black-body table in `blob`, w: its rows (media.wgsl)
     motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
     links: vec4<u32>,         // light linking and groups: x where the per-light words start in
                               // `words`, y where the per-object link masks start, z how many
@@ -1543,38 +1544,50 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             break;
         }
         let hit = trace_closest(o, d);
-        // A hair fibre in front of the surface (hair.wgsl).
+        var ch = CurveHit(hit.t, 0u, NO_HIT);
         if params.hair.x > 0u {
-            let ch = curves_closest(o, d, hit.t);
-            if ch.slot != NO_HIT {
-                let fb = fibre_at(ch, o, d);
+            ch = curves_closest(o, d, hit.t);
+        }
+        if params.media.x > 0u {
+            // Smoke, fog and fire between here and the nearest surface or fibre (media.wgsl).
+            var glow = vec3<f32>(0.0);
+            let tr = track(o, d, ch.t, &throughput, &glow);
+            var gc = sanitize(glow);
+            if depth > 0u {
+                gc = min(gc, vec3<f32>(clamp_to));
+            }
+            total += gc;
+            deposit(gc, select(0u, route, depth > 0u), vec3<f32>(1.0));
+            if tr.kind == TRACK_ABSORBED {
+                break;
+            }
+            if tr.kind == TRACK_SCATTER {
+                let p = o + d * tr.t;
+                if in_medium {
+                    throughput *= exp(-medium * tr.t);
+                }
                 if first {
                     first = false;
-                    let at = words[params.hair.y + ch.cset * 4u + 3u];
-                    f_albedo = exp(-blob[at].xyz);
-                    f_normal = fb.normal;
-                    f_depth = ch.t;
-                    f_position = fb.p;
+                    f_albedo = tr.albedo;
+                    f_normal = vec3<f32>(0.0);
+                    f_depth = tr.t;
+                    f_position = p;
                     f_has_position = true;
                 }
-                if depth == params.max_depth || last {
+                if depth == params.max_depth {
                     break;
                 }
-                // Light passes: hair is specular, as on the CPU.
+                // Light passes: light scattered by a medium is diffuse, as on the CPU.
                 if depth == 0u {
-                    route = 2u;
+                    route = 1u;
                 }
-                let step = fibre_step(ch.cset, fb, d);
-                let added = min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
+                let ms = medium_step(p, d, tr.anisotropy);
+                let added = min(sanitize(throughput * ms.direct), vec3<f32>(clamp_to));
                 total += added;
                 deposit(added, route, vec3<f32>(1.0));
-                deposit_group(added, step.info);
+                deposit_group(added, ms.info);
                 came_from = NO_HIT;
-                if !(step.pdf > 0.0) {
-                    break;
-                }
-                throughput *= step.weight;
-                prev_pdf = step.pdf;
+                prev_pdf = ms.pdf;
                 if depth >= params.roulette_start {
                     let q = min(max3(throughput), 0.95);
                     if q <= 0.0 || next1() >= q {
@@ -1585,11 +1598,56 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 if !finite3(throughput) {
                     break;
                 }
-                o = step.o;
-                d = step.d;
+                o = p;
+                d = ms.wi;
                 depth += 1u;
                 continue;
             }
+        }
+        // A hair fibre in front of the surface (hair.wgsl).
+        if ch.slot != NO_HIT {
+            let fb = fibre_at(ch, o, d);
+            if first {
+                first = false;
+                let at = words[params.hair.y + ch.cset * 4u + 3u];
+                f_albedo = exp(-blob[at].xyz);
+                f_normal = fb.normal;
+                f_depth = ch.t;
+                f_position = fb.p;
+                f_has_position = true;
+            }
+            if depth == params.max_depth || last {
+                break;
+            }
+            // Light passes: hair is specular, as on the CPU.
+            if depth == 0u {
+                route = 2u;
+            }
+            let step = fibre_step(ch.cset, fb, d);
+            let added = min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
+            total += added;
+            deposit(added, route, vec3<f32>(1.0));
+            deposit_group(added, step.info);
+            came_from = NO_HIT;
+            if !(step.pdf > 0.0) {
+                break;
+            }
+            throughput *= step.weight;
+            prev_pdf = step.pdf;
+            if depth >= params.roulette_start {
+                let q = min(max3(throughput), 0.95);
+                if q <= 0.0 || next1() >= q {
+                    break;
+                }
+                throughput /= q;
+            }
+            if !finite3(throughput) {
+                break;
+            }
+            o = step.o;
+            d = step.d;
+            depth += 1u;
+            continue;
         }
         if hit.slot == NO_HIT {
             if first {
@@ -1758,7 +1816,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                         if !ls.delta && params.strategy == 0u {
                             w = power_heuristic(ls.pdf, fe.w);
                         }
-                        let added = min(sanitize(throughput * fe.rgb * ls.radiance * (w / ls.pdf)), vec3<f32>(clamp_to));
+                        let through = shadow_media(p, ls.wi, ls.distance);
+                        let added = min(sanitize(throughput * fe.rgb * through * ls.radiance * (w / ls.pdf)), vec3<f32>(clamp_to));
                         total += added;
                         deposit(added, select(route, 3u, depth == 0u), share);
                         deposit_group(added, info);
