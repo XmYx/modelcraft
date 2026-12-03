@@ -128,7 +128,7 @@ pub fn view(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64, t1
     });
     let strips: Vec<_> = app.doc.scene.anim.clips.strips.iter().take(MAX_ROWS).cloned().collect();
     if strips.is_empty() {
-        ui.label(RichText::new(tl!("No strips. Select animated objects and make a clip; place clips again with Add Strip.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No strips. Select animated objects and make a clip; place clips again with Add Strip.")).color(theme::text_dim()));
         return;
     }
     egui::ScrollArea::vertical().id_salt("clip-strips").show(ui, |ui| {
@@ -145,10 +145,10 @@ pub fn view(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64, t1
             let end = s.end(clip.length()) - s.start + start;
             let left = x_of(start).max(row.left());
             let bar = Rect::from_min_max(Pos2::new(left, row.top() + 2.0), Pos2::new(x_of(end).min(row.right()).max(left + 2.0), row.bottom() - 2.0));
-            let fill = if s.mute { theme::TEXT_DIM.gamma_multiply(0.3) } else { theme::ACCENT.gamma_multiply(0.45) };
+            let fill = if s.mute { theme::text_dim().gamma_multiply(0.3) } else { theme::accent().gamma_multiply(0.45) };
             let painter = ui.painter_at(row);
             painter.rect_filled(bar, 3.0, fill);
-            painter.rect_stroke(bar, 3.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+            painter.rect_stroke(bar, 3.0, Stroke::new(1.0, theme::accent()), StrokeKind::Inside);
             painter.text(bar.left_center() + vec2(4.0, 0.0), egui::Align2::LEFT_CENTER, &clip.name, egui::FontId::proportional(11.0), Color32::WHITE);
             let bar_name = crate::tlf!("{name} on the timeline", name = name);
             ui.ctx().accesskit_node_builder(resp.id, |n| n.set_label(bar_name));
