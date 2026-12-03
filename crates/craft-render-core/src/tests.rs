@@ -750,3 +750,34 @@ fn white_balance_scales_every_sample_by_its_gain() {
         }
     }
 }
+
+/// An object that moved since the previous frame fills the motion image under a still camera;
+/// the still background does not.
+#[test]
+fn object_motion_fills_the_motion_image_under_a_still_camera() {
+    use crate::shapes::{quad, uv_sphere};
+    use glam::{Mat4, Vec3};
+    let build = |moved: bool| {
+        let mut b = crate::SceneBuilder::new();
+        let m = b.add_material(crate::Material::diffuse(Vec3::splat(0.5))).unwrap();
+        b.add_mesh(&quad(Vec3::new(-5.0, -5.0, -2.0), Vec3::X * 10.0, Vec3::Y * 10.0), Mat4::IDENTITY, m).unwrap();
+        let ball = b.add_mesh(&uv_sphere(Vec3::ZERO, 0.8, 24, 12), Mat4::IDENTITY, m).unwrap();
+        if moved {
+            // It was 0.5 to the left a frame ago.
+            b.set_object_motion(ball, Mat4::from_translation(Vec3::new(-0.5, 0.0, 0.0)));
+        }
+        b.set_environment(Vec3::ONE);
+        b.set_camera(crate::Camera { eye: Vec3::new(0.0, 0.0, 6.0), target: Vec3::ZERO, fov_y: 40f32.to_radians(), ..crate::Camera::default() });
+        Arc::new(b.build())
+    };
+    let settings = RenderSettings { width: 32, height: 32, ..RenderSettings::default() };
+    let film = render_image(build(true), settings, 4).unwrap();
+    let k = 1.0 / film.samples as f32;
+    let (centre, corner) = (film.motion[16 * 32 + 16], film.motion[32 + 1]);
+    // 0.5 at distance 6 with a 40° view across 32 pixels: about 3.6 pixels to the right.
+    assert!(centre[0] * k > 2.5 && centre[0] * k < 5.0 && (centre[1] * k).abs() < 0.5, "{centre:?}");
+    assert!((corner[0] * k).abs() < 1e-3, "the wall stayed: {corner:?}");
+    // Nothing moved and no previous camera: no motion at all.
+    let still = render_image(build(false), settings, 4).unwrap();
+    assert!(still.motion.iter().all(|m| m[0] == 0.0 && m[1] == 0.0));
+}

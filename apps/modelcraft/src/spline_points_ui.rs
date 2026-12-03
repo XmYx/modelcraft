@@ -79,7 +79,7 @@ fn commit(app: &mut ModelApp, resp: &egui::Response, id: ObjectId, spline: &Spli
 /// The Points section of a spline object's Properties.
 pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(spline) = spline_of(app, id) else { return };
-    egui::CollapsingHeader::new(tl!("Points")).id_salt(("spline-points", id.0)).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Points")).id_salt(("spline-points", id.0)).default_open(true).show(ui, |ui| {
         ui.horizontal(|ui| {
             let on = app.spline.pen_on();
             if ui.selectable_label(on, tl!("Pen Tool")).clicked() {

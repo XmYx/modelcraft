@@ -65,3 +65,21 @@ fn appearance_switches_to_light_and_another_theme_by_keyboard_and_back_to_the_su
     assert_eq!(h.state().shown.appearance.mode, craft_theme::Mode::Dark);
     assert!(h.ctx.global_style().visuals.dark_mode);
 }
+
+#[test]
+fn sections_read_their_title_and_open_and_close_by_keyboard() {
+    let mut h = harness();
+    crate::ui_tests::palette(&mut h, "Add Cube");
+    // The header shows its title in small capitals; its accessible name is the title as written.
+    assert!(h.query_by_label("TRANSFORM").is_none());
+    h.get_by_label("Transform").focus();
+    h.run();
+    let shown = |h: &Harness<'static, ModelApp>| h.query_by_label("Position").is_some();
+    assert!(shown(&h), "Transform starts open");
+    h.key_press(Key::Space);
+    h.run();
+    assert!(!shown(&h), "Space closes the section");
+    h.key_press(Key::Space);
+    h.run();
+    assert!(shown(&h), "and opens it again");
+}

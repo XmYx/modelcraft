@@ -209,7 +209,7 @@ pub fn extrude_faces_with(m: &PolyMesh, faces: &[u32], opts: &ExtrudeOptions) ->
 }
 
 /// UVs of wall row `r` of `rows` along half-edge `h`: the edge's own UVs, stepping down.
-fn wall_uvs(m: &PolyMesh, h: u32, r: usize, rows: usize) -> Vec<Vec2> {
+pub(crate) fn wall_uvs(m: &PolyMesh, h: u32, r: usize, rows: usize) -> Vec<Vec2> {
     let (ua, ub) = (m.uv(h), m.uv(m.next(h)));
     let step = Vec2::new(0.0, 0.05 / rows as f32);
     let (lo, hi) = (step * r as f32, step * (r + 1) as f32);
@@ -287,6 +287,71 @@ pub fn extrude_edges(m: &PolyMesh, edges: &[u32], distance: f32, lift: f32) -> O
         p.patch = m.patch(f);
         polys.push(p);
     }
+    rebuild(pos, polys)
+}
+
+/// Extrude vertices: each selected vertex is pulled out into a spike. The edges that meet at it
+/// are cut `width` from it (at most 0.45 of the shortest of them), every face around it gives up
+/// that corner, and the gap is filled with a fan of triangles up to the vertex itself, moved
+/// `distance` along its normal. A polygon mesh has no loose edges, so this is how a single point
+/// is extruded; vertices on the border work too and leave the fan open on that side.
+pub fn extrude_vertices(m: &PolyMesh, verts: &[u32], width: f32, distance: f32) -> OpResult {
+    if !width.is_finite() || !distance.is_finite() || width <= 0.0 {
+        return Ok(m.clone());
+    }
+    let sel: HashSet<u32> = clean_selection(verts, m.vertex_count()).into_iter().filter(|v| m.vertex_faces(*v).next().is_some()).collect();
+    if sel.is_empty() {
+        return Ok(m.clone());
+    }
+    let normals = m.vertex_normals();
+    let mut pos = m.positions().to_vec();
+    let uv_mode = m.has_uvs();
+    let limit = |v: u32| m.vertex_neighbors(v).map(|w| m.position(v).distance(m.position(w))).fold(f32::MAX, f32::min) * 0.45;
+    // The cut point on edge `e` near vertex `v`.
+    let mut cuts: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut cut = |v: u32, h: u32, pos: &mut Vec<Vec3>| -> u32 {
+        *cuts.entry((v, m.edge_of(h))).or_insert_with(|| {
+            let x = if m.origin(h) == v { m.dest(h) } else { m.origin(h) };
+            let (pv, px) = (m.position(v), m.position(x));
+            push(pos, pv + (px - pv).normalize_or_zero() * width.min(limit(v)))
+        })
+    };
+    let mut polys = Vec::with_capacity(m.face_count());
+    let mut spikes: Vec<Polygon> = Vec::new();
+    for f in 0..m.face_count() as u32 {
+        let mut vs = Vec::new();
+        let mut uvs: Vec<Vec2> = Vec::new();
+        for h in m.face_half_edges(f) {
+            let v = m.origin(h);
+            let uv = m.uv(h);
+            if sel.contains(&v) {
+                let (a, b) = (cut(v, m.prev(h), &mut pos), cut(v, h, &mut pos));
+                vs.extend([a, b]);
+                uvs.extend([uv, uv]);
+                // The face runs a -> b, so its spike triangle runs b -> a -> the tip.
+                let mut t = Polygon::new(vec![b, a, v]);
+                t.uvs = uv_mode.then_some(vec![uv; 3]);
+                t.patch = m.patch(f);
+                spikes.push(t);
+            } else {
+                vs.push(v);
+                uvs.push(uv);
+            }
+        }
+        let mut p = Polygon::new(vs);
+        p.uvs = uv_mode.then_some(uvs);
+        p.patch = m.patch(f);
+        polys.push(p);
+    }
+    if polys.len().saturating_add(spikes.len()) > crate::MAX_RESULT_FACES {
+        return Err(OpError::TooLarge(polys.len().saturating_add(spikes.len())));
+    }
+    for v in &sel {
+        if let (Some(p), Some(n)) = (pos.get_mut(*v as usize), normals.get(*v as usize)) {
+            *p += n.normalize_or_zero() * distance;
+        }
+    }
+    polys.extend(spikes);
     rebuild(pos, polys)
 }
 
@@ -426,5 +491,43 @@ mod tests {
         let m = extrude_edges(&g, &border, 0.3, 0.0).unwrap();
         let open = (0..m.edge_count() as u32).filter(|e| m.is_boundary_edge(*e)).count();
         assert_eq!(open, 8, "the new border has the same number of edges");
+    }
+
+    #[test]
+    fn a_vertex_extrudes_into_a_spike() {
+        let c = cube();
+        let v = 0u32;
+        let n = c.vertex_normals()[v as usize];
+        let start = c.position(v);
+        let m = extrude_vertices(&c, &[v], 0.5, 1.0).unwrap();
+        assert!(closed(&m));
+        assert_eq!(euler(&m), 2);
+        // Three faces meet at a cube corner: three cut points and three spike triangles.
+        assert_eq!((m.vertex_count(), m.face_count()), (8 + 3, 6 + 3));
+        assert!(m.position(v).distance(start + n * 1.0) < 1e-5, "the tip moved along the normal");
+        // Every face around the tip is a triangle of the spike.
+        assert!(m.vertex_faces(v).all(|f| m.face_vertices(f).count() == 3));
+        // A grid's inner vertex and a border vertex both work.
+        let g = grid();
+        let mid = (0..g.vertex_count() as u32).find(|v| g.position(*v).length() < 1e-5).unwrap();
+        let border = (0..g.vertex_count() as u32).find(|v| g.is_boundary_vertex(*v)).unwrap();
+        let s = extrude_vertices(&g, &[mid, border], 0.3, 0.5).unwrap();
+        s.validate().unwrap();
+        assert!((s.position(mid).y - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn vertex_extrusion_survives_hostile_input() {
+        let c = cube();
+        assert_eq!(extrude_vertices(&c, &[0], f32::NAN, 1.0).unwrap(), c);
+        assert_eq!(extrude_vertices(&c, &[0], 0.5, f32::INFINITY).unwrap(), c);
+        assert_eq!(extrude_vertices(&c, &[0], -1.0, 1.0).unwrap(), c);
+        assert_eq!(extrude_vertices(&c, &[u32::MAX, 99], 0.5, 1.0).unwrap(), c);
+        // A huge width is held to under half of the shortest edge, so neighbours never cross.
+        let all: Vec<u32> = (0..8).collect();
+        let m = extrude_vertices(&c, &all, 1e9, 0.5).unwrap();
+        assert!(closed(&m));
+        assert_eq!(m.face_count(), 6 + 24);
+        assert!(m.positions().iter().all(|p| p.is_finite()));
     }
 }
