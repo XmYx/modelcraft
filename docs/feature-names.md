@@ -117,6 +117,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Read the field: Now, Delayed, Trail, Frozen; Delay (seconds), Soften over (seconds), Trail since (seconds), Frozen at (seconds) | the delay and freeze field layers | Plain time words; the reference's layer names are not used as labels | Use |
 | Clones, Clone generator; layouts Linear, Radial, Grid, Scatter, Surface, Vertices, Along a Spline, Pieces; Move by: Each piece (letter), Words, Lines; Start along the spline, End along the spline, Turn along the curve | the cloner object and its modes | Plain descriptive words. The reference's object name, its motion-graphics brand and "honeycomb" are not used as labels (the internal command id `add_cloner` is not a label) | Use |
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
+| Add Simulation, Cloth, Hair (context-menu submenus) | the object context menu's simulation and hair groups | Generic words; no reference product's menu or module names | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
 | Particles hit each other | particles colliding with one another | Generic words | Use |

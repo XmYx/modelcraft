@@ -1247,7 +1247,8 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         );
     }
     if crate::view_header::axes_of(app, i) {
-        axis_triad(&painter, &cam, rect);
+        // A navigation aid as well: each axis end turns the view to look along it.
+        crate::nav_triad::show(app, ui, i, rect);
     }
     // Component points; with soft selection on, each is coloured by its weight.
     let soft_w = if app.workspace.models() { crate::soft_ui::weights(app) } else { None };
@@ -1319,17 +1320,6 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     }
     if app.doc.sculpt.is_none() && app.workspace == Workspace::Sculpt {
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::text_dim());
-    }
-}
-
-fn axis_triad(painter: &egui::Painter, cam: &Camera, rect: Rect) {
-    let o = rect.left_bottom() + egui::vec2(34.0, -34.0);
-    let view = cam.view();
-    for (ax, c, n) in [(Vec3::X, theme::axis_x(), "X"), (Vec3::Y, theme::axis_y(), "Y"), (Vec3::Z, theme::axis_z(), "Z")] {
-        let v = view.transform_vector3(ax);
-        let e = o + egui::vec2(v.x, -v.y) * 22.0;
-        painter.line_segment([o, e], Stroke::new(2.0, c));
-        painter.text(e, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(10.0), c);
     }
 }
 
