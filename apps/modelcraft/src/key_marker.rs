@@ -230,3 +230,46 @@ fn draw(ui: &Ui, c: Pos2, state: KeyState, lit: bool) {
         }
     }
 }
+
+/// The value a field's context menu copied (Copy Value), for Paste Value on another field.
+fn copied_id() -> Id {
+    Id::unique("modelcraft-field-copied-value")
+}
+
+/// The context menu of a keyable field (right click, or the Menu key or Shift+F10 on it): key or
+/// unkey it here, show its curve, copy its value and paste one, remove its formula. Every entry
+/// is queued like a marker press and runs at the end of the panel as one undo step.
+pub(crate) fn field_menu(ui: &Ui, r: &egui::Response, path: &str, value: f32) {
+    let Some(scope) = scope(ui).filter(|s| s.valid.contains(path)) else { return };
+    let state = scope.states.get(path).copied().unwrap_or(KeyState::Plain);
+    let has_formula = scope.formulas.contains_key(path);
+    let copied: Option<f32> = ui.ctx().data(|d| d.get_temp(copied_id()));
+    crate::context_menu::attach(ui, r, |ui| {
+        let key = if state == KeyState::Keyed { tl!("Remove Key") } else { tl!("Set Key") };
+        if ui.button(key).clicked() {
+            scope.press(Press::Toggle(path.to_string()));
+            ui.close();
+        }
+        if state != KeyState::Plain && ui.button(tl!("Show Curve")).clicked() {
+            scope.press(Press::ShowCurve(path.to_string()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button(tl!("Copy Value")).clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(copied_id(), value));
+            ui.ctx().copy_text(format!("{value}"));
+            ui.close();
+        }
+        if let Some(v) = copied
+            && v.is_finite()
+            && ui.button(crate::tlf!("Paste Value ({value})", value = format!("{v:.3}"))).clicked()
+        {
+            scope.press(Press::Value(path.to_string(), f64::from(v)));
+            ui.close();
+        }
+        if has_formula && ui.button(tl!("Remove Formula")).clicked() {
+            scope.press(Press::Formula(path.to_string(), String::new()));
+            ui.close();
+        }
+    });
+}
