@@ -15,6 +15,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Patches | polygon groups / face sets | Generic geometry term in this sense; product terms avoided | Use |
 | Stamp; Stamp picture, Import Stamp Picture | brush alpha; an imported alpha image | Generic | Use |
 | Detail levels | multiresolution / subdivision levels in sculpting | Generic words | Use |
+| Reconstruct lower levels | rebuilding the lower subdivision levels of a dense mesh | Generic words; product names avoided | Use |
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
@@ -70,8 +71,10 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
+| Add Muscle Between Selected, thickness, bulge, slide, Use Current Length as Rest | muscle systems, skin sliding | Generic words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
@@ -176,6 +179,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Bake Maps; Cage distance, Ray distance; Cavity | map baking, bake cages, cavity maps | Generic words for what they do; the reference products' bake dialog and map names avoided | Use |
 | Spline; Circle, Rectangle, Star, N-Side, Arc, Helix (spline kinds); Intermediate points, Fixed steps, Uniform length, Adaptive, Tolerance, Largest turn (tessellation) | spline objects and their primitives | Plain geometry words; the references' "Points", "Intermediate points" and primitive names are generic nouns, no product term (such as their object type name) is used as a label | Use |
 | Pen Tool; Point, Handle in, Handle out, Handles (Free, Aligned, Mirrored, Smooth), Curve type (Polyline, Bezier, B-spline), Closed, Add Point, Insert Point, Delete Points | spline drawing and point editing | Plain drawing words; the references' pen and tangent terms are generic craft terms, no product tool name is used | Use |
+| Quad Strip Pen, Quad strip (points in pairs); Select All Points, Select No Points, Invert Point Selection, Move Points by Numbers, Move by | drawing a strip of connected quads; selecting and moving spline points | Generic geometry words ("quad strip" is a long-standing graphics term); the references' quad-drawing tool names avoided | Use |
 | Extrude, Revolve, Loft, Sweep (spline generators); Cap at the start, Cap at the end, Scale at the end, Twist, Roll at the start, Smooth through the curves | surfaces from splines | Plain geometry verbs; the references' own object names for lathing ("Lathe") and their NURBS variants are not used as labels | Use |
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
@@ -188,3 +192,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Reference File…, Reload References, Make Reference Local, Show Reference as Boxes, Unload Reference (proxies) | file referencing, external references and stand-ins | Generic words ("reference", "proxy" in its plain sense); the references' own product terms for referenced scenes are not used as labels | Use |
 | Subdivide Smooth Cages on the GPU | drawing subdivided cages with the graphics card | Plain description | Use |
 | Live Link; Send to Live Link, Follow Referenced File, Follow changes to the file | links between applications | Generic words; the references' own bridge product names are not used | Use |
+| Subsurface, Subsurface colour, Subsurface distance, Distance by colour, Scatter direction; Material Preset: Skin, Marble, Milk, Jade wax | subsurface scattering weight, colour, radius, radius scale and anisotropy in production surface shaders; ready-made translucent materials | Generic words ("subsurface scattering" is the optics term); the reference products' parameter names (radius, scale, anisotropy) avoided as labels; preset names are the substances | Use |
