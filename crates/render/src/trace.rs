@@ -9,10 +9,12 @@
 use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
-use craft_render_core::{Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError};
+use craft_render_core::{
+    Camera as TraceCamera, Light as TraceLight, LightLink, LinkCap, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError,
+};
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
-use modelcraft_scene::stage::{AreaShape, LightKind, Placement};
+use modelcraft_scene::stage::{AreaShape, LightData, LightKind, LinkMode, Placement};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene};
 use std::sync::Arc;
 
@@ -366,7 +368,7 @@ pub fn compile_graph(
 }
 
 /// An image of a graph's map for the path tracer.
-fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
+pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
     let values: Vec<f32> = map.rgb.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
     Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()).ok()
 }
@@ -472,6 +474,12 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         transmission_weight: m.transmission,
         transmission_color: Vec3::from_array(m.transmission_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 })),
         transmission_depth: if m.transmission_depth.is_finite() { m.transmission_depth.clamp(0.0, 1.0e6) } else { 0.0 },
+        // Light scattered inside (random walks); the engine clamps every value to its range.
+        subsurface_weight: m.subsurface,
+        subsurface_color: Vec3::from_array(m.subsurface_color),
+        subsurface_radius: m.subsurface_radius,
+        subsurface_radius_scale: Vec3::from_array(m.subsurface_radius_scale),
+        subsurface_anisotropy: m.subsurface_anisotropy,
         coat_weight: m.coat,
         coat_roughness: m.coat_roughness,
         fuzz_weight: m.sheen,
@@ -596,7 +604,7 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
-fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
     let mut converted = trace_material(&object.material);
     if options.linked_materials
         && let Some(path) = &object.material.linked
@@ -610,6 +618,15 @@ fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: 
         log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
     }
     converted
+}
+
+/// Give a render object what the scene object's Render tag says: which rays see it, whether it is
+/// a matte, and its object ID (the tag's, else `fallback_id`, so all clones of one generator
+/// share one ID).
+fn apply_render_tag(b: &mut SceneBuilder, scene: &Scene, id: ObjectId, object: u32, fallback_id: u32) {
+    let (camera, reflections, shadows, matte, tag_id) = scene.render_visibility(id);
+    b.set_object_visibility(object, craft_render_core::ObjectVisibility { camera, secondary: reflections, shadows, matte });
+    b.set_object_id(object, if tag_id != 0 { tag_id } else { fallback_id });
 }
 
 /// Build the scene the path tracer renders. Call `Document::sync_sculpt` first so an open sculpt
@@ -627,6 +644,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
+    // The render objects each scene object became, for light linking.
+    let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
         let mesh = eval.evaluate(scene, id).mesh;
@@ -640,6 +659,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
         let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;
+        objects.entry(id).or_default().push(object);
+        apply_render_tag(&mut b, scene, id, object, object.saturating_add(1));
         if let Some(m) = to_previous(options, id, world) {
             b.set_object_motion(object, m);
         }
@@ -671,8 +692,24 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         // colour map) the way the viewport does.
         let converted = full_material(owner, options, &mut b);
         let material = b.add_material(converted.clone())?;
+        // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
+        let mut first_clone: Option<u32> = None;
         let data = trace_mesh(&inst.source);
+        // Each clone is still a copy of its source here (until the path tracer instances them):
+        // refuse a generator that cannot fit before copying any of it, and say which one.
+        let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
+        if b.triangle_count().saturating_add(copies) > craft_render_core::scene::MAX_TRIANGLES {
+            log::warn!(
+                "{}: {} clones of {} triangles are too many for the path tracer until it renders clones as instances; use fewer clones or a lighter source",
+                object.name,
+                inst.clones.instances.len(),
+                inst.source.triangle_count()
+            );
+            return Err(SceneError::TooManyTriangles);
+        }
         let world = scene.world_matrix(id);
+        // Particles drawn as cards turn to face the render camera.
+        let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
         // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
         let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
@@ -692,7 +729,12 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
-            let object = b.add_mesh(&data, world * c.matrix, m)?;
+            let placed = world * c.matrix;
+            let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
+            let object = b.add_mesh(&data, placed, m)?;
+            objects.entry(id).or_default().push(object);
+            let shared = *first_clone.get_or_insert(object.saturating_add(1));
+            apply_render_tag(&mut b, scene, id, object, shared);
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);
@@ -741,7 +783,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             b.add_mesh(&quad(pos - u * half - v * half, v * (2.0 * half), u * (2.0 * half)), Mat4::IDENTITY, key)?;
         }
     }
-    add_scene_lights(&mut b, scene, &scene_lights, options)?;
+    add_scene_lights(&mut b, scene, &scene_lights, options, &objects)?;
     b.set_camera(export_camera(scene, camera, options));
     Ok(b)
 }
@@ -765,25 +807,63 @@ fn scaled(image: &Image, power: Vec3) -> Image {
 /// circle by under a percent (the inscribed polygon's area is 0.25 % short at 64).
 const AREA_SEGMENTS: u32 = 64;
 
+/// A light object's link and group for the renderer: its listed scene objects become the render
+/// objects they were exported as (objects that render nothing drop out). Over the engine's caps
+/// the link or group is dropped with a warning.
+fn light_tag(b: &mut SceneBuilder, name: &str, light: &LightData, objects: &std::collections::HashMap<ObjectId, Vec<u32>>) -> craft_render_core::LightTag {
+    let listed = || light.link_objects.iter().filter_map(|o| objects.get(o)).flatten().copied().collect::<Vec<u32>>();
+    let link = match light.link {
+        LinkMode::All => LightLink::All,
+        LinkMode::Include => LightLink::Include(listed()),
+        LinkMode::Exclude => LightLink::Exclude(listed()),
+    };
+    let (tag, capped) = b.light_tag(&light.group, &link);
+    for cap in capped {
+        match cap {
+            LinkCap::TooManyGroups => {
+                log::warn!("{name}: more than {} light groups; its light is in none", craft_render_core::MAX_LIGHT_GROUPS)
+            }
+            LinkCap::TooManyLinkedLights => {
+                log::warn!("{name}: more than {} linked lights; it lights every object", craft_render_core::MAX_LINKED_LIGHTS)
+            }
+        }
+    }
+    tag
+}
+
 /// The scene's light objects as engine lights: points, spots and suns as analytic lights, an area
-/// light as a glowing rectangle, disk or sphere, a dome as the environment.
-fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], options: &ExportOptions) -> Result<(), SceneError> {
+/// light as a glowing rectangle, disk or sphere, a dome as the environment. Each carries its light
+/// link and group (`objects`: the render objects each scene object became).
+fn add_scene_lights(
+    b: &mut SceneBuilder,
+    scene: &Scene,
+    lights: &[ObjectId],
+    options: &ExportOptions,
+    objects: &std::collections::HashMap<ObjectId, Vec<u32>>,
+) -> Result<(), SceneError> {
     for id in lights {
-        let Some(ObjectKind::Light { light }) = scene.get(*id).map(|o| &o.kind) else { continue };
+        let Some(object) = scene.get(*id) else { continue };
+        let ObjectKind::Light { light } = &object.kind else { continue };
         let light = light.sanitized();
+        let tag = light_tag(b, &object.name, &light, objects);
         let power = light.power();
         let world = scene.world_matrix(*id);
         let place = Placement::of(world);
         match light.kind {
-            LightKind::Point => b.add_light(TraceLight::Point { position: place.eye, intensity: power })?,
-            LightKind::Spot => b.add_light(TraceLight::Spot {
-                position: place.eye,
-                direction: place.forward,
-                intensity: power,
-                cone_angle: (light.spread * 0.5).to_radians(),
-                blend: light.softness,
-            })?,
-            LightKind::Sun => b.add_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() })?,
+            LightKind::Point => b.add_tagged_light(TraceLight::Point { position: place.eye, intensity: power }, tag)?,
+            LightKind::Spot => b.add_tagged_light(
+                TraceLight::Spot {
+                    position: place.eye,
+                    direction: place.forward,
+                    intensity: power,
+                    cone_angle: (light.spread * 0.5).to_radians(),
+                    blend: light.softness,
+                },
+                tag,
+            )?,
+            LightKind::Sun => {
+                b.add_tagged_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() }, tag)?
+            }
             LightKind::Area => {
                 let flat = light.shape == AreaShape::Rectangle;
                 if power.max_element() <= 0.0 || light.size <= 0.0 || (flat && light.height <= 0.0) {
@@ -799,18 +879,21 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
                     AreaShape::Disk => disk(Vec3::ZERO, Vec3::NEG_Z, light.size * 0.5, AREA_SEGMENTS),
                     AreaShape::Sphere => uv_sphere(Vec3::ZERO, light.size * 0.5, AREA_SEGMENTS, AREA_SEGMENTS / 2),
                 };
-                b.add_mesh(&mesh, world, material)?;
+                let panel = b.add_mesh(&mesh, world, material)?;
+                b.set_object_light(panel, tag);
             }
             LightKind::Sky => {
                 // The sun comes from where the object's arrow points away from.
                 let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
                 let tint = Vec3::from_array(light.color);
                 b.set_environment_map(scaled(&sky.bake(256), tint), 0.0);
+                b.set_environment_tag(tag);
                 if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
-                    b.add_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius })?;
+                    b.add_tagged_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius }, tag)?;
                 }
             }
             LightKind::Dome => {
+                b.set_environment_tag(tag);
                 let picture = light.image.as_deref().filter(|_| options.linked_materials).and_then(|path| match load_panorama(path) {
                     Ok(image) => Some(image),
                     Err(e) => {
@@ -838,6 +921,29 @@ mod sample_mcmat_tests;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_render_tag_reaches_the_path_tracer_as_visibility_and_an_object_id() {
+        use modelcraft_scene::{ObjectKind, Primitive, Source, Tag};
+        let mut scene = Scene::default();
+        let add = |scene: &mut Scene, name: &str| {
+            let primitive = Primitive::default_of("cube").unwrap();
+            scene.add(name, ObjectKind::Mesh { source: Source::Primitive { primitive }, steps: Vec::new() }, None).unwrap()
+        };
+        let plain = add(&mut scene, "Plain");
+        let tagged = add(&mut scene, "Tagged");
+        scene.edit(tagged).unwrap().tags.push(Tag::Render { visible: true, camera: false, reflections: true, shadows: false, matte: true, object_id: 7 });
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        let t = export_scene(&scene, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+        let order = renderable(&scene);
+        let (p, q) = (order.iter().position(|i| *i == plain).unwrap() as u32, order.iter().position(|i| *i == tagged).unwrap() as u32);
+        let v = t.visibility_of(q);
+        assert!(!v.camera && v.secondary && !v.shadows && v.matte, "{v:?}");
+        assert_eq!(t.id_of(q), 7);
+        let v = t.visibility_of(p);
+        assert!(v.camera && v.secondary && v.shadows && !v.matte, "an untagged object is seen everywhere");
+        assert_eq!(t.id_of(p), p + 1, "an untagged object is numbered by its order");
+    }
 
     /// An OpenEXR panorama is read as linear colour; a damaged or oversized one is an error.
     #[test]
@@ -1234,6 +1340,53 @@ mod tests {
         }
     }
 
+    /// Light linking and light groups from the scene's light objects to the renderer, on the CPU
+    /// and the GPU: a spot kept off the floor adds nothing to it, a point light in another group
+    /// lights it, and the groups add up to the picture.
+    #[test]
+    fn light_links_and_groups_reach_the_renderer_on_cpu_and_gpu() {
+        use modelcraft_scene::Transform;
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut scene = spot_scene(100.0);
+        let floor = scene.objects().iter().find(|o| o.name == "Floor").map(|o| o.id).unwrap();
+        let lamp = scene.lights()[0];
+        if let ObjectKind::Light { light } = &mut scene.edit(lamp).unwrap().kind {
+            light.link = LinkMode::Exclude;
+            light.link_objects = vec![floor];
+            light.group = "key".into();
+        }
+        let fill = scene.add("Fill", ObjectKind::Light { light: LightData { group: "fill".into(), ..LightData::of(LightKind::Point) } }, None).unwrap();
+        scene.edit(fill).unwrap().transform = Transform { translation: Vec3::new(0.5, 2.0, 0.0), ..Transform::default() };
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let t = export_scene(&scene, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.links.group_names, ["key", "fill"]);
+        assert_eq!(t.links.object_mask, vec![1], "the floor (render object 0) is kept from the first linked light");
+        let settings = RenderSettings { width: 16, height: 16, ..RenderSettings::default() };
+        let check = |f: &craft_render_core::Film, what: &str| {
+            assert_eq!(f.light_groups.len(), 2, "{what}");
+            let total = |sums: &[[f32; 3]]| sums.iter().map(|p| f64::from(p[1])).sum::<f64>();
+            let (key, fill, all) = (total(&f.light_groups[0].sum), total(&f.light_groups[1].sum), total(&f.sum));
+            assert_eq!(key, 0.0, "{what}: the spot does not light the floor");
+            assert!(fill > 0.0 && (fill - all).abs() < 1e-3 * all, "{what}: fill {fill} against the picture {all}");
+        };
+        let cpu = render_image(Arc::new(t.clone()), settings, 16).unwrap();
+        check(&cpu, "cpu");
+        let _turn = crate::gpu::test_turn();
+        match craft_render_gpu::GpuContext::new() {
+            Some(ctx) => {
+                let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
+                r.render(&ctx, 16).unwrap();
+                let g = r.film(&ctx).unwrap();
+                check(&g, "gpu");
+                let (gm, cm) =
+                    (g.light_groups[1].sum.iter().map(|p| f64::from(p[1])).sum::<f64>(), cpu.light_groups[1].sum.iter().map(|p| f64::from(p[1])).sum::<f64>());
+                assert!((gm - cm).abs() < 0.05 * cm, "gpu {gm} cpu {cm}");
+            }
+            None => eprintln!("skipped the GPU half: no adapter on this machine"),
+        }
+    }
+
     #[test]
     fn disk_and_sphere_area_lights_match_their_closed_forms() {
         use modelcraft_scene::Transform;
@@ -1548,6 +1701,44 @@ mod tests {
         let tinted: Vec<_> = t.materials.iter().filter(|m| m.base_color.y < 0.01 && m.base_color.x > 0.9).collect();
         assert!(!tinted.is_empty(), "a red material for the tinted clones: {:?}", t.materials.iter().map(|m| m.base_color).collect::<Vec<_>>());
         assert!(tinted.iter().all(|m| m.base_color_texture.is_some()), "the tinted clones keep the graph's colour map");
+    }
+
+    #[test]
+    fn translucent_presets_carry_the_measured_coefficients_to_the_path_tracer() {
+        use craft_render_substances::media::{MARBLE, SKIN_2, WHOLE_MILK};
+        use modelcraft_scene::MaterialPreset;
+        for (preset, substance) in [(MaterialPreset::Skin, SKIN_2), (MaterialPreset::Marble, MARBLE), (MaterialPreset::Milk, WHOLE_MILK)] {
+            let traced = trace_material(&preset.material()).sanitized();
+            let got = traced.subsurface().unwrap();
+            // The scene is in metres; the table is per millimetre.
+            let want = substance.subsurface_material(1000.0).subsurface().unwrap();
+            for k in 0..3 {
+                let (g_absorb, w_absorb) = (got.extinction[k] - got.scattering[k], want.extinction[k] - want.scattering[k]);
+                assert!((got.extinction[k] / want.extinction[k] - 1.0).abs() < 2e-3, "{preset:?} extinction {got:?} against {want:?}");
+                assert!((g_absorb / w_absorb - 1.0).abs() < 0.02, "{preset:?} absorption {g_absorb} against {w_absorb}");
+                assert!((got.extinction[k] / 1000.0 - (substance.reduced_scattering[k] + substance.absorption[k])).abs() < 0.01 * got.extinction[k] / 1000.0);
+            }
+            assert_eq!((traced.specular_ior, traced.subsurface_weight), (substance.index, 1.0), "{preset:?}");
+            // What the viewport shows is the light the paper measured coming back.
+            let back = craft_render_substances::subsurface::Profile::new(&substance).reflectance();
+            assert!((traced.base_color - back).abs().max_element() < 0.05, "{preset:?}: {} against {back}", traced.base_color);
+        }
+        let jade = trace_material(&MaterialPreset::JadeWax.material()).sanitized();
+        assert!(jade.subsurface().is_some_and(|c| c.anisotropy > 0.0));
+        // A plain material takes no walk; hostile numbers are clamped by the engine.
+        assert!(trace_material(&Material::default()).sanitized().subsurface().is_none());
+        let hostile = Material {
+            subsurface: f32::NAN,
+            subsurface_color: [f32::INFINITY, -1.0, f32::NAN],
+            subsurface_radius: -5.0,
+            subsurface_radius_scale: [f32::NAN; 3],
+            subsurface_anisotropy: 9.0,
+            ..Material::default()
+        };
+        assert!(trace_material(&hostile).sanitized().subsurface().is_none());
+        let hostile = Material { subsurface: 1.0, ..hostile };
+        let c = trace_material(&hostile).sanitized().subsurface().unwrap();
+        assert!(c.extinction.is_finite() && c.scattering.is_finite() && c.extinction.min_element() > 0.0 && c.anisotropy <= 0.95, "{c:?}");
     }
 
     #[test]

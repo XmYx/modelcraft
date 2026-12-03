@@ -62,7 +62,7 @@ fn shift_f10_reaches_the_sculpt_workspace_entry_by_keyboard() {
     h.run();
     h.run();
     let target = Action::Workspace(Workspace::Sculpt).label();
-    for _ in 0..60 {
+    for _ in 0..150 {
         if focused_label(&h).is_some_and(|l| l.starts_with(&target)) {
             break;
         }

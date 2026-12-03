@@ -1,0 +1,1 @@
+- Radial menu (Shift+Q): hold the keys, flick towards a slice and let go, or tap and then click. Over the time bar it offers playback and keys. Choose each ring's slices in Preferences ▸ Radial Menus.

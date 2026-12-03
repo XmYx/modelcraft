@@ -27,6 +27,7 @@ const MAX_ROWS: usize = 400;
 pub enum AnimView {
     Sheet,
     Curves,
+    Clips,
 }
 
 /// A tangent handle being dragged in the Curve Editor.
@@ -133,13 +134,17 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    EditMotionPath,
+    ExportPointCache,
+    MakeClip,
     CachedPlayback,
     ClearPlaybackCache,
     CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 23] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[AnimAction] = &[
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -160,6 +165,9 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::EditMotionPath,
+        AnimAction::ExportPointCache,
+        AnimAction::MakeClip,
         AnimAction::CachedPlayback,
         AnimAction::ClearPlaybackCache,
         AnimAction::CameraSequencer,
@@ -190,6 +198,9 @@ impl AnimAction {
             AnimAction::CachedPlayback => tl!("Cached Playback"),
             AnimAction::ClearPlaybackCache => tl!("Clear Playback Cache"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::EditMotionPath => tl!("Edit Motion Path"),
+            AnimAction::ExportPointCache => tl!("Export Point Cache…"),
+            AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
     }
 
@@ -218,6 +229,9 @@ impl AnimAction {
             AnimAction::CachedPlayback => "anim.cached_playback",
             AnimAction::ClearPlaybackCache => "anim.clear_playback_cache",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::EditMotionPath => "anim.edit_motion_path",
+            AnimAction::ExportPointCache => "anim.export_point_cache",
+            AnimAction::MakeClip => "anim.make_clip",
         }
     }
 
@@ -243,6 +257,9 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
+            | AnimAction::EditMotionPath
+            | AnimAction::ExportPointCache
+            | AnimAction::MakeClip
             | AnimAction::CachedPlayback
             | AnimAction::ClearPlaybackCache
             | AnimAction::CameraSequencer => return None,
@@ -348,6 +365,26 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
+        AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
+        AnimAction::ExportPointCache => {
+            if app.active().is_none() {
+                app.status = tl!("Select the object whose points to cache");
+                return;
+            }
+            let path = rfd::FileDialog::new()
+                .add_filter(tl!("Alembic"), &["abc"])
+                .add_filter(tl!("ModelCraft point cache"), &["mcpc"])
+                .set_file_name("cache.abc")
+                .save_file();
+            if let Some(path) = path {
+                export_point_cache(app, &path);
+            }
+        }
+        AnimAction::MakeClip => {
+            crate::clips_ui::make_clip(app);
+            app.anim.open = true;
+            app.anim.view = AnimView::Clips;
+        }
         AnimAction::CachedPlayback => {
             app.anim.cached = !app.anim.cached;
             sync_cache(app);
@@ -445,6 +482,27 @@ fn shown_objects(app: &ModelApp) -> Vec<ObjectId> {
 // ---------------------------------------------------------------- playback
 
 /// Advance playback; called once per drawn frame.
+/// Write the active object's points over the playback range to `path`: an Alembic archive for
+/// `.abc` (in world space, for other applications), else a `.mcpc` cache in the object's space.
+pub fn export_point_cache(app: &mut ModelApp, path: &std::path::Path) {
+    let Some(id) = app.active() else {
+        app.status = tl!("Select the object whose points to cache");
+        return;
+    };
+    let time = app.doc.scene.anim.time;
+    let abc = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("abc"));
+    let bytes = if abc {
+        app.doc.bake_points_abc(id, time.start, time.end, 1.0, true)
+    } else {
+        app.doc.bake_points(id, time.start, time.end, 1.0, false).and_then(|c| c.to_bytes().map_err(|e| modelcraft_engine::EngineError::Invalid(e.to_string())))
+    };
+    app.status = match bytes.map(|b| craft_atomic::atomic_write(path, &b).map(|_| b.len())) {
+        Ok(Ok(n)) => crate::tlf!("Point cache written to {path} ({kb} KB)", path = path.display().to_string(), kb = n / 1024),
+        Ok(Err(e)) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+        Err(e) => crate::tlf!("Export Point Cache failed: {error}", error = e.to_string()),
+    };
+}
+
 /// Keep the evaluator's playback cache in step with the switch (a newly opened document starts
 /// without one).
 fn sync_cache(app: &mut ModelApp) {
@@ -518,6 +576,7 @@ fn ghost_lines(app: &ModelApp, out: &mut Vec<([f32; 3], [f32; 3], [f32; 4])>) {
                             out.push((a.to_array(), b.to_array(), color));
                         }
                     }
+                    None if crate::motion_path_ui::mesh_ghost(app, id, frame, color, out) => {}
                     None => {
                         for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
                             let d = world.transform_vector3(axis) * 0.25;
@@ -601,7 +660,7 @@ fn number(ui: &mut egui::Ui, name: String, current: f64, speed: f64, range: Opti
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Animate"), |ui| {
-        for a in AnimAction::ALL {
+        for &a in AnimAction::ALL {
             let action = crate::actions::Action::Anim(a);
             let b = egui::Button::new(action.label()).shortcut_text(action.shortcut_text(app));
             if ui.add(b).clicked() {
@@ -618,6 +677,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
+        crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
         transport(app, ui);
         key_fields(app, ui);
         ui.separator();
@@ -628,6 +688,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         match app.anim.view {
             AnimView::Sheet => sheet(app, ui, &axis, &rows),
             AnimView::Curves => curves(app, ui, &axis, &rows),
+            AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
         }
     });
 }
@@ -701,7 +762,7 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
         layer_controls(app, ui);
         ui.separator();
-        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor"))] {
+        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }
@@ -1726,4 +1787,25 @@ fn handles(
         p.line_segment([center, at], Stroke::new(1.0, theme::text_dim()));
         p.circle_filled(at, 3.5, if resp.hovered() || resp.dragged() { theme::select() } else { theme::text() });
     }
+}
+
+/// The animation entries of the object menu (viewport and Scene tree): keying the selection,
+/// and for objects that move, their paths, ghosts and rotation clean-up. Empty without a selection.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    if sel.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![AnimAction::KeyTransform];
+    if sel.iter().any(|id| scene.moves(*id)) {
+        v.extend([AnimAction::MotionPaths, AnimAction::EditMotionPath, AnimAction::Ghosts, AnimAction::EulerFilter, AnimAction::MakeClip]);
+        if app.active().is_some_and(|id| matches!(scene.get(id).map(|o| &o.kind), Some(modelcraft_engine::scene::ObjectKind::Mesh { .. }))) {
+            v.push(AnimAction::ExportPointCache);
+        }
+    }
+    if sel.iter().any(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(modelcraft_engine::scene::ObjectKind::Camera { .. }))) {
+        v.push(AnimAction::CameraSequencer);
+    }
+    vec![(None, v.into_iter().map(crate::actions::Action::Anim).collect())]
 }

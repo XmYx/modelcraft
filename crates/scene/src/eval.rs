@@ -392,6 +392,7 @@ impl Evaluator {
                 if let (modelcraft_sim::SimKind::Particles(p), Some(cache)) = (&sim.kind, &sim.cache) {
                     let (source, source_object) = match scene.generator_input(id) {
                         Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None if p.sprites => (crate::sim::particle_card(), None),
                         None => (crate::sim::particle_sphere(), None),
                     };
                     let inst = crate::sim::particle_instances(scene, id, p, cache, source, source_object);
@@ -402,6 +403,14 @@ impl Evaluator {
                         });
                     }
                     out.instances = Some(Arc::new(inst));
+                    // Trails: the system's own mesh, drawn and rendered with its material.
+                    if p.trail_frames > 0 {
+                        let (trails, note) = crate::sim::particle_trails(scene, id, p, cache);
+                        out.mesh = Arc::new(trails);
+                        if let Some(message) = note {
+                            out.errors.push(StepError { step: usize::MAX, message });
+                        }
+                    }
                 }
                 if let (modelcraft_sim::SimKind::Smoke(_), Some(cache), Some(grid)) = (&sim.kind, &sim.cache, &sim.grid) {
                     let inst = crate::sim::smoke_instances(scene, id, grid, cache);
@@ -526,7 +535,9 @@ impl Evaluator {
         }
         let mut errors = Vec::new();
         let mut meshes: Vec<PolyMesh> = Vec::with_capacity(inputs.len());
-        for c in inputs {
+        // A boolean whose parts carry their own roles runs part by part.
+        let roles = boolean_roles(scene, &inputs, generator);
+        for c in inputs.iter().copied() {
             let inner = self.evaluate_depth(scene, c, depth + 1);
             errors.extend(inner.errors);
             let local = scene.get(c).map(|o| o.transform.matrix()).unwrap_or(Mat4::IDENTITY);
@@ -542,7 +553,15 @@ impl Evaluator {
             meshes.push(m);
         }
         self.runs += 1;
-        match generator.run_noted(&meshes) {
+        let made = match &roles {
+            Some(roles) => {
+                let parts: Vec<crate::generator::BoolPart<'_>> =
+                    meshes.iter().zip(roles).map(|(mesh, (role, name))| crate::generator::BoolPart { mesh, role: *role, name: name.as_str() }).collect();
+                crate::generator::boolean_parts(&parts)
+            }
+            None => generator.run_noted(&meshes),
+        };
+        match made {
             Ok((r, notes)) => Evaluated {
                 mesh: Arc::new(r),
                 errors,
@@ -556,6 +575,28 @@ impl Evaluator {
             }
         }
     }
+}
+
+/// The role and name of each input of a boolean generator when any of them has a role of its own
+/// ([`crate::Object::bool_role`]); the others take the generator's operation, the first one adding.
+/// `None` for other generators and for a boolean with no roles set (it folds as before).
+fn boolean_roles(scene: &Scene, inputs: &[ObjectId], generator: &crate::generator::Generator) -> Option<Vec<(modelcraft_ops::boolean::BoolOp, String)>> {
+    use modelcraft_ops::boolean::BoolOp;
+    let crate::generator::Generator::Boolean { op } = generator else { return None };
+    if !inputs.iter().any(|c| scene.get(*c).is_some_and(|o| o.bool_role.is_some())) {
+        return None;
+    }
+    Some(
+        inputs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let o = scene.get(*c);
+                let role = o.and_then(|o| o.bool_role).unwrap_or(if i == 0 { BoolOp::Union } else { *op });
+                (role, o.map(|o| o.name.clone()).unwrap_or_default())
+            })
+            .collect(),
+    )
 }
 
 /// The matrix that takes a target object's space into the generator's space.
@@ -813,6 +854,19 @@ fn same_step(a: &Step, b: &Step) -> bool {
 
 /// Run one history step, collecting in `warnings` what went less well than asked (see
 /// [`Evaluated::warnings`]).
+/// Even remesh that keeps a textured mesh textured: the new quads take their UVs from the closest
+/// points of the old surface, one source UV island per quad (so a quad never straddles a seam).
+/// A source too large for the transfer gives the quads without UVs, as the remesh itself does.
+pub fn even_remesh_keeping_uvs(m: &PolyMesh, cell: f32) -> Result<PolyMesh, OpError> {
+    let mut out = modelcraft_ops::remesh::even_remesh(m, cell)?;
+    if m.has_uvs()
+        && let Ok((uvs, _)) = modelcraft_uv::transfer_uvs(m, &out, &modelcraft_uv::TransferOptions::default())
+    {
+        out.set_uvs(&uvs)?;
+    }
+    Ok(out)
+}
+
 fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Result<PolyMesh, OpError> {
     let (nv, ne, nf) = (m.vertex_count(), m.edge_count(), m.face_count());
     match op {
@@ -883,6 +937,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::AddQuadStrip { points, toward } => modelcraft_ops::cut::add_quad_strip(m, points, *toward),
         StepOp::AddFaces { faces } => modelcraft_ops::retopo::add_faces(m, faces),
         StepOp::PlacePoints { verts, positions } => {
             if verts.len() != positions.len() {
@@ -1118,7 +1173,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             }
             Ok(out)
         }
-        StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
+        StepOp::EvenRemesh { cell } => even_remesh_keeping_uvs(m, *cell),
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
         StepOp::BooleanFaces { faces, mode, caps, cutter } => {

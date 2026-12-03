@@ -20,6 +20,7 @@ pub mod insert;
 pub mod live;
 pub mod preset;
 pub mod project;
+pub mod reconstruct;
 pub mod stroke;
 pub mod topo_sym;
 
@@ -43,6 +44,9 @@ pub struct SculptMesh {
     pub mask: Vec<f32>,
     tris: Vec<[u32; 3]>,
     tri_patch: Vec<u32>,
+    /// The UV of every triangle corner (empty when the mesh has no UVs). Per corner, not per
+    /// vertex, so UV seams survive live detail.
+    tri_uv: Vec<[glam::Vec2; 3]>,
     /// The face of the source mesh each triangle came from (not used once live detail has
     /// changed the triangles), and how many faces there were.
     tri_face: Vec<u32>,
@@ -183,6 +187,7 @@ impl SculptMesh {
         let mask = mask.filter(|m| m.len() == n).map(<[f32]>::to_vec).unwrap_or_else(|| vec![0.0; n]);
         let (tris, owner) = mesh.triangulate();
         let tri_patch = owner.iter().map(|f| mesh.patch(*f)).collect();
+        let tri_uv = if mesh.has_uvs() { live::triangle_uvs(mesh, &tris, &owner) } else { Vec::new() };
         let (nbr_start, nbr) = csr(n, (0..n as u32).flat_map(|v| mesh.vertex_neighbors(v).map(move |w| (v, w))));
         let (vtri_start, vtri) = csr(n, tris.iter().enumerate().flat_map(|(t, tri)| tri.iter().map(move |v| (*v, t as u32))));
         let bvh = Bvh::build(&positions, &tris);
@@ -192,6 +197,7 @@ impl SculptMesh {
             mask,
             tris,
             tri_patch,
+            tri_uv,
             tri_face: owner,
             faces: mesh.face_count(),
             hidden: Vec::new(),

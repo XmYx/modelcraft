@@ -180,7 +180,7 @@ fn target_layouts_report_a_missing_or_empty_target() {
 #[test]
 fn clones_are_data_not_meshes() {
     let set = Cloner { layout: Layout::Grid { count: [100, 1, 100], spacing: Vec3::ONE }, seed: 0 }.generate(None).expect("grid");
-    assert_eq!(set.len(), MAX_CLONES);
+    assert_eq!(set.len(), 10_000);
     assert!(std::mem::size_of::<CloneInstance>() <= 96);
     assert!(set.len() * std::mem::size_of::<CloneInstance>() < 1_000_000);
 }

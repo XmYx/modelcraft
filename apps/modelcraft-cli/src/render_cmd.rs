@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use modelcraft_engine::Document;
-use modelcraft_engine::scene::stage::{BucketOrder, OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
 use modelcraft_render::batch;
 use modelcraft_render::drive::{Plan, drive};
 use modelcraft_render::pathtrace::AdaptiveSampling;
@@ -19,10 +19,12 @@ use modelcraft_render::{Camera, Projection};
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
                                     interior, night-street, studio, showcase, water, furnace, campfire
-                                    (fire and smoke), mist (a room of fog), fur (a ball of hair). A .exr
+                                    (fire and smoke), mist (a room of fog), fur (a ball of hair),
+                                    subsurface (translucent spheres). A .exr
                                     output also holds the feature images (albedo, normal, depth, motion,
-                                    variance, object_id), alpha and the light passes (diffuse, specular,
-                                    emission)
+                                    variance, object_id), alpha, the light passes (diffuse, specular,
+                                    emission) and one layer per light group (light_<group>; see
+                                    set_light_group)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -59,9 +61,20 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     camera, else a view that frames the scene); --no-camera to ignore it
       --frames FIRST-LAST[:STEP]    render a range of frames of the project to numbered files
                                     (out_0001.png, or the # signs of the name: out_####.png)
+      --toon [BANDS]                cel shading: each surface in flat tones of its base colour, BANDS lit
+                                    tones (1-16, default 2) over a shadow tone; --no-toon turns a project's off
+      --toon-softness X --toon-shadow X --toon-rim X
+                                    blend between tones (0-1, default 0.05), shadow tone (0-1, default
+                                    0.35), rim brightness where surfaces turn away (0-4, default 0)
+      --contours [WIDTH]            contour lines over the picture, WIDTH pixels wide (0.5-16, default 1.5),
+                                    where depth or surface direction jumps; --no-contours turns a project's off
+      --contour-color R,G,B --contour-depth X --contour-angle DEG
+                                    line colour (0-1 each, default black), relative depth step (default 0.1)
+                                    and crease angle (default 40; 180: outlines only) that start a line.
+                                    A project's saved styles apply unless these options change them
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,
-                                    diffuse,specular,emission,object_id or none
-                                    (default all)
+                                    diffuse,specular,emission,object_id,light_groups,contour
+                                    or none (default all; contour only with --contours)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
                                     specular, emission, object_id)
@@ -139,6 +152,79 @@ pub struct RenderArgs {
     /// Bucket side in pixels, when the picture renders bucket by bucket.
     pub buckets: Option<u32>,
     pub bucket_order: BucketOrder,
+    /// Changes to the cel-shading style (a project's saved style is the starting point).
+    pub toon: ToonArgs,
+    /// Changes to the contour lines.
+    pub contours: ContourArgs,
+}
+
+/// The cel-shading options given on the command line; `None` keeps what the project says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToonArgs {
+    pub on: Option<bool>,
+    pub bands: Option<u32>,
+    pub softness: Option<f32>,
+    pub shadow: Option<f32>,
+    pub rim: Option<f32>,
+}
+
+impl ToonArgs {
+    /// `base` with these options applied.
+    pub fn over(&self, base: ToonConfig) -> ToonConfig {
+        ToonConfig {
+            enabled: self.on.unwrap_or(base.enabled),
+            bands: self.bands.unwrap_or(base.bands),
+            softness: self.softness.unwrap_or(base.softness),
+            shadow: self.shadow.unwrap_or(base.shadow),
+            rim: self.rim.unwrap_or(base.rim),
+        }
+        .sanitized()
+    }
+
+    /// Options that give exactly `c`.
+    pub fn exactly(c: ToonConfig) -> ToonArgs {
+        ToonArgs { on: Some(c.enabled), bands: Some(c.bands), softness: Some(c.softness), shadow: Some(c.shadow), rim: Some(c.rim) }
+    }
+}
+
+/// The contour options given on the command line; `None` keeps what the project says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContourArgs {
+    pub on: Option<bool>,
+    pub width: Option<f32>,
+    pub color: Option<[f32; 3]>,
+    pub depth: Option<f32>,
+    pub angle: Option<f32>,
+}
+
+impl ContourArgs {
+    /// `base` with these options applied.
+    pub fn over(&self, base: ContourConfig) -> ContourConfig {
+        ContourConfig {
+            enabled: self.on.unwrap_or(base.enabled),
+            width: self.width.unwrap_or(base.width),
+            color: self.color.unwrap_or(base.color),
+            depth: self.depth.unwrap_or(base.depth),
+            angle: self.angle.unwrap_or(base.angle),
+        }
+        .sanitized()
+    }
+
+    /// Options that give exactly `c`.
+    pub fn exactly(c: ContourConfig) -> ContourArgs {
+        ContourArgs { on: Some(c.enabled), width: Some(c.width), color: Some(c.color), depth: Some(c.depth), angle: Some(c.angle) }
+    }
+}
+
+impl RenderArgs {
+    /// These arguments with a project's saved styles under the command line's own.
+    pub fn with_project_styles(&self, project: &RenderConfig) -> RenderArgs {
+        RenderArgs {
+            toon: ToonArgs::exactly(self.toon.over(project.toon)),
+            contours: ContourArgs::exactly(self.contours.over(project.contours)),
+            ..self.clone()
+        }
+    }
 }
 
 impl Default for RenderArgs {
@@ -182,6 +268,8 @@ impl Default for RenderArgs {
             time_limit: None,
             buckets: None,
             bucket_order: BucketOrder::Spiral,
+            toon: ToonArgs::default(),
+            contours: ContourArgs::default(),
         }
     }
 }
@@ -293,6 +381,72 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
             None => d.bucket_order,
             Some(v) => BucketOrder::from_id(v).ok_or_else(|| format!("--bucket-order: expected spiral or rows, found {v:?}"))?,
         },
+        toon: parse_toon(a)?,
+        contours: parse_contours(a)?,
+    })
+}
+
+/// A flag that may be followed by a number: `None` when absent, `Some(None)` when given alone.
+fn optional_number<T: std::str::FromStr>(a: &[String], name: &str) -> Result<Option<Option<T>>, String> {
+    let Some(i) = a.iter().position(|x| x == name) else { return Ok(None) };
+    match a.get(i + 1).map(String::as_str) {
+        None => Ok(Some(None)),
+        Some(next) if next.starts_with('-') => Ok(Some(None)),
+        Some(v) => v.parse::<T>().map(|n| Some(Some(n))).map_err(|_| format!("{name}: {v:?} is not a number")),
+    }
+}
+
+/// A number that must be finite.
+fn finite(a: &[String], name: &str) -> Result<Option<f32>, String> {
+    match number::<f32>(a, name)? {
+        Some(x) if !x.is_finite() => Err(format!("{name}: expected a number, found {x}")),
+        other => Ok(other),
+    }
+}
+
+/// `--toon [BANDS]`, `--no-toon`, `--toon-softness`, `--toon-shadow`, `--toon-rim`.
+pub fn parse_toon(a: &[String]) -> Result<ToonArgs, String> {
+    let given = optional_number::<u32>(a, "--toon")?;
+    let off = a.iter().any(|x| x == "--no-toon");
+    if off && given.is_some() {
+        return Err("--toon and --no-toon contradict each other".into());
+    }
+    Ok(ToonArgs {
+        on: if off { Some(false) } else { given.map(|_| true) },
+        bands: given.flatten(),
+        softness: finite(a, "--toon-softness")?,
+        shadow: finite(a, "--toon-shadow")?,
+        rim: finite(a, "--toon-rim")?,
+    })
+}
+
+/// `--contours [WIDTH]`, `--no-contours`, `--contour-color R,G,B`, `--contour-depth`, `--contour-angle`.
+pub fn parse_contours(a: &[String]) -> Result<ContourArgs, String> {
+    let given = optional_number::<f32>(a, "--contours")?;
+    let off = a.iter().any(|x| x == "--no-contours");
+    if off && given.is_some() {
+        return Err("--contours and --no-contours contradict each other".into());
+    }
+    if given.flatten().is_some_and(|w| !w.is_finite()) {
+        return Err("--contours: expected a width in pixels".into());
+    }
+    let color = match value(a, "--contour-color") {
+        None => None,
+        Some(v) => {
+            let parts: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).filter(|c: &f32| c.is_finite()).collect();
+            match parts.as_slice() {
+                [g] => Some([*g; 3]),
+                [r, g, b] => Some([*r, *g, *b]),
+                _ => return Err(format!("--contour-color: expected one number or R,G,B, found {v:?}")),
+            }
+        }
+    };
+    Ok(ContourArgs {
+        on: if off { Some(false) } else { given.map(|_| true) },
+        width: given.flatten(),
+        color,
+        depth: finite(a, "--contour-depth")?,
+        angle: finite(a, "--contour-angle")?,
     })
 }
 
@@ -314,7 +468,8 @@ pub fn parse_frames(a: &[String]) -> Result<Option<(i32, i32, u32)>, String> {
     Ok(Some((first, last, step)))
 }
 
-/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` (or `none`): the EXR layers to keep.
+/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,light_groups` (or `none`): the
+/// EXR layers to keep.
 pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     let Some(v) = value(a, "--passes") else { return Ok(None) };
     if v == "none" {
@@ -322,8 +477,9 @@ pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     }
     v.split(',')
         .map(|p| {
-            Pass::from_id(p.trim())
-                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, or none)"))
+            Pass::from_id(p.trim()).ok_or_else(|| {
+                format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, light_groups, or none)")
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -372,7 +528,7 @@ pub fn parse_restir(a: &[String]) -> Result<RestirSettings, String> {
 /// A built-in scene by name.
 pub fn builtin(name: &str) -> Result<Scene, String> {
     scenes::by_name(name)
-        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, water, furnace, campfire, mist, fur)", scenes::BENCHMARKS.join(", ")))?
+        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, water, furnace, campfire, mist, fur, subsurface)", scenes::BENCHMARKS.join(", ")))?
         .map_err(|e| e.to_string())
 }
 
@@ -457,6 +613,8 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         buckets: args.buckets.is_some(),
         bucket_size: args.buckets.unwrap_or(d.scene.render.bucket_size),
         bucket_order: args.bucket_order,
+        toon: args.toon.over(d.scene.render.toon),
+        contours: args.contours.over(d.scene.render.contours),
         ..d.scene.render.clone()
     };
     let device = match args.device {
@@ -516,6 +674,7 @@ pub fn render_settings(args: &RenderArgs) -> RenderSettings {
             guiding: args.guiding,
             adaptive_splitting: args.splitting,
             restir: args.restir,
+            toon: modelcraft_render::style::toon(&args.toon.over(ToonConfig::default())),
             ..IntegratorSettings::default()
         },
         seed: args.seed,
@@ -589,13 +748,18 @@ pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -
         }
         return run_frames(source, out, args, range, &mut load(source)?);
     }
-    let scene = match source.strip_prefix("builtin:") {
-        Some(name) => builtin(name)?,
-        None => document_scene(&mut load(source)?, args)?,
+    let (scene, args) = match source.strip_prefix("builtin:") {
+        Some(name) => (builtin(name)?, args.clone()),
+        None => {
+            let mut d = load(source)?;
+            // The project's saved cel shading and contour lines, under the command line's options.
+            let args = args.with_project_styles(&d.scene.render);
+            (document_scene(&mut d, &args)?, args)
+        }
     };
     let build_seconds = t.elapsed().as_secs_f64();
     let triangles = scene.triangle_count();
-    finish(out, args, render(scene, args)?, triangles, build_seconds)
+    finish(out, &args, render(scene, &args)?, triangles, build_seconds)
 }
 
 /// The picture formats the command writes.
@@ -613,15 +777,20 @@ pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize
         report.denoised = Some((image, t.elapsed().as_secs_f64()));
     }
     let filtered = report.denoised.as_ref().map(|(image, _)| image.as_slice());
+    let contours = args.contours.over(ContourConfig::default());
+    let lines = modelcraft_render::style::coverage(&report.film, &contours);
     if lower.ends_with(".exr") {
         let options = modelcraft_render::output::ExrOptions {
             half: args.half,
             multi_part: args.multi_part,
             attributes: vec![("renderSeconds".into(), format!("{:.3}", report.seconds)), ("renderDevice".into(), report.device.clone())],
+            contour: lines,
+            contour_color: contours.color,
         };
         write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), &options)?;
     } else {
-        write_png(Path::new(out), &report.film, filtered, args.exposure, args.view)?;
+        let drawn = lines.map(|l| modelcraft_render::style::draw(&report.film, filtered, &l, &contours));
+        write_png(Path::new(out), &report.film, drawn.as_deref().or(filtered), args.exposure, args.view)?;
     }
     let pixels = f64::from(report.film.width) * f64::from(report.film.height);
     Ok(serde_json::json!({
@@ -634,6 +803,8 @@ pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize
         "scene_seconds": (build_seconds * 1000.0).round() / 1000.0,
         "render_seconds": (report.seconds * 1000.0).round() / 1000.0,
         "denoise": format!("{:?}", args.denoise).to_lowercase(),
+        "toon": args.toon.over(ToonConfig::default()).enabled,
+        "contours": contours.enabled,
         "denoise_seconds": report.denoised.as_ref().map(|(_, s)| (s * 1000.0).round() / 1000.0),
         "million_samples_per_second": (report.film.total_samples() as f64 / report.seconds.max(1e-9) / 1e6 * 100.0).round() / 100.0,
         "mean_samples_per_pixel": (report.film.total_samples() as f64 / pixels.max(1.0) * 100.0).round() / 100.0,
@@ -656,6 +827,53 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_the_style_options_over_a_projects_own() {
+        let a = parse(&args(&["--toon", "4", "--toon-rim", "0.5", "--contours", "--contour-color", "1,0,0", "--samples", "2"])).unwrap();
+        assert_eq!((a.toon.on, a.toon.bands, a.toon.rim, a.contours.on, a.contours.width), (Some(true), Some(4), Some(0.5), Some(true), None));
+        assert_eq!(a.contours.color, Some([1.0, 0.0, 0.0]));
+        assert_eq!(a.samples, 2, "a flag alone does not swallow the next option");
+        let t = a.toon.over(ToonConfig::default());
+        assert!(t.enabled && t.bands == 4 && t.rim == 0.5 && t.shadow == ToonConfig::default().shadow);
+        assert_eq!(render_settings(&a).integrator.toon.map(|t| t.bands), Some(4));
+        assert_eq!(render_settings(&RenderArgs::default()).integrator.toon, None, "physically based unless asked");
+        // A project's saved styles apply unless the command line changes them.
+        let project = RenderConfig {
+            toon: ToonConfig { enabled: true, bands: 3, ..ToonConfig::default() },
+            contours: ContourConfig { enabled: true, width: 2.0, ..ContourConfig::default() },
+            ..RenderConfig::default()
+        };
+        let kept = RenderArgs::default().with_project_styles(&project);
+        assert_eq!(render_settings(&kept).integrator.toon.map(|t| t.bands), Some(3));
+        assert_eq!(kept.contours.over(ContourConfig::default()).width, 2.0);
+        let off = parse(&args(&["--no-toon", "--no-contours"])).unwrap().with_project_styles(&project);
+        assert_eq!(render_settings(&off).integrator.toon, None);
+        assert!(!off.contours.over(ContourConfig::default()).enabled);
+        // Clamped, and nonsense refused.
+        assert_eq!(parse(&args(&["--toon", "99"])).unwrap().toon.over(ToonConfig::default()).bands, 16);
+        assert_eq!(parse(&args(&["--contours", "500"])).unwrap().contours.over(ContourConfig::default()).width, 16.0);
+        for bad in [&["--toon", "many"][..], &["--toon", "2", "--no-toon"], &["--contours", "NaN"], &["--contour-color", "red"], &["--toon-rim", "inf"]] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse_passes(&args(&["--passes", "contour"])).unwrap(), Some(vec![Pass::Contour]));
+    }
+
+    #[test]
+    fn a_toon_render_with_contours_writes_lined_pictures() {
+        let dir = std::env::temp_dir().join(format!("mc-cli-toon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = parse(&args(&["--width", "48", "--height", "32", "--samples", "2", "--device", "cpu", "--toon", "--contours", "2"])).unwrap();
+        let png = dir.join("t.png").display().to_string();
+        let json = run("builtin:materials", &png, &a, |_| Err("no files".into())).unwrap();
+        assert_eq!((json["toon"].as_bool(), json["contours"].as_bool()), (Some(true), Some(true)));
+        let exr = dir.join("t.exr").display().to_string();
+        run("builtin:materials", &exr, &RenderArgs { passes: Some(vec![Pass::Contour]), ..a }, |_| Err("no files".into())).unwrap();
+        let part = craft_exr::decode::decode_part(&std::fs::read(&exr).unwrap(), 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
+        let lines = part.channels.iter().find(|c| c.name == "contour.A").unwrap().samples.to_f32();
+        assert!(lines.iter().any(|v| *v > 0.9));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -722,6 +940,7 @@ mod tests {
         let p = |l: &[&str]| parse(&args(l)).map(|a| a.passes);
         assert_eq!(p(&["--passes", "depth,albedo"]), Ok(Some(vec![Pass::Depth, Pass::Albedo])));
         assert_eq!(p(&["--passes", "none"]), Ok(Some(vec![])));
+        assert_eq!(p(&["--passes", "light_groups,emission"]), Ok(Some(vec![Pass::LightGroups, Pass::Emission])));
         assert_eq!(p(&[]), Ok(None));
         assert!(p(&["--passes", "depth,shine"]).is_err());
     }
@@ -780,6 +999,47 @@ mod tests {
         // A camera that does not exist, a built-in scene and a range with nothing to write are errors.
         assert!(run("scene", out.to_str().unwrap(), &RenderArgs { camera: Some("Nobody".into()), ..small.clone() }, scene).is_err());
         assert!(run("builtin:cornell", out.to_str().unwrap(), &small, |_| Err("not used".into())).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A light group set by command reaches an EXR as a layer of its own, and light linking set by
+    /// command keeps the light off the object.
+    #[test]
+    fn light_groups_and_links_set_by_command_reach_the_exr() {
+        use modelcraft_engine::StageCommand;
+        let dir = std::env::temp_dir().join(format!("modelcraft-light-groups-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = |exclude: bool| {
+            move |_: &str| -> Result<Document, String> {
+                let mut d = Document::new();
+                let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).map_err(|e| e.to_string())?.created[0];
+                let lamp = d
+                    .execute(Command::Stage(StageCommand::AddLight { kind: "point".into(), name: None, parent: None, transform: None }))
+                    .map_err(|e| e.to_string())?
+                    .created[0];
+                d.execute(Command::Stage(StageCommand::SetLightGroup { id: lamp, group: "key".into() })).map_err(|e| e.to_string())?;
+                if exclude {
+                    let cmd: Command =
+                        serde_json::from_str(&format!(r#"{{"cmd":"stage","op":"link_light","id":{},"mode":"exclude","objects":[{}]}}"#, lamp.0, cube.0))
+                            .map_err(|e| e.to_string())?;
+                    d.execute(cmd).map_err(|e| e.to_string())?;
+                }
+                Ok(d)
+            }
+        };
+        let small = RenderArgs { width: 24, height: 16, samples: 4, device: Device::Cpu, passes: Some(vec![Pass::LightGroups]), ..RenderArgs::default() };
+        let key = |exclude: bool| {
+            let out = dir.join(format!("groups-{exclude}.exr"));
+            run("scene", out.to_str().unwrap(), &small, scene(exclude)).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
+            let mut names: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
+            names.sort();
+            assert_eq!(names, ["A", "B", "G", "R", "light_key.B", "light_key.G", "light_key.R"]);
+            part.channels.iter().find(|c| c.name == "light_key.G").unwrap().samples.to_f32().iter().map(|v| f64::from(*v)).sum::<f64>()
+        };
+        assert!(key(false) > 0.0, "the lamp lights the cube and the ground");
+        assert!(key(true) < key(false), "kept off the cube, the lamp adds less");
         std::fs::remove_dir_all(&dir).ok();
     }
 

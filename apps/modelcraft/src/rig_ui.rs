@@ -44,12 +44,20 @@ pub enum RigAction {
     CopyWeights,
     ImportMotion,
     Retarget,
+    AddControl,
+    MakeCharacterSet,
+    KeyCharacterSet,
+    CharacterSets,
+    AddFaceRig,
+    AddShapeSliders,
     PosedCopy,
     AddCorrective,
+    AddMuscle,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[RigAction] = &[
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -84,8 +92,15 @@ impl RigAction {
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
+        RigAction::AddControl,
+        RigAction::MakeCharacterSet,
+        RigAction::KeyCharacterSet,
+        RigAction::CharacterSets,
+        RigAction::AddFaceRig,
+        RigAction::AddShapeSliders,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
+        RigAction::AddMuscle,
     ];
 
     pub fn label(self) -> String {
@@ -124,8 +139,15 @@ impl RigAction {
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
+            RigAction::AddControl => tl!("Add Control to Joint"),
+            RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
+            RigAction::KeyCharacterSet => tl!("Key Character Set"),
+            RigAction::CharacterSets => tl!("Character Sets"),
+            RigAction::AddFaceRig => tl!("Add Face Rig to Head Joint"),
+            RigAction::AddShapeSliders => tl!("Add Sliders for Blend Shapes"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
+            RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
 
@@ -165,8 +187,15 @@ impl RigAction {
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
+            RigAction::AddControl => "rig.add_control",
+            RigAction::MakeCharacterSet => "rig.make_character_set",
+            RigAction::KeyCharacterSet => "rig.key_character_set",
+            RigAction::CharacterSets => "rig.character_sets",
+            RigAction::AddFaceRig => "rig.add_face_rig",
+            RigAction::AddShapeSliders => "rig.add_shape_sliders",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
+            RigAction::AddMuscle => "rig.add_muscle",
         }
     }
 
@@ -281,8 +310,10 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater
         | RigAction::PosedCopy
-        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
+        | RigAction::AddCorrective
+        | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();
@@ -345,13 +376,31 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
                     crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
             }
         }
+        RigAction::AddFaceRig => {
+            let Some(head) = app.active().filter(|id| is_joint(app, *id)) else {
+                app.status = tl!("Select the head joint to add a face rig under it");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddFaceRig { head, size: None })) {
+                app.status = tl!("Face rig added: move the eyes target to aim the eyes, turn the jaw control to open the mouth");
+            }
+        }
+        RigAction::AddShapeSliders => {
+            let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
+                app.status = tl!("Select a mesh with blend shapes to add sliders for them");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddShapeSliders { mesh, size: None })) {
+                app.status = crate::tlf!("Sliders added beside the mesh ({summary}): raise a knob to turn its shape on", summary = app.status.clone());
+            }
+        }
         _ => crate::constraint_ui::act(app, a),
     }
 }
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Rig"), |ui| {
-        for a in RigAction::ALL {
+        for &a in RigAction::ALL {
             if a == RigAction::AddIk || a == RigAction::AddBlendShape {
                 ui.separator();
             }
@@ -400,4 +449,63 @@ pub fn import_motion(app: &mut ModelApp, path: &std::path::Path) {
     if app.run(Command::Rig(cmd)) {
         app.status = crate::tlf!("Motion capture read (centimetres to metres): {summary}", summary = app.status.clone());
     }
+}
+
+/// The rig entries of the object menu (viewport and Scene tree) for the selection: joint tools
+/// for joints, weight tools for skinned meshes, binding when a mesh and joints are selected,
+/// following a spline, and baking or removing constraints. Empty when none apply.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    let joint = sel.iter().any(|id| is_joint(app, *id));
+    let mesh = sel.iter().any(|id| is_mesh(app, *id));
+    let skinned = sel.iter().any(|id| !scene.skins_of(*id).is_empty());
+    let spline = sel.iter().any(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Spline { .. })));
+    let constrained = sel.iter().any(|id| scene.constraints.of(*id).next().is_some());
+    let mut v: Vec<RigAction> = Vec::new();
+    if joint {
+        v.extend([RigAction::AddJoint, RigAction::AddIk, RigAction::AddSplineIk, RigAction::OrientJoints, RigAction::MirrorJoints, RigAction::AddControl]);
+        if app.active().is_some_and(|id| is_joint(app, id)) {
+            v.push(RigAction::AddFaceRig);
+        }
+        if mesh && !skinned {
+            v.push(RigAction::BindSkin);
+        }
+    }
+    if skinned {
+        v.extend([RigAction::PaintWeights, RigAction::NormalizeWeights, RigAction::MirrorWeights, RigAction::ToggleDualQuaternion, RigAction::UnbindSkin]);
+        // A corrective starts from a posed copy; with the sculpted copy also selected, it is made.
+        v.push(if sel.iter().filter(|id| is_mesh(app, **id)).count() > 1 { RigAction::AddCorrective } else { RigAction::PosedCopy });
+    }
+    // Sliders for the active mesh's blend shapes.
+    let shaped = app.active().is_some_and(|id| {
+        is_mesh(app, id)
+            && scene.children(id).into_iter().any(|c| {
+                matches!(
+                    scene.get(c).map(|o| &o.kind),
+                    Some(ObjectKind::PointDeformer { deformer: modelcraft_engine::scene::point_deform::PointDeformer::BlendShapes { .. } })
+                )
+            })
+    });
+    if shaped {
+        v.push(RigAction::AddShapeSliders);
+    }
+    // Several objects key together as a character set; members of one key it.
+    if sel.len() > 1 {
+        v.push(RigAction::MakeCharacterSet);
+    }
+    if !crate::character_ui::sets_of_selection(app).is_empty() {
+        v.push(RigAction::KeyCharacterSet);
+    }
+    // A muscle runs between two selected ends (joints) over the active mesh.
+    if app.active().is_some_and(|id| is_mesh(app, id)) && sel.iter().filter(|id| !is_mesh(app, **id)).count() >= 2 {
+        v.push(RigAction::AddMuscle);
+    }
+    if spline && sel.len() > 1 {
+        v.push(RigAction::FollowSpline);
+    }
+    if constrained {
+        v.extend([RigAction::BakeConstraints, RigAction::RemoveConstraints]);
+    }
+    if v.is_empty() { Vec::new() } else { vec![(None, v.into_iter().map(crate::actions::Action::Rig).collect())] }
 }

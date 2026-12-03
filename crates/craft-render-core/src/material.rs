@@ -1,6 +1,7 @@
 //! Surface description. The parameters follow the OpenPBR Surface specification (Academy
 //! Software Foundation, v1.1): a fuzz layer over a coat over a base that mixes metal with a
-//! dielectric, which in turn is opaque (diffuse) or transmissive.
+//! dielectric, which in turn is opaque (diffuse), scatters light inside the object (subsurface) or
+//! is transmissive.
 
 use craft_texture::Image;
 use glam::{Vec2, Vec3, Vec3A};
@@ -32,6 +33,17 @@ pub struct Material {
     pub transmission_color: Vec3,
     /// Distance at which light inside has `transmission_color`; 0 tints at the surface instead.
     pub transmission_depth: f32,
+    /// Share of the light under an opaque dielectric base that scatters inside the object (a random
+    /// walk, [`crate::subsurface`]) instead of being reflected diffusely.
+    pub subsurface_weight: f32,
+    /// The colour the object shows from light scattered inside it, under even light.
+    pub subsurface_color: Vec3,
+    /// Mean free path inside, in scene units: how far light goes before it scatters.
+    pub subsurface_radius: f32,
+    /// Multiplies `subsurface_radius` per colour channel (red usually travels furthest).
+    pub subsurface_radius_scale: Vec3,
+    /// Mean cosine of the scattering angle inside: below 0 backwards, 0 even, above 0 forwards.
+    pub subsurface_anisotropy: f32,
     pub coat_weight: f32,
     pub coat_color: Vec3,
     pub coat_roughness: f32,
@@ -83,6 +95,11 @@ impl Default for Material {
             transmission_weight: 0.0,
             transmission_color: Vec3::ONE,
             transmission_depth: 0.0,
+            subsurface_weight: 0.0,
+            subsurface_color: Vec3::splat(0.8),
+            subsurface_radius: 1.0,
+            subsurface_radius_scale: Vec3::new(1.0, 0.5, 0.25),
+            subsurface_anisotropy: 0.0,
             coat_weight: 0.0,
             coat_color: Vec3::ONE,
             coat_roughness: 0.0,
@@ -134,6 +151,9 @@ pub struct SurfaceParams {
     pub ior: f32,
     pub transmission: f32,
     pub transmission_tint: Vec3A,
+    /// Share of the light under the interface that takes a subsurface walk (already zero where the
+    /// base is metal or fully transmissive).
+    pub subsurface: f32,
     pub coat: f32,
     pub coat_color: Vec3A,
     pub coat_roughness: f32,
@@ -181,6 +201,23 @@ impl Material {
             transmission_weight: unit(self.transmission_weight, 0.0),
             transmission_color: color(self.transmission_color),
             transmission_depth: if self.transmission_depth.is_finite() { self.transmission_depth.clamp(0.0, 1e9) } else { 0.0 },
+            subsurface_weight: unit(self.subsurface_weight, 0.0),
+            subsurface_color: color(self.subsurface_color),
+            subsurface_radius: if self.subsurface_radius.is_finite() {
+                self.subsurface_radius.clamp(crate::subsurface::MIN_RADIUS, crate::subsurface::MAX_RADIUS)
+            } else {
+                1.0
+            },
+            subsurface_radius_scale: if self.subsurface_radius_scale.is_finite() {
+                self.subsurface_radius_scale.clamp(Vec3::ZERO, Vec3::splat(crate::subsurface::MAX_RADIUS))
+            } else {
+                Vec3::ONE
+            },
+            subsurface_anisotropy: if self.subsurface_anisotropy.is_finite() {
+                self.subsurface_anisotropy.clamp(-crate::subsurface::MAX_ANISOTROPY, crate::subsurface::MAX_ANISOTROPY)
+            } else {
+                0.0
+            },
             coat_weight: unit(self.coat_weight, 0.0),
             coat_color: color(self.coat_color),
             coat_roughness: unit(self.coat_roughness, 0.0),
@@ -213,6 +250,14 @@ impl Material {
     /// Whether light can pass through the surface into the object.
     pub fn is_transmissive(&self) -> bool {
         self.transmission_weight > 0.0 && self.base_metalness < 1.0
+    }
+
+    /// The medium inside the object when part of its light takes a subsurface walk: none for a
+    /// metal or a fully transmissive base, or a zero weight.
+    pub fn subsurface(&self) -> Option<crate::subsurface::Coefficients> {
+        (self.subsurface_weight > 0.0 && self.base_metalness < 1.0 && self.transmission_weight < 1.0).then(|| {
+            crate::subsurface::Coefficients::from_color(self.subsurface_color, self.subsurface_radius, self.subsurface_radius_scale, self.subsurface_anisotropy)
+        })
     }
 
     /// Whether the surface has cut-outs.
@@ -263,6 +308,7 @@ impl Material {
             ior: self.specular_ior,
             transmission: self.transmission_weight,
             transmission_tint: if self.transmission_depth > 0.0 { Vec3A::ONE } else { self.transmission_color.into() },
+            subsurface: if self.subsurface_weight > 0.0 && self.transmission_weight < 1.0 { self.subsurface_weight } else { 0.0 },
             coat: self.coat_weight,
             coat_color: self.coat_color.into(),
             coat_roughness: self.coat_roughness,

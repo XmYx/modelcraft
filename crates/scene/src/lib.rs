@@ -21,12 +21,15 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod character;
+pub mod clips;
 pub mod constraint;
 mod eval;
 pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod muscle;
 pub mod nurbs_object;
 pub mod nurbs_stitch;
 pub mod nurbs_trim;
@@ -66,7 +69,7 @@ pub use modelcraft_uvpack::{Density, Fit, Projection, Rotation};
 use serde::{Deserialize, Serialize};
 
 pub use anim::{Animation, BASE_LAYER, Layer, LayerMode, Track};
-pub use eval::{Evaluated, Evaluator, Instances, StepError};
+pub use eval::{Evaluated, Evaluator, Instances, StepError, even_remesh_keeping_uvs};
 pub use organize::{AttributePreset, DisplayLayer, DisplayMode, PresetParts, Tag, TagKind, UserValue};
 pub use spline_gen::SplineGen;
 pub use splines::{SplineEval, SplineSource};
@@ -170,6 +173,22 @@ pub struct Material {
     /// absorption by distance.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub transmission_depth: f32,
+    /// How much of the light under the surface goes into the object and scatters inside it before
+    /// it comes out (skin, marble, milk, wax); 0 is a plain diffuse surface. Renders only.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub subsurface: f32,
+    /// The colour the object shows from the light scattered inside it.
+    #[serde(default = "default_subsurface_color", skip_serializing_if = "is_default_subsurface_color")]
+    pub subsurface_color: [f32; 3],
+    /// How far light travels inside before it scatters, in scene units (the mean free path).
+    #[serde(default = "default_subsurface_radius", skip_serializing_if = "is_default_subsurface_radius")]
+    pub subsurface_radius: f32,
+    /// Multiplies the distance per colour channel: in skin red travels furthest.
+    #[serde(default = "default_subsurface_scale", skip_serializing_if = "is_default_subsurface_scale")]
+    pub subsurface_radius_scale: [f32; 3],
+    /// Which way light inside scatters: below 0 back, 0 evenly, above 0 onwards (up to ±0.95).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub subsurface_anisotropy: f32,
     /// A node graph that makes the surface's maps (noise, ramps, mixes, pictures); where it links
     /// an input, the map replaces the flat number ([`matgraph`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +206,24 @@ fn is_zero_f32(v: &f32) -> bool {
 }
 fn default_ior() -> f32 {
     1.5
+}
+fn default_subsurface_color() -> [f32; 3] {
+    [0.8; 3]
+}
+fn is_default_subsurface_color(c: &[f32; 3]) -> bool {
+    *c == default_subsurface_color()
+}
+fn default_subsurface_radius() -> f32 {
+    0.01
+}
+fn is_default_subsurface_radius(v: &f32) -> bool {
+    *v == default_subsurface_radius()
+}
+fn default_subsurface_scale() -> [f32; 3] {
+    [1.0, 0.5, 0.25]
+}
+fn is_default_subsurface_scale(c: &[f32; 3]) -> bool {
+    *c == default_subsurface_scale()
 }
 fn is_default_ior(v: &f32) -> bool {
     *v == 1.5
@@ -208,6 +245,11 @@ impl Default for Material {
             ior: default_ior(),
             transmission_color: white(),
             transmission_depth: 0.0,
+            subsurface: 0.0,
+            subsurface_color: default_subsurface_color(),
+            subsurface_radius: default_subsurface_radius(),
+            subsurface_radius_scale: default_subsurface_scale(),
+            subsurface_anisotropy: 0.0,
             graph: None,
         }
     }
@@ -216,22 +258,46 @@ impl Default for Material {
 /// Ready-made materials. Values are physical where a measurement exists: water's index of
 /// refraction is 1.333 and pure water absorbs red light most (it loses about a third of the red
 /// over a metre and very little blue); sea water also absorbs and scatters towards green.
+///
+/// Skin, marble and milk scatter light inside them by the coefficients Jensen, Marschner, Levoy
+/// and Hanrahan measured ("A Practical Model for Subsurface Light Transport", SIGGRAPH 2001; skin
+/// is their "skin 2", milk "whole milk"), for a scene measured in metres: the subsurface colour and
+/// distances below give back exactly those coefficients, and the base colour (what the viewport
+/// and exported files show) is the light the paper measured coming back.
+/// `craft-render-substances` holds the table; a test in `modelcraft-render` checks these numbers
+/// against it. Jade wax is not a measurement: a green, waxy translucent chosen by eye.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialPreset {
     Water,
     SeaWater,
     ClearGlass,
+    Skin,
+    Marble,
+    Milk,
+    JadeWax,
 }
 
 impl MaterialPreset {
-    pub const ALL: [MaterialPreset; 3] = [MaterialPreset::Water, MaterialPreset::SeaWater, MaterialPreset::ClearGlass];
+    pub const ALL: [MaterialPreset; 7] = [
+        MaterialPreset::Water,
+        MaterialPreset::SeaWater,
+        MaterialPreset::ClearGlass,
+        MaterialPreset::Skin,
+        MaterialPreset::Marble,
+        MaterialPreset::Milk,
+        MaterialPreset::JadeWax,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             MaterialPreset::Water => "water",
             MaterialPreset::SeaWater => "sea_water",
             MaterialPreset::ClearGlass => "clear_glass",
+            MaterialPreset::Skin => "skin",
+            MaterialPreset::Marble => "marble",
+            MaterialPreset::Milk => "milk",
+            MaterialPreset::JadeWax => "jade_wax",
         }
     }
 
@@ -245,6 +311,10 @@ impl MaterialPreset {
             MaterialPreset::Water => "Water",
             MaterialPreset::SeaWater => "Sea water",
             MaterialPreset::ClearGlass => "Clear glass",
+            MaterialPreset::Skin => "Skin",
+            MaterialPreset::Marble => "Marble",
+            MaterialPreset::Milk => "Milk",
+            MaterialPreset::JadeWax => "Jade wax",
         }
     }
 
@@ -252,10 +322,48 @@ impl MaterialPreset {
     /// a material graph is dropped (it would override the preset's numbers).
     pub fn material(self) -> Material {
         let clear = Material { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.0, transmission: 1.0, ..Material::default() };
+        let translucent = Material { metallic: 0.0, subsurface: 1.0, ..Material::default() };
         match self {
             MaterialPreset::Water => Material { ior: 1.333, transmission_color: [0.65, 0.94, 0.97], transmission_depth: 1.0, ..clear },
             MaterialPreset::SeaWater => Material { ior: 1.34, roughness: 0.02, transmission_color: [0.32, 0.78, 0.74], transmission_depth: 1.0, ..clear },
             MaterialPreset::ClearGlass => Material { ior: 1.5, ..clear },
+            MaterialPreset::Skin => Material {
+                base_color: [0.63, 0.44, 0.34, 1.0],
+                roughness: 0.35,
+                ior: 1.3,
+                subsurface_color: [0.779, 0.6224, 0.5291],
+                subsurface_radius: 0.000_906_6,
+                subsurface_radius_scale: [1.0, 0.6645, 0.57],
+                ..translucent
+            },
+            MaterialPreset::Marble => Material {
+                base_color: [0.83, 0.79, 0.75, 1.0],
+                roughness: 0.15,
+                ior: 1.5,
+                subsurface_color: [0.9311, 0.913, 0.8941],
+                subsurface_radius: 0.000_456_2,
+                subsurface_radius_scale: [1.0, 0.8354, 0.729],
+                ..translucent
+            },
+            MaterialPreset::Milk => Material {
+                base_color: [0.91, 0.88, 0.76, 1.0],
+                roughness: 0.1,
+                ior: 1.3,
+                subsurface_color: [0.9532, 0.9389, 0.8694],
+                subsurface_radius: 0.000_392,
+                subsurface_radius_scale: [1.0, 0.7941, 0.6742],
+                ..translucent
+            },
+            MaterialPreset::JadeWax => Material {
+                base_color: [0.35, 0.62, 0.42, 1.0],
+                roughness: 0.3,
+                ior: 1.45,
+                subsurface_color: [0.45, 0.8, 0.55],
+                subsurface_radius: 0.004,
+                subsurface_radius_scale: [0.8, 1.0, 0.7],
+                subsurface_anisotropy: 0.3,
+                ..translucent
+            },
         }
     }
 }
@@ -291,8 +399,9 @@ pub struct SculptLayer {
     /// difference to `positions` is what has been sculpted into it since.
     #[serde(default, skip_serializing_if = "arc_is_empty")]
     pub anchor: Arc<Vec<Vec3>>,
-    /// Set once live detail has changed the triangles: the mesh this layer sculpts instead of
-    /// the step's input (triangles; patches kept, UVs not).
+    /// Set once live detail has changed the triangles (patches kept, UVs not), or lower levels
+    /// were reconstructed under a dense mesh (the coarsest level, with UVs): the mesh this layer
+    /// sculpts instead of the step's input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<Arc<PolyMesh>>,
     /// A patch id for every face of the mesh this layer shows (patches made while sculpting).
@@ -544,6 +653,13 @@ pub enum StepOp {
     },
     /// The polygon pen: one new polygon through the points (facing `toward` when it joins no edge).
     AddPolygon {
+        points: Vec<modelcraft_ops::cut::PenPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<Vec3>,
+    },
+    /// The polygon pen's strip mode: a strip of quads through pairs of points, each quad sharing
+    /// the edge of the pair before it (facing `toward` when it joins no edge).
+    AddQuadStrip {
         points: Vec<modelcraft_ops::cut::PenPoint>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
@@ -931,6 +1047,7 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddQuadStrip { .. } => "Add quad strip",
             StepOp::AddFaces { .. } => "Add faces",
             StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
@@ -1006,7 +1123,7 @@ impl StepOp {
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
-            StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddPolygon { points, .. } | StepOp::AddQuadStrip { points, .. } => points.len() * 16,
             StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
             StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }
@@ -1225,6 +1342,11 @@ pub struct Object {
     /// ([`links`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Box<links::FileLink>>,
+    /// What the object does as a part of a boolean generator it is inside: adds, cuts away or
+    /// keeps the overlap. `None`: the generator's own operation (see
+    /// [`generator::boolean_parts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bool_role: Option<modelcraft_ops::boolean::BoolOp>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1321,6 +1443,9 @@ pub struct Scene {
     /// Named selections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<SelectionSet>,
+    /// Attributes of several objects keyed together ([`character`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub character_sets: Vec<character::CharacterSet>,
     /// The camera sequencer's shots ([`shots`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<shots::Shot>,
@@ -1462,6 +1587,7 @@ impl Scene {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
+        character::repair_all(&mut self.character_sets, |id| ids.contains(&id));
         let cameras: std::collections::HashSet<ObjectId> = self.objects.iter().filter(|o| matches!(o.kind, ObjectKind::Camera { .. })).map(|o| o.id).collect();
         shots::repair(&mut self.shots, |id| cameras.contains(&id));
         self.repair_organization();
@@ -1555,6 +1681,7 @@ impl Scene {
             pivot: Vec3::ZERO,
             display_color: None,
             link: None,
+            bool_role: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
@@ -1615,6 +1742,9 @@ impl Scene {
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
+        }
+        for s in &mut self.character_sets {
+            s.members.retain(|m| !doomed.contains(&m.object));
         }
         self.shots.retain(|s| !doomed.contains(&s.camera));
         self.prune_organization();
@@ -1733,6 +1863,15 @@ impl Scene {
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
             Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
+        }
+    }
+
+    /// The boolean generator `id` is a part of (an input of), if any.
+    pub fn boolean_of(&self, id: ObjectId) -> Option<ObjectId> {
+        let parent = self.get(id)?.parent?;
+        match &self.get(parent)?.kind {
+            ObjectKind::Generator { generator: g @ generator::Generator::Boolean { .. } } => self.generator_inputs(parent, g).contains(&id).then_some(parent),
+            _ => None,
         }
     }
 

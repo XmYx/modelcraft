@@ -181,6 +181,32 @@ fn constraints_formulas_and_driven_keys_from_properties() {
 }
 
 #[test]
+fn a_constraint_shows_as_a_tag_in_the_scene_row_and_switches_by_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let leader = h.state().selection[0];
+    palette(&mut h, "Add Sphere");
+    let follower = h.state().selection[0];
+    h.state_mut().selection = vec![leader, follower];
+    palette(&mut h, "Constrain as Child");
+    let mark = "As child constraint Parent constraint: Sphere";
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, mark).accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::CheckBox, mark).focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.run();
+    assert!(h.state().doc.scene.constraints.list().iter().all(|c| !c.enabled), "switched off from the row");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, mark).accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+    // The cube has no constraint, so no mark.
+    assert!(h.query_by_label("As child constraint Parent constraint: Cube").is_none());
+    let _ = follower;
+}
+
+#[test]
 fn shake_from_the_palette_moves_the_object_and_its_fields_change_it() {
     let mut h = harness();
     h.run();

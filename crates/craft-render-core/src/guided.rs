@@ -83,6 +83,8 @@ struct Branch {
     sampler: Sampler,
     /// The light pass what this branch finds goes to.
     route: Route,
+    /// The object of the surface the branch's ray left (light linking).
+    from: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -119,11 +121,12 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
         copy: false,
         sampler: *sampler,
         route: Route::Emission,
+        from: None,
     });
     let mut primary = true;
     while waiting > 0 {
         waiting -= 1;
-        let Some(Branch { mut ray, mut throughput, mut prev_pdf, mut medium, mut depth, mut scale, copy, sampler: mut rng, mut route }) =
+        let Some(Branch { mut ray, mut throughput, mut prev_pdf, mut medium, mut depth, mut scale, copy, sampler: mut rng, mut route, mut from }) =
             stack.get_mut(waiting).and_then(Option::take)
         else {
             break;
@@ -139,10 +142,11 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
         // The state the current ray was spawned with (what a copy made at its hit starts from).
         let mut entry = (throughput, medium);
         while depth <= max_depth {
-            let mut add = |c: Rgb, at_depth: u32, scale: f32, unsplit: &mut f32, to: Route| {
+            let mut add = |c: Rgb, at_depth: u32, scale: f32, unsplit: &mut f32, to: Route, group: u8| {
                 let c = sanitize(c);
                 let c = if at_depth > 0 { c.min(Vec3A::splat(clamp)) } else { c };
                 total += c;
+                parts.add_to_group(group, c);
                 match to {
                     Route::Emission => parts.emission += c,
                     Route::Diffuse => parts.diffuse += c,
@@ -158,7 +162,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 if first {
                     features.albedo = scene.lights.environment_radiance(ray.dir).min(Vec3A::ONE);
                 }
-                let (sun, sun_pdf) = scene.lights.sun_radiance(ray.dir);
+                let (_, sun_pdf) = scene.lights.sun_radiance(ray.dir);
                 if sun_pdf > 0.0 && !forced {
                     let w = if prev_pdf.is_infinite() {
                         1.0
@@ -169,9 +173,14 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                             Strategy::LightOnly => 0.0,
                         }
                     };
-                    add(throughput * sun * w, depth, scale, &mut unsplit, via(depth, route));
+                    for (sun, tag) in scene.lights.sun_hits(ray.dir) {
+                        if scene.reaches(tag, from) {
+                            add(throughput * sun * w, depth, scale, &mut unsplit, via(depth, route), tag.group);
+                        }
+                    }
                 }
-                if scene.lights.has_environment() && !forced {
+                let env_tag = scene.lights.env_tag;
+                if scene.lights.has_environment() && !forced && scene.reaches(env_tag, from) {
                     let env = scene.lights.environment_radiance(ray.dir);
                     let w = if prev_pdf.is_infinite() {
                         1.0
@@ -182,7 +191,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                             Strategy::LightOnly => 0.0,
                         }
                     };
-                    add(throughput * env * w, depth, scale, &mut unsplit, via(depth, route));
+                    add(throughput * env * w, depth, scale, &mut unsplit, via(depth, route), env_tag.group);
                 }
                 break;
             };
@@ -224,7 +233,11 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     continue;
                 }
             }
-            if !forced && let Some(le) = scene.lights.emitted(hit.prim, sf.front) {
+            let le_tag = scene.lights.tri_tag(hit.prim);
+            if !forced
+                && scene.reaches(le_tag, from)
+                && let Some(le) = scene.lights.emitted(hit.prim, sf.front)
+            {
                 let w = if prev_pdf.is_infinite() {
                     1.0
                 } else {
@@ -236,7 +249,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                         Strategy::LightOnly => 0.0,
                     }
                 };
-                add(throughput * le * w, depth, scale, &mut unsplit, via(depth, route));
+                add(throughput * le * w, depth, scale, &mut unsplit, via(depth, route), le_tag.group);
             }
             if depth == max_depth {
                 if first {
@@ -267,6 +280,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 };
             }
             let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
+            let here = scene.object_of(hit.prim);
             let cells = guide.cells(sf.p, sf.ng);
             // The distribution this vertex samples from, if its surroundings have one yet.
             let learned = if cfg.guiding { guide.finest_trained(&cells) } else { None };
@@ -307,6 +321,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                                     copy: true,
                                     sampler: rng.fork(made),
                                     route,
+                                    from,
                                 });
                                 waiting += 1;
                                 made += 1;
@@ -325,6 +340,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 let u = rng.next2();
                 if let Some(ls) = scene.lights.sample(&scene.positions, sf.p, pick, u, cfg.light_sampling)
                     && ls.pdf > 0.0
+                    && scene.reaches(scene.lights.tag(ls.entry), here)
                 {
                     let wi = sf.frame.to_local(ls.wi);
                     let side = ls.wi.dot(sf.ng);
@@ -342,7 +358,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                                 None => pdf_bsdf,
                             };
                             let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_scatter) };
-                            add(throughput * f * ls.radiance * (w / ls.pdf), depth + 1, scale, &mut unsplit, to);
+                            add(throughput * f * ls.radiance * (w / ls.pdf), depth + 1, scale, &mut unsplit, to, scene.lights.tag(ls.entry).group);
                         }
                     }
                 }
@@ -354,12 +370,47 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             let cell = learned.unwrap_or(0);
             let lobe = rng.next1();
             let u = rng.next2();
+            // A subsurface walk drawn from the BSDF; the guide never draws one.
+            let mut walked = None;
             let local = if lobe < share {
                 guide.sample(cell, u).map(|(dir, _)| sf.frame.to_local(dir))
             } else {
-                bsdf.sample(((lobe - share) / (1.0 - share)).clamp(0.0, 0.999_999), u).map(|s| s.wi)
+                match bsdf.sample(((lobe - share) / (1.0 - share)).clamp(0.0, 0.999_999), u) {
+                    Some(s) if s.walk => {
+                        walked = Some(s);
+                        None
+                    }
+                    s => s.map(|s| s.wi),
+                }
             };
             let mut alive = false;
+            if let Some(s) = walked {
+                // Into the object; the path goes on where the light comes out (a diffuse bounce).
+                let wi = sf.frame.to_world(s.wi);
+                if depth == 0 {
+                    route = Route::Diffuse;
+                }
+                if wi.dot(sf.ng) < 0.0
+                    && let Some(inside) = material.subsurface()
+                {
+                    throughput *= s.weight / (1.0 - share);
+                    if let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, &mut rng, &mut throughput) {
+                        let (direct, group, next) = crate::subsurface::leave(scene, &exit, here, &mut rng, cfg);
+                        add(throughput * direct, depth + 1, scale, &mut unsplit, route, group);
+                        if let Some((next, pdf)) = next {
+                            prev_pdf = pdf;
+                            alive = throughput.is_finite();
+                            if alive && !decided && depth >= cfg.roulette_start {
+                                let q = throughput.max_element().min(0.95);
+                                alive = q > 0.0 && rng.next1() < q;
+                                throughput /= q;
+                            }
+                            ray = next;
+                            entry = (throughput, medium);
+                        }
+                    }
+                }
+            }
             if let Some(local) = local {
                 let wi = sf.frame.to_world(local);
                 let (wide, narrow, pdf_bsdf) = bsdf.eval_split(local);
@@ -386,6 +437,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     }
                     ray = Scene::spawn(sf.p, sf.ng, wi, f32::INFINITY);
                     entry = (throughput, medium);
+                    from = here;
                 }
             }
             if let Some(slot) = records.get_mut(recorded) {

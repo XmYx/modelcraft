@@ -442,6 +442,12 @@ fn bake(a: &[String]) -> Result<(), String> {
     let time = d.scene.anim.time;
     let (start, end, step) = (num("--start", time.start)?, num("--end", time.end)?, num("--step", 1.0)?);
     let world = a.iter().any(|x| x == "--world");
+    if out.to_ascii_lowercase().ends_with(".abc") {
+        let bytes = d.bake_points_abc(id, start, end, step, world).map_err(|e| e.to_string())?;
+        craft_atomic::atomic_write(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
+        println!("Alembic point cache written to {out} ({} bytes)", bytes.len());
+        return Ok(());
+    }
     let cache = d.bake_points(id, start, end, step, world).map_err(|e| e.to_string())?;
     let bytes = cache.to_bytes().map_err(|e| e.to_string())?;
     craft_atomic::atomic_write(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
@@ -1021,6 +1027,8 @@ fn bench(polys: u32, dabs: usize) -> Result<(), String> {
                             patch_tint: false,
                             uv_checker: false,
                             roughness: 0.5,
+                            metallic: 0.0,
+                            emission: [0.0; 3],
                             texture: None,
                         }],
                         lines: &[],

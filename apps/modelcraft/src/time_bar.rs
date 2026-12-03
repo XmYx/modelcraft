@@ -121,7 +121,10 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
         .exact_size(HEIGHT)
         .resizable(false)
         .frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(6, 3)))
-        .show(ui, |ui| bar(app, ui));
+        .show(ui, |ui| {
+            crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
+            bar(app, ui)
+        });
 }
 
 fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -188,6 +191,8 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     );
     ui.separator();
     crate::context_menu::entries(app, ui, [a(AnimAction::KeyTransform), a(AnimAction::AutoKey), a(AnimAction::PasteKeys)]);
+    ui.separator();
+    crate::context_menu::entries(app, ui, [a(AnimAction::CachedPlayback), a(AnimAction::CameraSequencer)]);
     ui.separator();
     crate::context_menu::entries(app, ui, [a(AnimAction::TogglePanel), Action::TimeBar]);
 }
