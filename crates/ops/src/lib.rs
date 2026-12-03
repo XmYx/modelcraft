@@ -36,6 +36,7 @@ pub mod polyedit;
 pub mod primitives;
 mod primitives_more;
 pub mod remesh;
+pub mod retopo;
 pub mod select;
 pub mod slide;
 pub mod soft;
