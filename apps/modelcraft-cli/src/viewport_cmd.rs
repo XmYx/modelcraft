@@ -19,8 +19,11 @@ pub const USAGE: &str =
     "  viewport <file> -o <out.png> [--width N] [--height N] [--view perspective|front|right|top] [--look studio|clay|wax|chrome|toon|normals] [--no-grid]
                                   draw the project as the viewport shows it (needs a GPU adapter)";
 
-/// Most meshes (objects and clones) one picture draws.
-pub const MAX_DRAWS: usize = 20_000;
+/// Most meshes (objects and clones) one picture draws: a full clone generator. Clones of one source
+/// share one upload and go out as one instanced draw call.
+pub const MAX_DRAWS: usize = modelcraft_engine::scene::MAX_CLONES;
+/// Most points the framing looks at, over all the draws together.
+const MAX_FRAMING_POINTS: usize = 4_000_000;
 /// Most triangles one picture draws; further meshes are left out and counted.
 pub const MAX_TRIANGLES: usize = 50_000_000;
 /// Largest width or height.
@@ -131,8 +134,11 @@ fn collect(doc: &mut Document) -> (Vec<Draw>, usize, usize) {
 fn framing(draws: &[Draw], view: ViewPreset) -> Camera {
     let mut cam = Camera::preset(view);
     let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    // Every draw counts (a clone far out still widens the frame), but a draw with many points
+    // only up to its share of the budget.
+    let share = (MAX_FRAMING_POINTS / draws.len().max(1)).clamp(8, 200_000);
     for (m, w, _, _) in draws {
-        for p in m.positions().iter().take(200_000) {
+        for p in m.positions().iter().take(share) {
             let q = w.transform_point3(*p);
             if q.is_finite() {
                 lo = lo.min(q);
@@ -155,7 +161,17 @@ pub fn run(file: &str, out: &str, args: &Args, load: impl Fn(&str) -> Result<Doc
     let (device, queue, name) = modelcraft_render::gpu::headless().ok_or("no GPU adapter: viewport pictures need one (`render` path-traces on the CPU)")?;
     let (draws, triangles, left_out) = collect(&mut doc);
     let cam = framing(&draws, args.view);
-    let gpu: Vec<_> = draws.iter().map(|(m, ..)| modelcraft_render::gpu::GpuMesh::new(&device, &modelcraft_render::buffers::mesh_data(m))).collect();
+    // One upload per distinct mesh: the clones of a source share theirs.
+    let mut uploads: Vec<modelcraft_render::gpu::GpuMesh> = Vec::new();
+    let mut slot: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut which: Vec<usize> = Vec::with_capacity(draws.len());
+    for (m, ..) in &draws {
+        let i = *slot.entry(Arc::as_ptr(m) as usize).or_insert_with(|| {
+            uploads.push(modelcraft_render::gpu::GpuMesh::new(&device, &modelcraft_render::buffers::mesh_data(m)));
+            uploads.len() - 1
+        });
+        which.push(i);
+    }
     let target = modelcraft_render::gpu::Target::new(&device, [args.width, args.height]);
     let mut renderer = modelcraft_render::gpu::Renderer::new(&device);
     renderer.set_look(args.look);
@@ -166,8 +182,9 @@ pub fn run(file: &str, out: &str, args: &Args, load: impl Fn(&str) -> Result<Doc
         clear: [0.11, 0.115, 0.125, 1.0],
         draws: draws
             .iter()
-            .zip(&gpu)
-            .map(|((_, w, c, rough), g)| modelcraft_render::gpu::DrawItem {
+            .zip(&which)
+            .filter_map(|((_, w, c, rough), i)| Some((w, c, rough, uploads.get(*i)?)))
+            .map(|(w, c, rough, g)| modelcraft_render::gpu::DrawItem {
                 mesh: g,
                 model: *w,
                 color: *c,
