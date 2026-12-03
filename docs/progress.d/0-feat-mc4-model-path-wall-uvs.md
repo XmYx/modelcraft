@@ -1,0 +1,1 @@
+| 2026-12-03 | Extruding along a path unfolds the wall UVs from the cap edges at the mesh's texel density, measured along the path (straight and curved; a taper narrows the wall but keeps the cap edge's UV width), in both region and one-by-one modes, instead of a thin strip per row; tests check square cells on every wall and that the walls meet the cap's UVs |
