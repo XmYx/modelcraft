@@ -18,6 +18,7 @@ pub enum Action {
     ExportFbx,
     Export3mf,
     ExportUsda,
+    ExportAbc,
     Undo,
     Redo,
     Delete,
@@ -164,6 +165,7 @@ pub fn all() -> Vec<Action> {
         ExportFbx,
         Export3mf,
         ExportUsda,
+        ExportAbc,
         Undo,
         Redo,
         Delete,
@@ -415,6 +417,7 @@ impl Action {
             ExportFbx => tl!("Export FBX…"),
             Export3mf => tl!("Export 3MF…"),
             ExportUsda => tl!("Export USD…"),
+            ExportAbc => tl!("Export Alembic…"),
             Undo => tl!("Undo"),
             Redo => tl!("Redo"),
             Delete => tl!("Delete"),
@@ -569,6 +572,7 @@ impl Action {
             ExportFbx => "file.export_fbx",
             Export3mf => "file.export_3mf",
             ExportUsda => "file.export_usda",
+            ExportAbc => "file.export_abc",
             Undo => "edit.undo",
             Redo => "edit.redo",
             Delete => "edit.delete",
@@ -820,7 +824,7 @@ impl Action {
         use Action::*;
         match self {
             New | Open | Save | SaveAs | SaveIncremental | Import | Link(_) | Assets(_) | ExportGlb | ExportObj | ExportStl | ExportFbx | Export3mf
-            | ExportUsda => "File",
+            | ExportUsda | ExportAbc => "File",
             Undo | Redo | Delete | Duplicate | Rename | SelectAll | SelectNone | TransformDialog | Preferences | Objects(_) => "Edit",
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
