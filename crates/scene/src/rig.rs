@@ -112,8 +112,8 @@ pub fn pose_key(scene: &Scene, mesh: ObjectId) -> u64 {
         }
     }
     for j in drivers {
-        if let Some(o) = scene.get(j) {
-            mix(Mat4::from_quat(o.transform.rotation));
+        if scene.get(j).is_some() {
+            mix(scene.world_matrix(j));
         }
     }
     h | 1
@@ -313,6 +313,18 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
                 continue;
             }
             ObjectKind::Skin { skin } => skin,
+            ObjectKind::PointDeformer { deformer: crate::point_deform::PointDeformer::Muscle { muscle } } => {
+                // Its ends in this mesh's space.
+                let end = |id: ObjectId| scene.get(id).map(|_| to_mesh.transform_point3(scene.world_matrix(id).transform_point3(Vec3::ZERO)));
+                match (end(muscle.origin), end(muscle.insertion)) {
+                    (Some(a), Some(b)) => {
+                        crate::muscle::apply(&mut positions, mesh, a, b, muscle);
+                        changed = true;
+                    }
+                    _ => errors.push(format!("{} lost one of its ends: pick them again", o.name)),
+                }
+                continue;
+            }
             ObjectKind::PointDeformer { deformer } => {
                 let driven = deformer.with_driven_weights(|j| scene.get(j).map(|x| x.transform.rotation));
                 errors.extend(driven.as_ref().unwrap_or(deformer).apply(&mut positions, o.local_matrix()));

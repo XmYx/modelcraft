@@ -34,7 +34,7 @@ impl AssetKind {
         Some(match ext.as_str() {
             "modelcraft" => AssetKind::Scene,
             "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "3mf" | "usda" | "usd" | "usdz" | "usdc" | "abc" => AssetKind::Model,
-            "mcmat" | "mcmaterial" => AssetKind::Material,
+            "mcmat" | "mcmaterial" | "mtlx" => AssetKind::Material,
             "hdr" | "exr" => AssetKind::Panorama,
             _ => return None,
         })
