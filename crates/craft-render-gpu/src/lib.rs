@@ -25,6 +25,7 @@ use craft_render_core::bsdf::AlbedoTable;
 use craft_render_core::integrator::{MAX_DEPTH, Strategy};
 use craft_render_core::medium::{Field, Grid};
 use craft_render_core::render::{MAX_SAMPLES, RenderSettings};
+use craft_render_core::sampling::{AdaptiveSampling, Tile};
 use craft_render_core::scene::Light;
 use craft_render_core::spectrum;
 use craft_render_core::{Film, Scene};
@@ -211,6 +212,15 @@ struct Params {
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
+    /// Number of this renderer's first sample, the samples a pixel takes before adaptive sampling
+    /// may stop it, the bits of the noise threshold (0: off), unused.
+    sampling: [u32; 4],
+    /// The pixels the main kernel renders: left, top, width, height.
+    tile: [u32; 4],
+    /// Object visibility: x where the objects' `[flags, id]` pairs start in `words`, y how many
+    /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
+    /// z 1 when some object casts no shadow, w unused.
+    visibility: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -245,6 +255,29 @@ const FLAG_TRANSMISSIVE: u32 = 1;
 const FLAG_CUTOUTS: u32 = 2;
 /// The shading frame depends on the texture axes (normal map, bump map or anisotropy).
 const FLAG_AXES: u32 = 4;
+
+/// Per-object visibility flags as the kernel reads them (0: the default).
+const VIS_NO_CAMERA: u32 = 1;
+const VIS_NO_SECONDARY: u32 = 2;
+const VIS_NO_SHADOWS: u32 = 4;
+const VIS_MATTE: u32 = 8;
+
+fn visibility_flags(v: craft_render_core::ObjectVisibility) -> u32 {
+    let mut flags = 0;
+    if !v.camera {
+        flags |= VIS_NO_CAMERA;
+    }
+    if !v.secondary {
+        flags |= VIS_NO_SECONDARY;
+    }
+    if !v.shadows {
+        flags |= VIS_NO_SHADOWS;
+    }
+    if v.matte {
+        flags |= VIS_MATTE;
+    }
+    flags
+}
 
 /// A sanitized [`craft_render_core::Material`] as the kernel reads it.
 #[repr(C)]
@@ -337,7 +370,8 @@ impl GpuMaterial {
 }
 
 /// What one pixel accumulates on the GPU: radiance and samples, base colour and depth, normal and
-/// squared luminance, motion, the radiance of the odd samples.
+/// squared luminance, motion with the alpha sum and the bits of sample 0's object ID, the radiance
+/// of the odd samples.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuPixel {
@@ -400,6 +434,8 @@ pub struct GpuRenderer {
     samples: u32,
     /// Number of the first sample this renderer draws.
     sample_offset: u32,
+    /// Adaptive sampling as this render applies it.
+    adaptive: AdaptiveSampling,
     hardware: bool,
     /// Keeps the acceleration structures of the hardware path alive.
     _accel: Option<Box<dyn std::any::Any + Send>>,
@@ -690,6 +726,18 @@ impl GpuRenderer {
             let t = m.transpose();
             blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
         }
+        // Object visibility and IDs: a pair of words per object, when any object asks for more
+        // than the defaults.
+        let visibility_at = words.len() as u32;
+        let objects = if scene.object_visibility.is_empty() && scene.object_ids.is_empty() {
+            0
+        } else {
+            scene.tri_object.iter().copied().max().map_or(0, |m| m as usize + 1).max(scene.object_visibility.len()).max(scene.object_ids.len())
+        };
+        fits("object visibility", words.len(), objects * 2, 4)?;
+        for o in 0..objects as u32 {
+            words.extend([visibility_flags(scene.visibility_of(o)), scene.id_of(o)]);
+        }
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -773,6 +821,8 @@ impl GpuRenderer {
         }
 
         let restir_cfg = settings.integrator.restir.clamped();
+        // Resampled direct light renders whole-image samples: adaptive sampling does not apply.
+        let adaptive = if restir { AdaptiveSampling::OFF } else { settings.adaptive.clamped() };
         let cam = scene.camera.prepare(w as f32 / h as f32).data();
         let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         let i = settings.integrator;
@@ -838,6 +888,9 @@ impl GpuRenderer {
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
             media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
+            sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
+            tile: [0, 0, w, h],
+            visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -912,6 +965,7 @@ impl GpuRenderer {
                     params,
                     samples: 0,
                     sample_offset: 0,
+                    adaptive,
                     hardware: is_hardware,
                     _accel: keep_alive(hardware),
                 };
@@ -968,6 +1022,7 @@ impl GpuRenderer {
                 params,
                 samples: 0,
                 sample_offset: 0,
+                adaptive,
                 hardware: is_hardware,
                 _accel: keep_alive(hardware),
             }
@@ -1008,7 +1063,6 @@ impl GpuRenderer {
     /// Add `samples` samples to every pixel and wait for the GPU to finish them.
     pub fn render(&mut self, ctx: &GpuContext, samples: u32) -> Result<(), GpuError> {
         let mut left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
-        let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let (gx, gy) = (self.params.size[0].div_ceil(8), self.params.size[1].div_ceil(8));
         if let Kernels::Restir(k) = &self.kernels {
             // One sample at a time: reuse needs the reservoirs of the whole image for one sample.
@@ -1039,8 +1093,23 @@ impl GpuRenderer {
             }
             return Ok(());
         }
+        let full = Tile { x: 0, y: 0, width: self.params.size[0], height: self.params.size[1] };
+        self.dispatch(ctx, full, left)?;
+        self.samples += left;
+        Ok(())
+    }
+
+    /// Run the main kernel over `tile` until each of its pixels has `samples` more samples (or
+    /// adaptive sampling stopped it). The work is split into dispatches by the whole image's size,
+    /// so a bucket's pixels get their samples in the same groups as a whole-image render.
+    fn dispatch(&mut self, ctx: &GpuContext, tile: Tile, samples: u32) -> Result<(), GpuError> {
         let Kernels::Plain(pipeline) = &self.kernels else { return Ok(()) };
+        let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let per_dispatch = (WORK_PER_DISPATCH / pixels.max(1)).clamp(1, 64) as u32;
+        let (gx, gy) = (tile.width.div_ceil(8), tile.height.div_ceil(8));
+        self.params.tile = [tile.x, tile.y, tile.width, tile.height];
+        self.params.sampling[0] = self.sample_offset;
+        let mut left = samples;
         while left > 0 {
             let n = left.min(per_dispatch);
             self.params.first_sample = self.sample_offset + self.samples;
@@ -1057,10 +1126,65 @@ impl GpuRenderer {
                 ctx.queue.submit([enc.finish()]);
                 ctx.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| GpuError::Device(e.to_string()))
             })??;
-            self.samples += n;
             left -= n;
         }
         Ok(())
+    }
+
+    /// Whether this render can go bucket by bucket (resampled direct light needs whole-image
+    /// passes, and renders the image as one bucket).
+    pub fn renders_buckets(&self) -> bool {
+        matches!(self.kernels, Kernels::Plain(_))
+    }
+
+    /// Adaptive sampling as this render applies it.
+    pub fn adaptive(&self) -> AdaptiveSampling {
+        self.adaptive
+    }
+
+    /// Render `samples` samples of every pixel bucket by bucket, as
+    /// [`craft_render_core::Renderer::render_buckets`] does on the CPU: the result is the film
+    /// `render(samples)` makes. `on_tile` gets the index of each finished bucket and stops the
+    /// render by returning `false` (the finished buckets stay). Returns whether every bucket was
+    /// rendered.
+    pub fn render_buckets(
+        &mut self,
+        ctx: &GpuContext,
+        samples: u32,
+        tiles: &[Tile],
+        on_tile: &mut dyn FnMut(&mut GpuRenderer, &GpuContext, usize) -> bool,
+    ) -> Result<bool, GpuError> {
+        if !self.renders_buckets() {
+            self.render(ctx, samples)?;
+            return Ok(on_tile(self, ctx, tiles.len().saturating_sub(1)));
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
+        if left == 0 {
+            return Ok(true);
+        }
+        // As on the CPU, the render is given its samples up front; pixels of buckets not rendered
+        // yet hold fewer.
+        self.samples += left;
+        for (k, tile) in tiles.iter().enumerate() {
+            let tile = tile.clipped(self.params.size[0], self.params.size[1]);
+            if tile.is_empty() {
+                continue;
+            }
+            self.dispatch(ctx, tile, left)?;
+            if !on_tile(self, ctx, k) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether adaptive sampling has stopped every pixel (reads the film back; `false` when
+    /// adaptive sampling is off).
+    pub fn converged(&self, ctx: &GpuContext) -> Result<bool, GpuError> {
+        if !self.adaptive.active() {
+            return Ok(false);
+        }
+        Ok(self.film(ctx)?.unconverged(&self.adaptive) == 0)
     }
 
     /// Copy the accumulated image back.
@@ -1085,7 +1209,15 @@ impl GpuRenderer {
             Ok(view.to_vec())
         })??;
         let pixels: &[GpuPixel] = bytemuck::try_cast_slice(&data).map_err(|e| GpuError::Device(e.to_string()))?;
-        for (i, src) in pixels.iter().enumerate().take(film.sum.len()) {
+        let n = film.sum.len();
+        let (mut counts, mut odd_counts) = (vec![0u32; n], vec![0u32; n]);
+        // Counts are whole numbers below 2^24, exact in a float; anything else is held in range.
+        let whole = |v: f32| if v.is_finite() { v.round().clamp(0.0, MAX_SAMPLES as f32) as u32 } else { 0 };
+        for (i, src) in pixels.iter().enumerate().take(n) {
+            if let (Some(c), Some(o)) = (counts.get_mut(i), odd_counts.get_mut(i)) {
+                *c = whole(src.radiance[3]);
+                *o = whole(src.odd[3]).min(*c);
+            }
             film.sum[i] = [src.radiance[0], src.radiance[1], src.radiance[2]];
             film.albedo[i] = [src.albedo[0], src.albedo[1], src.albedo[2]];
             film.normal[i] = [src.normal[0], src.normal[1], src.normal[2]];
@@ -1093,11 +1225,14 @@ impl GpuRenderer {
             film.luminance_sq[i] = src.normal[3];
             film.motion[i] = [src.motion[0], src.motion[1]];
             film.odd[i] = [src.odd[0], src.odd[1], src.odd[2]];
+            film.alpha[i] = src.motion[2];
+            film.object_id[i] = src.motion[3].to_bits();
             film.diffuse[i] = [src.diffuse[0], src.diffuse[1], src.diffuse[2]];
             film.specular[i] = [src.specular[0], src.specular[1], src.specular[2]];
             film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
         }
         film.samples = self.samples;
+        film.set_counts(counts, odd_counts).map_err(|e| GpuError::Device(e.to_string()))?;
         Ok(film)
     }
 }
@@ -1115,7 +1250,12 @@ mod wide_tests;
 mod restir_tests;
 
 #[cfg(test)]
+mod sampling_tests;
+
+#[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod visibility_tests;
 
 #[cfg(test)]
 mod media_tests;

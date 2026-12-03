@@ -147,12 +147,15 @@ impl Scratch {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!("modelcraft-node-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = std::env::temp_dir().join(name);
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = std::fs::DirBuilder::new();
+        // Only the owner may enter it on Unix; elsewhere the builder needs no change (and no `mut`).
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         // Not `create_dir_all`: a folder somebody else put there first is not ours to trust.
         builder.create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Scratch(path))
@@ -186,6 +189,11 @@ fn build(payload: &[u8]) -> Result<(Scene, RenderSettings), String> {
     // share; every machine uses the plain estimator so their films add up to one render.
     args.guiding = false;
     args.splitting = false;
+    // Each machine sees only its own range of samples: adaptive sampling would stop pixels on
+    // part of the evidence, so the nodes sample every pixel.
+    args.adaptive = false;
+    args.time_limit = None;
+    args.buckets = None;
     args.frames = None;
     args.denoise = DenoiseMode::Off;
     if args.restir.mode == RestirMode::Viewport {
@@ -381,6 +389,9 @@ fn farm_film(source: &str, raw: &[String], args: &RenderArgs, nodes: &[String], 
     if args.guiding || args.splitting {
         eprintln!("note: --guiding and --splitting learn while they render, which separate machines cannot share; rendering without them");
     }
+    if args.adaptive || args.time_limit.is_some() || args.buckets.is_some() {
+        return Err("--adaptive, --time-limit and --buckets decide as one render runs, which a farm splits across machines; render without them".into());
+    }
     let builtin = source.starts_with("builtin:");
     let job = Job {
         args: shared_options(raw),
@@ -424,7 +435,15 @@ fn run_with(
         eprintln!("note: {} stopped early: {}", n.address, n.error.as_deref().unwrap_or_default());
     }
     let working = farm.nodes.iter().filter(|n| n.samples > 0).count();
-    let report = Report { film, device: format!("farm: {working} of {} machines", farm.nodes.len()), seconds, denoised: None };
+    let report = Report {
+        film,
+        device: format!("farm: {working} of {} machines", farm.nodes.len()),
+        seconds,
+        denoised: None,
+        time_limit_hit: false,
+        converged: false,
+        buckets: None,
+    };
     let mut json = render_cmd::finish(out, args, report, triangles, build_seconds)?;
     let list: Vec<serde_json::Value> = farm
         .nodes

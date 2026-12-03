@@ -38,6 +38,9 @@ pub enum MaskOp {
 pub enum DetailOp {
     Up,
     Down,
+    /// Find the lower levels under a dense mesh of quads that came from subdividing: the mesh
+    /// becomes the top level, the coarse ones below it (see `modelcraft_sculpt::reconstruct`).
+    Reconstruct,
 }
 
 /// The morph target of the mesh being sculpted: the shape the Restore brush brings it back to.
@@ -244,6 +247,23 @@ pub enum Command {
         id: ObjectId,
         op: StepOp,
     },
+    /// A boolean on the selected `faces` of mesh `id`, as one history step: without `cutter` the
+    /// selected faces act on the rest of the mesh; with `cutter` (another object, placed where it
+    /// is in the world) that object acts on the selected faces. `mode` is union, difference,
+    /// intersect or slice (both sides, as separate shells); `caps` (default on) closes the cut
+    /// with the cutting faces. An open cutter stands for the side its normals point to. A
+    /// boolean that cannot be made is refused and adds nothing; the outcome's `edges` are the
+    /// new edges along the cut.
+    BooleanFaces {
+        id: ObjectId,
+        faces: Vec<u32>,
+        #[serde(default)]
+        mode: modelcraft_ops::boolean::CutOp,
+        #[serde(default = "yes")]
+        caps: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cutter: Option<ObjectId>,
+    },
     /// Change a step's parameters (its selection or amounts).
     SetStep {
         id: ObjectId,
@@ -433,6 +453,26 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         center: Option<glam::Vec3>,
     },
+    /// Insert a copy of a part on the surface of the mesh being sculpted: a built-in part
+    /// (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`) or a mesh object
+    /// (`{"object": id}`), its +Y along `place.normal`, as new shells in a new patch (and a copy
+    /// for every symmetry pass). One undo step.
+    SculptInsert {
+        id: ObjectId,
+        #[serde(default)]
+        part: crate::sculpt_insert::InsertPart,
+        place: modelcraft_sculpt::insert::Placement,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
+    /// Lay a tube along a stroke on the mesh being sculpted (points in object space), as a new
+    /// shell in a new patch (and a copy for every symmetry pass). One undo step.
+    SculptTube {
+        id: ObjectId,
+        tube: modelcraft_sculpt::insert::TubeSpec,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
     /// Find which vertex of the mesh being sculpted mirrors which, from how it is connected
     /// (topological symmetry): from the edge between the two vertices of `edge` (lying on the
     /// mirror plane, else crossing it), or without one from an edge on the plane through the
@@ -602,6 +642,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_step",
         "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}, set_normals {mode, elements, ids?}): id, op",
     ),
+    (
+        "boolean_faces",
+        "Boolean on selected faces, one history step: id, faces, mode (union, difference, intersect, slice), caps?, cutter? (another object; without it the selected faces act on the rest of the mesh). Answers the new cut edges",
+    ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
     ("remove_step", "Remove a history step: id, index"),
@@ -644,10 +688,21 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
     (
+        "sculpt_insert",
+        "Insert a part on the sculpted surface: id, part (sphere, cube, cylinder, torus, ring, or {object}), place {point, normal, size, turn? (degrees), lift? (in sizes)}, symmetry?",
+    ),
+    (
+        "sculpt_tube",
+        "Lay a tube along a stroke on the sculpted surface: id, tube {points [[x,y,z]…], pressure?, radius, segments? (3 to 64), caps?}, symmetry?",
+    ),
+    (
         "sculpt_topo_pairs",
         "Find mirror partners from the mesh's connectivity for topological symmetry: id, edge? [a, b] (vertex ids), axis? (0 X, 1 Y, 2 Z; used without an edge); strokes then name the seed in brush.symmetry.topo {a, b, across?}",
     ),
-    ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
+    (
+        "sculpt_detail",
+        "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
+    ),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
@@ -696,6 +751,8 @@ impl Command {
             Command::SetCloneModifier { .. } => "Clone modifier settings".into(),
             Command::SetCloner { .. } => "Clone settings".into(),
             Command::AddStep { op, .. } => op.name().into(),
+            Command::BooleanFaces { cutter: None, .. } => "Boolean with selection".into(),
+            Command::BooleanFaces { .. } => "Boolean with object".into(),
             Command::SetStep { op, .. } => format!("Edit {}", op.name()),
             Command::EnableStep { .. } => "Toggle step".into(),
             Command::RemoveStep { .. } => "Remove step".into(),
@@ -715,6 +772,7 @@ impl Command {
             Command::SculptMask { .. } => "Mask".into(),
             Command::SculptDetail { op: DetailOp::Up, .. } => "Detail level up".into(),
             Command::SculptDetail { op: DetailOp::Down, .. } => "Detail level down".into(),
+            Command::SculptDetail { op: DetailOp::Reconstruct, .. } => "Reconstruct lower levels".into(),
             Command::SculptShape { op, .. } => match op {
                 ShapeOp::Add { .. } => "Add shape layer",
                 ShapeOp::Remove { .. } => "Remove shape layer",
@@ -758,6 +816,8 @@ impl Command {
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
+            Command::SculptInsert { .. } => "Insert part".into(),
+            Command::SculptTube { .. } => "Tube".into(),
             Command::SculptTopoPairs { .. } => "Find symmetry pairs".into(),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::ExtrudeAlongSpline { .. } => "Extrude along spline".into(),
@@ -797,4 +857,7 @@ pub struct Outcome {
     /// Warnings worth showing (import repairs, stale steps).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Edges worth selecting afterwards (the new edges along a boolean's cut).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<u32>,
 }

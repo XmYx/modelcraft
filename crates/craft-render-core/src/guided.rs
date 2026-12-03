@@ -26,7 +26,7 @@ use craft_render_guide::{Guide, LEVELS};
 use glam::Vec3A;
 
 use crate::bsdf::Bsdf;
-use crate::integrator::{Features, IntegratorSettings, LightParts, MAX_DEPTH, Route, Strategy, diffuse_share, shading_frame, via};
+use crate::integrator::{Features, IntegratorSettings, LightParts, MAX_DEPTH, Route, Strategy, Visit, diffuse_share, shading_frame, via, visit};
 use crate::math::{Rgb, luminance, power_heuristic, sanitize};
 use crate::sampler::Sampler;
 use crate::scene::Scene;
@@ -190,6 +190,30 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             let Some(material) = scene.material(sf.material) else { break };
             if let Some(sigma) = medium {
                 throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
+            }
+            if !forced {
+                match visit(scene, hit.prim, depth, passes) {
+                    Visit::PassThrough => {
+                        passes += 1;
+                        ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                        entry = (throughput, medium);
+                        continue;
+                    }
+                    Visit::Matte => {
+                        // Only the camera ray, before any split, can meet a holdout.
+                        features = Features {
+                            albedo: Vec3A::from(material.base_color),
+                            normal: sf.frame.n,
+                            depth: hit.t,
+                            position: Some(sf.p),
+                            object: scene.tri_object.get(hit.prim as usize).copied(),
+                            matte: true,
+                            ..Features::default()
+                        };
+                        return (Vec3A::ZERO, features);
+                    }
+                    Visit::Shade => {}
+                }
             }
             if !forced && material.has_cutouts() && passes < 256 {
                 let opacity = material.opacity(sf.uv, &scene.textures);

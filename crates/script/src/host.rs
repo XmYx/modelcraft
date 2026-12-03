@@ -214,6 +214,7 @@ impl Shared {
             | Command::BindWrap { .. }
             | Command::DeformerWeights { .. }
             | Command::AddStep { .. }
+            | Command::BooleanFaces { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
@@ -233,6 +234,8 @@ impl Shared {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
             | Command::ExtrudeAlongSpline { .. }
