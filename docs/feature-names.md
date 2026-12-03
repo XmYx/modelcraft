@@ -186,6 +186,8 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Sampling (Render Settings page); Adaptive sampling, Noise threshold, Minimum samples | the references' adaptive image samplers and their noise-limit settings | Generic rendering terms used across the literature; the references' own sampler names avoided | Use |
 | Time limit (seconds) | render time limits | Generic words | Use |
 | Buckets, Bucket size (pixels), Bucket order (Spiral from the centre, Rows) | bucket rendering and bucket sequences | Generic rendering term ("bucket" for an image tile is common usage with no single owner); the references' own sequence names avoided | Use |
+| Shutter (frames), Shutter opens (Centred on the frame, Opening at the frame); motion blur | the shutter angle or shutter interval of motion blur | Generic photography words ("shutter", "motion blur"); the references' own setting names avoided | Use |
+| Pick Focus, Cancel Pick Focus | picking a camera's focus distance from a point in the view | Generic photography words | Use |
 | Object ID (render pass) | an object-index ID layer | Generic words for what it holds | Use |
 | Bake Maps; Cage distance, Ray distance; Cavity | map baking, bake cages, cavity maps | Generic words for what they do; the reference products' bake dialog and map names avoided | Use |
 | Spline; Circle, Rectangle, Star, N-Side, Arc, Helix (spline kinds); Intermediate points, Fixed steps, Uniform length, Adaptive, Tolerance, Largest turn (tessellation) | spline objects and their primitives | Plain geometry words; the references' "Points", "Intermediate points" and primitive names are generic nouns, no product term (such as their object type name) is used as a label | Use |

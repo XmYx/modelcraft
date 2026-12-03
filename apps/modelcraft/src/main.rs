@@ -123,6 +123,9 @@ mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
+mod focus_pick_ui;
+#[cfg(test)]
+mod focus_pick_ui_tests;
 mod formula_field;
 #[cfg(test)]
 mod formula_field_tests;

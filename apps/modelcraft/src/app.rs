@@ -298,6 +298,8 @@ pub struct ModelApp {
     /// The lattice whose control points are picked and dragged in the viewport
     /// ([`crate::lattice_pick_ui`]).
     pub lattice_edit: Option<crate::lattice_pick_ui::LatticeEdit>,
+    /// Pick Focus is waiting for a click that focuses this camera ([`crate::focus_pick_ui`]).
+    pub focus_pick: Option<ObjectId>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -515,6 +517,7 @@ impl ModelApp {
             deform_brush: None,
             clone_pick: None,
             lattice_edit: None,
+            focus_pick: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -1741,6 +1744,7 @@ impl ModelApp {
             || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
+            || crate::focus_pick_ui::escape(self, ctx)
         {
             return;
         }

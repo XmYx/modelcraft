@@ -20,6 +20,7 @@ use glam::{Vec3, Vec3A};
 use rayon::prelude::*;
 
 pub mod curves;
+pub mod motion;
 pub mod ploc;
 pub mod wide;
 #[cfg(test)]
