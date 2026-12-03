@@ -440,3 +440,54 @@ fn a_plate_with_a_grid_of_holes_has_the_right_volume() {
     acc.validate().unwrap();
     assert!((vol(&acc) - (100.0 - hole_volume)).abs() < 1e-2, "{} vs {}", vol(&acc), 100.0 - hole_volume);
 }
+
+#[test]
+fn a_boolean_with_one_uv_less_input_keeps_uvs() {
+    let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+    let mut ball = Primitive::Sphere { radius: 1.2, segments: 16, rings: 8 }.build().unwrap();
+    ball.clear_uvs();
+    let want = crate::uvfill::texel_density(&cube).unwrap().powi(2);
+    for (a, b) in [(&cube, &ball), (&ball, &cube)] {
+        for op in [BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect] {
+            let m = combine(a, b, op).unwrap();
+            assert!(m.has_uvs(), "{op:?}");
+            assert!(m.corner_uvs().iter().all(|u| u.is_finite()));
+            // Most of the surface keeps the cube's texel density (the ball's box projection too).
+            let (mut good, mut total) = (0.0f32, 0.0f32);
+            for f in 0..m.face_count() as u32 {
+                let area = crate::uvfill::face_area(&m, f);
+                total += area;
+                let r = crate::uvfill::face_uv_area(&m, f) / area.max(1e-12);
+                if r > want * 0.3 && r < want * 1.01 {
+                    good += area;
+                }
+            }
+            assert!(good > total * 0.95, "{op:?}: {good} of {total}");
+        }
+    }
+}
+
+#[test]
+fn a_box_projected_side_reads_the_right_way_round() {
+    let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+    let mut ball = Primitive::Sphere { radius: 1.2, segments: 16, rings: 8 }.build().unwrap();
+    ball.clear_uvs();
+    // A subtracted textured input turns inside out with its own UVs (mirrored by nature), so the
+    // ball-minus-cube case is left out; the box-projected ball is checked in every case, inside
+    // out included.
+    for (a, b, op) in [
+        (&cube, &ball, BoolOp::Union),
+        (&cube, &ball, BoolOp::Subtract),
+        (&cube, &ball, BoolOp::Intersect),
+        (&ball, &cube, BoolOp::Union),
+        (&ball, &cube, BoolOp::Intersect),
+    ] {
+        {
+            let m = combine(a, b, op).unwrap();
+            // By UV area: the cutting can leave numerical slivers of either sign.
+            let total: f32 = (0..m.face_count() as u32).map(|f| crate::uvfill::face_uv_area(&m, f)).sum();
+            let bad: f32 = crate::testutil::mirrored(&m, 0..m.face_count() as u32).iter().map(|f| crate::uvfill::face_uv_area(&m, *f)).sum();
+            assert!(bad <= total * 1e-3, "{op:?}: {bad} of {total} UV area mirrored");
+        }
+    }
+}
