@@ -23,7 +23,7 @@ pub fn icon(a: Action) -> Option<&'static str> {
         Duplicate => "copy",
         Rename => "text_cursor",
         Frame => "maximize_2",
-        ToggleQuad => "grid",
+        ToggleQuad => "layout_grid",
         AddGroup => "folder",
         ModeObject => "square",
         ModeVertex => "circle_filled",
