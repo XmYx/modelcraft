@@ -1,0 +1,1 @@
+- Final renders on the graphics card are fast again: scenes that use none of the newer render features (hair, smoke and fog, instancing, motion blur, toon shading, subsurface scattering, render tags) no longer pay for them, which made GPU renders several times slower.
