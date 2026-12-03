@@ -192,6 +192,8 @@ mod text_outline_tests;
 #[cfg(test)]
 mod text_tests;
 #[cfg(test)]
+mod topo_sym_tests;
+#[cfg(test)]
 mod trace_tests;
 #[cfg(test)]
 mod uv_udim_tests;

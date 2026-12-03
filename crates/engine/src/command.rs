@@ -413,6 +413,19 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         center: Option<glam::Vec3>,
     },
+    /// Find which vertex of the mesh being sculpted mirrors which, from how it is connected
+    /// (topological symmetry): from the edge between the two vertices of `edge` (lying on the
+    /// mirror plane, else crossing it), or without one from an edge on the plane through the
+    /// origin across `axis` (0 X, 1 Y, 2 Z). Changes nothing in the document; a stroke whose
+    /// brush names the seed (`symmetry.topo`) mirrors through the pairing. Fails, naming how
+    /// many vertices have no partner, when the topology is not symmetric.
+    SculptTopoPairs {
+        id: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edge: Option<[u32; 2]>,
+        #[serde(default)]
+        axis: u8,
+    },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
     /// reported as a warning, like an import.
@@ -566,7 +579,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
-    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length}, dabs}"),
+    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, symmetry?: {x, y, z, radial?, topo?}}, dabs}"),
     ("sculpt_mask", "Change the mask: id, op (clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}})"),
     ("sculpt_groups", "Make patches while sculpting: id, op ({by_normal: {angle}}, by_uv_island, by_part, from_mask)"),
     (
@@ -586,6 +599,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
+    (
+        "sculpt_topo_pairs",
+        "Find mirror partners from the mesh's connectivity for topological symmetry: id, edge? [a, b] (vertex ids), axis? (0 X, 1 Y, 2 Z; used without an edge); strokes then name the seed in brush.symmetry.topo {a, b, across?}",
+    ),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
@@ -697,6 +714,7 @@ impl Command {
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
+            Command::SculptTopoPairs { .. } => "Find symmetry pairs".into(),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
