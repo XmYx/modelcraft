@@ -1,0 +1,2 @@
+- Renders no longer shimmer on fine textures seen from far away: image maps are filtered by how small they appear. Image maps in a material's Properties can switch this off (Filtering: Bilinear).
+- Image maps can be projected from the three axes (Projection: Triplanar), with a scale and a blend sharpness, so a linked MaterialCraft material covers models that have no UVs.

@@ -143,7 +143,7 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonS
         let Some(mut sf) = scene.surface(&hit, &ray) else { break };
         let Some(material) = scene.material(sf.material) else { break };
         if material.has_cutouts() && passes < MAX_PASSES {
-            let opacity = material.opacity(sf.uv, &scene.textures);
+            let opacity = material.opacity_at(&Scene::map_point(&sf, 0.0), &scene.textures, &scene.texture_mips);
             if opacity < 1.0 && sampler.next1() >= opacity {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
@@ -154,7 +154,8 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonS
             parts.emission += sanitize(le);
         }
         shading_frame(scene, material, hit.prim, &mut sf);
-        let base = material.params(sf.uv, &scene.textures).base;
+        // Full-size maps (no footprint), placed as the material says (UV or triplanar).
+        let base = material.params_at(&Scene::map_point(&sf, 0.0), &scene.textures, &scene.texture_mips).base;
         features = Features {
             albedo: base,
             normal: sf.frame.n,
