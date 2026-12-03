@@ -1,0 +1,1 @@
+- Physical sky is now a light object: add it from the Create menu or the command palette, then turn it (or key its rotation) to move the sun through the day. Haze and strength are keyable too.

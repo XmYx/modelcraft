@@ -1,0 +1,1 @@
+- Fracture: seed the pieces at the points of another object (put it inside the fracture and switch on "Seed at the points of the second object inside"), and turn the pieces into objects of their own with Split into Piece Objects, ready to clone, animate or simulate.
