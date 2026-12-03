@@ -213,7 +213,7 @@ Limits of what exists:
   ignores cameras, lights, textures and extensions. The rigged writer keeps base colour,
   metallic and roughness only, no textures. Axis and unit conversion on a rigged export falls
   back to the static writer.
-- Constraints and IK: no joint limits, stretch or spline IK; constraints act on whole channels
+- Constraints and IK: constraints act on whole channels
   (no per-axis skipping); FABRIK cannot fold a chain that lies exactly on the line to its goal.
   Dependencies are tracked per object and channel (translate, rotate, scale, or one other
   attribute), so two axes of one channel that drive each other count as a cycle. Motion paths and
