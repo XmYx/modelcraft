@@ -26,6 +26,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape, Cloth (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
+| Insert Part, Insert Part by Numbers, Tube, Tube along Selected Spline, Add Geometry | the reference sculpting app's insert-mesh and curve-tube brushes | Generic words; the reference brush names avoided | Use |
 | Hardness | brush focal shift | Generic | Use |
 | Spaced, Dots, Spray, Trail, Drag out (stroke modes) | freehand, dots, spray, lazy-mouse and drag-rectangle strokes | Generic words; "lazy" naming avoided | Use |
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |

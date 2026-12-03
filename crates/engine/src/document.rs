@@ -726,6 +726,7 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptInsert { .. } | Command::SculptTube { .. } => self.sculpt_add(&cmd)?,
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -1504,6 +1505,8 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");

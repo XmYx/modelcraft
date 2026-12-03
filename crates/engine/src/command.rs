@@ -413,6 +413,26 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         center: Option<glam::Vec3>,
     },
+    /// Insert a copy of a part on the surface of the mesh being sculpted: a built-in part
+    /// (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`) or a mesh object
+    /// (`{"object": id}`), its +Y along `place.normal`, as new shells in a new patch (and a copy
+    /// for every symmetry pass). One undo step.
+    SculptInsert {
+        id: ObjectId,
+        #[serde(default)]
+        part: crate::sculpt_insert::InsertPart,
+        place: modelcraft_sculpt::insert::Placement,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
+    /// Lay a tube along a stroke on the mesh being sculpted (points in object space), as a new
+    /// shell in a new patch (and a copy for every symmetry pass). One undo step.
+    SculptTube {
+        id: ObjectId,
+        tube: modelcraft_sculpt::insert::TubeSpec,
+        #[serde(default)]
+        symmetry: modelcraft_sculpt::Symmetry,
+    },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
     /// reported as a warning, like an import.
@@ -586,6 +606,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
     ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
+    (
+        "sculpt_insert",
+        "Insert a part on the sculpted surface: id, part (sphere, cube, cylinder, torus, ring, or {object}), place {point, normal, size, turn? (degrees), lift? (in sizes)}, symmetry?",
+    ),
+    (
+        "sculpt_tube",
+        "Lay a tube along a stroke on the sculpted surface: id, tube {points [[x,y,z]…], pressure?, radius, segments? (3 to 64), caps?}, symmetry?",
+    ),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
@@ -697,6 +725,8 @@ impl Command {
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
+            Command::SculptInsert { .. } => "Insert part".into(),
+            Command::SculptTube { .. } => "Tube".into(),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
             Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),

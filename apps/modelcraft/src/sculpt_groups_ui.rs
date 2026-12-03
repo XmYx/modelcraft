@@ -35,6 +35,10 @@ pub enum SculptAction {
     Decimate,
     ProjectDetail,
     ImportStamp,
+    /// Insert Part by Numbers (`sculpt_insert_ui`).
+    InsertDialog,
+    /// Tube along Selected Spline (`sculpt_insert_ui`).
+    TubeAlongSpline,
 }
 
 /// What a primary-button drag in the viewport does while sculpting.
@@ -52,6 +56,10 @@ pub enum RegionTool {
     SplitLine,
     /// Drag sideways: bend, twist and the other deforms of the whole mesh (`sculpt_deform_ui`).
     Deform,
+    /// Click to stand a part on the surface, drag to size it (`sculpt_insert_ui`).
+    InsertPart,
+    /// Draw a tube along the surface (`sculpt_insert_ui`).
+    Tube,
 }
 
 /// What a plane does to the mesh being sculpted.
@@ -66,7 +74,7 @@ pub enum PlaneKind {
 }
 
 impl RegionTool {
-    pub const ALL: [RegionTool; 9] = [
+    pub const ALL: [RegionTool; 11] = [
         RegionTool::Brush,
         RegionTool::RectMask,
         RegionTool::LassoMask,
@@ -76,6 +84,8 @@ impl RegionTool {
         RegionTool::TrimLine,
         RegionTool::SplitLine,
         RegionTool::Deform,
+        RegionTool::InsertPart,
+        RegionTool::Tube,
     ];
 
     pub fn label(self) -> String {
@@ -89,10 +99,16 @@ impl RegionTool {
             RegionTool::TrimLine => tl!("Trim Line"),
             RegionTool::SplitLine => tl!("Split Line"),
             RegionTool::Deform => tl!("Deform"),
+            RegionTool::InsertPart => tl!("Insert Part"),
+            RegionTool::Tube => tl!("Tube"),
         }
     }
     fn lasso(self) -> bool {
         matches!(self, RegionTool::LassoMask | RegionTool::LassoHide)
+    }
+    /// Whether the tool adds geometry (`sculpt_insert_ui`).
+    pub fn adds(self) -> bool {
+        matches!(self, RegionTool::InsertPart | RegionTool::Tube)
     }
     /// What a line tool does with its plane (None for the other tools).
     pub fn plane(self) -> Option<PlaneKind> {
@@ -113,7 +129,7 @@ impl RegionTool {
 }
 
 impl SculptAction {
-    pub const ALL: [SculptAction; 26] = [
+    pub const ALL: [SculptAction; 30] = [
         SculptAction::PatchesByAngle,
         SculptAction::PatchesByUv,
         SculptAction::PatchesByPart,
@@ -140,6 +156,10 @@ impl SculptAction {
         SculptAction::Decimate,
         SculptAction::ProjectDetail,
         SculptAction::ImportStamp,
+        SculptAction::Tool(RegionTool::InsertPart),
+        SculptAction::Tool(RegionTool::Tube),
+        SculptAction::InsertDialog,
+        SculptAction::TubeAlongSpline,
     ];
 
     pub fn label(self) -> String {
@@ -162,6 +182,8 @@ impl SculptAction {
             SculptAction::Decimate => tl!("Decimate"),
             SculptAction::ProjectDetail => tl!("Project Detail"),
             SculptAction::ImportStamp => tl!("Import Stamp Picture…"),
+            SculptAction::InsertDialog => tl!("Insert Part by Numbers…"),
+            SculptAction::TubeAlongSpline => tl!("Tube along Selected Spline"),
         }
     }
 
@@ -193,6 +215,10 @@ impl SculptAction {
             SculptAction::Decimate => "sculpt.decimate",
             SculptAction::ProjectDetail => "sculpt.project_detail",
             SculptAction::ImportStamp => "sculpt.import_stamp",
+            SculptAction::Tool(RegionTool::InsertPart) => "sculpt.tool_insert_part",
+            SculptAction::Tool(RegionTool::Tube) => "sculpt.tool_tube",
+            SculptAction::InsertDialog => "sculpt.insert_numbers",
+            SculptAction::TubeAlongSpline => "sculpt.tube_spline",
         }
     }
 
@@ -310,6 +336,8 @@ pub struct State {
     return_focus: Option<egui::Id>,
     /// The Deform tool and Deform by Numbers.
     pub deform: crate::sculpt_deform_ui::State,
+    /// The Insert Part and Tube tools, Insert Part by Numbers.
+    pub insert: crate::sculpt_insert_ui::State,
     rows: (Option<(u64, u64, u64, u64)>, Vec<PatchRow>, usize),
 }
 
@@ -333,6 +361,7 @@ impl Default for State {
             hover: None,
             return_focus: None,
             deform: crate::sculpt_deform_ui::State::default(),
+            insert: crate::sculpt_insert_ui::State::default(),
             rows: (None, Vec::new(), 0),
         }
     }
@@ -348,6 +377,11 @@ fn session(app: &mut ModelApp) -> Option<modelcraft_engine::scene::ObjectId> {
         app.status = tl!("Patches and visibility work in the Sculpt workspace");
     }
     id
+}
+
+/// The rectangle of view `i` as last drawn.
+pub fn view_rect(app: &ModelApp, i: usize) -> Option<Rect> {
+    app.sculpt_groups.rects.get(i).copied().flatten()
 }
 
 /// The triangle a patch action applies to: under the pointer, or in the middle of the active
@@ -368,6 +402,7 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
     if let SculptAction::Tool(t) = a {
         app.sculpt_groups.tool = t;
         app.sculpt_groups.outline = None;
+        crate::sculpt_insert_ui::cancel(app);
         app.status = match t {
             RegionTool::Brush => tl!("Brush tool"),
             RegionTool::RectMask | RegionTool::LassoMask => crate::tlf!("{tool}: drag to mask, with Ctrl to clear", tool = t.label()),
@@ -375,6 +410,8 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
                 crate::tlf!("{tool}: drag a line; the side to its right is affected, with Ctrl the left", tool = t.label())
             }
             RegionTool::Deform => tl!("Deform tool: drag sideways to deform the whole mesh; the mask holds vertices"),
+            RegionTool::InsertPart => tl!("Insert Part tool: click the surface to stand a part on it, drag to size it"),
+            RegionTool::Tube => tl!("Tube tool: draw over the surface to lay a tube along the stroke"),
             _ => crate::tlf!("{tool}: drag to hide, with Ctrl to keep only the inside", tool = t.label()),
         };
         return;
@@ -429,19 +466,32 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: SculptAction) {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.plane = None;
             app.sculpt_groups.deform.dialog = None;
+            app.sculpt_groups.insert.dialog = None;
             app.sculpt_groups.region = Some(RegionDialog { action: app.sculpt_groups.tool.actions().0, ..RegionDialog::default() });
         }
         SculptAction::PlaneDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.region = None;
             app.sculpt_groups.deform.dialog = None;
+            app.sculpt_groups.insert.dialog = None;
             app.sculpt_groups.plane = Some(PlaneDialog::default());
         }
         SculptAction::DeformDialog => {
             app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
             app.sculpt_groups.region = None;
             app.sculpt_groups.plane = None;
+            app.sculpt_groups.insert.dialog = None;
             app.sculpt_groups.deform.dialog = Some(crate::sculpt_deform_ui::Dialog::default());
+        }
+        SculptAction::InsertDialog => {
+            app.sculpt_groups.return_focus = ctx.memory(|m| m.focused());
+            app.sculpt_groups.region = None;
+            app.sculpt_groups.plane = None;
+            app.sculpt_groups.deform.dialog = None;
+            app.sculpt_groups.insert.dialog = Some(crate::sculpt_insert_ui::Dialog::default());
+        }
+        SculptAction::TubeAlongSpline => {
+            crate::sculpt_insert_ui::tube_along_spline(app);
         }
         SculptAction::ExtractShell => {
             let thickness = app.sculpt_groups.thickness;
@@ -541,8 +591,12 @@ pub fn patch_rows(app: &mut ModelApp) -> (Vec<PatchRow>, usize) {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     ui.separator();
+    crate::sculpt_insert_ui::menu(app, ui);
     ui.menu_button(tl!("Patches and Visibility"), |ui| {
         for a in SculptAction::ALL {
+            if matches!(a, SculptAction::InsertDialog | SculptAction::TubeAlongSpline) || matches!(a, SculptAction::Tool(t) if t.adds()) {
+                continue;
+            }
             if matches!(a, SculptAction::Tool(RegionTool::Brush) | SculptAction::RegionDialog) {
                 ui.separator();
             }
@@ -602,6 +656,8 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     } else if app.sculpt_groups.tool == RegionTool::Deform {
         crate::sculpt_deform_ui::panel(app, ui);
+    } else if app.sculpt_groups.tool.adds() {
+        crate::sculpt_insert_ui::panel(app, ui, app.sculpt_groups.tool == RegionTool::Tube);
     } else if app.sculpt_groups.tool != RegionTool::Brush {
         let hint = if app.sculpt_groups.tool.actions().0 == RegionAction::Mask {
             tl!("Drag to mask, with Ctrl to clear the mask inside.")
@@ -613,6 +669,8 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     action_button(app, ui, SculptAction::RegionDialog, tl!("Type the rectangle or the outline instead of dragging it"));
     action_button(app, ui, SculptAction::PlaneDialog, tl!("Flatten one side onto a plane, cut it away, or cut along the plane and keep both sides"));
     action_button(app, ui, SculptAction::DeformDialog, tl!("Bend, twist, taper, shear, bulge or squash the whole mesh by a typed amount"));
+    action_button(app, ui, SculptAction::InsertDialog, tl!("Stand a part on the surface at the middle of the view, with a typed size and turn"));
+    action_button(app, ui, SculptAction::TubeAlongSpline, tl!("Lay a tube along the selected spline object"));
 
     ui.add_space(8.0);
     ui.label(RichText::new(tl!("Patches")).strong());
@@ -738,6 +796,9 @@ pub fn viewport_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, 
     if tool == RegionTool::Deform {
         return crate::sculpt_deform_ui::viewport_input(app, ui, resp, i, rect);
     }
+    if tool.adds() {
+        return crate::sculpt_insert_ui::viewport_input(app, ui, resp, i, rect, tool == RegionTool::Tube);
+    }
     let pointer = resp.interact_pointer_pos();
     if resp.drag_started_by(egui::PointerButton::Primary)
         && !crate::viewport::is_nav(app, ui)
@@ -799,6 +860,10 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, i: usize) {
     if app.workspace != Workspace::Sculpt || app.sculpt_groups.tool == RegionTool::Brush {
         return;
     }
+    if app.sculpt_groups.tool.adds() {
+        crate::sculpt_insert_ui::overlay(app, painter, i, app.sculpt_groups.tool == RegionTool::Tube);
+        return;
+    }
     let Some(o) = app.sculpt_groups.outline.as_ref().filter(|o| o.view == i) else { return };
     let line = Stroke::new(1.5, theme::ACCENT);
     let fill = Color32::from_rgba_unmultiplied(232, 138, 60, 28);
@@ -854,6 +919,7 @@ fn close(app: &mut ModelApp, ctx: &egui::Context) {
     app.sculpt_groups.region = None;
     app.sculpt_groups.plane = None;
     app.sculpt_groups.deform.dialog = None;
+    app.sculpt_groups.insert.dialog = None;
     if let Some(id) = app.sculpt_groups.return_focus.take() {
         ctx.memory_mut(|m| m.request_focus(id));
     }
@@ -864,7 +930,13 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     if app.sculpt_groups.deform.dragging() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         return crate::sculpt_deform_ui::cancel(app);
     }
-    if (app.sculpt_groups.region.is_some() || app.sculpt_groups.plane.is_some() || app.sculpt_groups.deform.dialog.is_some())
+    if (app.sculpt_groups.insert.drag_or_draw()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return crate::sculpt_insert_ui::cancel(app);
+    }
+    if (app.sculpt_groups.region.is_some()
+        || app.sculpt_groups.plane.is_some()
+        || app.sculpt_groups.deform.dialog.is_some()
+        || app.sculpt_groups.insert.dialog.is_some())
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         close(app, ctx);
@@ -887,12 +959,15 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
         app.sculpt_groups.region = None;
         app.sculpt_groups.plane = None;
         app.sculpt_groups.deform.dialog = None;
+        app.sculpt_groups.insert.dialog = None;
         crate::sculpt_deform_ui::cancel(app);
+        crate::sculpt_insert_ui::cancel(app);
         return;
     }
     region_dialog(app, ctx);
     plane_dialog(app, ctx);
     crate::sculpt_deform_ui::dialog(app, ctx);
+    crate::sculpt_insert_ui::dialog(app, ctx);
 }
 
 fn region_dialog(app: &mut ModelApp, ctx: &egui::Context) {
