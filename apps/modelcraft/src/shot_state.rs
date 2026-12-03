@@ -113,7 +113,10 @@ mod tests {
         app.render_view.height = 24;
         app.render_view.samples = 1;
         app.render_view.device = crate::render_view::Device::Cpu;
-        Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1600.0, 1000.0))
+            .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
     #[test]

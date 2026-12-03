@@ -130,13 +130,13 @@ pub fn row(app: &mut ModelApp, ui: &mut egui::Ui) {
             if b.clicked() {
                 stop(app);
             }
-            let l = ui.label(RichText::new(crate::tlf!("Recording: {steps} steps", steps = app.doc.recording_steps())).color(theme::SELECT));
+            let l = ui.label(RichText::new(crate::tlf!("Recording: {steps} steps", steps = app.doc.recording_steps())).color(theme::select()));
             ui.ctx().accesskit_node_builder(l.id, |n| n.set_live(egui::accesskit::Live::Polite));
         } else if ui.button(tl!("Record Macro")).clicked() {
             start(app);
         }
         ui.separator();
-        ui.label(RichText::new(tl!("Tool name")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Tool name")).color(theme::text_dim()));
         let name = ui.add(egui::TextEdit::singleline(&mut app.script.macros.tool_name).desired_width(140.0));
         ui.ctx().accesskit_node_builder(name.id, |n| n.set_label(tl!("Tool name")));
         ui.checkbox(&mut app.script.macros.quick, tl!("Quick Scripts strip"));

@@ -70,7 +70,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: &M
                 crate::tlf!("Acts on {on} of {count} clones, by their weights.", on = on, count = count)
             }
         };
-        ui.label(RichText::new(note).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(note).color(theme::text_dim()).small());
         ui.data_mut(|d| d.insert_temp(key, draft));
         if let Some(weights) = run {
             let m = Modifier { weights: weights.map(Arc::new), ..modifier.clone() };

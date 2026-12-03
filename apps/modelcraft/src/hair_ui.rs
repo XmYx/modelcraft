@@ -523,7 +523,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 }
             }
         });
-        ui.label(RichText::new(tl!("Type it instead of dragging")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Type it instead of dragging")).color(theme::text_dim()).small());
         if app.groom.brush.kind == BrushKind::Comb {
             ui.horizontal(|ui| {
                 for (axis, name) in [(0, tl!("Comb direction X")), (1, tl!("Comb direction Y")), (2, tl!("Comb direction Z"))] {
@@ -540,7 +540,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         ui.add_space(6.0);
         ui.label(RichText::new(tl!("Mask")).strong());
         let masked = if hair.mask.is_some() { tl!("Mask set: brushes act in proportion to it") } else { tl!("No mask: brushes act everywhere") };
-        ui.label(RichText::new(masked).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(masked).color(theme::text_dim()).small());
         ui.horizontal_wrapped(|ui| {
             for a in [HairAction::MaskAll, HairAction::MaskInvert, HairAction::MaskClear] {
                 if ui.button(a.label()).clicked() {
@@ -609,7 +609,7 @@ fn dynamics(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         Some(c) => crate::tlf!("Baked: {frames} frames of {points} points", frames = c.frames(), points = c.points()),
         None => tl!("Not baked: the hair shows its groomed shape"),
     };
-    ui.label(RichText::new(baked).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(baked).color(theme::text_dim()).small());
     ui.horizontal_wrapped(|ui| {
         for a in [HairAction::Bake, HairAction::ClearBake, HairAction::ExportGlb, HairAction::ExportCache] {
             if ui.button(a.label()).clicked() {
@@ -650,7 +650,7 @@ fn guides_and_render(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         let mesh = app.doc.eval.evaluate(&app.doc.scene, emitter).mesh;
         let total = hair.strand_count(&mesh);
         let shown = strands_to_draw(total, &app.groom.display);
-        ui.label(RichText::new(crate::tlf!("Showing {shown} of {total} strands", shown = shown, total = total)).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(crate::tlf!("Showing {shown} of {total} strands", shown = shown, total = total)).color(theme::text_dim()).small());
     }
     ui.add_space(6.0);
     ui.label(RichText::new(tl!("Guides")).strong());
@@ -904,6 +904,6 @@ fn finish_stroke(app: &mut ModelApp, brush: Brush) {
 /// The brush circle under the pointer.
 pub fn overlay(app: &ModelApp, ui: &egui::Ui, rect: Rect) {
     if let Some((at, px)) = app.groom.hover {
-        ui.painter_at(rect).circle_stroke(at, px, egui::Stroke::new(1.5, theme::ACCENT));
+        ui.painter_at(rect).circle_stroke(at, px, egui::Stroke::new(1.5, theme::accent()));
     }
 }

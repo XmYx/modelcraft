@@ -87,10 +87,10 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             }
         });
         if app.spline.pen_on() {
-            ui.label(RichText::new(tl!("Click in the viewport to add points; drag to pull out a handle.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Click in the viewport to add points; drag to pull out a handle.")).color(theme::text_dim()).small());
         }
         if spline.segments.is_empty() {
-            ui.label(RichText::new(tl!("No points yet. Use the Pen Tool, or Add Point.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("No points yet. Use the Pen Tool, or Add Point.")).color(theme::text_dim()).small());
             if ui.button(tl!("Add Point")).clicked() {
                 run_edit(app, id, SplineEdit::Append { segment: 0, knot: Knot::new(Vec3::ZERO), kind: CurveKind::Bezier });
             }
@@ -145,7 +145,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             }
         });
         if seg.knots.len() > MAX_ROWS {
-            ui.label(RichText::new(crate::tlf!("The first {count} points are listed.", count = MAX_ROWS)).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tlf!("The first {count} points are listed.", count = MAX_ROWS)).color(theme::text_dim()).small());
         }
         // The chosen point.
         let chosen = app.spline.selected.iter().copied().find(|k| k.segment == si && k.knot < seg.knots.len());

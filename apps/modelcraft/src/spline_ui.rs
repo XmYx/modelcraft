@@ -490,7 +490,7 @@ fn text_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, outline: &Te
         discrete = true;
     }
     ui.label(
-        RichText::new(tl!("The letters' outlines as curves, holes included. Make the spline editable to move their points.")).color(theme::TEXT_DIM).small(),
+        RichText::new(tl!("The letters' outlines as curves, holes included. Make the spline editable to move their points.")).color(theme::text_dim()).small(),
     );
     let source = |o: &TextOutline| ObjectKind::Spline { source: SplineSource::Text { outline: o.clone() }, tess };
     if r.changed() || r.lost_focus() {
@@ -550,7 +550,7 @@ fn status(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(e) = app.doc.eval.spline(&app.doc.scene, id) else { return };
     match &e.error {
         Some(msg) => {
-            ui.label(RichText::new(msg).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(msg).color(theme::text_dim()).small());
         }
         None => {
             ui.label(crate::tlf!(
