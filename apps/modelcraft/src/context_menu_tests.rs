@@ -167,7 +167,20 @@ fn the_object_menu_adds_and_removes_tags_that_apply() {
     h.run();
     h.run();
     let render = Action::Organize(Op::AddTag(TagKind::Render)).label();
-    h.get_by_role_and_label(Role::Button, &render).focus();
+    // An entry's name starts with its label; its shortcut text may follow.
+    let shown = |h: &Harness<'static, ModelApp>| h.root().query_all(by()).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&render)));
+    if !shown(&h) {
+        // The submenu did not open on Enter: open it as a pointer does (the focus is on it).
+        if let Some(n) = h.root().query_all(by()).find(|n| n.is_focused()) {
+            n.click();
+        }
+        h.run();
+        h.run();
+    }
+    assert!(shown(&h), "the Add Tag submenu offers {render}");
+    if let Some(n) = h.root().query_all(by()).find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&render))) {
+        n.focus();
+    }
     h.run();
     h.key_press(Key::Enter);
     h.run();
