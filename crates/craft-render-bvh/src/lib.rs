@@ -20,6 +20,9 @@ use glam::{Vec3, Vec3A};
 use rayon::prelude::*;
 
 pub mod curves;
+pub mod instance;
+#[cfg(test)]
+mod instance_tests;
 pub mod motion;
 pub mod ploc;
 pub mod wide;
@@ -452,8 +455,22 @@ pub struct Hit {
     pub t: f32,
     pub u: f32,
     pub v: f32,
-    /// Index of the triangle in the build input.
+    /// Index of the triangle in the build input (for an instanced hit, in its mesh).
     pub prim: u32,
+    /// The instance hit ([`instance::InstancedBvh`]), or [`NO_INSTANCE`] for a triangle of the
+    /// scene's own tree.
+    pub inst: u32,
+}
+
+/// [`Hit::inst`] of a hit that is not on an instance.
+pub const NO_INSTANCE: u32 = u32::MAX;
+
+impl Hit {
+    /// Whether the hit is on an instance of a shared mesh.
+    #[inline]
+    pub fn is_instanced(&self) -> bool {
+        self.inst != NO_INSTANCE
+    }
 }
 
 /// How the binary tree is built.
@@ -565,7 +582,7 @@ impl TriangleBvh {
             for slot in first..first + count {
                 let Some(tri) = self.tris.get(slot) else { break };
                 if let Some((t, u, v)) = hit_triangle(tri, ray, *tmax) {
-                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0) };
+                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0), inst: NO_INSTANCE };
                     if accept(&hit) {
                         *tmax = t;
                         best = Some(hit);
@@ -592,7 +609,7 @@ impl TriangleBvh {
             for slot in first..first + count {
                 let Some(tri) = self.tris.get(slot) else { break };
                 if let Some((t, u, v)) = hit_triangle(tri, ray, *tmax) {
-                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0) };
+                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0), inst: NO_INSTANCE };
                     if blocks(&hit) {
                         found = true;
                         return true;
@@ -626,7 +643,7 @@ mod tests {
             let p0 = Vec3A::from(t[0]);
             let acc = TriAccel { p0, e1: Vec3A::from(t[1]) - p0, e2: Vec3A::from(t[2]) - p0 };
             if let Some((t, u, v)) = hit_triangle(&acc, ray, best.map_or(ray.tmax, |h| h.t)) {
-                best = Some(Hit { t, u, v, prim: i as u32 });
+                best = Some(Hit { t, u, v, prim: i as u32, inst: NO_INSTANCE });
             }
         }
         best

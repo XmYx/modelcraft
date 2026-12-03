@@ -228,6 +228,10 @@ struct Params {
     sampling: [u32; 4],
     /// The pixels the main kernel renders: left, top, width, height.
     tile: [u32; 4],
+    /// Instanced geometry (see instances.wgsl): where the top tree's nodes start in `words`, its
+    /// node count (0: no instances), where the mesh table starts in `words`, where the instances'
+    /// rows start in `blob`.
+    instancing: [u32; 4],
     /// Object visibility: x where the objects' `[flags, id]` pairs start in `words`, y how many
     /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
     /// z 1 when some object casts no shadow, w unused.
@@ -579,6 +583,79 @@ fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fit
     Ok((table, at, rows.len() as u32))
 }
 
+/// Rows per instance in `blob` (see instances.wgsl).
+const INSTANCE_ROWS: usize = 7;
+
+/// Instanced geometry: each shared mesh's triangles appended to `tris` and `attrs` (in its tree's
+/// leaf order, normals and uvs in its own space, no material, light or object), its tree's nodes
+/// in `words` with a table of four words per mesh (where the nodes start, how many, its first
+/// triangle, unused), the top tree's nodes in `words`, and per instance in the top tree's leaf
+/// order seven rows in `blob`: to the world, to the mesh's space, then its mesh, material,
+/// object and number as bits. Returns `Params::instancing`.
+fn pack_instances(
+    scene: &Scene,
+    tris: &mut Vec<GpuTri>,
+    attrs: &mut Vec<GpuAttr>,
+    blob: &mut Vec<[f32; 4]>,
+    words: &mut Vec<u32>,
+    fits: &Fits<'_>,
+) -> Result<[u32; 4], GpuError> {
+    let two = &scene.instanced;
+    if two.is_empty() {
+        return Ok([0; 4]);
+    }
+    fits("instanced meshes", words.len(), two.meshes.len().saturating_mul(4), 4)?;
+    let mesh_table = words.len() as u32;
+    words.resize(words.len() + two.meshes.len() * 4, 0);
+    for (k, bvh) in two.meshes.iter().enumerate() {
+        let mesh = scene.shared.get(k);
+        let nodes: &[u32] = bytemuck::cast_slice(&bvh.bvh.nodes);
+        fits("instanced mesh trees", words.len(), nodes.len(), 4)?;
+        let node_at = words.len() as u32;
+        words.extend_from_slice(nodes);
+        fits("triangles", tris.len(), bvh.tris.len(), std::mem::size_of::<GpuAttr>() as u64)?;
+        let first = tris.len() as u32;
+        tris.extend(bvh.tris.iter().map(|t| GpuTri { p0: t.p0.to_array(), pad0: 0, e1: t.e1.to_array(), pad1: 0, e2: t.e2.to_array(), pad2: 0 }));
+        attrs.extend(bvh.bvh.prim_order.iter().map(|i| {
+            // No normals: zero, and the kernel falls back to the face normal.
+            let n = mesh.and_then(|m| m.normals.get(*i as usize)).copied().unwrap_or([glam::Vec3::ZERO; 3]);
+            GpuAttr {
+                n0: n[0].to_array(),
+                material: 0,
+                n1: n[1].to_array(),
+                light: -1,
+                n2: n[2].to_array(),
+                prim: *i,
+                uv: mesh.and_then(|m| m.uvs.get(*i as usize)).map_or([[0.0; 2]; 3], |t| t.map(|v| v.to_array())),
+                pad: [0.0; 2],
+            }
+        }));
+        if let Some(row) = words.get_mut(mesh_table as usize + k * 4..mesh_table as usize + k * 4 + 4) {
+            row.copy_from_slice(&[node_at, bvh.bvh.nodes.len() as u32, first, 0]);
+        }
+    }
+    let nodes: &[u32] = bytemuck::cast_slice(&two.tlas.nodes);
+    fits("instance tree", words.len(), nodes.len(), 4)?;
+    let tlas_at = words.len() as u32;
+    words.extend_from_slice(nodes);
+    fits("instances", blob.len(), two.tlas.prim_order.len().saturating_mul(INSTANCE_ROWS), 16)?;
+    let rows_at = blob.len() as u32;
+    for idx in &two.tlas.prim_order {
+        let i = *idx as usize;
+        match two.instances.get(i) {
+            Some(inst) => {
+                blob.extend(inst.to_world.rows);
+                blob.extend(inst.to_local.rows);
+                let (material, object) = (scene.inst_material.get(i).copied().unwrap_or(0), scene.inst_object.get(i).copied().unwrap_or(0));
+                blob.push([inst.mesh, material, object, *idx].map(f32::from_bits));
+            }
+            // Never in a built scene; a zero transform keeps the rows in step and hits nothing.
+            None => blob.extend([[0.0; 4]; INSTANCE_ROWS]),
+        }
+    }
+    Ok([tlas_at, two.tlas.nodes.len() as u32, mesh_table, rows_at])
+}
+
 /// What answers the kernel's two ray queries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Traversal {
@@ -619,20 +696,22 @@ fn shader_source(traversal: Traversal) -> String {
     match traversal {
         Traversal::Binary => {
             format!(
-                "{}\n{}\n{}\n{}\n{}",
+                "{}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("pathtrace.wgsl"),
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
+                include_str!("instances.wgsl"),
                 include_str!("toon.wgsl"),
                 include_str!("bvh_binary.wgsl")
             )
         }
         Traversal::Wide => {
             format!(
-                "{}\n{}\n{}\n{}\n{}",
+                "{}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("pathtrace.wgsl"),
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
+                include_str!("instances.wgsl"),
                 include_str!("toon.wgsl"),
                 include_str!("bvh_wide.wgsl")
             )
@@ -641,10 +720,11 @@ fn shader_source(traversal: Traversal) -> String {
         // beside the hardware's triangles.
         Traversal::RayQuery => {
             format!(
-                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}",
+                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("pathtrace.wgsl"),
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
+                include_str!("instances.wgsl"),
                 include_str!("toon.wgsl"),
                 include_str!("bvh_rayquery.wgsl")
             )
@@ -713,7 +793,7 @@ impl GpuRenderer {
             let t = scene.positions.get(*i as usize).copied().unwrap_or([glam::Vec3::ZERO; 3]);
             tris.push(GpuTri { p0: t[0].to_array(), pad0: 0, e1: (t[1] - t[0]).to_array(), pad1: 0, e2: (t[2] - t[0]).to_array(), pad2: 0 });
         }
-        let attrs: Vec<GpuAttr> = order
+        let mut attrs: Vec<GpuAttr> = order
             .iter()
             .chain(&moving)
             .map(|i| {
@@ -871,7 +951,16 @@ impl GpuRenderer {
         let objects = if scene.object_visibility.is_empty() && scene.object_ids.is_empty() {
             0
         } else {
-            scene.tri_object.iter().copied().max().map_or(0, |m| m as usize + 1).max(scene.object_visibility.len()).max(scene.object_ids.len())
+            // Instances are objects of their own (`inst_object`), numbered with the meshes.
+            scene
+                .tri_object
+                .iter()
+                .chain(scene.inst_object.iter())
+                .copied()
+                .max()
+                .map_or(0, |m| m as usize + 1)
+                .max(scene.object_visibility.len())
+                .max(scene.object_ids.len())
         };
         fits("object visibility", words.len(), objects * 2, 4)?;
         for o in 0..objects as u32 {
@@ -925,6 +1014,8 @@ impl GpuRenderer {
             }
         }
         let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
+        // Instanced meshes' triangles follow the moving ones in `tris` and `attrs`.
+        let instancing = pack_instances(scene, &mut tris, &mut attrs, &mut blob, &mut words, &fits)?;
         let shutter = pack_motion(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
@@ -1054,6 +1145,7 @@ impl GpuRenderer {
             close_forward: shutter_cams.map_or([0.0; 4], |c| with(c[1].forward, 0.0)),
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
+            instancing,
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
             links,
             toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
@@ -1445,6 +1537,9 @@ mod denoise_tests;
 
 #[cfg(test)]
 mod hw_tests;
+
+#[cfg(test)]
+mod instance_tests;
 
 #[cfg(test)]
 mod wide_tests;
