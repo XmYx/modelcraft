@@ -34,11 +34,16 @@ mod bake_vector_ui_tests;
 mod bevel_ui;
 #[cfg(test)]
 mod bevel_ui_tests;
+mod bool_select_ui;
+#[cfg(test)]
+mod bool_select_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
+#[cfg(test)]
+mod camera_view_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
@@ -202,6 +207,8 @@ mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
+#[cfg(test)]
+mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
