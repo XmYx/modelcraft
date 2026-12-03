@@ -209,7 +209,7 @@ fn picture(path: &Path, kind: AssetKind) -> Picture {
         // one linked by its path.
         AssetKind::Material => {
             let material = if is_own_material(path) {
-                modelcraft_engine::formats::material_file::open(path).ok()?
+                read_own_material(path).ok()?
             } else {
                 modelcraft_engine::scene::Material { linked: Some(path.display().to_string()), ..Default::default() }
             };
@@ -219,9 +219,25 @@ fn picture(path: &Path, kind: AssetKind) -> Picture {
     }
 }
 
-/// Whether the file is a ModelCraft material (`.mcmaterial`) rather than a MaterialCraft one.
+/// Whether the file holds a whole material ModelCraft reads (`.mcmaterial`, MaterialX `.mtlx`)
+/// rather than a MaterialCraft one, which is linked.
 fn is_own_material(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(modelcraft_engine::formats::material_file::EXTENSION))
+    use modelcraft_engine::formats::{material_file, materialx};
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(material_file::EXTENSION) || e.eq_ignore_ascii_case(materialx::EXTENSION))
+}
+
+fn is_materialx(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(modelcraft_engine::formats::materialx::EXTENSION))
+}
+
+/// A ModelCraft or MaterialX material file read whole; MaterialX also says what it skipped.
+pub(crate) fn read_own_material(path: &Path) -> Result<modelcraft_engine::scene::Material, String> {
+    if is_materialx(path) {
+        let got = modelcraft_engine::formats::materialx::open(path, None).map_err(|e| e.to_string())?;
+        Ok(got.material)
+    } else {
+        modelcraft_engine::formats::material_file::open(path).map_err(|e| e.to_string())
+    }
 }
 
 fn kind_label(k: AssetKind) -> String {
@@ -259,7 +275,7 @@ pub fn activate(app: &mut ModelApp, a: &Asset) {
             }
             // A ModelCraft material replaces the whole material; a MaterialCraft one is linked.
             let own = if is_own_material(&a.path) {
-                match modelcraft_engine::formats::material_file::open(&a.path) {
+                match read_own_material(&a.path) {
                     Ok(m) => Some(m),
                     Err(e) => {
                         app.status = crate::tlf!("Could not read {name}: {error}", name = a.name, error = e);
@@ -406,5 +422,22 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
     if let Some(a) = activated {
         activate(app, &a);
+    }
+}
+
+/// Put the MaterialX surface in `path` on object `id` as its whole material (one undo step), and
+/// say what the file had that the material cannot hold.
+pub fn import_materialx(app: &mut ModelApp, id: modelcraft_engine::scene::ObjectId, path: &Path) {
+    match modelcraft_engine::formats::materialx::open(path, None) {
+        Ok(got) => {
+            if app.run(Command::SetMaterial { id, material: got.material }) {
+                app.status = if got.warnings.is_empty() {
+                    crate::tlf!("{name} applied", name = got.name)
+                } else {
+                    crate::tlf!("{name} applied; skipped: {what}", name = got.name, what = got.warnings.join("; "))
+                };
+            }
+        }
+        Err(e) => app.status = crate::tlf!("Could not read {path}: {error}", path = path.display(), error = e),
     }
 }

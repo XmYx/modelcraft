@@ -205,3 +205,36 @@ fn every_new_kind_is_in_the_simulation_actions() {
         assert!(SimAction::ALL.contains(&a));
     }
 }
+
+#[test]
+fn particle_trails_are_set_from_named_spin_buttons() {
+    let (mut h, sim) = add("Add Cube", "Add Particles");
+    let trail = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Particles(p) => (p.trail_frames, p.trail_width),
+        other => panic!("not particles: {other:?}"),
+    };
+    assert_eq!(trail(&h).0, 0, "no trails by default");
+    h.get_by_role_and_label(Role::SpinButton, "Trail length (frames)").set_value_accesskit(12.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Trail width").set_value_accesskit(0.8);
+    h.run();
+    h.run();
+    let (frames, width) = trail(&h);
+    assert_eq!(frames, 12, "{}", h.state().status);
+    assert!((width - 0.8).abs() < 1e-6, "{width}");
+}
+
+#[test]
+fn particles_hit_each_other_from_a_named_check_box_and_undo() {
+    let (mut h, sim) = add("Add Cube", "Add Particles");
+    let hits = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Particles(p) => p.self_collide,
+        other => panic!("not particles: {other:?}"),
+    };
+    assert!(!hits(&h), "off by default");
+    toggle(&mut h, "Particles hit each other");
+    assert!(hits(&h), "{}", h.state().status);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(!hits(&h));
+}
