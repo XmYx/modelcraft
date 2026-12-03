@@ -407,3 +407,33 @@ pub fn import_motion(app: &mut ModelApp, path: &std::path::Path) {
         app.status = crate::tlf!("Motion capture read (centimetres to metres): {summary}", summary = app.status.clone());
     }
 }
+
+/// The rig entries of the object menu (viewport and Scene tree) for the selection: joint tools
+/// for joints, weight tools for skinned meshes, binding when a mesh and joints are selected,
+/// following a spline, and baking or removing constraints. Empty when none apply.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    let joint = sel.iter().any(|id| is_joint(app, *id));
+    let mesh = sel.iter().any(|id| is_mesh(app, *id));
+    let skinned = sel.iter().any(|id| !scene.skins_of(*id).is_empty());
+    let spline = sel.iter().any(|id| matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Spline { .. })));
+    let constrained = sel.iter().any(|id| scene.constraints.of(*id).next().is_some());
+    let mut v: Vec<RigAction> = Vec::new();
+    if joint {
+        v.extend([RigAction::AddJoint, RigAction::AddIk, RigAction::AddSplineIk, RigAction::OrientJoints, RigAction::MirrorJoints]);
+        if mesh && !skinned {
+            v.push(RigAction::BindSkin);
+        }
+    }
+    if skinned {
+        v.extend([RigAction::PaintWeights, RigAction::NormalizeWeights, RigAction::MirrorWeights, RigAction::ToggleDualQuaternion, RigAction::UnbindSkin]);
+    }
+    if spline && sel.len() > 1 {
+        v.push(RigAction::FollowSpline);
+    }
+    if constrained {
+        v.extend([RigAction::BakeConstraints, RigAction::RemoveConstraints]);
+    }
+    if v.is_empty() { Vec::new() } else { vec![(None, v.into_iter().map(crate::actions::Action::Rig).collect())] }
+}

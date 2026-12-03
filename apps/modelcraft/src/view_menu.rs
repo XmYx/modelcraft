@@ -82,6 +82,8 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
     // Stream entries: each area adds the groups that apply to the selected objects, from its own
     // module, one line each (`pub fn context_entries(app: &ModelApp) -> Vec<view_menu::Group>`,
     // empty when nothing applies). Entries are `Action`s, so they are in the palette too.
+    g.extend(crate::rig_ui::context_entries(app));
+    g.extend(crate::anim_ui::context_entries(app));
     g
 }
 
