@@ -205,8 +205,23 @@ fn picture(path: &Path, kind: AssetKind) -> Picture {
             }
             Some((tw, th, rgba))
         }
-        AssetKind::Material => None,
+        // A ball wearing the material: a ModelCraft material read from its file, a MaterialCraft
+        // one linked by its path.
+        AssetKind::Material => {
+            let material = if is_own_material(path) {
+                modelcraft_engine::formats::material_file::open(path).ok()?
+            } else {
+                modelcraft_engine::scene::Material { linked: Some(path.display().to_string()), ..Default::default() }
+            };
+            let rgba = modelcraft_render::preview::material_ball(&material, THUMB, 8, &std::sync::atomic::AtomicBool::new(false)).ok()?;
+            Some((THUMB as usize, THUMB as usize, rgba))
+        }
     }
+}
+
+/// Whether the file is a ModelCraft material (`.mcmaterial`) rather than a MaterialCraft one.
+fn is_own_material(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(modelcraft_engine::formats::material_file::EXTENSION))
 }
 
 fn kind_label(k: AssetKind) -> String {
@@ -242,11 +257,29 @@ pub fn activate(app: &mut ModelApp, a: &Asset) {
                 app.status = tl!("Select objects to apply the material to");
                 return;
             }
+            // A ModelCraft material replaces the whole material; a MaterialCraft one is linked.
+            let own = if is_own_material(&a.path) {
+                match modelcraft_engine::formats::material_file::open(&a.path) {
+                    Ok(m) => Some(m),
+                    Err(e) => {
+                        app.status = crate::tlf!("Could not read {name}: {error}", name = a.name, error = e);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
             let commands: Vec<Command> = ids
                 .into_iter()
                 .filter_map(|id| {
-                    let mut material = app.doc.scene.get(id)?.material.clone();
-                    material.linked = Some(path.clone());
+                    let material = match &own {
+                        Some(m) => m.clone(),
+                        None => {
+                            let mut material = app.doc.scene.get(id)?.material.clone();
+                            material.linked = Some(path.clone());
+                            material
+                        }
+                    };
                     Some(Command::SetMaterial { id, material })
                 })
                 .collect();

@@ -1,0 +1,1 @@
+- A user guide (docs/user-guide.md) walks through every area of the app, and the README describes what ModelCraft does today.

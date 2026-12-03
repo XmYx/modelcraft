@@ -1,0 +1,1 @@
+- New Blend NURBS Surfaces: select two NURBS objects for a smooth surface that joins their nearest edges, tangent to both; Properties lets you pick the edges and the tension.
