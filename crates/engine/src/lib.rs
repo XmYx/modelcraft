@@ -110,6 +110,7 @@ mod bake_mesh_tests;
 mod cage_tests;
 #[cfg(test)]
 mod clips_tests;
+#[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
 mod clone_source_tests;
