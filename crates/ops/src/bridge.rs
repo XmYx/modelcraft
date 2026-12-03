@@ -270,7 +270,9 @@ pub fn grid_fill(m: &PolyMesh, edges: &[u32], offset: u32) -> OpResult {
     // UVs: the grid projected onto the hole's best-fit plane at the mesh's texel density, as a
     // new island beside the existing UVs.
     let grid_uv: Vec<Vec2> = if m.has_uvs() {
-        let outline: Vec<Vec3> = lp.iter().map(|v| m.position(*v)).collect();
+        // The plane faces the way the first quad will once built (the grid turns as one).
+        let first = uvfill::Directed::of(&polys).final_order(&[g(0, 0), g(1, 0), g(1, 1), g(0, 1)]);
+        let outline: Vec<Vec3> = first.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
         let points: Vec<Vec3> = grid.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
         let mut uvs = uvfill::planar(&outline, &points, uvfill::density_or_default(m));
         uvfill::Placer::beside(m).place(&mut uvs);
@@ -424,5 +426,22 @@ mod tests {
         assert!(m.has_uvs() && m.corner_uvs().iter().all(|u| u.is_finite()));
         let g = grid_fill(&t, &[rim(&t, true)], 1).unwrap();
         assert!(g.corner_uvs().iter().all(|u| u.is_finite()));
+    }
+
+    #[test]
+    fn bridges_and_grid_fills_read_the_right_way_round() {
+        let t = tube(8);
+        for (a, b) in [(true, false), (false, true)] {
+            let m = bridge_loops(&t, &[rim(&t, a), rim(&t, b)], 2).unwrap();
+            let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
+            assert!(bad.is_empty(), "bridge: mirrored {bad:?}");
+        }
+        for top in [true, false] {
+            for offset in 0..3 {
+                let g = grid_fill(&t, &[rim(&t, top)], offset).unwrap();
+                let bad = crate::testutil::mirrored(&g, 0..g.face_count() as u32);
+                assert!(bad.is_empty(), "grid fill top {top} offset {offset}: mirrored {bad:?}");
+            }
+        }
     }
 }

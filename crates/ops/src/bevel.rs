@@ -338,7 +338,9 @@ fn fill_new_holes(polys: &mut Vec<Polygon>, pos: &[Vec3], first_new: u32, touche
             // A new island: the corner projected onto its plane at the mesh's texel density.
             p.uvs = uv.as_mut().map(|(density, placer)| {
                 let pts: Vec<Vec3> = lp.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
-                crate::uvfill::planar_island(&pts, *density, placer)
+                let n = lp.len();
+                let turned = (0..n).any(|i| matches!((lp.get(i), lp.get((i + 1) % n)), (Some(a), Some(b)) if directed.contains(&(*a, *b))));
+                crate::uvfill::planar_island(&pts, *density, turned, placer)
             });
             polys.push(p);
         }
@@ -472,5 +474,19 @@ mod tests {
         let corners: Vec<u32> = (0..m.face_count() as u32).filter(|f| m.face_len(*f) == 3).collect();
         assert_eq!(corners.len(), 8);
         assert!(corners.iter().all(|f| crate::uvfill::face_uv_area(&m, *f) > 1e-6));
+    }
+
+    #[test]
+    fn bevel_corners_read_the_right_way_round() {
+        let c = cube();
+        let all: Vec<u32> = (0..c.edge_count() as u32).collect();
+        let m = crate::edit::bevel_edges(&c, &all, 0.2).unwrap();
+        let corners: Vec<u32> = (0..m.face_count() as u32).filter(|f| m.face_len(*f) == 3).collect();
+        assert!(crate::testutil::mirrored(&m, corners).is_empty());
+        let all_v: Vec<u32> = (0..8).collect();
+        let m = bevel_vertices(&c, &all_v, 0.3).unwrap();
+        let corners: Vec<u32> = (0..m.face_count() as u32).filter(|f| m.face_len(*f) == 3).collect();
+        assert_eq!(corners.len(), 8);
+        assert!(crate::testutil::mirrored(&m, corners).is_empty());
     }
 }

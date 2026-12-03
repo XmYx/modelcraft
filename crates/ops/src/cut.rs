@@ -385,7 +385,8 @@ pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> O
     if m.has_uvs() {
         // A new island: the polygon projected onto its plane at the mesh's texel density.
         let pts: Vec<Vec3> = poly.verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
-        poly.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), &mut crate::uvfill::Placer::beside(m)));
+        let turned = crate::uvfill::Directed::of(&polys).turned(&poly.verts);
+        poly.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), turned, &mut crate::uvfill::Placer::beside(m)));
     }
     polys.push(poly);
     rebuild(pos, polys)
@@ -609,5 +610,20 @@ mod tests {
         let pts: Vec<PenPoint> = lp.iter().map(|v| PenPoint::Vertex { v: *v }).collect();
         let m = add_polygon(&c, &pts, None).unwrap();
         assert!(crate::testutil::uvs_usable(&m));
+    }
+
+    #[test]
+    fn pen_faces_read_the_right_way_round() {
+        let c = crate::edit::delete_faces(&cube(), &[0]).unwrap();
+        let e = (0..c.edge_count() as u32).find(|e| c.is_boundary_edge(*e)).unwrap();
+        let lp = crate::select::boundary_loop(&c, e).unwrap();
+        let pts: Vec<PenPoint> = lp.iter().map(|v| PenPoint::Vertex { v: *v }).collect();
+        let mut rev = pts.clone();
+        rev.reverse();
+        for p in [pts, rev] {
+            let m = add_polygon(&c, &p, None).unwrap();
+            let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
+            assert!(bad.is_empty(), "mirrored {bad:?}");
+        }
     }
 }

@@ -14,11 +14,11 @@
 //! - **A whole mesh without UVs** (one side of a boolean) gets a box projection: every face is
 //!   projected along the axis its normal is closest to, the six groups laid out side by side.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::{Vec2, Vec3};
 
-use crate::PolyMesh;
+use crate::{PolyMesh, Polygon};
 
 /// Gap left between islands placed by a [`Placer`], as a share of the larger island side.
 const MARGIN: f32 = 0.05;
@@ -57,6 +57,19 @@ pub fn face_uv_area(m: &PolyMesh, f: u32) -> f32 {
     }
     let uvs: Vec<Vec2> = m.face_half_edges(f).map(|h| m.uv(h)).collect();
     area2(&uvs)
+}
+
+/// Signed area of face `f` in UV space (the shoelace sum over its corners in order). The
+/// primitives lay UVs out with v growing down the picture, so a face that reads the right way
+/// round from its front has a negative signed area and a mirrored face a positive one. Zero for a
+/// mesh without UVs.
+pub fn signed_uv_area(m: &PolyMesh, f: u32) -> f32 {
+    if !m.has_uvs() {
+        return 0.0;
+    }
+    let uvs: Vec<Vec2> = m.face_half_edges(f).map(|h| m.uv(h)).collect();
+    let n = uvs.len();
+    (0..n).map(|i| uvs.get(i).copied().unwrap_or_default().perp_dot(uvs.get((i + 1) % n).copied().unwrap_or_default())).sum::<f32>() * 0.5
 }
 
 /// Area of face `f` in the model.
@@ -147,13 +160,48 @@ fn plane_axes(n: Vec3) -> (Vec3, Vec3) {
     (u, v)
 }
 
+/// The directed edges of a polygon list, to tell which way round the build will turn a new
+/// polygon (it turns a polygon to agree with its neighbours).
+pub struct Directed(HashSet<(u32, u32)>);
+
+impl Directed {
+    pub fn of(polys: &[Polygon]) -> Directed {
+        let mut set = HashSet::with_capacity(polys.len() * 4);
+        for p in polys {
+            let n = p.verts.len();
+            for i in 0..n {
+                if let (Some(a), Some(b)) = (p.verts.get(i), p.verts.get((i + 1) % n)) {
+                    set.insert((*a, *b));
+                }
+            }
+        }
+        Directed(set)
+    }
+    /// True when `verts` runs along an existing edge in the same direction: the build will turn
+    /// it around to agree with that neighbour.
+    pub fn turned(&self, verts: &[u32]) -> bool {
+        let n = verts.len();
+        (0..n).any(|i| matches!((verts.get(i), verts.get((i + 1) % n)), (Some(a), Some(b)) if self.0.contains(&(*a, *b))))
+    }
+    /// `verts` in the order the face will have once built.
+    pub fn final_order(&self, verts: &[u32]) -> Vec<u32> {
+        let mut v = verts.to_vec();
+        if self.turned(verts) {
+            v.reverse();
+        }
+        v
+    }
+}
+
 /// UVs of `points` projected onto their best-fit plane, `density` UV units per model unit, with
-/// the lower-left corner at the origin. The outline order of `outline` decides the plane; the
-/// projection keeps the outline counter-clockwise when seen from its normal side.
+/// the lower-left corner at the origin. `outline` must run in the order of the face's corners as
+/// built (counter-clockwise around its front): the island then reads the right way round on it
+/// (v grows down the picture, as on the primitives).
 pub fn planar(outline: &[Vec3], points: &[Vec3], density: f32) -> Vec<Vec2> {
     let density = if density.is_finite() && density > 0.0 { density } else { 1.0 };
     let (u, v) = plane_axes(newell(outline.iter().copied()));
-    let mut out: Vec<Vec2> = points.iter().map(|p| if p.is_finite() { Vec2::new(p.dot(u), p.dot(v)) * density } else { Vec2::ZERO }).collect();
+    // v grows down the picture, as on the primitives.
+    let mut out: Vec<Vec2> = points.iter().map(|p| if p.is_finite() { Vec2::new(p.dot(u), -p.dot(v)) * density } else { Vec2::ZERO }).collect();
     if let Some((lo, _)) = bounds2(&out) {
         for o in &mut out {
             *o -= lo;
@@ -162,22 +210,70 @@ pub fn planar(outline: &[Vec3], points: &[Vec3], density: f32) -> Vec<Vec2> {
     out
 }
 
-/// [`planar`] for one polygon, placed with `placer`.
-pub fn planar_island(points: &[Vec3], density: f32, placer: &mut Placer) -> Vec<Vec2> {
-    let mut uvs = planar(points, points, density);
+/// [`planar`] for one polygon whose corners are `points`, placed with `placer`. With `turned`
+/// (the build will turn the polygon around) the plane faces the other way, so the island still
+/// reads the right way round on the built face.
+pub fn planar_island(points: &[Vec3], density: f32, turned: bool, placer: &mut Placer) -> Vec<Vec2> {
+    let outline: Vec<Vec3> = if turned { points.iter().rev().copied().collect() } else { points.to_vec() };
+    let mut uvs = planar(&outline, points, density);
     placer.place(&mut uvs);
     uvs
 }
 
+/// The UV box of `uvs` (`None` when empty), for [`unmirror_islands`].
+pub fn island_box(uvs: &[Vec2]) -> Option<(Vec2, Vec2)> {
+    bounds2(uvs)
+}
+
+/// After the build, as a last guard: an island (given by its UV box) whose faces came out
+/// mirrored, because the build turned them round another way than expected, is mirrored left to
+/// right within its box so it reads the right way round. Faces are matched to an island by the
+/// UV centre; other faces are left alone. A mesh whose UVs cannot be set stays as it was.
+pub fn unmirror_islands(m: &mut PolyMesh, islands: &[(Vec2, Vec2)]) {
+    if islands.is_empty() || !m.has_uvs() {
+        return;
+    }
+    let eps = 1e-5;
+    let island_of = |c: Vec2| islands.iter().position(|(lo, hi)| c.x >= lo.x - eps && c.x <= hi.x + eps && c.y >= lo.y - eps && c.y <= hi.y + eps);
+    let mut owner: Vec<Option<usize>> = Vec::with_capacity(m.face_count());
+    let mut sum = vec![0.0f32; islands.len()];
+    for f in 0..m.face_count() as u32 {
+        let k = island_of(face_uv_center(m, f));
+        if let Some(s) = k.and_then(|k| sum.get_mut(k)) {
+            *s += signed_uv_area(m, f);
+        }
+        owner.push(k);
+    }
+    if sum.iter().all(|s| *s <= 0.0) {
+        return;
+    }
+    let mut uvs = m.corner_uvs().to_vec();
+    for (f, k) in owner.iter().enumerate() {
+        let Some(k) = *k else { continue };
+        let (Some(s), Some((lo, hi))) = (sum.get(k), islands.get(k)) else { continue };
+        if *s <= 0.0 {
+            continue;
+        }
+        for h in m.face_half_edges(f as u32) {
+            if let Some(u) = uvs.get_mut(h as usize) {
+                u.x = lo.x + hi.x - u.x;
+            }
+        }
+    }
+    let _ = m.set_uvs(&uvs);
+}
+
 /// Box projection of the whole mesh: one UV per corner (corner order), `density` UV units per
-/// model unit, the six projection directions laid out with `placer`.
-pub fn box_project(m: &PolyMesh, density: f32, placer: &mut Placer) -> Vec<Vec2> {
+/// model unit, the six projection directions laid out with `placer`. Each face reads the right way
+/// round from its front; with `inside_out` from its back, for a mesh whose faces will be turned
+/// around (the subtracted side of a boolean).
+pub fn box_project(m: &PolyMesh, density: f32, inside_out: bool, placer: &mut Placer) -> Vec<Vec2> {
     let density = if density.is_finite() && density > 0.0 { density } else { 1.0 };
     let mut out = vec![Vec2::ZERO; m.corner_count()];
     // The corners of each of the six groups (+X, -X, +Y, -Y, +Z, -Z).
     let mut groups: [Vec<u32>; 6] = Default::default();
     for f in 0..m.face_count() as u32 {
-        let n = m.face_normal(f);
+        let n = if inside_out { -m.face_normal(f) } else { m.face_normal(f) };
         let a = n.abs();
         let axis = if a.x >= a.y && a.x >= a.z {
             0
@@ -198,7 +294,7 @@ pub fn box_project(m: &PolyMesh, density: f32, placer: &mut Placer) -> Vec<Vec2>
         for h in m.face_half_edges(f) {
             let p = m.position(m.origin(h));
             if let Some(o) = out.get_mut(h as usize) {
-                *o = Vec2::new(p.dot(u), p.dot(v)) * density;
+                *o = Vec2::new(p.dot(u), -p.dot(v)) * density;
             }
             if let Some(g) = groups.get_mut(side) {
                 g.push(h);
@@ -321,8 +417,8 @@ mod tests {
     fn planar_islands_have_area_and_do_not_overlap() {
         let sq = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, 1.0), Vec3::Z];
         let mut pl = Placer::at(Vec2::ZERO);
-        let a = planar_island(&sq, 2.0, &mut pl);
-        let b = planar_island(&sq, 2.0, &mut pl);
+        let a = planar_island(&sq, 2.0, false, &mut pl);
+        let b = planar_island(&sq, 2.0, false, &mut pl);
         assert!((area2(&a) - 4.0).abs() < 1e-4);
         let (alo, ahi) = bounds2(&a).unwrap();
         let (blo, _) = bounds2(&b).unwrap();
@@ -335,11 +431,11 @@ mod tests {
         let pts = [Vec3::NAN, Vec3::splat(f32::INFINITY), Vec3::ZERO, Vec3::ZERO];
         for d in [f32::NAN, -1.0, 0.0, f32::INFINITY, 1e30] {
             let mut pl = Placer::at(Vec2::splat(f32::NAN));
-            let uv = planar_island(&pts, d, &mut pl);
+            let uv = planar_island(&pts, d, true, &mut pl);
             assert_eq!(uv.len(), 4);
             assert!(uv.iter().all(|u| u.is_finite()), "{d}: {uv:?}");
         }
-        assert!(planar_island(&[], 1.0, &mut Placer::at(Vec2::ZERO)).is_empty());
+        assert!(planar_island(&[], 1.0, false, &mut Placer::at(Vec2::ZERO)).is_empty());
         assert!(
             strip_dirs(&[StripEdge { a: 0, b: 0, ua: Vec2::ZERO, ub: Vec2::ZERO, inside: Vec2::ZERO, len: f32::NAN }], f32::NAN)
                 .iter()
@@ -351,7 +447,7 @@ mod tests {
     fn box_projection_gives_every_face_area() {
         let mut c = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
         c.clear_uvs();
-        let uvs = box_project(&c, 0.5, &mut Placer::at(Vec2::ZERO));
+        let uvs = box_project(&c, 0.5, false, &mut Placer::at(Vec2::ZERO));
         c.set_uvs(&uvs).unwrap();
         for f in 0..c.face_count() as u32 {
             assert!((face_uv_area(&c, f) - 1.0).abs() < 1e-4, "face {f}");

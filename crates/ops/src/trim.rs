@@ -118,10 +118,13 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
         p.patch = m.patch(f);
         polys.push(p);
     }
+    // The UV box of every cap island, checked once the mesh is built.
+    let mut islands: Vec<(Vec2, Vec2)> = Vec::new();
     if cap {
         let patch = (0..m.face_count() as u32).map(|f| m.patch(f)).max().unwrap_or(0).saturating_add(1);
         let density = uvfill::density_or_default(m);
         let mut placer = uvfill::Placer::beside(m);
+        let directed = uvfill::Directed::of(&polys);
         let mut starts: Vec<u32> = next.keys().copied().collect();
         starts.sort_unstable();
         let mut seen: HashMap<u32, ()> = HashMap::with_capacity(next.len());
@@ -153,11 +156,12 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
             let mut cap_uv: HashMap<u32, Vec2> = HashMap::new();
             let mut centre_uv = Vec2::ZERO;
             if uv_mode {
-                let outline: Vec<Vec3> = ring.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
-                let mut points = outline.clone();
-                points.push(centre);
+                let points: Vec<Vec3> = ring.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).chain([centre]).collect();
+                // The plane faces the way the cap will once built (it turns to agree with the cut faces).
+                let outline: Vec<Vec3> = directed.final_order(&ring).iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
                 let mut uvs = uvfill::planar(&outline, &points, density);
                 placer.place(&mut uvs);
+                islands.extend(uvfill::island_box(&uvs));
                 centre_uv = uvs.pop().unwrap_or_default();
                 cap_uv.extend(ring.iter().copied().zip(uvs));
             }
@@ -207,7 +211,9 @@ pub fn trim_plane(m: &PolyMesh, point: Vec3, normal: Vec3, cap: bool) -> OpResul
             *v = remap.get(*v as usize).copied().unwrap_or(u32::MAX);
         }
     }
-    rebuild(kept, polys)
+    let mut out = rebuild(kept, polys)?;
+    uvfill::unmirror_islands(&mut out, &islands);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -294,6 +300,22 @@ mod tests {
             let r = crate::testutil::uv_ratio(&out, f);
             assert!((r / want - 1.0).abs() < 0.02, "cap face {f}: {r} against {want}");
             assert!(out.face_half_edges(f).all(|h| out.uv(h).x > hi.x), "beside the old UVs");
+        }
+    }
+
+    #[test]
+    fn caps_read_the_right_way_round() {
+        // Several planes and both sides: no cap face may be mirrored in UV, and nothing else either.
+        for (point, normal) in [(Vec3::new(0.0, 0.2, 0.0), Vec3::Y), (Vec3::ZERO, -Vec3::Y), (Vec3::new(0.1, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.3))] {
+            let out = trim_plane(&ball(), point, normal, true).unwrap();
+            let bad = crate::testutil::mirrored(&out, 0..out.face_count() as u32);
+            assert!(bad.is_empty(), "{normal:?}: mirrored faces {bad:?}");
+        }
+        let c = Primitive::Cube { size: Vec3::splat(2.0), segments: 2 }.build().unwrap();
+        for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
+            let out = trim_plane(&c, Vec3::splat(0.1), normal, true).unwrap();
+            let bad = crate::testutil::mirrored(&out, 0..out.face_count() as u32);
+            assert!(bad.is_empty(), "{normal:?}: mirrored faces {bad:?}");
         }
     }
 }

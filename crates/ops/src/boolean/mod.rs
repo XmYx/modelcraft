@@ -176,8 +176,8 @@ pub fn combine(a: &PolyMesh, b: &PolyMesh, op: BoolOp) -> OpResult {
 /// [`combine`] with explicit limits, also returning the run's counters.
 pub fn combine_with(a: &PolyMesh, b: &PolyMesh, op: BoolOp, limits: &Limits) -> Result<(PolyMesh, Stats), OpError> {
     let (a, b) = match (a.has_uvs(), b.has_uvs()) {
-        (true, false) => (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Owned(with_box_uvs(b, a))),
-        (false, true) => (std::borrow::Cow::Owned(with_box_uvs(a, b)), std::borrow::Cow::Borrowed(b)),
+        (true, false) => (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Owned(with_box_uvs(b, a, op == BoolOp::Subtract))),
+        (false, true) => (std::borrow::Cow::Owned(with_box_uvs(a, b, false)), std::borrow::Cow::Borrowed(b)),
         _ => (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)),
     };
     let out = boolean(&to_tris(&a), &to_tris(&b), op, limits)?;
@@ -189,10 +189,12 @@ pub fn combine_with(a: &PolyMesh, b: &PolyMesh, op: BoolOp, limits: &Limits) -> 
 }
 
 /// `bare` with box-projected UVs at the texel density of `textured`, placed beside its UVs, so a
-/// boolean of the two keeps UVs. `bare` comes back unchanged if the UVs cannot be set.
-fn with_box_uvs(bare: &PolyMesh, textured: &PolyMesh) -> PolyMesh {
+/// boolean of the two keeps UVs; `subtracted` when the result shows `bare` inside out, so its
+/// faces are projected to read the right way round from that side. `bare` comes back unchanged
+/// if the UVs cannot be set.
+fn with_box_uvs(bare: &PolyMesh, textured: &PolyMesh, subtracted: bool) -> PolyMesh {
     let mut out = bare.clone();
-    let uvs = crate::uvfill::box_project(bare, crate::uvfill::density_or_default(textured), &mut crate::uvfill::Placer::beside(textured));
+    let uvs = crate::uvfill::box_project(bare, crate::uvfill::density_or_default(textured), subtracted, &mut crate::uvfill::Placer::beside(textured));
     if out.set_uvs(&uvs).is_err() {
         return bare.clone();
     }

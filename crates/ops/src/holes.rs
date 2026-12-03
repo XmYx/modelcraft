@@ -71,6 +71,7 @@ pub fn close_holes(m: &PolyMesh, max_edges: usize) -> Result<(PolyMesh, Closed),
     let filled = loops.len();
     let density = uvfill::density_or_default(m);
     let mut placer = uvfill::Placer::beside(m);
+    let directed = uvfill::Directed::of(&polys);
     for lp in loops {
         // The fill runs against the border half-edges. Each corner borrows the neighbouring
         // face's corner at the same vertex: the twin of a border half-edge starts where the
@@ -89,9 +90,9 @@ pub fn close_holes(m: &PolyMesh, max_edges: usize) -> Result<(PolyMesh, Closed),
         let centre = ring.iter().map(|c| pos.get(c.0 as usize).copied().unwrap_or(Vec3::ZERO)).sum::<Vec3>() / k.max(1) as f32;
         let mut uv_centre = Vec2::ZERO;
         if uv_mode {
-            let outline: Vec<Vec3> = ring.iter().map(|c| pos.get(c.0 as usize).copied().unwrap_or(Vec3::ZERO)).collect();
-            let mut points = outline.clone();
-            points.push(centre);
+            let ring_verts: Vec<u32> = ring.iter().map(|c| c.0).collect();
+            let points: Vec<Vec3> = ring_verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or(Vec3::ZERO)).chain([centre]).collect();
+            let outline: Vec<Vec3> = directed.final_order(&ring_verts).iter().map(|v| pos.get(*v as usize).copied().unwrap_or(Vec3::ZERO)).collect();
             let mut uvs = uvfill::planar(&outline, &points, density);
             placer.place(&mut uvs);
             uv_centre = uvs.pop().unwrap_or_default();
@@ -230,5 +231,20 @@ mod tests {
         t.set_uvs(&vec![Vec2::splat(-3e38); n]).unwrap();
         let (m, _) = close_holes(&t, 0).unwrap();
         assert!(m.corner_uvs().iter().all(|u| u.is_finite()));
+    }
+
+    #[test]
+    fn fills_read_the_right_way_round() {
+        for sides in [3u32, 4, 12] {
+            let t = Primitive::Cylinder { radius: 1.0, height: 2.0, sides, rings: 1, caps: false }.build().unwrap();
+            let (m, _) = close_holes(&t, 0).unwrap();
+            let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
+            assert!(bad.is_empty(), "{sides} sides: mirrored {bad:?}");
+            for e in (0..t.edge_count() as u32).filter(|e| t.is_boundary_edge(*e)) {
+                let one = crate::edit::fill_hole(&t, e).unwrap();
+                let bad = crate::testutil::mirrored(&one, 0..one.face_count() as u32);
+                assert!(bad.is_empty(), "{sides} sides, edge {e}: mirrored {bad:?}");
+            }
+        }
     }
 }

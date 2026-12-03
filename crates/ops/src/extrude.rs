@@ -510,4 +510,25 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn walls_read_the_right_way_round() {
+        let c = cube();
+        for f in 0..6u32 {
+            for opts in [
+                ExtrudeOptions { distance: 1.0, ..Default::default() },
+                ExtrudeOptions { distance: -0.5, subdivisions: 2, ..Default::default() },
+                ExtrudeOptions { distance: 1.0, individual: true, ..Default::default() },
+            ] {
+                let m = extrude_faces_with(&c, &[f], &opts).unwrap();
+                let bad = mirrored(&m, 0..m.face_count() as u32);
+                assert!(bad.is_empty(), "face {f} {opts:?}: mirrored {bad:?}");
+            }
+        }
+        let g = grid();
+        let border: Vec<u32> = (0..g.edge_count() as u32).filter(|e| g.is_boundary_edge(*e)).collect();
+        let m = extrude_edges(&g, &border, 0.5, 0.2).unwrap();
+        let bad = mirrored(&m, 0..m.face_count() as u32);
+        assert!(bad.is_empty(), "edge walls: mirrored {bad:?}");
+    }
 }

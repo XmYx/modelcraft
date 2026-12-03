@@ -104,6 +104,12 @@ pub(crate) mod testutil {
         a > 0.0 && (a / b - 1.0).abs() < tol
     }
 
+    /// The faces among `faces` with UV area that are mirrored in UV: their signed UV area has the
+    /// opposite sign to the primitives' (see [`crate::uvfill::signed_uv_area`]).
+    pub fn mirrored(m: &PolyMesh, faces: impl IntoIterator<Item = u32>) -> Vec<u32> {
+        faces.into_iter().filter(|f| crate::uvfill::face_uv_area(m, *f) > 1e-9 && crate::uvfill::signed_uv_area(m, *f) >= 0.0).collect()
+    }
+
     /// Every corner UV is finite and every face with area has UV area too.
     pub fn uvs_usable(m: &PolyMesh) -> bool {
         m.has_uvs()

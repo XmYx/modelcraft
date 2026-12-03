@@ -205,4 +205,18 @@ mod tests {
         let t = thicken(&p, f32::INFINITY, Direction::Both).unwrap();
         assert!(t.corner_uvs().iter().all(|u| u.is_finite()));
     }
+
+    #[test]
+    fn sheets_and_rims_read_the_right_way_round() {
+        let p = Primitive::Plane { width: 2.0, depth: 2.0, segments: 2 }.build().unwrap();
+        for d in [Direction::Both, Direction::Outward, Direction::Inward] {
+            let t = thicken(&p, 0.3, d).unwrap();
+            // The inner sheet faces the other way with the same UVs, so it reads mirrored by
+            // construction; the outer sheet and the rims must not.
+            let outer = (0..p.face_count() as u32).map(|f| 2 * f);
+            let rims = 2 * p.face_count() as u32..t.face_count() as u32;
+            let bad = crate::testutil::mirrored(&t, outer.chain(rims));
+            assert!(bad.is_empty(), "{d:?}: mirrored {bad:?}");
+        }
+    }
 }

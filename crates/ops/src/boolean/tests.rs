@@ -466,3 +466,28 @@ fn a_boolean_with_one_uv_less_input_keeps_uvs() {
         }
     }
 }
+
+#[test]
+fn a_box_projected_side_reads_the_right_way_round() {
+    let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 1 }.build().unwrap();
+    let mut ball = Primitive::Sphere { radius: 1.2, segments: 16, rings: 8 }.build().unwrap();
+    ball.clear_uvs();
+    // A subtracted textured input turns inside out with its own UVs (mirrored by nature), so the
+    // ball-minus-cube case is left out; the box-projected ball is checked in every case, inside
+    // out included.
+    for (a, b, op) in [
+        (&cube, &ball, BoolOp::Union),
+        (&cube, &ball, BoolOp::Subtract),
+        (&cube, &ball, BoolOp::Intersect),
+        (&ball, &cube, BoolOp::Union),
+        (&ball, &cube, BoolOp::Intersect),
+    ] {
+        {
+            let m = combine(a, b, op).unwrap();
+            // By UV area: the cutting can leave numerical slivers of either sign.
+            let total: f32 = (0..m.face_count() as u32).map(|f| crate::uvfill::face_uv_area(&m, f)).sum();
+            let bad: f32 = crate::testutil::mirrored(&m, 0..m.face_count() as u32).iter().map(|f| crate::uvfill::face_uv_area(&m, *f)).sum();
+            assert!(bad <= total * 1e-3, "{op:?}: {bad} of {total} UV area mirrored");
+        }
+    }
+}

@@ -346,7 +346,8 @@ pub fn fill_hole(m: &PolyMesh, edge: u32) -> OpResult {
     if m.has_uvs() {
         // A new island: the hole projected onto its plane at the mesh's texel density.
         let pts: Vec<Vec3> = lp.iter().map(|v| m.position(*v)).collect();
-        p.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), &mut crate::uvfill::Placer::beside(m)));
+        let turned = crate::uvfill::Directed::of(&polys).turned(&lp);
+        p.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), turned, &mut crate::uvfill::Placer::beside(m)));
     }
     polys.push(p);
     rebuild(pos, polys)
