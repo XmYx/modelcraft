@@ -455,6 +455,9 @@ pub enum Command {
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
+    /// Retopology on a reference surface: `{"cmd":"retopo","op":"face","reference":2,…}`
+    /// ([`crate::retopo::RetopoCommand`]).
+    Retopo(crate::retopo::RetopoCommand),
     /// Lights and cameras: `{"cmd":"stage","op":"add_light","kind":"spot"}` ([`crate::stage::StageCommand`]).
     Stage(crate::stage::StageCommand),
     /// Splines: `{"cmd":"spline","op":"add","kind":"circle"}` ([`crate::spline::SplineCommand`]).
@@ -711,6 +714,7 @@ impl Command {
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
             Command::Parts(c) => c.label(),
+            Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),

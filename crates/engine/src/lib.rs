@@ -37,6 +37,7 @@ pub mod record;
 #[cfg(test)]
 mod record_tests;
 pub mod retarget;
+pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
 pub mod shots;
@@ -62,6 +63,7 @@ pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
+pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
 pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
@@ -144,6 +146,8 @@ mod pose_tests;
 mod procedural_tests;
 #[cfg(test)]
 mod retarget_tests;
+#[cfg(test)]
+mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
