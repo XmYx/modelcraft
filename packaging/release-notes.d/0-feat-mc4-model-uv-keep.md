@@ -1,0 +1,1 @@
+- Textured meshes keep usable UVs through extrude, bridge, thicken, fill hole, trim, bevel, booleans, Even remesh and live-detail sculpting: new faces get UVs at the mesh's texel density instead of thin strips or zero UVs, so a checker keeps square cells.
