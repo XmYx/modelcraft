@@ -331,13 +331,26 @@ pub enum Pass {
     Specular,
     /// Light seen directly: lamps, glowing surfaces, the sky.
     Emission,
+    /// Which object each pixel's first sample hit (its ID, 0 for nothing), for masks.
+    ObjectId,
     /// How much of each pixel a contour line covers (written when contour lines are on).
     Contour,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 10] =
-        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission, Pass::Contour];
+    pub const ALL: [Pass; 11] = [
+        Pass::Beauty,
+        Pass::Albedo,
+        Pass::Normal,
+        Pass::Depth,
+        Pass::Motion,
+        Pass::Variance,
+        Pass::Diffuse,
+        Pass::Specular,
+        Pass::Emission,
+        Pass::ObjectId,
+        Pass::Contour,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -350,6 +363,7 @@ impl Pass {
             Pass::Diffuse => "diffuse",
             Pass::Specular => "specular",
             Pass::Emission => "emission",
+            Pass::ObjectId => "object_id",
             Pass::Contour => "contour",
         }
     }
@@ -369,6 +383,7 @@ impl Pass {
             Pass::Diffuse => "Diffuse light",
             Pass::Specular => "Specular light",
             Pass::Emission => "Emission",
+            Pass::ObjectId => "Object ID",
             Pass::Contour => "Contour lines",
         }
     }

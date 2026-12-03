@@ -117,12 +117,13 @@ pub struct ExrOptions {
     pub contour_color: [f32; 3],
 }
 
-/// Save an OpenEXR of float channels: `R G B` (linear radiance, neither exposed nor tone mapped),
-/// then each pass in the customary layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`,
-/// `variance`); a filtered picture is `R G B` and the original `noisy.R/G/B`. With
-/// [`ExrOptions::multi_part`] each layer is a part of its own (`rgba`, `noisy`, `albedo`, `normal`,
-/// `depth`, `motion`, `variance`) with plain channel names. With [`ExrOptions::half`] every channel
-/// but depth is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
+/// Save an OpenEXR of float channels: `R G B A` (linear radiance, neither exposed nor tone mapped,
+/// and the share of samples not covered by a holdout object), then each pass in the customary
+/// layer names (`albedo.R/G/B`, `N.X/Y/Z`, `Z`, `motion.X/Y`, `variance`, `object_id`); a filtered
+/// picture is `R G B A` and the original `noisy.R/G/B`. With [`ExrOptions::multi_part`] each layer
+/// is a part of its own (`rgba`, `noisy`, `albedo`, `normal`, `depth`, `motion`, `variance`,
+/// `object_id` with the channel `id`) with plain channel names. With [`ExrOptions::half`] every
+/// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
 /// names the renderer, the sample count and the caller's attributes, and the file carries the
 /// Rec. 709 chromaticities of its light.
 pub fn write_exr(
@@ -140,6 +141,7 @@ pub fn write_exr(
 /// One layer of an EXR: its part name, and its channels with their values over the whole film.
 struct Layer {
     part: &'static str,
+    /// Stored as 32-bit floats even in a half file (depth, object IDs).
     depth: bool,
     channels: Vec<(String, Vec<f32>)>,
 }
@@ -153,6 +155,8 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     // sampling and buckets give pixels different counts).
     let of3 = |src: &[[f32; 3]], c: usize| film.mean_of(src).iter().map(|p| p[c]).collect::<Vec<f32>>();
     let rgb = |src: &dyn Fn(usize) -> Vec<f32>, names: [&str; 3]| names.iter().enumerate().map(|(c, n)| (n.to_string(), src(c))).collect::<Vec<_>>();
+    // Coverage: the share of samples that saw anything but a holdout object.
+    let alpha = || ("A".to_string(), film.mean_scalar(&film.alpha).into_iter().map(|a| a.clamp(0.0, 1.0)).collect::<Vec<f32>>());
     let mut layers = Vec::new();
     // The picture carries its contour lines; the noisy original and the passes do not.
     let lines = options.contour.as_deref().filter(|c| c.len() == film.sum.len());
@@ -163,12 +167,18 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     });
     match (drawn.as_deref().or(filtered), filtered.is_some()) {
         (Some(image), noisy) => {
-            layers.push(Layer { part: "rgba", depth: false, channels: rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]) });
+            let mut channels = rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]);
+            channels.push(alpha());
+            layers.push(Layer { part: "rgba", depth: false, channels });
             if noisy {
                 layers.push(Layer { part: "noisy", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
             }
         }
-        (None, _) => layers.push(Layer { part: "rgba", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) }),
+        (None, _) => {
+            let mut channels = rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]);
+            channels.push(alpha());
+            layers.push(Layer { part: "rgba", depth: false, channels });
+        }
     }
     if passes.contains(&Pass::Albedo) {
         layers.push(Layer { part: "albedo", depth: false, channels: rgb(&|c| of3(&film.albedo, c), ["R", "G", "B"]) });
@@ -195,6 +205,10 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             layers.push(Layer { part, depth: false, channels: rgb(&|c| of3(sums, c), ["R", "G", "B"]) });
         }
     }
+    if passes.contains(&Pass::ObjectId) {
+        // The integer ID of sample 0's first hit, neither filtered nor averaged.
+        layers.push(Layer { part: "object_id", depth: true, channels: vec![("id".into(), film.object_id.iter().map(|id| *id as f32).collect())] });
+    }
     if let (true, Some(c)) = (passes.contains(&Pass::Contour), lines) {
         layers.push(Layer { part: "contour", depth: false, channels: vec![("A".into(), c.to_vec())] });
     }
@@ -210,6 +224,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             "diffuse" => format!("diffuse.{channel}"),
             "specular" => format!("specular.{channel}"),
             "emission" => format!("emission.{channel}"),
+            "object_id" => "object_id".into(),
             "contour" => format!("contour.{channel}"),
             _ => "variance".into(),
         }
@@ -615,7 +630,7 @@ mod tests {
         assert!(info[0].text("renderer").is_some_and(|s| s.starts_with("ModelCraft ")));
         let mut names: Vec<String> = decode_part(&one, 0, &|_| true, &Limits::default()).unwrap().channels.into_iter().map(|c| c.name).collect();
         names.sort();
-        assert_eq!(names, ["B", "G", "R", "Z", "albedo.B", "albedo.G", "albedo.R"]);
+        assert_eq!(names, ["A", "B", "G", "R", "Z", "albedo.B", "albedo.G", "albedo.R"]);
         // A part per layer, each named, with plain channel names and the same facts.
         let many = exr_bytes(
             &f,
@@ -629,7 +644,7 @@ mod tests {
         let part_names: Vec<&str> = info.iter().filter_map(|p| p.name.as_deref()).collect();
         assert_eq!(
             part_names,
-            ["rgba", "albedo", "normal", "depth", "motion", "variance", "diffuse", "specular", "emission"],
+            ["rgba", "albedo", "normal", "depth", "motion", "variance", "diffuse", "specular", "emission", "object_id"],
             "no contour layer without lines"
         );
         assert!(info.iter().all(|p| p.text("renderSeconds") == Some("1.500") && (p.data_window.width, p.data_window.height) == (4, 4)), "cut to the region");
@@ -711,9 +726,10 @@ mod tests {
             n.sort();
             n
         };
-        assert_eq!(names(&[]), vec!["B", "G", "R"]);
-        assert_eq!(names(&[Pass::Depth, Pass::Variance]), vec!["B", "G", "R", "Z", "variance"]);
-        assert_eq!(names(&Pass::ALL).len(), 3 + 3 + 3 + 1 + 2 + 1 + 9);
+        assert_eq!(names(&[]), vec!["A", "B", "G", "R"]);
+        assert_eq!(names(&[Pass::Depth, Pass::Variance]), vec!["A", "B", "G", "R", "Z", "variance"]);
+        assert_eq!(names(&[Pass::ObjectId]), vec!["A", "B", "G", "R", "object_id"]);
+        assert_eq!(names(&Pass::ALL).len(), 4 + 3 + 3 + 1 + 2 + 1 + 9 + 1);
         // By the project's settings, to the format it names.
         let cfg = RenderConfig { format: OutputFormat::Exr, passes: vec![Pass::Normal], region: Some([0.0, 0.0, 0.5, 0.5]), ..Default::default() };
         write_picture(&dir.join("b.exr"), &f, None, &cfg).unwrap();

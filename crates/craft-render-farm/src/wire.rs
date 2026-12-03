@@ -11,8 +11,8 @@ use craft_render_core::Film;
 use craft_render_core::render::MAX_IMAGE_SIDE;
 
 /// Version of the protocol; both ends must speak the same one. Version 3 sends each pixel's
-/// sample counts with a film.
-pub const VERSION: u32 = 3;
+/// sample counts with a film; version 4 its alpha and object ID too.
+pub const VERSION: u32 = 4;
 /// Longest token, in bytes.
 pub const MAX_TOKEN: usize = 256;
 /// Longest text (a node's name, an error) in bytes.
@@ -21,9 +21,9 @@ pub const MAX_TEXT: usize = 4096;
 pub const DEFAULT_MAX_JOB_BYTES: u64 = 1 << 30;
 
 const MAGIC: [u8; 4] = *b"CRFM";
-/// Bytes one pixel of a film takes: 25 numbers of four bytes, then its sample count and how many
-/// of those samples have an odd index.
-const FILM_PIXEL_BYTES: u64 = 108;
+/// Bytes one pixel of a film takes: 25 numbers of four bytes, its alpha sum and object ID, then
+/// its sample count and how many of those samples have an odd index.
+const FILM_PIXEL_BYTES: u64 = 116;
 const FILM_HEADER_BYTES: u64 = 12;
 
 #[derive(Debug, thiserror::Error)]
@@ -147,7 +147,7 @@ fn get_rows<const N: usize>(r: &mut Reader<'_>, into: &mut [[f32; N]]) -> Result
     Ok(())
 }
 
-/// The bytes of a film: width, height and sample count, then its ten images one after another,
+/// The bytes of a film: width, height and sample count, then its twelve images one after another,
 /// then the samples of every pixel and the odd ones among them.
 pub fn encode_film(film: &Film) -> Vec<u8> {
     let mut out = Vec::with_capacity((FILM_HEADER_BYTES + film.sum.len() as u64 * FILM_PIXEL_BYTES) as usize);
@@ -168,6 +168,12 @@ pub fn encode_film(film: &Film) -> Vec<u8> {
     put_rows(&mut out, &film.diffuse);
     put_rows(&mut out, &film.specular);
     put_rows(&mut out, &film.emission);
+    for v in &film.alpha {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in &film.object_id {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
     for i in 0..film.sum.len() {
         out.extend_from_slice(&film.count(i).to_le_bytes());
     }
@@ -204,6 +210,12 @@ pub fn decode_film(bytes: &[u8]) -> Result<Film, WireError> {
     get_rows(&mut r, &mut film.diffuse)?;
     get_rows(&mut r, &mut film.specular)?;
     get_rows(&mut r, &mut film.emission)?;
+    for v in &mut film.alpha {
+        *v = clean(r.f32()?);
+    }
+    for v in &mut film.object_id {
+        *v = r.u32()?;
+    }
     let n = film.sum.len();
     let mut counts = Vec::with_capacity(n);
     for _ in 0..n {

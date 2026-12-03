@@ -38,6 +38,7 @@ pub mod scenes;
 pub mod shapes;
 pub mod sky;
 pub mod spectrum;
+pub mod subsurface;
 pub mod toon;
 
 pub use camera::Camera;
@@ -54,7 +55,7 @@ pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
-pub use scene::{Scene, SceneBuilder, SceneError};
+pub use scene::{ObjectVisibility, Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
 pub use toon::ToonSettings;
 
@@ -71,8 +72,12 @@ mod restir_tests;
 #[cfg(test)]
 mod sampling_tests;
 #[cfg(test)]
+mod subsurface_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod toon_tests;
 #[cfg(test)]
 mod uniform_golden_tests;
+#[cfg(test)]
+mod visibility_tests;
