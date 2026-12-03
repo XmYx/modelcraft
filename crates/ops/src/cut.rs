@@ -380,15 +380,27 @@ fn shares_edge(m: &PolyMesh, ids: &[u32]) -> bool {
     })
 }
 
-fn new_polygon(m: &PolyMesh, ids: Vec<u32>) -> Polygon {
-    let mut poly = Polygon::new(ids);
-    if m.has_uvs() {
-        // A new island: the polygon projected onto its plane at the mesh's texel density.
-        let pts: Vec<Vec3> = poly.verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
-        let turned = crate::uvfill::Directed::of(&polys).turned(&poly.verts);
-        poly.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), turned, &mut crate::uvfill::Placer::beside(m)));
+/// Make the new polygons, each with a UV island of its own when the mesh has UVs: the polygon
+/// projected onto its plane at the mesh's texel density, laid out beside the existing UVs one
+/// after another so the islands do not overlap. `polys` are the faces already there (they decide
+/// which way a polygon that joins them will be turned when the mesh is built).
+fn new_polygons(m: &PolyMesh, pos: &[Vec3], polys: &[Polygon], faces: Vec<Vec<u32>>) -> Vec<Polygon> {
+    if !m.has_uvs() {
+        return faces.into_iter().map(Polygon::new).collect();
     }
-    poly
+    let directed = crate::uvfill::Directed::of(polys);
+    let density = crate::uvfill::density_or_default(m);
+    let mut placer = crate::uvfill::Placer::beside(m);
+    faces
+        .into_iter()
+        .map(|ids| {
+            let mut poly = Polygon::new(ids);
+            let pts: Vec<Vec3> = poly.verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+            let turned = directed.turned(&poly.verts);
+            poly.uvs = Some(crate::uvfill::planar_island(&pts, density, turned, &mut placer));
+            poly
+        })
+        .collect()
 }
 
 /// Add one polygon made of the points. `toward`, when given, is the side the polygon should face
@@ -406,7 +418,8 @@ pub fn add_polygon(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -> O
     if !shares_edge(m, &ids) && toward.is_some_and(|t| t.is_finite() && area_normal(&pos, &ids).dot(t) < 0.0) {
         ids.reverse();
     }
-    polys.push(new_polygon(m, ids));
+    let new = new_polygons(m, &pos, &polys, vec![ids]);
+    polys.extend(new);
     rebuild(pos, polys)
 }
 
@@ -442,7 +455,8 @@ pub fn add_quad_strip(m: &PolyMesh, points: &[PenPoint], toward: Option<Vec3>) -
             q.reverse();
         }
     }
-    polys.extend(quads.into_iter().map(|q| new_polygon(m, q)));
+    let new = new_polygons(m, &pos, &polys, quads);
+    polys.extend(new);
     rebuild(pos, polys)
 }
 
@@ -664,6 +678,27 @@ mod tests {
         let pts: Vec<PenPoint> = lp.iter().map(|v| PenPoint::Vertex { v: *v }).collect();
         let m = add_polygon(&c, &pts, None).unwrap();
         assert!(crate::testutil::uvs_usable(&m));
+    }
+
+    #[test]
+    fn a_quad_strip_gets_planar_islands_that_do_not_overlap() {
+        // Two quads off an open cube: each gets its own island beside the cube's UVs.
+        let c = crate::edit::delete_faces(&cube(), &[0]).unwrap();
+        assert!(c.has_uvs());
+        let pts: Vec<PenPoint> = (0..3)
+            .flat_map(|i| [PenPoint::Position { p: Vec3::new(5.0 + i as f32, 0.0, 0.0) }, PenPoint::Position { p: Vec3::new(5.0 + i as f32, 1.0, 0.0) }])
+            .collect();
+        let s = add_quad_strip(&c, &pts, Some(Vec3::Z)).unwrap();
+        assert!(crate::testutil::uvs_usable(&s));
+        let box_of = |f: u32| {
+            let us: Vec<Vec2> = s.face_half_edges(f).map(|h| s.uv(h)).collect();
+            us.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), u| (lo.min(*u), hi.max(*u)))
+        };
+        let n = c.face_count() as u32;
+        let (a, b) = (box_of(n), box_of(n + 1));
+        assert!(a.1.x <= b.0.x + 1e-6 || b.1.x <= a.0.x + 1e-6, "the two islands overlap: {a:?} {b:?}");
+        let old_hi = (0..n).map(box_of).fold(f32::MIN, |m, (_, hi)| m.max(hi.x));
+        assert!(a.0.x >= old_hi - 1e-6 && b.0.x >= old_hi - 1e-6, "beside the cube's UVs");
     }
 
     #[test]
