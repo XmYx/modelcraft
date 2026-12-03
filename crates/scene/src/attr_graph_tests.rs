@@ -150,6 +150,7 @@ fn a_graph_from_a_file_is_repaired() {
             GraphLink { from: 3, output: 0, to: 4, input: 1 },
         ],
         next_id: 0,
+        groups: Vec::new(),
     };
     g.repair(|o| o.0 < 10);
     assert_eq!(g.nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 2, 3, 4], "duplicates and id 0 go");

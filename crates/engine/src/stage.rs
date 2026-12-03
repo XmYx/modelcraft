@@ -82,7 +82,8 @@ pub fn default_light_transform(kind: LightKind) -> Transform {
     match kind {
         LightKind::Point => Transform { translation: Vec3::new(0.0, 3.0, 0.0), ..Transform::default() },
         LightKind::Spot | LightKind::Area => Transform { translation: Vec3::new(0.0, 3.0, 0.0), rotation: down, ..Transform::default() },
-        LightKind::Sun => {
+        // A physical sky's sun comes from where its arrow points away from: slanted like the sun.
+        LightKind::Sun | LightKind::Sky => {
             Transform { translation: Vec3::new(0.0, 10.0, 0.0), rotation: Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-1.0), ..Transform::default() }
         }
         LightKind::Dome => Transform::default(),

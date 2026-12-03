@@ -29,6 +29,8 @@ pub struct SceneNodesUi {
     /// Whether the keyboard focus was in the window last frame (egui drops it on Esc before
     /// the app sees the key).
     had_focus: bool,
+    /// Objects copied on the canvas; a paste duplicates the ones that still exist.
+    pub clip: Vec<ObjectId>,
 }
 
 /// What an object is, for its node's second line.
@@ -59,6 +61,7 @@ pub fn kind_text(k: &ObjectKind) -> String {
 struct SceneGraph<'a> {
     scene: &'a Scene,
     positions: &'a HashMap<ObjectId, [f32; 2]>,
+    clip: &'a [ObjectId],
 }
 
 impl GraphSource for SceneGraph<'_> {
@@ -92,6 +95,15 @@ impl GraphSource for SceneGraph<'_> {
         // An object cannot go under itself or under anything inside it.
         let (parent, child) = (ObjectId(l.from), ObjectId(l.to));
         self.scene.get(parent).is_some() && self.scene.get(child).is_some() && !self.scene.subtree(child).contains(&parent)
+    }
+
+    fn can_paste(&self) -> bool {
+        self.clip.iter().any(|id| self.scene.get(*id).is_some())
+    }
+
+    /// A paste duplicates objects that exist, so a cut one could not come back.
+    fn can_cut(&self) -> bool {
+        false
     }
 
     fn catalog(&self) -> Vec<Entry> {
@@ -145,13 +157,13 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         // Keep where the editor first placed each node, so nodes stay put as the scene changes;
         // the layout is only worked out on a frame where some object has no place yet.
         if app.doc.scene.objects().iter().take(MAX_SCENE_NODES).any(|o| !s.positions.contains_key(&o.id)) {
-            let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions };
+            let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
             let placed = crate::node_editor::layout(&graph.nodes(), &graph.links());
             for (id, p) in placed {
                 s.positions.entry(ObjectId(id)).or_insert(p);
             }
         }
-        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions };
+        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
         edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
         let layer = ui.layer_id();
         s.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
@@ -159,9 +171,47 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !open {
         app.scene_nodes.open = false;
     }
+    // One action of the editor (removing a selection) is one undo step.
+    let mut removed = Vec::new();
     for e in edits {
-        apply(app, e);
+        match e {
+            Edit::Remove(id) => removed.push(ObjectId(id)),
+            e => apply(app, e),
+        }
     }
+    if !removed.is_empty() {
+        app.run(Command::Delete { ids: removed });
+    }
+}
+
+/// Duplicate the objects `ids` that still exist as one undo step; their nodes go `at` (canvas
+/// units, the top left of their places) or beside the originals, and are selected.
+fn duplicate(app: &mut ModelApp, ids: &[ObjectId], at: Option<[f32; 2]>) {
+    let ids: Vec<ObjectId> = ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let before: HashSet<ObjectId> = app.doc.scene.objects().iter().map(|o| o.id).collect();
+    let commands = ids.iter().map(|id| Command::Duplicate { id: *id }).collect();
+    app.run(Command::Batch { label: Some(tl!("Duplicate")), commands });
+    let new: Vec<ObjectId> = app.doc.scene.objects().iter().map(|o| o.id).filter(|id| !before.contains(id)).collect();
+    let places: Vec<[f32; 2]> = ids.iter().filter_map(|id| app.scene_nodes.positions.get(id).copied()).collect();
+    let corner = places.iter().fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(*p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
+    let shift = match (at, corner) {
+        (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
+        _ => [40.0, 40.0],
+    };
+    // Each duplicate makes one new root (its copied children hang under it), in command order;
+    // the children's nodes are placed by the layout.
+    let fresh: HashSet<ObjectId> = new.iter().copied().collect();
+    let roots: Vec<ObjectId> = new.iter().copied().filter(|n| app.doc.scene.get(*n).and_then(|o| o.parent).is_none_or(|p| !fresh.contains(&p))).collect();
+    for (orig, copy) in ids.iter().zip(&roots) {
+        if let Some(p) = app.scene_nodes.positions.get(orig).copied() {
+            app.scene_nodes.positions.insert(*copy, [p[0] + shift[0], p[1] + shift[1]]);
+        }
+    }
+    app.scene_nodes.editor.selected = new.first().map(|o| o.0);
+    app.scene_nodes.editor.selection = new.iter().skip(1).map(|o| o.0).collect();
 }
 
 /// Apply one editor edit as a scene command.
@@ -177,6 +227,24 @@ fn apply(app: &mut ModelApp, e: Edit) {
         }
         Edit::Remove(id) => {
             app.run(Command::Delete { ids: vec![ObjectId(id)] });
+        }
+        // In the scene, a group is a group object: the nodes go under a new one, in one step.
+        Edit::Group(ids) => {
+            let group = ObjectId(app.doc.scene.fresh_id_peek());
+            let mut commands = vec![Command::AddGroup { name: None }];
+            commands.extend(ids.into_iter().map(|id| Command::Reparent { id: ObjectId(id), parent: Some(group) }));
+            app.run(Command::Batch { label: Some(tl!("Group objects")), commands });
+        }
+        // Scene Nodes shows no frames (`groups` is empty), so these never come.
+        Edit::Ungroup(_) | Edit::Collapse { .. } | Edit::RenameGroup { .. } => {}
+        Edit::Copy(ids) => app.scene_nodes.clip = ids.into_iter().map(ObjectId).collect(),
+        Edit::Paste { pos } => {
+            let clip = app.scene_nodes.clip.clone();
+            duplicate(app, &clip, Some(pos));
+        }
+        Edit::Duplicate(ids) => {
+            let ids: Vec<ObjectId> = ids.into_iter().map(ObjectId).collect();
+            duplicate(app, &ids, None);
         }
         Edit::Link(l) => {
             app.run(Command::Reparent { id: ObjectId(l.to), parent: Some(ObjectId(l.from)) });

@@ -201,6 +201,11 @@ struct Params {
     lens: [f32; 4],
     /// The camera's white balance: the gain on every sample (rgb), unused.
     white_balance: [f32; 4],
+    /// Hair: curve sets, where their table starts in `words`, unused (see hair.wgsl).
+    hair: [u32; 4],
+    /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
+    /// four each), y how many objects have one (0: none moved).
+    motion: [u32; 4],
     /// Number of this renderer's first sample, the samples a pixel takes before adaptive sampling
     /// may stop it, the bits of the noise threshold (0: off), unused.
     sampling: [u32; 4],
@@ -425,10 +430,13 @@ enum Traversal {
 /// The shader: the path tracer with one implementation of the ray queries.
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
-        Traversal::Binary => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_binary.wgsl")),
-        Traversal::Wide => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_wide.wgsl")),
-        // The directive must come before every declaration.
-        Traversal::RayQuery => format!("enable wgpu_ray_query;\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_rayquery.wgsl")),
+        Traversal::Binary => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_binary.wgsl")),
+        Traversal::Wide => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_wide.wgsl")),
+        // The directive must come before every declaration. Hair fibres are traced in software
+        // beside the hardware's triangles.
+        Traversal::RayQuery => {
+            format!("enable wgpu_ray_query;\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_rayquery.wgsl"))
+        }
     }
 }
 
@@ -462,15 +470,15 @@ impl GpuRenderer {
 
     /// [`GpuRenderer::new`] with options.
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
-        if !scene.curves.is_empty() {
-            return Err(GpuError::Unsupported("hair curves"));
-        }
         if !scene.media.is_empty() {
             return Err(GpuError::Unsupported("smoke, fog and fire"));
         }
         let (w, h) = (settings.width, settings.height);
-        let restir = settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
-        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir {
+        // As on the CPU, a scene with hair uses the plain estimator whatever the settings ask for:
+        // resampling, guiding and splitting do not trace fibres.
+        let no_hair = scene.curves.is_empty();
+        let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
+        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
         }
         if restir && ctx.caps.max_storage_buffers < 10 {
@@ -497,7 +505,8 @@ impl GpuRenderer {
                     n2: n[2].to_array(),
                     prim: *i,
                     uv: scene.uvs.get(*i as usize).map_or([[0.0; 2]; 3], |t| t.map(|v| v.to_array())),
-                    pad: [0.0; 2],
+                    // The object the triangle belongs to, for object motion.
+                    pad: [f32::from_bits(scene.tri_object.get(*i as usize).copied().unwrap_or(0)), 0.0],
                 }
             })
             .collect();
@@ -591,6 +600,13 @@ impl GpuRenderer {
         words.extend(tree);
         let tree_paths = words.len() as u32;
         words.extend(paths.iter().flat_map(|p| [*p as u32, (*p >> 32) as u32]));
+        // Object motion: an affine matrix per object, as three rows.
+        let motion_at = blob.len() as u32;
+        fits("object motion", blob.len(), scene.object_motion.len() * 3, 16)?;
+        for m in &scene.object_motion {
+            let t = m.transpose();
+            blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
+        }
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -601,6 +617,29 @@ impl GpuRenderer {
             words.extend(marginal.iter().map(|v| v.to_bits()));
             env_conditional = words.len() as u32;
             words.extend(conditional.iter().map(|v| v.to_bits()));
+        }
+        // Hair: per curve set its BVH nodes (in `words`), its segments and its scattering
+        // parameters (in `blob`), and a table of four words per set saying where they are.
+        fits("hair curves", words.len(), scene.curves.len().saturating_mul(4), 4)?;
+        let curve_table = words.len() as u32;
+        words.resize(words.len() + scene.curves.len() * 4, 0);
+        for (k, set) in scene.curves.iter().enumerate() {
+            let nodes: &[u32] = bytemuck::cast_slice(&set.bvh.bvh.nodes);
+            fits("hair curve tree", words.len(), nodes.len(), 4)?;
+            let node_at = words.len() as u32;
+            words.extend_from_slice(nodes);
+            let segments = &set.bvh.segments;
+            fits("hair curves", blob.len(), segments.len().saturating_mul(2).saturating_add(2), 16)?;
+            let p = set.params.sanitized();
+            let param_at = blob.len() as u32;
+            blob.push([p.sigma_a.x, p.sigma_a.y, p.sigma_a.z, p.eta]);
+            blob.push([p.beta_m, p.beta_n, p.alpha, 0.0]);
+            let segment_at = blob.len() as u32;
+            blob.extend(segments.iter().flat_map(|s| [[s.p0.x, s.p0.y, s.p0.z, s.r0], [s.p1.x, s.p1.y, s.p1.z, s.r1]]));
+            let entry = [node_at, set.bvh.bvh.nodes.len() as u32, segment_at, param_at];
+            if let Some(row) = words.get_mut(curve_table as usize + k * 4..curve_table as usize + k * 4 + 4) {
+                row.copy_from_slice(&entry);
+            }
         }
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
@@ -659,7 +698,8 @@ impl GpuRenderer {
         let has_env = lights.has_environment();
         let env_pmf = if has_env { lights.pmf(cdf.len().saturating_sub(1)) } else { 0.0 };
         let aspect = w as f32 / h as f32;
-        let prev = settings.previous_camera.map(|c| c.prepare(aspect).data());
+        // Without a previous camera, moving objects still move against the camera that stayed.
+        let prev = settings.previous_camera.or_else(|| (!scene.object_motion.is_empty()).then_some(scene.camera)).map(|c| c.prepare(aspect).data());
         let prev_or = |f: fn(&craft_render_core::camera::CameraData) -> [f32; 3], w: f32| prev.as_ref().map_or([0.0; 4], |c| with(f(c), w));
         let params = Params {
             cam_origin: with(cam.origin, cam.half_width),
@@ -713,6 +753,8 @@ impl GpuRenderer {
             max_bounces_by_lobe: i.max_bounces_by_lobe.map(|n| n.min(MAX_DEPTH)),
             lens: [cam.blades as f32, cam.blade_rotation, cam.distortion, 0.0],
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
+            hair: [scene.curves.len() as u32, curve_table, 0, 0],
+            motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
         };
@@ -1075,6 +1117,9 @@ mod restir_tests;
 mod sampling_tests;
 
 #[cfg(test)]
+mod hair_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use craft_render_core::integrator::IntegratorSettings;
@@ -1138,6 +1183,19 @@ pub(crate) mod tests {
         assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
     }
 
+    /// Object motion on the GPU matches the CPU's motion image.
+    #[test]
+    fn gpu_object_motion_matches_the_cpu() {
+        let mut scene = scenes::cornell_box().unwrap();
+        // Every object slid 0.2 to the left since the previous frame.
+        scene.object_motion = vec![glam::Mat4::from_translation(glam::Vec3::new(-0.2, 0.0, 0.0)); 16];
+        let Some((g, c)) = both(scene, 32, 8, IntegratorSettings::default()) else { return };
+        let mean = |f: &Film| f.motion.iter().map(|m| f64::from(m[0])).sum::<f64>() / (f.motion.len() as f64 * f64::from(f.samples));
+        let (gm, cm) = (mean(&g), mean(&c));
+        assert!(cm > 0.5, "the CPU sees the motion: {cm}");
+        assert!((gm - cm).abs() < 0.02 * cm, "gpu {gm} cpu {cm}");
+    }
+
     /// The light passes match the CPU's pass by pass, and add up to the image, plain and with
     /// resampled direct light.
     #[test]
@@ -1146,7 +1204,11 @@ pub(crate) mod tests {
             restir: craft_render_core::RestirSettings { mode: craft_render_core::RestirMode::Unbiased, ..Default::default() },
             ..IntegratorSettings::default()
         };
-        for (scene, integrator) in [(scenes::showcase().unwrap(), IntegratorSettings::default()), (scenes::night_street().unwrap(), resampled)] {
+        for (scene, integrator) in [
+            (scenes::showcase().unwrap(), IntegratorSettings::default()),
+            (scenes::night_street().unwrap(), resampled),
+            (scenes::fur(2000).unwrap(), IntegratorSettings { max_depth: 2, ..IntegratorSettings::default() }),
+        ] {
             let Some((g, c)) = both(scene, 32, 32, integrator) else { return };
             for i in 0..g.sum.len() {
                 for k in 0..3 {
