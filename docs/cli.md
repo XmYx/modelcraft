@@ -226,7 +226,7 @@ none, it starts with example splines). **Extrude** and **revolve** use every spl
 closed spline inside another is a hole); **loft** blends through the splines in order (all closed
 or all open); **sweep** moves the first spline (the profile: its origin rides the path) along the
 second (the path) without twisting it. `set_generator` changes the options, which are different for
-each kind: extrude `{distance, axis (auto, x, y, z), steps, cap_start, cap_end}`, revolve
+each kind: extrude `{distance, axis (auto, x, y, z), steps, cap_start, cap_end, bevel}`, revolve
 `{angle (degrees, 360 is a full turn), steps, axis, caps}`, loft `{steps (between curves), smooth,
 caps, points (0: the most any curve has)}`, sweep `{end_scale, twist, roll (degrees), caps}`.
 The surface follows the splines: moving a point of a child re-evaluates the generator, and a
@@ -234,6 +234,17 @@ generator can sit inside an array, a symmetry or a smooth cage. Faces point outw
 splines were drawn, with UVs, and closed curves get caps (holes and concave outlines included).
 A request that would build more than 2,000,000 faces, or a cap of more than 30,000 points, is an
 error before anything is built. The exported mesh of a scene holds the generator's surface.
+
+`bevel` (optional; extrude, and the text generator's `bevel`) cuts the edges of the caps:
+`{"width": 0.05, "segments": 3, "shape": "chamfer" | "round", "ends": "both" | "start" | "end"}`
+(for text, `start` is the back and `end` the front). A width of 0, the default, is no bevel and
+builds exactly what a project without the field built. The outline is offset into the solid ring
+by ring (holes grow), so the bevel is quads and the cap is filled at the innermost ring. The width
+is limited three ways, and a note says when it was narrowed or left out: to 45 % of the depth per
+bevelled end (90 % with one end), to 80 % of the inset at which an edge of the outline would shrink
+to nothing, and halved until no ring crosses itself or another (a hole and its outline across a thin
+stroke). Segments run from 1 to 64. A chamfer's rims are hard edges; a round bevel carries custom
+normals, tangent to the side and the cap, so smooth shading shows no crease.
 
 A **text** generator (`add_generator` with `kind` `text`) uses the same fonts in `modelcraft-cli`
 as in the app: egui's bundled faces (`Ubuntu-Light`, the default, `Hack`, `egui-icons`) and the
@@ -275,6 +286,9 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
 | `set_path_point` | `id`, `frame`, `position` (`[x, y, z]` in world space): key the position on `frame` so the object's origin is there then, through animated parents and its pivot |
+| `add_shot` | `camera`, `name?`, `start?` (after the last shot, else the playback start), `end?` (47 frames on): a camera-sequencer shot; renders look through it over its frames |
+| `set_shot` | `index`, `name?`, `camera?`, `start?`, `end?` |
+| `remove_shot` | `index` |
 | `flatten_layers` | `step` (default 1): bake every layer into the base curves |
 | `set_time` | `frame` (poses the scene; not an undo step) |
 | `set_time_range` | `start?`, `end?`, `fps?` |
@@ -550,7 +564,7 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance` or `none` (default all) |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture |
 
 An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
 or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the

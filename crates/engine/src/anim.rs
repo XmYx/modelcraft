@@ -59,6 +59,31 @@ pub enum AnimCommand {
         id: ObjectId,
         frame: f64,
         position: [f32; 3],
+    /// Add a shot to the camera sequencer: `camera` is looked through from `start` (after the
+    /// last shot) to `end` (48 frames on).
+    AddShot {
+        #[serde(default)]
+        name: Option<String>,
+        camera: ObjectId,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+    },
+    /// Change a shot: its name, camera, first or last frame.
+    SetShot {
+        index: usize,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        camera: Option<ObjectId>,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+    },
+    RemoveShot {
+        index: usize,
     },
     /// Key position, rotation and scale of objects at once.
     KeyTransform {
@@ -301,6 +326,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("move_layer", "Move a layer up or down the stack: layer, delta"),
     ("set_attr", "Set a numeric attribute by path without keying it: id, path, value"),
     ("set_path_point", "Move a motion-path point: key the position at frame so the origin is at position [x,y,z] in world space"),
+    ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
+    ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
+    ("remove_shot", "Remove a shot: index"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -316,6 +344,9 @@ impl AnimCommand {
         match self {
             AnimCommand::SetKey { .. } => "Set key",
             AnimCommand::SetPathPoint { .. } => "Move path point",
+            AnimCommand::AddShot { .. } => "Add shot",
+            AnimCommand::SetShot { .. } => "Shot",
+            AnimCommand::RemoveShot { .. } => "Remove shot",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
@@ -379,6 +410,7 @@ fn resolve(scene: &Scene, keys: &[KeyRef]) -> Result<Vec<(ObjectId, String, Vec<
 pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<(), EngineError> {
     let now = scene.anim.frame;
     match cmd {
+        AnimCommand::AddShot { .. } | AnimCommand::SetShot { .. } | AnimCommand::RemoveShot { .. } => return crate::shots::apply(scene, cmd, out),
         AnimCommand::SetKey { id, path, frame, value } => {
             if scene.get(*id).is_none() {
                 return Err(SceneError::NoObject(*id).into());

@@ -131,6 +131,7 @@ pub enum AnimAction {
     PoseLibrary,
     CapturePreview,
     EditMotionPath,
+    CameraSequencer,
 }
 
 impl AnimAction {
@@ -156,6 +157,7 @@ impl AnimAction {
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
         AnimAction::EditMotionPath,
+        AnimAction::CameraSequencer,
     ];
 
     pub fn label(self) -> String {
@@ -181,6 +183,7 @@ impl AnimAction {
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
             AnimAction::EditMotionPath => tl!("Edit Motion Path"),
+            AnimAction::CameraSequencer => tl!("Camera Sequencer"),
         }
     }
 
@@ -207,6 +210,7 @@ impl AnimAction {
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
             AnimAction::EditMotionPath => "anim.edit_motion_path",
+            AnimAction::CameraSequencer => "anim.camera_sequencer",
         }
     }
 
@@ -233,6 +237,7 @@ impl AnimAction {
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
             | AnimAction::EditMotionPath => return None,
+            AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -335,6 +340,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");
