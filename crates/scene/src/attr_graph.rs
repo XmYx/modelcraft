@@ -387,6 +387,29 @@ impl AttrGraph {
         Ok(())
     }
 
+    /// Add `nodes` and the `links` between them (`(from, output, to, input)`, indices into
+    /// `nodes`) all at once: either everything is added or nothing is. Returns the new ids in
+    /// the order of `nodes`. Used to paste and duplicate nodes as one step.
+    pub fn paste(&mut self, nodes: &[NodeKind], links: &[(usize, usize, usize, usize)]) -> Result<Vec<u64>, GraphError> {
+        if self.nodes.len().saturating_add(nodes.len()) > MAX_NODES {
+            return refuse(format!("a graph holds at most {MAX_NODES} nodes"));
+        }
+        if self.links.len().saturating_add(links.len()) > MAX_LINKS {
+            return refuse(format!("a graph holds at most {MAX_LINKS} links"));
+        }
+        let mut g = self.clone();
+        let mut ids = Vec::with_capacity(nodes.len());
+        for k in nodes {
+            ids.push(g.add(k.clone())?);
+        }
+        for &(from, output, to, input) in links {
+            let (Some(&from), Some(&to)) = (ids.get(from), ids.get(to)) else { return refuse("a pasted link names a node that is not pasted") };
+            g.link(GraphLink { from, output, to, input })?;
+        }
+        *self = g;
+        Ok(ids)
+    }
+
     pub fn unlink(&mut self, to: u64, input: usize) -> Result<(), GraphError> {
         let before = self.links.len();
         self.links.retain(|x| !(x.to == to && x.input == input));

@@ -46,12 +46,29 @@ pub struct ExportOptions {
     /// Look through the scene's render camera when it has one; otherwise (or when false) use the
     /// viewport camera given to the export.
     pub scene_camera: bool,
+    /// World matrices of the objects in the previous frame ([`world_matrices`]), for the motion
+    /// image: an object whose matrix changed is given its motion. `None`: nothing moved.
+    pub previous_world: Option<Arc<std::collections::HashMap<ObjectId, Mat4>>>,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 16.0 / 9.0, scene_camera: true }
+        ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 16.0 / 9.0, scene_camera: true, previous_world: None }
     }
+}
+
+/// The world matrix of every object a render shows (meshes, clone generators and particle
+/// systems), to pass as [`ExportOptions::previous_world`] when rendering the next frame.
+pub fn world_matrices(scene: &Scene) -> std::collections::HashMap<ObjectId, Mat4> {
+    renderable(scene).into_iter().chain(instanced(scene)).map(|id| (id, scene.world_matrix(id))).collect()
+}
+
+/// The matrix taking object `id`'s points now (its world matrix `now`) to where they were in
+/// the previous frame, when it moved.
+fn to_previous(options: &ExportOptions, id: ObjectId, now: Mat4) -> Option<Mat4> {
+    let before = options.previous_world.as_ref()?.get(&id)?;
+    let m = *before * now.inverse();
+    (m.is_finite() && !m.abs_diff_eq(Mat4::IDENTITY, 1e-6)).then_some(m)
 }
 
 /// Triangles with auto-smoothed corner normals, as the viewport shades them, and the mesh's
@@ -561,7 +578,11 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
         }
         let material = b.add_material(converted)?;
-        b.add_mesh(&trace_mesh(&mesh), scene.world_matrix(id), material)?;
+        let world = scene.world_matrix(id);
+        let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;
+        if let Some(m) = to_previous(options, id, world) {
+            b.set_object_motion(object, m);
+        }
     }
     // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
     // draws as small cubes.
@@ -610,7 +631,11 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
-            b.add_mesh(&data, world * c.matrix, m)?;
+            let object = b.add_mesh(&data, world * c.matrix, m)?;
+            // Clones move with their generator (their own placement is taken as unchanged).
+            if let Some(motion) = to_previous(options, id, world) {
+                b.set_object_motion(object, motion);
+            }
         }
     }
     crate::hair_trace::add_hair(&mut b, scene, eval)?;
