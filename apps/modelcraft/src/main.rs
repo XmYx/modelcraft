@@ -312,6 +312,8 @@ mod shelf;
 mod shell_ui_tests;
 mod shot_state;
 #[cfg(test)]
+mod sim_context_menu_tests;
+#[cfg(test)]
 mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
