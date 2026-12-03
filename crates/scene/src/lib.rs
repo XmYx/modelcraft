@@ -291,8 +291,9 @@ pub struct SculptLayer {
     /// difference to `positions` is what has been sculpted into it since.
     #[serde(default, skip_serializing_if = "arc_is_empty")]
     pub anchor: Arc<Vec<Vec3>>,
-    /// Set once live detail has changed the triangles: the mesh this layer sculpts instead of
-    /// the step's input (triangles; patches kept, UVs not).
+    /// Set once live detail has changed the triangles (patches kept, UVs not), or lower levels
+    /// were reconstructed under a dense mesh (the coarsest level, with UVs): the mesh this layer
+    /// sculpts instead of the step's input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<Arc<PolyMesh>>,
     /// A patch id for every face of the mesh this layer shows (patches made while sculpting).
