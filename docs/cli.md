@@ -40,6 +40,10 @@ rebuild the history and save it again, as the app does, so the app can still und
 `--no-history`, anywhere on the command line, makes them skip the replay and save without a history
 (for script-built projects whose history nobody will undo).
 
+`export` to `.abc` writes an Alembic archive. A scene with keys or simulations is sampled at every
+frame of the playback range (each object's transform, and the points of meshes that move; their
+polygons must stay the same), a still scene as one sample.
+
 ## Commands
 
 Every command is JSON with a `cmd` tag; the same values drive the app, the journal and the tests.
@@ -382,6 +386,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `bake_constraints` | `objects`, `start?`, `end?` (the playback range without them), `step` (default 1), `keep?`: key the solved transforms, then switch the constraints off |
 | `follow_spline` | `target`, `spline` (a spline object), `position` (0 start … 1 end, by length; keyable as `constraint.<id>.position`), `follow` (default true: the `aim` axis, default z, points along the curve and `up`, default y, keeps up), `loops?` (positions past the ends wrap), `animate?` (key the position 0 → 1 from `start?` to `end?`, the playback range without them), `name?` |
 | `set_path` | `id`, `follow?`, `loops?`, `aim?`, `up?`, `spline?` |
+| `add_spline_ik` | `end` (the chain's end joint), `spline` (a spline object), `bones` (default 2), `start` (0 … 1 of the curve's length, where the root goes), `stretch?` (the bones scale so the end reaches the curve's end), `twist?` (degrees, spread from root to end), `name?` |
+| `set_ik` | `id`, `stretch?` (IK and spline IK), `start?` and `twist?` (spline IK), `limit?` (`{"joint": id, "min": [x, y, z], "max": [x, y, z]}` in degrees, a joint the IK turns), `clear_limit?` (a joint) |
 | `bake_simulation` | `meshes` (meshes with a baked rigid-body simulation), `step` (default 1), `keep?`: key each body's motion from its cache on its transform channels (base layer, in its parent's space), then switch the simulation off |
 
 | `add_shape` | `mesh`, `from` (a mesh with the same points, in the shape wanted), `name?`; with `target` (a shape's index) and `at` (0–1) the shape becomes an in-between of that target |
@@ -615,7 +621,7 @@ The same requests reach a document four ways (`crates/engine/src/control.rs`):
 | `document.info` | — | `{path, dirty, revision, objects: [{id, name, type, depth, parent, visible, faces, steps}], undo, redo}` |
 | `document.revision` | — | `{document_id, revision}` |
 | `document.save` | `{path?}` | `{path}` |
-| `document.export` | `{path}` (.glb, .obj, .stl) | `{path}` |
+| `document.export` | `{path}` (.glb, .obj, .stl, .abc and the other export formats) | `{path}` |
 | `script.run` | `{source, name?, args?}` | the script's report: `{ok, value, output, commands, operations, seconds, error, selection?}` ([scripting.md](scripting.md#over-the-control-channel)) |
 
 Every reply is `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`.

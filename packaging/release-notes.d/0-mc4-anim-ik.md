@@ -1,0 +1,2 @@
+- Add Spline IK to Joint Chain (Rig menu): a joint chain lies along a spline from a start point, optionally stretched to its end and twisted.
+- IK constraints can stretch to reach a goal past the chain's length, and each turned joint can have turn limits (Properties, Constraints).
