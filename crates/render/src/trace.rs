@@ -632,6 +632,15 @@ pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportO
     converted
 }
 
+/// Give a render object what the scene object's Render tag says: which rays see it, whether it is
+/// a matte, and its object ID (the tag's, else `fallback_id`, so all clones of one generator
+/// share one ID).
+fn apply_render_tag(b: &mut SceneBuilder, scene: &Scene, id: ObjectId, object: u32, fallback_id: u32) {
+    let (camera, reflections, shadows, matte, tag_id) = scene.render_visibility(id);
+    b.set_object_visibility(object, craft_render_core::ObjectVisibility { camera, secondary: reflections, shadows, matte });
+    b.set_object_id(object, if tag_id != 0 { tag_id } else { fallback_id });
+}
+
 /// Build the scene the path tracer renders. Call `Document::sync_sculpt` first so an open sculpt
 /// session is included.
 pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<TraceScene, SceneError> {
@@ -740,6 +749,7 @@ pub fn export_builder_report(
         }
         let material = b.add_material(converted)?;
         let object = b.add_mesh(&data, world, material)?;
+        apply_render_tag(&mut b, scene, id, object, object.saturating_add(1));
         if let Some(m) = to_previous(options, id, world) {
             b.set_object_motion(object, m);
         }
@@ -770,6 +780,8 @@ pub fn export_builder_report(
         // Linked maps and graphs too, as for any object; a tint scales the colour (or the
         // colour map) the way the viewport does.
         let mut converted = full_material(owner, options, &mut b);
+        // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
+        let mut first_clone: Option<u32> = None;
         let world = scene.world_matrix(id);
         // Displacement is made once for the source, as detailed as the nearest copy needs.
         let height = if owner.material.displacement.on { displacement_height(&b, None, &converted) } else { None };
@@ -813,6 +825,8 @@ pub fn export_builder_report(
             let placed = world * c.matrix;
             let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
             let object = b.add_mesh(&data, placed, m)?;
+            let shared = *first_clone.get_or_insert(object.saturating_add(1));
+            apply_render_tag(&mut b, scene, id, object, shared);
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);
@@ -974,6 +988,29 @@ mod sample_mcmat_tests;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_render_tag_reaches_the_path_tracer_as_visibility_and_an_object_id() {
+        use modelcraft_scene::{ObjectKind, Primitive, Source, Tag};
+        let mut scene = Scene::default();
+        let add = |scene: &mut Scene, name: &str| {
+            let primitive = Primitive::default_of("cube").unwrap();
+            scene.add(name, ObjectKind::Mesh { source: Source::Primitive { primitive }, steps: Vec::new() }, None).unwrap()
+        };
+        let plain = add(&mut scene, "Plain");
+        let tagged = add(&mut scene, "Tagged");
+        scene.edit(tagged).unwrap().tags.push(Tag::Render { visible: true, camera: false, reflections: true, shadows: false, matte: true, object_id: 7 });
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        let t = export_scene(&scene, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+        let order = renderable(&scene);
+        let (p, q) = (order.iter().position(|i| *i == plain).unwrap() as u32, order.iter().position(|i| *i == tagged).unwrap() as u32);
+        let v = t.visibility_of(q);
+        assert!(!v.camera && v.secondary && !v.shadows && v.matte, "{v:?}");
+        assert_eq!(t.id_of(q), 7);
+        let v = t.visibility_of(p);
+        assert!(v.camera && v.secondary && v.shadows && !v.matte, "an untagged object is seen everywhere");
+        assert_eq!(t.id_of(p), p + 1, "an untagged object is numbered by its order");
+    }
 
     /// An OpenEXR panorama is read as linear colour; a damaged or oversized one is an error.
     #[test]

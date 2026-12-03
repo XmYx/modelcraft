@@ -14,7 +14,7 @@ use glam::{Quat, Vec3};
 use modelcraft_mesh::NONE;
 
 use crate::edit::{polys_of, push};
-use crate::extrude::wall_uvs;
+use crate::extrude::edge_strip_uvs;
 use crate::{OpError, OpResult, PolyMesh, Polygon, clean_selection, rebuild};
 
 /// Most points a stored path keeps (longer ones are thinned evenly).
@@ -181,7 +181,7 @@ pub fn extrude_along_path(m: &PolyMesh, faces: &[u32], path: &[Vec3], opts: &Pat
     let wall = |a0: u32, b0: u32, b1: u32, a1: u32, h: u32, r: usize, f: u32| {
         let mut w = Polygon::new(vec![a0, b0, b1, a1]);
         if uv_mode {
-            w.uvs = Some(wall_uvs(m, h, r, rows));
+            w.uvs = Some(edge_strip_uvs(m, h, r, rows));
         }
         w.patch = m.patch(f);
         w
