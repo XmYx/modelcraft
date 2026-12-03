@@ -9,6 +9,7 @@ A ZIP archive (written by craft-zip, saved atomically by craft-atomic):
 | `blobs/<object>-source.bin` | a stored mesh (`MCMB` encoding) |
 | `blobs/<object>-<step>.bin` | a sculpt layer (`MCSL` encoding) |
 | `blobs/<object>-<step>-topology.bin` | the triangles of a sculpt layer changed by live detail (`MCMB` encoding) |
+| `blobs/<object>-paint-<channel>-<layer>.mctx` | the painted tiles of a texture paint layer (`MCTX` encoding, below) |
 | `history/base.modelcraft` | optional: the scene before the oldest kept undo step, a whole project of its own (stored, never with its own history) |
 | `history/commands.json` | optional: `{ "format": "modelcraft.history", "version": 1, "done": [<Command>…], "undone": [<Command>…] }` |
 
@@ -88,6 +89,32 @@ with, so a changed setting marks the cache stale). A point that does not exist a
 unborn or dead particle) is stored as NaN. On load the counts are checked against the bytes
 present, caches above 100,000 frames, 4,000,000 points per frame or 2 GiB are refused, and timing
 is repaired into its limits. Readers that do not know the `sim` object type cannot open the file.
+
+## Texture paint
+
+`scene.texture_paint` (left out when nothing is painted) lists `{object, paint}` per painted object:
+`paint` holds `size` (the side of every layer's texture, 16 to 8192), `bump` (how steep a full step of
+height is in the normal map made from the height channel; default 1), `next_id` and `channels`:
+`[{channel, layers}]` with `channel` one of `base_color`, `roughness`, `metallic`, `height`,
+`emission`, and `layers` bottom first, each `{id, name, opacity, blend (normal | multiply | add |
+overlay), visible}`. The texels are not in the JSON: each layer with something painted is stored as
+`blobs/<object>-paint-<channel>-<layer id>.mctx`, listed in `blobs` under
+`<object>/paint/<channel>/<layer id>`, little-endian:
+
+```text
+"MCTX" u32:version=1 u32:side u32:tile=64 u32:tiles
+tiles × (u32:index  64×64 × u8[4])
+```
+
+Only painted tiles are stored (row-major tiles, row-major RGBA texels inside, the top row at
+`v = 1`); a missing tile is clear. Texels are eight bits, colour unpremultiplied with alpha as the
+layer's coverage: base colour and emission as sRGB, the other channels as their value in red,
+green and blue. On load the side and tile size must match the paint, every tile index must be in
+range and appear once, and the count is checked against the bytes present; layers whose blob is
+missing are refused like other missing blobs. The JSON is repaired: sizes clamped, opacities made
+finite, duplicate layer ids and channels dropped, at most 64 layers per channel, and paint of
+objects that do not exist dropped. Builds from before texture paint ignore `texture_paint` and its
+blobs, so the file still opens there without the paint.
 
 ## Point cache (`.mcpc`)
 

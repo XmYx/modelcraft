@@ -418,6 +418,13 @@ impl Evaluator {
                 out
             }
         };
+        // A smoothing tag sets the shading normals of what the object makes.
+        let mut result = result;
+        if let Some(angle) = scene.smoothing_angle(id)
+            && let Some(m) = crate::smoothing::smoothed(&result.mesh, angle)
+        {
+            result.mesh = Arc::new(m);
+        }
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
         } else {
@@ -857,6 +864,25 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::AddFaces { faces } => modelcraft_ops::retopo::add_faces(m, faces),
+        StepOp::PlacePoints { verts, positions } => {
+            if verts.len() != positions.len() {
+                return Err(OpError::Invalid(format!("{} points but {} positions", verts.len(), positions.len())));
+            }
+            edit::check_selection(verts, nv, "vertex")?;
+            if positions.iter().any(|p| !p.is_finite()) {
+                return Err(OpError::Invalid("a position is not a number".into()));
+            }
+            let mut out = m.clone();
+            let mut pos = m.positions().to_vec();
+            for (v, p) in verts.iter().zip(positions) {
+                if let Some(slot) = pos.get_mut(*v as usize) {
+                    *slot = *p;
+                }
+            }
+            out.set_positions(&pos)?;
+            Ok(out)
+        }
         StepOp::BridgeLoops { edges, segments } => {
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::bridge::bridge_loops(m, edges, *segments)

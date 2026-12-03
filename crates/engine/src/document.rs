@@ -79,6 +79,9 @@ pub struct Document {
     pub revision: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
+    /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
+    /// tiles it did not share with the scene before); added to its undo entry.
+    pub(crate) undo_extra_bytes: usize,
 }
 
 /// Default bound on the history a save stores: 256 MiB of commands.
@@ -110,6 +113,7 @@ impl Document {
             history_note: None,
             revision: 0,
             sim_ready: None,
+            undo_extra_bytes: 0,
         }
     }
 
@@ -200,6 +204,11 @@ impl Document {
         d.sculpt = None;
         d.replaying = false;
         d.dirty = false;
+        // Going to a frame is not an undo step, so the replay ends on the frame of the last edit;
+        // the saved scene is posed at the frame it was saved on.
+        if d.scene.anim.frame != saved.anim.frame {
+            d.scene.set_frame(saved.anim.frame);
+        }
         if !same_content(&d.scene, saved) {
             return Err("replaying it does not give the saved scene".into());
         }
@@ -539,7 +548,7 @@ impl Document {
                 }
                 if made {
                     rec.push(single(cmd, created, true));
-                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+                } else if matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
                     rec.push(single(cmd, created, false));
                 }
             }
@@ -705,6 +714,15 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptTopoPairs { id, edge, axis } => {
+                self.ensure_session(*id)?;
+                let Some(s) = &mut self.sculpt else { return invalid("not sculpting") };
+                if s.mesh.in_stroke() {
+                    return invalid("finish the stroke first");
+                }
+                s.mesh.find_topo_pairs(edge.map(|[a, b]| (a, b)), usize::from(*axis)).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                Outcome::default()
+            }
             Command::SculptDeform { id, deformer, axis, center } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -768,7 +786,7 @@ impl Document {
         // A boolean part sculpted (or a stroke undone): the boolean follows.
         self.sync_boolean_part();
         self.log(&cmd);
-        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt) {
+        if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
             self.revision += 1;
         }
@@ -779,6 +797,7 @@ impl Document {
     fn scene_change(&mut self, cmd: &Command, f: impl FnOnce(&mut Document) -> Result<Outcome, EngineError>) -> Result<Outcome, EngineError> {
         self.sync_sculpt();
         let before = self.scene.clone();
+        self.undo_extra_bytes = 0;
         match f(self) {
             Ok(out) => {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
@@ -791,7 +810,8 @@ impl Document {
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
+                let bytes =
+                    512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes() + std::mem::take(&mut self.undo_extra_bytes);
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -939,6 +959,7 @@ impl Document {
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::LiveBool(c) => return crate::live_bool::check_unlocked(self, c),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
+            Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
             Command::SetTransform { id, transform } => {
@@ -1484,6 +1505,13 @@ impl Document {
                     o.material = it.material;
                     ids.push(id);
                 }
+                // An Alembic cache's later samples: moving points play as a Cache simulation,
+                // moving transforms as keys ([`crate::abc_anim`]).
+                if kind == Kind::Abc {
+                    let converted = *up == exchange::Up::Z || scale.is_some_and(|s| (s - 1.0).abs() > 1e-9);
+                    let notes = crate::abc_anim::apply(self, &bytes, &ids, converted);
+                    out.warnings.extend(notes);
+                }
                 out.created.extend(ids);
             }
             Command::Anim(a) => crate::anim::apply(&mut self.scene, a, &mut out)?,
@@ -1524,6 +1552,7 @@ impl Document {
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::LiveBool(c) => crate::live_bool::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
+            Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
             Command::Variant(c) => crate::variants::apply(self, c, &mut out)?,
@@ -1532,6 +1561,7 @@ impl Document {
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,
+            Command::TexturePaint(c) => crate::texture_paint::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1594,6 +1624,7 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {
                 return invalid("not a scene command");
@@ -1768,6 +1799,20 @@ impl Document {
         (items, index)
     }
 
+    /// The painted maps of the exported items that have texture paint, by item index.
+    fn painted_maps(&mut self, items: &[Item], index: &std::collections::HashMap<ObjectId, usize>) -> Result<Vec<(usize, exchange::ItemMaps)>, EngineError> {
+        let mut found: Vec<(usize, ObjectId)> = index.iter().map(|(id, i)| (*i, *id)).collect();
+        found.sort_unstable_by_key(|(i, _)| *i);
+        let mut out = Vec::new();
+        for (i, id) in found {
+            let Some(item) = items.get(i) else { continue };
+            let Some(mesh) = &item.mesh else { continue };
+            let Some(paint) = self.scene.paint(id).cloned() else { continue };
+            out.push((i, modelcraft_formats::paint_export::item_maps(&paint, &item.material, mesh)?));
+        }
+        Ok(out)
+    }
+
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
         self.export_with(path, exchange::Convert::default())
     }
@@ -1806,6 +1851,10 @@ impl Document {
             let (references, why) = crate::usd_refs::references(self, &index, path, convert);
             notes.extend(why);
             exchange::export_usd_referencing(&items, &references, convert)?
+        } else if kind == Kind::Glb && !self.scene.texture_paint.is_empty() {
+            let (items, index) = self.export_items_indexed();
+            let maps = self.painted_maps(&items, &index)?;
+            exchange::export_with_maps(&items, kind, convert, &maps)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };

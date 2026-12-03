@@ -387,6 +387,38 @@ pub enum RigCommand {
         #[serde(default)]
         spline: Option<ObjectId>,
     },
+    /// Copy a mesh as it looks now (after its skin and other deformers) into a new plain mesh at
+    /// the same place, to sculpt a corrective shape on.
+    PosedCopy {
+        mesh: ObjectId,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Make a corrective shape: the difference between `from` (a sculpted posed copy with the
+    /// same points) and `mesh` as it looks now becomes a blend-shape target of `mesh`, carried
+    /// back through its skin, whose weight is 1 in `joint`'s current pose and falls to 0 `cone`
+    /// degrees away from it.
+    AddCorrective {
+        mesh: ObjectId,
+        from: ObjectId,
+        joint: ObjectId,
+        #[serde(default = "default_cone")]
+        cone: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change a corrective shape (blend-shape `target` of `mesh`): its `cone`, its pose set to the
+    /// joint's current rotation (`pose_now`), or `clear` to stop driving it (weight 0).
+    SetCorrective {
+        mesh: ObjectId,
+        target: usize,
+        #[serde(default)]
+        cone: Option<f32>,
+        #[serde(default)]
+        pose_now: bool,
+        #[serde(default)]
+        clear: bool,
+    },
     /// Turn the baked motion of rigid bodies into keys: the transforms of `meshes` (meshes with
     /// a baked rigid-body simulation) every `step` frames of their caches; the simulations are
     /// then switched off (`keep` leaves them on).
@@ -454,6 +486,10 @@ fn two_cells() -> [u32; 3] {
 fn yes() -> bool {
     true
 }
+fn default_cone() -> f32 {
+    60.0
+}
+
 fn two_bones() -> u32 {
     2
 }
@@ -499,6 +535,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
     ("add_spline_ik", "Lay a joint chain along a spline: end, spline, bones (default 2), start (0..1 by length), stretch?, twist? (degrees), name?"),
     ("set_ik", "Change IK options: id, stretch?, start? and twist? (spline IK), limit? {joint, min [x,y,z], max [x,y,z]} in degrees, clear_limit? (a joint)"),
+    ("posed_copy", "Copy a mesh as it looks now (skinned and deformed) into a plain mesh to sculpt a corrective on: mesh, name?"),
+    ("add_corrective", "Make a pose-driven corrective blend shape from a sculpted posed copy: mesh, from, joint, cone (degrees, default 60), name?"),
+    ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
     ("bake_simulation", "Key the baked motion of rigid bodies and switch their simulations off: meshes, step (default 1), keep?"),
     ("copy_weights", "Copy skin weights from a bound mesh to another by closest surface point (binding it when needed): from, to, influences (default 4)"),
     ("import_motion", "Read a BVH motion-capture file into keyed joints: path, scale (default 1; 0.01 for centimetres), start?, parent?"),
@@ -550,6 +589,9 @@ impl RigCommand {
             RigCommand::CopyWeights { .. } => "Copy weights",
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
+            RigCommand::PosedCopy { .. } => "Copy posed mesh",
+            RigCommand::AddCorrective { .. } => "Add corrective shape",
+            RigCommand::SetCorrective { .. } => "Corrective shape",
         }
         .into()
     }
@@ -608,6 +650,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
+        RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::Retarget { from, to, map, start, end, step, rest_frame, translate } => {

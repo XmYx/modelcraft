@@ -237,7 +237,7 @@ fn a_preset_carries_the_chosen_parts_to_other_objects() {
     let o = d.scene.get(b).unwrap();
     assert_eq!(o.material.metallic, 1.0);
     assert_eq!(o.user.get("cost"), Some(&UserValue::Number(9.0)));
-    assert!(matches!(o.tags.first(), Some(Tag::Render { visible: false })));
+    assert!(matches!(o.tags.first(), Some(Tag::Render { visible: false, .. })));
     assert_eq!(o.transform.translation, Vec3::ZERO, "the placement stays");
     // Saving under the same name replaces it; with the transform part it moves objects.
     d.execute(Command::Organize(crate::OrganizeCommand::SavePreset {
@@ -470,6 +470,61 @@ fn layers_presets_and_ids_are_capped_and_a_refused_command_leaves_the_scene_alon
     }
     let s: modelcraft_scene::Scene = serde_json::from_value(v).unwrap();
     assert_eq!(s.repaired().unwrap().layers.len(), MAX_LAYERS);
+}
+
+#[test]
+fn a_render_tag_keeps_its_ray_switches_and_id_and_old_files_read_with_everything_seen() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    run(
+        &mut d,
+        &format!(
+            r#"{{"cmd":"organize","op":"set_tag","ids":[{}],"tag":{{"type":"render","visible":true,"camera":false,"reflections":true,"shadows":false,"matte":true,"object_id":4000000000}}}}"#,
+            a.0
+        ),
+    );
+    let (camera, reflections, shadows, matte, id) = d.scene.render_visibility(a);
+    assert!(!camera && reflections && !shadows && matte);
+    assert_eq!(id, modelcraft_scene::organize::MAX_OBJECT_ID, "a hostile id is clamped");
+    assert!(d.scene.renders(a), "still in renders: only some rays skip it");
+    // A tag saved before the switches existed reads as seen everywhere.
+    let old: Tag = serde_json::from_str(r#"{"type":"render","visible":false}"#).unwrap();
+    assert!(old.hides_from_renders());
+    assert_eq!(old, Tag::hidden_from_renders());
+    // Undo brings back the scene before the tag.
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.render_visibility(a), (true, true, true, false, 0));
+}
+
+#[test]
+fn a_smoothing_tag_sets_the_shading_normals_and_removing_it_gives_them_back() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    assert!(!d.eval.evaluate(&d.scene, a).mesh.has_custom_normals());
+    // 100 degrees smooths the cube's right-angled corners: one normal per vertex.
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"set_tag","ids":[{}],"tag":{{"type":"smoothing","angle":100}}}}"#, a.0));
+    let m = d.eval.evaluate(&d.scene, a).mesh;
+    assert!(m.has_custom_normals());
+    for f in 0..m.face_count() as u32 {
+        for h in m.face_half_edges(f) {
+            let n = m.custom_normal(h).unwrap();
+            let p = m.position(m.origin(h)).normalize();
+            assert!(n.dot(p) > 0.99, "a smoothed cube corner points out of the corner");
+        }
+    }
+    // 30 degrees keeps the cube's edges: each corner has its face's normal.
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"set_tag","ids":[{}],"tag":{{"type":"smoothing","angle":30}}}}"#, a.0));
+    let m = d.eval.evaluate(&d.scene, a).mesh;
+    for f in 0..m.face_count() as u32 {
+        for h in m.face_half_edges(f) {
+            assert!(m.custom_normal(h).unwrap().dot(m.face_normal(f)) > 0.999);
+        }
+    }
+    // A hostile angle is clamped into range.
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"set_tag","ids":[{}],"tag":{{"type":"smoothing","angle":1e30}}}}"#, a.0));
+    assert_eq!(d.scene.smoothing_angle(a), Some(modelcraft_scene::organize::MAX_SMOOTHING_ANGLE));
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"remove_tag","ids":[{}],"kind":"smoothing"}}"#, a.0));
+    assert!(!d.eval.evaluate(&d.scene, a).mesh.has_custom_normals(), "without the tag the mesh shades automatically again");
 }
 
 #[test]

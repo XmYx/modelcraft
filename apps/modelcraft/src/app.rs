@@ -232,6 +232,7 @@ pub struct ModelApp {
     pub mesh_tools: crate::mesh_tools::State,
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
+    pub texpaint: crate::texture_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
     pub prefs_window: crate::prefs_ui::PrefsWindow,
     /// Action ids on the shelf.
@@ -260,6 +261,8 @@ pub struct ModelApp {
     pub sculpt_groups: crate::sculpt_groups_ui::State,
     /// Boolean parts while sculpting: the outline of the part being sculpted.
     pub sculpt_bool: crate::sculpt_bool_ui::State,
+    /// The edge selected when the Sculpt workspace opened: the seed for topological symmetry.
+    pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
@@ -461,6 +464,7 @@ impl ModelApp {
             mesh_tools: Default::default(),
             modeling: Default::default(),
             paint: Default::default(),
+            texpaint: Default::default(),
             radial: None,
             prefs_window: Default::default(),
             shelf: Vec::new(),
@@ -482,6 +486,7 @@ impl ModelApp {
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
             sculpt_bool: Default::default(),
+            topo_edge: None,
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
@@ -844,6 +849,7 @@ impl ModelApp {
             _ => {}
         }
         if ws == Workspace::Sculpt {
+            crate::sculpt_topo_ui::remember_edge(self);
             self.mode = SelectMode::Object;
             self.components.clear();
             self.begin_sculpt();
@@ -1129,6 +1135,8 @@ impl ModelApp {
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
             }
+            TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
+            FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),
             Symmetry => {
                 self.brush.symmetry.x = !self.brush.symmetry.x;
                 self.status = if self.brush.symmetry.x { tl!("X symmetry on") } else { tl!("X symmetry off") };
@@ -1219,10 +1227,12 @@ impl ModelApp {
             Transfer(op) => crate::transfer_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
+            Retopo(op) => crate::retopo_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            TexPaint(op) => crate::texture_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
     }
@@ -1695,7 +1705,9 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
+            || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
         {
