@@ -249,6 +249,6 @@ fn a_graph_drives_a_clone_generator_and_a_deformer_and_their_results_follow() {
     set_x(&mut d, lever, 0.0);
     let flat = shape(&mut d);
     set_x(&mut d, lever, 90.0);
-    assert_eq!(d.scene.attr(bend, &angle), Some(90.0));
+    assert!(d.scene.attr(bend, &angle).is_some_and(|a| (a - 90.0).abs() < 1e-4), "{angle} is stored as f32");
     assert!((shape(&mut d) - flat).abs() > 1e-3, "the cube bends when the lever turns");
 }
