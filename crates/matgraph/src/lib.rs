@@ -171,7 +171,23 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     #[serde(default)]
     next_id: NodeId,
+    /// Groups of nodes in the editor (layout only, like a node's place): each node in at most one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<NodeGroup>,
 }
+
+/// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeGroup {
+    pub id: u32,
+    pub title: String,
+    pub nodes: Vec<NodeId>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+/// Most groups in a graph.
+pub const MAX_GROUPS: usize = 64;
 
 /// A canvas position kept in range, or `None` for one that is not a number.
 fn clamp_pos(p: [f32; 2]) -> Option<[f32; 2]> {
@@ -464,6 +480,10 @@ impl Graph {
             return Err(GraphError::Invalid("the surface node stays".into()));
         }
         self.nodes.remove(i);
+        for g in &mut self.groups {
+            g.nodes.retain(|n| *n != id);
+        }
+        self.groups.retain(|g| !g.nodes.is_empty());
         for n in &mut self.nodes {
             for l in &mut n.inputs {
                 if *l == Some(id) {
@@ -537,6 +557,60 @@ impl Graph {
             }
             n.pos = n.pos.and_then(clamp_pos);
         }
+        self.tidy_groups();
+    }
+
+    /// Groups kept to [`MAX_GROUPS`], with members that exist, each node in one group at most,
+    /// titles of at most 64 characters and unique ids; empty groups go.
+    fn tidy_groups(&mut self) {
+        let live: HashSet<NodeId> = self.nodes.iter().map(|n| n.id).collect();
+        let mut taken: HashSet<NodeId> = HashSet::new();
+        let mut ids: HashSet<u32> = HashSet::new();
+        self.groups.truncate(MAX_GROUPS);
+        for g in &mut self.groups {
+            g.nodes.retain(|n| live.contains(n) && taken.insert(*n));
+            if g.title.chars().count() > 64 {
+                g.title = g.title.chars().take(64).collect();
+            }
+        }
+        self.groups.retain(|g| !g.nodes.is_empty() && ids.insert(g.id));
+    }
+
+    /// Put `ids` in a new group called `title` (out of any group they were in). Returns its id.
+    pub fn group(&mut self, ids: &[NodeId], title: &str) -> Result<u32, GraphError> {
+        let ids: Vec<NodeId> = ids.iter().copied().filter(|i| self.get(*i).is_some()).collect();
+        if ids.is_empty() {
+            return Err(GraphError::Invalid("no nodes to group".into()));
+        }
+        for g in &mut self.groups {
+            g.nodes.retain(|n| !ids.contains(n));
+        }
+        self.groups.retain(|g| !g.nodes.is_empty());
+        if self.groups.len() >= MAX_GROUPS {
+            return Err(GraphError::Invalid(format!("a graph holds at most {MAX_GROUPS} groups")));
+        }
+        let id = self.groups.iter().map(|g| g.id).max().map_or(1, |m| m.saturating_add(1));
+        self.groups.push(NodeGroup { id, title: title.chars().take(64).collect(), nodes: ids, collapsed: false });
+        Ok(id)
+    }
+
+    /// Dissolve a group; its nodes stay.
+    pub fn ungroup(&mut self, id: u32) -> Result<(), GraphError> {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != id);
+        if self.groups.len() == before { Err(GraphError::Invalid(format!("no group {id}"))) } else { Ok(()) }
+    }
+
+    /// Collapse a group or open it, or give it a new title.
+    pub fn set_group(&mut self, id: u32, collapsed: Option<bool>, title: Option<&str>) -> Result<(), GraphError> {
+        let g = self.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| GraphError::Invalid(format!("no group {id}")))?;
+        if let Some(c) = collapsed {
+            g.collapsed = c;
+        }
+        if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            g.title = t.chars().take(64).collect();
+        }
+        Ok(())
     }
 
     /// The order nodes are worked out in to make `targets`: every node a target needs, each once,
@@ -959,11 +1033,13 @@ struct StoredGraph {
     nodes: Vec<Node>,
     #[serde(default)]
     next_id: NodeId,
+    #[serde(default)]
+    groups: Vec<NodeGroup>,
 }
 
 impl From<StoredGraph> for Graph {
     fn from(s: StoredGraph) -> Graph {
-        let mut g = Graph { nodes: s.nodes, next_id: s.next_id };
+        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups };
         g.sanitize();
         g
     }
@@ -1353,5 +1429,38 @@ mod tests {
         let n = g.nodes.len();
         assert_eq!(g.paste(&many, None), Err(GraphError::TooManyNodes));
         assert_eq!(g.nodes.len(), n);
+    }
+
+    #[test]
+    fn groups_hold_each_node_once_follow_node_deletion_and_survive_files() {
+        let mut g = noisy_roughness();
+        let noise = g.nodes[1].id;
+        let ramp = g.add(NodeKind::Ramp { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])] }).unwrap();
+        let a = g.group(&[noise, ramp], "Pattern").unwrap();
+        let b = g.group(&[ramp, 999], "Just the ramp").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(g.groups[0].nodes, vec![noise], "a node moves to its new group");
+        assert_eq!(g.groups[1].nodes, vec![ramp], "nodes that do not exist are left out");
+        g.set_group(b, Some(true), Some("  Ramp  ")).unwrap();
+        assert!(g.groups[1].collapsed && g.groups[1].title == "Ramp");
+        let plain = Graph { groups: Vec::new(), ..g.clone() };
+        assert!(g.same_output(&plain), "groups never change the maps");
+        g.remove(ramp).unwrap();
+        assert_eq!(g.groups.len(), 1, "a group whose last node goes, goes too");
+        let json = serde_json::to_string(&g).unwrap();
+        let back: Graph = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, g);
+        // Hostile groups from a file: unknown nodes, a node twice, a duplicate id, a long title.
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v["groups"] = serde_json::json!([
+            {"id": 1, "title": "t".repeat(500), "nodes": [noise, 77, noise]},
+            {"id": 1, "title": "x", "nodes": [noise]}
+        ]);
+        let back: Graph = serde_json::from_value(v).unwrap();
+        assert_eq!(back.groups.len(), 1);
+        assert_eq!(back.groups[0].nodes, vec![noise]);
+        assert_eq!(back.groups[0].title.chars().count(), 64);
+        assert!(g.ungroup(a).is_ok() && g.groups.is_empty());
+        assert!(g.ungroup(a).is_err());
     }
 }
