@@ -200,10 +200,12 @@ fn shade(scene: &Scene, g: &Gbuf) -> Option<Shade> {
     let ray = Ray { origin: Vec3A::ZERO, dir: g.dir, tmin: 0.0, tmax: f32::INFINITY };
     let mut sf = scene.surface(&hit, &ray)?;
     let m = scene.material(sf.material)?;
+    // The reservoirs' surface reads maps at full size (as the GPU kernel's does).
+    let at = Scene::map_point(&sf, 0.0);
     shading_frame(scene, m, hit.prim, &mut sf);
     let transmissive = m.is_transmissive();
     let inside = transmissive && !sf.front;
-    let params = m.params(sf.uv, &scene.textures);
+    let params = m.params_at(&at, &scene.textures, &scene.texture_mips);
     let bsdf = Bsdf::new(&params, sf.frame.to_local(-g.dir), inside);
     Some(Shade { sf, bsdf, transmissive })
 }
@@ -263,7 +265,7 @@ fn primary_surface(scene: &Scene, mut ray: Ray, sampler: &mut Sampler) -> Gbuf {
             continue;
         }
         if material.has_cutouts() && passes < 256 {
-            let opacity = material.opacity(sf.uv, &scene.textures);
+            let opacity = material.opacity_at(&Scene::map_point(&sf, 0.0), &scene.textures, &scene.texture_mips);
             if opacity < 1.0 && sampler.next1() >= opacity {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);

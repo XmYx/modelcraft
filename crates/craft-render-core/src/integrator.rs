@@ -6,6 +6,7 @@ use craft_render_bvh::Ray;
 use glam::Vec3A;
 
 use crate::bsdf::{Bsdf, Lobe};
+use crate::camera::RayCone;
 use crate::hair::{CurveSet, FibreHit, HairBsdf, fibre_frame, leave_fibre};
 use crate::light::LightSampling;
 use crate::material::Material;
@@ -57,6 +58,10 @@ pub struct IntegratorSettings {
     /// direct light for that kind. The total stays bounded by `max_depth`. The guided estimator
     /// counts the total only.
     pub max_bounces_by_lobe: [u32; 3],
+    /// The cone of the camera rays, for choosing mip levels of image maps
+    /// ([`crate::camera::RayCone`]); [`crate::Renderer::new`] sets it from the camera. The zero
+    /// cone reads every map at full size.
+    pub primary_cone: RayCone,
 }
 
 /// Bounces taken so far by each kind of scattering.
@@ -97,6 +102,7 @@ impl Default for IntegratorSettings {
             adaptive_splitting: false,
             restir: crate::restir::RestirSettings::default(),
             max_bounces_by_lobe: [MAX_DEPTH; 3],
+            primary_cone: RayCone::ZERO,
         }
     }
 }
@@ -233,6 +239,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut bounces = LobeBounces::default();
     // The kind of the bounce that led here went over its limit: this vertex ends the path.
     let mut last = false;
+    // The ray's cone, for the mip levels of image maps.
+    let mut cone = cfg.primary_cone;
     while depth <= max_depth {
         let tri = scene.accel.intersect(&ray);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
@@ -273,6 +281,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         break;
                     }
                     ray = Ray { origin: p, dir: wi, tmin: 0.0, tmax: f32::INFINITY };
+                    cone = cone.scattered(t, 1.0);
                     depth += 1;
                     continue;
                 }
@@ -307,6 +316,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 break;
             }
             ray = next;
+            cone = cone.scattered(fh.t, 1.0);
             depth += 1;
             continue;
         }
@@ -345,6 +355,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         };
         let Some(mut sf) = scene.surface(&hit, &ray) else { break };
         let Some(material) = scene.material(sf.material) else { break };
+        let at = Scene::map_point(&sf, cone.footprint(hit.t, sf.ng.dot(ray.dir)));
         if let Some(sigma) = medium {
             throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
         }
@@ -352,6 +363,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             Visit::PassThrough => {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                cone = cone.advanced(hit.t);
                 continue;
             }
             Visit::Matte => {
@@ -369,10 +381,11 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             Visit::Shade => {}
         }
         if material.has_cutouts() && passes < 256 {
-            let opacity = material.opacity(sf.uv, &scene.textures);
+            let opacity = material.opacity_at(&at, &scene.textures, &scene.texture_mips);
             if opacity < 1.0 && sampler.next1() >= opacity {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                cone = cone.advanced(hit.t);
                 continue;
             }
         }
@@ -404,7 +417,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         shading_frame(scene, material, hit.prim, &mut sf);
         let transmissive = material.is_transmissive();
         let inside = transmissive && !sf.front;
-        let params = material.params(sf.uv, &scene.textures);
+        let params = material.params_at(&at, &scene.textures, &scene.texture_mips);
         if first {
             first = false;
             features = Features {
@@ -462,6 +475,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             last = !bounces.take(Lobe::Diffuse, &cfg.max_bounces_by_lobe);
             throughput *= bs.weight;
             let Some(inside) = material.subsurface() else { break };
+            cone = cone.scattered(hit.t, 1.0);
             let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, sampler, &mut throughput) else { break };
             let (direct, next) = crate::subsurface::leave(scene, &exit, sampler, cfg);
             add(throughput * direct, depth + 1, route);
@@ -502,6 +516,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             break;
         }
         ray = Scene::spawn(sf.p, sf.ng, wi, f32::INFINITY);
+        cone = cone.scattered(hit.t, if bs.lobe == Lobe::Diffuse { 1.0 } else { params.roughness * params.roughness });
         depth += 1;
     }
     features.light = parts;

@@ -188,6 +188,10 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             };
             let Some(mut sf) = scene.surface(&hit, &ray) else { break };
             let Some(material) = scene.material(sf.material) else { break };
+            // Mip levels follow the camera ray's cone at the first surface; later bounces, which
+            // this estimator splits and copies, read maps at full size.
+            let footprint = if depth == 0 { cfg.primary_cone.footprint(hit.t, sf.ng.dot(ray.dir)) } else { 0.0 };
+            let at = Scene::map_point(&sf, footprint);
             if let Some(sigma) = medium {
                 throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
             }
@@ -216,7 +220,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
             }
             if !forced && material.has_cutouts() && passes < 256 {
-                let opacity = material.opacity(sf.uv, &scene.textures);
+                let opacity = material.opacity_at(&at, &scene.textures, &scene.texture_mips);
                 if opacity < 1.0 && rng.next1() >= opacity {
                     passes += 1;
                     ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
@@ -254,7 +258,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             shading_frame(scene, material, hit.prim, &mut sf);
             let transmissive = material.is_transmissive();
             let inside = transmissive && !sf.front;
-            let params = material.params(sf.uv, &scene.textures);
+            let params = material.params_at(&at, &scene.textures, &scene.texture_mips);
             if first {
                 first = false;
                 features = Features {

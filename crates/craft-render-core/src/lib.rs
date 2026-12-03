@@ -72,6 +72,8 @@ mod subsurface_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod texture_lod_tests;
+#[cfg(test)]
 mod uniform_golden_tests;
 #[cfg(test)]
 mod visibility_tests;

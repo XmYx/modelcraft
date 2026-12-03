@@ -484,7 +484,25 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         emission_color: Vec3::from_array(m.emission),
         emission_luminance: m.emission_strength,
         geometry_opacity: m.base_color[3],
+        map_sampling: trace_map_sampling(&m.maps),
         ..TraceMaterial::default()
+    }
+}
+
+/// The path tracer's projection and filtering for a material's map settings.
+pub fn trace_map_sampling(maps: &modelcraft_scene::MapSettings) -> craft_render_core::material::MapSampling {
+    use craft_render_core::material::{MapFilter, MapProjection, MapSampling};
+    MapSampling {
+        projection: match maps.projection {
+            modelcraft_scene::MapProjection::Uv => MapProjection::Uv,
+            modelcraft_scene::MapProjection::Triplanar => MapProjection::Triplanar,
+        },
+        triplanar_scale: maps.triplanar_scale,
+        triplanar_sharpness: maps.triplanar_sharpness,
+        filter: match maps.filter {
+            modelcraft_scene::MapFilter::Mipmapped => MapFilter::Mipmapped,
+            modelcraft_scene::MapFilter::Bilinear => MapFilter::Bilinear,
+        },
     }
 }
 

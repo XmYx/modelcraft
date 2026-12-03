@@ -494,6 +494,10 @@ impl Renderer {
     pub fn new(scene: Arc<Scene>, settings: RenderSettings) -> Result<Renderer, SceneError> {
         let film = Film::new(settings.width, settings.height)?;
         let camera = scene.camera.prepare(settings.width as f32 / settings.height as f32);
+        // Camera rays carry the cone of one pixel, so image maps seen small read smaller mip
+        // levels (the GPU kernel takes the same cone from the camera it is given).
+        let mut settings = settings;
+        settings.integrator.primary_cone = camera.pixel_cone(settings.height);
         let scratch = vec![PixelSums::default(); film.sum.len()];
         // Without a previous camera, moving objects still move against the camera that stayed.
         let previous = settings

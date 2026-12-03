@@ -2,12 +2,13 @@
 
 use craft_render_bvh::{Aabb, Hit, Ray, TriangleBvh};
 use craft_texture::Image;
+use craft_texture::mip::{MipChain, MipLimits};
 use glam::{Mat3A, Mat4, Vec2, Vec3, Vec3A};
 
 use crate::camera::Camera;
 use crate::hair::{CurveSet, FibreHit, HairParams, SharedCurves, leave_fibre};
 pub use crate::light::{EmissiveTri, EnvMap, Light, LightSample, LightSampling, Lights};
-use crate::material::Material;
+use crate::material::{MapFilter, MapPoint, MapProjection, Material};
 use crate::math::Frame;
 use crate::medium::{MAX_MEDIA, Medium, MediumError, Volume};
 use crate::shapes::MeshData;
@@ -73,6 +74,9 @@ pub struct Surface {
     /// Shading frame (its normal is on the viewer's side).
     pub frame: Frame,
     pub uv: Vec2,
+    /// Texture-coordinate units per world unit across the triangle (the square root of the
+    /// ratio of its areas in texture and in world space); 0 without texture coordinates.
+    pub uv_density: f32,
     pub material: u32,
     /// Whether the viewer sees the front (counter-clockwise) face.
     pub front: bool,
@@ -92,6 +96,10 @@ pub struct Scene {
     pub materials: Vec<Material>,
     /// Images the materials refer to (linear values).
     pub textures: Vec<Image>,
+    /// The box-filtered mip chain of each texture a mipmapped map reads (by index into
+    /// `textures`; level 0 shares the image's pixels, so a chain adds at most a third of them).
+    /// Made by [`SceneBuilder::build`]; a texture without one is read at full size.
+    pub texture_mips: Vec<Option<MipChain>>,
     /// Whether any material has cut-outs, so shadow rays must look at opacity.
     pub has_cutouts: bool,
     pub lights: Lights,
@@ -190,7 +198,8 @@ impl Scene {
         let (p0, p1, p2) = (Vec3A::from(t[0]), Vec3A::from(t[1]), Vec3A::from(t[2]));
         let w = 1.0 - hit.u - hit.v;
         let p = p0 * w + p1 * hit.u + p2 * hit.v;
-        let mut ng = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let cross = (p1 - p0).cross(p2 - p0);
+        let mut ng = cross.normalize_or_zero();
         if ng == Vec3A::ZERO {
             return None;
         }
@@ -206,7 +215,15 @@ impl Scene {
             ns = -ns;
         }
         let uv = self.uvs.get(i).map_or(Vec2::ZERO, |t| t[0] * w + t[1] * hit.u + t[2] * hit.v);
-        Some(Surface { p, ng, frame: Frame::new(ns), uv, material: self.tri_material.get(i).copied().unwrap_or(0), front })
+        let uv_density = self.uvs.get(i).map_or(0.0, |t| uv_density(t, cross.length()));
+        Some(Surface { p, ng, frame: Frame::new(ns), uv, uv_density, material: self.tri_material.get(i).copied().unwrap_or(0), front })
+    }
+
+    /// Where the maps of `sf` are read for a ray whose footprint there is `footprint` wide.
+    /// Call it before the shading frame takes normal or bump maps.
+    #[inline]
+    pub fn map_point(sf: &Surface, footprint: f32) -> MapPoint {
+        MapPoint { uv: sf.uv, p: sf.p, n: sf.frame.n, footprint, uv_density: sf.uv_density }
     }
 
     /// A ray leaving `p` towards `dir`, started just off the surface (normal `ng`) so it cannot
@@ -275,8 +292,22 @@ impl Scene {
         if !m.has_cutouts() {
             return 1.0;
         }
-        let uv = self.uvs.get(i).map_or(Vec2::ZERO, |t| t[0] * (1.0 - hit.u - hit.v) + t[1] * hit.u + t[2] * hit.v);
-        m.opacity(uv, &self.textures)
+        let w = 1.0 - hit.u - hit.v;
+        let uv = self.uvs.get(i).map_or(Vec2::ZERO, |t| t[0] * w + t[1] * hit.u + t[2] * hit.v);
+        let mut at = MapPoint::uv(uv);
+        if m.map_sampling.projection == MapProjection::Triplanar
+            && let Some(t) = self.positions.get(i)
+        {
+            // Shadow rays carry no cone: the full-size image, at the point and its normal.
+            let (p0, p1, p2) = (Vec3A::from(t[0]), Vec3A::from(t[1]), Vec3A::from(t[2]));
+            let ng = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+            at.p = p0 * w + p1 * hit.u + p2 * hit.v;
+            at.n = match self.normals.get(i) {
+                Some(n) => (Vec3A::from(n[0]) * w + Vec3A::from(n[1]) * hit.u + Vec3A::from(n[2]) * hit.v).normalize_or(ng),
+                None => ng,
+            };
+        }
+        m.opacity_at(&at, &self.textures, &self.texture_mips)
     }
 
     /// The directions in which the texture coordinates `u` and `v` grow across a triangle, or
@@ -298,6 +329,17 @@ impl Scene {
     pub fn material(&self, index: u32) -> Option<&Material> {
         self.materials.get(index as usize)
     }
+}
+
+/// Texture-coordinate units per world unit across a triangle whose cross product of edges has
+/// length `world_cross` and whose texture coordinates are `t`: the square root of the ratio of
+/// the two areas; 0 when either is degenerate.
+#[inline]
+pub fn uv_density(t: &[Vec2; 3], world_cross: f32) -> f32 {
+    let (d1, d2) = (t[1] - t[0], t[2] - t[0]);
+    let uv_cross = (d1.x * d2.y - d1.y * d2.x).abs();
+    let d = (uv_cross / world_cross).sqrt();
+    if d.is_finite() { d } else { 0.0 }
 }
 
 /// Collects meshes, materials and lights, then builds the acceleration structure.
@@ -490,6 +532,22 @@ impl SceneBuilder {
             *m = (*m).min(last);
         }
         s.has_cutouts = s.materials.iter().any(Material::has_cutouts);
+        // Mip chains for the maps that are read mipmapped; one that does not fit its limits is
+        // left out and that map is read at full size.
+        let mut wanted = vec![false; s.textures.len()];
+        for m in s.materials.iter().filter(|m| m.map_sampling.filter == MapFilter::Mipmapped) {
+            for id in [m.base_color_texture, m.roughness_texture, m.metalness_texture, m.opacity_texture].into_iter().flatten() {
+                if let Some(w) = wanted.get_mut(id as usize) {
+                    *w = true;
+                }
+            }
+        }
+        s.texture_mips = s
+            .textures
+            .iter()
+            .zip(wanted)
+            .map(|(image, wanted)| wanted.then(|| MipChain::try_build(image.clone(), &MipLimits::default()).ok()).flatten())
+            .collect();
         s.has_shadow_skips = s.object_visibility.iter().any(|v| !v.shadows);
         s.accel = TriangleBvh::build(&s.positions);
         s.bounds = s.accel.bvh.bounds();

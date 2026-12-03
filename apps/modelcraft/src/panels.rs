@@ -981,6 +981,9 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 app.run(Command::SetMaterial { id, material: m });
             }
         });
+        if obj.material.linked.is_some() || obj.material.graph.is_some() {
+            crate::material_ui::map_rows(app, ui, id, &obj);
+        }
     });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {

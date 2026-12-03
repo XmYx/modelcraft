@@ -150,6 +150,8 @@ mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod map_settings_tests;
+#[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
