@@ -291,6 +291,7 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+mod sculpt_bool_ui;
 #[cfg(test)]
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
@@ -306,6 +307,8 @@ mod sculpt_holes_ui_tests;
 mod sculpt_insert_ui;
 #[cfg(test)]
 mod sculpt_insert_ui_tests;
+#[cfg(test)]
+mod sculpt_live_bool_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 mod sculpt_reconstruct_ui;
