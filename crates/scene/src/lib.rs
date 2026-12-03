@@ -519,6 +519,13 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
     },
+    /// The polygon pen's strip mode: a strip of quads through pairs of points, each quad sharing
+    /// the edge of the pair before it (facing `toward` when it joins no edge).
+    AddQuadStrip {
+        points: Vec<modelcraft_ops::cut::PenPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<Vec3>,
+    },
     LoopCut {
         edge: u32,
         cuts: u32,
@@ -871,6 +878,7 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddQuadStrip { .. } => "Add quad strip",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::LoopCut { .. } => "Loop cut",
             StepOp::Merge { .. } => "Merge",
@@ -937,7 +945,7 @@ impl StepOp {
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
-            StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddPolygon { points, .. } | StepOp::AddQuadStrip { points, .. } => points.len() * 16,
             StepOp::Merge { verts }
             | StepOp::Connect { verts }
             | StepOp::DeleteVertices { verts }

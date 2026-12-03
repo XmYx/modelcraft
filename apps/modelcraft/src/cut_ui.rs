@@ -13,6 +13,7 @@ use egui::{Color32, Pos2, Rect, Stroke};
 use glam::Vec3;
 use modelcraft_engine::mesh::PolyMesh;
 use modelcraft_engine::ops::cut::{self, PenPoint, Slice};
+use modelcraft_engine::scene::snap::SnapKind;
 use modelcraft_engine::scene::{ObjectId, StepOp, pick};
 
 use crate::app::{ModelApp, SelectMode};
@@ -30,10 +31,12 @@ pub enum Op {
     Connect,
     /// Click the corners of a new polygon.
     Pen,
+    /// Click pairs of points: each pair after the first adds a quad joined to the one before.
+    PenStrip,
     PenNumbers,
 }
 
-pub const ALL: [Op; 6] = [Op::Knife, Op::KnifeNumbers, Op::Slice, Op::Connect, Op::Pen, Op::PenNumbers];
+pub const ALL: [Op; 7] = [Op::Knife, Op::KnifeNumbers, Op::Slice, Op::Connect, Op::Pen, Op::PenStrip, Op::PenNumbers];
 
 impl Op {
     pub fn label(self) -> String {
@@ -43,6 +46,7 @@ impl Op {
             Op::Slice => tl!("Slice by Plane…"),
             Op::Connect => tl!("Connect Vertices"),
             Op::Pen => tl!("Polygon Pen"),
+            Op::PenStrip => tl!("Quad Strip Pen"),
             Op::PenNumbers => tl!("Polygon by Numbers…"),
         }
     }
@@ -53,6 +57,7 @@ impl Op {
             Op::Slice => "mesh.slice_plane",
             Op::Connect => "mesh.connect",
             Op::Pen => "mesh.polygon_pen",
+            Op::PenStrip => "mesh.quad_strip_pen",
             Op::PenNumbers => "mesh.polygon_numbers",
         }
     }
@@ -63,6 +68,8 @@ impl Op {
             Op::Slice => "Model: Shift+C",
             Op::Connect => "Model: Shift+J",
             Op::Pen => "Model: P",
+            // The palette and the Cut menu reach it; a key can be set in Keyboard Shortcuts.
+            Op::PenStrip => return None,
             Op::PenNumbers => "Model: Alt+Shift+P",
         })
     }
@@ -75,8 +82,9 @@ pub enum Tool {
     None,
     /// Dragging draws the line; `from` is where the drag began, in screen points.
     Knife { from: Option<Pos2> },
-    /// Each click adds a point; Enter (or a click on the first point) makes the polygon.
-    Pen { points: Vec<PenPoint>, world: Vec<Vec3> },
+    /// Each click adds a point; Enter (or a click on the first point) makes the polygon. In strip
+    /// mode the points go in pairs and Enter makes the strip of quads.
+    Pen { points: Vec<PenPoint>, world: Vec<Vec3>, strip: bool },
 }
 
 impl Tool {
@@ -102,6 +110,8 @@ pub struct KnifeWindow {
 
 pub struct PenWindow {
     text: String,
+    /// The points are pairs making a strip of quads.
+    strip: bool,
     focus_pending: bool,
 }
 
@@ -128,6 +138,7 @@ fn mesh(app: &mut ModelApp) -> Option<(ObjectId, Arc<PolyMesh>)> {
 }
 
 fn close_all(app: &mut ModelApp) {
+    app.snaps.hint = None;
     let c = &mut app.modeling.cut;
     c.tool = Tool::None;
     (c.slice, c.knife, c.pen) = (None, None, None);
@@ -153,14 +164,19 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 app.status = tl!("Knife: drag a line across the mesh. Esc stops.");
             }
         }
-        Op::Pen => {
-            if matches!(app.modeling.cut.tool, Tool::Pen { .. }) {
+        Op::Pen | Op::PenStrip => {
+            let strip = op == Op::PenStrip;
+            if matches!(app.modeling.cut.tool, Tool::Pen { strip: s, .. } if s == strip) {
                 close_all(app);
                 app.status = tl!("Tool off");
             } else {
                 close_all(app);
-                app.modeling.cut.tool = Tool::Pen { points: Vec::new(), world: Vec::new() };
-                app.status = tl!("Polygon pen: click the corners, Enter makes the polygon. Esc stops.");
+                app.modeling.cut.tool = Tool::Pen { points: Vec::new(), world: Vec::new(), strip };
+                app.status = if strip {
+                    tl!("Quad strip pen: click two points across the strip, then two more for each quad; Enter makes the strip. Esc stops.")
+                } else {
+                    tl!("Polygon pen: click the corners, Enter makes the polygon. Esc stops.")
+                };
             }
         }
         Op::Slice => {
@@ -175,7 +191,7 @@ pub fn run(app: &mut ModelApp, op: Op) {
         }
         Op::PenNumbers => {
             close_all(app);
-            app.modeling.cut.pen = Some(PenWindow { text: String::new(), focus_pending: true });
+            app.modeling.cut.pen = Some(PenWindow { text: String::new(), strip: false, focus_pending: true });
         }
     }
 }
@@ -221,8 +237,12 @@ fn apply_knife(app: &mut ModelApp, a: Vec3, b: Vec3, view: Vec3, front_only: boo
     add_checked(app, &m, StepOp::CutLine { a, b, view, front_only }, result)
 }
 
-fn apply_pen(app: &mut ModelApp, points: Vec<PenPoint>, toward: Option<Vec3>) -> bool {
+fn apply_pen(app: &mut ModelApp, points: Vec<PenPoint>, toward: Option<Vec3>, strip: bool) -> bool {
     let Some((_, m)) = mesh(app) else { return false };
+    if strip {
+        let result = cut::add_quad_strip(&m, &points, toward);
+        return add_checked(app, &m, StepOp::AddQuadStrip { points, toward }, result);
+    }
     let result = cut::add_polygon(&m, &points, toward);
     add_checked(app, &m, StepOp::AddPolygon { points, toward }, result)
 }
@@ -230,6 +250,11 @@ fn apply_pen(app: &mut ModelApp, points: Vec<PenPoint>, toward: Option<Vec3>) ->
 /// Read the text of the polygon window: one point per line, `v 12` for vertex 12 or `x y z` for
 /// a position, in the mesh's own coordinates.
 pub fn parse_points(text: &str) -> Result<Vec<PenPoint>, String> {
+    parse_points_up_to(text, cut::MAX_PEN_POINTS)
+}
+
+/// [`parse_points`] with a limit of `max` points (a quad strip may have more than a polygon).
+pub fn parse_points_up_to(text: &str, max: usize) -> Result<Vec<PenPoint>, String> {
     let mut out = Vec::new();
     let text = text.replace(';', "\n");
     for (n, line) in text.lines().enumerate() {
@@ -250,8 +275,8 @@ pub fn parse_points(text: &str) -> Result<Vec<PenPoint>, String> {
             }
             _ => return Err(bad()),
         }
-        if out.len() > cut::MAX_PEN_POINTS {
-            return Err(crate::tlf!("At most {n} points", n = cut::MAX_PEN_POINTS));
+        if out.len() > max {
+            return Err(crate::tlf!("At most {n} points", n = max));
         }
     }
     Ok(out)
@@ -263,7 +288,7 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
         return false;
     }
     // A pen that has points loses them first; the next Escape stops the tool.
-    if let Tool::Pen { points, world } = &mut app.modeling.cut.tool
+    if let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
         && !points.is_empty()
     {
         points.clear();
@@ -320,12 +345,25 @@ fn pen_point(app: &mut ModelApp, view: usize, rect: Rect, at: Pos2, last: Option
         let p = m.position(a).lerp(m.position(b), t);
         return Some((PenPoint::Edge { a, b, t }, w.transform_point3(p)));
     }
-    // The surface, else a plane facing the camera through the last point.
     let ray = world_ray(&cam, rect, at);
     let inv = w.inverse();
     let local = ray.transformed(inv);
-    if let Some(h) = pick::pick_face(&m, &local) {
-        return Some((PenPoint::Position { p: h.point }, w.transform_point3(h.point)));
+    let own = pick::pick_face(&m, &local).map(|h| (h.point, w.transform_point3(h.point)));
+    // The other objects' vertices, edges and surfaces, as View > Snapping and Axes chooses: a new
+    // point there (the mesh's own surface wins when it is nearer the eye).
+    app.snaps.hint = None;
+    if let Some(hit) = crate::snap_ui::geometry_snap(app, app.snaps.targets, &[id], &cam, rect, at) {
+        let eye = cam.eye();
+        let nearer_own = hit.kind == SnapKind::Surface && own.is_some_and(|(_, wp)| wp.distance(eye) <= hit.point.distance(eye));
+        let local_p = inv.transform_point3(hit.point);
+        if !nearer_own && local_p.is_finite() {
+            app.snaps.hint = Some(hit);
+            return Some((PenPoint::Position { p: local_p }, hit.point));
+        }
+    }
+    // The surface, else a plane facing the camera through the last point.
+    if let Some((p, wp)) = own {
+        return Some((PenPoint::Position { p }, wp));
     }
     let through = last.unwrap_or(w.transform_point3(Vec3::ZERO));
     let n = (cam.target - cam.eye()).normalize_or_zero();
@@ -391,21 +429,41 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
                 }
             }
         }
-        Tool::Pen { points, world } => {
-            let (n, last) = (points.len(), world.last().copied());
+        Tool::Pen { points, world, strip } => {
+            let (n, last, strip) = (points.len(), world.last().copied(), *strip);
             if resp.clicked_by(egui::PointerButton::Primary)
                 && let Some(at) = resp.interact_pointer_pos()
                 && let Some((p, wp)) = pen_point(app, view, rect, at, last)
             {
-                // A click on the first point closes the polygon.
-                let closes = n >= 3 && matches!(&app.modeling.cut.tool, Tool::Pen { points, .. } if points.first() == Some(&p));
+                // A click on the first point closes the polygon (a strip has no first-point close).
+                let closes = !strip && n >= 3 && matches!(&app.modeling.cut.tool, Tool::Pen { points, .. } if points.first() == Some(&p));
                 if closes {
                     finish_pen(app, view, rect);
-                } else if let Tool::Pen { points, world } = &mut app.modeling.cut.tool
+                } else if let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
                     && !points.contains(&p)
+                    && points.len() < cut::MAX_STRIP_POINTS
                 {
                     points.push(p);
                     world.push(wp);
+                    if strip {
+                        let k = points.len();
+                        app.status = if !k.is_multiple_of(2) {
+                            tl!("Quad strip: click the second point of the pair")
+                        } else if k >= 4 {
+                            crate::tlf!("Quad strip: {count} quads; click two more points, or Enter makes the strip", count = k / 2 - 1)
+                        } else {
+                            tl!("Quad strip: click the next pair of points")
+                        };
+                    }
+                }
+            } else if resp.hovered() {
+                // Show where a click would snap among the other objects.
+                if let Some(at) = resp.hover_pos()
+                    && app.snaps.targets.any()
+                    && let Some(id) = app.edit_target()
+                    && let Some(cam) = app.views.get(view).map(|v| v.camera)
+                {
+                    app.snaps.hint = crate::snap_ui::geometry_snap(app, app.snaps.targets, &[id], &cam, rect, at);
                 }
             }
             if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -413,7 +471,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             }
             if resp.has_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Backspace))
-                && let Tool::Pen { points, world } = &mut app.modeling.cut.tool
+                && let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
             {
                 points.pop();
                 world.pop();
@@ -425,8 +483,12 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
 }
 
 fn finish_pen(app: &mut ModelApp, view: usize, _rect: Rect) {
-    let Tool::Pen { points, .. } = &app.modeling.cut.tool else { return };
-    let points = points.clone();
+    let Tool::Pen { points, strip, .. } = &app.modeling.cut.tool else { return };
+    let (points, strip) = (points.clone(), *strip);
+    if strip && (points.len() < 4 || !points.len().is_multiple_of(2)) {
+        app.status = tl!("A quad strip needs pairs of points, at least two pairs");
+        return;
+    }
     if points.len() < 3 {
         app.status = tl!("A polygon needs at least three points");
         return;
@@ -438,11 +500,16 @@ fn finish_pen(app: &mut ModelApp, view: usize, _rect: Rect) {
         let d = (cam.eye() - cam.target).normalize_or_zero();
         Some(w.inverse().transform_vector3(d).normalize_or_zero()).filter(|v| *v != Vec3::ZERO)
     });
-    if apply_pen(app, points, toward)
-        && let Tool::Pen { points, world } = &mut app.modeling.cut.tool
+    let n = points.len();
+    if apply_pen(app, points, toward, strip)
+        && let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
     {
         points.clear();
         world.clear();
+        app.snaps.hint = None;
+        if strip {
+            app.status = crate::tlf!("Added a strip of {count} quads", count = n / 2 - 1);
+        }
     }
 }
 
@@ -453,6 +520,26 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, view: usize, rect: Rect,
         Tool::Knife { from: Some(from) } => {
             if let Some(to) = hover {
                 painter.line_segment([*from, to], Stroke::new(1.5, theme::ACCENT));
+            }
+        }
+        Tool::Pen { world, strip: true, .. } => {
+            // The rungs and both rails of the strip; the pointer continues the open pair.
+            let pts: Vec<Option<Pos2>> = world.iter().map(|p| to_screen(&cam, rect, *p)).collect();
+            let line = |a: Option<&Option<Pos2>>, b: Option<&Option<Pos2>>, w: f32| {
+                if let (Some(Some(a)), Some(Some(b))) = (a, b) {
+                    painter.line_segment([*a, *b], Stroke::new(w, theme::ACCENT));
+                }
+            };
+            for i in (0..pts.len()).step_by(2) {
+                line(pts.get(i), pts.get(i + 1), 1.5);
+                line(pts.get(i), pts.get(i + 2), 1.5);
+                line(pts.get(i + 1), pts.get(i + 3), 1.5);
+            }
+            if let (Some(Some(last)), Some(at)) = (pts.last(), hover) {
+                painter.line_segment([*last, at], Stroke::new(1.0, theme::TEXT_DIM));
+            }
+            for p in pts.iter().flatten() {
+                painter.circle_filled(*p, 3.5, theme::SELECT);
             }
         }
         Tool::Pen { world, .. } => {
@@ -580,19 +667,27 @@ fn knife_window(app: &mut ModelApp, ctx: &egui::Context) {
     app.modeling.cut.knife = Some(w);
 }
 
+/// The window's points: up to a polygon's limit, or a strip's.
+fn parse_for(text: &str, strip: bool) -> Result<Vec<PenPoint>, String> {
+    if strip { parse_points_up_to(text, cut::MAX_STRIP_POINTS) } else { parse_points(text) }
+}
+
 fn pen_window(app: &mut ModelApp, ctx: &egui::Context) {
     let Some(mut w) = app.modeling.cut.pen.take() else { return };
     let mut out = Outcome::default();
     let mut error = None;
     egui::Window::new(tl!("Polygon by Numbers")).collapsible(false).resizable(false).anchor(egui::Align2::RIGHT_TOP, [-12.0, 60.0]).show(ctx, |ui| {
         ui.label(tl!("One point per line (or separated by ;): v 12 for vertex 12, or x y z for a new point."));
+        // Before the text, so Tab from the text still reaches Apply.
+        let c = ui.checkbox(&mut w.strip, tl!("Quad strip (points in pairs)"));
+        set_name(ui, &c, tl!("Quad strip (points in pairs)"));
         let r = ui.add(egui::TextEdit::multiline(&mut w.text).desired_rows(5).desired_width(240.0));
         set_name(ui, &r, tl!("Points"));
         if w.focus_pending {
             r.request_focus();
             w.focus_pending = false;
         }
-        if let Err(e) = parse_points(&w.text)
+        if let Err(e) = parse_for(&w.text, w.strip)
             && !w.text.trim().is_empty()
         {
             ui.colored_label(Color32::from_rgb(240, 180, 60), &e);
@@ -605,10 +700,10 @@ fn pen_window(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     if out.apply {
-        match parse_points(&w.text) {
+        match parse_for(&w.text, w.strip) {
             Ok(points) => {
                 let toward = Some(Vec3::Y);
-                if !apply_pen(app, points, toward) {
+                if !apply_pen(app, points, toward, w.strip) {
                     app.modeling.cut.pen = Some(w);
                 }
             }

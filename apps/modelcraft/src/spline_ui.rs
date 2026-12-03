@@ -25,6 +25,10 @@ pub enum SplineAction {
     MakeEditable,
     /// The pen tool: click to add points, drag to pull out handles.
     Pen,
+    /// Select all, none or the other points of the selected spline.
+    SelectPoints(crate::spline_pen::Which),
+    /// Move the selected points by an offset typed in a window.
+    MovePoints,
     /// A generator (`extrude`, `revolve`, `loft`, `sweep`) around the selected splines.
     AddGenerator(&'static str),
     /// Run the selected spline's curves the other way.
@@ -74,6 +78,9 @@ impl SplineAction {
         v.extend(modelcraft_engine::scene::nurbs_object::CURVE_KINDS.iter().map(|k| SplineAction::Add(k)));
         v.push(SplineAction::MakeEditable);
         v.push(SplineAction::Pen);
+        use crate::spline_pen::Which;
+        v.extend([Which::All, Which::None, Which::Invert].map(SplineAction::SelectPoints));
+        v.push(SplineAction::MovePoints);
         v.extend(modelcraft_engine::scene::spline_gen::KINDS.iter().map(|k| SplineAction::AddGenerator(k)));
         v.extend([
             SplineAction::Reverse,
@@ -95,6 +102,10 @@ impl SplineAction {
             SplineAction::Add(k) => crate::tlf!("Add {shape} Spline", shape = kind_label(k)),
             SplineAction::MakeEditable => tl!("Make Spline Editable"),
             SplineAction::Pen => tl!("Pen Tool"),
+            SplineAction::SelectPoints(crate::spline_pen::Which::All) => tl!("Select All Points"),
+            SplineAction::SelectPoints(crate::spline_pen::Which::None) => tl!("Select No Points"),
+            SplineAction::SelectPoints(crate::spline_pen::Which::Invert) => tl!("Invert Point Selection"),
+            SplineAction::MovePoints => tl!("Move Points by Numbers…"),
             SplineAction::AddGenerator(k) => crate::tlf!("Add {kind}", kind = crate::spline_gen_ui::kind_label(k)),
             SplineAction::Reverse => tl!("Reverse Spline"),
             SplineAction::Chamfer => tl!("Chamfer Points"),
@@ -120,6 +131,10 @@ impl SplineAction {
             SplineAction::Add(k) => format!("spline.add.{k}"),
             SplineAction::MakeEditable => "spline.make_editable".into(),
             SplineAction::Pen => "spline.pen".into(),
+            SplineAction::SelectPoints(crate::spline_pen::Which::All) => "spline.select_all_points".into(),
+            SplineAction::SelectPoints(crate::spline_pen::Which::None) => "spline.select_no_points".into(),
+            SplineAction::SelectPoints(crate::spline_pen::Which::Invert) => "spline.invert_points".into(),
+            SplineAction::MovePoints => "spline.move_points".into(),
             SplineAction::AddGenerator(k) => format!("spline.add_generator.{k}"),
             SplineAction::Reverse => "spline.reverse".into(),
             SplineAction::Chamfer => "spline.chamfer".into(),
@@ -150,6 +165,14 @@ pub fn act(app: &mut ModelApp, a: SplineAction) {
             app.run(Command::Spline(SplineCommand::Add { kind: kind.into(), parent: None, name: None }));
         }
         SplineAction::Pen => crate::spline_pen::toggle_pen(app),
+        SplineAction::SelectPoints(which) => crate::spline_pen::select_points(app, which),
+        SplineAction::MovePoints => {
+            if crate::spline_pen::active_spline(app).is_none() {
+                app.status = tl!("Select a spline first");
+            } else {
+                app.spline.move_by = Some(crate::spline_pen::MoveWindow { by: Vec3::ZERO, focus_pending: true });
+            }
+        }
         SplineAction::Reverse
         | SplineAction::Chamfer
         | SplineAction::Fillet
@@ -271,6 +294,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
                 || matches!(
                     a,
                     SplineAction::Pen
+                        | SplineAction::SelectPoints(crate::spline_pen::Which::All)
                         | SplineAction::AddGenerator("extrude")
                         | SplineAction::Reverse
                         | SplineAction::Boolean(modelcraft_engine::ops::boolean::BoolOp::Union)

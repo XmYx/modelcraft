@@ -7,6 +7,15 @@
 //! dragged; clicking the first point of a segment with at least three points closes it, Enter
 //! ends the segment, Backspace takes the last point back, Escape or a right click stops.
 //!
+//! Dragging across empty space draws a box that selects the points inside it (Shift adds to the
+//! selection, Ctrl takes away); Select All, None and Invert Points and Move Points by Numbers are
+//! in the Spline menu and the command palette.
+//!
+//! New and dragged points snap: to the points of other splines and to the vertices, edges and
+//! surfaces of other objects, as View ▸ Snapping and Axes chooses (Snap to Vertices covers spline
+//! points), else to the grid of the move step while Snap is on (Ctrl turns it the other way for
+//! one drag or click).
+//!
 //! Every change is a `spline edit` command, so it is undoable, journaled and scriptable. The
 //! pointer is never the only way: Properties lists the points with numeric fields, buttons add,
 //! insert and delete them, and a combo sets the handle mode.
@@ -16,6 +25,7 @@ use std::sync::Arc;
 use egui::{Pos2, Rect, Stroke};
 use glam::{Mat4, Vec3};
 use modelcraft_engine::curves::{CurveKind, HandleMode, Knot, KnotRef, Side, Spline, SplineEdit};
+use modelcraft_engine::scene::snap::{self, SnapHit};
 use modelcraft_engine::scene::splines::SplineSource;
 use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 use modelcraft_engine::{Command, SplineCommand};
@@ -34,6 +44,10 @@ const HANDLE_DRAG: f32 = 4.0;
 const HANDLES_FOR_ALL: usize = 200;
 /// Most points drawn as squares (past this many, the rest are drawn as handles only).
 const MAX_MARKS: usize = 20_000;
+/// How near (in points on screen) a point of another spline must be to snap to it.
+const SNAP_REACH: f32 = 12.0;
+/// Most points of other splines looked at for a snap.
+const MAX_SNAP_POINTS: usize = 200_000;
 
 /// What the pen is doing.
 pub struct Pen {
@@ -62,6 +76,22 @@ struct Drag {
     /// The length of the undo history when the grab began: a change since then means the preview
     /// is no longer on top of the scene it was made from.
     undo_len: usize,
+    /// Grid snapping for this drag (the Snap toggle, turned the other way by Ctrl).
+    grid: bool,
+}
+
+/// A box being drawn across the view to select points: the view and where the drag began.
+struct BoxSelect {
+    view: usize,
+    from: Pos2,
+}
+
+/// How a box changes the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMode {
+    Replace,
+    Add,
+    Remove,
 }
 
 enum Grab {
@@ -80,13 +110,22 @@ pub struct SplineUi {
     pub corner: f32,
     /// How far Offset moves a curve and how wide Outline makes it (scene units).
     pub offset: f32,
+    /// Move Points by Numbers: the offset typed, while the window is open.
+    pub move_by: Option<MoveWindow>,
     owner: Option<ObjectId>,
     drag: Option<Drag>,
+    boxing: Option<BoxSelect>,
+}
+
+/// The Move Points by Numbers window.
+pub struct MoveWindow {
+    pub by: Vec3,
+    pub focus_pending: bool,
 }
 
 impl Default for SplineUi {
     fn default() -> Self {
-        SplineUi { pen: None, selected: Vec::new(), segment: 0, corner: 0.2, offset: 0.1, owner: None, drag: None }
+        SplineUi { pen: None, selected: Vec::new(), segment: 0, corner: 0.2, offset: 0.1, move_by: None, owner: None, drag: None, boxing: None }
     }
 }
 
@@ -123,6 +162,7 @@ fn sync_owner(app: &mut ModelApp) {
         app.spline.owner = now;
         app.spline.selected.clear();
         app.spline.segment = 0;
+        app.spline.boxing = None;
         cancel_drag(app);
     }
     // Points that no longer exist (undo, removal) drop out of the selection.
@@ -247,6 +287,74 @@ pub fn select_knot(app: &mut ModelApp, k: KnotRef, add: bool) {
     app.spline.segment = k.segment;
 }
 
+/// Every point of the active spline.
+fn all_knots(app: &mut ModelApp) -> Vec<KnotRef> {
+    let Some(id) = active_spline(app) else { return Vec::new() };
+    let Some(s) = spline_of(app, id) else { return Vec::new() };
+    s.segments.iter().enumerate().flat_map(|(si, g)| (0..g.knots.len()).map(move |ki| KnotRef { segment: si, knot: ki })).collect()
+}
+
+/// Change the selection by a box's points.
+pub fn apply_box(selected: &mut Vec<KnotRef>, inside: &[KnotRef], mode: BoxMode) {
+    match mode {
+        BoxMode::Replace => *selected = inside.to_vec(),
+        BoxMode::Add => {
+            for k in inside {
+                if !selected.contains(k) {
+                    selected.push(*k);
+                }
+            }
+        }
+        BoxMode::Remove => selected.retain(|k| !inside.contains(k)),
+    }
+}
+
+/// Which points to select: all, none, or the ones not selected now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    All,
+    None,
+    Invert,
+}
+
+/// Select all, none or the other points of the active spline, and say how many are selected.
+pub fn select_points(app: &mut ModelApp, which: Which) {
+    sync_owner(app);
+    if active_spline(app).is_none() {
+        app.status = tl!("Select a spline first");
+        return;
+    }
+    let all = all_knots(app);
+    app.spline.selected = match which {
+        Which::All => all,
+        Which::None => Vec::new(),
+        Which::Invert => all.into_iter().filter(|k| !app.spline.selected.contains(k)).collect(),
+    };
+    if let Some(k) = app.spline.selected.first() {
+        app.spline.segment = k.segment;
+    }
+    app.status = crate::tlf!("{count} points selected", count = app.spline.selected.len());
+}
+
+/// Move the selected points of the active spline by `by` (in the spline's own space): one undo step.
+pub fn move_points(app: &mut ModelApp, by: Vec3) -> bool {
+    sync_owner(app);
+    let Some(id) = active_spline(app) else {
+        app.status = tl!("Select a spline first");
+        return false;
+    };
+    if app.spline.selected.is_empty() {
+        app.status = tl!("Select the points to move first");
+        return false;
+    }
+    if !by.is_finite() || by.length_squared() < 1e-14 {
+        app.status = tl!("Nothing to move: the offset is zero");
+        return false;
+    }
+    let knots = app.spline.selected.clone();
+    app.run(Command::Spline(SplineCommand::Edit { id, edit: SplineEdit::Translate { knots, by } }))
+}
+
 /// Delete the selected points of the active spline. Returns whether there was anything to delete
 /// (so Delete falls through to deleting objects when no point is selected).
 pub fn delete_points(app: &mut ModelApp) -> bool {
@@ -269,9 +377,58 @@ pub fn insert_point(app: &mut ModelApp, id: ObjectId, segment: usize, u: f32) {
     }
 }
 
+// ---------------------------------------------------------------- snapping
+
+/// The points of every other spline in view, in world space (at most [`MAX_SNAP_POINTS`]).
+fn other_spline_points(app: &mut ModelApp, skip: ObjectId) -> Vec<Vec3> {
+    let ids: Vec<ObjectId> = app.doc.scene.objects().iter().map(|o| o.id).filter(|id| *id != skip).collect();
+    let mut out = Vec::new();
+    for id in ids {
+        if !app.doc.scene.is_spline(id) || !app.doc.scene.visible(id) {
+            continue;
+        }
+        let Some(s) = spline_of(app, id) else { continue };
+        let w = world_of(app, id);
+        for k in s.segments.iter().flat_map(|g| g.knots.iter()) {
+            if out.len() >= MAX_SNAP_POINTS {
+                return out;
+            }
+            out.push(w.transform_point3(k.pos));
+        }
+    }
+    out
+}
+
+/// Where a point the pointer puts at `world` (under `at`) lands: on a point of another spline,
+/// on a vertex, edge or surface of another object (the targets of View ▸ Snapping and Axes; Snap
+/// to Vertices covers spline points), else on the grid of the move step when `grid` is on. `keep`
+/// is the axis the drawing plane faces, left as it is by the grid. The hit (for the marker) is
+/// returned with the point.
+#[allow(clippy::too_many_arguments)]
+fn snap_point(app: &mut ModelApp, view: usize, rect: Rect, at: Pos2, world: Vec3, keep: Option<Vec3>, grid: bool, skip: ObjectId) -> (Vec3, Option<SnapHit>) {
+    let Some(cam) = app.views.get(view).map(|v| v.camera) else { return (world, None) };
+    let targets = app.snaps.targets;
+    if targets.vertex {
+        let pts = other_spline_points(app, skip);
+        let project = |p: Vec3| crate::viewport::to_screen(&cam, rect, p).map(|s| glam::Vec2::new(s.x, s.y));
+        if let Some(h) = snap::nearest_point(&pts, &project, glam::Vec2::new(at.x, at.y), SNAP_REACH) {
+            return (h.point, Some(h));
+        }
+    }
+    if let Some(h) = crate::snap_ui::geometry_snap(app, targets, &[skip], &cam, rect, at)
+        && h.point.is_finite()
+    {
+        return (h.point, Some(h));
+    }
+    if grid {
+        return (snap::to_grid(world, app.snap_steps.0, keep), None);
+    }
+    (world, None)
+}
+
 // ---------------------------------------------------------------- moving
 
-fn begin_drag(app: &mut ModelApp, view: usize, rect: Rect, at: Pos2, hit: Hit, add: bool) -> bool {
+fn begin_drag(app: &mut ModelApp, view: usize, rect: Rect, at: Pos2, hit: Hit, add: bool, grid: bool) -> bool {
     let Some(id) = active_spline(app) else { return false };
     let Some(spline) = spline_of(app, id) else { return false };
     let Some(cam) = app.views.get(view).map(|v| v.camera) else { return false };
@@ -295,14 +452,28 @@ fn begin_drag(app: &mut ModelApp, view: usize, rect: Rect, at: Pos2, hit: Hit, a
     let origin = w.transform_point3(grab_local);
     let plane = (origin, cam.back());
     let Some(start) = ray_plane(&cam, rect, at, plane) else { return false };
-    app.spline.drag = Some(Drag { view, object: id, what, base: Box::new(app.doc.scene.clone()), plane, start, undo_len: app.doc.undo.len() });
+    app.spline.drag = Some(Drag { view, object: id, what, base: Box::new(app.doc.scene.clone()), plane, start, undo_len: app.doc.undo.len(), grid });
     true
 }
 
-/// The edit a drag stands for with the pointer at `at`: `None` when the pointer's ray misses the plane.
-fn drag_edit(app: &ModelApp, d: &Drag, rect: Rect, at: Pos2, spline: &Spline) -> Option<SplineEdit> {
+/// Where the grabbed point is with the pointer at `at` (world space), snapped when the grab is of
+/// points: `None` when the pointer's ray misses the plane.
+fn drag_target(app: &mut ModelApp, d: &Drag, rect: Rect, at: Pos2) -> Option<Vec3> {
     let cam = app.views.get(d.view)?.camera;
     let now = ray_plane(&cam, rect, at, d.plane)?;
+    app.snaps.hint = None;
+    if !matches!(d.what, Grab::Knots(_)) {
+        return Some(now);
+    }
+    // The grabbed point starts at the plane's origin.
+    let moved = d.plane.0 + (now - d.start);
+    let (p, hit) = snap_point(app, d.view, rect, at, moved, None, d.grid, d.object);
+    app.snaps.hint = hit;
+    Some(d.start + (p - d.plane.0))
+}
+
+/// The edit a drag stands for with the grabbed point's pointer position at `now` (world space).
+fn drag_edit(d: &Drag, now: Vec3, spline: &Spline) -> Option<SplineEdit> {
     let w = d.base.world_matrix(d.object);
     let inv = w.inverse();
     if !inv.is_finite() {
@@ -324,6 +495,7 @@ fn drag_edit(app: &ModelApp, d: &Drag, rect: Rect, at: Pos2, spline: &Spline) ->
 /// (a command ran), the scene is left alone: the preview is gone with the command's own snapshot.
 pub fn cancel_drag(app: &mut ModelApp) {
     let Some(d) = app.spline.drag.take() else { return };
+    app.snaps.hint = None;
     if app.doc.undo.len() == d.undo_len {
         app.doc.scene = *d.base;
     }
@@ -338,7 +510,7 @@ fn preview_drag(app: &mut ModelApp, rect: Rect, at: Pos2) {
             return;
         }
     };
-    if let Some(edit) = drag_edit(app, &d, rect, at, &base_spline) {
+    if let Some(edit) = drag_target(app, &d, rect, at).and_then(|now| drag_edit(&d, now, &base_spline)) {
         let mut moved = (*base_spline).clone();
         if moved.apply(&edit).is_ok() {
             let mut scene = (*d.base).clone();
@@ -359,7 +531,8 @@ fn finish_drag(app: &mut ModelApp, rect: Rect, at: Pos2) {
         Some(ObjectKind::Spline { source, .. }) => source.spline(),
         _ => return,
     };
-    let edit = drag_edit(app, &d, rect, at, &base_spline);
+    let edit = drag_target(app, &d, rect, at).and_then(|now| drag_edit(&d, now, &base_spline));
+    app.snaps.hint = None;
     if app.doc.undo.len() != d.undo_len {
         return;
     }
@@ -400,7 +573,7 @@ pub fn toggle_pen(app: &mut ModelApp) {
 
 /// Add the point a pen click made: `press` where the button went down, `release` where it came up.
 /// Returns whether a point was added (or a segment closed).
-pub fn pen_place(app: &mut ModelApp, view: usize, rect: Rect, press: Pos2, release: Pos2) -> bool {
+pub fn pen_place(app: &mut ModelApp, view: usize, rect: Rect, press: Pos2, release: Pos2, grid: bool) -> bool {
     let Some(pen) = &app.spline.pen else { return false };
     let (mut target, mut segment) = (pen.target, pen.segment);
     let Some((cam, preset)) = app.views.get(view).map(|v| (v.camera, v.preset)) else { return false };
@@ -443,7 +616,16 @@ pub fn pen_place(app: &mut ModelApp, view: usize, rect: Rect, press: Pos2, relea
         }
         return ok;
     }
+    // The new point snaps; a pulled handle keeps its own direction and length.
+    let (p0s, _) = snap_point(app, view, rect, press, p0, Some(plane.1), grid, id);
+    app.snaps.hint = None;
+    let p1 = p1 + (p0s - p0);
+    let p0 = p0s;
     let local = inv.transform_point3(p0);
+    if !local.is_finite() {
+        app.status = tl!("The spline's transform cannot take a point there");
+        return false;
+    }
     let knot = if press.distance(release) > HANDLE_DRAG {
         let h = inv.transform_vector3(p1 - p0);
         Knot { pos: local, tan_in: -h, tan_out: h, mode: HandleMode::Mirrored }
@@ -501,6 +683,15 @@ pub fn keys(app: &mut ModelApp, ctx: &egui::Context) -> bool {
         app.status = tl!("Move cancelled");
         return true;
     }
+    if app.spline.boxing.is_some() && pressed(egui::Key::Escape) {
+        app.spline.boxing = None;
+        return true;
+    }
+    if app.spline.move_by.is_some() && pressed(egui::Key::Escape) {
+        app.spline.move_by = None;
+        app.status = tl!("Cancelled");
+        return true;
+    }
     if app.spline.pen.is_none() || ctx.text_edit_focused() {
         return false;
     }
@@ -532,17 +723,44 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     if active_spline(app).is_none() {
         return false;
     }
-    let shift = ui.input(|i| i.modifiers.shift);
+    let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+    let grid = app.snap != ctrl;
     let pointer = resp.interact_pointer_pos().or_else(|| resp.hover_pos());
     if resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(at) = resp.interact_pointer_pos()
     {
         let start = at - resp.drag_delta();
-        if let Some(hit) = pick(app, view, rect, start)
-            && begin_drag(app, view, rect, start, hit, shift)
-        {
-            return true;
+        match pick(app, view, rect, start) {
+            Some(hit @ (Hit::Knot(_) | Hit::Handle(..))) => {
+                if begin_drag(app, view, rect, start, hit, shift, grid) {
+                    return true;
+                }
+            }
+            // Across empty space (or along the curve): a box selecting points.
+            _ => {
+                if editable_points(app) {
+                    app.spline.boxing = Some(BoxSelect { view, from: start });
+                    return true;
+                }
+            }
         }
+    }
+    if let Some(b) = app.spline.boxing.as_ref().filter(|b| b.view == view) {
+        if resp.drag_stopped() {
+            let from = b.from;
+            app.spline.boxing = None;
+            if let Some(to) = pointer {
+                let mode = if ctrl {
+                    BoxMode::Remove
+                } else if shift {
+                    BoxMode::Add
+                } else {
+                    BoxMode::Replace
+                };
+                box_select(app, view, rect, Rect::from_two_pos(from, to), mode);
+            }
+        }
+        return true;
     }
     if app.spline.drag.as_ref().is_some_and(|d| d.view == view) {
         if let Some(at) = pointer {
@@ -581,8 +799,38 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     false
 }
 
+/// Whether the active spline has points of its own to select (a primitive's are made by its settings).
+fn editable_points(app: &mut ModelApp) -> bool {
+    let Some(id) = active_spline(app) else { return false };
+    matches!(app.doc.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Spline { source: SplineSource::Curve { .. }, .. }))
+        && spline_of(app, id).is_some_and(|s| s.knot_count() > 0)
+}
+
+/// Select the active spline's points inside `sel` (screen points).
+pub fn box_select(app: &mut ModelApp, view: usize, rect: Rect, sel: Rect, mode: BoxMode) {
+    let Some(id) = active_spline(app) else { return };
+    let Some(spline) = spline_of(app, id) else { return };
+    let Some(cam) = app.views.get(view).map(|v| v.camera) else { return };
+    let w = world_of(app, id);
+    let mut inside = Vec::new();
+    for (si, seg) in spline.segments.iter().enumerate() {
+        for (ki, k) in seg.knots.iter().enumerate() {
+            if screen(&cam, rect, w, k.pos).is_some_and(|p| sel.contains(p)) {
+                inside.push(KnotRef { segment: si, knot: ki });
+            }
+        }
+    }
+    apply_box(&mut app.spline.selected, &inside, mode);
+    if let Some(k) = app.spline.selected.first() {
+        app.spline.segment = k.segment;
+    }
+    app.status = crate::tlf!("{count} points selected", count = app.spline.selected.len());
+}
+
 fn pen_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usize, rect: Rect) -> bool {
-    let (pressed, released, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.interact_pos()));
+    let (pressed, released, pos, ctrl) =
+        ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.interact_pos(), i.modifiers.command));
+    let grid = app.snap != ctrl;
     if resp.clicked_by(egui::PointerButton::Secondary) {
         app.spline.pen = None;
         app.status = tl!("Pen off");
@@ -600,7 +848,15 @@ fn pen_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         && let Some(pen) = &mut app.spline.pen
         && let Some(p) = pen.press.take_if(|p| p.view == view)
     {
-        pen_place(app, view, rect, p.at, release);
+        pen_place(app, view, rect, p.at, release, grid);
+    } else if resp.hovered()
+        && let Some(at) = resp.hover_pos()
+        && let Some(id) = app.spline.pen.as_ref().and_then(|p| p.target)
+        && app.snaps.targets.any()
+    {
+        // The marker shows where a click would snap.
+        let any = Vec3::ZERO;
+        app.snaps.hint = snap_point(app, view, rect, at, any, None, false, id).1;
     }
     true
 }
@@ -657,6 +913,14 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
             }
             painter.add(egui::Shape::line(line, Stroke::new(1.0, theme::TEXT_DIM.gamma_multiply(0.6))));
         }
+    }
+    // The selection box.
+    if let Some(b) = app.spline.boxing.as_ref().filter(|b| b.view == view)
+        && let Some(now) = painter.ctx().input(|i| i.pointer.hover_pos())
+    {
+        let r = Rect::from_two_pos(b.from, now);
+        painter.rect_filled(r, 0.0, theme::SELECT.gamma_multiply(0.12));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::SELECT), egui::StrokeKind::Inside);
     }
     // The pen: the handle being pulled and the line to the pointer.
     if let Some(pen) = &app.spline.pen

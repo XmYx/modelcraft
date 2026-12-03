@@ -709,6 +709,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::AddQuadStrip { points, toward } => modelcraft_ops::cut::add_quad_strip(m, points, *toward),
         StepOp::BridgeLoops { edges, segments } => {
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::bridge::bridge_loops(m, edges, *segments)
