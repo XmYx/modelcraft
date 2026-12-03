@@ -474,6 +474,7 @@ impl Document {
         self.dirty = true;
         self.revision += 1;
         self.edits += 1;
+        self.sync_boolean_part();
     }
 
     // ---- execution ----
@@ -791,6 +792,8 @@ impl Document {
                 self.scene_change(&cmd, move |doc| doc.apply_scene(&c))?
             }
         };
+        // A boolean part sculpted (or a stroke undone): the boolean follows.
+        self.sync_boolean_part();
         self.log(&cmd);
         if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
@@ -966,6 +969,7 @@ impl Document {
             Command::Duplicate { .. } | Command::SetVisible { .. } | Command::SetLocked { .. } | Command::SetTemplate { .. } => return Ok(()),
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
+            Command::LiveBool(c) => return crate::live_bool::check_unlocked(self, c),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
             Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
@@ -1625,6 +1629,7 @@ impl Document {
             Command::Hair(h) => crate::hair::apply(self, h, &mut out)?,
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
+            Command::LiveBool(c) => crate::live_bool::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
             Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,

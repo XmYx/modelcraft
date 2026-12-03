@@ -94,6 +94,7 @@ Object ids are numbers (`info` prints them).
 | `import` | `path` (.glb, .gltf, .obj, .stl, .ply, .fbx, .3mf, .usda, .usdc, .usdz, .abc), `up?` (auto, y, z), `scale?` (metres per file unit) |
 | `link` | File references, `op`: `add` (`path`, a mesh file or a `.modelcraft` project; `parent?`, `up?`, `scale?`), `reload` (`ids?`, every reference without; `force?`), `proxy` (`id`, `proxy`: full, boxes, unloaded), `repath` (`id`, `path`), `make_local` (`id`) |
 | `end_sculpt` | — |
+| `live_bool` | Boolean parts, `op`: `set_role` (`ids`, `role`: union, subtract, intersect or null: what each object does inside a boolean; a boolean folds its parts in order from the first one that adds) · `group` (`ids`: 2 to 16 closed objects of one group go inside a new boolean that shows the result live; a part with no role adds) · `ungroup` (`id`: the boolean or a part; the parts come out where they are and the boolean goes) · `make_real` (`id`: a new mesh of the result; the boolean and its parts are kept, hidden). A sculpt session on a part writes back into the scene when each stroke ends, so the boolean re-runs then; one undo step each |
 | `sculpt_stroke` | `id`, `stroke` {brush {kind, radius, strength, falloff, stamp, invert, symmetry {x,y,z}, hardness? (0..1), stroke? ({mode: spaced, dots, spray {scatter}, trail {leash}, drag}), spacing? (brush radii), live_detail? (edge length: split the triangles under the brush down to it)}, dabs [{center, view_dir, pressure, grab_delta, scale?}]}. Kinds: draw, clay, smooth, inflate, grab, pinch, flatten, crease, mask, pull, plateau, trim, fill, polish, buildup, surface_grab, gouge, slide, bulge, rotate, elastic_move, scrape. `symmetry` also takes radial (copies around an axis, 2 to 64) and radial_axis (0 X, 1 Y, 2 Z). Stamps: {kind: none, noise {scale}, rings {count}, square, image {alpha: dots, scales, cracks, weave, pores, star, stripes, hex; turn}} |
 | `sculpt_mask` | `id`, `op`: clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}} |
 | `sculpt_groups` | `id`, `op`: {by_normal: {angle}} (degrees) · by_uv_island · by_part · from_mask. Makes patches on the mesh being sculpted |
@@ -299,6 +300,11 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `make_clip` | `name`, `ids`, `start?`, `end?` (the span of their keys), `keep_keys?`: lift the objects' base curves into a motion clip; without `keep_keys` a strip of it takes their place |
+| `add_strip` | `clip`, `start?` (the current frame), `speed?`, `cycles?` |
+| `set_strip` | `index`, `start?`, `speed?` (0.01 … 100), `cycles?` (0 … 1000), `weight?` (0 … 1), `blend_in?`, `blend_out?` (frames), `mute?` |
+| `remove_strip` | `index` |
+| `remove_clip` | `clip`: the clip and every strip of it |
 | `add_shot` | `camera`, `name?`, `start?` (after the last shot, else the playback start), `end?` (47 frames on): a camera-sequencer shot; renders look through it over its frames |
 | `set_shot` | `index`, `name?`, `camera?`, `start?`, `end?` |
 | `remove_shot` | `index` |

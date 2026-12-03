@@ -135,6 +135,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::sculpt_bool_ui::ALL {
+                    action_button(app, ui, Action::BoolParts(o));
+                }
             });
             ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
@@ -989,6 +993,11 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                 app.run(Command::SetMaterial { id, material: m });
             }
         });
+        if ui.button(tl!("Import MaterialX…")).clicked()
+            && let Some(p) = rfd::FileDialog::new().add_filter("MaterialX", &[modelcraft_engine::formats::materialx::EXTENSION]).pick_file()
+        {
+            crate::assets_ui::import_materialx(app, id, &p);
+        }
     });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
@@ -1358,6 +1367,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     crate::sculpt_ui::layers(app, ui);
     crate::sculpt_groups_ui::panel(app, ui);
+    crate::sculpt_bool_ui::section(app, ui);
 }
 
 fn falloff_label(f: Falloff) -> String {

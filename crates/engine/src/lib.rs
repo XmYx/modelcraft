@@ -15,6 +15,7 @@ pub mod anim;
 pub mod attr_graph;
 #[cfg(test)]
 mod bool_faces_tests;
+pub mod clips;
 pub mod clone_dynamics;
 mod command;
 mod constraints;
@@ -33,6 +34,7 @@ mod hair_import_tests;
 pub mod ik_options;
 mod layers;
 pub mod links;
+pub mod live_bool;
 pub mod live_link;
 pub mod motion;
 pub mod muscle;
@@ -74,6 +76,7 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use links::LinkCommand;
+pub use live_bool::LiveBoolCommand;
 pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
@@ -112,6 +115,8 @@ mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod clips_tests;
+#[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
 mod clone_source_tests;
@@ -149,6 +154,8 @@ mod ik_options_tests;
 mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod live_bool_tests;
 #[cfg(test)]
 mod morph_tests;
 #[cfg(test)]

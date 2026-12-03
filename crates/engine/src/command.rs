@@ -544,6 +544,9 @@ pub enum Command {
     /// Procedural generators: `{"cmd":"procedural","op":"add_generator","kind":"thicken"}`
     /// ([`crate::procedural::ProceduralCommand`]).
     Procedural(crate::procedural::ProceduralCommand),
+    /// Boolean parts: `{"cmd":"live_bool","op":"group","ids":[3,4]}`
+    /// ([`crate::live_bool::LiveBoolCommand`]).
+    LiveBool(crate::live_bool::LiveBoolCommand),
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
@@ -726,6 +729,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "sculpt_detail",
         "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
     ),
+    (
+        "live_bool",
+        "Boolean parts, op: set_role (ids, role union/subtract/intersect/null), group (ids), ungroup (id), make_real (id: a new mesh of the result, the parts kept hidden)",
+    ),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
@@ -857,6 +864,7 @@ impl Command {
             Command::Hair(h) => h.label(),
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
+            Command::LiveBool(c) => c.label(),
             Command::Parts(c) => c.label(),
             Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),
