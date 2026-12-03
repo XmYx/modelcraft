@@ -1700,6 +1700,7 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::cut_ui::pen_keys(self, ctx)
             || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::texture_paint_ui::escape(self, ctx)
