@@ -238,3 +238,22 @@ fn copy_and_paste_on_the_canvas_add_linked_copies_as_one_step_and_leave_the_scen
     assert!(h.query_by_role_and_label(Role::MenuItem, "Copy").is_none());
     h.get_by_role_and_label(Role::MenuItem, "Delete");
 }
+
+#[test]
+fn a_group_made_on_the_canvas_is_saved_in_the_graph_as_one_step() {
+    let (mut h, cube) = open_canvas();
+    add_from_browser(&mut h, "Noise");
+    let undo = h.state().doc.undo.len();
+    focus(&mut h, Role::Group, "Noise, Noise node");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    h.run();
+    h.run();
+    let g = graph_of(&h, cube);
+    assert_eq!(g.groups.len(), 1);
+    assert_eq!(g.groups[0].title, "Group 1");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+    assert!(h.state().doc.scene.objects().len() == 1, "Ctrl+G grouped nodes, not objects");
+    focus(&mut h, Role::Group, "Group 1, group of 1 nodes, open");
+    key(&mut h, Key::Enter);
+    assert!(graph_of(&h, cube).groups[0].collapsed);
+}
