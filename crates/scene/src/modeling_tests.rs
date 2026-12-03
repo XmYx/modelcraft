@@ -5,6 +5,7 @@ use super::*;
 use glam::Vec3;
 use modelcraft_ops::bevel::BevelProfile;
 use modelcraft_ops::primitives::Primitive;
+use std::sync::Arc;
 
 fn cube_scene(op: StepOp) -> (Scene, Evaluator, ObjectId) {
     let mut s = Scene::new();
@@ -44,6 +45,16 @@ fn options_round_trip_and_change_the_mesh() {
         StepOp::Bevel { edges: vec![0, 1], width: 0.2, segments: 4, profile: BevelProfile::Custom, tension: 0.8 },
         StepOp::BevelVertices { verts: vec![0], width: 0.3 },
         StepOp::LoopCut { edge: 0, cuts: 3, offset: 0.4, symmetric: true, profile: -0.5 },
+        StepOp::ExtrudeVertices { verts: vec![0], width: 0.2, distance: 0.4 },
+        StepOp::ExtrudeAlongPath {
+            faces: vec![0],
+            path: Arc::new(vec![[0.0; 3], [0.0, 1.0, 0.0]]),
+            segments: 5,
+            twist: 45.0,
+            taper: 0.5,
+            caps: false,
+            individual: true,
+        },
     ];
     for op in ops {
         let json = serde_json::to_string(&Step { id: 1, enabled: true, op: op.clone() }).unwrap();
@@ -65,6 +76,10 @@ fn options_round_trip_and_change_the_mesh() {
     );
     assert_eq!(plain(StepOp::BevelVertices { verts: vec![0], width: 0.3 }), 7);
     assert_eq!(plain(StepOp::loop_cut(0, 2)), 6 + 8);
+    assert_eq!(plain(StepOp::ExtrudeVertices { verts: vec![0], width: 0.2, distance: 0.4 }), 9);
+    // Only the faces and the path are needed; the rest has defaults.
+    let along: Step = serde_json::from_str(r#"{"id":1,"op":"extrude_along_path","faces":[0],"path":[[0,0,0],[0,1,0]]}"#).unwrap();
+    assert_eq!(plain(along.op), 6 + 4 * 8);
 }
 
 #[test]

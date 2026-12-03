@@ -258,6 +258,8 @@ pub struct ModelApp {
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
     pub sculpt_groups: crate::sculpt_groups_ui::State,
+    /// The edge selected when the Sculpt workspace opened: the seed for topological symmetry.
+    pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
     /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
@@ -288,6 +290,9 @@ pub struct ModelApp {
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
     pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
+    /// The lattice whose control points are picked and dragged in the viewport
+    /// ([`crate::lattice_pick_ui`]).
+    pub lattice_edit: Option<crate::lattice_pick_ui::LatticeEdit>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -477,6 +482,7 @@ impl ModelApp {
             gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
+            topo_edge: None,
             coord: Default::default(),
             variants: Default::default(),
             scene_nodes: Default::default(),
@@ -496,6 +502,7 @@ impl ModelApp {
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
             clone_pick: None,
+            lattice_edit: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -832,6 +839,7 @@ impl ModelApp {
             _ => {}
         }
         if ws == Workspace::Sculpt {
+            crate::sculpt_topo_ui::remember_edge(self);
             self.mode = SelectMode::Object;
             self.components.clear();
             self.begin_sculpt();
@@ -928,6 +936,7 @@ impl ModelApp {
             Anim(a) => crate::anim_ui::act(self, a),
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
+            Nurbs(a) => crate::nurbs_ui::act(self, a),
             Stage(a) => crate::stage_ui::act(self, a),
             Render(a) => crate::render_ui::act(self, ctx, a),
             Bake(a) => crate::bake_ui::act(self, ctx, a),
@@ -1028,10 +1037,13 @@ impl ModelApp {
                 }
             }
             AddCloner(kind) => {
-                // The selected mesh (or smooth cage) becomes the source; with none, a small cube is made.
-                let input = self
-                    .active()
-                    .filter(|id| matches!(self.doc.scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. })));
+                // The selected object that makes geometry (a mesh, smooth cage or generator) becomes
+                // the source; a selected spline is the path of the Spline layout; with neither, a
+                // small cube is made.
+                let input = self.active().filter(|id| {
+                    let scene = &self.doc.scene;
+                    scene.get(*id).is_some_and(|o| o.kind.makes_geometry()) || (kind == "spline" && scene.is_spline(*id))
+                });
                 self.run(Command::AddCloner { kind: kind.into(), input });
             }
             AddCloneModifier(kind) => {
@@ -1053,6 +1065,7 @@ impl ModelApp {
                 self.run(Command::AddGroup { name: None });
             }
             Extrude => crate::modeling_ui::extrude(self),
+            ExtrudeAlongSpline => crate::modeling_ui::extrude_along_spline(self, None),
             Inset => self.face_op(|f, p| StepOp::Inset { faces: f, amount: p.inset }),
             Bevel => crate::modeling_ui::bevel(self),
             LoopCut => crate::modeling_ui::loop_cut(self),
@@ -1111,6 +1124,8 @@ impl ModelApp {
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
             }
+            TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
+            FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),
             Symmetry => {
                 self.brush.symmetry.x = !self.brush.symmetry.x;
                 self.status = if self.brush.symmetry.x { tl!("X symmetry on") } else { tl!("X symmetry off") };
@@ -1151,6 +1166,10 @@ impl ModelApp {
             }
             ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
+            StackedLayout => {
+                *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
+                self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1404,8 +1423,11 @@ impl ModelApp {
         // USD is written as text (.usda) or as a package (.usdz).
         let exts: &[&str] = if ext == "usda" { &["usda", "usdz"] } else { &[ext] };
         if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), exts).set_file_name(format!("model.{ext}")).save_file() {
-            match self.doc.export_with(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
-                Ok(()) => self.status = crate::tlf!("Exported {file}", file = p.display()),
+            match self.doc.export_report(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
+                Ok(notes) if notes.is_empty() => self.status = crate::tlf!("Exported {file}", file = p.display()),
+                // What the file could not keep as it is in the scene (a reference written as a
+                // copy, a rig): the user should know.
+                Ok(notes) => self.status = crate::tlf!("Exported {file}; {notes}", file = p.display(), notes = notes.join("; ")),
                 Err(e) => self.status = crate::tlf!("Export failed: {error}", error = e),
             }
         }

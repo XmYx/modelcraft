@@ -387,6 +387,38 @@ pub enum RigCommand {
         #[serde(default)]
         spline: Option<ObjectId>,
     },
+    /// Copy a mesh as it looks now (after its skin and other deformers) into a new plain mesh at
+    /// the same place, to sculpt a corrective shape on.
+    PosedCopy {
+        mesh: ObjectId,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Make a corrective shape: the difference between `from` (a sculpted posed copy with the
+    /// same points) and `mesh` as it looks now becomes a blend-shape target of `mesh`, carried
+    /// back through its skin, whose weight is 1 in `joint`'s current pose and falls to 0 `cone`
+    /// degrees away from it.
+    AddCorrective {
+        mesh: ObjectId,
+        from: ObjectId,
+        joint: ObjectId,
+        #[serde(default = "default_cone")]
+        cone: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change a corrective shape (blend-shape `target` of `mesh`): its `cone`, its pose set to the
+    /// joint's current rotation (`pose_now`), or `clear` to stop driving it (weight 0).
+    SetCorrective {
+        mesh: ObjectId,
+        target: usize,
+        #[serde(default)]
+        cone: Option<f32>,
+        #[serde(default)]
+        pose_now: bool,
+        #[serde(default)]
+        clear: bool,
+    },
     /// Add a control for a joint: a curve `shape` (circle, square, star) `size` across (half the
     /// joint's longest bone without one) at the joint, facing along its bone; the joint follows
     /// it by a rotation constraint (`mode` rotate) or an as-child one (`mode` parent).
@@ -495,6 +527,10 @@ fn two_cells() -> [u32; 3] {
 fn yes() -> bool {
     true
 }
+fn default_cone() -> f32 {
+    60.0
+}
+
 fn person_height() -> f32 {
     1.8
 }
@@ -552,6 +588,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
     ("add_spline_ik", "Lay a joint chain along a spline: end, spline, bones (default 2), start (0..1 by length), stretch?, twist? (degrees), name?"),
     ("set_ik", "Change IK options: id, stretch?, start? and twist? (spline IK), limit? {joint, min [x,y,z], max [x,y,z]} in degrees, clear_limit? (a joint)"),
+    ("posed_copy", "Copy a mesh as it looks now (skinned and deformed) into a plain mesh to sculpt a corrective on: mesh, name?"),
+    ("add_corrective", "Make a pose-driven corrective blend shape from a sculpted posed copy: mesh, from, joint, cone (degrees, default 60), name?"),
+    ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
     ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
     ("add_rig_template", "Build a starting rig with IK limbs, controls and a character set: kind (biped, quadruped), height (default 1.8), name?"),
     ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
@@ -613,6 +652,9 @@ impl RigCommand {
             RigCommand::AddCharacterSet { .. } => "Add character set",
             RigCommand::RemoveCharacterSet { .. } => "Remove character set",
             RigCommand::KeyCharacterSet { .. } => "Key character set",
+            RigCommand::PosedCopy { .. } => "Copy posed mesh",
+            RigCommand::AddCorrective { .. } => "Add corrective shape",
+            RigCommand::SetCorrective { .. } => "Corrective shape",
         }
         .into()
     }
@@ -670,11 +712,12 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
-        RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::AddRigTemplate { .. } => return crate::template::apply(doc, cmd, out),
         RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
             return crate::character::apply(doc, cmd, out);
         }
+        RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
+        RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
         RigCommand::Retarget { from, to, map, start, end, step, rest_frame, translate } => {

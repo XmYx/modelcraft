@@ -43,6 +43,8 @@ pub enum RigAction {
     CopyWeights,
     ImportMotion,
     Retarget,
+    PosedCopy,
+    AddCorrective,
     AddControl,
     MakeCharacterSet,
     KeyCharacterSet,
@@ -52,7 +54,7 @@ pub enum RigAction {
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 39] = [
+    pub const ALL: [RigAction; 41] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -86,6 +88,8 @@ impl RigAction {
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
+        RigAction::PosedCopy,
+        RigAction::AddCorrective,
         RigAction::AddControl,
         RigAction::MakeCharacterSet,
         RigAction::KeyCharacterSet,
@@ -129,6 +133,8 @@ impl RigAction {
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
+            RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
+            RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
             RigAction::AddControl => tl!("Add Control to Joint"),
             RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
             RigAction::KeyCharacterSet => tl!("Key Character Set"),
@@ -173,6 +179,8 @@ impl RigAction {
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
+            RigAction::PosedCopy => "rig.posed_copy",
+            RigAction::AddCorrective => "rig.add_corrective",
             RigAction::AddControl => "rig.add_control",
             RigAction::MakeCharacterSet => "rig.make_character_set",
             RigAction::KeyCharacterSet => "rig.key_character_set",
@@ -291,9 +299,23 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddLattice
         | RigAction::AddCluster
         | RigAction::StackEarlier
-        | RigAction::StackLater => crate::deform_ui::act(app, a),
+        | RigAction::StackLater
+        | RigAction::PosedCopy
+        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
+        RigAction::AddBiped | RigAction::AddQuadruped => {
+            let kind = if a == RigAction::AddBiped { "biped" } else { "quadruped" };
+            let before = app.doc.scene.len();
+            if app.run(Command::Rig(RigCommand::AddRigTemplate { kind: kind.into(), height: 1.8, name: None })) {
+                // The skeleton's top joint is the first object made.
+                if let Some(root) = app.doc.scene.objects().get(before).map(|o| o.id) {
+                    app.selection = vec![root];
+                }
+                app.status =
+                    crate::tlf!("Rig added: {summary}. Move the goals and turn the controls; Key Character Set keys them all", summary = app.status.clone());
+            }
+        }
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();
@@ -354,18 +376,6 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             if app.run(Command::Rig(cmd)) {
                 app.status =
                     crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
-            }
-        }
-        RigAction::AddBiped | RigAction::AddQuadruped => {
-            let kind = if a == RigAction::AddBiped { "biped" } else { "quadruped" };
-            let before = app.doc.scene.len();
-            if app.run(Command::Rig(RigCommand::AddRigTemplate { kind: kind.into(), height: 1.8, name: None })) {
-                // The skeleton's top joint is the first object made.
-                if let Some(root) = app.doc.scene.objects().get(before).map(|o| o.id) {
-                    app.selection = vec![root];
-                }
-                app.status =
-                    crate::tlf!("Rig added: {summary}. Move the goals and turn the controls; Key Character Set keys them all", summary = app.status.clone());
             }
         }
         _ => crate::constraint_ui::act(app, a),

@@ -1017,7 +1017,7 @@ fn warnings(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let e = app.doc.eval.evaluate(&app.doc.scene, id);
     for w in e.warnings.iter().take(4) {
         let text = crate::tlf!("Warning: {message}", message = w.message);
-        let r = ui.colored_label(Color32::from_rgb(240, 180, 60), text.clone());
+        let r = ui.colored_label(crate::theme::readable(crate::theme::palette().warn), text.clone());
         name(ui, &r, text);
     }
     if e.warnings.len() > 4 {
@@ -1719,7 +1719,7 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
             for t in &tris {
                 let base = mesh.vertices.len() as u32;
                 for c in t {
-                    mesh.colored_vertex(to_screen(u, rect, disp(*c)), Color32::from_rgba_unmultiplied(0xFF, 0xA6, 0x4D, 70));
+                    mesh.colored_vertex(to_screen(u, rect, disp(*c)), crate::theme::select().gamma_multiply(0.27));
                 }
                 mesh.add_triangle(base, base + 1, base + 2);
             }
@@ -1753,7 +1753,7 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
             let p = to_screen(u, rect, m.uv(*c));
             painter.add(Shape::convex_polygon(
                 vec![p + vec2(0.0, -6.0), p + vec2(6.0, 0.0), p + vec2(0.0, 6.0), p + vec2(-6.0, 0.0)],
-                Color32::from_rgb(0x58, 0x8E, 0xF0),
+                crate::theme::axis_z(),
                 Stroke::new(1.0, Color32::WHITE),
             ));
         }
