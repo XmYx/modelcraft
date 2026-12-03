@@ -8,9 +8,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod abc_anim;
 #[cfg(test)]
 mod abc_tests;
-mod abc_anim;
 pub mod anim;
 pub mod attr_graph;
 mod command;

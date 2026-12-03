@@ -104,9 +104,7 @@ fn an_animated_alembic_cache_plays_through_the_timeline() {
     }
     // Imported with a conversion, the objects keep their first sample and say why.
     let mut e = Document::new();
-    let out = e
-        .execute(Command::Import { path: path.display().to_string(), up: modelcraft_formats::exchange::Up::Z, scale: None })
-        .unwrap();
+    let out = e.execute(Command::Import { path: path.display().to_string(), up: modelcraft_formats::exchange::Up::Z, scale: None }).unwrap();
     assert!(out.warnings.iter().any(|w| w.contains("converts axes or units")), "{:?}", out.warnings);
     assert!(e.scene.objects().iter().all(|o| o.kind.type_name() != "Simulation"));
     std::fs::remove_dir_all(&t).ok();

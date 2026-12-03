@@ -60,7 +60,9 @@ pub(crate) fn apply(doc: &mut Document, bytes: &[u8], ids: &[ObjectId], converte
         return Vec::new();
     }
     if converted {
-        return vec!["Alembic: the animation was left out because the import converts axes or units; import with the file's own axes and unit to keep it".into()];
+        return vec![
+            "Alembic: the animation was left out because the import converts axes or units; import with the file's own axes and unit to keep it".into(),
+        ];
     }
     if entries.len() != ids.len() {
         return vec![format!("Alembic: the animation was left out: {} animated objects for {} imported ones", entries.len(), ids.len())];
@@ -126,7 +128,8 @@ fn cache_for(doc: &mut Document, id: ObjectId, m: &craft_abc::Mesh, start: f64, 
     for (i, p) in first.iter().enumerate() {
         at.entry(key(Vec3::from_array(*p))).or_insert(i);
     }
-    let order: Vec<usize> = mesh.positions().iter().map(|p| at.get(&key(*p)).copied()).collect::<Option<_>>().ok_or("its points do not match the mesh as it came in")?;
+    let order: Vec<usize> =
+        mesh.positions().iter().map(|p| at.get(&key(*p)).copied()).collect::<Option<_>>().ok_or("its points do not match the mesh as it came in")?;
     let points = order.len();
     let mut data: Vec<Vec3> = Vec::with_capacity(points.saturating_mul(m.positions.len()));
     for sample in &m.positions {
