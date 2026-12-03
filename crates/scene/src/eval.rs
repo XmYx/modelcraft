@@ -84,6 +84,10 @@ pub struct Evaluator {
     pub evaluations: u64,
     /// Evaluate for a final render: smooth cages use their render levels.
     render: bool,
+    /// Results of every key seen, while cached playback is on ([`crate::playback`]).
+    playback: Option<crate::playback::PlaybackCache>,
+    /// While playback runs: the document's edit stamp, and results are also kept by frame.
+    playing: Option<u64>,
 }
 
 impl Evaluator {
@@ -98,6 +102,36 @@ impl Evaluator {
 
     pub fn is_render(&self) -> bool {
         self.render
+    }
+
+    /// Switch cached playback on with a memory budget in bytes, or off (`None`, which frees it).
+    pub fn set_playback_cache(&mut self, budget: Option<usize>) {
+        self.playback = match budget {
+            Some(b) if self.playback.as_ref().is_some_and(|c| c.budget() == b.min(crate::playback::MAX_BUDGET)) => self.playback.take(),
+            Some(b) => Some(crate::playback::PlaybackCache::new(b)),
+            None => None,
+        };
+    }
+
+    /// Playback is running (`Some` with the document's edit stamp, which leaves frame changes
+    /// out) or not (`None`): while it runs, results are also kept and found by frame.
+    pub fn set_playback_running(&mut self, stamp: Option<u64>) {
+        self.playing = stamp;
+        if let (Some(s), Some(c)) = (stamp, self.playback.as_mut()) {
+            c.set_stamp(s);
+        }
+    }
+
+    /// The playback cache, while it is on.
+    pub fn playback_cache(&self) -> Option<&crate::playback::PlaybackCache> {
+        self.playback.as_ref()
+    }
+
+    /// Empty the playback cache (it stays on).
+    pub fn clear_playback_cache(&mut self) {
+        if let Some(c) = self.playback.as_mut() {
+            c.clear();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -197,6 +231,17 @@ impl Evaluator {
             // What depends on a cut loop taints whatever reads it.
             self.cycle_hits += 1;
             return e.clone();
+        }
+        if let Some(e) = self.playback.as_mut().and_then(|c| c.get(id, key)) {
+            self.finals.insert(id, (key, e.clone()));
+            return e;
+        }
+        let frame = scene.anim.frame;
+        if self.playing.is_some()
+            && let Some(e) = self.playback.as_mut().and_then(|c| c.frame_get(id, frame))
+        {
+            self.finals.insert(id, (key, e.clone()));
+            return e;
         }
         let hits_before = self.cycle_hits;
         self.evaluations += 1;
@@ -426,6 +471,12 @@ impl Evaluator {
             result.mesh = Arc::new(m);
         }
         if self.cycle_hits == hits_before {
+            if let Some(c) = self.playback.as_mut() {
+                c.insert(id, key, &result);
+                if self.playing.is_some() {
+                    c.frame_insert(id, scene.anim.frame, &result);
+                }
+            }
             self.finals.insert(id, (key, result.clone()));
         } else {
             self.scratch.insert(id, (key, result.clone()));

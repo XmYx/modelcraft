@@ -199,6 +199,8 @@ mod parts_ui_tests;
 #[cfg(test)]
 mod path_follow_ui_tests;
 mod picture_viewer;
+#[cfg(test)]
+mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
