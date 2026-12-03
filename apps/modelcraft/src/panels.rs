@@ -1440,6 +1440,8 @@ fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::matpaint_ui::pane(app, ui);
     ui.separator();
     crate::texture_paint_ui::pane(app, ui);
+    ui.separator();
+    crate::projection_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs

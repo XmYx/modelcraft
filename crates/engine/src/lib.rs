@@ -45,6 +45,8 @@ pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+#[cfg(test)]
+mod projection_paint_tests;
 mod reconstruct;
 pub mod record;
 #[cfg(test)]
@@ -62,6 +64,7 @@ pub mod spline;
 mod spline_bool;
 pub mod stage;
 pub mod surface_materials;
+pub mod template;
 pub mod texture_paint;
 #[cfg(test)]
 mod texture_paint_tests;
@@ -250,6 +253,8 @@ mod stage_tests;
 mod stamp_tests;
 #[cfg(test)]
 mod surface_materials_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]
