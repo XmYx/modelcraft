@@ -279,6 +279,8 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+#[cfg(test)]
+mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
 #[cfg(test)]
 mod quad_remesh_ui_tests;
@@ -471,6 +473,9 @@ mod view_header_tests;
 mod view_look_tests;
 mod view_menu;
 mod viewport;
+mod volume_ui;
+#[cfg(test)]
+mod volume_ui_tests;
 #[cfg(test)]
 mod wind_melt_ui_tests;
 #[cfg(test)]

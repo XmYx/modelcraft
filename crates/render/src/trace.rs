@@ -709,6 +709,8 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Instance { .. }
                 )
             ) || scene.is_particles(*id)
+                // A signed-distance volume renders as its surface (fog renders as a medium).
+                || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Volume { volume }) if volume.class() == modelcraft_ops::sparse_volume::GridClass::Sdf)
                 // A clone generator moving its source's own pieces makes a mesh, not instances.
                 || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { cloner, .. }) if cloner.moves_pieces())
         })
@@ -985,6 +987,12 @@ pub fn export_builder_report(
                 as_media.insert(id);
             }
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
+        }
+    }
+    // Fog volume objects: their voxels as media, the same sparse blocks the smoke uses.
+    for (id, medium) in crate::volume_media::volume_media(scene) {
+        if let Err(e) = b.add_medium(&medium) {
+            log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
         }
     }
     // Clones and particles: the one source mesh placed once per instance.

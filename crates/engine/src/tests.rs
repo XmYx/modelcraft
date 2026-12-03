@@ -442,10 +442,31 @@ fn quad_remesh_makes_a_new_object_in_one_undo_step() {
     assert_eq!(*d.eval.evaluate(&d.scene, made).mesh, *m);
     // Refused with a message, nothing added.
     let n = d.scene.len();
-    let bad = Command::QuadRemesh { id: ball, target_faces: 0, edge_length: f32::NAN, crease_angle: 35.0, guides: vec![], symmetry: false };
+    let bad = Command::QuadRemesh {
+        id: ball,
+        target_faces: 0,
+        edge_length: f32::NAN,
+        crease_angle: 35.0,
+        guides: vec![],
+        symmetry: false,
+        density: None,
+        guide_splines: vec![],
+    };
     assert!(d.execute(bad).is_err());
     let group = d.execute(Command::AddGroup { name: None }).unwrap().created[0];
-    assert!(d.execute(Command::QuadRemesh { id: group, target_faces: 100, edge_length: 0.0, crease_angle: 35.0, guides: vec![], symmetry: false }).is_err());
+    assert!(
+        d.execute(Command::QuadRemesh {
+            id: group,
+            target_faces: 100,
+            edge_length: 0.0,
+            crease_angle: 35.0,
+            guides: vec![],
+            symmetry: false,
+            density: None,
+            guide_splines: vec![]
+        })
+        .is_err()
+    );
     assert_eq!(d.scene.len(), n + 1);
 }
 
