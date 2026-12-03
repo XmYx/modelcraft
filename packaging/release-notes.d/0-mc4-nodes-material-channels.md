@@ -1,0 +1,1 @@
+- Material Nodes has a Channels view: the material's channels (colour, reflectance, coat, sheen, transmission, emission, nodes) in a list beside a rendered preview ball.

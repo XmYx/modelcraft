@@ -822,6 +822,10 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         drags.push(drag(ui, &mut s.ignition, 0.01, 0.0..=100.0, tl!("Ignition heat")));
         drags.push(count(ui, &mut s.iterations, 1..=200, tl!("Pressure iterations")));
     });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut s.render_density, 0.5, 0.0..=10000.0, tl!("Render density")));
+        drags.push(drag(ui, &mut s.glow, 0.1, 0.0..=10000.0, tl!("Glow")));
+    });
     false
 }
 
@@ -1062,12 +1066,12 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     ui.add_space(4.0);
     if sim.kind.is_solver() {
-        egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
+        crate::theme::Section::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
     } else if matches!(sim.kind, SimKind::Force(_)) {
         ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::text_dim()).small());
     }
     // A key scope as in Properties: a keyable setting (a force's strength) gets its key marker.
-    egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Settings")).default_open(true).show(ui, |ui| {
         crate::key_marker::begin(app, ui, sim_id);
         kind_fields(app, ui, sim_id, &sim);
         crate::key_marker::end(app, ui);

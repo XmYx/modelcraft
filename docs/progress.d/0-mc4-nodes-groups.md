@@ -1,0 +1,1 @@
+| 2026-12-03 | Node groups in every node editor: Ctrl+G frames the selection under a title bar, Enter collapses it to one box, F2 renames, arrows and drags move it whole, Ctrl+Shift+G takes it apart; saved in material and attribute graphs (`attr_graph group`, `ungroup`, `set_group`), a group object in Scene Nodes; kittest by keyboard |

@@ -20,6 +20,7 @@ pub mod live;
 pub mod preset;
 pub mod project;
 pub mod stroke;
+pub mod topo_sym;
 
 use glam::Vec3;
 use modelcraft_mesh::PolyMesh;
@@ -29,6 +30,7 @@ pub use brush::{BrushKind, BrushSettings, Dab, Falloff, Stamp, Stroke, Symmetry}
 pub use bvh::Bvh;
 pub use groups::ScreenRegion;
 pub use stroke::{DabMaker, DabOut, StrokeMode};
+pub use topo_sym::{TopoPairs, TopoSeed, TopoSymError};
 
 /// Vertices per dirty chunk (a GPU upload unit).
 pub const CHUNK: usize = 4096;
@@ -64,7 +66,12 @@ pub struct SculptMesh {
     pictures: alpha::Pictures,
     /// Where the Restore brush brings vertices back to: one position per vertex, or none.
     pub(crate) morph: Option<std::sync::Arc<Vec<Vec3>>>,
+    /// The last topological pairing asked for: its seed, the triangle revision it was found on,
+    /// and the pairing or why there is none.
+    topo_pairs: Option<TopoCache>,
 }
+
+type TopoCache = (TopoSeed, u64, Result<std::sync::Arc<TopoPairs>, TopoSymError>);
 
 /// Who is next to whom: packed lists while the triangles are fixed, growable ones once live
 /// detail starts changing them.
@@ -133,6 +140,10 @@ struct StrokeState {
     reach: std::collections::HashMap<u32, f32>,
     /// Set once live detail has split something in this stroke.
     topo: Option<live::TopoStart>,
+    /// Topological symmetry for this stroke, and the mirrored moves of what the current dab
+    /// moved (partner vertex, displacement).
+    pairs: Option<std::sync::Arc<TopoPairs>>,
+    topo_moves: Vec<(u32, Vec3)>,
 }
 
 fn csr(n: usize, lists: impl Iterator<Item = (u32, u32)>) -> (Vec<u32>, Vec<u32>) {
@@ -195,6 +206,7 @@ impl SculptMesh {
             stroke: None,
             pictures: alpha::Pictures::default(),
             morph: None,
+            topo_pairs: None,
         };
         s.recompute_all_normals();
         s
@@ -400,7 +412,86 @@ impl SculptMesh {
         if !self.hidden.is_empty() {
             brush.live_detail = None;
         }
-        self.stroke = Some(StrokeState { brush, original: Default::default(), grabbed: Vec::new(), dabs: Vec::new(), reach: Default::default(), topo: None });
+        // Topological symmetry needs the triangles the pairing was found on: no live detail.
+        // Without a pairing the stroke falls back to the mirrors (the same on every replay).
+        let pairs = brush.symmetry.topo.and_then(|seed| self.topo_pairs(seed).ok());
+        if pairs.is_some() {
+            brush.live_detail = None;
+        }
+        self.stroke = Some(StrokeState {
+            brush,
+            original: Default::default(),
+            grabbed: Vec::new(),
+            dabs: Vec::new(),
+            reach: Default::default(),
+            topo: None,
+            pairs,
+            topo_moves: Vec::new(),
+        });
+    }
+
+    /// The topological pairing walked from `seed` over the current faces. It is found once per
+    /// seed and triangle revision: live detail changing the triangles makes it be found again
+    /// (and usually fail, since splits are rarely symmetric).
+    pub fn topo_pairs(&mut self, seed: TopoSeed) -> Result<std::sync::Arc<TopoPairs>, TopoSymError> {
+        if let Some((s, rev, result)) = &self.topo_pairs
+            && *s == seed
+            && *rev == self.topo_rev
+        {
+            return result.clone();
+        }
+        let result = self.face_mesh().and_then(|mesh| topo_sym::find_pairs(&mesh, seed)).map(std::sync::Arc::new);
+        self.topo_pairs = Some((seed, self.topo_rev, result.clone()));
+        result
+    }
+
+    /// The pairing found last, while it still fits the triangles.
+    pub fn cached_topo_pairs(&self) -> Option<std::sync::Arc<TopoPairs>> {
+        match &self.topo_pairs {
+            Some((_, rev, Ok(p))) if *rev == self.topo_rev => Some(std::sync::Arc::clone(p)),
+            _ => None,
+        }
+    }
+
+    /// Find a pairing from the edge between `edge`'s vertices (lying on the mirror plane, else
+    /// crossing it), or with no edge from one found on the plane across `axis` (0 X, 1 Y, 2 Z)
+    /// through the object's origin. The result is kept for strokes naming its seed.
+    pub fn find_topo_pairs(&mut self, edge: Option<(u32, u32)>, axis: usize) -> Result<std::sync::Arc<TopoPairs>, TopoSymError> {
+        let mesh = self.face_mesh()?;
+        let pairs = match edge {
+            Some((a, b)) => topo_sym::find_pairs_from_edge(&mesh, a, b),
+            None => topo_sym::find_pairs_on_plane(&mesh, &self.positions, axis),
+        }
+        .map(std::sync::Arc::new)?;
+        self.topo_pairs = Some((pairs.seed(), self.topo_rev, Ok(std::sync::Arc::clone(&pairs))));
+        Ok(pairs)
+    }
+
+    /// The faces as a half-edge mesh: the source polygons (put back together from their fan
+    /// triangles) while the triangles are the ones the session began with, the triangles once
+    /// live detail has changed them.
+    pub fn face_mesh(&self) -> Result<PolyMesh, TopoSymError> {
+        if self.topology_changed() || self.tri_face.len() != self.tris.len() {
+            return self.to_poly_mesh().map_err(|e| TopoSymError::Mesh(e.to_string()));
+        }
+        let mut polys: Vec<modelcraft_mesh::Polygon> = Vec::with_capacity(self.faces);
+        let mut cur: Option<(u32, Vec<u32>)> = None;
+        for (t, f) in self.tris.iter().zip(&self.tri_face) {
+            match &mut cur {
+                Some((cf, verts)) if *cf == *f && verts.first() == Some(&t[0]) && verts.last() == Some(&t[1]) => verts.push(t[2]),
+                _ => {
+                    if let Some((_, v)) = cur.take() {
+                        polys.push(modelcraft_mesh::Polygon::new(v));
+                    }
+                    cur = Some((*f, t.to_vec()));
+                }
+            }
+        }
+        if let Some((_, v)) = cur {
+            polys.push(modelcraft_mesh::Polygon::new(v));
+        }
+        let positions = self.positions.iter().map(|p| if p.is_finite() { *p } else { Vec3::ZERO }).collect();
+        PolyMesh::build(positions, polys).map(|(m, _)| m).map_err(|e| TopoSymError::Mesh(e.to_string()))
     }
 
     /// Apply one dab of the current stroke (does nothing outside a stroke).
@@ -439,6 +530,7 @@ impl SculptMesh {
         st.grabbed.clear();
         st.reach.clear();
         st.dabs.clear();
+        st.topo_moves.clear();
         self.stroke = Some(st);
         true
     }
