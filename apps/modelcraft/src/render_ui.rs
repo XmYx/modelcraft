@@ -17,7 +17,7 @@ use std::thread::JoinHandle;
 
 use egui::{Key, RichText};
 use modelcraft_engine::scene::ObjectId;
-use modelcraft_engine::scene::stage::{MAX_SIDE, OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{BucketOrder, MAX_BUCKET, MAX_SIDE, MAX_TIME_LIMIT, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ViewTransform};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::batch::{self, Frame, Job, Progress};
 use modelcraft_render::trace::Lighting;
@@ -106,11 +106,12 @@ pub enum Category {
     Passes,
     Region,
     Quality,
+    Sampling,
     Frames,
 }
 
 impl Category {
-    const ALL: [Category; 6] = [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Quality, Category::Frames];
+    const ALL: [Category; 7] = [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Quality, Category::Sampling, Category::Frames];
 
     fn label(self) -> String {
         match self {
@@ -119,6 +120,7 @@ impl Category {
             Category::Passes => tl!("Passes"),
             Category::Region => tl!("Region"),
             Category::Quality => tl!("Quality"),
+            Category::Sampling => tl!("Sampling"),
             Category::Frames => tl!("Frame Queue"),
         }
     }
@@ -537,6 +539,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                     .small(),
             );
         }
+        Category::Sampling => sampling_page(app, ui, c),
         Category::Frames => {
             ui.horizontal(|ui| {
                 let busy = app.render_ui.busy();
@@ -565,6 +568,73 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             }
         }
     }
+}
+
+fn bucket_order_label(o: BucketOrder) -> String {
+    match o {
+        BucketOrder::Spiral => tl!("Spiral from the centre"),
+        BucketOrder::Rows => tl!("Rows"),
+    }
+}
+
+/// Adaptive sampling, the time limit and buckets: how a render spends its samples.
+fn sampling_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    let r = ui
+        .checkbox(&mut c.adaptive, tl!("Adaptive sampling"))
+        .on_hover_text(tl!("Pixels stop taking samples once their noise is below the threshold; the sample count becomes the most a pixel takes."));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.adaptive, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Noise threshold"));
+            let r = ui.add(egui::DragValue::new(&mut c.noise_threshold).speed(0.001).range(0.0001..=1.0).max_decimals(4));
+            set_name(ui, &r, tl!("Noise threshold"));
+            commit(app, &r, c);
+        });
+        drag_u32(app, ui, c, tl!("Minimum samples"), 2..=65_536, |c| &mut c.min_samples);
+    });
+    ui.label(
+        RichText::new(tl!("The threshold is the relative error a pixel may keep: 0.01 is one percent. Lower is cleaner and slower."))
+            .color(theme::text_dim())
+            .small(),
+    );
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(tl!("Time limit (seconds)"));
+        let r = ui.add(egui::DragValue::new(&mut c.time_limit).speed(1.0).range(0.0..=MAX_TIME_LIMIT).max_decimals(1));
+        set_name(ui, &r, tl!("Time limit (seconds)"));
+        commit(app, &r, c);
+    });
+    ui.label(
+        RichText::new(tl!("0 is no limit. A render stops at the end of the pass running when the time is up; frames each get the limit."))
+            .color(theme::text_dim())
+            .small(),
+    );
+    ui.separator();
+    let r = ui
+        .checkbox(&mut c.buckets, tl!("Buckets"))
+        .on_hover_text(tl!("Render the picture square by square, each finished before the next starts. The picture is the same."));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.buckets, |ui| {
+        drag_u32(app, ui, c, tl!("Bucket size (pixels)"), MIN_BUCKET..=MAX_BUCKET, |c| &mut c.bucket_size);
+        ui.horizontal(|ui| {
+            ui.label(tl!("Bucket order"));
+            let r = egui::ComboBox::from_id_salt("render-bucket-order").selected_text(bucket_order_label(c.bucket_order)).show_ui(ui, |ui| {
+                for o in BucketOrder::ALL {
+                    ui.selectable_value(&mut c.bucket_order, o, bucket_order_label(o));
+                }
+            });
+            set_name(ui, &r.response, tl!("Bucket order"));
+            if c.bucket_order != app.doc.scene.render.bucket_order {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+                r.response.request_focus();
+            }
+        });
+    });
+    ui.label(RichText::new(tl!("These apply to the Render View and to frames written to files.")).color(theme::text_dim()).small());
 }
 
 /// The Render Settings window.
