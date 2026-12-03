@@ -1,0 +1,1 @@
+- The axis triad in each view's corner is a navigation aid: click an axis end (or Tab to it and press Enter) to look from that side, front, back, left, right, top or bottom; the centre returns to perspective.
