@@ -44,7 +44,15 @@ pub fn groups() -> Vec<Group> {
             items: DEFORMERS
                 .iter()
                 .map(|d| Action::AddDeformer(d))
-                .chain([crate::proc_ui::ProcAction::BindWrap, crate::proc_ui::ProcAction::PaintDeformerWeights].map(Action::Proc))
+                .chain(
+                    [
+                        crate::proc_ui::ProcAction::BindWrap,
+                        crate::proc_ui::ProcAction::BindWire,
+                        crate::proc_ui::ProcAction::PaintDeformerWeights,
+                        crate::proc_ui::ProcAction::EditLatticePoints,
+                    ]
+                    .map(Action::Proc),
+                )
                 .collect(),
         },
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
