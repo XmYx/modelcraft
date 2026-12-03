@@ -80,6 +80,8 @@ mod subsurface_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod texture_lod_tests;
+#[cfg(test)]
 mod toon_tests;
 #[cfg(test)]
 mod uniform_golden_tests;

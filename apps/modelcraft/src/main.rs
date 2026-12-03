@@ -195,6 +195,9 @@ mod menus;
 #[cfg(test)]
 mod menus_tests;
 mod mesh_tools;
+mod model_context;
+#[cfg(test)]
+mod model_context_tests;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
