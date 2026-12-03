@@ -89,6 +89,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
             drags.push(count(ui, &mut o.steps, 1..=MAX_STEPS, tl!("Steps")));
             discrete |= ui.checkbox(&mut o.cap_start, tl!("Cap at the start")).changed();
             discrete |= ui.checkbox(&mut o.cap_end, tl!("Cap at the end")).changed();
+            discrete |= crate::bevel_ui::fields(ui, id, &mut o.bevel, &mut drags, false);
         }
         SplineGen::Revolve(o) => {
             ui.horizontal(|ui| drags.push(drag(ui, &mut o.angle, 0.5, -360.0..=360.0, tl!("Angle"))));
@@ -145,7 +146,9 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &S
     }
     problems(app, ui, id);
     let hint = match generator {
-        SplineGen::Extrude(_) => tl!("Pushes the splines inside it along an axis. Splines inside other splines make holes."),
+        SplineGen::Extrude(_) => tl!(
+            "Pushes the splines inside it along an axis. Splines inside other splines make holes. A bevel width above 0 cuts the edges of the caps; it is narrowed where the outline is too thin for it."
+        ),
         SplineGen::Revolve(_) => tl!("Turns the splines inside it about an axis through the origin."),
         SplineGen::Loft(_) => tl!("Blends through the splines inside it, in order."),
         SplineGen::Sweep(_) => tl!("Moves the first spline inside it (the profile) along the second (the path)."),
@@ -172,7 +175,7 @@ fn nurbs_tolerance(ui: &mut egui::Ui, tolerance: &mut f32, drags: &mut Vec<egui:
 fn problems(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let e = app.doc.eval.evaluate(&app.doc.scene, id);
     ui.label(crate::tlf!("{count} faces", count = e.mesh.face_count()));
-    for err in &e.errors {
+    for err in e.errors.iter().chain(&e.warnings) {
         ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
     }
 }

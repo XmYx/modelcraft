@@ -1,0 +1,16 @@
+[package]
+name = "craft-render-farm"
+description = "Rendering one picture on several machines with the Craft render engine: nodes render separate ranges of the same sample sequence and a coordinator adds their films up, with a fingerprint check that every node renders the same scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-render-core = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }

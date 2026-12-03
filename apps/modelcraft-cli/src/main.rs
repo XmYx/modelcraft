@@ -5,6 +5,7 @@
 
 mod bake_cmd;
 mod bench_cmd;
+mod farm_cmd;
 mod fonts;
 mod hair_cmd;
 #[cfg(test)]
@@ -82,10 +83,11 @@ line) makes them skip the replay too and save without a history.
 
 fn usage() -> String {
     format!(
-        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
+        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
         script_cmd::USAGE,
         macro_cmd::USAGE,
         render_cmd::USAGE,
+        farm_cmd::USAGE,
         viewport_cmd::USAGE,
         bench_cmd::USAGE,
         bake_cmd::USAGE,
@@ -356,7 +358,12 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
         "batch-script" => script_cmd::batch(a, load, save),
         "render" => {
             let out = flag(a, "-o").ok_or_else(|| format!("missing -o <out.png>\n\n{}", render_cmd::USAGE))?;
-            let report = render_cmd::run(arg(a, 0, "file or builtin:NAME")?, &out, &render_cmd::parse(a)?, load_read_only)?;
+            let source = arg(a, 0, "file or builtin:NAME")?;
+            let report = if a.iter().any(|x| x == "--nodes") {
+                farm_cmd::run(source, &out, a, &render_cmd::parse(a)?)?
+            } else {
+                render_cmd::run(source, &out, &render_cmd::parse(a)?, load_read_only)?
+            };
             println!("{report}");
             Ok(())
         }
@@ -366,6 +373,7 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             println!("{report}");
             Ok(())
         }
+        "render-node" => farm_cmd::node(a),
         "serve" => serve(positional(a), flag(a, "--port").map(|p| p.parse::<u16>().map_err(|e| format!("--port: {e}"))).transpose()?),
         "call" => {
             let method = arg(a, 0, "method")?;
@@ -526,6 +534,8 @@ fn info(d: &mut Document) {
         }
     }
     let order = d.scene.tree_order();
+    let ids: Vec<_> = order.iter().map(|(id, _)| *id).collect();
+    d.eval.prepare(&d.scene, &ids);
     for (id, depth) in order {
         let Some(o) = d.scene.get(id).cloned() else { continue };
         let e = d.eval.evaluate(&d.scene, id);
@@ -547,6 +557,7 @@ fn info(d: &mut Document) {
 
 fn validate(d: &mut Document) -> Result<(), String> {
     let ids: Vec<_> = d.scene.objects().iter().map(|o| o.id).collect();
+    d.eval.prepare(&d.scene, &ids);
     let mut bad = 0;
     for id in ids {
         let e = d.eval.evaluate(&d.scene, id);
@@ -985,6 +996,7 @@ fn bench(polys: u32, dabs: usize) -> Result<(), String> {
                             patch_tint: false,
                             uv_checker: false,
                             roughness: 0.5,
+                            texture: None,
                         }],
                         lines: &[],
                         overlay: &[],
