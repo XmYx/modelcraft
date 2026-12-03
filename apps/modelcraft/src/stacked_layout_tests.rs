@@ -20,7 +20,8 @@ fn focused_label(h: &Harness<'static, ModelApp>) -> Option<String> {
 /// Press `key` until the focused widget is `label` (at most 40 presses).
 fn move_to(h: &mut Harness<'static, ModelApp>, key: Key, label: &str) {
     for _ in 0..40 {
-        if focused_label(h).as_deref() == Some(label) {
+        // An entry's name starts with its label; a shortcut may follow.
+        if focused_label(h).is_some_and(|l| l.starts_with(label)) {
             return;
         }
         h.key_press(key);
