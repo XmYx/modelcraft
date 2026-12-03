@@ -24,6 +24,7 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
             name: tl!("Add Geometry"),
             items: vec![
                 Action::Extrude,
+                Action::ExtrudeAlongSpline,
                 Action::Inset,
                 Action::Bevel,
                 Action::Bridge,

@@ -926,6 +926,7 @@ impl ModelApp {
             Anim(a) => crate::anim_ui::act(self, a),
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
+            Nurbs(a) => crate::nurbs_ui::act(self, a),
             Stage(a) => crate::stage_ui::act(self, a),
             Render(a) => crate::render_ui::act(self, ctx, a),
             Bake(a) => crate::bake_ui::act(self, ctx, a),
@@ -1051,6 +1052,7 @@ impl ModelApp {
                 self.run(Command::AddGroup { name: None });
             }
             Extrude => crate::modeling_ui::extrude(self),
+            ExtrudeAlongSpline => crate::modeling_ui::extrude_along_spline(self, None),
             Inset => self.face_op(|f, p| StepOp::Inset { faces: f, amount: p.inset }),
             Bevel => crate::modeling_ui::bevel(self),
             LoopCut => crate::modeling_ui::loop_cut(self),
@@ -1149,6 +1151,10 @@ impl ModelApp {
             }
             ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
+            StackedLayout => {
+                *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
+                self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
