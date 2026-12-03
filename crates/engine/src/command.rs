@@ -362,6 +362,26 @@ pub enum Command {
         id: ObjectId,
         thickness: f32,
     },
+    /// Extrude the faces `faces` of the mesh object `id` along the spline object `spline` (its
+    /// first curve, as placed in the scene): the curve is taken into the mesh's space, its start
+    /// is put on the centre of the faces, and it is stored in an Extrude Along Spline history step
+    /// (so the step replays without the spline), resampled to `segments` rings. `twist`
+    /// (degrees) and `taper` (end scale) are spread along it by length.
+    ExtrudeAlongSpline {
+        id: ObjectId,
+        faces: Vec<u32>,
+        spline: ObjectId,
+        #[serde(default = "eight")]
+        segments: u32,
+        #[serde(default)]
+        twist: f32,
+        #[serde(default = "one_f32")]
+        taper: f32,
+        #[serde(default = "yes")]
+        caps: bool,
+        #[serde(default)]
+        individual: bool,
+    },
     /// Give the mesh object `id` the UVs of the mesh object `source`: each corner takes the UV at
     /// the closest point of the source's surface (in world space, so the objects may sit
     /// anywhere), as a history step on `id`. `max_distance` is in world units; corners further
@@ -468,6 +488,11 @@ pub enum Command {
         #[serde(flatten)]
         mode: crate::trace::TraceMode,
     },
+    /// Simulate the clones of the generator holding Dynamics clone modifier `id` as rigid bodies
+    /// over the playback range and bake the motion into the modifier ([`crate::clone_dynamics`]).
+    SimulateClones {
+        id: ObjectId,
+    },
     /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
     /// ([`crate::attr_graph::GraphCommand`]).
     AttrGraph(crate::attr_graph::GraphCommand),
@@ -490,6 +515,14 @@ fn two() -> u32 {
     2
 }
 
+fn eight() -> u32 {
+    8
+}
+
+fn one_f32() -> f32 {
+    1.0
+}
+
 fn yes() -> bool {
     true
 }
@@ -508,6 +541,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_deformer",
         "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
     ),
+    ("simulate_clones", "Simulate a clone generator's clones as rigid bodies over the playback range into its Dynamics clone modifier: id"),
     (
         "trace_clones",
         "Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now)",
@@ -582,6 +616,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (
         "transfer_attributes",
         "Give a mesh the point positions and/or normals of another, as history steps: id, source, positions?, normals?, sample? (closest, order), max_distance?",
+    ),
+    (
+        "extrude_along_spline",
+        "Extrude faces along a spline object's curve, as a history step: id, faces, spline, segments? (8), twist? (degrees), taper? (end scale, 1), caps?, individual?",
     ),
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
@@ -698,6 +736,7 @@ impl Command {
             Command::SculptProject { .. } => "Project detail".into(),
             Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
+            Command::ExtrudeAlongSpline { .. } => "Extrude along spline".into(),
             Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
             Command::SetPositions { .. } => "Set positions".into(),
@@ -715,6 +754,7 @@ impl Command {
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
             Command::TraceClones { .. } => "Trace clones".into(),
+            Command::SimulateClones { .. } => "Simulate clones".into(),
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
             Command::Link(c) => c.label(),

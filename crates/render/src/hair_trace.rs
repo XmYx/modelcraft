@@ -5,7 +5,7 @@
 //! hair object's base colour and its roughness drives both the longitudinal and the azimuthal
 //! roughness of the fibre model (`craft_render_core::hair`). Rendering is capped at
 //! [`MAX_RENDER_STRANDS`] strands per hair object (a prefix of the groom, so a thinner but
-//! unbiased subset); the GPU path tracer does not render hair yet and the CPU one is used.
+//! unbiased subset); the CPU and the GPU path tracer render it with the same fibre model.
 
 use craft_render_core::hair::HairParams;
 use craft_render_core::{SceneBuilder, SceneError};
@@ -118,12 +118,18 @@ mod tests {
     }
 
     #[test]
-    fn the_gpu_path_tracer_declines_hair_so_the_cpu_is_used() {
-        let scene = head_with_hair(50);
-        let exported = export_scene(&scene, &mut modelcraft_scene::Evaluator::default(), &Camera::default(), &options()).unwrap();
+    fn the_gpu_path_tracer_renders_hair_like_the_cpu() {
+        let scene = head_with_hair(400);
+        let cam = Camera { distance: 5.0, ..Camera::default() };
+        let exported = export_scene(&scene, &mut modelcraft_scene::Evaluator::default(), &cam, &options()).unwrap();
         let _turn = crate::gpu::test_turn();
         let Some(ctx) = craft_render_gpu::GpuContext::new() else { return };
-        let r = craft_render_gpu::GpuRenderer::new(&ctx, &exported, RenderSettings::default());
-        assert!(matches!(r, Err(craft_render_gpu::GpuError::Unsupported(_))));
+        let settings = RenderSettings { width: 32, height: 32, seed: 3, ..RenderSettings::default() };
+        let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &exported, settings).unwrap();
+        r.render(&ctx, 32).unwrap();
+        let g = r.film(&ctx).unwrap();
+        let c = render_image(Arc::new(exported), settings, 32).unwrap();
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
     }
 }

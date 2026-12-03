@@ -171,7 +171,23 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     #[serde(default)]
     next_id: NodeId,
+    /// Groups of nodes in the editor (layout only, like a node's place): each node in at most one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<NodeGroup>,
 }
+
+/// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeGroup {
+    pub id: u32,
+    pub title: String,
+    pub nodes: Vec<NodeId>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+/// Most groups in a graph.
+pub const MAX_GROUPS: usize = 64;
 
 /// A canvas position kept in range, or `None` for one that is not a number.
 fn clamp_pos(p: [f32; 2]) -> Option<[f32; 2]> {
@@ -303,8 +319,19 @@ impl Graph {
         let mut kind = kind;
         sanitize(&mut kind);
         let inputs = vec![None; kind.inputs().len()];
-        self.nodes.push(Node { id, name: kind.title().to_string(), kind, inputs, pos: None });
+        let name = self.unique_name(kind.title());
+        self.nodes.push(Node { id, name, kind, inputs, pos: None });
         Ok(id)
+    }
+
+    /// `base`, or `base 2`, `base 3`… so no two nodes share a name (screen readers tell nodes
+    /// apart by name).
+    fn unique_name(&self, base: &str) -> String {
+        let taken = |n: &str| self.nodes.iter().any(|x| x.name == n);
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..=MAX_NODES + 1).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
     }
 
     /// Put a node at `pos` on the editor's canvas (clamped to [`MAX_POS`]; `None` or a
@@ -313,6 +340,60 @@ impl Graph {
         let i = self.index(id).ok_or(GraphError::NoNode(id))?;
         self.nodes[i].pos = pos.and_then(clamp_pos);
         Ok(())
+    }
+
+    /// Copies of the nodes `ids` for a later [`Graph::paste`]: inputs that come from outside
+    /// the copied nodes are cut, and the surface node is left out (a graph has one).
+    pub fn copy(&self, ids: &[NodeId]) -> Vec<Node> {
+        let keep: HashSet<NodeId> = ids.iter().copied().filter(|i| self.get(*i).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))).collect();
+        self.nodes
+            .iter()
+            .filter(|n| keep.contains(&n.id))
+            .map(|n| {
+                let mut c = n.clone();
+                for i in &mut c.inputs {
+                    if i.is_some_and(|f| !keep.contains(&f)) {
+                        *i = None;
+                    }
+                }
+                c
+            })
+            .collect()
+    }
+
+    /// Add copies of `clip` (from [`Graph::copy`]) with new ids, their links among themselves
+    /// kept: the top left of their places at `at`, or 40 units down and right of where they were
+    /// when `at` is `None` (a duplicate). Everything is added or nothing. Returns the new ids in
+    /// the order of `clip`.
+    pub fn paste(&mut self, clip: &[Node], at: Option<[f32; 2]>) -> Result<Vec<NodeId>, GraphError> {
+        if self.nodes.len().saturating_add(clip.len()) > MAX_NODES {
+            return Err(GraphError::TooManyNodes);
+        }
+        let corner = clip.iter().filter_map(|n| n.pos).fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
+        let shift = match (at, corner) {
+            (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
+            _ => [40.0, 40.0],
+        };
+        let mut g = self.clone();
+        let mut ids = Vec::with_capacity(clip.len());
+        for n in clip {
+            // Named before it is added, so the new node does not count against its own name.
+            let name = g.unique_name(&n.name);
+            let id = g.add(n.kind.clone())?;
+            g.rename(id, &name)?;
+            g.place(id, n.pos.map(|p| [p[0] + shift[0], p[1] + shift[1]]))?;
+            ids.push(id);
+        }
+        let map: HashMap<NodeId, NodeId> = clip.iter().map(|n| n.id).zip(ids.iter().copied()).collect();
+        for (n, id) in clip.iter().zip(&ids) {
+            for (port, from) in n.inputs.iter().enumerate() {
+                if let Some(f) = from.and_then(|f| map.get(&f)) {
+                    g.link(*id, port, Some(*f))?;
+                }
+            }
+        }
+        *self = g;
+        Ok(ids)
     }
 
     /// Whether the two graphs make the same maps: the same nodes, settings and links, wherever
@@ -399,6 +480,10 @@ impl Graph {
             return Err(GraphError::Invalid("the surface node stays".into()));
         }
         self.nodes.remove(i);
+        for g in &mut self.groups {
+            g.nodes.retain(|n| *n != id);
+        }
+        self.groups.retain(|g| !g.nodes.is_empty());
         for n in &mut self.nodes {
             for l in &mut n.inputs {
                 if *l == Some(id) {
@@ -472,6 +557,60 @@ impl Graph {
             }
             n.pos = n.pos.and_then(clamp_pos);
         }
+        self.tidy_groups();
+    }
+
+    /// Groups kept to [`MAX_GROUPS`], with members that exist, each node in one group at most,
+    /// titles of at most 64 characters and unique ids; empty groups go.
+    fn tidy_groups(&mut self) {
+        let live: HashSet<NodeId> = self.nodes.iter().map(|n| n.id).collect();
+        let mut taken: HashSet<NodeId> = HashSet::new();
+        let mut ids: HashSet<u32> = HashSet::new();
+        self.groups.truncate(MAX_GROUPS);
+        for g in &mut self.groups {
+            g.nodes.retain(|n| live.contains(n) && taken.insert(*n));
+            if g.title.chars().count() > 64 {
+                g.title = g.title.chars().take(64).collect();
+            }
+        }
+        self.groups.retain(|g| !g.nodes.is_empty() && ids.insert(g.id));
+    }
+
+    /// Put `ids` in a new group called `title` (out of any group they were in). Returns its id.
+    pub fn group(&mut self, ids: &[NodeId], title: &str) -> Result<u32, GraphError> {
+        let ids: Vec<NodeId> = ids.iter().copied().filter(|i| self.get(*i).is_some()).collect();
+        if ids.is_empty() {
+            return Err(GraphError::Invalid("no nodes to group".into()));
+        }
+        for g in &mut self.groups {
+            g.nodes.retain(|n| !ids.contains(n));
+        }
+        self.groups.retain(|g| !g.nodes.is_empty());
+        if self.groups.len() >= MAX_GROUPS {
+            return Err(GraphError::Invalid(format!("a graph holds at most {MAX_GROUPS} groups")));
+        }
+        let id = self.groups.iter().map(|g| g.id).max().map_or(1, |m| m.saturating_add(1));
+        self.groups.push(NodeGroup { id, title: title.chars().take(64).collect(), nodes: ids, collapsed: false });
+        Ok(id)
+    }
+
+    /// Dissolve a group; its nodes stay.
+    pub fn ungroup(&mut self, id: u32) -> Result<(), GraphError> {
+        let before = self.groups.len();
+        self.groups.retain(|g| g.id != id);
+        if self.groups.len() == before { Err(GraphError::Invalid(format!("no group {id}"))) } else { Ok(()) }
+    }
+
+    /// Collapse a group or open it, or give it a new title.
+    pub fn set_group(&mut self, id: u32, collapsed: Option<bool>, title: Option<&str>) -> Result<(), GraphError> {
+        let g = self.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| GraphError::Invalid(format!("no group {id}")))?;
+        if let Some(c) = collapsed {
+            g.collapsed = c;
+        }
+        if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            g.title = t.chars().take(64).collect();
+        }
+        Ok(())
     }
 
     /// The order nodes are worked out in to make `targets`: every node a target needs, each once,
@@ -894,11 +1033,13 @@ struct StoredGraph {
     nodes: Vec<Node>,
     #[serde(default)]
     next_id: NodeId,
+    #[serde(default)]
+    groups: Vec<NodeGroup>,
 }
 
 impl From<StoredGraph> for Graph {
     fn from(s: StoredGraph) -> Graph {
-        let mut g = Graph { nodes: s.nodes, next_id: s.next_id };
+        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups };
         g.sanitize();
         g
     }
@@ -1253,5 +1394,73 @@ mod tests {
         let mut edited = g.clone();
         edited.set(noise, NodeKind::Noise { scale: 2.0, detail: 3, roughness: 0.5, seed: 7 }).unwrap();
         assert!(!edited.same_output(&g) && key(&edited) != key(&g), "a setting is output");
+    }
+
+    #[test]
+    fn copied_nodes_paste_with_new_ids_their_own_links_and_a_shifted_place() {
+        let mut g = noisy_roughness();
+        let surface = g.surface().unwrap().id;
+        let noise = g.nodes[1].id;
+        let ramp = g.add(NodeKind::Ramp { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])] }).unwrap();
+        g.link(ramp, 0, Some(noise)).unwrap();
+        g.place(noise, Some([100.0, 50.0])).unwrap();
+        g.place(ramp, Some([300.0, 80.0])).unwrap();
+        // The surface is never copied; a link from outside the copy is cut.
+        let clip = g.copy(&[surface, ramp]);
+        assert_eq!(clip.len(), 1);
+        assert_eq!(clip[0].inputs, vec![None]);
+        let clip = g.copy(&[noise, ramp]);
+        let before = g.nodes.len();
+        let ids = g.paste(&clip, Some([0.0, 0.0])).unwrap();
+        assert_eq!(g.nodes.len(), before + 2);
+        assert!(ids.iter().all(|i| *i != noise && *i != ramp));
+        assert_eq!(g.get(ids[1]).unwrap().inputs, vec![Some(ids[0])], "the link between the copies is kept");
+        assert_eq!(g.get(ids[0]).unwrap().pos, Some([0.0, 0.0]), "the top left goes where it was pasted");
+        assert_eq!(g.get(ids[1]).unwrap().pos, Some([200.0, 30.0]));
+        assert_eq!(g.get(ids[0]).unwrap().name, "Noise 2", "copies get names of their own");
+        let names: HashSet<&str> = g.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names.len(), g.nodes.len(), "no two nodes share a name");
+        // A duplicate sits beside the originals.
+        let dup = g.paste(&g.copy(&[noise]), None).unwrap();
+        assert_eq!(g.get(dup[0]).unwrap().pos, Some([140.0, 90.0]));
+        g.validate().unwrap();
+        // Past the node cap nothing is added.
+        let many: Vec<Node> = (0..MAX_NODES).map(|_| clip[0].clone()).collect();
+        let n = g.nodes.len();
+        assert_eq!(g.paste(&many, None), Err(GraphError::TooManyNodes));
+        assert_eq!(g.nodes.len(), n);
+    }
+
+    #[test]
+    fn groups_hold_each_node_once_follow_node_deletion_and_survive_files() {
+        let mut g = noisy_roughness();
+        let noise = g.nodes[1].id;
+        let ramp = g.add(NodeKind::Ramp { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])] }).unwrap();
+        let a = g.group(&[noise, ramp], "Pattern").unwrap();
+        let b = g.group(&[ramp, 999], "Just the ramp").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(g.groups[0].nodes, vec![noise], "a node moves to its new group");
+        assert_eq!(g.groups[1].nodes, vec![ramp], "nodes that do not exist are left out");
+        g.set_group(b, Some(true), Some("  Ramp  ")).unwrap();
+        assert!(g.groups[1].collapsed && g.groups[1].title == "Ramp");
+        let plain = Graph { groups: Vec::new(), ..g.clone() };
+        assert!(g.same_output(&plain), "groups never change the maps");
+        g.remove(ramp).unwrap();
+        assert_eq!(g.groups.len(), 1, "a group whose last node goes, goes too");
+        let json = serde_json::to_string(&g).unwrap();
+        let back: Graph = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, g);
+        // Hostile groups from a file: unknown nodes, a node twice, a duplicate id, a long title.
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v["groups"] = serde_json::json!([
+            {"id": 1, "title": "t".repeat(500), "nodes": [noise, 77, noise]},
+            {"id": 1, "title": "x", "nodes": [noise]}
+        ]);
+        let back: Graph = serde_json::from_value(v).unwrap();
+        assert_eq!(back.groups.len(), 1);
+        assert_eq!(back.groups[0].nodes, vec![noise]);
+        assert_eq!(back.groups[0].title.chars().count(), 64);
+        assert!(g.ungroup(a).is_ok() && g.groups.is_empty());
+        assert!(g.ungroup(a).is_err());
     }
 }
