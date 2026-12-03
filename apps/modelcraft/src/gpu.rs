@@ -8,7 +8,7 @@ use modelcraft_engine::SculptSession;
 use modelcraft_engine::mesh::PolyMesh;
 use modelcraft_render::buffers::LineVertex;
 use modelcraft_render::buffers::{self, MeshVertex};
-use modelcraft_render::gpu::{DrawItem, Frame, GpuMesh, Renderer, Target};
+use modelcraft_render::gpu::{DrawItem, Frame, GpuMesh, GpuTexture, Renderer, Target};
 use modelcraft_render::hair_gpu::{GpuHair, HairDraw};
 use modelcraft_render::subdiv_gpu::{GpuSubdivision, StencilTable};
 
@@ -22,6 +22,19 @@ pub struct DrawSpec {
     pub patch_tint: bool,
     pub uv_checker: bool,
     pub roughness: f32,
+    /// A colour texture from [`GpuState::texture_for`].
+    pub texture: Option<usize>,
+}
+
+/// Side of the texture a material graph's base colour is baked into for the viewport.
+pub const TEXTURE_SIDE: u32 = 256;
+/// Most material textures kept at once; further materials show their plain colour.
+pub const MAX_TEXTURES: usize = 64;
+
+fn linear_to_srgb8(v: f32) -> u8 {
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
 }
 
 /// One hair object to draw: its uploaded strands (`key`, see [`GpuState::hair`]), the emitter's
@@ -63,6 +76,9 @@ pub struct GpuState {
     /// shows (empty while every triangle is in patch 0).
     sculpt_view: (u64, Vec<f32>),
     hairs: HashMap<u64, HairEntry>,
+    /// Base-colour textures of material graphs, by the graph's address (kept alive here), with
+    /// the frame they were last used; `None` when the graph has no base-colour map.
+    textures: HashMap<usize, (Arc<modelcraft_engine::scene::matgraph::Graph>, Option<GpuTexture>, u64)>,
     /// Smooth Cages subdivided on the GPU, by object: the cage topology, the last cage drawn and
     /// the GPU's refined mesh.
     cages: HashMap<u64, CageEntry>,
@@ -83,6 +99,7 @@ impl GpuState {
             sculpt: None,
             sculpt_view: (0, Vec::new()),
             hairs: HashMap::new(),
+            textures: HashMap::new(),
             cages: HashMap::new(),
             frame: 0,
             upload_ms: 0.0,
@@ -97,6 +114,30 @@ impl GpuState {
         self.meshes.retain(|_, (_, _, used)| f.saturating_sub(*used) < 30);
         self.hairs.retain(|_, e| f.saturating_sub(e.used) < 30);
         self.cages.retain(|_, e| f.saturating_sub(e.used) < 30);
+        self.textures.retain(|_, e| f.saturating_sub(e.2) < 120);
+    }
+
+    /// The viewport texture of a material graph's base colour, baked at [`TEXTURE_SIDE`] the first
+    /// time the graph is seen (a changed graph is a new graph); `None` when the graph has no
+    /// base-colour map, cannot be compiled, or [`MAX_TEXTURES`] are in use.
+    pub fn texture_for(&mut self, graph: &Arc<modelcraft_engine::scene::matgraph::Graph>) -> Option<usize> {
+        let key = Arc::as_ptr(graph) as usize;
+        let f = self.frame;
+        if let Some(e) = self.textures.get_mut(&key) {
+            e.2 = f;
+            return e.1.as_ref().map(|_| key);
+        }
+        if self.textures.len() >= MAX_TEXTURES {
+            return None;
+        }
+        let map = graph.compile(TEXTURE_SIDE, &modelcraft_render::trace::FileImages::default()).ok().and_then(|c| c.base_color);
+        let texture = map.and_then(|m| {
+            let rgba: Vec<u8> = m.rgb.iter().flat_map(|c| [linear_to_srgb8(c[0]), linear_to_srgb8(c[1]), linear_to_srgb8(c[2]), 255]).collect();
+            self.renderer.texture(&self.rs.device, &self.rs.queue, m.width, m.height, &rgba)
+        });
+        let found = texture.is_some();
+        self.textures.insert(key, (graph.clone(), texture, f));
+        found.then_some(key)
     }
 
     /// Make sure the strands of hair object `key` at revision `rev` are uploaded, at least `wanted`
@@ -226,7 +267,7 @@ impl GpuState {
         hair: &[HairSpec],
     ) -> Option<egui::TextureId> {
         self.target(view, size)?;
-        let GpuState { renderer, targets, meshes, sculpt, hairs, cages, rs, .. } = self;
+        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, cages, rs, .. } = self;
         let (target, id) = targets.get(&view)?;
         let draws = specs
             .iter()
@@ -245,6 +286,7 @@ impl GpuState {
                     patch_tint: s.patch_tint,
                     uv_checker: s.uv_checker,
                     roughness: s.roughness,
+                    texture: s.texture.and_then(|k| textures.get(&k)).and_then(|e| e.1.as_ref()),
                 })
             })
             .collect();

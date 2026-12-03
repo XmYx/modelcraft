@@ -13,10 +13,13 @@ pub mod bevel;
 pub mod boolean;
 pub mod bridge;
 pub mod bvh;
+pub mod cap_bevel;
 pub mod coil;
 pub mod connect;
 pub mod cut;
 pub mod decimate;
+#[cfg(test)]
+mod decimate_reference;
 pub mod deform;
 pub mod edit;
 pub mod extrude;

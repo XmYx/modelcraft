@@ -56,7 +56,9 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     }
                 });
                 ui.menu_button(tl!("Export"), |ui| {
-                    for a in [Action::ExportGlb, Action::ExportObj, Action::ExportStl, Action::ExportFbx, Action::Export3mf, Action::ExportUsda] {
+                    for a in
+                        [Action::ExportGlb, Action::ExportObj, Action::ExportStl, Action::ExportFbx, Action::Export3mf, Action::ExportUsda, Action::ExportAbc]
+                    {
                         action_button(app, ui, a);
                     }
                 });
@@ -1347,6 +1349,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
     crate::pose_ui::show(app, ctx);
+    crate::sequencer_ui::show(app, ctx);
     crate::capture_ui::show(app, ctx);
     crate::picture_viewer::show(app, ctx);
     crate::script_ui::show(app, ctx);
