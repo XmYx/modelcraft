@@ -5,7 +5,8 @@
 //! [`Medium`] filling the grid's box: the smoke amount is the density (scattering grey light, with
 //! a little absorption, scaled by the simulation's render density), the flame amount is where it
 //! glows (scaled by its glow), and the heat is its temperature, from a dull red at no heat to a
-//! bright yellow-white at full heat, the glow coloured as a black body. Both grids store cells x
+//! bright yellow-white at full heat, the glow coloured as a black body and at its brightest at full
+//! heat. Both grids store cells x
 //! fastest, so the cache's order is the medium's.
 
 use std::sync::Arc;
@@ -17,8 +18,10 @@ use modelcraft_scene::{ObjectId, ObjectKind, Scene, SimKind};
 /// Kelvin of a cell with no heat, and the rise at full heat.
 pub const COLD_K: f32 = 600.0;
 pub const HOT_RISE_K: f32 = 1800.0;
-/// The temperature whose glow has the brightness the simulation's glow states.
-pub const REFERENCE_K: f32 = 1500.0;
+/// The temperature whose glow has the brightness the simulation's glow states: the hottest, so a
+/// flame is never brighter than its glow and cooler flame is dimmer and redder (visible black-body
+/// brightness falls far faster than temperature).
+pub const REFERENCE_K: f32 = COLD_K + HOT_RISE_K;
 
 /// The media of the visible smoke and fire simulations at the scene's frame, each with its object.
 /// Simulations without a bake are left out.

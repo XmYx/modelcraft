@@ -66,7 +66,7 @@ fn default_render_density() -> f32 {
 }
 
 fn default_glow() -> f32 {
-    6.0
+    1.0
 }
 
 impl Default for SmokeSettings {
