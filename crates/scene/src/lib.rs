@@ -37,6 +37,7 @@ pub mod point_deform;
 pub mod pose;
 pub mod rig;
 mod rle;
+pub mod shots;
 pub mod sim;
 pub mod snap;
 pub mod sound;
@@ -1254,6 +1255,9 @@ pub struct Scene {
     /// Attributes of several objects keyed together ([`character`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub character_sets: Vec<character::CharacterSet>,
+    /// The camera sequencer's shots ([`shots`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<shots::Shot>,
     /// Display and render layers ([`organize::DisplayLayer`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<DisplayLayer>,
@@ -1389,6 +1393,8 @@ impl Scene {
             s.name = s.name.chars().take(256).collect();
         }
         character::repair_all(&mut self.character_sets, |id| ids.contains(&id));
+        let cameras: std::collections::HashSet<ObjectId> = self.objects.iter().filter(|o| matches!(o.kind, ObjectKind::Camera { .. })).map(|o| o.id).collect();
+        shots::repair(&mut self.shots, |id| cameras.contains(&id));
         self.repair_organization();
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
@@ -1543,6 +1549,7 @@ impl Scene {
         for s in &mut self.character_sets {
             s.members.retain(|m| !doomed.contains(&m.object));
         }
+        self.shots.retain(|s| !doomed.contains(&s.camera));
         self.prune_organization();
         out
     }
