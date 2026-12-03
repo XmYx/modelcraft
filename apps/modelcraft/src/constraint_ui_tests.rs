@@ -179,3 +179,51 @@ fn constraints_formulas_and_driven_keys_from_properties() {
     let off = h.get_by_role_and_label(Role::CheckBox, "Parent constraint (As child)");
     assert_eq!(off.accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
 }
+
+#[test]
+fn a_driven_key_curve_is_edited_key_by_key_from_properties() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let lever = h.state().selection[0];
+    palette(&mut h, "Add Sphere");
+    let door = h.state().selection[0];
+    let key = |d: f64, v: f64| modelcraft_engine::RigCommand::SetDrivenKey {
+        driver: lever,
+        driver_path: "translate.y".into(),
+        target: door,
+        path: "rotate.y".into(),
+        driver_value: Some(d),
+        value: Some(v),
+    };
+    h.state_mut().doc.execute(modelcraft_engine::Command::Rig(key(0.0, 0.0))).unwrap();
+    h.state_mut().doc.execute(modelcraft_engine::Command::Rig(key(1.0, 90.0))).unwrap();
+    h.state_mut().select_only(door);
+    h.run();
+    let name = h.state().doc.scene.constraints.list()[0].name.clone();
+    h.get_by_role_and_label(Role::Image, &format!("{name} curve: 2 keys, driver 0 to 1, value 0 to 90"));
+    // The second key's value typed in: one undo step, and the door follows.
+    let undo = h.state().doc.undo.len();
+    set(&mut h, &format!("{name} key 2 value"), 45.0);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    let curve = |h: &Harness<'static, ModelApp>| match &h.state().doc.scene.constraints.list()[0].kind {
+        ConstraintKind::Driven { curve, .. } => curve.keys.iter().map(|k| (k.t, k.v)).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(curve(&h), vec![(0.0, 0.0), (1.0, 45.0)]);
+    // A key at the current pose: the lever moved to 2.
+    h.state_mut().doc.scene.edit(lever).unwrap().transform.translation.y = 2.0;
+    h.run();
+    let add = h.get_by_role_and_label(Role::Button, &format!("Key {name} at the current pose"));
+    add.focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(curve(&h).len(), 3, "{}", h.state().status);
+    // Removing the first key by keyboard.
+    h.get_by_role_and_label(Role::Button, &format!("Remove key 1 of {name}")).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(curve(&h).first().map(|k| k.0), Some(1.0));
+}

@@ -17,6 +17,9 @@ use crate::rig::{RigCommand, axis_index, invalid};
 /// Most frames one bake samples.
 pub const MAX_BAKE_FRAMES: usize = 100_000;
 
+/// Most keys a driven-key curve takes from one command.
+pub const MAX_DRIVEN_KEYS: usize = 1024;
+
 fn need(doc: &Document, id: ObjectId) -> Result<(), EngineError> {
     if doc.scene.get(id).is_some() { Ok(()) } else { Err(SceneError::NoObject(id).into()) }
 }
@@ -247,6 +250,31 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
                     *p = (*v != 0).then_some(ObjectId(*v));
                 }
             }
+            let target = c.target;
+            if let Some(slot) = doc.scene.constraints.get_mut(*id) {
+                *slot = c;
+            }
+            let _ = doc.scene.edit(target)?;
+            report(doc, out);
+        }
+        RigCommand::SetDrivenKeyCurve { id, keys } => {
+            let mut c = constraint(doc, *id)?;
+            let ConstraintKind::Driven { curve, .. } = &mut c.kind else { return invalid("only a driven key has a key curve") };
+            if keys.is_empty() || keys.len() > MAX_DRIVEN_KEYS {
+                return invalid(format!("a driven key has 1 to {MAX_DRIVEN_KEYS} keys"));
+            }
+            if keys.iter().flatten().any(|v| !v.is_finite()) {
+                return invalid("driven key values are numbers");
+            }
+            let mut points: Vec<(f64, f64)> = keys.iter().map(|[t, v]| (*t, *v)).collect();
+            points.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if points.windows(2).any(|w| w[0].0 == w[1].0) {
+                return invalid("two keys have the same driver value");
+            }
+            let mut next = Curve::from_points(&points);
+            next.pre = curve.pre;
+            next.post = curve.post;
+            *curve = Arc::new(next);
             let target = c.target;
             if let Some(slot) = doc.scene.constraints.get_mut(*id) {
                 *slot = c;

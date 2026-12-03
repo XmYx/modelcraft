@@ -183,6 +183,12 @@ pub enum RigCommand {
         #[serde(default)]
         value: Option<f64>,
     },
+    /// Replace the keys of driven-key constraint `id`: `[driver value, value]` pairs, at least
+    /// one, with distinct driver values (sorted here); the curve keeps its smooth tangents.
+    SetDrivenKeyCurve {
+        id: u32,
+        keys: Vec<[f64; 2]>,
+    },
     /// Drive `path` of `target` with a formula (an empty one removes it).
     SetExpression {
         target: ObjectId,
@@ -568,6 +574,7 @@ impl RigCommand {
             RigCommand::AddIk { .. } => "Add IK",
             RigCommand::SetDrivenKey { .. } => "Set driven key",
             RigCommand::SetExpression { .. } => "Set expression",
+            RigCommand::SetDrivenKeyCurve { .. } => "Driven key curve",
             RigCommand::SetConstraint { .. } => "Constraint settings",
             RigCommand::RemoveConstraint { .. } => "Remove constraint",
             RigCommand::MatchIk { .. } => "Match IK and FK",
@@ -636,6 +643,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::AddIk { .. }
         | RigCommand::SetDrivenKey { .. }
         | RigCommand::SetExpression { .. }
+        | RigCommand::SetDrivenKeyCurve { .. }
         | RigCommand::SetConstraint { .. }
         | RigCommand::RemoveConstraint { .. }
         | RigCommand::MatchIk { .. }
