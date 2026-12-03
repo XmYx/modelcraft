@@ -1097,7 +1097,35 @@ fn matrix_text(m: Mat4) -> String {
 /// unit. One `Xform` per item with its transform, a `Mesh` child where the item has a mesh, and
 /// a `UsdPreviewSurface` material per mesh under `/Materials`.
 pub fn write_in(items: &[Item], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
-    write_with(items, z_up, metres_per_unit, &Skip::default())
+    write_in_referencing(items, &[], z_up, metres_per_unit)
+}
+
+/// [`write_in`] where some items stand for other USD files: each `(item, asset path)` of
+/// `references` is written as its `Xform` with a `references` arc to that file (its default
+/// prim) and without the item's children, which the referenced file supplies. An asset path
+/// that USD text cannot hold (with `@`, a line break or a control character) is an error.
+pub fn write_in_referencing(items: &[Item], references: &[(usize, String)], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    let skip = Skip { references: reference_map(items, references)?, ..Skip::default() };
+    write_with(items, z_up, metres_per_unit, &skip)
+}
+
+/// Whether USD text can hold `path` as an asset path (`@path@`).
+pub fn is_writable_asset_path(path: &str) -> bool {
+    !path.is_empty() && path.len() <= 4096 && !path.contains('@') && !path.chars().any(char::is_control)
+}
+
+fn reference_map(items: &[Item], references: &[(usize, String)]) -> Result<HashMap<usize, String>> {
+    let mut out = HashMap::new();
+    for (i, path) in references {
+        if *i >= items.len() {
+            return Err(FormatError::Malformed(format!("USD: a reference names item {i} of {}", items.len())));
+        }
+        if !is_writable_asset_path(path) {
+            return Err(FormatError::Unsupported(format!("USD: the asset path {path:?} cannot be written")));
+        }
+        out.insert(*i, path.clone());
+    }
+    Ok(out)
 }
 
 /// What the base of a file with variants leaves for the variants to say: USD's local opinions
@@ -1107,6 +1135,23 @@ struct Skip {
     transform: std::collections::HashSet<usize>,
     points: std::collections::HashSet<usize>,
     color: std::collections::HashSet<usize>,
+    /// Items written as a reference to another file, with its asset path.
+    references: HashMap<usize, String>,
+}
+
+impl Skip {
+    /// Whether item `i` lies under a referenced item (the referenced file supplies it).
+    fn under_reference(&self, items: &[Item], i: usize) -> bool {
+        let mut at = items.get(i).and_then(|it| it.parent);
+        for _ in 0..=MAX_DEPTH {
+            let Some(p) = at else { return false };
+            if self.references.contains_key(&p) {
+                return true;
+            }
+            at = items.get(p).and_then(|it| it.parent);
+        }
+        false
+    }
 }
 
 fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> Result<Vec<u8>> {
@@ -1121,7 +1166,7 @@ fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> 
     let mut mat_names: HashMap<usize, String> = HashMap::new();
     let mut mats = String::new();
     for (i, it) in items.iter().enumerate() {
-        if it.mesh.as_ref().is_none_or(|m| m.face_count() == 0) {
+        if it.mesh.as_ref().is_none_or(|m| m.face_count() == 0) || skip.under_reference(items, i) {
             continue;
         }
         let name = format!("M{}_{}", i, ident(&it.name));
@@ -1172,7 +1217,15 @@ fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> 
                 let n = used.entry((it.parent, base.clone())).or_insert(0);
                 let name = if *n == 0 { base } else { format!("{base}_{n}") };
                 *n += 1;
-                let _ = writeln!(o, "{pad}def Xform \"{name}\"\n{pad}{{");
+                let reference = skip.references.get(&i);
+                match reference {
+                    Some(asset) => {
+                        let _ = writeln!(o, "{pad}def Xform \"{name}\" (\n{pad}    prepend references = @{asset}@\n{pad})\n{pad}{{");
+                    }
+                    None => {
+                        let _ = writeln!(o, "{pad}def Xform \"{name}\"\n{pad}{{");
+                    }
+                }
                 if !skip.transform.contains(&i) {
                     let _ = writeln!(o, "{pad}    matrix4d xformOp:transform = {}", matrix_text(it.transform.matrix()));
                 }
@@ -1181,7 +1234,9 @@ fn write_with(items: &[Item], z_up: bool, metres_per_unit: f32, skip: &Skip) -> 
                     mesh_prim(&mut o, mesh, mat_names.get(&i).map(String::as_str), d + 1, !skip.points.contains(&i));
                 }
                 stack.push(Step::Close(d));
-                if let Some(kids) = children.get(&Some(i)) {
+                if reference.is_none()
+                    && let Some(kids) = children.get(&Some(i))
+                {
                     stack.extend(kids.iter().rev().map(|k| Step::Open(*k, d + 1)));
                 }
             }
@@ -1228,6 +1283,18 @@ pub const MAX_VARIANTS: usize = 64;
 /// the base, because USD's local opinions are stronger than variant opinions; what a variant hides
 /// gets `visibility = "invisible"`. Items are matched by name path.
 pub fn write_variants(main: &[Item], variants: &[(String, Vec<Item>)], z_up: bool, metres_per_unit: f32) -> Result<Vec<u8>> {
+    write_variants_referencing(main, variants, &[], z_up, metres_per_unit)
+}
+
+/// [`write_variants`] with [`write_in_referencing`]'s references (items of `main`); what lies
+/// under a referenced item is left to the referenced file in every variant too.
+pub fn write_variants_referencing(
+    main: &[Item],
+    variants: &[(String, Vec<Item>)],
+    references: &[(usize, String)],
+    z_up: bool,
+    metres_per_unit: f32,
+) -> Result<Vec<u8>> {
     if variants.len() > MAX_VARIANTS {
         return Err(FormatError::Unsupported(format!("USD: at most {MAX_VARIANTS} variants are written")));
     }
@@ -1240,7 +1307,7 @@ pub fn write_variants(main: &[Item], variants: &[(String, Vec<Item>)], z_up: boo
             main_paths.iter().map(|mp| mp.as_ref().and_then(|mp| paths.iter().position(|p| p.as_ref() == Some(mp)))).collect()
         })
         .collect();
-    let mut skip = Skip::default();
+    let mut skip = Skip { references: reference_map(main, references)?, ..Skip::default() };
     for ((_, items), m) in variants.iter().zip(&matched) {
         for (i, j) in m.iter().enumerate() {
             let (Some(j), Some(a)) = (*j, main.get(i)) else { continue };
@@ -1286,6 +1353,9 @@ pub fn write_variants(main: &[Item], variants: &[(String, Vec<Item>)], z_up: boo
         names.push(v.clone());
         let mut body = String::new();
         for (i, path) in main_paths.iter().enumerate() {
+            if skip.under_reference(main, i) {
+                continue;
+            }
             let Some(rel) = path.as_deref().map(|p| p.trim_start_matches("/World/")) else { continue };
             let Some(it) = m.get(i).copied().flatten().and_then(|j| items.get(j)) else {
                 // Hidden in this variant (its parent, if also hidden, hides it already).

@@ -294,8 +294,15 @@ fn convert_out(name: &str, m: &PolyMesh, material: Option<usize>) -> cm::Mesh {
 
 /// Build the neutral scene for writing.
 fn neutral(items: &[Item]) -> cm::Scene {
+    neutral_indexed(items).0
+}
+
+/// [`neutral`], with the material index of each item (`None` for an item without a surface).
+fn neutral_indexed(items: &[Item]) -> (cm::Scene, Vec<Option<usize>>) {
     let mut s = cm::Scene::default();
+    let mut materials = Vec::with_capacity(items.len());
     for (i, it) in items.iter().enumerate() {
+        materials.push(it.mesh.as_ref().filter(|m| m.face_count() > 0).map(|_| s.materials.len()));
         let mesh = it.mesh.as_ref().filter(|m| m.face_count() > 0).map(|m| {
             s.materials.push(cm::Material {
                 name: format!("{} material", it.name),
@@ -318,7 +325,56 @@ fn neutral(items: &[Item]) -> cm::Scene {
             None => s.roots.push(i),
         }
     }
-    s
+    (s, materials)
+}
+
+/// Painted maps of one exported item, as PNG files for its glTF material
+/// ([`crate::paint_export`]). Rows run as glTF reads them (UV `(0, 0)` at the top left).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemMaps {
+    /// sRGB colour.
+    pub base_color: Option<Vec<u8>>,
+    /// Roughness in green, metallic in blue (glTF's packing).
+    pub metallic_roughness: Option<Vec<u8>>,
+    /// Tangent-space normal map.
+    pub normal: Option<Vec<u8>>,
+    /// sRGB emitted colour.
+    pub emissive: Option<Vec<u8>>,
+}
+
+/// Put `maps` (by item index) into the materials of `s`: each map an embedded PNG image, the
+/// factors it multiplies set to 1.
+fn attach_maps(s: &mut cm::Scene, materials: &[Option<usize>], maps: &[(usize, ItemMaps)]) {
+    for (item, m) in maps {
+        let Some(mi) = materials.get(*item).copied().flatten() else { continue };
+        let mut image = |name: &str, png: &Option<Vec<u8>>| -> Option<cm::TextureRef> {
+            let data = png.clone()?;
+            s.images.push(cm::Image { name: name.to_string(), uri: None, mime_type: Some("image/png".into()), data: Some(data) });
+            Some(cm::TextureRef { image: s.images.len() - 1, ..Default::default() })
+        };
+        let base = image("base colour", &m.base_color);
+        let mr = image("metallic roughness", &m.metallic_roughness);
+        let normal = image("normal", &m.normal);
+        let emissive = image("emission", &m.emissive);
+        let Some(mat) = s.materials.get_mut(mi) else { continue };
+        if let Some(t) = base {
+            mat.base_color = [1.0, 1.0, 1.0, mat.base_color[3]];
+            mat.base_color_texture = Some(t);
+        }
+        if let Some(t) = mr {
+            mat.metallic = 1.0;
+            mat.roughness = 1.0;
+            mat.metallic_roughness_texture = Some(t);
+        }
+        if let Some(t) = normal {
+            mat.normal_texture = Some(t);
+            mat.normal_scale = 1.0;
+        }
+        if let Some(t) = emissive {
+            mat.emissive = [1.0; 3];
+            mat.emissive_texture = Some(t);
+        }
+    }
 }
 
 /// Write items as GLB, OBJ or STL bytes. OBJ and STL have no hierarchy: meshes are written in
@@ -333,6 +389,22 @@ pub fn export(items: &[Item], kind: Kind) -> Result<Vec<u8>> {
 /// `variants` each variant's name and items (the same objects in the same order, as the scene
 /// exports with that variant applied).
 pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], convert: Convert) -> Result<Vec<u8>> {
+    export_usd_variants_referencing(main, variants, &[], convert)
+}
+
+/// USD text of `items` where each `(item, asset path)` of `references` is written as a reference
+/// to that file instead of its contents ([`crate::usd::write_in_referencing`]).
+pub fn export_usd_referencing(items: &[Item], references: &[(usize, String)], convert: Convert) -> Result<Vec<u8>> {
+    let z = convert.up == Up::Z;
+    let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
+    let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
+    let mut items = items.to_vec();
+    convert_roots(&mut items, Mat4::from_scale(Vec3::splat(1.0 / scale)) * axes);
+    crate::usd::write_in_referencing(&items, references, z, scale)
+}
+
+/// [`export_usd_variants`] with [`export_usd_referencing`]'s references (items of `main`).
+pub fn export_usd_variants_referencing(main: &[Item], variants: &[(String, Vec<Item>)], references: &[(usize, String)], convert: Convert) -> Result<Vec<u8>> {
     let z = convert.up == Up::Z;
     let axes = if z { z_to_y().inverse() } else { Mat4::IDENTITY };
     let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
@@ -345,7 +417,7 @@ pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], conv
         convert_roots(&mut items, c);
         vs.push((name.clone(), items));
     }
-    crate::usd::write_variants(&main, &vs, z, scale)
+    crate::usd::write_variants_referencing(&main, &vs, references, z, scale)
 }
 
 /// An Alembic archive of the same items at several frames ([`crate::abc_write::write_frames`]),
@@ -362,6 +434,11 @@ pub fn export_abc_frames(frames: &[Vec<Item>], fps: f64, start: f64, convert: Co
 }
 
 pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u8>> {
+    export_with_maps(items, kind, convert, &[])
+}
+
+/// [`export_with`], with painted maps for some items (by index); only GLB carries them.
+pub fn export_with_maps(items: &[Item], kind: Kind, convert: Convert, maps: &[(usize, ItemMaps)]) -> Result<Vec<u8>> {
     let mut items = items.to_vec();
     // 3MF is Z up unless the settings say otherwise; USD says its axis in the file.
     let z = convert.up == Up::Z || (kind == Kind::ThreeMf && convert.up == Up::Auto);
@@ -380,7 +457,11 @@ pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u
         Kind::Usda => crate::usd::write_in(items, z, scale),
         Kind::Abc => crate::abc_write::write_frames(&[items.to_vec()], 24.0, 0.0),
         Kind::Usdc => Err(FormatError::Unsupported("writing binary USD (.usdc); export .usda or .usdz".into())),
-        Kind::Glb => cm::gltf::write_glb(&neutral(items), &limits).map_err(mesh_err),
+        Kind::Glb => {
+            let (mut s, materials) = neutral_indexed(items);
+            attach_maps(&mut s, &materials, maps);
+            cm::gltf::write_glb(&s, &limits).map_err(mesh_err)
+        }
         Kind::Obj | Kind::Stl => {
             let world = flatten(items);
             let s = neutral(&world);

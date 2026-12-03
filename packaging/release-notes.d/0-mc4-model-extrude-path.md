@@ -1,0 +1,2 @@
+- Extrude Along Spline (Mesh ▸ Add Geometry and the command palette) sends the selected faces along a spline, with segments, a twist and a scale at the end; the path is kept in the history step, so the spline can be changed or deleted afterwards.
+- Extrude in vertex mode pulls each selected vertex out into a spike, with its width and height in the tool options.

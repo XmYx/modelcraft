@@ -1,0 +1,1 @@
+- Animated text: put a text inside a clone generator with the Pieces layout and its letters, words or lines become clones that clone modifiers move, turn, grow or delay one after another. It works on a fracture's pieces too.

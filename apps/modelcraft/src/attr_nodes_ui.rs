@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use egui::RichText;
 use modelcraft_engine::Command;
 use modelcraft_engine::attr_graph::GraphCommand;
-use modelcraft_engine::scene::attr_graph::{AttrGraph, Compare, Func, GraphLink, KINDS, MAX_LINKS, MAX_NODES, MathOp, NodeKind};
+use modelcraft_engine::scene::attr_graph::{AttrGraph, Compare, Func, GraphLink, KINDS, MAX_LINKS, MAX_NODES, MathOp, Measure, NodeKind, VecOp};
 use modelcraft_engine::scene::{ObjectId, Scene};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, Part};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -31,6 +31,29 @@ pub struct AttrNodesUi {
     /// Where each node sits (view only).
     pub positions: HashMap<u64, [f32; 2]>,
     had_focus: bool,
+    /// Nodes copied on the canvas: their settings, the links among them and their places.
+    pub clip: Option<Clip>,
+}
+
+/// Copied nodes, kept to paste.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub nodes: Vec<NodeKind>,
+    /// `[from, output, to, input]`, indices into `nodes`.
+    pub links: Vec<[usize; 4]>,
+    pub places: Vec<Option<[f32; 2]>>,
+}
+
+/// Copies of the nodes `ids` of `graph` and the links among them.
+fn copy(graph: &AttrGraph, ids: &[u64], positions: &HashMap<u64, [f32; 2]>) -> Clip {
+    let kept: Vec<u64> = graph.nodes.iter().map(|n| n.id).filter(|n| ids.contains(n)).collect();
+    let index = |id: u64| kept.iter().position(|k| *k == id);
+    let links = graph.links.iter().filter_map(|l| Some([index(l.from)?, l.output, index(l.to)?, l.input])).collect();
+    Clip {
+        nodes: kept.iter().filter_map(|id| graph.node(*id).map(|n| n.kind.clone())).collect(),
+        links,
+        places: kept.iter().map(|id| positions.get(id).copied()).collect(),
+    }
 }
 
 /// A node kind's label (our own words, `docs/feature-names.md`).
@@ -46,6 +69,9 @@ pub fn kind_label(kind: &str) -> String {
         "distance" => tl!("Distance"),
         "number" => tl!("Number"),
         "time" => tl!("Time"),
+        "read_vector" => tl!("Read Vector"),
+        "vector_math" => tl!("Vector Math"),
+        "vector_measure" => tl!("Vector Measure"),
         _ => kind.to_string(),
     }
 }
@@ -59,6 +85,23 @@ fn op_label(op: MathOp) -> String {
         MathOp::Minimum => tl!("Smaller"),
         MathOp::Maximum => tl!("Larger"),
         MathOp::Power => tl!("Power"),
+    }
+}
+
+fn vec_op_label(op: VecOp) -> String {
+    match op {
+        VecOp::Add => tl!("Add"),
+        VecOp::Subtract => tl!("Subtract"),
+        VecOp::Cross => tl!("Cross product"),
+        VecOp::Scale => tl!("Scale by a number"),
+        VecOp::Normalize => tl!("Length one"),
+    }
+}
+
+fn measure_label(m: Measure) -> String {
+    match m {
+        Measure::Length => tl!("Length"),
+        Measure::Dot => tl!("Dot product"),
     }
 }
 
@@ -91,12 +134,16 @@ fn func_label(f: Func) -> String {
 /// The names of a node's inputs and outputs.
 fn ports(kind: &NodeKind) -> (Vec<String>, Vec<String>) {
     let value = || vec![tl!("Value")];
+    let six = || vec![tl!("A X"), tl!("A Y"), tl!("A Z"), tl!("B X"), tl!("B Y"), tl!("B Z")];
     match kind {
         NodeKind::Driver { .. } | NodeKind::Number { .. } | NodeKind::Time { .. } | NodeKind::Distance { .. } => (vec![], value()),
         NodeKind::Driven { .. } => (value(), vec![]),
         NodeKind::Math { .. } => (vec![tl!("A"), tl!("B")], value()),
         NodeKind::Remap { .. } | NodeKind::Clamp { .. } | NodeKind::Function { .. } => (vec![tl!("Input")], value()),
         NodeKind::Condition { .. } => (vec![tl!("A"), tl!("B"), tl!("Then"), tl!("Else")], value()),
+        NodeKind::ReadVector { .. } => (vec![], vec![tl!("X"), tl!("Y"), tl!("Z")]),
+        NodeKind::VectorMath { .. } => (six(), vec![tl!("X"), tl!("Y"), tl!("Z")]),
+        NodeKind::VectorMeasure { .. } => (six(), value()),
     }
 }
 
@@ -106,6 +153,7 @@ struct Source<'a> {
     names: &'a HashMap<ObjectId, String>,
     problems: &'a BTreeMap<u64, String>,
     positions: &'a HashMap<u64, [f32; 2]>,
+    can_paste: bool,
 }
 
 impl Source<'_> {
@@ -116,7 +164,9 @@ impl Source<'_> {
         }
         let name = |o: &Option<ObjectId>| o.and_then(|o| self.names.get(&o).cloned()).unwrap_or_else(|| tl!("no object"));
         match kind {
-            NodeKind::Driver { object, path } | NodeKind::Driven { object, path } => format!("{}.{path}", name(object)),
+            NodeKind::Driver { object, path } | NodeKind::Driven { object, path } | NodeKind::ReadVector { object, path } => {
+                format!("{}.{path}", name(object))
+            }
             NodeKind::Distance { a, b } => format!("{} – {}", name(a), name(b)),
             other => kind_label(other.id()),
         }
@@ -150,6 +200,14 @@ impl GraphSource for Source<'_> {
         self.graph.check_link(&GraphLink { from: l.from, output: l.output, to: l.to, input: l.input }).is_ok()
     }
 
+    fn can_paste(&self) -> bool {
+        self.can_paste
+    }
+
+    fn groups(&self) -> Vec<GroupInfo> {
+        self.graph.groups.iter().map(|g| GroupInfo { id: g.id, title: g.title.clone(), nodes: g.nodes.clone(), collapsed: g.collapsed }).collect()
+    }
+
     fn catalog(&self) -> Vec<Entry> {
         KINDS
             .iter()
@@ -157,6 +215,7 @@ impl GraphSource for Source<'_> {
                 let category = match *k {
                     "driver" | "driven" => tl!("Attributes"),
                     "number" | "time" | "distance" => tl!("Values"),
+                    "read_vector" | "vector_math" | "vector_measure" => tl!("Vectors"),
                     _ => tl!("Utilities"),
                 };
                 Entry { id: (*k).to_string(), title: kind_label(k), category }
@@ -204,7 +263,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         let live: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
         s.positions.retain(|id, _| live.contains(id));
         let placed = {
-            let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
+            let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions, can_paste: s.clip.is_some() };
             let nodes = src.nodes();
             if nodes.iter().any(|n| n.pos.is_none()) { crate::node_editor::layout(&nodes, &src.links()) } else { HashMap::new() }
         };
@@ -214,7 +273,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         // The selected node's settings, above the canvas.
         settings = node_settings(&app.doc.scene, ui, s.editor.selected);
         ui.separator();
-        let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions };
+        let src = Source { graph: &app.doc.scene.attr_graph, names: &names, problems: &problems, positions: &s.positions, can_paste: s.clip.is_some() };
         edits = s.editor.show(ui, SALT, &src, Limits { max_nodes: MAX_NODES, max_links: MAX_LINKS });
         let layer = ui.layer_id();
         s.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
@@ -225,9 +284,47 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if let Some(c) = settings {
         app.run(c);
     }
+    // One action of the editor (removing a selection, a cut) is one undo step.
+    let mut batch = Vec::new();
     for e in edits {
-        apply(app, e);
+        apply(app, e, &mut batch);
     }
+    match batch.len() {
+        0 => {}
+        1 => {
+            if let Some(c) = batch.pop() {
+                app.run(c);
+            }
+        }
+        _ => {
+            app.run(Command::Batch { label: Some(tl!("Edit graph nodes")), commands: batch });
+        }
+    }
+}
+
+/// Paste `clip` as one step, its top left at `at` (or beside where it was), and select the new
+/// nodes.
+fn paste(app: &mut ModelApp, clip: Clip, at: Option<[f32; 2]>) {
+    let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
+    app.run(Command::AttrGraph(GraphCommand::Paste { nodes: clip.nodes.clone(), links: clip.links.clone() }));
+    // New ids are handed out in order.
+    let mut new: Vec<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).filter(|id| !before.contains(id)).collect();
+    new.sort_unstable();
+    if new.len() != clip.nodes.len() {
+        return;
+    }
+    let corner = clip.places.iter().flatten().fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(*p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
+    let shift = match (at, corner) {
+        (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
+        _ => [40.0, 40.0],
+    };
+    for (id, place) in new.iter().zip(&clip.places) {
+        if let Some(p) = place {
+            app.attr_nodes.positions.insert(*id, [p[0] + shift[0], p[1] + shift[1]]);
+        }
+    }
+    app.attr_nodes.editor.selected = new.first().copied();
+    app.attr_nodes.editor.selection = new.iter().skip(1).copied().collect();
 }
 
 /// A number field that reports a finished edit (released or typed), not every drag step.
@@ -323,12 +420,56 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
         }
         NodeKind::Number { value } => number(ui, value, tl!("Value"), &mut done),
         NodeKind::Time { frame } => done |= ui.checkbox(frame, tl!("In frames")).changed(),
+        NodeKind::ReadVector { object, path } => {
+            done |= object_pick(ui, ("attr-node-object", id), tl!("Object"), &objects, object);
+            // The vectors the chosen object has: attributes whose last part is x, y or z.
+            let mut bases: Vec<String> = object
+                .and_then(|o| scene.get(o))
+                .map(|o| modelcraft_engine::scene::attr::list(o).into_iter().filter_map(|(p, _)| p.strip_suffix(".x").map(str::to_string)).collect())
+                .unwrap_or_default();
+            bases.dedup();
+            if !bases.is_empty() {
+                let cur = bases.iter().position(|p| p == path).unwrap_or(0);
+                if let Some(i) = pick(ui, ("attr-node-vector", id), tl!("Vector"), cur, &bases) {
+                    *path = bases[i].clone();
+                    done = true;
+                }
+            }
+        }
+        NodeKind::VectorMath { op, a, b } => {
+            let labels: Vec<String> = VecOp::ALL.iter().map(|o| vec_op_label(*o)).collect();
+            let cur = VecOp::ALL.iter().position(|o| o == op).unwrap_or(0);
+            if let Some(i) = pick(ui, ("attr-node-vecop", id), tl!("Operation"), cur, &labels) {
+                *op = VecOp::ALL[i];
+                done = true;
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut a[k], crate::tlf!("A {axis} when not linked", axis = axis), &mut done);
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut b[k], crate::tlf!("B {axis} when not linked", axis = axis), &mut done);
+            }
+        }
+        NodeKind::VectorMeasure { op, a, b } => {
+            let labels: Vec<String> = Measure::ALL.iter().map(|o| measure_label(*o)).collect();
+            let cur = Measure::ALL.iter().position(|o| o == op).unwrap_or(0);
+            if let Some(i) = pick(ui, ("attr-node-measure", id), tl!("Measure"), cur, &labels) {
+                *op = Measure::ALL[i];
+                done = true;
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut a[k], crate::tlf!("A {axis} when not linked", axis = axis), &mut done);
+            }
+            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                number(ui, &mut b[k], crate::tlf!("B {axis} when not linked", axis = axis), &mut done);
+            }
+        }
     });
     (done && k != node.kind).then_some(Command::AttrGraph(GraphCommand::Set { id, node: k }))
 }
 
-/// Apply one editor edit as an `attr_graph` command.
-fn apply(app: &mut ModelApp, e: Edit) {
+/// Apply one editor edit: removing and linking go into `batch`, the rest run at once.
+fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
     match e {
         Edit::Add { kind, pos } => {
             let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
@@ -338,17 +479,25 @@ fn apply(app: &mut ModelApp, e: Edit) {
                 app.attr_nodes.editor.selected = Some(new);
             }
         }
-        Edit::Remove(id) => {
-            app.run(Command::AttrGraph(GraphCommand::Remove { id }));
-        }
-        Edit::Link(l) => {
-            app.run(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input }));
-        }
-        Edit::Unlink { to, input } => {
-            app.run(Command::AttrGraph(GraphCommand::Unlink { to, input }));
-        }
+        Edit::Remove(id) => batch.push(Command::AttrGraph(GraphCommand::Remove { id })),
+        Edit::Link(l) => batch.push(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input })),
+        Edit::Unlink { to, input } => batch.push(Command::AttrGraph(GraphCommand::Unlink { to, input })),
         Edit::Move { node, pos } => {
             app.attr_nodes.positions.insert(node, pos);
+        }
+        Edit::Group(nodes) => batch.push(Command::AttrGraph(GraphCommand::Group { nodes, title: String::new() })),
+        Edit::Ungroup(id) => batch.push(Command::AttrGraph(GraphCommand::Ungroup { id })),
+        Edit::Collapse { group, collapsed } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: Some(collapsed), title: None })),
+        Edit::RenameGroup { group, title } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: None, title: Some(title) })),
+        Edit::Copy(ids) => app.attr_nodes.clip = Some(copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions)),
+        Edit::Paste { pos } => {
+            if let Some(clip) = app.attr_nodes.clip.clone() {
+                paste(app, clip, Some(pos));
+            }
+        }
+        Edit::Duplicate(ids) => {
+            let clip = copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions);
+            paste(app, clip, None);
         }
     }
 }

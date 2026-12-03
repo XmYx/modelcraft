@@ -5,7 +5,7 @@ use egui::RichText;
 use glam::{Mat4, Vec3};
 use modelcraft_engine::Command;
 use modelcraft_engine::animation::expr::Expr;
-use modelcraft_engine::field::{BLENDS, Blend, CURVE_PRESETS, Curve, Field, MAX_OCTAVES, SHAPES, Shape};
+use modelcraft_engine::field::{BLENDS, Blend, CURVE_PRESETS, Curve, Field, MAX_OCTAVES, SHAPES, Shape, TIME_MODES, TimeMode};
 use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 
 use crate::app::ModelApp;
@@ -38,6 +38,17 @@ pub(crate) fn blend_label(b: &str) -> String {
         "min" => tl!("Smallest"),
         "max" => tl!("Largest"),
         _ => b.to_string(),
+    }
+}
+
+/// The label of a time mode (our own names, `docs/feature-names.md`).
+pub(crate) fn time_label(kind: &str) -> String {
+    match kind {
+        "now" => tl!("Now"),
+        "delay" => tl!("Delayed"),
+        "trail" => tl!("Trail"),
+        "freeze" => tl!("Frozen"),
+        _ => kind.to_string(),
     }
 }
 
@@ -188,6 +199,34 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
         picked
     });
 
+    labelled_combo(ui, ("field-time", id.0), tl!("Read the field"), time_label(q.time.kind()), |ui| {
+        let mut picked = false;
+        for k in TIME_MODES {
+            if ui.selectable_label(q.time.kind() == *k, time_label(k)).clicked()
+                && q.time.kind() != *k
+                && let Some(t) = TimeMode::default_of(k)
+            {
+                q.time = t;
+                discrete = true;
+                picked = true;
+            }
+        }
+        picked
+    });
+    match &mut q.time {
+        TimeMode::Now => {}
+        TimeMode::Delay { seconds, smooth } => {
+            ui.horizontal(|ui| drags.push(drag(ui, seconds, 0.01, 0.0..=36_000.0, tl!("Delay (seconds)"))));
+            ui.horizontal(|ui| drags.push(drag(ui, smooth, 0.01, 0.0..=36_000.0, tl!("Soften over (seconds)"))));
+        }
+        TimeMode::Trail { since } => {
+            ui.horizontal(|ui| drags.push(drag(ui, since, 0.01, -36_000.0..=36_000.0, tl!("Trail since (seconds)"))));
+        }
+        TimeMode::Freeze { at } => {
+            ui.horizontal(|ui| drags.push(drag(ui, at, 0.01, -36_000.0..=36_000.0, tl!("Frozen at (seconds)"))));
+        }
+    }
+
     ui.label(RichText::new(tl!("Remap")).strong());
     labelled_combo(ui, ("field-curve", id.0), tl!("Curve"), curve_label(q.remap.curve.preset_name()), |ui| {
         let mut picked = false;
@@ -209,7 +248,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
     discrete |= r.changed();
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.remap.strength, 0.01, 0.0..=1.0, tl!("Strength"))));
 
-    egui::CollapsingHeader::new(tl!("Curve points")).default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Curve points")).default_open(false).show(ui, |ui| {
         let mut remove = None;
         let n = q.remap.curve.points.len();
         for (i, pt) in q.remap.curve.points.iter_mut().enumerate() {

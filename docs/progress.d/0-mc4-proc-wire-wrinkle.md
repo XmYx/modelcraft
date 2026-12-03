@@ -1,0 +1,1 @@
+| 2026-12-02 | Wire, Wrinkle and Push Sphere deformers: a wire binds to a spline's rest shape (Bind Wire, also through `bind_wrap`) and drags the points within its reach after the spline; wrinkle folds parallel creases along the normals; push sphere pushes points out of a sphere with a soft edge; wire/wrinkle/sculpt-object row M -> D; unit, `wire_tests` and `wire_ui_tests` |
