@@ -250,6 +250,8 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+#[cfg(test)]
+mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
 #[cfg(test)]
 mod quad_remesh_ui_tests;

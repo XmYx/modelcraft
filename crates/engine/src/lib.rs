@@ -43,6 +43,9 @@ pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+pub mod quad_remesh;
+#[cfg(test)]
+mod quad_remesh_tests;
 mod reconstruct;
 pub mod record;
 #[cfg(test)]
@@ -81,6 +84,7 @@ pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
+pub use quad_remesh::QuadRemeshJob;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
 pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};

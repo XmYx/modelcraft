@@ -250,6 +250,12 @@ output quad. Most of it goes to the position field (every sample compares its la
 neighbour's at the 16 nearest lattice-point pairs, 100 sweeps on the coarsest graph and 20 on each
 finer one). Nothing in it runs in parallel yet.
 
+The progress and cancel checks (one callback between smoothing sweeps) leave these numbers as they
+are. A density adds 16 smoothing sweeps of the sample scale and guide splines add one closest-point
+query per curve sample; neither has been timed yet. In the app the remesh runs on a worker thread,
+so the window stays responsive and Stop takes effect at the next sweep (the splitting before the
+first sweep is not interruptible).
+
 ## Render engine (path tracer)
 
 Measured 2026-11-17 on the same machine, release build. `modelcraft-cli render` prints one JSON

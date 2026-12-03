@@ -14,6 +14,9 @@
 //! removed and vertices with two edges are dissolved into a straight edge; after it, faces that
 //! run backwards (the outside of a border, or a fold) or are too long are dropped, and pairs of
 //! triangles that make a good quad are joined.
+//!
+//! With a density every length here is `h` times the local scale: the mean of the two samples
+//! compared, or the scale of the output vertex (the mean of its samples).
 
 use std::collections::HashMap;
 
@@ -26,6 +29,9 @@ use super::field::{Graph, Sample, match_dir, nearest_pair};
 const MAX_MISMATCH: f32 = 0.2;
 /// Longest face kept; longer ones are left as holes (filled later on a closed input).
 const MAX_FACE: usize = 12;
+/// Most grid cells (each way) a vertex looks through when joining close vertices: the largest
+/// scale over the smallest one with the largest density range.
+const MAX_REACH_CELLS: i64 = 16;
 
 /// Output vertices and edges before faces are traced.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +41,14 @@ pub(crate) struct Net {
     /// The strongest constraint among the vertex's samples (0 free, 1 line, 2 corner).
     pub rank: Vec<u8>,
     pub edges: Vec<(u32, u32)>,
+    /// The lattice scale of every vertex (1 without a density).
+    pub scale: Vec<f32>,
+}
+
+impl Net {
+    fn s(&self, i: usize) -> f32 {
+        self.scale.get(i).copied().unwrap_or(1.0)
+    }
 }
 
 struct Sets {
@@ -91,12 +105,13 @@ pub(crate) fn net(g: &Graph, o: &[Vec3], p: &[Vec3], h: f32) -> Net {
             let oj = match_dir(o[i], o[j], g.n[j]);
             let a = Sample { x: g.x[i], n: g.n[i], o: o[i], p: p[i] };
             let b = Sample { x: g.x[j], n: g.n[j], o: oj, p: p[j] };
-            let (li, lj) = nearest_pair(a, b, h);
-            if (li - lj).length() > MAX_MISMATCH * h {
+            let hij = h * (0.5 * (g.s(i) + g.s(j)));
+            let (li, lj) = nearest_pair(a, b, hij);
+            if (li - lj).length() > MAX_MISMATCH * hij {
                 continue;
             }
-            let di = steps(li - a.p, a.o, a.n.cross(a.o), h);
-            let dj = steps(lj - b.p, b.o, b.n.cross(b.o), h);
+            let di = steps(li - a.p, a.o, a.n.cross(a.o), hij);
+            let dj = steps(lj - b.p, b.o, b.n.cross(b.o), hij);
             match ((di.0 - dj.0).abs(), (di.1 - dj.1).abs()) {
                 (0, 0) => same.push(((p[i] - p[j]).length(), i as u32, j as u32)),
                 (1, 0) | (0, 1) => unit.push((i as u32, j as u32)),
@@ -113,7 +128,7 @@ pub(crate) fn net(g: &Graph, o: &[Vec3], p: &[Vec3], h: f32) -> Net {
     }
     for (_, i, j) in same {
         let (a, b) = (sets.find(i), sets.find(j));
-        if a == b || (sets.center(a) - sets.center(b)).length() > 0.5 * h {
+        if a == b || (sets.center(a) - sets.center(b)).length() > 0.5 * h * g.s(i as usize).min(g.s(j as usize)) {
             continue;
         }
         let (keep, gone) = if a < b { (a, b) } else { (b, a) };
@@ -128,6 +143,7 @@ pub(crate) fn net(g: &Graph, o: &[Vec3], p: &[Vec3], h: f32) -> Net {
     let mut id = vec![u32::MAX; n];
     let mut out = Net::default();
     let mut normal_sum: Vec<Vec3> = Vec::new();
+    let mut scale_sum: Vec<(f32, f32)> = Vec::new();
     let mut root_of = vec![0u32; n];
     for i in 0..n {
         root_of[i] = sets.find(i as u32);
@@ -139,10 +155,15 @@ pub(crate) fn net(g: &Graph, o: &[Vec3], p: &[Vec3], h: f32) -> Net {
             out.pos.push(sets.center(r as u32));
             out.rank.push(sets.top_rank(r as u32));
             normal_sum.push(Vec3::ZERO);
+            scale_sum.push((0.0, 0.0));
         }
         normal_sum[id[r] as usize] += g.n[i] * g.area[i].max(1e-30);
+        let e = &mut scale_sum[id[r] as usize];
+        e.0 += g.s(i);
+        e.1 += 1.0;
     }
     out.normal = normal_sum.into_iter().map(|v| v.normalize_or(Vec3::Z)).collect();
+    out.scale = scale_sum.into_iter().map(|(s, c)| if c > 0.0 { s / c } else { 1.0 }).collect();
     for (i, j) in unit {
         let (a, b) = (id[root_of[i as usize] as usize], id[root_of[j as usize] as usize]);
         if a != b {
@@ -154,11 +175,14 @@ pub(crate) fn net(g: &Graph, o: &[Vec3], p: &[Vec3], h: f32) -> Net {
     out
 }
 
-/// Join net vertices closer than `0.35 h` that face the same way (one lattice point split in
-/// two by rounding).
+/// Join net vertices closer than `0.35 h` (times the smaller scale of the two) that face the
+/// same way (one lattice point split in two by rounding). The grid is cut for the smallest
+/// scale; a vertex of a larger scale looks through as many more cells.
 fn merge_close(net: &Net, h: f32) -> Net {
     let n = net.pos.len();
-    let cell = 0.35 * h;
+    let smin = (0..n).map(|i| net.s(i)).fold(f32::INFINITY, f32::min);
+    let smin = if smin.is_finite() && smin > 0.0 { smin } else { 1.0 };
+    let cell = 0.35 * h * smin;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
     for (i, p) in net.pos.iter().enumerate() {
@@ -178,13 +202,16 @@ fn merge_close(net: &Net, h: f32) -> Net {
     };
     for i in 0..n {
         let (cx, cy, cz) = key(net.pos[i]);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
+        let si = net.s(i);
+        let k = ((si / smin).ceil() as i64).clamp(1, MAX_REACH_CELLS);
+        for dx in -k..=k {
+            for dy in -k..=k {
+                for dz in -k..=k {
                     let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) else { continue };
                     for j in list {
                         let j = *j as usize;
-                        if j <= i || (net.pos[i] - net.pos[j]).length() >= cell || net.normal[i].dot(net.normal[j]) < 0.5 {
+                        let reach = 0.35 * h * si.min(net.s(j));
+                        if j == i || (net.pos[i] - net.pos[j]).length() >= reach || net.normal[i].dot(net.normal[j]) < 0.5 {
                             continue;
                         }
                         let (a, b) = (find(&mut parent, i as u32), find(&mut parent, j as u32));
@@ -199,6 +226,7 @@ fn merge_close(net: &Net, h: f32) -> Net {
     let mut id = vec![u32::MAX; n];
     let mut out = Net::default();
     let mut sums: Vec<(Vec3, f32, Vec3)> = Vec::new();
+    let mut scale_sum: Vec<(f32, f32)> = Vec::new();
     let roots: Vec<u32> = (0..n as u32).map(|i| find(&mut parent, i)).collect();
     for i in 0..n {
         let r = roots[i] as usize;
@@ -207,8 +235,11 @@ fn merge_close(net: &Net, h: f32) -> Net {
             out.pos.push(Vec3::ZERO);
             out.rank.push(0);
             sums.push((Vec3::ZERO, 0.0, Vec3::ZERO));
+            scale_sum.push((0.0, 0.0));
         }
         let k = id[r] as usize;
+        scale_sum[k].0 += net.s(i);
+        scale_sum[k].1 += 1.0;
         let rank = net.rank[i];
         // Positions of the most constrained members only.
         if rank > out.rank[k] || sums[k].1 == 0.0 {
@@ -226,6 +257,7 @@ fn merge_close(net: &Net, h: f32) -> Net {
         out.pos[k] = p / c.max(1.0);
         out.normal.push(nrm.normalize_or(Vec3::Z));
     }
+    out.scale = scale_sum.into_iter().map(|(s, c)| if c > 0.0 { s / c } else { 1.0 }).collect();
     for (a, b) in &net.edges {
         let (a, b) = (id[roots[*a as usize] as usize], id[roots[*b as usize] as usize]);
         if a != b {
@@ -252,7 +284,7 @@ fn cleaned(net: &Net, h: f32) -> Vec<Vec<u32>> {
     let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (a, b) in &net.edges {
         let (a, b) = (*a as usize, *b as usize);
-        if a < n && b < n && (net.pos[a] - net.pos[b]).length() <= 2.0 * h {
+        if a < n && b < n && (net.pos[a] - net.pos[b]).length() <= 2.0 * h * net.s(a).max(net.s(b)) {
             adj[a].push(b as u32);
             adj[b].push(a as u32);
         }

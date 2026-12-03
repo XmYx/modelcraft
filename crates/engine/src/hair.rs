@@ -627,7 +627,7 @@ fn default_geometry(hair: &HairData, curves: StrandSet) -> GeometrySpec {
 }
 
 /// The sculpt mask on a mesh object's vertices, from its last sculpt step that fits the mesh.
-fn sculpt_mask(doc: &Document, mesh: ObjectId, vertices: usize) -> Option<Vec<f32>> {
+pub(crate) fn sculpt_mask(doc: &Document, mesh: ObjectId, vertices: usize) -> Option<Vec<f32>> {
     let Some(ObjectKind::Mesh { steps, .. }) = doc.scene.get(mesh).map(|o| &o.kind) else { return None };
     steps.iter().rev().find_map(|s| match &s.op {
         StepOp::Sculpt { layer } if layer.mask.len() == vertices && layer.mask.iter().any(|m| *m > 0.0) => {
