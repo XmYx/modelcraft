@@ -338,6 +338,9 @@ mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
 mod text_ui_tests;
+mod texture_paint_ui;
+#[cfg(test)]
+mod texture_paint_ui_tests;
 mod theme;
 mod time_bar;
 #[cfg(test)]

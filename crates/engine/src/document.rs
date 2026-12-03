@@ -79,6 +79,9 @@ pub struct Document {
     pub revision: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
+    /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
+    /// tiles it did not share with the scene before); added to its undo entry.
+    pub(crate) undo_extra_bytes: usize,
 }
 
 /// Default bound on the history a save stores: 256 MiB of commands.
@@ -110,6 +113,7 @@ impl Document {
             history_note: None,
             revision: 0,
             sim_ready: None,
+            undo_extra_bytes: 0,
         }
     }
 
@@ -776,6 +780,7 @@ impl Document {
     fn scene_change(&mut self, cmd: &Command, f: impl FnOnce(&mut Document) -> Result<Outcome, EngineError>) -> Result<Outcome, EngineError> {
         self.sync_sculpt();
         let before = self.scene.clone();
+        self.undo_extra_bytes = 0;
         match f(self) {
             Ok(out) => {
                 if self.scene.anim.auto_key && !matches!(cmd, Command::Anim(_)) {
@@ -788,7 +793,8 @@ impl Document {
                 // Constraints follow whatever the command moved.
                 self.scene.solve_constraints();
                 let after = self.scene.clone();
-                let bytes = 512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes();
+                let bytes =
+                    512 + self.scene.len() * 300 + self.scene.anim.heap_bytes() + self.scene.poses_heap_bytes() + std::mem::take(&mut self.undo_extra_bytes);
                 self.undo.push(UndoEntry::Scene { label: cmd.label(), cmd: Box::new(cmd.clone()), before: Box::new(before), after: Box::new(after), bytes });
                 self.check_session();
                 self.eval.retain(&self.scene);
@@ -1527,6 +1533,7 @@ impl Document {
             Command::AttrGraph(c) => crate::attr_graph::apply(self, c, &mut out)?,
             Command::Pose(c) => crate::pose::apply(&mut self.scene, c, &mut out)?,
             Command::Link(c) => crate::links::apply(self, c, &mut out)?,
+            Command::TexturePaint(c) => crate::texture_paint::apply(self, c, &mut out)?,
             Command::SetLocked { ids, locked } => {
                 for id in ids {
                     self.scene.edit(*id)?.locked = *locked;
@@ -1763,6 +1770,20 @@ impl Document {
         (items, index)
     }
 
+    /// The painted maps of the exported items that have texture paint, by item index.
+    fn painted_maps(&mut self, items: &[Item], index: &std::collections::HashMap<ObjectId, usize>) -> Result<Vec<(usize, exchange::ItemMaps)>, EngineError> {
+        let mut found: Vec<(usize, ObjectId)> = index.iter().map(|(id, i)| (*i, *id)).collect();
+        found.sort_unstable_by_key(|(i, _)| *i);
+        let mut out = Vec::new();
+        for (i, id) in found {
+            let Some(item) = items.get(i) else { continue };
+            let Some(mesh) = &item.mesh else { continue };
+            let Some(paint) = self.scene.paint(id).cloned() else { continue };
+            out.push((i, modelcraft_formats::paint_export::item_maps(&paint, &item.material, mesh)?));
+        }
+        Ok(out)
+    }
+
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
         self.export_with(path, exchange::Convert::default())
     }
@@ -1801,6 +1822,10 @@ impl Document {
             let (references, why) = crate::usd_refs::references(self, &index, path, convert);
             notes.extend(why);
             exchange::export_usd_referencing(&items, &references, convert)?
+        } else if kind == Kind::Glb && !self.scene.texture_paint.is_empty() {
+            let (items, index) = self.export_items_indexed();
+            let maps = self.painted_maps(&items, &index)?;
+            exchange::export_with_maps(&items, kind, convert, &maps)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };
