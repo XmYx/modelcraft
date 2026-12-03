@@ -164,6 +164,8 @@ mod material_editor;
 mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
+#[cfg(test)]
+mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
 mod matgraph_canvas_ui_tests;

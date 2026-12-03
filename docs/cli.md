@@ -593,7 +593,7 @@ window's Export Library). Poses are saved with the project.
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
-model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
+model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU, and for subsurface scattering `builtin:subsurface`) and
 prints one JSON line: device, size, samples, triangles, scene and render seconds, million
 samples per second (the samples actually taken), the mean samples per pixel, and, when asked
 for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and
