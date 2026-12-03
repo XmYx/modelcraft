@@ -103,7 +103,7 @@ fn skinned_arm(h: &mut Harness<'static, ModelApp>) -> (modelcraft_engine::scene:
         joints.push(app.selection[0]);
     }
     app.run(Command::Rig(RigCommand::BindSkin { mesh, joints: joints.clone(), method: BindMethod::Distance, influences: 2, dual_quaternion: false }));
-    if let Some(o) = app.doc.scene.edit(joints[1]) {
+    if let Ok(o) = app.doc.scene.edit(joints[1]) {
         o.transform.rotation = glam::Quat::from_rotation_z(1.2);
     }
     app.select_only(mesh);
