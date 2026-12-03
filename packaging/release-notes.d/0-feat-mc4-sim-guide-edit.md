@@ -1,0 +1,1 @@
+- Hair guides can be chosen one at a time, by clicking near one while grooming or by number, then bent, lengthened, shortened or straightened.

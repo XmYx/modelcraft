@@ -139,6 +139,9 @@ mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
+mod hair_guides_ui;
+#[cfg(test)]
+mod hair_guides_ui_tests;
 #[cfg(test)]
 mod hair_import_ui_tests;
 mod hair_ui;
@@ -222,6 +225,8 @@ mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
 mod plugin_ui_tests;
+#[cfg(test)]
+mod point_cache_ui_tests;
 mod poly_ui;
 #[cfg(test)]
 mod poly_ui_tests;
@@ -242,6 +247,9 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+mod quad_remesh_ui;
+#[cfg(test)]
+mod quad_remesh_ui_tests;
 mod radial;
 #[cfg(test)]
 mod radial_tests;
@@ -293,6 +301,7 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+mod sculpt_bool_ui;
 #[cfg(test)]
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
@@ -308,6 +317,8 @@ mod sculpt_holes_ui_tests;
 mod sculpt_insert_ui;
 #[cfg(test)]
 mod sculpt_insert_ui_tests;
+#[cfg(test)]
+mod sculpt_live_bool_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 mod sculpt_reconstruct_ui;
