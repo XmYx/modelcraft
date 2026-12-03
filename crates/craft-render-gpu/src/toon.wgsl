@@ -174,9 +174,11 @@ fn toon_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             ns = -ns;
         }
         let uv = at.uv0 * bw + at.uv1 * hit.u + at.uv2 * hit.v;
+        // Full-size maps (no footprint), placed as the material says (UV or triplanar).
+        let mp = map_point(tri, at, hit.u, hit.v, 0.0);
         let m = materials[at.material];
         if (m.flags & FLAG_CUTOUTS) != 0u && passes < 256u {
-            let opacity = mat_opacity(m, uv);
+            let opacity = mat_opacity(m, mp);
             if opacity < 1.0 && next1() >= opacity {
                 passes += 1u;
                 o = spawn_origin(p, ng, d);
@@ -193,7 +195,7 @@ fn toon_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         if (m.flags & FLAG_AXES) != 0u {
             frame = shading_frame(m, tri, at, uv, ng, frame);
         }
-        let base = surface_params(m, uv).base;
+        let base = surface_params(m, mp).base;
         f_albedo = base;
         f_normal = frame.n;
         f_depth = hit.t;

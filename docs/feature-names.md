@@ -74,6 +74,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Add Control to Joint, Character Sets, Make Character Set from Selection, Key Character Set | rig controls (control curves), character sets | Generic animation terms ("character set" is a common description, not a product name) | Use |
+| Add Biped Rig, Add Quadruped Rig | rig templates / auto-rig presets | Generic words | Use |
 | Add Face Rig to Head Joint, Eyes target, Add Sliders for Blend Shapes, knob | facial rigs, face control boards / shape sliders | Generic words | Use |
 | Export Point Cache… | point cache / geometry cache export | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
@@ -208,3 +209,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Subdivide Smooth Cages on the GPU | drawing subdivided cages with the graphics card | Plain description | Use |
 | Live Link; Send to Live Link, Follow Referenced File, Follow changes to the file | links between applications | Generic words; the references' own bridge product names are not used | Use |
 | Subsurface, Subsurface colour, Subsurface distance, Distance by colour, Scatter direction; Material Preset: Skin, Marble, Milk, Jade wax | subsurface scattering weight, colour, radius, radius scale and anisotropy in production surface shaders; ready-made translucent materials | Generic words ("subsurface scattering" is the optics term); the reference products' parameter names (radius, scale, anisotropy) avoided as labels; preset names are the substances | Use |
+| Image maps; Projection: UV, Triplanar; Triplanar scale, Blend sharpness; Filtering: Mipmapped, Bilinear | per-material texture projection (box or tri-planar mapping) and texture filtering settings | Generic graphics terms (triplanar mapping, mipmaps and bilinear filtering are textbook names: Williams 1983 for mipmaps); the reference products' node and parameter names avoided | Use |

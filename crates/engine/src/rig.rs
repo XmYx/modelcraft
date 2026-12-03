@@ -485,6 +485,16 @@ pub enum RigCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Build a starting rig: a named, oriented `kind` skeleton (biped or quadruped) `height`
+    /// tall, IK on its limbs with goals and poles, controls for its body and a character set of
+    /// them all.
+    AddRigTemplate {
+        kind: String,
+        #[serde(default = "person_height")]
+        height: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// Add a face rig under the head joint `head`: a jaw joint with a control, two eye joints
     /// aiming at an eyes target, and a character set of the controls (`size`: the head's size,
     /// its longest bone without it).
@@ -600,6 +610,10 @@ fn default_cone() -> f32 {
     60.0
 }
 
+fn person_height() -> f32 {
+    1.8
+}
+
 fn circle() -> String {
     "circle".into()
 }
@@ -662,6 +676,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_muscle", "Change a muscle: id, radius?, bulge?, slide?, rest_now? (its ends' distance now becomes its rest length)"),
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
     ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
+    ("add_rig_template", "Build a starting rig with IK limbs, controls and a character set: kind (biped, quadruped), height (default 1.8), name?"),
     ("add_face_rig", "Add a face rig under a head joint: jaw with a control, eyes aiming at a target, a character set: head, size?"),
     ("add_shape_sliders", "Add a slider per blend shape of a mesh, its knob's height driving the weight 0..1: mesh, size?"),
     ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
@@ -720,6 +735,7 @@ impl RigCommand {
             RigCommand::CopyWeights { .. } => "Copy weights",
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
+            RigCommand::AddRigTemplate { .. } => "Add rig template",
             RigCommand::PosedCopy { .. } => "Copy posed mesh",
             RigCommand::AddMuscle { .. } => "Add muscle",
             RigCommand::SetMuscle { .. } => "Muscle settings",
@@ -790,6 +806,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::AddRigTemplate { .. } => return crate::template::apply(doc, cmd, out),
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::AddFaceRig { .. } | RigCommand::AddShapeSliders { .. } => return crate::face::apply(doc, cmd, out),
