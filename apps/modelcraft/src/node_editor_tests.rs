@@ -545,6 +545,7 @@ fn commands_from_outside_the_editor_run_like_their_shortcuts() {
     h.state_mut().editor.pan = egui::vec2(5000.0, 5000.0);
     h.state_mut().editor.command(crate::node_editor::NodeCommand::FrameAll);
     h.run();
+    h.run();
     let canvas = h.get_by_role(Role::Canvas).rect();
     for n in ["Alpha, Toy node", "Beta, Toy node", "Gamma, Toy node"] {
         assert!(canvas.contains(h.get_by_role_and_label(Role::Group, n).rect().center()), "{n} is in view");

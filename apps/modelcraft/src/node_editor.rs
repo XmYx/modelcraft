@@ -171,6 +171,9 @@ pub enum Part {
 
 /// A node-editor action asked for from outside the editor (a radial menu, a menu bar), run by
 /// [`NodeEditor::command`] on the next frame as if its shortcut had been pressed.
+// Allowed: the radial menus (mc4-ui's `radial.rs`) send most of these; until they land only
+// Add Node and Frame All are sent from here.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeCommand {
     /// Open the searchable node browser.
@@ -457,6 +460,9 @@ impl NodeEditor {
             let r = ui.button(tl!("Add Node…"));
             crate::panels::set_name(ui, &r, tl!("Add Node…"));
             open_browser |= r.clicked();
+            if ui.button(tl!("Frame All")).clicked() {
+                self.command(NodeCommand::FrameAll);
+            }
             if ui.button(tl!("Reset View")).clicked() {
                 (self.pan, self.zoom) = (Vec2::ZERO, 1.0);
             }
@@ -570,7 +576,9 @@ impl NodeEditor {
             painter.rect_stroke(node_rect, CornerRadius::same(4), Stroke::new(if r.has_focus() { 2.5 } else { 1.0 }, edge), StrokeKind::Inside);
             painter.text(node_rect.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &n.title, font.clone(), visuals.strong_text_color());
             painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), visuals.weak_text_color());
-            if r.clicked() {
+            // Only a pointer click: egui also reports Enter on the focused node as a click, and
+            // Enter and Shift+Enter are handled with the keys below.
+            if r.clicked() && ui.input(|i| i.pointer.any_click()) {
                 if ui.input(|i| i.modifiers.shift || i.modifiers.command) {
                     self.toggle(n.id, &n.title);
                 } else {
@@ -1233,6 +1241,8 @@ fn active_key() -> Id {
 
 /// The node editor that was last focused or under the pointer, for actions from outside it (a
 /// radial menu): Scene, Attribute or Material Nodes, if its window is open.
+// Allowed: called by the radial menus (mc4-ui's `radial.rs`), which land after this.
+#[allow(dead_code)]
 pub fn active_mut<'a>(app: &'a mut crate::app::ModelApp, ctx: &egui::Context) -> Option<&'a mut NodeEditor> {
     let salt = ctx.data(|d| d.get_temp::<String>(active_key()))?;
     match salt.trim_matches('"') {
