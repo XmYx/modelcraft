@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use modelcraft_ops::texpaint::TexturePaint;
+use modelcraft_ops::texpaint::project::{MAX_IMAGES, PaintImage, clean_image_name, image_size_ok};
 use serde::{Deserialize, Serialize};
 
 use crate::{ObjectId, Scene};
@@ -32,6 +33,11 @@ impl Scene {
         }
     }
 
+    /// The projection image with this id.
+    pub fn paint_image(&self, id: u64) -> Option<&PaintImage> {
+        self.paint_images.iter().find(|i| i.id == id)
+    }
+
     /// Bytes of painted texels over every object.
     pub fn paint_heap_bytes(&self) -> usize {
         self.texture_paint.iter().map(|p| p.paint.heap_bytes()).sum()
@@ -48,4 +54,18 @@ pub(crate) fn repair(scene: &mut Scene) {
         p.paint = Arc::new((*p.paint).clone().repaired());
     }
     scene.texture_paint = list;
+    // Projection images: unique ids, allowed sizes, pixels that match (or none yet: a project
+    // file fills them in from its blobs after this repair), at most MAX_IMAGES.
+    let mut ids = std::collections::HashSet::new();
+    let images: Vec<PaintImage> = scene
+        .paint_images
+        .iter()
+        .filter(|i| {
+            let n = i.rgba.0.len();
+            i.id != 0 && image_size_ok(i.width, i.height) && (n == 0 || n == i.width as usize * i.height as usize * 4) && ids.insert(i.id)
+        })
+        .take(MAX_IMAGES)
+        .map(|i| PaintImage { name: clean_image_name(&i.name), ..i.clone() })
+        .collect();
+    scene.paint_images = Arc::new(images);
 }

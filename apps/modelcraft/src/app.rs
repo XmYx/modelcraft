@@ -233,6 +233,7 @@ pub struct ModelApp {
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
     pub texpaint: crate::texture_paint_ui::State,
+    pub projpaint: crate::projection_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
     /// The user's radial menu entries per ring (Preferences ▸ Radial Menus).
     pub radial_custom: crate::radial::Custom,
@@ -474,6 +475,7 @@ impl ModelApp {
             modeling: Default::default(),
             paint: Default::default(),
             texpaint: Default::default(),
+            projpaint: Default::default(),
             radial: None,
             radial_custom: Default::default(),
             prefs_window: Default::default(),
@@ -1263,6 +1265,7 @@ impl ModelApp {
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
             TexPaint(op) => crate::texture_paint_ui::run(self, op),
+            ProjPaint(op) => crate::projection_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
     }

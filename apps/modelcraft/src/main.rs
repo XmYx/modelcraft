@@ -259,6 +259,9 @@ mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod projection_paint_ui;
+#[cfg(test)]
+mod projection_paint_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;

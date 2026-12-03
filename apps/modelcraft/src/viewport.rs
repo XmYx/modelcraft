@@ -1243,6 +1243,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     crate::cut_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::retopo_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::spline_pen::overlay(app, &painter, i, rect);
+    crate::projection_paint_ui::overlay(app, ui, i, rect);
     // Focus/active outline (the view's name is in its header).
     let active = app.active_view == i;
     if (app.quad && active) || resp.has_focus() {
