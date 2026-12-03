@@ -40,7 +40,7 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
         MeshGroup { name: tl!("Mirror"), items: vec![Action::Mirror(0), Action::Mirror(1), Action::Mirror(2)] },
         MeshGroup {
             name: tl!("Polygons and Normals"),
-            items: [Action::Triangulate, Action::Flip]
+            items: [Action::Triangulate, Action::Flip, Action::QuadRemesh]
                 .into_iter()
                 .chain(crate::crease_ui::ALL.iter().map(|o| Action::Crease(*o)))
                 .chain(crate::normals_ui::ALL.iter().map(|o| Action::Normals(*o)))
