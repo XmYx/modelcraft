@@ -32,8 +32,8 @@ pub fn material_ball(material: &Material, size: u32, samples: u32, cancel: &Atom
         linked_materials: true,
         aspect: 1.0,
         scene_camera: false,
-        previous_world: None,
-        shutter: None,
+        picture_height: size,
+        ..ExportOptions::default()
     };
     let built = export_builder(&scene, &mut Evaluator::new(), &camera, &options).map_err(|e| e.to_string())?.build();
     let settings = RenderSettings { width: size, height: size, ..RenderSettings::default() };

@@ -974,6 +974,7 @@ impl Document {
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::LiveBool(c) => return crate::live_bool::check_unlocked(self, c),
+            Command::Volume(c) => return crate::volume::check_unlocked(self, c),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
             Command::SurfaceMaterial(c) => return crate::surface_materials::check_unlocked(self, c),
             Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
@@ -1155,6 +1156,7 @@ impl Document {
                 m.base_color = m.base_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
                 m.metallic = if m.metallic.is_finite() { m.metallic.clamp(0.0, 1.0) } else { 0.0 };
                 m.roughness = if m.roughness.is_finite() { m.roughness.clamp(0.0, 1.0) } else { 0.5 };
+                m.displacement = m.displacement.sanitized();
                 m.maps = m.maps.sanitized();
                 self.scene.edit(*id)?.material = m;
             }
@@ -1632,6 +1634,7 @@ impl Document {
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::LiveBool(c) => crate::live_bool::apply(self, c, &mut out)?,
+            Command::Volume(c) => crate::volume::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
             Command::SurfaceMaterial(c) => crate::surface_materials::apply(self, c, &mut out)?,
             Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,

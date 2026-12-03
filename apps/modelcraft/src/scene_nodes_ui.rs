@@ -54,6 +54,7 @@ pub fn kind_text(k: &ObjectKind) -> String {
         ObjectKind::Light { .. } => tl!("Light"),
         ObjectKind::Camera { .. } => tl!("Camera"),
         ObjectKind::Spline { .. } => tl!("Spline"),
+        ObjectKind::Volume { .. } => tl!("Volume"),
     }
 }
 
