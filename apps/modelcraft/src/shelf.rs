@@ -49,9 +49,9 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     let ctx = ui.ctx().clone();
-    egui::Panel::top("shelf").frame(egui::Frame::NONE.fill(theme::PANEL_DEEP).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| {
+    egui::Panel::top("shelf").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(tl!("Quick Bar")).color(theme::TEXT_DIM).small());
+            ui.label(egui::RichText::new(tl!("Quick Bar")).color(theme::text_dim()).small());
             for a in app.shelf.clone().iter().filter_map(|id| action(id)) {
                 let r = ui.button(a.label()).on_hover_text(a.shortcut_text(app));
                 // Told apart from the same command elsewhere; the name starts with the visible label.

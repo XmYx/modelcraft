@@ -1280,7 +1280,7 @@ fn side_panel(app: &mut ModelApp, ui: &mut egui::Ui, d: &Derived) {
         crate::tlf!("Mirrored triangles: {count}", count = s.flipped),
         island_density_line(app, d),
     ] {
-        ui.label(egui::RichText::new(line).color(theme::TEXT_DIM));
+        ui.label(egui::RichText::new(line).color(theme::text_dim()));
     }
     if !app.uv.hover_text.is_empty() {
         ui.label(app.uv.hover_text.clone());
@@ -1326,7 +1326,7 @@ fn legend(ui: &mut egui::Ui, heat: Heat) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.label(egui::RichText::new(crate::tlf!("{lo} to {hi}", lo = lo, hi = hi)).small().color(theme::TEXT_DIM));
+    ui.label(egui::RichText::new(crate::tlf!("{lo} to {hi}", lo = lo, hi = hi)).small().color(theme::text_dim()));
 }
 
 /// Cold to hot: blue, cyan, green, yellow, red.
@@ -1643,7 +1643,7 @@ fn visible_tiles(m: &PolyMesh) -> Vec<(i32, i32)> {
 
 fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui::Response) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, theme::PANEL_DEEP);
+    painter.rect_filled(rect, 0.0, theme::panel_deep());
     let u = &app.uv;
     let m = &d.mesh;
     // The unit square (and every other UDIM tile the UVs reach), with a checker when asked.
@@ -1664,15 +1664,15 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
             }
         }
         let (a, b) = (to_screen(u, rect, origin), to_screen(u, rect, origin + Vec2::ONE));
-        painter.rect_stroke(Rect::from_two_pos(a, b), 0.0, Stroke::new(1.0, theme::TEXT_DIM), egui::StrokeKind::Outside);
+        painter.rect_stroke(Rect::from_two_pos(a, b), 0.0, Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Outside);
         if tiles.len() > 1
             && let Some(number) = modelcraft_engine::uvpack::udim_number(col, row)
         {
-            painter.text(a + vec2(4.0, 3.0), egui::Align2::LEFT_TOP, number.to_string(), egui::FontId::proportional(12.0), theme::TEXT_DIM);
+            painter.text(a + vec2(4.0, 3.0), egui::Align2::LEFT_TOP, number.to_string(), egui::FontId::proportional(12.0), theme::text_dim());
         }
     }
     if m.face_count() > MAX_DRAW_FACES {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Too many faces to draw"), egui::FontId::proportional(14.0), theme::TEXT);
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Too many faces to draw"), egui::FontId::proportional(14.0), theme::text());
         return;
     }
     // Live preview of a drag.
@@ -1734,7 +1734,7 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
         let selected = u.selection.contains(&c0) && u.selection.contains(&c1);
         let seam = u.show_seams && !seam_set.is_empty() && seam_set.contains(m, m.edge_of(h));
         let stroke = if selected {
-            Stroke::new(2.0, theme::SELECT)
+            Stroke::new(2.0, theme::select())
         } else if seam {
             Stroke::new(1.5, Color32::from_rgb(0xF0, 0x50, 0x50))
         } else {
@@ -1745,7 +1745,7 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
     // Vertices of the selection and the pinned ones (diamonds).
     for c in &u.selection {
         if (*c as usize) < m.corner_count() {
-            painter.circle_filled(to_screen(u, rect, disp(*c)), 3.5, theme::SELECT);
+            painter.circle_filled(to_screen(u, rect, disp(*c)), 3.5, theme::select());
         }
     }
     for c in &u.pinned {
@@ -1760,10 +1760,10 @@ fn draw(app: &mut ModelApp, ui: &egui::Ui, rect: Rect, d: &Derived, resp: &egui:
     }
     // Box selection rubber band.
     if let (Some(Gesture::Box(start)), Some(cur)) = (&u.gesture, resp.interact_pointer_pos()) {
-        painter.rect_stroke(Rect::from_two_pos(*start, cur), 0.0, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+        painter.rect_stroke(Rect::from_two_pos(*start, cur), 0.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
     }
     if resp.has_focus() {
-        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
     }
     let _ = NONE;
 }
