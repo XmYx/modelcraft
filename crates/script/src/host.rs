@@ -250,6 +250,7 @@ impl Shared {
             | Command::Spline(_)
             | Command::Variant(_)
             | Command::TraceClones { .. }
+            | Command::SimulateClones { .. }
             | Command::AttrGraph(_)
             | Command::Pose(_)
             | Command::AddCloner { .. }

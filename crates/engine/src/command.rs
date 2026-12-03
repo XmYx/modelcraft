@@ -501,6 +501,11 @@ pub enum Command {
         #[serde(flatten)]
         mode: crate::trace::TraceMode,
     },
+    /// Simulate the clones of the generator holding Dynamics clone modifier `id` as rigid bodies
+    /// over the playback range and bake the motion into the modifier ([`crate::clone_dynamics`]).
+    SimulateClones {
+        id: ObjectId,
+    },
     /// The attribute graph: `{"cmd":"attr_graph","op":"link","from":1,"to":2}`
     /// ([`crate::attr_graph::GraphCommand`]).
     AttrGraph(crate::attr_graph::GraphCommand),
@@ -549,6 +554,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "add_deformer",
         "Add a deformer (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, along_spline, explode, formula) under target",
     ),
+    ("simulate_clones", "Simulate a clone generator's clones as rigid bodies over the playback range into its Dynamics clone modifier: id"),
     (
         "trace_clones",
         "Splines through a clone generator's clones: cloner, mode paths (start, end, step?: one spline per clone over the frames) or connect (closed?: one spline through them now)",
@@ -766,6 +772,7 @@ impl Command {
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
             Command::TraceClones { .. } => "Trace clones".into(),
+            Command::SimulateClones { .. } => "Simulate clones".into(),
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
             Command::Link(c) => c.label(),
