@@ -300,7 +300,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             [(app.texpaint.scalar(app.texpaint.channel) * 255.0) as u8; 3]
         };
         ui.painter_at(rect).circle_stroke(at, ring, Stroke::new(1.5, Color32::from_rgb(r, g, b)));
-        ui.painter_at(rect).circle_stroke(at, ring + 1.5, Stroke::new(1.0, theme::TEXT_DIM));
+        ui.painter_at(rect).circle_stroke(at, ring + 1.5, Stroke::new(1.0, theme::text_dim()));
     }
     true
 }
@@ -423,7 +423,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(egui::RichText::new(tl!("Texture layers")).strong());
     let Some(id) = target(app) else {
-        ui.label(egui::RichText::new(tl!("Select a mesh to paint its textures")).color(theme::TEXT_DIM).small());
+        ui.label(egui::RichText::new(tl!("Select a mesh to paint its textures")).color(theme::text_dim()).small());
         return;
     };
     let mut on = app.texpaint.on;
@@ -449,12 +449,12 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
         ui.label(
             egui::RichText::new(tl!("Texture paint keeps layers of base colour, roughness, metallic, height and emission on the object's UVs."))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
         );
         return;
     };
-    ui.label(egui::RichText::new(crate::tlf!("{size} × {size} texels", size = paint.size)).color(theme::TEXT_DIM).small());
+    ui.label(egui::RichText::new(crate::tlf!("{size} × {size} texels", size = paint.size)).color(theme::text_dim()).small());
     // The channel: a radio group, so the arrow keys move between them.
     ui.horizontal_wrapped(|ui| {
         for c in Channel::ALL {
@@ -473,7 +473,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         set_name(ui, &r, name);
         app.texpaint.value.insert(channel, if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 });
     } else {
-        ui.label(egui::RichText::new(tl!("Paints the colour above.")).color(theme::TEXT_DIM).small());
+        ui.label(egui::RichText::new(tl!("Paints the colour above.")).color(theme::text_dim()).small());
     }
     if channel == Channel::Height {
         let mut bump = paint.bump;
@@ -488,7 +488,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let layers: Vec<_> = paint.layers(channel).iter().rev().cloned().collect();
     let list = ui.scope(|ui| {
         if layers.is_empty() {
-            ui.label(egui::RichText::new(tl!("No layers in this channel")).color(theme::TEXT_DIM).small());
+            ui.label(egui::RichText::new(tl!("No layers in this channel")).color(theme::text_dim()).small());
         }
         for l in &layers {
             let is = Some(l.id) == selected;
@@ -552,7 +552,7 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         egui::RichText::new(tl!(
             "Strokes paint the selected layer through the UVs; the viewport shows the base colour, renders and GLB exports use every channel."
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
 }
