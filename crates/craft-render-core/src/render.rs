@@ -68,6 +68,12 @@ pub struct Film {
     /// Sum of the samples with an odd index: a second rendering independent of the even samples
     /// (what `sum` holds less this), which the regression denoiser filters against the first.
     pub odd: Vec<[f32; 3]>,
+    /// Sum of the samples' coverage: 1 for a sample that saw anything but a holdout (the sky
+    /// included), 0 for one whose camera ray hit a holdout object. Divided by `samples`, the alpha.
+    pub alpha: Vec<f32>,
+    /// The object ID ([`Scene::id_of`]) of the first hit of the pixel's sample number 0; 0 where it
+    /// hit nothing (or the film does not hold sample 0). Not averaged.
+    pub object_id: Vec<u32>,
     /// Sums of the light passes: the radiance split by how it left the first surface
     /// (through a diffuse or a specular lobe, or seen directly); the three add up to `sum`
     /// ([`crate::integrator::LightParts`]).
@@ -100,6 +106,8 @@ impl Film {
             motion: vec![[0.0; 2]; n],
             luminance_sq: vec![0.0; n],
             odd: vec![[0.0; 3]; n],
+            alpha: vec![0.0; n],
+            object_id: vec![0; n],
             diffuse: vec![[0.0; 3]; n],
             specular: vec![[0.0; 3]; n],
             emission: vec![[0.0; 3]; n],
@@ -153,6 +161,8 @@ impl Film {
                 && f.motion.len() == n
                 && f.luminance_sq.len() == n
                 && f.odd.len() == n
+                && f.alpha.len() == n
+                && f.object_id.len() == n
                 && f.diffuse.len() == n
                 && f.specular.len() == n
                 && f.emission.len() == n
@@ -181,6 +191,15 @@ impl Film {
         }
         for (a, b) in self.luminance_sq.iter_mut().zip(&other.luminance_sq) {
             *a += *b;
+        }
+        for (a, b) in self.alpha.iter_mut().zip(&other.alpha) {
+            *a += *b;
+        }
+        // Only the film holding sample 0 has IDs; the others hold zeros.
+        for (a, b) in self.object_id.iter_mut().zip(&other.object_id) {
+            if *a == 0 {
+                *a = *b;
+            }
         }
         self.samples += other.samples;
         Ok(())
@@ -245,6 +264,9 @@ pub(crate) struct PixelSums {
     motion: [f32; 2],
     luminance_sq: f32,
     odd: [f32; 3],
+    alpha: f32,
+    /// The object ID of sample 0, when this pass drew it.
+    object_id: Option<u32>,
     diffuse: [f32; 3],
     specular: [f32; 3],
     emission: [f32; 3],
@@ -260,10 +282,11 @@ pub(crate) fn add_sample(
     f: &crate::integrator::Features,
     ndc: Vec2,
     previous: &Option<PreparedCamera>,
-    object_motion: &[glam::Mat4],
+    scene: &Scene,
     w: usize,
     h: usize,
 ) {
+    let object_motion = &scene.object_motion;
     let l = l * white_balance;
     let parts = &f.light;
     let (d, sp, e) = (parts.diffuse * white_balance, parts.specular * white_balance, parts.emission * white_balance);
@@ -281,6 +304,12 @@ pub(crate) fn add_sample(
     let lum = crate::math::luminance(l);
     acc.luminance_sq += lum * lum;
     acc.depth += f.depth;
+    if !f.matte {
+        acc.alpha += 1.0;
+    }
+    if index == 0 {
+        acc.object_id = Some(f.object.map_or(0, |o| scene.id_of(o)));
+    }
     // A moving object's point is taken back to where it was before it is projected.
     let then = f.position.map(|p| match f.object.and_then(|o| object_motion.get(o as usize)) {
         Some(m) => glam::Vec3A::from(m.transform_point3(p.into())),
@@ -403,7 +432,7 @@ impl Renderer {
                         }
                         None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
                     };
-                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, &scene.object_motion, w, h);
+                    add_sample(&mut acc, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
                 }
                 *px = acc;
             }
@@ -431,6 +460,10 @@ impl Renderer {
             film.motion[i][0] += add.motion[0];
             film.motion[i][1] += add.motion[1];
             film.luminance_sq[i] += add.luminance_sq;
+            film.alpha[i] += add.alpha;
+            if let Some(id) = add.object_id {
+                film.object_id[i] = id;
+            }
         }
         self.film.samples += samples;
         true
