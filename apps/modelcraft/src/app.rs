@@ -232,6 +232,7 @@ pub struct ModelApp {
     pub mesh_tools: crate::mesh_tools::State,
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
+    pub texpaint: crate::texture_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
     pub prefs_window: crate::prefs_ui::PrefsWindow,
     /// Action ids on the shelf.
@@ -461,6 +462,7 @@ impl ModelApp {
             mesh_tools: Default::default(),
             modeling: Default::default(),
             paint: Default::default(),
+            texpaint: Default::default(),
             radial: None,
             prefs_window: Default::default(),
             shelf: Vec::new(),
@@ -1121,6 +1123,11 @@ impl ModelApp {
                 (self.brush.symmetry, self.brush.falloff, self.brush.live_detail) = (keep.symmetry, keep.falloff, keep.live_detail);
                 (self.brush.hardness, self.brush.stroke, self.brush.spacing, self.brush.stamp) = (keep.hardness, keep.stroke, keep.spacing, keep.stamp);
                 self.status = crate::tlf!("{brush} brush", brush = crate::actions::brush_label(k));
+                // Choosing a brush leaves the tools that add geometry.
+                if self.sculpt_groups.tool.adds() {
+                    self.sculpt_groups.tool = crate::sculpt_groups_ui::RegionTool::Brush;
+                    crate::sculpt_insert_ui::cancel(self);
+                }
             }
             TopoSymmetry => crate::sculpt_topo_ui::toggle(self),
             FindTopoPairs => crate::sculpt_topo_ui::find_pairs(self),
@@ -1137,6 +1144,7 @@ impl ModelApp {
             BrushSmaller => self.brush_px = (self.brush_px / 1.15).max(4.0),
             DetailUp => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Up }),
             DetailDown => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Down }),
+            DetailReconstruct => crate::sculpt_reconstruct_ui::reconstruct(self),
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
             CloseHoles => crate::sculpt_ui::close_holes(self),
@@ -1211,12 +1219,15 @@ impl ModelApp {
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),
             Transfer(op) => crate::transfer_ui::run(self, op),
+            BoolSelect(op) => crate::bool_select_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
+            Retopo(op) => crate::retopo_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            TexPaint(op) => crate::texture_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
         }
     }
@@ -1689,7 +1700,10 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::cut_ui::pen_keys(self, ctx)
+            || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
+            || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)
         {

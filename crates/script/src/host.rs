@@ -214,6 +214,7 @@ impl Shared {
             | Command::BindWrap { .. }
             | Command::DeformerWeights { .. }
             | Command::AddStep { .. }
+            | Command::BooleanFaces { .. }
             | Command::SetStep { .. }
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
@@ -233,6 +234,8 @@ impl Shared {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
             | Command::ExtrudeAlongSpline { .. }
@@ -246,6 +249,7 @@ impl Shared {
             | Command::Sim(_)
             | Command::Procedural(_)
             | Command::Parts(_)
+            | Command::Retopo(_)
             | Command::Stage(_)
             | Command::Spline(_)
             | Command::Variant(_)
@@ -270,6 +274,8 @@ impl Shared {
             // The picture's values travel in the command; no file is read.
             | Command::AddStampPicture { .. }
             | Command::RemoveStampPicture { .. }
+            // Texture paint strokes and layers carry their values; no file is read or written.
+            | Command::TexturePaint(_)
             | Command::Undo
             | Command::Redo => {}
         }

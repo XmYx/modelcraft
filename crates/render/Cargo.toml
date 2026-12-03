@@ -20,6 +20,7 @@ modelcraft-mesh = { workspace = true }
 modelcraft-scene = { workspace = true }
 modelcraft-hair = { workspace = true }
 modelcraft-matgraph = { workspace = true }
+modelcraft-ops = { workspace = true }
 craft-render-core = { workspace = true }
 craft-render-gpu = { workspace = true }
 craft-mcmat = { workspace = true }
@@ -36,5 +37,5 @@ pollster = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+craft-render-substances = { workspace = true }
 modelcraft-sim = { workspace = true }
-modelcraft-ops = { workspace = true }

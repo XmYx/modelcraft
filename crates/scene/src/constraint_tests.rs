@@ -482,6 +482,13 @@ fn kind_strategy(n: u64) -> impl Strategy<Value = (u64, ConstraintKind)> {
             path: crate::anim::TRANSFORM_PATHS[a].into(),
             expr: format!("@{}.{} * 0.5 + frame", o.0, crate::anim::TRANSFORM_PATHS[b])
         }),
+        (any::<u32>(), 0.0f32..2.0, 0.0f32..90.0, 0.0f32..0.5, 0.0f32..30.0).prop_map(|(seed, d, r, s, frequency)| ConstraintKind::Shake {
+            seed,
+            position: Vec3::splat(d),
+            rotation: Vec3::splat(r),
+            scale: s,
+            frequency
+        }),
     ];
     (1..=n, kind)
 }
@@ -735,4 +742,56 @@ fn spline_ik_lays_a_chain_along_a_curve() {
     assert!(near(pos(&s, j[3]), Vec3::Y * 3.0));
     s.remove(line);
     assert!(s.constraints.list().is_empty());
+}
+
+#[test]
+fn a_shake_moves_within_its_amounts_and_repeats_for_the_same_seed_and_frame() {
+    let mut s = Scene::new();
+    let home = Vec3::new(1.0, 2.0, 3.0);
+    let o = joint(&mut s, "Shaken", home, None);
+    let kind = ConstraintKind::Shake { seed: 7, position: Vec3::new(0.5, 0.0, 0.25), rotation: Vec3::new(0.0, 10.0, 0.0), scale: 0.1, frequency: 3.0 };
+    let id = s.constraints.add("shake", o, kind).unwrap();
+    let mut seen = Vec::new();
+    for frame in 0..48 {
+        s.set_frame(f64::from(frame));
+        let t = s.get(o).unwrap().transform;
+        let off = t.translation - home;
+        assert!(off.x.abs() <= 0.5 + 1e-5 && off.y.abs() < 1e-5 && off.z.abs() <= 0.25 + 1e-5, "{off:?} at {frame}");
+        let (x, y, z) = t.rotation.to_euler(glam::EulerRot::XYZ);
+        assert!(x.abs() < 1e-3 && z.abs() < 1e-3 && y.to_degrees().abs() <= 10.0 + 1e-2, "turn at {frame}");
+        assert!((t.scale - Vec3::ONE).abs().max_element() <= 0.1 + 1e-5);
+        seen.push(t);
+    }
+    assert!(seen.windows(2).filter(|w| w[0].translation != w[1].translation).count() > 40, "it shakes");
+    // Scrubbing back gives the same pose; nothing accumulates.
+    s.set_frame(10.0);
+    assert_eq!(s.get(o).unwrap().transform.translation, seen[10].translation);
+    // Another seed shakes differently; weight 0 holds it still.
+    if let Some(ConstraintKind::Shake { seed, .. }) = s.constraints.get_mut(id).map(|c| &mut c.kind) {
+        *seed = 8;
+    }
+    s.set_frame(10.5);
+    s.set_frame(10.0);
+    assert_ne!(s.get(o).unwrap().transform.translation, seen[10].translation);
+    s.constraints.get_mut(id).unwrap().weight = 0.0;
+    s.set_frame(11.0);
+    assert!(near(s.get(o).unwrap().transform.translation, home));
+}
+
+#[test]
+fn shake_amounts_from_a_file_are_kept_in_range() {
+    let mut s = Scene::new();
+    let o = joint(&mut s, "Shaken", Vec3::ZERO, None);
+    let bad =
+        ConstraintKind::Shake { seed: 1, position: Vec3::new(f32::NAN, -3.0, 1e9), rotation: Vec3::splat(f32::INFINITY), scale: 7.0, frequency: f32::NAN };
+    let id = s.constraints.add("shake", o, bad).unwrap();
+    let Some(ConstraintKind::Shake { position, rotation, scale, frequency, .. }) = s.constraints.get(id).map(|c| c.kind.clone()) else { panic!("no shake") };
+    assert_eq!(position, Vec3::new(0.0, 3.0, MAX_SHAKE_DISTANCE));
+    assert_eq!(rotation, Vec3::ZERO);
+    assert_eq!(scale, MAX_SHAKE_SCALE);
+    assert_eq!(frequency, 4.0);
+    assert_eq!(shake_noise(1, 2, f64::NAN), 0.0);
+    assert!(shake_noise(1, 2, 1e300).is_finite());
+    s.set_frame(1e12);
+    assert!(s.get(o).unwrap().transform.translation.is_finite());
 }

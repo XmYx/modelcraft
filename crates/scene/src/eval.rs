@@ -84,6 +84,10 @@ pub struct Evaluator {
     pub evaluations: u64,
     /// Evaluate for a final render: smooth cages use their render levels.
     render: bool,
+    /// Results of every key seen, while cached playback is on ([`crate::playback`]).
+    playback: Option<crate::playback::PlaybackCache>,
+    /// While playback runs: the document's edit stamp, and results are also kept by frame.
+    playing: Option<u64>,
 }
 
 impl Evaluator {
@@ -98,6 +102,36 @@ impl Evaluator {
 
     pub fn is_render(&self) -> bool {
         self.render
+    }
+
+    /// Switch cached playback on with a memory budget in bytes, or off (`None`, which frees it).
+    pub fn set_playback_cache(&mut self, budget: Option<usize>) {
+        self.playback = match budget {
+            Some(b) if self.playback.as_ref().is_some_and(|c| c.budget() == b.min(crate::playback::MAX_BUDGET)) => self.playback.take(),
+            Some(b) => Some(crate::playback::PlaybackCache::new(b)),
+            None => None,
+        };
+    }
+
+    /// Playback is running (`Some` with the document's edit stamp, which leaves frame changes
+    /// out) or not (`None`): while it runs, results are also kept and found by frame.
+    pub fn set_playback_running(&mut self, stamp: Option<u64>) {
+        self.playing = stamp;
+        if let (Some(s), Some(c)) = (stamp, self.playback.as_mut()) {
+            c.set_stamp(s);
+        }
+    }
+
+    /// The playback cache, while it is on.
+    pub fn playback_cache(&self) -> Option<&crate::playback::PlaybackCache> {
+        self.playback.as_ref()
+    }
+
+    /// Empty the playback cache (it stays on).
+    pub fn clear_playback_cache(&mut self) {
+        if let Some(c) = self.playback.as_mut() {
+            c.clear();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -197,6 +231,17 @@ impl Evaluator {
             // What depends on a cut loop taints whatever reads it.
             self.cycle_hits += 1;
             return e.clone();
+        }
+        if let Some(e) = self.playback.as_mut().and_then(|c| c.get(id, key)) {
+            self.finals.insert(id, (key, e.clone()));
+            return e;
+        }
+        let frame = scene.anim.frame;
+        if self.playing.is_some()
+            && let Some(e) = self.playback.as_mut().and_then(|c| c.frame_get(id, frame))
+        {
+            self.finals.insert(id, (key, e.clone()));
+            return e;
         }
         let hits_before = self.cycle_hits;
         self.evaluations += 1;
@@ -418,7 +463,20 @@ impl Evaluator {
                 out
             }
         };
+        // A smoothing tag sets the shading normals of what the object makes.
+        let mut result = result;
+        if let Some(angle) = scene.smoothing_angle(id)
+            && let Some(m) = crate::smoothing::smoothed(&result.mesh, angle)
+        {
+            result.mesh = Arc::new(m);
+        }
         if self.cycle_hits == hits_before {
+            if let Some(c) = self.playback.as_mut() {
+                c.insert(id, key, &result);
+                if self.playing.is_some() {
+                    c.frame_insert(id, scene.anim.frame, &result);
+                }
+            }
             self.finals.insert(id, (key, result.clone()));
         } else {
             self.scratch.insert(id, (key, result.clone()));
@@ -825,6 +883,26 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::AddQuadStrip { points, toward } => modelcraft_ops::cut::add_quad_strip(m, points, *toward),
+        StepOp::AddFaces { faces } => modelcraft_ops::retopo::add_faces(m, faces),
+        StepOp::PlacePoints { verts, positions } => {
+            if verts.len() != positions.len() {
+                return Err(OpError::Invalid(format!("{} points but {} positions", verts.len(), positions.len())));
+            }
+            edit::check_selection(verts, nv, "vertex")?;
+            if positions.iter().any(|p| !p.is_finite()) {
+                return Err(OpError::Invalid("a position is not a number".into()));
+            }
+            let mut out = m.clone();
+            let mut pos = m.positions().to_vec();
+            for (v, p) in verts.iter().zip(positions) {
+                if let Some(slot) = pos.get_mut(*v as usize) {
+                    *slot = *p;
+                }
+            }
+            out.set_positions(&pos)?;
+            Ok(out)
+        }
         StepOp::BridgeLoops { edges, segments } => {
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::bridge::bridge_loops(m, edges, *segments)
@@ -1044,6 +1122,18 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         StepOp::EvenRemesh { cell } => modelcraft_ops::remesh::even_remesh(m, *cell),
         StepOp::CloseHoles { max_edges } => modelcraft_ops::holes::close_holes_op(m, *max_edges as usize),
         StepOp::TrimPlane { point, normal, cap } => modelcraft_ops::trim::trim_plane(m, *point, *normal, *cap),
+        StepOp::BooleanFaces { faces, mode, caps, cutter } => {
+            edit::check_selection(faces, nf, "face")?;
+            let limits = modelcraft_ops::boolean::Limits::interactive();
+            let r = match cutter {
+                None => modelcraft_ops::boolean::boolean_faces(m, faces, *mode, *caps, &limits)?,
+                Some(c) => modelcraft_ops::boolean::boolean_faces_with(m, faces, c, *mode, *caps, &limits)?,
+            };
+            if r.attempt > 0 {
+                warnings.push("some faces lie in one plane; the cutting faces were moved by a hair to resolve them, so the result is not exact".into());
+            }
+            Ok(r.mesh)
+        }
         StepOp::SplitPlane { point, normal, apart, cap } => modelcraft_ops::split::split_plane(m, *point, *normal, *apart, *cap),
         StepOp::Decimate { ratio, keep } => {
             let weights = modelcraft_ops::decimate::decode_keep(keep).unwrap_or_default();

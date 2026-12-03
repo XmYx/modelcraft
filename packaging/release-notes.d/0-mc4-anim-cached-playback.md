@@ -1,0 +1,1 @@
+- Cached Playback (Animation panel): after one pass, playback reads evaluated frames back from memory until something changes.
