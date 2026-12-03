@@ -130,10 +130,11 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 20] = [
+    pub const ALL: [AnimAction; 21] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -154,6 +155,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::CameraSequencer,
     ];
 
     pub fn label(self) -> String {
@@ -178,6 +180,7 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
+            AnimAction::CameraSequencer => tl!("Camera Sequencer"),
         }
     }
 
@@ -203,6 +206,7 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
+            AnimAction::CameraSequencer => "anim.camera_sequencer",
         }
     }
 
@@ -227,7 +231,8 @@ impl AnimAction {
             | AnimAction::SelectAllKeys
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
-            | AnimAction::CapturePreview => return None,
+            | AnimAction::CapturePreview
+            | AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -329,6 +334,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");

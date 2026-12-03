@@ -63,6 +63,8 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
+| Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
 | Capture Preview | playblast / viewport preview render | Generic words; the reference apps' feature names are not used | Use |
 | Copy Skin Weights to Selected | copy skin weights / weight transfer | Generic words | Use |
@@ -85,6 +87,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Mask, Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease | sculpt brushes | Generic sculpting verbs used across tools; no product-specific brush names (with trademarks or prefixes) used | Use |
 | Bend, Twist, Taper | deformers | Generic | Use |
 | Extrude, Inset, Bevel, Loop Cut, Merge, Weld, Subdivide, Triangulate | polygon tools | Generic modeling terms | Use |
+| Bevel width, Bevel segments, Bevel shape (Chamfer, Round), Bevel on (Both caps, Start cap, End cap; Front and back, Front, Back) | bevelled caps of the Extrude and Text generators | Generic modeling words; the references' option names for their caps are not used | Use |
 | Scripts (window and menu), Run Script, Run Selection, Output, Quick Scripts | script editors, script consoles and shelves of the references (their product names for them are avoided) | Generic words. A web search (2026-11-17) found no 3D software mark for "Quick Scripts"; the USPTO register itself was not queried, so treat this row as unconfirmed until a maintainer checks it | Use, pending that check |
 | Export UV Layout | UV snapshot / UV template export | Generic description; product terms avoided | Use |
 | Seams, Mark Seam, Clear Seam, Unwrap UVs, Pin | UV cutting and flattening tools | Generic modeling terms; no product-specific tool names used | Use |
@@ -112,7 +115,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
-| Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula; Move, Turn, Grow, Tint, Strength | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is, and "Time" is covered by Delay | Use |
+| Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula, Time; Move, Turn, Grow, Tint, Strength; Change per second | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is; Time is a plain word for a change that grows with the seconds | Use |
 
 Names deliberately **not** used as labels: the reference products' names and their branded features
 (their remesher, sculpt-mesh, layer and brush product names, object/attribute manager names,
@@ -159,6 +162,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |
 | Isolate Selection, Hide Selected, Hide Unselected, Unhide All; Safe Frames; Editor Camera | view isolation, hiding and the render-frame overlay | Generic viewing words | Use |
 | USD composition: sublayers, references, payloads, variants (on import); `.usdz` package | USD's own terms | Terms of the open USD specification, describing the format; not used as product names | Use |
+| Export Alembic… | writing an Alembic (`.abc`) archive | Alembic is the open interchange format's own name, used to describe the file written, not as a product name | Use |
 | Reference File…, Reload References, Make Reference Local, Show Reference as Boxes, Unload Reference (proxies) | file referencing, external references and stand-ins | Generic words ("reference", "proxy" in its plain sense); the references' own product terms for referenced scenes are not used as labels | Use |
 | Subdivide Smooth Cages on the GPU | drawing subdivided cages with the graphics card | Plain description | Use |
 | Live Link; Send to Live Link, Follow Referenced File, Follow changes to the file | links between applications | Generic words; the references' own bridge product names are not used | Use |

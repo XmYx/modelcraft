@@ -11,6 +11,7 @@ use crate::light::LightSampling;
 use crate::material::Material;
 use crate::math::Frame;
 use crate::math::{Rgb, power_heuristic, sanitize};
+use crate::medium::{self, Tracked};
 use crate::sampler::Sampler;
 use crate::scene::{Scene, Surface};
 
@@ -111,6 +112,42 @@ pub struct Features {
     pub depth: f32,
     /// World position of the first surface, if any.
     pub position: Option<Vec3A>,
+    /// The path's radiance in three parts that add up to it, for the light passes.
+    pub light: LightParts,
+}
+
+/// A path's radiance split by how it left the first surface: through a diffuse lobe (rough
+/// diffuse, fuzz; and light scattered by smoke or fog), through a specular lobe (coat, metal or
+/// dielectric reflection, refraction; and hair), or seen directly (emitters, the sky, the sun,
+/// fire). Direct light at the first surface is split by the two parts of the BSDF.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LightParts {
+    pub diffuse: Rgb,
+    pub specular: Rgb,
+    pub emission: Rgb,
+}
+
+/// Which light pass a contribution goes to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Route {
+    Emission,
+    Diffuse,
+    Specular,
+    /// Diffuse by this share per channel, specular the rest.
+    Split(Rgb),
+}
+
+/// Where light found at path depth `depth` goes: seen directly at depth 0, else along `route`.
+#[inline]
+pub(crate) fn via(depth: u32, route: Route) -> Route {
+    if depth == 0 { Route::Emission } else { route }
+}
+
+/// The diffuse share of `wide + narrow`, per channel (all diffuse where both are zero).
+#[inline]
+pub(crate) fn diffuse_share(wide: Rgb, narrow: Rgb) -> Rgb {
+    let sum = wide + narrow;
+    Vec3A::select(sum.cmpgt(Vec3A::ZERO), (wide / sum.max(Vec3A::splat(1e-30))).clamp(Vec3A::ZERO, Vec3A::ONE), Vec3A::ONE)
 }
 
 /// Radiance arriving along `ray` (one path).
@@ -125,8 +162,9 @@ pub fn radiance_and_features(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg
 
 /// Direct light at the first surface, supplied by the caller instead of next-event estimation:
 /// it receives the surface, its BSDF and whether the object is transmissive, and returns the
-/// light the surface sends back (multiple importance weight included).
-pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool) -> Rgb;
+/// light the surface sends back (multiple importance weight included), through its diffuse lobes
+/// and through its specular ones.
+pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool) -> (Rgb, Rgb);
 
 /// [`radiance_and_features`] with the direct light at the first surface taken from `primary`
 /// when there is one (indirect bounces always use next-event estimation).
@@ -139,9 +177,22 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut prev_pdf = f32::INFINITY;
     let max_depth = cfg.max_depth.min(MAX_DEPTH);
     let clamp = if cfg.clamp_indirect.is_finite() && cfg.clamp_indirect > 0.0 { cfg.clamp_indirect } else { f32::INFINITY };
-    let mut add = |c: Rgb, depth: u32| {
+    let mut parts = LightParts::default();
+    // Where light found after the first vertex goes, set when the path leaves it.
+    let mut route = Route::Emission;
+    let mut add = |c: Rgb, depth: u32, to: Route| {
         let c = sanitize(c);
-        total += if depth > 0 { c.min(Vec3A::splat(clamp)) } else { c };
+        let c = if depth > 0 { c.min(Vec3A::splat(clamp)) } else { c };
+        total += c;
+        match to {
+            Route::Emission => parts.emission += c,
+            Route::Diffuse => parts.diffuse += c,
+            Route::Specular => parts.specular += c,
+            Route::Split(share) => {
+                parts.diffuse += c * share;
+                parts.specular += c * (Vec3A::ONE - share);
+            }
+        }
     };
     // Absorption of the object the path is inside, if any.
     let mut medium: Option<Vec3A> = None;
@@ -153,20 +204,64 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut last = false;
     while depth <= max_depth {
         let tri = scene.accel.intersect(&ray);
-        if !scene.curves.is_empty()
-            && let Some((set, fh)) = scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t))
-        {
+        let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
+        if !scene.media.is_empty() {
+            // Smoke, fog and fire between here and the nearest surface.
+            let limit = fibre.as_ref().map(|(_, fh)| fh.t).or(tri.map(|h| h.t)).unwrap_or(f32::INFINITY);
+            let mut glow = Vec3A::ZERO;
+            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow);
+            add(glow, depth, via(depth, route));
+            match tracked {
+                Tracked::Through => {}
+                Tracked::Absorbed => break,
+                Tracked::Scatter { p, t, anisotropy, albedo } => {
+                    if let Some(sigma) = medium {
+                        throughput *= Vec3A::new((-sigma.x * t).exp(), (-sigma.y * t).exp(), (-sigma.z * t).exp());
+                    }
+                    if first {
+                        first = false;
+                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p), ..Features::default() };
+                    }
+                    if depth == max_depth {
+                        break;
+                    }
+                    if depth == 0 {
+                        route = Route::Diffuse;
+                    }
+                    let (direct, wi, pdf) = medium_step(scene, p, ray.dir, anisotropy, sampler, cfg);
+                    add(throughput * direct, depth + 1, route);
+                    prev_pdf = pdf;
+                    if depth >= cfg.roulette_start {
+                        let q = throughput.max_element().min(0.95);
+                        if q <= 0.0 || sampler.next1() >= q {
+                            break;
+                        }
+                        throughput /= q;
+                    }
+                    if !throughput.is_finite() {
+                        break;
+                    }
+                    ray = Ray { origin: p, dir: wi, tmin: 0.0, tmax: f32::INFINITY };
+                    depth += 1;
+                    continue;
+                }
+            }
+        }
+        if let Some((set, fh)) = fibre {
             let Some(curves) = scene.curves.get(set) else { break };
             if first {
                 first = false;
                 let albedo = curves.params.sigma_a.to_array().map(|s| (-s).exp());
-                features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p) };
+                features = Features { albedo: Vec3A::from_array(albedo), normal: fh.frame.normal, depth: fh.t, position: Some(fh.p), ..Features::default() };
             }
             if depth == max_depth || last {
                 break;
             }
+            if depth == 0 {
+                route = Route::Specular;
+            }
             let step = fibre_step(scene, curves, &fh, &ray, sampler, cfg);
-            add(throughput * step.direct, depth + 1);
+            add(throughput * step.direct, depth + 1, route);
             let Some((next, weight, pdf)) = step.next else { break };
             throughput *= weight;
             prev_pdf = pdf;
@@ -200,7 +295,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         Strategy::LightOnly => 0.0,
                     }
                 };
-                add(throughput * sun * w, depth);
+                add(throughput * sun * w, depth, via(depth, route));
             }
             if scene.lights.has_environment() {
                 let env = scene.lights.environment_radiance(ray.dir);
@@ -213,7 +308,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         Strategy::LightOnly => 0.0,
                     }
                 };
-                add(throughput * env * w, depth);
+                add(throughput * env * w, depth, via(depth, route));
             }
             break;
         };
@@ -240,11 +335,11 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     Strategy::LightOnly => 0.0,
                 }
             };
-            add(throughput * le * w, depth);
+            add(throughput * le * w, depth, via(depth, route));
         }
         if depth == max_depth || last {
             if first {
-                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+                features = Features { albedo: Vec3A::from(material.base_color), normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
             }
             break;
         }
@@ -254,14 +349,14 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         let params = material.params(sf.uv, &scene.textures);
         if first {
             first = false;
-            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p) };
+            features = Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), ..Features::default() };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
 
         // Direct light from one chosen light.
         if let (0, Some(direct)) = (depth, primary.as_mut()) {
-            let c = direct(&sf, &bsdf, transmissive);
-            add(throughput * c, depth + 1);
+            let (wide, narrow) = direct(&sf, &bsdf, transmissive);
+            add(throughput * (wide + narrow), depth + 1, Route::Split(diffuse_share(wide, narrow)));
         } else if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
             let pick = sampler.next1();
             let u = sampler.next2();
@@ -272,10 +367,13 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 // The shading and the real surface must agree on which side the light is.
                 let side = ls.wi.dot(sf.ng);
                 if side * wi.z > 0.0 && (side > 0.0 || transmissive) {
-                    let (f, pdf_bsdf) = bsdf.eval(wi);
+                    let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
+                    let f = wide + narrow;
                     if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
                         let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
-                        add(throughput * f * ls.radiance * (w / ls.pdf), depth + 1);
+                        let through = shadow_media(scene, sf.p, ls.wi, ls.distance, sampler);
+                        let to = if depth == 0 { Route::Split(diffuse_share(wide, narrow)) } else { route };
+                        add(throughput * f * through * ls.radiance * (w / ls.pdf), depth + 1, to);
                     }
                 }
             }
@@ -295,6 +393,9 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             // Crossed the surface: entering sets the object's absorption, leaving clears it.
             medium = if sf.front { Some(material.absorption()).filter(|s| s.max_element() > 0.0) } else { None };
         }
+        if depth == 0 {
+            route = if bs.lobe == Lobe::Diffuse { Route::Diffuse } else { Route::Specular };
+        }
         last = !bounces.take(bs.lobe, &cfg.max_bounces_by_lobe);
         throughput *= bs.weight;
         prev_pdf = bs.pdf;
@@ -311,7 +412,38 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         ray = Scene::spawn(sf.p, sf.ng, wi, f32::INFINITY);
         depth += 1;
     }
+    features.light = parts;
     (total, features)
+}
+
+/// The share of a light's radiance that the scene's media let through to `p` (all of it in a
+/// scene without media, which then draws no random numbers).
+#[inline]
+fn shadow_media(scene: &Scene, p: Vec3A, wi: Vec3A, distance: f32, sampler: &mut Sampler) -> Rgb {
+    if scene.media.is_empty() { Vec3A::ONE } else { medium::transmittance(scene, p, wi, distance, sampler) }
+}
+
+/// One path vertex inside a medium, where light travelling along `dir` is scattered at `p`:
+/// direct light from one chosen light (already weighted), then the direction the path goes on
+/// in and its density. The phase function is sampled exactly, so the path's throughput is
+/// unchanged by the choice.
+fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, Vec3A, f32) {
+    let mut direct = Vec3A::ZERO;
+    if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
+        let pick = sampler.next1();
+        let u = sampler.next2();
+        if let Some(ls) = scene.lights.sample(&scene.positions, p, pick, u, cfg.light_sampling)
+            && ls.pdf > 0.0
+        {
+            let f = medium::phase(dir.dot(ls.wi), anisotropy);
+            if f > 0.0 && !scene.occluded_from_point(p, ls.wi, ls.distance) {
+                let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, f) };
+                direct = sanitize(medium::transmittance(scene, p, ls.wi, ls.distance, sampler) * ls.radiance * (f * weight / ls.pdf));
+            }
+        }
+    }
+    let wi = medium::sample_phase(dir, anisotropy, sampler.next2());
+    (direct, wi, medium::phase(dir.dot(wi), anisotropy))
 }
 
 /// What one fibre hit contributes: direct light already weighted, and the continuing ray with the
@@ -337,7 +469,7 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
             let (f, pdf_bsdf) = bsdf.eval(local(ls.wi));
             if f.max_element() > 0.0 && !scene.occluded_from_fibre(fh, ls.wi, ls.distance) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
-                direct = sanitize(f * ls.radiance * (weight / ls.pdf));
+                direct = sanitize(f * shadow_media(scene, fh.p, ls.wi, ls.distance, sampler) * ls.radiance * (weight / ls.pdf));
             }
         }
     }

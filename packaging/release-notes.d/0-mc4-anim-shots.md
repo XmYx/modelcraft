@@ -1,0 +1,1 @@
+- Camera Sequencer (Animate menu): a shot list that cuts between cameras by frame for renders, playback and previews.
