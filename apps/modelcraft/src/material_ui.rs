@@ -1,12 +1,14 @@
 //! The rendered layers of a material in the Properties panel: emission, coat, sheen,
-//! transmission, index of refraction, and the tint light takes inside (colour and distance). The Render View and `modelcraft-cli render` show them;
-//! the viewport shows the base colour, metallic and roughness only.
+//! transmission, index of refraction, the tint light takes inside (colour and distance), and
+//! subsurface scattering (how much light goes in, its colour, how far it travels by colour and
+//! which way it scatters). The Render View and `modelcraft-cli render` show them; the viewport
+//! shows the base colour, metallic and roughness only.
 
 use modelcraft_engine::Command;
 use modelcraft_engine::scene::{Material, Object, ObjectId};
 
 use crate::app::ModelApp;
-use crate::panels::{commit_edit, drag_k};
+use crate::panels::{commit_edit, drag_k, set_name};
 
 type Field = fn(&mut Material) -> &mut f32;
 
@@ -36,6 +38,7 @@ pub fn rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
         let mm = m.clone();
         commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
     });
+    subsurface_rows(app, ui, id, obj);
     let mut m = obj.material.clone();
     ui.horizontal(|ui| {
         ui.label(tl!("Emission colour"));
@@ -44,6 +47,45 @@ pub fn rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
         let mm = m.clone();
         commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
     });
+}
+
+/// Subsurface scattering: the amount and direction as numbers, the distance with enough decimals
+/// for measured substances (a fraction of a millimetre in a scene in metres), and the two colours.
+fn subsurface_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
+    let sliders: [(&str, String, Field, std::ops::RangeInclusive<f32>); 2] = [
+        ("material.subsurface", tl!("Subsurface"), |m| &mut m.subsurface, 0.0..=1.0),
+        ("material.subsurface_anisotropy", tl!("Scatter direction"), |m| &mut m.subsurface_anisotropy, -0.95..=0.95),
+    ];
+    for (path, label, field, range) in sliders {
+        let mut m = obj.material.clone();
+        ui.horizontal(|ui| {
+            let r = drag_k(ui, path, field(&mut m), 0.01, range, label);
+            let mm = m.clone();
+            commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
+        });
+    }
+    let mut m = obj.material.clone();
+    ui.horizontal(|ui| {
+        let name = tl!("Subsurface distance");
+        ui.label(name.clone());
+        let r = ui.add(egui::DragValue::new(&mut m.subsurface_radius).speed(1e-4).max_decimals(6).range(1e-6..=1000.0));
+        set_name(ui, &r, name);
+        let mm = m.clone();
+        commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
+    });
+    type Colour = fn(&mut Material) -> &mut [f32; 3];
+    let colours: [(String, Colour); 2] =
+        [(tl!("Subsurface colour"), |m| &mut m.subsurface_color), (tl!("Distance by colour"), |m| &mut m.subsurface_radius_scale)];
+    for (name, field) in colours {
+        let mut m = obj.material.clone();
+        ui.horizontal(|ui| {
+            ui.label(name.clone());
+            let r = ui.color_edit_button_rgb(field(&mut m));
+            set_name(ui, &r, name);
+            let mm = m.clone();
+            commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
+        });
+    }
 }
 
 #[cfg(test)]
