@@ -49,7 +49,7 @@ pub fn groups() -> Vec<Group> {
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
         Group {
             name: tl!("Lights and cameras"),
-            items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
+            items: crate::stage_ui::StageAction::ALL.iter().take(8).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
         },
         Group {
             name: tl!("Rig"),
@@ -180,7 +180,7 @@ fn create_column(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::ScrollArea::vertical().id_salt("create-palette-scroll").show(ui, |ui| {
         for (n, g) in groups().into_iter().enumerate() {
-            egui::CollapsingHeader::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
+            crate::theme::Section::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     for a in g.items {

@@ -488,7 +488,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
 }
 
 fn selection_sets(app: &mut ModelApp, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new(tl!("Selection Sets")).default_open(!app.doc.scene.sets.is_empty()).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Selection Sets")).default_open(!app.doc.scene.sets.is_empty()).show(ui, |ui| {
         let sets = app.doc.scene.sets.clone();
         let mut remove = None;
         for (i, s) in sets.iter().enumerate() {
