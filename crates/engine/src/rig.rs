@@ -338,6 +338,40 @@ pub enum RigCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Lay the joint chain ending at `end` (`bones` bones) along `spline`: the root moves to
+    /// `start` (0..1 by length) and each joint follows at its bone length; `stretch` scales the
+    /// bones so the end reaches the curve's end; `twist` (degrees) turns the chain about its
+    /// bones.
+    AddSplineIk {
+        end: ObjectId,
+        spline: ObjectId,
+        #[serde(default = "two_bones")]
+        bones: u32,
+        #[serde(default)]
+        start: f32,
+        #[serde(default)]
+        stretch: bool,
+        #[serde(default)]
+        twist: f32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Change an IK constraint's options: `stretch` (both kinds), `start` and `twist` (spline
+    /// IK), `limit` (bounds on a joint the IK turns, in degrees about its X, Y and Z axes) and
+    /// `clear_limit` (a joint whose bounds go).
+    SetIk {
+        id: u32,
+        #[serde(default)]
+        stretch: Option<bool>,
+        #[serde(default)]
+        start: Option<f32>,
+        #[serde(default)]
+        twist: Option<f32>,
+        #[serde(default)]
+        limit: Option<crate::ik_options::LimitSpec>,
+        #[serde(default)]
+        clear_limit: Option<ObjectId>,
+    },
     /// Change a path constraint: follow the curve's direction or not, wrap around, the aim and
     /// up axes, another spline.
     SetPath {
@@ -499,6 +533,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Put an object on a spline (a path constraint): target, spline, position (0..1 by length), follow (default true), aim (default z), up (default y), loops?, animate? (key 0..1 over start?..end?), name?",
     ),
     ("set_path", "Change a path constraint: id, follow?, loops?, aim?, up?, spline?"),
+    ("add_spline_ik", "Lay a joint chain along a spline: end, spline, bones (default 2), start (0..1 by length), stretch?, twist? (degrees), name?"),
+    ("set_ik", "Change IK options: id, stretch?, start? and twist? (spline IK), limit? {joint, min [x,y,z], max [x,y,z]} in degrees, clear_limit? (a joint)"),
     ("posed_copy", "Copy a mesh as it looks now (skinned and deformed) into a plain mesh to sculpt a corrective on: mesh, name?"),
     ("add_corrective", "Make a pose-driven corrective blend shape from a sculpted posed copy: mesh, from, joint, cone (degrees, default 60), name?"),
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
@@ -547,6 +583,8 @@ impl RigCommand {
             RigCommand::MoveInStack { .. } => "Reorder deformers",
             RigCommand::FollowSpline { .. } => "Follow spline",
             RigCommand::SetPath { .. } => "Path settings",
+            RigCommand::AddSplineIk { .. } => "Add spline IK",
+            RigCommand::SetIk { .. } => "IK settings",
             RigCommand::BakeSimulation { .. } => "Bake simulation to keys",
             RigCommand::CopyWeights { .. } => "Copy weights",
             RigCommand::ImportMotion { .. } => "Import motion capture",
@@ -611,6 +649,7 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::SetClusterWeights { .. }
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
+        RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),
