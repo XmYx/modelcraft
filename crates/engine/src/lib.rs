@@ -35,6 +35,7 @@ mod layers;
 pub mod links;
 pub mod live_link;
 pub mod motion;
+pub mod muscle;
 pub mod organize;
 pub mod parts;
 pub mod path_follow;
@@ -151,6 +152,8 @@ mod links_tests;
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod muscle_tests;
 #[cfg(test)]
 mod nurbs_curve_tests;
 #[cfg(test)]

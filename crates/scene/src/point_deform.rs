@@ -114,6 +114,11 @@ pub enum PointDeformer {
         /// The inverse of the cluster object's matrix when it was made: where it started.
         bind: Mat4,
     },
+    /// A muscle between two objects that bulges the skin ([`crate::muscle`]). It runs in
+    /// [`crate::rig::apply_stack`], which knows where its ends are.
+    Muscle {
+        muscle: crate::muscle::Muscle,
+    },
 }
 
 impl PointDeformer {
@@ -122,6 +127,7 @@ impl PointDeformer {
             PointDeformer::BlendShapes { .. } => "Blend shapes",
             PointDeformer::Lattice { .. } => "Lattice",
             PointDeformer::Cluster { .. } => "Cluster",
+            PointDeformer::Muscle { .. } => "Muscle",
         }
     }
 
@@ -138,6 +144,7 @@ impl PointDeformer {
             }
             PointDeformer::Lattice { points, .. } => points.len() * 12,
             PointDeformer::Cluster { points, weights, .. } => points.len() * 4 + weights.len() * 4,
+            PointDeformer::Muscle { .. } => 48,
         }
     }
 
@@ -176,6 +183,7 @@ impl PointDeformer {
                     }
                 }
             }
+            PointDeformer::Muscle { muscle } => *muscle = muscle.sanitized(),
             PointDeformer::Cluster { points, weights, bind } => {
                 if weights.len() != points.len() {
                     Arc::make_mut(weights).resize(points.len(), 1.0);
@@ -194,11 +202,12 @@ impl PointDeformer {
 
     /// The joints whose pose drives a weight of this deformer.
     pub fn drivers(&self) -> impl Iterator<Item = ObjectId> + '_ {
-        let targets: &[Target] = match self {
-            PointDeformer::BlendShapes { targets } => targets,
-            _ => &[],
+        let (targets, ends): (&[Target], Vec<ObjectId>) = match self {
+            PointDeformer::BlendShapes { targets } => (targets, Vec::new()),
+            PointDeformer::Muscle { muscle } => (&[], vec![muscle.origin, muscle.insertion]),
+            _ => (&[], Vec::new()),
         };
-        targets.iter().filter_map(|t| t.driver.map(|d| d.joint))
+        targets.iter().filter_map(|t| t.driver.map(|d| d.joint)).chain(ends)
     }
 
     /// The same deformer with every driven weight set from its joint's rotation
@@ -249,6 +258,8 @@ impl PointDeformer {
                 }
                 None
             }
+            // Needs the scene: see `crate::rig::apply_stack`.
+            PointDeformer::Muscle { .. } => None,
             PointDeformer::Cluster { points: indices, weights, bind } => {
                 deform::cluster(points, indices, weights, local * *bind);
                 indices.iter().any(|i| *i as usize >= points.len()).then(|| "the cluster holds points the mesh no longer has: make it again".into())
@@ -369,6 +380,6 @@ pub(crate) fn attr_list(d: &PointDeformer, out: &mut Vec<(String, f64)>) {
                 }
             }
         }
-        PointDeformer::Cluster { .. } => {}
+        PointDeformer::Cluster { .. } | PointDeformer::Muscle { .. } => {}
     }
 }

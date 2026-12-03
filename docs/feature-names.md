@@ -72,6 +72,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
+| Add Muscle Between Selected, thickness, bulge, slide, Use Current Length as Rest | muscle systems, skin sliding | Generic words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
