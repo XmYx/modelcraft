@@ -21,6 +21,7 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod character;
 pub mod clips;
 pub mod constraint;
 mod eval;
@@ -68,7 +69,7 @@ pub use modelcraft_uvpack::{Density, Fit, Projection, Rotation};
 use serde::{Deserialize, Serialize};
 
 pub use anim::{Animation, BASE_LAYER, Layer, LayerMode, Track};
-pub use eval::{Evaluated, Evaluator, Instances, StepError};
+pub use eval::{Evaluated, Evaluator, Instances, StepError, even_remesh_keeping_uvs};
 pub use organize::{AttributePreset, DisplayLayer, DisplayMode, PresetParts, Tag, TagKind, UserValue};
 pub use spline_gen::SplineGen;
 pub use splines::{SplineEval, SplineSource};
@@ -1395,6 +1396,11 @@ pub struct Object {
     /// is `material` ([`SurfaceMaterial`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub surface_materials: Vec<SurfaceMaterial>,
+    /// What the object does as a part of a boolean generator it is inside: adds, cuts away or
+    /// keeps the overlap. `None`: the generator's own operation (see
+    /// [`generator::boolean_parts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bool_role: Option<modelcraft_ops::boolean::BoolOp>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1491,6 +1497,9 @@ pub struct Scene {
     /// Named selections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<SelectionSet>,
+    /// Attributes of several objects keyed together ([`character`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub character_sets: Vec<character::CharacterSet>,
     /// The camera sequencer's shots ([`shots`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<shots::Shot>,
@@ -1632,6 +1641,7 @@ impl Scene {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
+        character::repair_all(&mut self.character_sets, |id| ids.contains(&id));
         let cameras: std::collections::HashSet<ObjectId> = self.objects.iter().filter(|o| matches!(o.kind, ObjectKind::Camera { .. })).map(|o| o.id).collect();
         shots::repair(&mut self.shots, |id| cameras.contains(&id));
         self.repair_organization();
@@ -1726,6 +1736,7 @@ impl Scene {
             display_color: None,
             link: None,
             surface_materials: Vec::new(),
+            bool_role: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
@@ -1786,6 +1797,9 @@ impl Scene {
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
+        }
+        for s in &mut self.character_sets {
+            s.members.retain(|m| !doomed.contains(&m.object));
         }
         self.shots.retain(|s| !doomed.contains(&s.camera));
         self.prune_organization();
@@ -1904,6 +1918,15 @@ impl Scene {
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
             Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
+        }
+    }
+
+    /// The boolean generator `id` is a part of (an input of), if any.
+    pub fn boolean_of(&self, id: ObjectId) -> Option<ObjectId> {
+        let parent = self.get(id)?.parent?;
+        match &self.get(parent)?.kind {
+            ObjectKind::Generator { generator: g @ generator::Generator::Boolean { .. } } => self.generator_inputs(parent, g).contains(&id).then_some(parent),
+            _ => None,
         }
     }
 

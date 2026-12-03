@@ -7,7 +7,8 @@ pub const USAGE: &str = "Usage: modelcraft [OPTIONS] [FILE]
 FILE                       a .modelcraft project, or a .glb/.gltf/.obj/.stl/.ply file to import
 
 Options:
-  --demo model|sculpt        open a built-in demo scene
+  --demo model|sculpt|boolean-parts
+                             open a built-in demo scene
   --workspace model|sculpt|paint|uv|animate|groom
                              start in this workspace
   --quad                     start with four views
@@ -18,7 +19,8 @@ Options:
   --mode light|dark|system   show this mode for this run
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics,
-                             icon-palettes, scene-nodes, attribute-nodes or material-nodes
+                             icon-palettes, scene-nodes, attribute-nodes, material-nodes,
+                             clips, motion-path or camera-sequencer
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit
@@ -38,6 +40,8 @@ pub enum Demo {
     None,
     Model,
     Sculpt,
+    /// Sculpted parts in a live boolean, the cutting part being sculpted.
+    BooleanParts,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +113,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Launch, String> {
                 cli.demo = match value("--demo")?.as_str() {
                     "model" => Demo::Model,
                     "sculpt" => Demo::Sculpt,
+                    "boolean-parts" => Demo::BooleanParts,
                     other => return Err(format!("unknown demo {other:?}")),
                 }
             }

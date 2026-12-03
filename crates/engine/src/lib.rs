@@ -15,6 +15,7 @@ pub mod anim;
 pub mod attr_graph;
 #[cfg(test)]
 mod bool_faces_tests;
+pub mod character;
 pub mod clips;
 pub mod clone_dynamics;
 mod command;
@@ -26,6 +27,7 @@ mod deformers;
 mod document;
 #[cfg(test)]
 mod extrude_path_tests;
+pub mod face;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -34,6 +36,7 @@ mod hair_import_tests;
 pub mod ik_options;
 mod layers;
 pub mod links;
+pub mod live_bool;
 pub mod live_link;
 pub mod motion;
 pub mod muscle;
@@ -76,6 +79,7 @@ pub use groups::{GroupOp, RegionAction, VisibilityOp};
 pub use hair::{HairCommand, HairExportFormat, HairExportWhat, MapEdit, MapKind};
 pub use layers::{MAX_SHAPE_LAYERS, MAX_SHAPE_NAME};
 pub use links::LinkCommand;
+pub use live_bool::LiveBoolCommand;
 pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
@@ -107,6 +111,8 @@ pub use modelcraft_uv as uv;
 pub use modelcraft_uvpack as uvpack;
 
 #[cfg(test)]
+mod abc_cache_tests;
+#[cfg(test)]
 mod anim_tests;
 #[cfg(test)]
 mod attr_graph_tests;
@@ -114,6 +120,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod character_tests;
 #[cfg(test)]
 mod clips_tests;
 #[cfg(test)]
@@ -132,6 +140,8 @@ mod corrective_tests;
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
+#[cfg(test)]
+mod face_tests;
 #[cfg(test)]
 mod field_time_tests;
 #[cfg(test)]
@@ -155,6 +165,8 @@ mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod live_bool_tests;
+#[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
@@ -172,6 +184,8 @@ mod paint_tests;
 mod parts_tests;
 #[cfg(test)]
 mod path_follow_tests;
+#[cfg(test)]
+mod path_point_tests;
 #[cfg(test)]
 mod picture_effector_tests;
 #[cfg(test)]

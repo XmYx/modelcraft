@@ -15,6 +15,7 @@ use glam::{Vec2, Vec3};
 
 use crate::edit::polys_of;
 use crate::select::boundary_loop;
+use crate::uvfill::{self, StripEdge};
 use crate::{MAX_RESULT_FACES, OpError, OpResult, PolyMesh, Polygon, clean_selection, rebuild};
 
 /// Most edges in one bridged run (the alignment compares every start against every other).
@@ -109,6 +110,23 @@ fn align(m: &PolyMesh, a: &Run, b: &Run) -> Vec<u32> {
     best.1
 }
 
+/// The strip edge `x` → `y` of a border edge, with the UVs of the face beside it (zero UVs when
+/// the edge is missing or has no face, which a validated run never gives).
+fn border_strip(m: &PolyMesh, x: u32, y: u32) -> StripEdge {
+    let face_side = m.find_edge(x, y).map(|e| {
+        let h = m.edge_half_edge(e);
+        if m.face_of(h) == modelcraft_mesh::NONE { m.twin(h) } else { h }
+    });
+    match face_side {
+        Some(h) if m.face_of(h) != modelcraft_mesh::NONE => {
+            let e = StripEdge::of_corner(m, h);
+            // The face runs y → x along a border it shares with the hole, or x → y.
+            if e.a == x { e } else { StripEdge { a: x, b: y, ua: e.ub, ub: e.ua, ..e } }
+        }
+        _ => StripEdge { a: x, b: y, ua: Vec2::ZERO, ub: Vec2::ZERO, inside: Vec2::ZERO, len: m.position(x).distance(m.position(y)) },
+    }
+}
+
 /// Join two runs of border edges with `segments` rows of quads (see the module notes).
 pub fn bridge_loops(m: &PolyMesh, edges: &[u32], segments: u32) -> OpResult {
     let rs = runs(m, edges)?;
@@ -156,7 +174,26 @@ pub fn bridge_loops(m: &PolyMesh, edges: &[u32], segments: u32) -> OpResult {
         let f = if m.face_of(h) == modelcraft_mesh::NONE { m.face_of(m.twin(h)) } else { m.face_of(h) };
         m.patch(f)
     });
-    let uv = |i: usize, r: u32| Vec2::new(i as f32 / k as f32, r as f32 / s as f32);
+    // UVs: the bridge starts on the UVs of the faces along run `a` and unfolds away from them,
+    // as far as it is long times the texel density.
+    let uv_mode = m.has_uvs();
+    let density = if uv_mode { uvfill::density_or_default(m) } else { 1.0 };
+    let strips: Vec<StripEdge> = if uv_mode {
+        (0..k)
+            .map(|i| {
+                let (x, y) = (a.verts.get(i).copied().unwrap_or(0), a.verts.get((i + 1) % n).copied().unwrap_or(0));
+                border_strip(m, x, y)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let dirs = uvfill::strip_dirs(&strips, density);
+    let reach = |i: usize, r: u32| {
+        let (Some(pa), Some(pb)) = (rows.first().and_then(|row| row.get(i)), rows.last().and_then(|row| row.get(i))) else { return 0.0 };
+        let l = m.position(*pa).distance(m.position(*pb)) * r as f32 / s as f32;
+        if l.is_finite() { l } else { 0.0 }
+    };
     for r in 0..s {
         let (Some(lo), Some(hi)) = (rows.get(r as usize), rows.get(r as usize + 1)) else { continue };
         for i in 0..k {
@@ -164,8 +201,10 @@ pub fn bridge_loops(m: &PolyMesh, edges: &[u32], segments: u32) -> OpResult {
             let (Some(&a0), Some(&a1), Some(&b1), Some(&b0)) = (lo.get(i), lo.get(j), hi.get(j), hi.get(i)) else { continue };
             // The winding is settled by the build, which turns a polygon to agree with its neighbours.
             let mut p = Polygon::new(vec![a0, a1, b1, b0]);
-            if m.has_uvs() {
-                p.uvs = Some(vec![uv(i, r), uv(i + 1, r), uv(i + 1, r + 1), uv(i, r + 1)]);
+            if let (Some(e), Some(d)) = (strips.get(i), dirs.get(i)) {
+                let at0 = |r: u32| e.ua + d.0 * reach(i, r);
+                let at1 = |r: u32| e.ub + d.1 * reach(j, r);
+                p.uvs = Some(vec![at0(r), at1(r), at1(r + 1), at0(r + 1)]);
             }
             p.patch = patch;
             polys.push(p);
@@ -228,7 +267,20 @@ pub fn grid_fill(m: &PolyMesh, edges: &[u32], offset: u32) -> OpResult {
         }
     }
     let g = |i: usize, j: usize| grid.get(j * (a + 1) + i).copied().unwrap_or(0);
-    let uv = |i: usize, j: usize| Vec2::new(i as f32 / a as f32, j as f32 / b as f32);
+    // UVs: the grid projected onto the hole's best-fit plane at the mesh's texel density, as a
+    // new island beside the existing UVs.
+    let grid_uv: Vec<Vec2> = if m.has_uvs() {
+        // The plane faces the way the first quad will once built (the grid turns as one).
+        let first = uvfill::Directed::of(&polys).final_order(&[g(0, 0), g(1, 0), g(1, 1), g(0, 1)]);
+        let outline: Vec<Vec3> = first.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+        let points: Vec<Vec3> = grid.iter().map(|v| pos.get(*v as usize).copied().unwrap_or_default()).collect();
+        let mut uvs = uvfill::planar(&outline, &points, uvfill::density_or_default(m));
+        uvfill::Placer::beside(m).place(&mut uvs);
+        uvs
+    } else {
+        Vec::new()
+    };
+    let uv = |i: usize, j: usize| grid_uv.get(j * (a + 1) + i).copied().unwrap_or_default();
     for j in 0..b {
         for i in 0..a {
             let mut q = Polygon::new(vec![g(i, j), g(i + 1, j), g(i + 1, j + 1), g(i, j + 1)]);
@@ -337,5 +389,59 @@ mod tests {
         assert_eq!(grid_fill(&big, &[rim(&big, true)], 0).unwrap().face_count(), big.face_count() + 16);
         let odd = tube(7);
         assert!(grid_fill(&odd, &[rim(&odd, true)], 0).is_err(), "an odd border");
+    }
+
+    #[test]
+    fn bridges_and_grid_fills_get_uvs_at_the_texel_density() {
+        // Two separate tubes, bridged across the gap: the bridge has the tubes' texel density.
+        let t = tube(8);
+        let want = crate::uvfill::texel_density(&t).unwrap().powi(2);
+        let m = bridge_loops(&t, &[rim(&t, true), rim(&t, false)], 2).unwrap();
+        assert!(crate::testutil::uvs_usable(&m));
+        // The tube's UVs are stretched along its rim; the bridge takes the rim's own UV density
+        // across too (square cells), so it lands within that stretch of the mean density.
+        for f in t.face_count() as u32..m.face_count() as u32 {
+            let r = crate::testutil::uv_ratio(&m, f);
+            assert!(r > want * 0.6 && r < want * 1.6, "face {f}: {r} against {want}");
+        }
+        let g = grid_fill(&t, &[rim(&t, true)], 0).unwrap();
+        assert!(crate::testutil::uvs_usable(&g));
+        for f in t.face_count() as u32..g.face_count() as u32 {
+            let r = crate::testutil::uv_ratio(&g, f);
+            assert!((r / want - 1.0).abs() < 0.05, "grid face {f}: {r} against {want}");
+        }
+        // The fill is a new island: it does not lie over the tube's UVs.
+        let (_, hi) = crate::uvfill::uv_bounds(&t).unwrap();
+        for f in t.face_count() as u32..g.face_count() as u32 {
+            assert!(g.face_half_edges(f).all(|h| g.uv(h).x > hi.x));
+        }
+    }
+
+    #[test]
+    fn bridging_with_degenerate_uvs_stays_finite() {
+        let mut t = tube(6);
+        let n = t.corner_count();
+        t.set_uvs(&vec![Vec2::ZERO; n]).unwrap();
+        let m = bridge_loops(&t, &[rim(&t, true), rim(&t, false)], 3).unwrap();
+        assert!(m.has_uvs() && m.corner_uvs().iter().all(|u| u.is_finite()));
+        let g = grid_fill(&t, &[rim(&t, true)], 1).unwrap();
+        assert!(g.corner_uvs().iter().all(|u| u.is_finite()));
+    }
+
+    #[test]
+    fn bridges_and_grid_fills_read_the_right_way_round() {
+        let t = tube(8);
+        for (a, b) in [(true, false), (false, true)] {
+            let m = bridge_loops(&t, &[rim(&t, a), rim(&t, b)], 2).unwrap();
+            let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
+            assert!(bad.is_empty(), "bridge: mirrored {bad:?}");
+        }
+        for top in [true, false] {
+            for offset in 0..3 {
+                let g = grid_fill(&t, &[rim(&t, top)], offset).unwrap();
+                let bad = crate::testutil::mirrored(&g, 0..g.face_count() as u32);
+                assert!(bad.is_empty(), "grid fill top {top} offset {offset}: mirrored {bad:?}");
+            }
+        }
     }
 }

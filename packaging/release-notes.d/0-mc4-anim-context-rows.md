@@ -1,0 +1,1 @@
+- The object menu now offers corrective shapes, muscles, motion clips, motion path editing, point cache export, controls, character sets, the face rig, blend-shape sliders and the Camera Sequencer where they apply, and the time bar menu switches cached playback.

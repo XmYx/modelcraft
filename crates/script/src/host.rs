@@ -232,6 +232,7 @@ impl Shared {
             | Command::SculptRegion { .. }
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
+            | Command::QuadRemesh { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
             | Command::SculptInsert { .. }
@@ -250,6 +251,7 @@ impl Shared {
             | Command::Procedural(_)
             | Command::Parts(_)
             | Command::SurfaceMaterial(_)
+            | Command::LiveBool(_)
             | Command::Retopo(_)
             | Command::Stage(_)
             | Command::Spline(_)

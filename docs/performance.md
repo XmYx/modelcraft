@@ -231,6 +231,25 @@ the heap is cleared of stale candidates whenever it has doubled since the last c
 in 100 candidates go stale before their turn). The cost of each new candidate (about 18 per
 collapse) is what remains.
 
+## Quad Remesh (`MODELCRAFT_QUAD_REMESH_BENCH=1 cargo test --release -p modelcraft-ops --lib quad_remesh_timings -- --nocapture`)
+
+Measured 2026-12-03 on a shared machine (load average about 28 on 24 threads, other builds
+running), single-threaded, release test build. The mesh is a sculpt-like lumpy ball: a 64-segment
+round cube pushed in and out by two sine patterns, 24,578 vertices and 49,152 triangles. "Input
+within" is the largest distance from an input vertex to the result's surface, in edge lengths.
+
+| Target faces | Time | Faces | Quads | Inner vertices with four edges | Input within |
+|---|---|---|---|---|---|
+| 1,000 | 0.89 s | 1,032 | 92.9 % | 93.9 % | 0.148 |
+| 2,000 | 1.70 s | 1,992 | 95.2 % | 95.5 % | 0.133 |
+| 5,000 | 3.71 s | 4,985 | 96.2 % | 96.8 % | 0.114 |
+
+The input is first split until no edge is longer than a third of the target edge, so the time
+follows the target count more than the input size: the fields are solved on about 20 samples per
+output quad. Most of it goes to the position field (every sample compares its lattice with each
+neighbour's at the 16 nearest lattice-point pairs, 100 sweeps on the coarsest graph and 20 on each
+finer one). Nothing in it runs in parallel yet.
+
 ## Render engine (path tracer)
 
 Measured 2026-11-17 on the same machine, release build. `modelcraft-cli render` prints one JSON
@@ -267,6 +286,29 @@ point, directional, uniform-sky and rectangular-area lighting match their closed
 1–2 %; GPU and CPU images of the same scene agree to a relative MSE below 0.002 (the tests'
 bound; measured with the same 64 samples: showcase 0.00002, cut-outs and maps 0.0001, the Cornell
 box, studio, night street and interior below 0.000001).
+
+### Pass 4 render engine against the table above (not measured yet)
+
+The rows below repeat the table above with the pass-4 engine (adaptive sampling, render-time
+instancing, mip-filtered maps, motion blur, light linking and the GPU media). They wait for an idle
+machine: measured under the shared build load the numbers would not compare with the table above.
+"Before" is the table above (2026-11-17); every "after" cell is empty until it has been measured.
+
+| Scene | Before, CPU | After, CPU | Before, GPU | After, GPU |
+|---|---|---|---|---|
+| Cornell box, 1024², 256 spp | 7.5 M paths/s | not measured | 326 M paths/s | not measured |
+| Material row, 1280×720, 256 spp | 10.3 M paths/s | not measured | 561 M paths/s | not measured |
+| Dense sphere, 1280×720, 64 spp | 11.3 M paths/s | not measured | 406 M paths/s | not measured |
+| Material showcase, 960×540, 256 spp | 8.5 M paths/s | not measured | 299 M paths/s | not measured |
+
+To be added with the same commands and machine:
+
+| Measurement | Command | Result |
+|---|---|---|
+| Adaptive sampling: time to the same error as uniform sampling | `render-bench --adaptive` against `render-bench` | not measured |
+| Instancing: memory and build time for 10,000 copies of the dense sphere | `render` of a cloner scene, with and without instancing | not measured |
+| Mip filtering: noise of a minified texture at equal samples | `render-bench` on a textured floor | not measured |
+| Displacement: triangles and preparation time at 4 and 1 pixel edges | `render` of a displaced plane | not measured |
 
 ### Benchmark: error against samples and time (`modelcraft-cli render-bench`)
 
@@ -1096,6 +1138,28 @@ triangles, 40,000,000 pairs and 4,000,000,000 evaluations for runs nobody waits 
 not closed is retried at most twice (each attempt has the same caps), and a boolean object folds at
 most 16 meshes. Each limit is covered by a test that exceeds it; triangulating one cut piece is
 capped at 60,000,000 segment and point tests.
+
+## Boolean parts while sculpting (`MODELCRAFT_LIVE_BOOL_BENCH=1 cargo test -p modelcraft-engine --lib live_bool_timings -- --nocapture`)
+
+Two sculpted UV spheres of 50,688 triangles each (256 × 100; radius 1 and 0.8, the second moved
+by (1.1, 0.2, 0.1)) made boolean parts, the second subtracting; then five Inflate strokes of 30
+dabs each on the cutting part, the boolean drawn (from the cache) after every dab. Test profile
+(the ops and sculpt crates at opt-level 3, the engine at 1), single thread, on a machine shared
+with other builds (load average 25–28 on 24 threads), 2026-12-03, three runs:
+
+| Step | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| Make the parts and set the role (the union runs once on the way) | 172 ms | 196 ms | 302 ms |
+| First subtract | 120 ms | 117 ms | 195 ms |
+| Result again, nothing changed (cache) | 0.006 ms | 0.006 ms | 0.006 ms |
+| One dab plus reading the boolean during a stroke (mean / max) | 0.06 / 0.19 ms | 0.06 / 0.11 ms | 0.08 / 0.20 ms |
+| Stroke end: the part written back to the scene | 0.16 ms | 0.16 ms | 0.20 ms |
+| Boolean re-run after a stroke (mean / max of 5) | 111 / 120 ms | 110 / 114 ms | 150 / 217 ms |
+
+The result has 57,206 triangles. While a stroke runs the boolean is not re-run (the scene keeps
+the part's last written shape, so the cached result is drawn and the part itself is drawn on
+top); the one re-run happens on the first frame after the stroke ends, on the UI thread, so that
+frame takes about a tenth of a second at this size. Running it off the UI thread is not done yet.
 
 ## How the numbers stay low
 
