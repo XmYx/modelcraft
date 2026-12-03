@@ -174,6 +174,19 @@ fn eye(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     }
 }
 
+/// Two linked rings: a constraint, filled when it is on.
+fn link_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+    let c = r.center();
+    let s = egui::Stroke::new(1.0, col);
+    for d in [-2.2, 2.2] {
+        let at = c + egui::vec2(d, -d * 0.6);
+        p.circle_stroke(at, 3.0, s);
+        if on {
+            p.circle_filled(at, 1.2, col);
+        }
+    }
+}
+
 /// A small padlock: a shackle over a body, filled when locked.
 fn padlock(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     let c = r.center();
@@ -330,8 +343,12 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut toggle_render: Option<(ObjectId, bool)> = None;
     let mut copy_material: Option<(ObjectId, ObjectId)> = None;
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
+    let mut toggle_constraint: Option<(u32, bool)> = None;
     for (row, (id, depth)) in visible_rows.iter().enumerate() {
         let Some(o) = app.doc.scene.get(*id).cloned() else { continue };
+        // The object's constraints, shown as tags after its other marks.
+        let constraints: Vec<(u32, String, String, bool)> =
+            app.doc.scene.constraints.of(*id).take(8).map(|c| (c.id, c.name.clone(), crate::constraint_ui::kind_label(&c.kind), c.enabled)).collect();
         let selected = app.selection.contains(id);
         let name = o.name.clone();
         ui.horizontal(|ui| {
@@ -466,6 +483,17 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
             tag_column(ui, &o);
+            for (cid, cname, kind, on) in &constraints {
+                let r = toggle(ui, *on, crate::tlf!("{kind} constraint {constraint}: {name}", kind = kind, constraint = cname, name = name), link_mark);
+                let r = r.on_hover_text(crate::tlf!(
+                    "{kind} constraint {constraint}: click to switch it on or off; edit it in Properties",
+                    kind = kind,
+                    constraint = cname
+                ));
+                if r.clicked() {
+                    toggle_constraint = Some((*cid, !*on));
+                }
+            }
         });
     }
     // Dropping below the rows puts the object at the top level.
@@ -484,6 +512,18 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.memory_mut(|m| m.request_focus(wid));
             }
         }
+    }
+    if let Some((id, on)) = toggle_constraint {
+        app.run(Command::Rig(modelcraft_engine::RigCommand::SetConstraint {
+            id,
+            weight: None,
+            enabled: Some(on),
+            name: None,
+            source_weights: None,
+            solver: None,
+            iterations: None,
+            pole: None,
+        }));
     }
     if let Some((id, visible)) = toggle_vis {
         app.run(Command::SetVisible { id, visible });

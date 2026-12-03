@@ -2,14 +2,14 @@
 //!
 //! Each border loop becomes one polygon when it has few corners, or a fan of triangles around a
 //! new point at its centre otherwise (watertight for any outline; exact for a convex one). A
-//! filled corner takes the UV and colour of the neighbouring face's corner at the same vertex, and
-//! the centre their average, so the fill continues the surface's maps instead of collapsing them
-//! to zero. All fills share one new patch.
+//! filled corner takes the colour of the neighbouring face's corner at the same vertex, and the
+//! centre their average. Each fill gets its own UV island: the hole projected onto its best-fit
+//! plane at the mesh's texel density, beside the existing UVs. All fills share one new patch.
 
 use glam::{Vec2, Vec3};
 use modelcraft_mesh::NONE;
 
-use crate::{OpError, OpResult, PolyMesh, Polygon, rebuild};
+use crate::{OpError, OpResult, PolyMesh, Polygon, rebuild, uvfill};
 
 /// A loop with at most this many corners becomes one polygon; a longer one is fanned.
 pub const MAX_POLYGON_FILL: usize = 4;
@@ -69,11 +69,14 @@ pub fn close_holes(m: &PolyMesh, max_edges: usize) -> Result<(PolyMesh, Closed),
     let mut polys = m.to_polygons();
     let patch = (0..m.face_count() as u32).map(|f| m.patch(f)).max().unwrap_or(0).saturating_add(1);
     let filled = loops.len();
+    let density = uvfill::density_or_default(m);
+    let mut placer = uvfill::Placer::beside(m);
+    let directed = uvfill::Directed::of(&polys);
     for lp in loops {
         // The fill runs against the border half-edges. Each corner borrows the neighbouring
         // face's corner at the same vertex: the twin of a border half-edge starts where the
         // border half-edge ends.
-        let ring: Vec<(u32, Vec2, [f32; 4])> = lp
+        let mut ring: Vec<(u32, Vec2, [f32; 4])> = lp
             .iter()
             .rev()
             .map(|h| {
@@ -82,6 +85,21 @@ pub fn close_holes(m: &PolyMesh, max_edges: usize) -> Result<(PolyMesh, Closed),
             })
             .collect();
         let k = ring.len();
+        // UVs: the fill is a new island, the hole projected onto its plane at the mesh's texel
+        // density (the border's own UVs usually run along a line, which would give no area).
+        let centre = ring.iter().map(|c| pos.get(c.0 as usize).copied().unwrap_or(Vec3::ZERO)).sum::<Vec3>() / k.max(1) as f32;
+        let mut uv_centre = Vec2::ZERO;
+        if uv_mode {
+            let ring_verts: Vec<u32> = ring.iter().map(|c| c.0).collect();
+            let points: Vec<Vec3> = ring_verts.iter().map(|v| pos.get(*v as usize).copied().unwrap_or(Vec3::ZERO)).chain([centre]).collect();
+            let outline: Vec<Vec3> = directed.final_order(&ring_verts).iter().map(|v| pos.get(*v as usize).copied().unwrap_or(Vec3::ZERO)).collect();
+            let mut uvs = uvfill::planar(&outline, &points, density);
+            placer.place(&mut uvs);
+            uv_centre = uvs.pop().unwrap_or_default();
+            for (c, u) in ring.iter_mut().zip(uvs) {
+                c.1 = u;
+            }
+        }
         let mut add = |c: &[(u32, Vec2, [f32; 4])]| {
             let mut p = Polygon::new(c.iter().map(|x| x.0).collect());
             p.uvs = uv_mode.then(|| c.iter().map(|x| x.1).collect());
@@ -94,8 +112,7 @@ pub fn close_holes(m: &PolyMesh, max_edges: usize) -> Result<(PolyMesh, Closed),
             continue;
         }
         let n = k as f32;
-        let centre = ring.iter().map(|c| pos.get(c.0 as usize).copied().unwrap_or(Vec3::ZERO)).sum::<Vec3>() / n;
-        let uv = ring.iter().map(|c| c.1).sum::<Vec2>() / n;
+        let uv = uv_centre;
         let color: [f32; 4] = std::array::from_fn(|i| ring.iter().map(|c| c.2[i]).sum::<f32>() / n);
         pos.push(centre);
         let c = (pos.len() - 1) as u32;
@@ -185,5 +202,49 @@ mod tests {
         let (out, n) = close_holes(&m, 0).unwrap();
         assert_eq!(out, m);
         assert_eq!(n, Closed::default());
+    }
+
+    #[test]
+    fn fills_get_a_planar_island_at_the_texel_density() {
+        // A capless cylinder: its rim UVs run along a line, so borrowed UVs would have no area.
+        let t = Primitive::Cylinder { radius: 1.0, height: 2.0, sides: 12, rings: 1, caps: false }.build().unwrap();
+        let want = crate::uvfill::texel_density(&t).unwrap().powi(2);
+        let (m, c) = close_holes(&t, 0).unwrap();
+        assert_eq!(c.filled, 2);
+        assert!(crate::testutil::uvs_usable(&m));
+        for f in t.face_count() as u32..m.face_count() as u32 {
+            let r = crate::testutil::uv_ratio(&m, f);
+            assert!((r / want - 1.0).abs() < 0.02, "face {f}: {r} against {want}");
+        }
+        // The one-polygon fill of the polygon editor does the same.
+        let e = (0..t.edge_count() as u32).find(|e| t.is_boundary_edge(*e)).unwrap();
+        let one = crate::edit::fill_hole(&t, e).unwrap();
+        assert!(crate::testutil::uvs_usable(&one));
+        let last = one.face_count() as u32 - 1;
+        assert!((crate::testutil::uv_ratio(&one, last) / want - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn hostile_uvs_fill_with_finite_values() {
+        let mut t = Primitive::Cylinder { radius: 1.0, height: 2.0, sides: 5, rings: 1, caps: false }.build().unwrap();
+        let n = t.corner_count();
+        t.set_uvs(&vec![Vec2::splat(-3e38); n]).unwrap();
+        let (m, _) = close_holes(&t, 0).unwrap();
+        assert!(m.corner_uvs().iter().all(|u| u.is_finite()));
+    }
+
+    #[test]
+    fn fills_read_the_right_way_round() {
+        for sides in [3u32, 4, 12] {
+            let t = Primitive::Cylinder { radius: 1.0, height: 2.0, sides, rings: 1, caps: false }.build().unwrap();
+            let (m, _) = close_holes(&t, 0).unwrap();
+            let bad = crate::testutil::mirrored(&m, 0..m.face_count() as u32);
+            assert!(bad.is_empty(), "{sides} sides: mirrored {bad:?}");
+            for e in (0..t.edge_count() as u32).filter(|e| t.is_boundary_edge(*e)) {
+                let one = crate::edit::fill_hole(&t, e).unwrap();
+                let bad = crate::testutil::mirrored(&one, 0..one.face_count() as u32);
+                assert!(bad.is_empty(), "{sides} sides, edge {e}: mirrored {bad:?}");
+            }
+        }
     }
 }

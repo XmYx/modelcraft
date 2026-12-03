@@ -75,6 +75,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Add Control to Joint, Character Sets, Make Character Set from Selection, Key Character Set | rig controls (control curves), character sets | Generic animation terms ("character set" is a common description, not a product name) | Use |
 | Add Biped Rig, Add Quadruped Rig | rig templates / auto-rig presets | Generic words | Use |
+| Add Face Rig to Head Joint, Eyes target, Add Sliders for Blend Shapes, knob | facial rigs, face control boards / shape sliders | Generic words | Use |
 | Export Point Cache… | point cache / geometry cache export | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
 | Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
@@ -117,10 +118,12 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Read the field: Now, Delayed, Trail, Frozen; Delay (seconds), Soften over (seconds), Trail since (seconds), Frozen at (seconds) | the delay and freeze field layers | Plain time words; the reference's layer names are not used as labels | Use |
 | Clones, Clone generator; layouts Linear, Radial, Grid, Scatter, Surface, Vertices, Along a Spline, Pieces; Move by: Each piece (letter), Words, Lines; Start along the spline, End along the spline, Turn along the curve | the cloner object and its modes | Plain descriptive words. The reference's object name, its motion-graphics brand and "honeycomb" are not used as labels (the internal command id `add_cloner` is not a label) | Use |
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
+| Add Simulation, Cloth, Hair (context-menu submenus) | the object context menu's simulation and hair groups | Generic words; no reference product's menu or module names | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
 | Particles hit each other | particles colliding with one another | Generic words | Use |
 | Trail length (frames), Trail width | a line behind each particle along its recent path | Generic words ("trail" for the path left behind) | Use |
+| Draw as cards facing the camera | particles drawn as camera-facing quads | Generic words (a "card" for a flat quad); no reference product's name for this | Use |
 | Cloth, Pin, Stretch, Shear, Bend, Thickness, Self Collision, Wind, Turbulence | cloth simulation settings | Generic physical terms; no reference product's cloth module or setting names | Use |
 | Tearing, Tears at stretch | cloth that tears when overstretched | Generic physical words; no reference product's tearing setting names | Use |
 | Grab Cloth, Move Cloth Vertices, Clear Cloth Grabs, Offset X, Offset Y, Offset Z, Over frames, Hold at the end, Pull Vertices | pulling cloth vertices by hand in the viewport or by typed numbers | Plain verbs and nouns; no reference product's tool names | Use |
@@ -180,6 +183,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |
+| Light linking (Light Only the Selected Objects, Keep the Light Off the Selected Objects, Light Every Object); Light group, Light groups (pass) | light linking and light groups / light path expressions per light in the references' renderers | Generic lighting words ("light linking" and "light group" are common technical terms with no single owner; no live class 9 mark found for either phrase) | Use |
 | Sampling (Render Settings page); Adaptive sampling, Noise threshold, Minimum samples | the references' adaptive image samplers and their noise-limit settings | Generic rendering terms used across the literature; the references' own sampler names avoided | Use |
 | Time limit (seconds) | render time limits | Generic words | Use |
 | Buckets, Bucket size (pixels), Bucket order (Spiral from the centre, Rows) | bucket rendering and bucket sequences | Generic rendering term ("bucket" for an image tile is common usage with no single owner); the references' own sequence names avoided | Use |
@@ -191,6 +195,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Extrude, Revolve, Loft, Sweep (spline generators); Cap at the start, Cap at the end, Scale at the end, Twist, Roll at the start, Smooth through the curves | surfaces from splines | Plain geometry verbs; the references' own object names for lathing ("Lathe") and their NURBS variants are not used as labels | Use |
 | Reverse Spline, Chamfer Points, Fillet Points, Corner size, Convert Spline to Polygon, Convert Spline to Mesh | spline operations | Plain geometry verbs (chamfer and fillet are standard drafting terms) | Use |
 | Scene Nodes; Add Node…, Add a node, Search nodes, Reset View; Parent, Children (ports) | node editors and their node browsers | Plain words for a window of nodes and its search; the references' node editor and browser product names are not used as labels | Use |
+| Toon and contours (Render Settings page); Toon shading, Tone bands, Tone softness, Shadow tone, Rim light; Contour lines, Line width, Depth step, Crease angle; Toon Shading for Renders, Contour Lines for Renders | cel or toon shaders and line or outline renderers | Generic words for a long-standing illustration style ("toon", "cel") and for lines drawn along contours; the reference products' and other 3D tools' shader, line-art and outline product names are not used as labels | Use |
 | View transform: Standard, Film curve | a filmic or display view transform and its named looks | Plain words; the references' and other 3D tools' view-transform names are not used as labels (internal id `film`) | Use |
 | Compiled modules (WebAssembly) | native plug-in SDKs | Generic; WebAssembly is an open W3C standard | Use |
 | Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |

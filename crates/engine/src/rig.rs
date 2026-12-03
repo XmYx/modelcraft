@@ -489,6 +489,21 @@ pub enum RigCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Add a face rig under the head joint `head`: a jaw joint with a control, two eye joints
+    /// aiming at an eyes target, and a character set of the controls (`size`: the head's size,
+    /// its longest bone without it).
+    AddFaceRig {
+        head: ObjectId,
+        #[serde(default)]
+        size: Option<f32>,
+    },
+    /// Add a slider beside `mesh` for each of its blend shapes: a knob whose height in its frame
+    /// drives the shape's weight from 0 to 1, and a character set of the knobs.
+    AddShapeSliders {
+        mesh: ObjectId,
+        #[serde(default)]
+        size: Option<f32>,
+    },
     /// Make a character set: attributes of `objects` keyed together (`paths`; their transform
     /// channels without them).
     AddCharacterSet {
@@ -656,6 +671,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_corrective", "Change a corrective shape: mesh, target (index), cone?, pose_now? (the joint's current rotation), clear?"),
     ("add_control", "Add a curve control a joint follows: joint, shape (circle, square, star), size?, mode (rotate, parent), name?"),
     ("add_rig_template", "Build a starting rig with IK limbs, controls and a character set: kind (biped, quadruped), height (default 1.8), name?"),
+    ("add_face_rig", "Add a face rig under a head joint: jaw with a control, eyes aiming at a target, a character set: head, size?"),
+    ("add_shape_sliders", "Add a slider per blend shape of a mesh, its knob's height driving the weight 0..1: mesh, size?"),
     ("add_character_set", "Name attributes of several objects to key together: name, objects, paths? (their transform channels)"),
     ("remove_character_set", "Remove a character set: index"),
     ("key_character_set", "Key every attribute of a character set: index, frame?"),
@@ -721,6 +738,12 @@ impl RigCommand {
             RigCommand::SetMuscle { .. } => "Muscle settings",
             RigCommand::AddCorrective { .. } => "Add corrective shape",
             RigCommand::SetCorrective { .. } => "Corrective shape",
+            RigCommand::AddControl { .. } => "Add control",
+            RigCommand::AddFaceRig { .. } => "Add face rig",
+            RigCommand::AddShapeSliders { .. } => "Add shape sliders",
+            RigCommand::AddCharacterSet { .. } => "Add character set",
+            RigCommand::RemoveCharacterSet { .. } => "Remove character set",
+            RigCommand::KeyCharacterSet { .. } => "Key character set",
         }
         .into()
     }
@@ -785,6 +808,10 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         }
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
+        RigCommand::AddFaceRig { .. } | RigCommand::AddShapeSliders { .. } => return crate::face::apply(doc, cmd, out),
+        RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
+            return crate::character::apply(doc, cmd, out);
+        }
         RigCommand::AddMuscle { .. } | RigCommand::SetMuscle { .. } => return crate::muscle::apply(doc, cmd, out),
         RigCommand::BakeSimulation { meshes, step, keep } => return crate::sim_keys::bake(doc, meshes, *step, *keep, out),
         RigCommand::ImportMotion { path, scale, start, parent } => return crate::motion::import(doc, path, *scale, *start, *parent, out),

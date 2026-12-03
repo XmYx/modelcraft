@@ -113,6 +113,8 @@ mod dock;
 mod exchange_ui;
 #[cfg(test)]
 mod extrude_path_ui_tests;
+#[cfg(test)]
+mod face_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
@@ -165,6 +167,8 @@ mod lattice_pick_ui;
 #[cfg(test)]
 mod lattice_pick_ui_tests;
 #[cfg(test)]
+mod light_link_ui_tests;
+#[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
@@ -203,6 +207,9 @@ mod motion_path_ui_tests;
 mod motion_ui_tests;
 #[cfg(test)]
 mod muscle_ui_tests;
+mod nav_triad;
+#[cfg(test)]
+mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -266,6 +273,8 @@ mod reference_image_tests;
 mod render_mc3_ui_tests;
 #[cfg(test)]
 mod render_sampling_ui_tests;
+#[cfg(test)]
+mod render_toon_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -346,6 +355,8 @@ mod shelf;
 mod shell_ui_tests;
 mod shot_state;
 #[cfg(test)]
+mod sim_context_menu_tests;
+#[cfg(test)]
 mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
@@ -417,6 +428,8 @@ mod tree_menu_tests;
 mod tree_row_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod uv_keep_ui_tests;
 mod uv_ui;
 #[cfg(test)]
 mod uv_ui_tests;

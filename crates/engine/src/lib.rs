@@ -27,6 +27,7 @@ mod deformers;
 mod document;
 #[cfg(test)]
 mod extrude_path_tests;
+pub mod face;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -138,6 +139,8 @@ mod corrective_tests;
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
+#[cfg(test)]
+mod face_tests;
 #[cfg(test)]
 mod field_time_tests;
 #[cfg(test)]
