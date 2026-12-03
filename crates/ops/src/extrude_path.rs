@@ -308,7 +308,8 @@ fn remaining(pos: &[Vec3], col: &[u32]) -> Vec<f32> {
 /// UVs of wall row `r` along cap edge `e`: the row next to the cap takes the cap edge's own UVs,
 /// and the wall unfolds away from the cap by its length along the path (`dirs` carry the UV step
 /// per model unit at each end; `ra` and `rb` how far each row is from the cap), so a checker keeps
-/// square cells along a curved or tapered path as it does on a straight extrusion.
+/// square cells along a curved path as it does on a straight extrusion (a taper narrows the
+/// wall in the model but not in UV).
 fn path_wall_uvs(e: &StripEdge, dirs: (Vec2, Vec2), ra: &[f32], rb: &[f32], r: usize) -> Vec<Vec2> {
     let at = |base: Vec2, dir: Vec2, rem: &[f32], row: usize| {
         let p = base + dir * rem.get(row).copied().unwrap_or(0.0);
