@@ -151,7 +151,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
                     "A {side} by {side} grey picture across the field's X and Y, seen along its Z axis: bright is strong.",
                     side = *side
                 ))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
             );
         }
@@ -169,7 +169,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
                 } else {
                     tl!("This formula cannot be read; the field weighs nothing.")
                 })
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
             );
         }
@@ -273,7 +273,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, field: &Field
         RichText::new(tl!(
             "Inside a deformer: the deformer acts where the field is strong. Move and scale this object to place the field. Hide it to switch it off."
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
 }

@@ -14,6 +14,8 @@ Options:
   --uv-editor none|angle|area|stretch
                              open the UV Editor with this heat map
   --screenshot <PNG>         render the window once to PNG and quit
+  --theme <ID>               show this suite theme for this run (craft.artcraft, craft.graphite, ...)
+  --mode light|dark|system   show this mode for this run
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics or icon-palettes
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
@@ -69,6 +71,10 @@ pub struct Cli {
     pub file: Option<PathBuf>,
     /// Open the agent channel (`Some(None)`: the default port).
     pub control: Option<Option<u16>>,
+    /// A suite theme for this run only (`--theme`), never saved.
+    pub theme: Option<String>,
+    /// Light, dark or system mode for this run only (`--mode`), never saved.
+    pub mode: Option<craft_theme::ModeChoice>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -126,6 +132,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Launch, String> {
                 })
             }
             "--quad" => cli.quad = true,
+            "--theme" => {
+                let id = value("--theme")?;
+                craft_theme::ThemeId::parse(&id).map_err(|_| format!("{id:?} is not a theme id"))?;
+                cli.theme = Some(id);
+            }
+            "--mode" => {
+                cli.mode = Some(match value("--mode")?.as_str() {
+                    "light" => craft_theme::ModeChoice::Light,
+                    "dark" => craft_theme::ModeChoice::Dark,
+                    "system" => craft_theme::ModeChoice::System,
+                    other => return Err(format!("unknown mode {other:?}")),
+                })
+            }
             "--control" => cli.control = Some(cli.control.flatten()),
             "--control-port" => cli.control = Some(Some(value("--control-port")?.parse().map_err(|_| "--control-port takes a port number")?)),
             "--screenshot" => cli.screenshot = Some(PathBuf::from(value("--screenshot")?)),
@@ -160,6 +179,10 @@ mod tests {
         assert!(parse(["--nope".to_string()]).is_err());
         assert!(parse(["--demo".to_string()]).is_err());
         assert!(matches!(parse(["--help".to_string()]), Ok(Launch::Print(_))));
+        let Ok(Launch::Run(c)) = parse(["--theme", "craft.graphite", "--mode", "light"].map(String::from)) else { panic!() };
+        assert_eq!((c.theme.as_deref(), c.mode), (Some("craft.graphite"), Some(craft_theme::ModeChoice::Light)));
+        assert!(parse(["--mode", "pink"].map(String::from)).is_err());
+        assert!(parse(["--theme", "Not An Id"].map(String::from)).is_err());
         let Ok(Launch::Run(c)) = parse(["--control-port", "29000"].map(String::from)) else { panic!() };
         assert_eq!(c.control, Some(Some(29000)));
         let Ok(Launch::Run(c)) = parse(["--control".to_string()]) else { panic!() };

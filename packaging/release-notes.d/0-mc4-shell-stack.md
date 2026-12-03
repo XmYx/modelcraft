@@ -1,0 +1,2 @@
+- ModelCraft now wears the ArtCraft suite look: the suite themes (ArtCraft by default, in light and dark), shared with the other Craft apps. Preferences > Appearance can give ModelCraft a theme or mode of its own.
+- Panel arrangements saved by earlier versions return to the workspace default once, because the panels now use the suite's dock.
