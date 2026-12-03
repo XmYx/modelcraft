@@ -329,8 +329,7 @@ impl SceneBuilder {
         Ok(self.scene.textures.len() as u32 - 1)
     }
 
-    /// The image added as texture `id`, for exporters that read a map back (render-time
-    /// displacement samples the height map it set as a bump).
+    /// The image [`SceneBuilder::add_texture`] gave `id` (`None` for an unknown id).
     pub fn texture(&self, id: u32) -> Option<&Image> {
         self.scene.textures.get(id as usize)
     }
