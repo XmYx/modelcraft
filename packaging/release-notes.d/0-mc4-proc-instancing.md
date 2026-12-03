@@ -1,0 +1,1 @@
+- Faster clones in the viewport: all the clones of one object are now drawn in a single GPU call instead of one call each.

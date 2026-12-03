@@ -4,6 +4,7 @@
 //! selection at once.
 
 use egui::RichText;
+use modelcraft_engine::scene::organize::{ComponentKind, StoredSelection};
 use modelcraft_engine::scene::{DisplayMode, Object, ObjectId, ObjectKind, Tag, TagKind, UserValue};
 use modelcraft_engine::{Command, OrganizeCommand as O};
 
@@ -24,6 +25,8 @@ pub enum Op {
     AddTag(TagKind),
     /// Take a tag of this kind off the selection.
     RemoveTag(TagKind),
+    /// Keep the current point, edge or face selection on the object in its selection tag.
+    StoreSelection,
 }
 
 pub const ALL: &[Op] = &[
@@ -37,6 +40,7 @@ pub const ALL: &[Op] = &[
     Op::AddTag(TagKind::Render),
     Op::AddTag(TagKind::LookAt),
     Op::AddTag(TagKind::Smoothing),
+    Op::StoreSelection,
     Op::RemoveTag(TagKind::Display),
     Op::RemoveTag(TagKind::Render),
     Op::RemoveTag(TagKind::Protection),
@@ -55,6 +59,7 @@ impl Op {
             Op::ToggleProtection => tl!("Protect or Unprotect"),
             Op::AddTag(k) => crate::tlf!("Add {tag} Tag", tag = tag_label(k)),
             Op::RemoveTag(k) => crate::tlf!("Remove {tag} Tag", tag = tag_label(k)),
+            Op::StoreSelection => tl!("Store Selection in Tag"),
         }
     }
     pub fn id(self) -> &'static str {
@@ -75,6 +80,9 @@ impl Op {
             Op::RemoveTag(TagKind::Protection) => "organize.untag_protection",
             Op::RemoveTag(TagKind::LookAt) => "organize.untag_look_at",
             Op::RemoveTag(TagKind::Smoothing) => "organize.untag_smoothing",
+            Op::RemoveTag(TagKind::Selection) => "organize.untag_selection",
+            Op::AddTag(TagKind::Selection) => "organize.tag_selection",
+            Op::StoreSelection => "organize.store_selection",
         }
     }
 }
@@ -108,6 +116,7 @@ pub(crate) fn tag_label(k: TagKind) -> String {
         TagKind::Protection => tl!("Protection"),
         TagKind::LookAt => tl!("Look At"),
         TagKind::Smoothing => tl!("Smoothing"),
+        TagKind::Selection => tl!("Selection"),
     }
 }
 
@@ -178,6 +187,7 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 _ => app.status = tl!("Select the objects, then the one to look at"),
             },
         },
+        Op::StoreSelection => store_selection(app),
         Op::RemoveTag(kind) => {
             let ids: Vec<ObjectId> = sel.into_iter().filter(|id| app.doc.scene.tag(*id, kind).is_some()).collect();
             if ids.is_empty() {
@@ -187,6 +197,68 @@ pub fn run(app: &mut ModelApp, op: Op) {
             }
         }
     }
+}
+
+/// What the current component mode stores as.
+fn component_kind(mode: crate::app::SelectMode) -> Option<ComponentKind> {
+    match mode {
+        crate::app::SelectMode::Vertex => Some(ComponentKind::Point),
+        crate::app::SelectMode::Edge => Some(ComponentKind::Edge),
+        crate::app::SelectMode::Face => Some(ComponentKind::Face),
+        crate::app::SelectMode::Object => None,
+    }
+}
+
+/// Add the current component selection to the active object's selection tag as a new named
+/// set, in one undo step (the tag is made when the object has none).
+fn store_selection(app: &mut ModelApp) {
+    let (Some(id), Some(kind)) = (app.active(), component_kind(app.mode)) else {
+        app.status = tl!("Select points, edges or faces first");
+        return;
+    };
+    if app.components.is_empty() {
+        app.status = tl!("Select points, edges or faces first");
+        return;
+    }
+    let mut sets = match app.doc.scene.tag(id, TagKind::Selection) {
+        Some(Tag::Selection { sets }) => sets.clone(),
+        _ => Vec::new(),
+    };
+    if sets.len() >= modelcraft_engine::scene::organize::MAX_STORED_SETS {
+        app.status = tl!("This object holds as many stored selections as it can");
+        return;
+    }
+    let name = crate::tlf!("Selection {n}", n = sets.len() + 1);
+    sets.push(StoredSelection { name: name.clone(), kind, indices: app.components.iter().copied().collect() });
+    if org(app, O::SetTag { ids: vec![id], tag: Tag::Selection { sets } }) {
+        app.status = crate::tlf!("Stored as {name}", name = name);
+    }
+}
+
+/// Select a stored set of object `id` again, leaving out indices its mesh no longer has.
+fn restore_selection(app: &mut ModelApp, id: ObjectId, set: &StoredSelection) {
+    let mesh = {
+        let scene = app.doc.scene.clone();
+        app.doc.eval.evaluate(&scene, id).mesh
+    };
+    let count = match set.kind {
+        ComponentKind::Point => mesh.vertex_count(),
+        ComponentKind::Edge => mesh.edge_count(),
+        ComponentKind::Face => mesh.face_count(),
+    } as u32;
+    app.select_only(id);
+    app.mode = match set.kind {
+        ComponentKind::Point => crate::app::SelectMode::Vertex,
+        ComponentKind::Edge => crate::app::SelectMode::Edge,
+        ComponentKind::Face => crate::app::SelectMode::Face,
+    };
+    app.components = set.indices.iter().copied().filter(|i| *i < count).collect();
+    let lost = set.indices.len() - app.components.len();
+    app.status = if lost == 0 {
+        crate::tlf!("{name} selected", name = set.name)
+    } else {
+        crate::tlf!("{name} selected; {n} no longer on the mesh", name = set.name, n = lost)
+    };
 }
 
 /// The tag entries of the object context menu (the viewport's and the tree row's): Add Tag with
@@ -244,7 +316,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The Organize section of Properties for the active object `id`.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
-    crate::theme::Section::new(tl!("Organization")).default_open(false).show(ui, |ui| {
+    egui::CollapsingHeader::new(tl!("Organization")).default_open(false).show(ui, |ui| {
         layer_row(app, ui, id, &obj);
         tags(app, ui, id, &obj);
         pivot(app, ui, id, &obj);
@@ -328,6 +400,42 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
                     if changed {
                         let tag = Tag::Render { visible: f[0], camera: f[1], reflections: f[2], shadows: f[3], matte: f[4], object_id: oid };
                         org(app, O::SetTag { ids: targets(app, id), tag });
+                    }
+                }
+                Tag::Selection { sets } => {
+                    ui.label(tag_label(TagKind::Selection));
+                    let mut restore: Option<StoredSelection> = None;
+                    let mut gone: Option<usize> = None;
+                    ui.vertical(|ui| {
+                        if sets.is_empty() {
+                            ui.label(
+                                RichText::new(tl!("No stored selections: select points, edges or faces and use Store Selection in Tag"))
+                                    .color(theme::text_dim())
+                                    .small(),
+                            );
+                        }
+                        for (k, s) in sets.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(crate::tlf!("{name} ({n})", name = s.name, n = s.indices.len()));
+                                let r = ui.small_button(tl!("Select"));
+                                set_name(ui, &r, crate::tlf!("Select {name}", name = s.name));
+                                if r.clicked() {
+                                    restore = Some(s.clone());
+                                }
+                                let r = ui.small_button(tl!("Remove"));
+                                set_name(ui, &r, crate::tlf!("Remove {name}", name = s.name));
+                                if r.clicked() {
+                                    gone = Some(k);
+                                }
+                            });
+                        }
+                    });
+                    if let Some(s) = restore {
+                        restore_selection(app, id, &s);
+                    }
+                    if let Some(k) = gone {
+                        let kept: Vec<StoredSelection> = sets.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, s)| s.clone()).collect();
+                        org(app, O::SetTag { ids: vec![id], tag: Tag::Selection { sets: kept } });
                     }
                 }
                 Tag::Smoothing { angle } => {
@@ -549,6 +657,40 @@ fn presets(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
 }
 
 /// The Layers window: every layer with its Show, Render and Lock switches.
+/// A layer's context menu in the Layers window (on its name field): select what is on it, put
+/// the selection on it, switch it, delete it.
+fn layer_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scene::DisplayLayer) {
+    if ui.button(tl!("Select Objects on Layer")).clicked() {
+        app.selection = app.doc.scene.objects().iter().filter(|o| o.layer == Some(l.id)).map(|o| o.id).collect();
+        app.components.clear();
+        ui.close();
+    }
+    if !app.selection.is_empty() && ui.button(tl!("Move Selection to Layer")).clicked() {
+        let ids = app.selection.clone();
+        org(app, O::AssignLayer { ids, layer: Some(l.id) });
+        ui.close();
+    }
+    ui.separator();
+    let flip = |visible: Option<bool>, render: Option<bool>, locked: Option<bool>| O::EditLayer { id: l.id, name: None, color: None, visible, render, locked };
+    if ui.button(if l.visible { tl!("Hide Layer") } else { tl!("Show Layer") }).clicked() {
+        org(app, flip(Some(!l.visible), None, None));
+        ui.close();
+    }
+    if ui.button(if l.render { tl!("Leave Layer out of Renders") } else { tl!("Render Layer") }).clicked() {
+        org(app, flip(None, Some(!l.render), None));
+        ui.close();
+    }
+    if ui.button(if l.locked { tl!("Unlock Layer") } else { tl!("Lock Layer") }).clicked() {
+        org(app, flip(None, None, Some(!l.locked)));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(tl!("Delete Layer")).clicked() {
+        org(app, O::RemoveLayer { id: l.id });
+        ui.close();
+    }
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.organize.layers_open {
         return;
@@ -571,6 +713,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 if r.lost_focus() && name.trim() != l.name && !name.trim().is_empty() {
                     org(app, O::EditLayer { id: l.id, name: Some(name), color: None, visible: None, render: None, locked: None });
                 }
+                crate::context_menu::attach(ui, &r, |ui| layer_menu(app, ui, l));
                 for (label, on, which) in [(tl!("Show"), l.visible, 0), (tl!("Render"), l.render, 1), (tl!("Lock"), l.locked, 2)] {
                     let mut v = on;
                     let r = ui.checkbox(&mut v, label.clone());
