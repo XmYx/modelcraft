@@ -293,29 +293,44 @@ point, directional, uniform-sky and rectangular-area lighting match their closed
 bound; measured with the same 64 samples: showcase 0.00002, cut-outs and maps 0.0001, the Cornell
 box, studio, night street and interior below 0.000001).
 
-### Pass 4 render engine against the table above (measurements pending)
+### Pass 4 render engine against the table above
 
-The rows below repeat the table above with the pass-4 engine (adaptive sampling, render-time
-instancing, mip-filtered maps, motion blur, light linking and the GPU media). They wait for an idle
-machine: measured under the shared build load the numbers would not compare with the table above.
-"Before" is the table above (2026-11-17). Every "after" cell reads "measurements pending" until it
-has been measured; 0.1.0 ships without these numbers, and a later docs change fills them in.
+Measured 2026-12-04 00:02–00:17 on the same machine as the table above: i9-12900K (24 threads),
+GeForce RTX 4090 (driver 615.71.09, wgpu, Vulkan). Both builds are release builds of `modelcraft-cli`:
+"before" is staging `6b8e9401` (before the pass-4 render work), "after" is staging `e771dde1`.
+Each figure is the faster of two runs of the same command, run back to back. Load average was 4–12
+during the run, because the machine was not fully idle; both sides ran under the same load.
 
-| Scene | Before, CPU | After, CPU | Before, GPU | After, GPU |
+```
+modelcraft-cli render builtin:cornell   -o c.png --width 1024 --height 1024 --samples 256 --device cpu|gpu
+modelcraft-cli render builtin:materials -o m.png --width 1280 --height 720  --samples 256 --device cpu|gpu
+modelcraft-cli render dense.modelcraft  -o d.png --width 1280 --height 720  --samples 64  --device cpu|gpu
+modelcraft-cli render builtin:showcase  -o s.png --width 960  --height 540  --samples 256 --device cpu|gpu
+```
+
+| Scene | CPU before | CPU after | GPU before | GPU after |
 |---|---|---|---|---|
-| Cornell box, 1024², 256 spp | 7.5 M paths/s | measurements pending | 326 M paths/s | measurements pending |
-| Material row, 1280×720, 256 spp | 10.3 M paths/s | measurements pending | 561 M paths/s | measurements pending |
-| Dense sphere, 1280×720, 64 spp | 11.3 M paths/s | measurements pending | 406 M paths/s | measurements pending |
-| Material showcase, 960×540, 256 spp | 8.5 M paths/s | measurements pending | 299 M paths/s | measurements pending |
+| Cornell box, 1024², 256 spp | 7.73 M paths/s (34.7 s) | 7.26 M paths/s (37.0 s) | 390 M paths/s (0.69 s) | 63.6 M paths/s (4.22 s) |
+| Material row, 1280×720, 256 spp | 11.9 M paths/s (19.9 s) | 11.2 M paths/s (21.0 s) | 408 M paths/s (0.58 s) | 52.3 M paths/s (4.51 s) |
+| Dense sphere (2,007,376 triangles), 1280×720, 64 spp | 10.9 M paths/s (5.4 s) | 10.6 M paths/s (5.6 s) | 308 M paths/s (0.19 s) | 50.3 M paths/s (1.17 s) |
+| Material showcase, 960×540, 256 spp | 9.13 M paths/s (14.5 s) | 8.85 M paths/s (15.0 s) | 305 M paths/s (0.44 s) | 33.4 M paths/s (3.97 s) |
 
-To be added with the same commands and machine:
+**The CPU path tracer** is 3–6 % slower after pass 4. The features it gained cost a little on every
+path: light passes, visibility, light links, motion time, ray cones and instanced trees.
 
-| Measurement | Command | Result |
+**The GPU path tracer is 6–9× slower after pass 4.** This is a regression, not a cost of features in
+use, since none of these scenes uses motion blur, instances, toon shading or light links. A scan over
+the pass-4 render merges (one queued build job) is finding which merge caused it. It is not fixed in
+v0.1.0 unless that turns out to be quick.
+
+| Measurement (after only) | Command | Result |
 |---|---|---|
-| Adaptive sampling: time to the same error as uniform sampling | `render-bench --adaptive` against `render-bench` | measurements pending |
-| Instancing: memory and build time for 10,000 copies of the dense sphere | `render` of a cloner scene, with and without instancing | measurements pending |
-| Mip filtering: noise of a minified texture at equal samples | `render-bench` on a textured floor | measurements pending |
-| Displacement: triangles and preparation time at 4 and 1 pixel edges | `render` of a displaced plane | measurements pending |
+| Adaptive sampling, showcase at most 256 spp, 1 % threshold | `render builtin:showcase … --samples 256 --adaptive --noise-threshold 0.01` | 226.9 mean samples per pixel (not converged everywhere at 256). CPU 15.7 s against 15.0 s uniform, GPU 4.02 s against 3.97 s: no time saved on this scene at this threshold, because the glass and caustics keep most pixels above 1 %. |
+| Instancing, 100,000 clones (11,800,214 triangles shown) | `cargo test --release -p craft-render-core bench_clone_field -- --ignored --nocapture` | copies: 2,238 MB, build 2,937 ms, 0.83 M paths/s; instances: 39.3 MB (121,790 triangles stored, the glowing clones as copies), build 115 ms, 7.14 M paths/s (depth 1, all threads) |
+| Instancing, 1,000,000 clones (118,000,214 triangles shown) | same | copies: refused (over 100,000,000 triangles); instances: 389.6 MB, build 898 ms, 2.81 M paths/s |
+| Mip filtering, displacement | — | not measured: no benchmark scene for them yet |
+
+Raw log: `_ci-quick-20261204-000003-3136517.log` (builder queue), script `_cache/perf-mc4-render.sh`.
 
 ### Benchmark: error against samples and time (`modelcraft-cli render-bench`)
 

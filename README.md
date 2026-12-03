@@ -117,8 +117,10 @@ On the test machine (RTX 4090, 24 threads); the commands and the rest of the num
   symmetry (`modelcraft --bench-viewport 600`, X11 session, vsync off).
 - A brush dab plus its upload stays under **10 ms** on 12.6 million triangles
   (`modelcraft-cli bench --polys 10000000 --dabs 200`).
-- The GPU path tracer traces **35–54×** as many paths a second as the 24-thread CPU one
-  (`modelcraft-cli render-bench`, four scenes).
+- Before pass 4, the GPU path tracer traced **35–54×** as many paths a second as the 24-thread
+  CPU one (`modelcraft-cli render-bench`, four scenes). **In 0.1.0 the GPU path tracer is 6–9×
+  slower than that** (a regression being tracked down; the CPU one is 3–6 % slower), so the GPU
+  is now about 4–9× as fast as the CPU.
 
 ## Getting started
 
