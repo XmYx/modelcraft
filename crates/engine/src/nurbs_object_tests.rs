@@ -214,3 +214,78 @@ fn surfaces_are_stitched_into_one_mesh_without_a_seam() {
     let ring = d.execute(Command::Spline(SplineCommand::Add { kind: "nurbs_circle".into(), parent: None, name: None })).unwrap().created[0];
     assert!(d.execute(Command::Procedural(ProceduralCommand::StitchNurbs { ids: vec![a, ring], gap: 0.0 })).is_err());
 }
+
+#[test]
+fn two_nurbs_objects_are_blended_between_their_nearest_edges() {
+    let mut d = Document::new();
+    let a = add(&mut d, "nurbs_patch");
+    let b = add(&mut d, "nurbs_patch");
+    // B lifted and moved along x: the facing edges are A's at x = 1 and B's at x = 3.
+    d.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(4.0, 1.0, 0.0);
+    let undo = d.undo.len();
+    let j = format!(r#"{{"cmd":"procedural","op":"blend_nurbs","a":{},"b":{}}}"#, a.0, b.0);
+    let blend = d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap().created[0];
+    assert_eq!(d.undo.len(), undo + 1);
+    let o = d.scene.get(blend).unwrap();
+    assert!(o.name.starts_with("NURBS Blend"), "{}", o.name);
+    assert_eq!(o.kind.type_name(), "NURBS Blend");
+    let m = d.eval.evaluate(&d.scene, blend).mesh;
+    let (lo, hi) = m.bounds();
+    assert!((lo.x - 1.0).abs() < 1e-3 && (hi.x - 3.0).abs() < 1e-3, "from A's edge to B's: {lo} {hi}");
+    assert!(lo.y.abs() < 1e-3 && (hi.y - 1.0).abs() < 1e-3, "{lo} {hi}");
+    // Refused: a blend to itself, and something that is not a NURBS object.
+    assert!(d.execute(Command::Procedural(ProceduralCommand::BlendNurbs { a, edge_a: None, b: a, edge_b: None, tension: 1.0 })).is_err());
+    let cube = add(&mut d, "connect");
+    assert!(d.execute(Command::Procedural(ProceduralCommand::BlendNurbs { a, edge_a: None, b: cube, edge_b: None, tension: 1.0 })).is_err());
+}
+
+#[test]
+fn a_fillet_rounds_where_two_nurbs_objects_cross_and_trims_both_back() {
+    fn area(m: &modelcraft_ops::PolyMesh) -> f32 {
+        (0..m.face_count() as u32)
+            .map(|f| {
+                let p: Vec<glam::Vec3> = m.face_vertices(f).map(|i| m.position(i)).collect();
+                (1..p.len().saturating_sub(1)).map(|k| (p[k] - p[0]).cross(p[k + 1] - p[0]).length() * 0.5).sum::<f32>()
+            })
+            .sum()
+    }
+    let mut quadrants = Vec::new();
+    for (flip_a, flip_b) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut d = Document::new();
+        // A 2 × 2 floor (y = 0) and the same patch stood up as a wall (x = 0): they cross along z.
+        let floor = add(&mut d, "nurbs_patch");
+        let wall = add(&mut d, "nurbs_patch");
+        d.scene.edit(wall).unwrap().transform.rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let undo = d.undo.len();
+        let j = format!(r#"{{"cmd":"procedural","op":"fillet_nurbs","a":{},"b":{},"radius":0.25,"flip_a":{flip_a},"flip_b":{flip_b}}}"#, floor.0, wall.0);
+        let fillet = d.execute(serde_json::from_str::<Command>(&j).unwrap()).unwrap().created[0];
+        assert_eq!(d.undo.len(), undo + 1, "the fillet and both trims are one step");
+        assert_eq!(d.scene.get(fillet).unwrap().kind.type_name(), "NURBS Fillet");
+        // The fillet fills one quadrant of the corner, a quarter circle round (±r, ±r).
+        let (lo, hi) = d.eval.evaluate(&d.scene, fillet).mesh.bounds();
+        assert!((hi.x - lo.x - 0.25).abs() < 1e-3 && (hi.y - lo.y - 0.25).abs() < 1e-3, "{lo} {hi}");
+        assert!(lo.x.abs().min(hi.x.abs()) < 1e-3 && lo.y.abs().min(hi.y.abs()) < 1e-3, "touching the crossing line: {lo} {hi}");
+        quadrants.push((hi.x > 0.1, hi.y > 0.1));
+        // Each patch keeps its half on the fillet's side, less the strip the fillet replaces.
+        for id in [floor, wall] {
+            let e = d.eval.evaluate(&d.scene, id);
+            assert!(e.errors.is_empty(), "{:?}", e.errors);
+            assert!((area(&e.mesh) - 2.0 * 0.75).abs() < 0.02, "{} m²", area(&e.mesh));
+        }
+    }
+    quadrants.sort();
+    quadrants.dedup();
+    assert_eq!(quadrants.len(), 4, "each choice of sides rounds a different corner");
+    // Refused: one surface twice and no radius. A locked surface is not trimmed, but can be
+    // filleted without trimming.
+    let mut d = Document::new();
+    let floor = add(&mut d, "nurbs_patch");
+    let wall = add(&mut d, "nurbs_patch");
+    d.scene.edit(wall).unwrap().transform.rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let fillet = |a, b, radius, trim| Command::Procedural(ProceduralCommand::FilletNurbs { a, b, radius, flip_a: false, flip_b: false, trim });
+    assert!(d.execute(fillet(floor, floor, 0.25, true)).is_err());
+    assert!(d.execute(fillet(floor, wall, 0.0, true)).is_err());
+    d.scene.edit(wall).unwrap().locked = true;
+    assert!(d.execute(fillet(floor, wall, 0.25, true)).is_err());
+    assert!(d.execute(fillet(floor, wall, 0.25, false)).is_ok());
+}

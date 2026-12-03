@@ -283,20 +283,39 @@ impl Evaluator {
                 let mut out = Evaluated::default();
                 match scene.generator_input(id) {
                     None => errors.push(StepError { step: usize::MAX, message: "the clone generator needs a source object inside it".into() }),
+                    Some(c) if matches!(cloner.layout, modelcraft_clone::Layout::Pieces { .. }) => {
+                        let inner = self.evaluate_depth(scene, c, depth + 1);
+                        errors.extend(inner.errors);
+                        let local = scene.get(c).map(|o| o.local_matrix()).unwrap_or(Mat4::IDENTITY);
+                        self.runs += 1;
+                        let (mesh, problems) = move_pieces(scene, id, cloner, &inner.mesh, local);
+                        errors.extend(problems.into_iter().map(|message| StepError { step: usize::MAX, message }));
+                        out.mesh = Arc::new(mesh);
+                    }
                     Some(c) => {
                         let inner = self.evaluate_depth(scene, c, depth + 1);
                         errors.extend(inner.errors);
                         let local = scene.get(c).map(|o| o.local_matrix()).unwrap_or(Mat4::IDENTITY);
-                        // The surface and vertices layouts sit on the target, seen from this generator.
-                        let target_mesh = match target.filter(|t| *t != id && cloner.layout.needs_target()) {
-                            Some(t) if scene.get(t).is_some() => {
-                                let m = self.evaluate_depth(scene, t, depth + 1).mesh;
-                                Some((m, target_frame(scene, id, t)))
+                        let target = target.filter(|t| *t != id && cloner.layout.needs_target() && scene.get(*t).is_some());
+                        // The Spline layout follows the target spline's curves; the surface and
+                        // vertices layouts sit on the target's mesh, seen from this generator.
+                        let generated = if cloner.layout.needs_spline() {
+                            let curves = target.filter(|t| scene.is_spline(*t)).and_then(|t| self.spline(scene, t).map(|s| (s, target_frame(scene, id, t))));
+                            self.runs += 1;
+                            match curves {
+                                Some((s, frame)) => {
+                                    let paths: Vec<modelcraft_clone::Path<'_>> =
+                                        s.lines.iter().map(|l| modelcraft_clone::Path { points: &l.points, closed: l.closed }).collect();
+                                    cloner.generate_along(&paths, frame)
+                                }
+                                None => Err(modelcraft_clone::CloneError::NeedsSpline),
                             }
-                            _ => None,
+                        } else {
+                            let target_mesh = target.map(|t| (self.evaluate_depth(scene, t, depth + 1).mesh, target_frame(scene, id, t)));
+                            self.runs += 1;
+                            cloner.generate_in(target_mesh.as_ref().map(|(m, _)| m.as_ref()), target_mesh.as_ref().map_or(Mat4::IDENTITY, |(_, f)| *f))
                         };
-                        self.runs += 1;
-                        match cloner.generate_in(target_mesh.as_ref().map(|(m, _)| m.as_ref()), target_mesh.as_ref().map_or(Mat4::IDENTITY, |(_, f)| *f)) {
+                        match generated {
                             Ok(mut set) => {
                                 errors.extend(
                                     apply_modifiers(scene, id, cloner.seed, &mut set).into_iter().map(|message| StepError { step: usize::MAX, message }),
@@ -399,6 +418,13 @@ impl Evaluator {
                 out
             }
         };
+        // A smoothing tag sets the shading normals of what the object makes.
+        let mut result = result;
+        if let Some(angle) = scene.smoothing_angle(id)
+            && let Some(m) = crate::smoothing::smoothed(&result.mesh, angle)
+        {
+            result.mesh = Arc::new(m);
+        }
         if self.cycle_hits == hits_before {
             self.finals.insert(id, (key, result.clone()));
         } else {
@@ -491,6 +517,11 @@ fn target_frame(scene: &Scene, generator: ObjectId, target: ObjectId) -> Mat4 {
 /// target sits relative to it, which the subtree revision does not cover.
 fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
     let mut key = scene.deep_rev(id);
+    // A field read at other moments (delayed, trailing or frozen) changes with the frame even
+    // when nothing in the scene moves now.
+    if scene.subtree(id).iter().any(|c| matches!(scene.get(*c).map(|o| &o.kind), Some(ObjectKind::Field { field }) if !field.time.is_now())) {
+        key = (key ^ scene.anim.frame.to_bits().rotate_left(7)).wrapping_mul(0x0100_0000_01b3);
+    }
     // A shrink-wrap also depends on its target object and on where it sits relative to the mesh.
     let is_mesh = matches!(scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. }));
     for t in if is_mesh { crate::rig::target_closure(scene, id) } else { Vec::new() } {
@@ -573,6 +604,48 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
     key
 }
 
+/// The Pieces layout: the source (placed by `local`) with each group of its patches moved by the
+/// clone modifiers of generator `id` about the group's centre. A point shared by two groups
+/// follows the first. Returns the moved mesh and what went wrong.
+fn move_pieces(scene: &Scene, id: ObjectId, cloner: &crate::Cloner, source: &PolyMesh, local: Mat4) -> (PolyMesh, Vec<String>) {
+    let mut m = source.clone();
+    m.map_positions(|_, p| local.transform_point3(p));
+    let modelcraft_clone::Layout::Pieces { by } = cloner.layout else { return (m, Vec::new()) };
+    let groups = modelcraft_clone::piece_groups(&m, by);
+    if groups.is_empty() {
+        return (m, vec!["the source has no faces to move as pieces".into()]);
+    }
+    let instances = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| modelcraft_clone::CloneInstance { matrix: Mat4::from_translation(g.centre), color: [1.0; 4], index: i as u32 })
+        .collect();
+    let mut set = modelcraft_clone::CloneSet { instances, ..Default::default() };
+    let problems = apply_modifiers(scene, id, cloner.seed, &mut set);
+    let rest = m.positions().to_vec();
+    let mut pts = rest.clone();
+    let mut done = vec![false; pts.len()];
+    for (g, inst) in groups.iter().zip(&set.instances) {
+        let t = inst.matrix * Mat4::from_translation(-g.centre);
+        if !t.is_finite() {
+            continue;
+        }
+        for f in &g.faces {
+            for v in m.face_vertices(*f) {
+                let v = v as usize;
+                if let (Some(d), Some(r), Some(p)) = (done.get_mut(v), rest.get(v), pts.get_mut(v))
+                    && !*d
+                {
+                    *d = true;
+                    *p = t.transform_point3(*r);
+                }
+            }
+        }
+    }
+    let _ = m.set_positions(&pts);
+    (m, problems)
+}
+
 /// Run the clone modifiers inside generator `id`, in order, on the freshly laid out clones (in the
 /// generator's space). Returns what went wrong, for the status line.
 fn apply_modifiers(scene: &Scene, id: ObjectId, seed: u32, set: &mut modelcraft_clone::CloneSet) -> Vec<String> {
@@ -588,16 +661,7 @@ fn apply_modifiers(scene: &Scene, id: ObjectId, seed: u32, set: &mut modelcraft_
             continue;
         }
         // The fields inside the modifier weigh each clone, seen in the generator's space.
-        let mut stack = modelcraft_field::FieldStack::new();
-        let to_modifier = o.transform.matrix().inverse();
-        for c in scene.children(m) {
-            if let Some(f) = scene.get(c)
-                && f.visible
-                && let ObjectKind::Field { field } = &f.kind
-            {
-                stack.push(f.transform.matrix().inverse() * to_modifier, field.clone());
-            }
-        }
+        let stack = scene.field_stack_from(m, o.transform.matrix().inverse());
         if let Some(problem) = modifier.problem(set.instances.len()) {
             problems.push(format!("{} was skipped: {problem}", o.name));
             continue;
@@ -718,6 +782,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::extrude::extrude_edges(m, edges, *distance, *lift)
         }
+        StepOp::ExtrudeVertices { verts, width, distance } => {
+            edit::check_selection(verts, nv, "vertex")?;
+            modelcraft_ops::extrude::extrude_vertices(m, verts, *width, *distance)
+        }
+        StepOp::ExtrudeAlongPath { faces, path, segments, twist, taper, caps, individual } => {
+            edit::check_selection(faces, nf, "face")?;
+            let path: Vec<glam::Vec3> = path.iter().map(|p| glam::Vec3::from(*p)).collect();
+            let o = modelcraft_ops::extrude_path::PathOptions { segments: *segments, twist: *twist, taper: *taper, caps: *caps, individual: *individual };
+            modelcraft_ops::extrude_path::extrude_along_path(m, faces, &path, &o)
+        }
         StepOp::Inset { faces, amount } => {
             edit::check_selection(faces, nf, "face")?;
             edit::inset_faces(m, faces, *amount)
@@ -759,6 +833,25 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
         StepOp::AddQuadStrip { points, toward } => modelcraft_ops::cut::add_quad_strip(m, points, *toward),
+        StepOp::AddFaces { faces } => modelcraft_ops::retopo::add_faces(m, faces),
+        StepOp::PlacePoints { verts, positions } => {
+            if verts.len() != positions.len() {
+                return Err(OpError::Invalid(format!("{} points but {} positions", verts.len(), positions.len())));
+            }
+            edit::check_selection(verts, nv, "vertex")?;
+            if positions.iter().any(|p| !p.is_finite()) {
+                return Err(OpError::Invalid("a position is not a number".into()));
+            }
+            let mut out = m.clone();
+            let mut pos = m.positions().to_vec();
+            for (v, p) in verts.iter().zip(positions) {
+                if let Some(slot) = pos.get_mut(*v as usize) {
+                    *slot = *p;
+                }
+            }
+            out.set_positions(&pos)?;
+            Ok(out)
+        }
         StepOp::BridgeLoops { edges, segments } => {
             edit::check_selection(edges, ne, "edge")?;
             modelcraft_ops::bridge::bridge_loops(m, edges, *segments)

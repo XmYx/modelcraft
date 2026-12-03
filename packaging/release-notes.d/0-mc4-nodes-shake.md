@@ -1,0 +1,1 @@
+- Shake (Rig menu): an object jitters smoothly in position, rotation and size by amounts you set; the same seed gives the same motion every time.

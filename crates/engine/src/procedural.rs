@@ -59,6 +59,34 @@ pub enum ProceduralCommand {
     /// `count_u` × `count_v` control points (2 to 256 each way) through an even grid of its own
     /// points; its trims move with it.
     RebuildNurbs { id: ObjectId, degree_u: usize, degree_v: usize, count_u: usize, count_v: usize },
+    /// A new NURBS object blending NURBS object `a`'s edge `edge_a` into `b`'s edge `edge_b` (both
+    /// as placed in the scene), tangent to both; `tension` above zero (1: round). Without edges,
+    /// the pair whose middles are closest.
+    BlendNurbs {
+        a: ObjectId,
+        #[serde(default)]
+        edge_a: Option<modelcraft_scene::nurbs_object::SurfaceEdge>,
+        b: ObjectId,
+        #[serde(default)]
+        edge_b: Option<modelcraft_scene::nurbs_object::SurfaceEdge>,
+        #[serde(default = "one")]
+        tension: f64,
+    },
+    /// A new NURBS object rounding where NURBS objects `a` and `b` meet (as placed in the scene)
+    /// with a rolling ball of `radius`, on the side each one's normal points to (`flip_a`,
+    /// `flip_b`: the other side); with `trim` (the default), each is trimmed back to where the
+    /// fillet touches it.
+    FilletNurbs {
+        a: ObjectId,
+        b: ObjectId,
+        radius: f64,
+        #[serde(default)]
+        flip_a: bool,
+        #[serde(default)]
+        flip_b: bool,
+        #[serde(default = "yes")]
+        trim: bool,
+    },
     /// Join the meshes of the objects `ids` (as placed in the scene) into one new mesh object, with
     /// no cracks where their open edges run along each other within `gap` (0: twice the largest
     /// NURBS tolerance among them); the originals are hidden.
@@ -87,6 +115,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "rebuild_nurbs",
         "Rebuild a NURBS object as a plain B-spline surface through its own points, trims kept: id, degree_u, degree_v, count_u, count_v (2 to 256)",
     ),
+    (
+        "blend_nurbs",
+        "A new NURBS surface between two NURBS objects' edges, tangent to both: a, edge_a? (u0, u1, v0, v1; default the nearest pair), b, edge_b?, tension? (1)",
+    ),
+    (
+        "fillet_nurbs",
+        "A new NURBS surface rounding where two NURBS objects meet, tangent to both, each trimmed back to it: a, b, radius, flip_a?, flip_b? (the ball on the other side), trim? (true)",
+    ),
     ("stitch_nurbs", "Join surfaces into one new mesh with no cracks along their shared edges, hiding them: ids, gap? (0: from their tolerances)"),
 ];
 
@@ -102,6 +138,8 @@ impl ProceduralCommand {
             ProceduralCommand::RemoveTrim { .. } => "Remove trim".into(),
             ProceduralCommand::RebuildNurbs { .. } => "Rebuild surface".into(),
             ProceduralCommand::StitchNurbs { .. } => "Stitch surfaces".into(),
+            ProceduralCommand::BlendNurbs { .. } => "Blend surfaces".into(),
+            ProceduralCommand::FilletNurbs { .. } => "Fillet surfaces".into(),
         }
     }
 }
@@ -128,7 +166,8 @@ pub fn check_unlocked(doc: &Document, cmd: &ProceduralCommand) -> Result<(), Eng
         | ProceduralCommand::TrimNurbs { id, .. }
         | ProceduralCommand::RemoveTrim { id, .. }
         | ProceduralCommand::RebuildNurbs { id, .. } => Some(id),
-        ProceduralCommand::StitchNurbs { .. } => None,
+        // A fillet trims both of its surfaces: it checks both itself.
+        ProceduralCommand::StitchNurbs { .. } | ProceduralCommand::BlendNurbs { .. } | ProceduralCommand::FilletNurbs { .. } => None,
         ProceduralCommand::AddGenerator { .. } => None,
     };
     if let Some(id) = edited
@@ -207,6 +246,8 @@ pub fn apply(doc: &mut Document, cmd: &ProceduralCommand, out: &mut Outcome) -> 
             _ => return invalid("only a NURBS object can be rebuilt"),
         },
         ProceduralCommand::StitchNurbs { ids, gap } => stitch_nurbs(doc, ids, *gap, out)?,
+        ProceduralCommand::BlendNurbs { a, edge_a, b, edge_b, tension } => blend_nurbs(doc, (*a, *edge_a), (*b, *edge_b), *tension, out)?,
+        ProceduralCommand::FilletNurbs { a, b, radius, flip_a, flip_b, trim } => fillet_nurbs(doc, (*a, *flip_a), (*b, *flip_b), *radius, *trim, out)?,
         ProceduralCommand::RemoveTrim { id, index } => match &mut doc.scene.edit(*id)?.kind {
             ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } if *index < trims.len() => {
                 trims.remove(*index);
@@ -364,6 +405,154 @@ fn stitch_nurbs(doc: &mut Document, ids: &[ObjectId], gap: f32, out: &mut Outcom
     for o in ids {
         doc.scene.edit(*o)?.visible = false;
     }
+    out.created.push(id);
+    Ok(())
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A NURBS object's surface as placed in the scene (an affine map moves control points exactly).
+fn placed_surface(doc: &Document, id: ObjectId) -> Result<modelcraft_scene::nurbs_object::Surface, EngineError> {
+    use modelcraft_scene::nurbs_object::Surface;
+    let surface = match doc.scene.get(id) {
+        Some(o) => match &o.kind {
+            ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } => surface.clone(),
+            _ => return invalid(format!("{} is not a NURBS object", o.name)),
+        },
+        None => return Err(SceneError::NoObject(id).into()),
+    };
+    let m = doc.scene.world_matrix(id).as_dmat4();
+    let (ku, kv) = surface.knots();
+    Surface::new(
+        surface.degrees(),
+        (ku.to_vec(), kv.to_vec()),
+        surface.counts(),
+        surface.points().iter().map(|p| m.transform_point3(*p)).collect(),
+        surface.weights().to_vec(),
+    )
+    .map_err(|e| EngineError::Invalid(e.to_string()))
+}
+
+/// The side of `own` to keep beside a fillet's contact curve on it: of the two points just off
+/// the middle of the contact, the one farther from `other` on the ball's side of `other`.
+fn kept_side(
+    own: &modelcraft_scene::nurbs_object::Surface,
+    contact: &[(f64, f64)],
+    other: &modelcraft_scene::nurbs_object::Surface,
+    other_sign: f64,
+) -> (f64, f64) {
+    let ((u0, u1), (v0, v1)) = own.domain();
+    let mid = contact.len() / 2;
+    let (p, q) = (contact[mid.saturating_sub(1)], contact[(mid + 1).min(contact.len() - 1)]);
+    let at = contact[mid];
+    // Across the contact in the parameters, a fiftieth of the range.
+    let (du, dv) = ((q.0 - p.0) / (u1 - u0), (q.1 - p.1) / (v1 - v0));
+    let len = (du * du + dv * dv).sqrt().max(1e-30);
+    let step = 0.02;
+    let side = |s: f64| ((at.0 - dv / len * step * s * (u1 - u0)).clamp(u0, u1), (at.1 + du / len * step * s * (v1 - v0)).clamp(v0, v1));
+    let away = |uv: (f64, f64)| {
+        let x = own.point(uv.0, uv.1);
+        let (ou, ov) = other.closest_param(x);
+        (x - other.point(ou, ov)).dot(other.normal(ou, ov)) * other_sign
+    };
+    let (left, right) = (side(1.0), side(-1.0));
+    if away(left) >= away(right) { left } else { right }
+}
+
+/// The new NURBS object of `FilletNurbs`, and the trims of its two surfaces.
+fn fillet_nurbs(
+    doc: &mut Document,
+    (a, flip_a): (ObjectId, bool),
+    (b, flip_b): (ObjectId, bool),
+    radius: f64,
+    trim: bool,
+    out: &mut Outcome,
+) -> Result<(), EngineError> {
+    use modelcraft_scene::nurbs_object::{NurbsShape, fillet_surfaces};
+    use modelcraft_scene::nurbs_trim::trim_beside;
+    if a == b {
+        return invalid("a fillet rounds between two different surfaces");
+    }
+    if !(radius.is_finite() && radius > 0.0) {
+        return invalid("a fillet's radius must be above zero");
+    }
+    let (sa, sb) = (placed_surface(doc, a)?, placed_surface(doc, b)?);
+    let fillet = fillet_surfaces(&sa, flip_a, &sb, flip_b, radius).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    // Trims first, all or none: each surface keeps the side away from the other.
+    let mut cuts = Vec::new();
+    if trim {
+        let sign = |flip: bool| if flip { -1.0 } else { 1.0 };
+        for (id, own, contact, other, other_sign) in [(a, &sa, &fillet.contact_a, &sb, sign(flip_b)), (b, &sb, &fillet.contact_b, &sa, sign(flip_a))] {
+            let object = doc.scene.get(id).ok_or(SceneError::NoObject(id))?;
+            let name = object.name.clone();
+            let trims = match &object.kind {
+                ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => trims.len(),
+                _ => return invalid(format!("{name} is not a NURBS object")),
+            };
+            if doc.scene.is_locked(id) {
+                return invalid(format!("{name} is locked; unlock it first, or fillet without trimming"));
+            }
+            if trims > 0 {
+                // Trims nest by outline and hole; one more beside a contact could cut the wrong part.
+                out.warnings.push(format!("{name} already has trims, so it was not trimmed back to the fillet"));
+                continue;
+            }
+            let keep = kept_side(own, contact, other, other_sign);
+            let cut = trim_beside(own, contact, fillet.closed, keep).map_err(|e| EngineError::Invalid(format!("{name}: {e}")))?;
+            cuts.push((id, cut));
+        }
+    }
+    let name = doc.scene.unique_name("NURBS Fillet");
+    let generator = Generator::Nurbs { shape: NurbsShape::Fillet, surface: fillet.surface, tolerance: generator::NURBS_TOLERANCE, trims: Vec::new() };
+    let id = doc.scene.add(name, ObjectKind::Generator { generator }, None)?;
+    out.created.push(id);
+    for (target, cut) in cuts {
+        if let ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } = &mut doc.scene.edit(target)?.kind {
+            trims.push(cut);
+        }
+    }
+    Ok(())
+}
+
+/// The new NURBS object of `BlendNurbs`.
+fn blend_nurbs(
+    doc: &mut Document,
+    (a, edge_a): (ObjectId, Option<modelcraft_scene::nurbs_object::SurfaceEdge>),
+    (b, edge_b): (ObjectId, Option<modelcraft_scene::nurbs_object::SurfaceEdge>),
+    tension: f64,
+    out: &mut Outcome,
+) -> Result<(), EngineError> {
+    use modelcraft_scene::nurbs_object::{NurbsShape, SurfaceEdge, blend_surfaces};
+    if a == b {
+        return invalid("a blend joins two different surfaces");
+    }
+    let (sa, sb) = (placed_surface(doc, a)?, placed_surface(doc, b)?);
+    // Unnamed edges: the pair whose middles are closest.
+    let middle = |s: &modelcraft_scene::nurbs_object::Surface, e: SurfaceEdge| s.edge_sample(e, 0.5).0;
+    let nearest = |fixed_a: Option<SurfaceEdge>, fixed_b: Option<SurfaceEdge>| {
+        let mut best = (SurfaceEdge::U0, SurfaceEdge::U0, f64::INFINITY);
+        for ea in fixed_a.map_or(SurfaceEdge::ALL.to_vec(), |e| vec![e]) {
+            for eb in fixed_b.map_or(SurfaceEdge::ALL.to_vec(), |e| vec![e]) {
+                let d = middle(&sa, ea).distance(middle(&sb, eb));
+                if d < best.2 {
+                    best = (ea, eb, d);
+                }
+            }
+        }
+        (best.0, best.1)
+    };
+    let (edge_a, edge_b) = nearest(edge_a, edge_b);
+    let tension = if tension.is_finite() { tension.clamp(0.01, 10.0) } else { 1.0 };
+    let surface = blend_surfaces(&sa, edge_a, &sb, edge_b, tension, 48).map_err(|e| EngineError::Invalid(e.to_string()))?;
+    let name = doc.scene.unique_name("NURBS Blend");
+    let generator = Generator::Nurbs { shape: NurbsShape::Blend, surface, tolerance: generator::NURBS_TOLERANCE, trims: Vec::new() };
+    let id = doc.scene.add(name, ObjectKind::Generator { generator }, None)?;
     out.created.push(id);
     Ok(())
 }

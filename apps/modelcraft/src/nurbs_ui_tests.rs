@@ -4,7 +4,7 @@
 
 use egui::Key;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use modelcraft_engine::scene::ObjectKind;
 use modelcraft_engine::scene::generator::Generator;
 use modelcraft_engine::scene::nurbs_object::Surface;
@@ -271,4 +271,90 @@ fn selected_surfaces_are_stitched_from_properties_by_keyboard() {
     assert_eq!(h.state().doc.undo.len(), undo + 1, "{}", h.state().status);
     assert!(h.state().doc.scene.objects().iter().any(|o| o.name.starts_with("Stitched")));
     assert!(!h.state().doc.scene.get(a).unwrap().visible);
+}
+
+#[test]
+fn two_surfaces_are_blended_from_the_palette_and_properties() {
+    let count =
+        |h: &egui_kittest::Harness<'static, crate::app::ModelApp>| h.state().doc.scene.objects().iter().filter(|o| o.name.starts_with("NURBS Blend")).count();
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Blend NURBS Surfaces");
+    assert!(h.state().status.contains("two NURBS"), "{}", h.state().status);
+    palette(&mut h, "Add NURBS Patch");
+    let a = h.state().selection[0];
+    h.state_mut()
+        .run(modelcraft_engine::Command::Procedural(modelcraft_engine::ProceduralCommand::AddGenerator { kind: "nurbs_patch".into(), inputs: vec![] }));
+    let b = *h.state().selection.last().unwrap();
+    h.state_mut().doc.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(4.0, 1.0, 0.0);
+    h.state_mut().selection = vec![a, b];
+    h.run();
+    palette(&mut h, "Blend NURBS Surfaces");
+    assert_eq!(count(&h), 1, "{}", h.state().status);
+    // From Properties: the edge pickers, the tension and the button, by keyboard.
+    h.state_mut().selection = vec![b, a];
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "This edge");
+    h.get_by_role_and_label(Role::ComboBox, "Other edge");
+    h.get_by_role_and_label(Role::SpinButton, "Tension");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Blend Surfaces").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(count(&h), 2, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+}
+
+#[test]
+fn two_crossing_surfaces_are_filleted_from_the_palette_and_properties() {
+    let fillets = |h: &egui_kittest::Harness<'static, crate::app::ModelApp>| -> Vec<modelcraft_engine::scene::ObjectId> {
+        h.state().doc.scene.objects().iter().filter(|o| o.name.starts_with("NURBS Fillet")).map(|o| o.id).collect()
+    };
+    let trims = |h: &egui_kittest::Harness<'static, crate::app::ModelApp>, id| match &h.state().doc.scene.get(id).unwrap().kind {
+        ObjectKind::Generator { generator: Generator::Nurbs { trims, .. } } => trims.len(),
+        _ => 0,
+    };
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Fillet NURBS Surfaces");
+    assert!(h.state().status.contains("two NURBS"), "{}", h.state().status);
+    // A floor and the same patch stood up as a wall, crossing it.
+    palette(&mut h, "Add NURBS Patch");
+    let floor = h.state().selection[0];
+    h.state_mut()
+        .run(modelcraft_engine::Command::Procedural(modelcraft_engine::ProceduralCommand::AddGenerator { kind: "nurbs_patch".into(), inputs: vec![] }));
+    let wall = *h.state().selection.last().unwrap();
+    h.state_mut().doc.scene.edit(wall).unwrap().transform.rotation = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    h.state_mut().selection = vec![floor, wall];
+    h.run();
+    palette(&mut h, "Fillet NURBS Surfaces");
+    assert_eq!(fillets(&h).len(), 1, "{}", h.state().status);
+    assert_eq!((trims(&h, floor), trims(&h, wall)), (1, 1), "both trimmed back to it");
+    // From Properties, by keyboard: the radius, the sides and trimming, and the button.
+    h.state_mut().selection = vec![wall, floor];
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Fillet radius");
+    h.get_by_role_and_label(Role::CheckBox, "Round on the other surface's back");
+    let trim = h.get_by_role_and_label(Role::CheckBox, "Trim both back to the fillet");
+    assert_eq!(trim.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    h.get_by_role_and_label(Role::CheckBox, "Round on this surface's back").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Fillet Surfaces").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let all = fillets(&h);
+    assert_eq!(all.len(), 2, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // The wall's other side: the second fillet rounds a different corner from the first.
+    let bounds = |h: &mut egui_kittest::Harness<'static, crate::app::ModelApp>, id| {
+        let s = h.state_mut();
+        s.doc.eval.evaluate(&s.doc.scene, id).mesh.bounds()
+    };
+    let (first, second) = (bounds(&mut h, all[0]), bounds(&mut h, all[1]));
+    assert!((first.0 - second.0).length() > 0.1, "{first:?} {second:?}");
 }

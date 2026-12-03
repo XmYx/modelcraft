@@ -253,6 +253,7 @@ fields of each command are in [cli.md](cli.md#commands).
 | `cmd::sculpt_region` | Mask or hide inside a screen outline: id, region {view_proj (16 numbers, object to clip space), points [[x, y]…] in −1..1, front_only?, eye?}, action (mask, unmask, hide, isolate) |
 | `cmd::sculpt_clip` | Move what lies on the normal's side of a plane onto it: id, point, normal |
 | `cmd::sculpt_extract` | New object from the masked faces as a closed shell: id, thickness |
+| `cmd::extrude_along_spline` | Extrude faces along a spline object's curve, as a history step: id, faces, spline, segments? (8), twist? (degrees), taper? (end scale, 1), caps?, individual? |
 | `cmd::transfer_uvs` | Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island? |
 | `cmd::sculpt_project` | Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach? |
 | `cmd::sculpt_detail` | Step up or down a detail level, keeping the sculpted detail: id, op (up, down) |

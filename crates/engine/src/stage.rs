@@ -82,7 +82,8 @@ pub fn default_light_transform(kind: LightKind) -> Transform {
     match kind {
         LightKind::Point => Transform { translation: Vec3::new(0.0, 3.0, 0.0), ..Transform::default() },
         LightKind::Spot | LightKind::Area => Transform { translation: Vec3::new(0.0, 3.0, 0.0), rotation: down, ..Transform::default() },
-        LightKind::Sun => {
+        // A physical sky's sun comes from where its arrow points away from: slanted like the sun.
+        LightKind::Sun | LightKind::Sky => {
             Transform { translation: Vec3::new(0.0, 10.0, 0.0), rotation: Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-1.0), ..Transform::default() }
         }
         LightKind::Dome => Transform::default(),
@@ -175,7 +176,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_render_camera", "Choose the camera renders look through: id? (none: the viewport's view)"),
     (
         "set_render_settings",
-        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output}",
+        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output, adaptive (stop quiet pixels early), noise_threshold (relative error, 0.0001 to 1), min_samples, time_limit (seconds, 0 none), buckets (render tile by tile), bucket_size (16 to 4096 pixels), bucket_order (spiral, rows)}",
     ),
     ("save_view", "Keep a viewport camera under a name, replacing one of that name: view {name, target [x,y,z], yaw, pitch, distance, fov_y, orthographic}"),
     ("remove_view", "Forget a saved view: name"),

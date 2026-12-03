@@ -31,12 +31,13 @@ pub enum StageAction {
 }
 
 impl StageAction {
-    pub const ALL: [StageAction; 10] = [
+    pub const ALL: [StageAction; 11] = [
         StageAction::AddLight(LightKind::Point),
         StageAction::AddLight(LightKind::Spot),
         StageAction::AddLight(LightKind::Area),
         StageAction::AddLight(LightKind::Sun),
         StageAction::AddLight(LightKind::Dome),
+        StageAction::AddLight(LightKind::Sky),
         StageAction::AddCamera,
         StageAction::CameraFromView,
         StageAction::LookThrough,
@@ -51,6 +52,7 @@ impl StageAction {
             StageAction::AddLight(LightKind::Area) => tl!("Add Area Light"),
             StageAction::AddLight(LightKind::Sun) => tl!("Add Sun Light"),
             StageAction::AddLight(LightKind::Dome) => tl!("Add Dome Light"),
+            StageAction::AddLight(LightKind::Sky) => tl!("Add Physical Sky"),
             StageAction::AddCamera => tl!("Add Camera"),
             StageAction::CameraFromView => tl!("Add Camera From View"),
             StageAction::LookThrough => tl!("Look Through Selected Camera"),
@@ -66,6 +68,7 @@ impl StageAction {
             StageAction::AddLight(LightKind::Area) => "create.light_area",
             StageAction::AddLight(LightKind::Sun) => "create.light_sun",
             StageAction::AddLight(LightKind::Dome) => "create.light_dome",
+            StageAction::AddLight(LightKind::Sky) => "create.light_sky",
             StageAction::AddCamera => "create.camera",
             StageAction::CameraFromView => "create.camera_from_view",
             StageAction::LookThrough => "view.look_through_camera",
@@ -159,8 +162,8 @@ fn render_aspect(app: &ModelApp) -> f32 {
     app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32
 }
 
-/// The viewport's orbit camera that shows what camera object `id` sees. The orbit camera cannot
-/// roll, so a rolled camera is shown level.
+/// The viewport's orbit camera that shows what camera object `id` sees: its place, lens, roll
+/// about the view axis, and near and far planes.
 pub fn camera_for(scene: &Scene, id: ObjectId, aspect: f32) -> Option<Camera> {
     let (p, d) = scene.camera_view(id)?;
     let distance = d.focus_distance.clamp(0.01, 1e5);
@@ -173,13 +176,21 @@ pub fn camera_for(scene: &Scene, id: ObjectId, aspect: f32) -> Option<Camera> {
     } else {
         (Projection::Perspective, d.fov_y(aspect))
     };
-    Some(Camera { target: p.eye + p.forward * distance, yaw, pitch, distance, fov_y, projection })
+    // The roll: how far the camera's up is turned from the level up about the view axis.
+    let right = p.forward.cross(Vec3::Y).normalize_or(Vec3::X);
+    let level = right.cross(p.forward);
+    let turned = level.cross(p.up).dot(p.forward).atan2(level.dot(p.up));
+    let roll = if turned.is_finite() { -turned } else { 0.0 };
+    let clip = Some([d.near, d.far]);
+    Some(Camera { target: p.eye + p.forward * distance, yaw, pitch, distance, fov_y, projection, roll, clip })
 }
 
 /// The transform of an object that sits where the orbit camera does and looks the way it looks.
 pub fn view_transform(cam: &Camera) -> modelcraft_engine::scene::Transform {
     let forward = -cam.back();
-    let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    // The camera's roll is kept: up is the orbit camera's turned up.
+    let up = cam.up();
+    let right = forward.cross(up).try_normalize().unwrap_or(Vec3::X);
     let up = right.cross(forward);
     modelcraft_engine::scene::Transform { translation: cam.eye(), rotation: Quat::from_mat3(&glam::Mat3::from_cols(right, up, -forward)), scale: Vec3::ONE }
 }
@@ -322,6 +333,18 @@ pub fn outline(scene: &Scene, id: ObjectId) -> Vec<(Vec3, Vec3)> {
                     }
                     out.push((eye, eye + forward * 2.5));
                 }
+                LightKind::Sky => {
+                    // A half dome with the sun's direction through it.
+                    let r = 1.0;
+                    circle(&mut out, eye, Vec3::X, Vec3::Z, r);
+                    for k in 0..8 {
+                        let (a, b) = (k as f32 / 16.0 * std::f32::consts::TAU, (k + 1) as f32 / 16.0 * std::f32::consts::TAU);
+                        out.push((eye + (Vec3::X * a.cos() + Vec3::Y * a.sin()) * r, eye + (Vec3::X * b.cos() + Vec3::Y * b.sin()) * r));
+                        out.push((eye + (Vec3::Z * a.cos() + Vec3::Y * a.sin()) * r, eye + (Vec3::Z * b.cos() + Vec3::Y * b.sin()) * r));
+                    }
+                    out.push((eye - forward * 1.3, eye - forward * 0.2));
+                    circle(&mut out, eye - forward * 1.3, right, up, GIZMO * 0.6);
+                }
                 LightKind::Dome => {
                     let r = 1.0;
                     circle(&mut out, eye, Vec3::X, Vec3::Z, r);
@@ -426,6 +449,10 @@ pub fn badge(p: &egui::Painter, c: Pos2, kind: &ObjectKind) {
                     p.line_segment([c + d * 4.5, c + d * 6.0], egui::Stroke::new(1.0, yellow));
                 }
             }
+            LightKind::Sky => {
+                p.line_segment([c + egui::vec2(-6.0, 3.0), c + egui::vec2(6.0, 3.0)], egui::Stroke::new(1.0, yellow));
+                p.circle_filled(c + egui::vec2(0.0, -1.0), 3.0, yellow);
+            }
             LightKind::Dome => {
                 p.circle_stroke(c, 5.0, egui::Stroke::new(1.2, yellow));
                 p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0)], egui::Stroke::new(1.0, yellow));
@@ -452,7 +479,7 @@ pub fn badge(p: &egui::Painter, c: Pos2, kind: &ObjectKind) {
 
 /// The View menu's camera entries.
 pub fn view_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
-    for a in StageAction::ALL.iter().skip(7) {
+    for a in StageAction::ALL.iter().skip(8) {
         menu_button(app, ui, *a);
     }
 }
@@ -473,6 +500,7 @@ fn kind_label(k: LightKind) -> String {
         LightKind::Area => tl!("Area"),
         LightKind::Sun => tl!("Sun"),
         LightKind::Dome => tl!("Dome"),
+        LightKind::Sky => tl!("Physical sky"),
     }
 }
 
@@ -502,7 +530,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
     });
     let intensity_name = match q.kind {
         LightKind::Point | LightKind::Spot => tl!("Intensity (W/sr)"),
-        LightKind::Sun => tl!("Irradiance"),
+        LightKind::Sun | LightKind::Sky => tl!("Irradiance"),
         LightKind::Area | LightKind::Dome => tl!("Radiance"),
     };
     ui.horizontal(|ui| drags.push(drag(ui, &mut q.intensity, 0.1, 0.0..=crate::stage_ui::MAX_INTENSITY, intensity_name)));
@@ -557,6 +585,12 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
                     discrete = true;
                 }
             });
+        }
+        LightKind::Sky => {
+            ui.horizontal(|ui| drags.push(drag(ui, &mut q.haze, 0.05, 0.0..=modelcraft_engine::scene::stage::MAX_HAZE, tl!("Haze"))));
+            ui.label(
+                RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::text_dim()),
+            );
         }
         LightKind::Point => {}
     }
