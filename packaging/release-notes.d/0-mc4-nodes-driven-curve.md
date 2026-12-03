@@ -1,0 +1,1 @@
+- Driven keys show their curve in Properties ▸ Constraints; change, remove or add keys there, including a key at the current pose.
