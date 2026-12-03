@@ -21,6 +21,7 @@ One engine renders ModelCraft's final pictures and its live preview:
 | Light transport of the current state of the art | See the list below | `craft-render-core`, `-guide`, `-bvh` |
 | Smoke, fog, fire | Done on the processor and the graphics card: boxes of participating media, sparse grids, black-body fire. Not yet: volume objects in the app, reading simulation caches and OpenVDB files, lights aimed at flames | `craft-render-core::medium`, `::spectrum` |
 | Glass and layered surfaces | Done: the OpenPBR-style surface (fuzz, coat, metal, dielectric with thin film, rough transmission with absorption by depth). Not yet: dispersion, nested dielectrics | `craft-render-core::bsdf`, `::material` |
+| Light inside objects | Done for subsurface scattering: random walks through the medium a closed mesh bounds, on the processor and the graphics card, set from the app and saved in projects, with presets from measured substances. Not yet: murky liquids (a medium inside a transmissive object), the separable kernel in the viewport | `craft-render-core::subsurface` |
 | Real substances | Done as data: 11 metals, 17 glasses, crystals, liquids and plastics, 11 translucent substances, water, air and fog, each from its published measurement, with the diffusion profile and the two-pass kernel for translucent ones. Not yet: a browser for them in the app | `craft-render-substances` |
 
 ## Light transport today
@@ -36,6 +37,8 @@ One engine renders ModelCraft's final pictures and its live preview:
 - Hair as round-cone curves with the fibre scattering model of Chiang et al. 2016.
 - Denoising without vendor libraries: a variance-guided filter for the preview and a first-order
   regression filter for finals.
+- Subsurface scattering by random walks inside the object (Chiang et al. 2016), with spectral
+  free-flight sampling and Henyey–Greenstein scattering shared with the media code.
 - Participating media by null-collision tracking: weighted delta tracking that carries the three
   colour channels along one path (Woodcock et al. 1965; Kutz et al. 2017), ratio tracking for
   shadow rays (Novák et al. 2014), majorants on a coarse grid so empty space costs nothing, and
@@ -65,6 +68,50 @@ Known limits: flames light the scene only through paths that happen to cross the
 bright fire is noisy at low sample counts; learned sampling and resampled lighting switch
 themselves off in a scene with media; the graphics-card path (`media.wgsl`) runs
 the same tracking with the grids and majorants packed into its buffers, and draws the same samples.
+
+### Light inside objects: subsurface scattering (`craft-render-core::subsurface`)
+
+A surface with a subsurface weight sends that share of the light under its interface into the
+object. Inside, the object is a homogeneous medium bounded by its own mesh. The material sets it
+the way the OpenPBR specification describes, in our words: a **colour** (what the object shows
+under even light), a **distance** (the mean free path, in scene units) multiplied per channel by
+a **distance by colour**, and a **scatter direction** (the Henyey–Greenstein mean cosine). The
+colour is turned into the single-scattering albedo by the fitted inversion of Chiang, Kutz and
+Burley ("Practical and Controllable Subsurface Scattering for Production Path Tracing", SIGGRAPH
+2016 Talks); a scatter direction other than zero keeps the reduced coefficients, so the look stays
+put while the phase function changes (Wrenninge, Villemin and Hery 2017).
+
+The walk: a free flight drawn for one colour channel chosen by the path's throughput and weighted
+by the average over the three (the spectral sampling the media code also uses, Kutz et al. 2017);
+Henyey–Greenstein scattering ([`medium::sample_phase`]); at the surface, exact Fresnel decides
+between internal reflection and leaving. Light enters and leaves as a diffuse transmission lobe,
+so the exit point is lit by next-event estimation like any diffuse surface, and the light passes
+count it as diffuse. A walk takes at most 512 steps; light still inside is counted as absorbed. The
+graphics card runs the same walk from the same random numbers (`walk` in `pathtrace.wgsl`; the
+medium travels in the four-float table, so the kernel keeps its eight storage buffers).
+
+Checked: a white subsurface sphere vanishes in the white furnace (no energy made or lost, for
+three distances and scatter directions); light sampling, BSDF sampling and their combination
+agree; a thin translucent wall glows where a matte one is black; walks from a deep slab of each
+of the eleven measured substances return the light the dipole of `craft-render-substances`
+predicts, within 0.03 wherever the reduced albedo is at most 0.9993 (marble red is the largest
+gap, 0.808 against 0.830; nearly lossless channels lose up to 8 % to the step bound); the graphics card agrees with the
+processor (the same walks from the same random numbers: a relative MSE of about 1e-7 between the
+two pictures, against 0.05 between two processor seeds, at one bounce and at eight); hostile settings and open meshes render finite
+pictures in bounded time.
+
+In the app: Properties, Material: Subsurface, Subsurface colour, Subsurface distance, Distance by
+colour and Scatter direction, each one undo step and saved with the project; ready-made Skin,
+Marble and Milk from Jensen et al.'s measured coefficients (for a scene in metres) and Jade wax
+(chosen by eye), from the Rendering menu and the command palette. The built-in scene
+`builtin:subsurface` shows three translucent spheres.
+
+Known limits: an object should be closed and should not contain other objects (a walk treats any
+surface it meets as the way out); light enters and leaves diffusely, so a smooth translucent
+surface does not refract the view into it; glTF export writes the base colour only (the presets
+set it to the measured colour); the rasterized viewport shows the base colour (the separable
+kernel is not in it yet); high-albedo substances (milk, marble) lose a little light to the step
+bound on large objects.
 
 ### Real substances (`craft-render-substances`)
 
@@ -118,9 +165,9 @@ In the order that buys the most for the pictures people make:
 
 1. **Lights aimed at flames.** Sample emissive media as lights (a table over the flame grid), so a
    fire lights its surroundings without noise.
-2. **Light inside objects.** Let a closed mesh carry a scattering medium: murky liquids, and
-   random-walk subsurface scattering (Chiang et al. 2016; Wrenninge et al. 2017) with the
-   measured coefficients above.
+2. **Murky liquids.** Let a transmissive closed mesh carry a scattering medium (the subsurface
+   walk exists; the medium behind a refracting interface does not yet), and guide long walks in
+   bright substances (Křivánek and d'Eon 2014).
 3. **Volume objects in the app**, reading simulation caches and sparse volume files.
 4. **Dispersion.** One wavelength per path through a dispersing surface, with the per-channel
    indices `dielectrics` already provides; later a spectral mode.

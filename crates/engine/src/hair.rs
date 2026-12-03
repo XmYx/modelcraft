@@ -11,8 +11,8 @@ use glam::Vec3;
 use std::path::Path;
 
 use modelcraft_hair::{
-    Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps, Symmetry,
-    apply_stroke, grow_guides, paint_map, strands_to_mesh, to_glb,
+    Amount, Brush, CurveExport, Dab, DynamicsSettings, FurSpec, GeometrySpec, GrowSpec, GuideEdit, InterpSpec, Limits, StrandSet, Stroke, Surface, SurfaceMaps,
+    Symmetry, apply_stroke, edit_guides, grow_guides, paint_map, strands_to_mesh, to_glb,
 };
 use modelcraft_scene::hair::HairData;
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source, StepOp};
@@ -101,6 +101,13 @@ pub enum HairCommand {
         center: Option<[f32; 3]>,
         #[serde(default)]
         direction: [f32; 3],
+    },
+    /// Edit the guides numbered in `guides` (from 0) one by one: bend them toward a tip offset,
+    /// scale their length about the root or straighten them. Roots stay; a bake is thrown away.
+    EditGuides {
+        id: ObjectId,
+        guides: Vec<u32>,
+        edit: GuideEdit,
     },
     Map {
         id: ObjectId,
@@ -191,6 +198,7 @@ impl HairCommand {
             HairCommand::SetRender { .. } => "Hair settings".into(),
             HairCommand::Stroke { stroke, .. } => format!("{} stroke", stroke.brush.kind.id()),
             HairCommand::Apply { brush, .. } => format!("{} all", brush.kind.id()),
+            HairCommand::EditGuides { .. } => "Edit guides".into(),
             HairCommand::SetDynamics { .. } => "Hair dynamics settings".into(),
             HairCommand::Bake { .. } => "Bake hair dynamics".into(),
             HairCommand::ClearBake { .. } => "Clear hair bake".into(),
@@ -222,6 +230,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "A grooming stroke: id, stroke {brush {kind (comb, cut, length, puff, smooth, clump, frizz), radius, strength, falloff, invert, cut_length, frequency, seed}, symmetry {x, y, z}, dabs [{center, normal, delta, pressure}]}",
     ),
     ("apply", "One numeric brush dab, over the whole groom without a center: id, brush, symmetry?, center? [x,y,z], direction? [x,y,z] (comb)"),
+    ("edit_guides", "Edit chosen guides by number: id, guides [n, …], edit {type: bend, offset [x,y,z]} | {type: length, factor} | {type: straighten}"),
     (
         "set_dynamics",
         "Change how guides move when baked: id, dynamics? (gravity, wind, damping, stiffness, iterations, collide, clearance), timing? (start_frame, end_frame, fps, substeps), seed?",
@@ -360,6 +369,13 @@ pub fn apply(doc: &mut Document, cmd: &HairCommand, out: &mut Outcome) -> Result
             };
             let stroke = Stroke { brush, symmetry: *symmetry, dabs: vec![Dab { center: dab_center, normal: Vec3::Y, delta, pressure: 1.0 }] };
             apply_stroke(&mut data.guides, &surface, data.mask.as_deref(), &stroke).map_err(err)?;
+            data.baked = None;
+            store(doc, *id, data)?;
+        }
+        HairCommand::EditGuides { id, guides, edit } => {
+            let (hair, _) = hair_data(doc, *id)?;
+            let mut data = (*hair).clone();
+            edit_guides(&mut data.guides, guides, edit).map_err(err)?;
             data.baked = None;
             store(doc, *id, data)?;
         }
