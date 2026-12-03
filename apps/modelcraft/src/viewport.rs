@@ -944,7 +944,13 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             let e = app.doc.eval.evaluate(&app.doc.scene, *id);
             match e.instances {
                 // Clones share one mesh (and so one GPU upload); each gets its own matrix and tint.
-                Some(inst) => items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color))),
+                Some(inst) => {
+                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color)));
+                    // A particle system's own mesh is its trails, drawn beside its particles.
+                    if app.doc.scene.is_particles(*id) && e.mesh.face_count() > 0 {
+                        items.push((*id, Some(e.mesh), w, WHITE));
+                    }
+                }
                 None => items.push((*id, Some(e.mesh), w, WHITE)),
             }
         }
