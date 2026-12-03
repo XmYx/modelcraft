@@ -883,6 +883,7 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             modelcraft_ops::cut::connect(m, verts)
         }
         StepOp::AddPolygon { points, toward } => modelcraft_ops::cut::add_polygon(m, points, *toward),
+        StepOp::AddQuadStrip { points, toward } => modelcraft_ops::cut::add_quad_strip(m, points, *toward),
         StepOp::AddFaces { faces } => modelcraft_ops::retopo::add_faces(m, faces),
         StepOp::PlacePoints { verts, positions } => {
             if verts.len() != positions.len() {

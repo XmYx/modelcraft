@@ -38,6 +38,9 @@ pub enum MaskOp {
 pub enum DetailOp {
     Up,
     Down,
+    /// Find the lower levels under a dense mesh of quads that came from subdividing: the mesh
+    /// becomes the top level, the coarse ones below it (see `modelcraft_sculpt::reconstruct`).
+    Reconstruct,
 }
 
 /// The morph target of the mesh being sculpted: the shape the Restore brush brings it back to.
@@ -696,7 +699,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "sculpt_topo_pairs",
         "Find mirror partners from the mesh's connectivity for topological symmetry: id, edge? [a, b] (vertex ids), axis? (0 X, 1 Y, 2 Z; used without an edge); strokes then name the seed in brush.symmetry.topo {a, b, across?}",
     ),
-    ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
+    (
+        "sculpt_detail",
+        "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
+    ),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
         "sculpt_shape",
@@ -766,6 +772,7 @@ impl Command {
             Command::SculptMask { .. } => "Mask".into(),
             Command::SculptDetail { op: DetailOp::Up, .. } => "Detail level up".into(),
             Command::SculptDetail { op: DetailOp::Down, .. } => "Detail level down".into(),
+            Command::SculptDetail { op: DetailOp::Reconstruct, .. } => "Reconstruct lower levels".into(),
             Command::SculptShape { op, .. } => match op {
                 ShapeOp::Add { .. } => "Add shape layer",
                 ShapeOp::Remove { .. } => "Remove shape layer",

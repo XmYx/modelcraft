@@ -46,10 +46,12 @@ pub enum RigAction {
     Retarget,
     PosedCopy,
     AddCorrective,
+    AddMuscle,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[RigAction] = &[
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -86,6 +88,7 @@ impl RigAction {
         RigAction::Retarget,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
+        RigAction::AddMuscle,
     ];
 
     pub fn label(self) -> String {
@@ -126,6 +129,7 @@ impl RigAction {
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
+            RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
 
@@ -167,6 +171,7 @@ impl RigAction {
             RigAction::Retarget => "rig.retarget",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
+            RigAction::AddMuscle => "rig.add_muscle",
         }
     }
 
@@ -281,7 +286,8 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::StackEarlier
         | RigAction::StackLater
         | RigAction::PosedCopy
-        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
+        | RigAction::AddCorrective
+        | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
@@ -351,7 +357,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Rig"), |ui| {
-        for a in RigAction::ALL {
+        for &a in RigAction::ALL {
             if a == RigAction::AddIk || a == RigAction::AddBlendShape {
                 ui.separator();
             }

@@ -139,7 +139,7 @@ fn enter_ends_a_curve_backspace_takes_a_point_back_and_escape_stops_the_pen() {
     let rect = viewport_rect(&h);
     let place = |h: &mut Harness<'static, ModelApp>, p: Vec3| {
         let at = crate::viewport::to_screen(&h.state().views[0].camera, rect, p).unwrap();
-        assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at, at));
+        assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at, at, false));
     };
     place(&mut h, Vec3::new(-1.0, 0.0, 0.0));
     place(&mut h, Vec3::new(1.0, 0.0, 0.0));
@@ -171,7 +171,7 @@ fn the_pen_continues_an_editable_spline_and_leaves_a_primitive_alone() {
     palette(&mut h, "Pen Tool");
     let rect = viewport_rect(&h);
     let at = crate::viewport::to_screen(&h.state().views[0].camera, rect, Vec3::new(0.0, 0.0, 3.0)).unwrap();
-    assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at, at));
+    assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at, at, false));
     let drawn = h.state().selection[0];
     assert_ne!(drawn, circle, "a primitive is not drawn into: a new spline starts");
     assert_eq!(spline(&mut h, circle).knot_count(), 4);
@@ -180,7 +180,7 @@ fn the_pen_continues_an_editable_spline_and_leaves_a_primitive_alone() {
     assert!(!h.state().spline.pen_on());
     palette(&mut h, "Pen Tool");
     let at2 = crate::viewport::to_screen(&h.state().views[0].camera, rect, Vec3::new(1.0, 0.0, 3.0)).unwrap();
-    assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at2, at2));
+    assert!(spline_pen::pen_place(h.state_mut(), 0, rect, at2, at2, false));
     assert_eq!(spline(&mut h, drawn).segments[0].knots.len(), 2);
     assert_eq!(h.state().doc.scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Spline { .. })).count(), 2);
 }
