@@ -42,15 +42,16 @@ fn a_path_point_is_moved_by_typing_in_the_motion_path_window() {
     assert!(first.is_focused(), "the first field has focus");
     h.get_by_role_and_label(Role::SpinButton, "Frame 24 path point Z");
     let steps = h.state().doc.undo.len();
+    let start_before = h.state().doc.scene.world_matrix_at(id, 0.0).transform_point3(Vec3::ZERO);
     h.get_by_role_and_label(Role::SpinButton, "Frame 12 path point Y").set_value_accesskit(2.0);
     h.run();
     let at = h.state().doc.scene.world_matrix_at(id, 12.0).transform_point3(Vec3::ZERO);
-    assert!((at - Vec3::new(3.0, 2.0, 0.0)).length() < 1e-4, "{at:?}");
+    assert!((at.x - 3.0).abs() < 1e-4 && (at.y - 2.0).abs() < 1e-4 && (at.z - start_before.z).abs() < 1e-4, "{at:?}");
     assert_eq!(h.state().doc.undo.len(), steps + 1, "one undo step");
     assert!(h.state().status.contains("frame 12"), "{}", h.state().status);
     // The neighbouring keys stay where they were.
     let start = h.state().doc.scene.world_matrix_at(id, 0.0).transform_point3(Vec3::ZERO);
-    assert!(start.length() < 1e-4);
+    assert!((start - start_before).length() < 1e-4);
     // Escape closes the window while it has focus.
     h.get_by_role_and_label(Role::SpinButton, "Frame 0 path point X").focus();
     h.run();
