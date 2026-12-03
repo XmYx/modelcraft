@@ -225,7 +225,19 @@ impl Evaluator {
                 self.active.push(id);
                 for t in crate::rig::stack_targets(scene, id) {
                     if scene.is_spline(t) {
-                        let first = self.spline(scene, t).and_then(|s| s.lines.first().map(|l| l.points.clone())).unwrap_or_default();
+                        // A closed curve ends where it starts, which is how the deformer knows to go round.
+                        let first = self
+                            .spline(scene, t)
+                            .and_then(|s| {
+                                s.lines.first().map(|l| {
+                                    let mut pts = l.points.clone();
+                                    if let Some(start) = pts.first().copied().filter(|_| l.closed) {
+                                        pts.push(start);
+                                    }
+                                    pts
+                                })
+                            })
+                            .unwrap_or_default();
                         curves.insert(t, Arc::new(first));
                         continue;
                     }
@@ -503,11 +515,21 @@ fn generator_key(scene: &Scene, id: ObjectId) -> u64 {
         }
         key = h;
     }
+    // A group's deformer: its settings (and fields), and where it sits relative to the mesh.
+    let group_deformers = if is_mesh { crate::rig::group_deformers(scene, id) } else { Vec::new() };
+    for d in &group_deformers {
+        let mut h = key ^ scene.deep_rev(*d).rotate_left(13);
+        for f in target_frame(scene, id, *d).to_cols_array() {
+            h = (h ^ u64::from(f.to_bits())).wrapping_mul(0x0100_0000_01b3);
+        }
+        key = h;
+    }
     // A formula deformer that reads the time or the frame changes with the frame.
     if is_mesh
         && scene
             .children(id)
             .iter()
+            .chain(group_deformers.iter())
             .any(|c| matches!(scene.get(*c).map(|o| &o.kind), Some(ObjectKind::Deformer { deformer, .. }) if deformer.is_time_dependent()))
     {
         key = (key ^ scene.anim.frame.to_bits()).wrapping_mul(0x0100_0000_01b3);
@@ -728,6 +750,16 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             edit::check_selection(ids, len, what)?;
             modelcraft_ops::polyedit::collapse(m, *elements, ids)
         }
+        StepOp::SetNormals { mode, elements, ids } => {
+            use modelcraft_ops::polyedit::Elements;
+            let (len, what) = match elements {
+                Elements::Vertices => (nv, "vertex"),
+                Elements::Edges => (ne, "edge"),
+                Elements::Faces => (nf, "face"),
+            };
+            edit::check_selection(ids, len, what)?;
+            modelcraft_ops::normals::set_normals(m, *mode, *elements, ids)
+        }
         StepOp::Poke { faces, offset } => {
             edit::check_selection(faces, nf, "face")?;
             modelcraft_ops::polyedit::poke(m, faces, *offset)
@@ -828,6 +860,22 @@ fn run_step_warn(m: &PolyMesh, op: &StepOp, warnings: &mut Vec<String>) -> Resul
             }
             let mut out = m.clone();
             out.set_uvs(&uvs.iter().map(|u| glam::Vec2::from(*u)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetPositions { positions } => {
+            if positions.len() != m.vertex_count() {
+                return Err(OpError::Invalid(format!("these positions are for a mesh of {} points, this one has {}", positions.len(), m.vertex_count())));
+            }
+            let mut out = m.clone();
+            out.set_positions(&positions.iter().map(|p| glam::Vec3::from(*p)).collect::<Vec<_>>())?;
+            Ok(out)
+        }
+        StepOp::SetCornerNormals { normals } => {
+            if normals.len() != m.corner_count() {
+                return Err(OpError::Invalid(format!("these normals are for a mesh of {} corners, this one has {}", normals.len(), m.corner_count())));
+            }
+            let mut out = m.clone();
+            out.set_custom_normals(&normals.iter().map(|n| glam::Vec3::from(*n)).collect::<Vec<_>>())?;
             Ok(out)
         }
         StepOp::RelaxUvs { corners, iterations, mode } => {

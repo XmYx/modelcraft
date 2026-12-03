@@ -21,6 +21,7 @@ pub mod hair;
 mod hair_import;
 #[cfg(test)]
 mod hair_import_tests;
+pub mod ik_options;
 mod layers;
 pub mod links;
 pub mod live_link;
@@ -35,6 +36,7 @@ pub mod record;
 mod record_tests;
 pub mod retarget;
 pub mod rig;
+pub mod sculpt_deform;
 pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
@@ -84,6 +86,8 @@ mod anim_tests;
 #[cfg(test)]
 mod attr_graph_tests;
 #[cfg(test)]
+mod bake_mesh_tests;
+#[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
 mod collide_wrap_tests;
@@ -100,11 +104,15 @@ mod formats_tests;
 #[cfg(test)]
 mod gltf_tests;
 #[cfg(test)]
+mod group_deformer_tests;
+#[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
 mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
 #[cfg(test)]
@@ -113,6 +121,10 @@ mod links_tests;
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod nurbs_curve_tests;
+#[cfg(test)]
+mod nurbs_object_tests;
 #[cfg(test)]
 mod organize_tests;
 #[cfg(test)]
@@ -174,6 +186,8 @@ mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
 #[cfg(test)]
+mod text_outline_tests;
+#[cfg(test)]
 mod text_tests;
 #[cfg(test)]
 mod trace_tests;
@@ -181,3 +195,5 @@ mod trace_tests;
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod wireframe_tests;

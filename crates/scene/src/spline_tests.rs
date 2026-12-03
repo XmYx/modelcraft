@@ -34,6 +34,10 @@ fn move_first_point(s: &mut Scene, id: ObjectId, to: Vec3) {
 #[test]
 fn every_generator_re_evaluates_when_a_point_moves_and_not_otherwise() {
     for kind in KINDS {
+        // The NURBS generators take NURBS splines only; `engine::nurbs_curve_tests` covers them.
+        if kind.starts_with("nurbs_") {
+            continue;
+        }
         let mut s = Scene::new();
         let mut ev = Evaluator::new();
         let g = generator(&mut s, kind);
@@ -97,6 +101,11 @@ fn every_generator_re_evaluates_when_a_point_moves_and_not_otherwise() {
                     o.twist = 45.0;
                     SplineGen::Sweep(o)
                 }
+                SplineGen::NurbsLoft(mut o) => {
+                    o.degree = 2;
+                    SplineGen::NurbsLoft(o)
+                }
+                g @ (SplineGen::NurbsExtrude(_) | SplineGen::NurbsRevolve(_) | SplineGen::NurbsPlanar(_) | SplineGen::NurbsBirail(_)) => g,
             };
         }
         let _ = ev.evaluate(&s, g);

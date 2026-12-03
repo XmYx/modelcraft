@@ -35,12 +35,17 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
         },
         MeshGroup { name: tl!("Cut"), items: cut },
         MeshGroup { name: tl!("Slide and Smooth"), items: crate::slide_ui::ALL.iter().map(|o| Action::Slide(*o)).collect() },
-        MeshGroup { name: tl!("Merge and Remove"), items: vec![Action::Merge, Action::Collapse] },
+        MeshGroup { name: tl!("Merge and Remove"), items: vec![Action::Merge, Action::Collapse, Action::BakeToMesh] },
         MeshGroup { name: tl!("Mirror"), items: vec![Action::Mirror(0), Action::Mirror(1), Action::Mirror(2)] },
         MeshGroup {
             name: tl!("Polygons and Normals"),
-            items: [Action::Triangulate, Action::Flip].into_iter().chain(crate::crease_ui::ALL.iter().map(|o| Action::Crease(*o))).collect(),
+            items: [Action::Triangulate, Action::Flip]
+                .into_iter()
+                .chain(crate::crease_ui::ALL.iter().map(|o| Action::Crease(*o)))
+                .chain(crate::normals_ui::ALL.iter().map(|o| Action::Normals(*o)))
+                .collect(),
         },
+        MeshGroup { name: tl!("Transfer"), items: crate::transfer_ui::ALL.iter().map(|o| Action::Transfer(*o)).collect() },
         MeshGroup { name: tl!("More Edits"), items: crate::poly_ui::ALL.iter().map(|o| Action::Poly(*o)).collect() },
         MeshGroup { name: tl!("Patches and Cleanup"), items: crate::mesh_tools::ALL.iter().map(|t| Action::MeshTool(*t)).collect() },
         MeshGroup { name: tl!("Parts and Arrangement"), items: crate::parts_ui::ALL.iter().map(|o| Action::Parts(*o)).collect() },

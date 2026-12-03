@@ -126,10 +126,18 @@ pub struct Limits {
     /// The box's full size, centred on the deformer's origin, when it does not fit the mesh.
     #[serde(default = "two")]
     pub size: Vec3,
+    /// On a deformer inside a group: act on every mesh in the group, each in the deformer's
+    /// frame and over its box (`size`, the same for every mesh), so the group deforms as one.
+    /// Off, a deformer in a group does nothing, as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub whole_group: bool,
 }
 
 fn yes() -> bool {
     true
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 fn two() -> Vec3 {
     Vec3::splat(2.0)
@@ -137,7 +145,7 @@ fn two() -> Vec3 {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { mode: LimitMode::Limited, fit_to_parent: true, size: two() }
+        Limits { mode: LimitMode::Limited, fit_to_parent: true, size: two(), whole_group: false }
     }
 }
 
@@ -1004,11 +1012,16 @@ fn wrap(pts: &mut [Vec3], cx: &Context, strength: f32, bind: &WrapBind) {
 /// A curve measured for walking along it: its points, the length up to each, and a turning frame
 /// (normal, binormal) at each point carried along by parallel transport, so the frame never flips
 /// where the curve straightens.
+///
+/// A curve whose last point is its first is closed: walking past either end goes round again,
+/// and the frame's twist left over after one round is spread along the curve so the frame meets
+/// itself at the seam.
 struct Walk {
     pts: Vec<Vec3>,
     len: Vec<f32>,
     tangent: Vec<Vec3>,
     normal: Vec<Vec3>,
+    closed: bool,
 }
 
 impl Walk {
@@ -1022,6 +1035,15 @@ impl Walk {
         if pts.len() < 2 {
             return None;
         }
+        // Closed when the ends meet (within rounding of the curve's size) round at least three
+        // other points; the end is then made exactly the start.
+        let size = pts.iter().fold(1.0f32, |a, p| a.max(p.abs().max_element()));
+        let closed = pts.len() >= 4 && pts[0].distance(pts[pts.len() - 1]) <= 1e-5 * size;
+        if closed {
+            let first = pts[0];
+            let last = pts.len() - 1;
+            pts[last] = first;
+        }
         let n = pts.len();
         let mut len = Vec::with_capacity(n);
         let mut total = 0.0;
@@ -1032,7 +1054,8 @@ impl Walk {
         }
         let tangent: Vec<Vec3> = (0..n)
             .map(|i| {
-                let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]);
+                // On a closed curve the seam's neighbours are across it.
+                let (a, b) = if closed && (i == 0 || i == n - 1) { (pts[n - 2], pts[1]) } else { (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]) };
                 (b - a).normalize_or(Vec3::Y)
             })
             .collect();
@@ -1047,17 +1070,29 @@ impl Walk {
             // Keep it square to the tangent against rounding.
             normal.push((carried - tangent[i] * carried.dot(tangent[i])).normalize_or(normal[i - 1]));
         }
-        Some(Walk { pts, len, tangent, normal })
+        // Round a closed curve the carried frame comes back turned about the tangent: take that
+        // turn back a share at a time along the length, so the last frame is the first.
+        if closed && total > 0.0 {
+            let (back, start) = (normal[n - 1], normal[0]);
+            let twist = back.cross(start).dot(tangent[0]).atan2(back.dot(start));
+            for i in 0..n {
+                let t = tangent[i];
+                let turned = glam::Quat::from_axis_angle(t, twist * len[i] / total) * normal[i];
+                normal[i] = (turned - t * turned.dot(t)).normalize_or(normal[i]);
+            }
+        }
+        Some(Walk { pts, len, tangent, normal, closed })
     }
 
     fn length(&self) -> f32 {
         self.len.last().copied().unwrap_or(0.0)
     }
 
-    /// The point, tangent and normal at arc length `s`; past either end the curve carries on
-    /// straight along its end tangent.
+    /// The point, tangent and normal at arc length `s`; past either end an open curve carries on
+    /// straight along its end tangent and a closed one goes round again.
     fn at(&self, s: f32) -> (Vec3, Vec3, Vec3) {
         let n = self.pts.len();
+        let s = if self.closed && self.length() > 0.0 && s.is_finite() { s.rem_euclid(self.length()) } else { s };
         if s <= 0.0 {
             return (self.pts[0] + self.tangent[0] * s, self.tangent[0], self.normal[0]);
         }
@@ -1170,6 +1205,52 @@ fn finite(v: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::primitives::Primitive;
+
+    /// A lopsided loop out of its plane, ending where it starts.
+    fn twisted_loop() -> Vec<Vec3> {
+        let mut pts: Vec<Vec3> = (0..96)
+            .map(|i| {
+                let t = i as f32 / 96.0 * std::f32::consts::TAU;
+                Vec3::new(t.cos() + 0.3 * (2.0 * t).cos(), t.sin(), 0.6 * t.sin() * (2.0 * t).cos() + 0.3 * (3.0 * t).sin())
+            })
+            .collect();
+        pts.push(pts[0]);
+        pts
+    }
+
+    #[test]
+    fn a_closed_curve_goes_round_and_its_frame_meets_itself_at_the_seam() {
+        let pts = twisted_loop();
+        let w = Walk::new(&pts).unwrap();
+        assert!(w.closed);
+        let total = w.length();
+        // Past either end it goes round again instead of carrying on straight.
+        for s in [0.3, 1.7, 4.0] {
+            assert!(w.at(total + s).0.distance(w.at(s).0) < 1e-3, "{s}");
+            assert!(w.at(-s).0.distance(w.at(total - s).0) < 1e-3, "{s}");
+        }
+        // Carried round without the correction, this loop's frame comes back turned ...
+        let mut raw = vec![w.normal[0]];
+        for i in 1..w.pts.len() {
+            raw.push(glam::Quat::from_rotation_arc(w.tangent[i - 1], w.tangent[i]) * raw[i - 1]);
+        }
+        let twist = raw[raw.len() - 1].angle_between(w.normal[0]);
+        assert!(twist > 0.2, "the loop is twisted: {twist}");
+        // ... but the walk's frame meets itself at the seam ...
+        let (_, _, a) = w.at(1e-4);
+        let (_, _, b) = w.at(total - 1e-4);
+        assert!(a.angle_between(b) < 0.05, "seam {}", a.angle_between(b));
+        // ... because each point takes back only its share of the twist, square to the curve.
+        for i in 0..w.pts.len() {
+            assert!(w.normal[i].dot(w.tangent[i]).abs() < 1e-3, "{i}");
+            assert!(w.normal[i].angle_between(raw[i]) <= twist * w.len[i] / total + 0.02, "{i}");
+        }
+        // An open curve still carries on straight past its end.
+        let open = Walk::new(&pts[..50]).unwrap();
+        assert!(!open.closed);
+        let (end, t, _) = open.at(open.length());
+        assert!(open.at(open.length() + 1.0).0.distance(end + t) < 1e-3);
+    }
 
     #[test]
     fn relax_smooths_without_shrinking_as_smooth_does() {
@@ -1444,7 +1525,7 @@ mod tests {
         let twist = Deformer::Twist { angle: 90.0 };
         let angle_of = |p: Vec3| p.z.atan2(p.x);
         // Points above the box when it is smaller than the mesh.
-        let small = Limits { mode: LimitMode::Limited, fit_to_parent: false, size: Vec3::new(2.0, 2.0, 2.0) };
+        let small = Limits { mode: LimitMode::Limited, fit_to_parent: false, size: Vec3::new(2.0, 2.0, 2.0), whole_group: false };
         let top = m.positions().iter().position(|p| (p.y - 2.0).abs() < 1e-6 && p.x > 0.4).unwrap();
         let limited = run(twist.clone(), &m, small);
         let unlimited = run(twist.clone(), &m, Limits { mode: LimitMode::Unlimited, ..small });
@@ -1468,7 +1549,7 @@ mod tests {
     fn limits_serialise_with_defaults_for_old_files() {
         let l: Limits = serde_json::from_str("{}").unwrap();
         assert_eq!(l, Limits::default());
-        let json = serde_json::to_string(&Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: Vec3::ONE }).unwrap();
+        let json = serde_json::to_string(&Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: Vec3::ONE, whole_group: false }).unwrap();
         assert!(json.contains("within_box"));
         for k in KINDS {
             let d = Deformer::default_of(k).unwrap();
@@ -1577,7 +1658,7 @@ mod tests {
                 11 => Deformer::ShrinkWrap { mode: if n % 2 == 0 { WrapMode::Closest } else { WrapMode::Project }, offset: a },
                 _ => Deformer::Formula { expr: format!("x / (y - {b}) * {a} + i / n"), along: Along::ALL[n as usize % 5], amount: a },
             };
-            let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size) };
+            let limits = Limits { mode: [LimitMode::Limited, LimitMode::Unlimited, LimitMode::WithinBox][mode], fit_to_parent: fit, size: Vec3::splat(size), whole_group: false };
             let target = TriBvh::from_mesh(&Primitive::Cube { size: Vec3::splat(1.5), segments: 1 }.build().unwrap(), Mat4::IDENTITY);
             let weight = move |_: Vec3| w;
             let mut pts = m.positions().to_vec();

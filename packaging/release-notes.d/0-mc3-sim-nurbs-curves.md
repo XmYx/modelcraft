@@ -1,0 +1,1 @@
+- New NURBS splines: add a NURBS Circle or NURBS Curve from the Create menu or the palette (Ctrl+K). Change its degree, pick any control point by number to move it or change its weight, and insert knots without changing the shape. NURBS splines work with Extrude, Lathe, Loft and Sweep like any other spline.

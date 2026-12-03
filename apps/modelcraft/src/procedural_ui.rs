@@ -24,6 +24,11 @@ pub fn generator_label(kind: &str) -> String {
         "text" => tl!("Text"),
         "metaballs" => tl!("Metaballs"),
         "volume" => tl!("Volume"),
+        "wireframe" => tl!("Wireframe"),
+        "nurbs_sphere" => tl!("NURBS Sphere"),
+        "nurbs_cylinder" => tl!("NURBS Cylinder"),
+        "nurbs_torus" => tl!("NURBS Torus"),
+        "nurbs_patch" => tl!("NURBS Patch"),
         _ => kind.to_string(),
     }
 }
@@ -51,6 +56,10 @@ fn note(ui: &mut egui::Ui, text: String) {
 }
 
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &Generator) {
+    if matches!(generator, Generator::Nurbs { .. }) {
+        crate::nurbs_ui::fields(app, ui, id, generator);
+        return;
+    }
     let mut q = generator.clone();
     let mut drags: Vec<egui::Response> = Vec::new();
     let mut discrete = false;
@@ -164,6 +173,23 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 ),
             );
         }
+        Generator::Wireframe { atom_radius, bond_radius, sides, atoms, bonds } => {
+            discrete |= ui.checkbox(atoms, tl!("Atoms")).changed();
+            ui.horizontal(|ui| drags.push(drag(ui, atom_radius, 0.002, 0.0..=1e4, tl!("Atom radius"))));
+            discrete |= ui.checkbox(bonds, tl!("Bonds")).changed();
+            ui.horizontal(|ui| drags.push(drag(ui, bond_radius, 0.001, 0.0..=1e4, tl!("Bond radius"))));
+            let max = modelcraft_engine::ops::wireframe::MAX_SIDES;
+            let min = modelcraft_engine::ops::wireframe::MIN_SIDES;
+            ui.horizontal(|ui| drags.push(crate::sim_ui::count(ui, sides, min..=max, tl!("Sides"))));
+            note(
+                ui,
+                tl!(
+                    "A ball on every point of the first mesh inside and a tube along every edge. Balls and tubes are separate patches, so each can have its own material."
+                ),
+            );
+        }
+        // Handed to `nurbs_ui::fields` above.
+        Generator::Nurbs { .. } => {}
     }
     if let Some(r) = text_edit.as_ref().filter(|r| r.changed() || r.lost_focus()) {
         // The text previews while typing and becomes one undo step when the box loses focus.

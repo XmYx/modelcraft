@@ -281,12 +281,12 @@ pub fn liquid_display(
     let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
     if settings.surface {
         return match crate::liquid_surface::surface(&points, settings.spacing) {
-            Ok(mut m) => {
+            Ok((mut m, note)) => {
                 let moved: Vec<Vec3> = m.positions().iter().map(|p| to_local.transform_point3(*p)).collect();
                 if m.set_positions(&moved).is_err() {
                     return (None, None, Some("the liquid surface could not be placed".into()));
                 }
-                (Some(m), None, None)
+                (Some(m), None, note)
             }
             Err(e) => (None, None, Some(e)),
         };

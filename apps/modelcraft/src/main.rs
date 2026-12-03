@@ -23,9 +23,13 @@ mod attr_nodes_ui;
 mod attr_nodes_ui_tests;
 #[cfg(test)]
 mod bake_attach_ui_tests;
+#[cfg(test)]
+mod bake_mesh_ui_tests;
 mod bake_ui;
 #[cfg(test)]
 mod bake_ui_tests;
+#[cfg(test)]
+mod bake_vector_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
@@ -35,6 +39,7 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clone_pick_ui;
 mod clone_ui;
 #[cfg(test)]
 mod clone_ui_tests;
@@ -97,6 +102,9 @@ mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
 mod gpu;
+mod gpu_cage;
+#[cfg(test)]
+mod group_deformer_ui_tests;
 mod hair_geo_ui;
 #[cfg(test)]
 mod hair_geo_ui_tests;
@@ -105,6 +113,8 @@ mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+#[cfg(test)]
+mod ik_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
@@ -132,6 +142,8 @@ mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
+#[cfg(test)]
+mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
@@ -140,6 +152,12 @@ mod motion_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
+mod normals_ui;
+#[cfg(test)]
+mod normals_ui_tests;
+mod nurbs_ui;
+#[cfg(test)]
+mod nurbs_ui_tests;
 mod object_manager;
 mod organize_ui;
 mod paint_ui;
@@ -172,6 +190,9 @@ mod procedural_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
+mod properties_pages;
+#[cfg(test)]
+mod properties_pages_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;
@@ -217,6 +238,9 @@ mod sculpt_cloth_ui_tests;
 mod sculpt_curve_ui_tests;
 #[cfg(test)]
 mod sculpt_decimate_ui_tests;
+mod sculpt_deform_ui;
+#[cfg(test)]
+mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
@@ -272,6 +296,8 @@ mod spline_ui_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+#[cfg(test)]
+mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
 mod text_ui_tests;
@@ -280,6 +306,9 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod transfer_ui;
+#[cfg(test)]
+mod transfer_ui_tests;
 #[cfg(test)]
 mod tree_row_tests;
 #[cfg(test)]
@@ -305,6 +334,8 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod viewport;
+#[cfg(test)]
+mod wireframe_ui_tests;
 
 use args::{Cli, Launch};
 

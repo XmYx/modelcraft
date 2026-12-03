@@ -1,0 +1,1 @@
+| 2026-12-01 | GPU subdivision in the viewport: Smooth Cages draw from the GPU kernel (stencils built once per cage topology, a moving cage uploads only its points), a preference to turn it off, the CPU for flat shading and without a GPU; GPU subdivision P → D |

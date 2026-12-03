@@ -213,7 +213,7 @@ Limits of what exists:
   ignores cameras, lights, textures and extensions. The rigged writer keeps base colour,
   metallic and roughness only, no textures. Axis and unit conversion on a rigged export falls
   back to the static writer.
-- Constraints and IK: no joint limits, stretch or spline IK; constraints act on whole channels
+- Constraints and IK: constraints act on whole channels
   (no per-axis skipping); FABRIK cannot fold a chain that lies exactly on the line to its goal.
   Dependencies are tracked per object and channel (translate, rotate, scale, or one other
   attribute), so two axes of one channel that drive each other count as a cycle. Motion paths and
@@ -308,7 +308,7 @@ The simulation framework (D1's cache and playback) is in: `modelcraft-sim` runs 
 
 ## Pipeline formats
 
-FBX (F1, done) is read through craft-mesh and written as 7.4 ASCII by `crates/formats/src/fbx_write.rs`, from public descriptions of the syntax and scene objects only; it belongs next to craft-mesh's reader once craft-libs takes writers. 3MF is read and written (`threemf_write.rs`, with the file's unit and Z up). USD (**F3**) is partly in: text `.usda` is read and written by `crates/formats/src/usd.rs` (hierarchy, transforms, meshes with UVs, preview-surface materials); layers, references, variants, `.usdc` and `.usdz` remain (craft-usd has wire primitives only). glTF stores triangles only, so our GLB round trip loses quads; quad hints in `extras` wait for craft-mesh to keep `extras`. craft-mesh writes GLB only; a `.gltf` JSON writer belongs there.
+FBX (F1, done) is read through craft-mesh and written as 7.4 ASCII by `crates/formats/src/fbx_write.rs`, from public descriptions of the syntax and scene objects only; it belongs next to craft-mesh's reader once craft-libs takes writers. 3MF is read and written (`threemf_write.rs`, with the file's unit and Z up). USD (**F3**) is partly in: text `.usda` is read and written by `crates/formats/src/usd.rs` (hierarchy, transforms, meshes with UVs, preview-surface materials); layers, references, variants and `.usdz` are read, and `.usdc` is read through craft-usd; writing `.usdc` and composition arcs inside a binary layer remain. glTF stores triangles only, so our GLB round trip loses quads; quad hints in `extras` wait for craft-mesh to keep `extras`. craft-mesh writes GLB only; a `.gltf` JSON writer belongs there.
 
 | Item | Rows | Hours | Gain (points) | Rank | Needs |
 |---|---|---|---|---|---|

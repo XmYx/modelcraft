@@ -24,6 +24,7 @@ pub mod fracture;
 pub mod holes;
 pub mod implicit;
 pub mod loopcut;
+pub mod normals;
 pub mod paint;
 pub mod parts;
 pub mod patches;
@@ -37,9 +38,12 @@ pub mod soft;
 pub mod spline_gen;
 pub mod split;
 pub mod subdivide;
+pub mod subdivide_stencil;
 pub mod thicken;
+pub mod transfer;
 pub mod triangulate2d;
 pub mod trim;
+pub mod wireframe;
 
 pub use modelcraft_mesh::{MeshError, PolyMesh, Polygon};
 
@@ -83,5 +87,43 @@ pub(crate) mod testutil {
     }
     pub fn closed(m: &PolyMesh) -> bool {
         (0..m.edge_count() as u32).all(|e| !m.is_boundary_edge(e))
+    }
+
+    /// The tag [`tag_all`] puts on every edge.
+    pub const TAG: modelcraft_mesh::EdgeTag = modelcraft_mesh::EdgeTag { crease: 2.0, hard: true };
+
+    /// `m` with every edge, borders included, creased and hard.
+    pub fn tag_all(mut m: PolyMesh) -> PolyMesh {
+        let all: Vec<u32> = (0..m.edge_count() as u32).collect();
+        m.update_edge_tags(&all, |t| *t = TAG);
+        m
+    }
+
+    /// Edge tags by the positions of the edge's ends (in either order).
+    pub fn tags_by_ends(m: &PolyMesh) -> std::collections::HashMap<([i64; 3], [i64; 3]), modelcraft_mesh::EdgeTag> {
+        let key = |p: glam::Vec3| [(p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64, (p.z * 1e4).round() as i64];
+        (0..m.edge_count() as u32)
+            .map(|e| {
+                let (a, b) = m.edge_vertices(e);
+                let (ka, kb) = (key(m.position(a)), key(m.position(b)));
+                ((ka.min(kb), ka.max(kb)), m.edge_tag(e))
+            })
+            .collect()
+    }
+
+    /// Of the edges of `before` still in `after` (same ends), how many there are and how many
+    /// still carry [`TAG`]; and how many edges new in `after` carry a tag.
+    pub fn tags_kept(before: &PolyMesh, after: &PolyMesh) -> (usize, usize, usize) {
+        let old = tags_by_ends(before);
+        let (mut found, mut kept, mut new_tagged) = (0, 0, 0);
+        for (k, t) in tags_by_ends(after) {
+            if old.contains_key(&k) {
+                found += 1;
+                kept += usize::from(t == TAG);
+            } else if t != modelcraft_mesh::EdgeTag::default() {
+                new_tagged += 1;
+            }
+        }
+        (found, kept, new_tagged)
     }
 }

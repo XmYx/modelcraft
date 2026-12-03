@@ -261,9 +261,23 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
         }
     }
 
+    // Inside a group it may reach every mesh of the group (off, as before, it does nothing there).
+    let in_group = app.doc.scene.get(id).and_then(|o| o.parent).and_then(|p| app.doc.scene.get(p)).is_some_and(|p| matches!(p.kind, ObjectKind::Group));
+    if in_group {
+        let r = ui.checkbox(&mut lim.whole_group, tl!("Deform every mesh in the group"));
+        discrete |= r.changed();
+        if lim.whole_group {
+            ui.label(
+                RichText::new(tl!("Each mesh is deformed in this deformer's frame over its box size, so the group moves as one."))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+            );
+        }
+    }
+    let group_box = in_group && lim.whole_group;
     // The box and how far the deformer reaches.
     let mut box_drags: Vec<egui::Response> = Vec::new();
-    egui::CollapsingHeader::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(false).show(ui, |ui| {
+    egui::CollapsingHeader::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(group_box).show(ui, |ui| {
         let modes: Vec<String> = LIMIT_MODES.iter().map(|m| limit_label(m)).collect();
         let cur = LIMIT_MODES.iter().position(|m| *m == lim.mode.name()).unwrap_or(0);
         if let Some(i) = pick(ui, ("deformer-mode", id.0), tl!("Mode"), cur, &modes)
@@ -272,9 +286,11 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
             lim.mode = m;
             discrete = true;
         }
-        let r = ui.checkbox(&mut lim.fit_to_parent, tl!("Fit to parent"));
-        discrete |= r.changed();
-        if !lim.fit_to_parent {
+        if !group_box {
+            let r = ui.checkbox(&mut lim.fit_to_parent, tl!("Fit to parent"));
+            discrete |= r.changed();
+        }
+        if group_box || !lim.fit_to_parent {
             let mut size: Vec3 = lim.size;
             box_drags.extend(vec3_row(ui, &tl!("Box size"), &mut size, 0.01));
             lim.size = size;

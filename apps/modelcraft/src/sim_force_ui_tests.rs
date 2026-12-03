@@ -78,3 +78,21 @@ fn every_force_kind_is_in_the_palette_and_the_menu() {
     }
     assert!(!crate::sim_ui::force_lines(h.state()).is_empty());
 }
+
+#[test]
+fn a_force_strength_has_a_key_marker_that_keys_it_from_the_keyboard() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Wind Force");
+    let wind = *h.state().selection.first().expect("the new force is selected");
+    palette(&mut h, "Simulation Panel");
+    h.run();
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Wind speed key").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.run();
+    assert!(h.state().doc.scene.anim.curve(wind, "force.strength").is_some(), "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+}

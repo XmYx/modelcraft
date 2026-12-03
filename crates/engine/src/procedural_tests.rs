@@ -130,7 +130,7 @@ fn limits_change_the_reach_and_a_hostile_box_is_made_safe() {
     let mesh = add(&mut d, "cylinder");
     let twist = add_deformer(&mut d, "twist", mesh);
     let full = positions(&mut d, mesh);
-    let small = Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: glam::Vec3::new(2.0, 1.0, 2.0) };
+    let small = Limits { mode: LimitMode::WithinBox, fit_to_parent: false, size: glam::Vec3::new(2.0, 1.0, 2.0), whole_group: false };
     d.execute(Command::SetDeformer { id: twist, deformer: Deformer::default_of("twist").unwrap(), limits: Some(small), target: None, clear_target: false })
         .unwrap();
     let within = positions(&mut d, mesh);
@@ -143,7 +143,7 @@ fn limits_change_the_reach_and_a_hostile_box_is_made_safe() {
         r
     };
     assert!(rest.iter().zip(&within).filter(|(r, _)| r.y > 0.6).all(|(r, w)| (*r - *w).length() < 1e-6));
-    let nasty = Limits { mode: LimitMode::Unlimited, fit_to_parent: false, size: glam::Vec3::new(f32::NAN, -5.0, 0.0) };
+    let nasty = Limits { mode: LimitMode::Unlimited, fit_to_parent: false, size: glam::Vec3::new(f32::NAN, -5.0, 0.0), whole_group: false };
     d.execute(Command::SetDeformer { id: twist, deformer: Deformer::default_of("twist").unwrap(), limits: Some(nasty), target: None, clear_target: false })
         .unwrap();
     if let Some(ObjectKind::Deformer { limits, .. }) = d.scene.get(twist).map(|o| o.kind.clone()) {
@@ -352,7 +352,8 @@ fn a_generator_with_no_inputs_makes_its_own_and_every_kind_is_documented() {
     for kind in generator::KINDS {
         let out = cmd(&mut d, &format!(r#"{{"cmd":"procedural","op":"add_generator","kind":"{kind}"}}"#)).unwrap();
         let id = out.created[0];
-        assert_eq!(d.scene.get(id).map(|o| o.kind.type_name()).map(str::to_lowercase), Some(kind.to_string()));
+        // A two-word kind (nurbs_sphere) is named with a space (NURBS Sphere).
+        assert_eq!(d.scene.get(id).map(|o| o.kind.type_name()).map(str::to_lowercase), Some(kind.replace('_', " ")));
         // The tiny font draws only A and O.
         if let Some(ObjectKind::Generator { generator: Generator::Text { text, font, .. } }) = d.scene.edit(id).ok().map(|o| &mut o.kind) {
             *text = "AO".into();

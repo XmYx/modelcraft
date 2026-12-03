@@ -53,6 +53,7 @@ pub enum Action {
     Triangulate,
     Flip,
     Collapse,
+    BakeToMesh,
     SelectAll,
     SelectNone,
     Brush(BrushKind),
@@ -123,6 +124,8 @@ pub enum Action {
     Parts(crate::parts_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
+    Normals(crate::normals_ui::Op),
+    Transfer(crate::transfer_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
     Soft(crate::soft_ui::Op),
@@ -191,7 +194,7 @@ pub fn all() -> Vec<Action> {
     v.extend(FIELDS.iter().map(|f| AddField(f)));
     v.extend(CLONERS.iter().map(|c| AddCloner(c)));
     v.extend(MODIFIERS.iter().map(|m| AddCloneModifier(m)));
-    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse]);
+    v.extend([Extrude, Inset, Bevel, LoopCut, Merge, Bridge, FillHole, Mirror(0), Mirror(1), Mirror(2), Subdivide, Triangulate, Flip, Collapse, BakeToMesh]);
     v.extend(crate::mesh_tools::ALL.iter().map(|t| MeshTool(*t)));
     v.extend(crate::object_manager::ALL.iter().map(|o| Objects(*o)));
     v.extend(crate::snap_ui::all_ops().into_iter().map(Snap));
@@ -200,6 +203,8 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
+    v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
+    v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
@@ -432,6 +437,7 @@ impl Action {
             Triangulate => tl!("Triangulate"),
             Flip => tl!("Flip Normals"),
             Collapse => tl!("Collapse History"),
+            BakeToMesh => tl!("Bake to Mesh"),
             SelectAll => tl!("Select All"),
             SelectNone => tl!("Select None"),
             Brush(k) => crate::tlf!("{brush} Brush", brush = brush_label(k)),
@@ -482,6 +488,8 @@ impl Action {
             Parts(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
+            Normals(o) => o.label(),
+            Transfer(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
             Soft(o) => o.label(),
@@ -585,6 +593,7 @@ impl Action {
             Triangulate => "mesh.triangulate",
             Flip => "mesh.flip",
             Collapse => "mesh.collapse",
+            BakeToMesh => "object.bake_to_mesh",
             SelectAll => "select.all",
             SelectNone => "select.none",
             SelectLoop => "select.loop",
@@ -639,6 +648,8 @@ impl Action {
             Cut(o) => o.id(),
             BridgeOp(o) => o.id(),
             Crease(o) => o.id(),
+            Normals(o) => o.id(),
+            Transfer(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
             Soft(o) => o.id(),
@@ -794,8 +805,8 @@ impl Action {
             Organize(_) => "Organize",
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
-            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | MeshTool(_) | Cut(_)
-            | Parts(_) | BridgeOp(_) | Crease(_) | Slide(_) | Poly(_) => "Mesh",
+            Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
+            | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
             | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",

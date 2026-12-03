@@ -248,6 +248,8 @@ pub struct ModelApp {
     pub stroke: Option<crate::viewport::StrokeInput>,
     pub show_wire: bool,
     pub show_patches: bool,
+    /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
+    pub gpu_subdivision: bool,
     /// How the viewport draws surfaces (an object's Display tag overrides it).
     pub display_mode: modelcraft_engine::scene::DisplayMode,
     /// Patches and visibility while sculpting: the region tool, its dialogs and the patch list.
@@ -264,6 +266,8 @@ pub struct ModelApp {
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Which pages Properties shows.
+    pub props_pages: crate::properties_pages::Pages,
     /// Back, forward, lock and search of the Properties panel.
     pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
@@ -278,6 +282,8 @@ pub struct ModelApp {
     pub rig_tool: crate::rig_tools::RigTool,
     /// The deformer weight brush while it is on ([`crate::deformer_weights_ui`]).
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
+    /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
+    pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -445,6 +451,7 @@ impl ModelApp {
             stroke: None,
             show_wire: true,
             show_patches: false,
+            gpu_subdivision: true,
             display_mode: Default::default(),
             sculpt_groups: Default::default(),
             coord: Default::default(),
@@ -454,6 +461,7 @@ impl ModelApp {
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
+            props_pages: Default::default(),
             props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
@@ -464,6 +472,7 @@ impl ModelApp {
             bench: None,
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
+            clone_pick: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
@@ -570,6 +579,7 @@ impl ModelApp {
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
+        self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
         crate::i18n::set_language(self.language.as_deref());
@@ -589,6 +599,7 @@ impl ModelApp {
         let (shelf, grid, axes, wire, patches, unit, language) =
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
+        let gpu_subdivision = self.gpu_subdivision;
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
@@ -601,6 +612,7 @@ impl ModelApp {
                 p.show_axes = axes;
                 p.show_wire = wire;
                 p.show_patches = patches;
+                p.gpu_subdivision = gpu_subdivision;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
@@ -1035,6 +1047,13 @@ impl ModelApp {
                     self.components.clear();
                 }
             }
+            BakeToMesh => match self.selection.first().copied() {
+                // The engine says why when the object is not a generator or cannot be baked.
+                Some(id) => {
+                    self.run(Command::BakeToMesh { id });
+                }
+                None => self.status = tl!("Select a generator to bake it into a mesh"),
+            },
             SelectAll => {
                 if self.mode == SelectMode::Object {
                     self.selection = self.doc.scene.objects().iter().map(|o| o.id).collect();
@@ -1141,6 +1160,8 @@ impl ModelApp {
             Parts(op) => crate::parts_ui::run(self, op),
             BridgeOp(op) => crate::bridge_ui::run(self, op),
             Crease(op) => crate::crease_ui::run(self, op),
+            Normals(op) => crate::normals_ui::run(self, op),
+            Transfer(op) => crate::transfer_ui::run(self, op),
             Slide(op) => crate::slide_ui::run(self, op),
             Poly(op) => crate::poly_ui::run(self, op),
             Soft(op) => crate::soft_ui::run(self, op),
@@ -1331,7 +1352,7 @@ impl ModelApp {
     pub fn open_dialog(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("ModelCraft", &["modelcraft"])
-            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"])
+            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz", "usdc", "abc"])
             .pick_file()
         {
             self.open_path(p);
@@ -1339,8 +1360,9 @@ impl ModelApp {
     }
 
     fn import_dialog(&mut self) {
-        if let Some(p) =
-            rfd::FileDialog::new().add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"]).pick_file()
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter(tl!("3D files"), &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz", "usdc", "abc"])
+            .pick_file()
         {
             self.run(Command::Import { path: p.display().to_string(), up: self.exchange.up, scale: self.exchange.scale });
         }

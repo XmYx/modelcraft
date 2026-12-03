@@ -218,6 +218,7 @@ impl Shared {
             | Command::EnableStep { .. }
             | Command::RemoveStep { .. }
             | Command::Collapse { .. }
+            | Command::BakeToMesh { .. }
             | Command::BeginSculpt { .. }
             | Command::EndSculpt
             | Command::SculptStroke { .. }
@@ -231,7 +232,9 @@ impl Shared {
             | Command::SculptClip { .. }
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
+            | Command::SculptDeform { .. }
             | Command::TransferUvs { .. }
+            | Command::TransferAttributes { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }
             | Command::Anim(_)

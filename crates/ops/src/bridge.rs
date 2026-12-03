@@ -271,6 +271,19 @@ mod tests {
     }
 
     #[test]
+    fn bridging_and_filling_keep_the_tags_of_the_borders_they_join() {
+        use crate::testutil::{tag_all, tags_kept};
+        let m = tag_all(two_tubes());
+        let mut sel = rim_at(&m, 1.0);
+        sel.extend(rim_at(&m, 3.0));
+        let out = bridge_loops(&m, &sel, 2).unwrap();
+        assert_eq!(tags_kept(&m, &out), (m.edge_count(), m.edge_count(), 0), "bridge: old edges keep their tags, new ones are plain");
+        let t = tag_all(tube(8));
+        let filled = grid_fill(&t, &[rim(&t, true)], 0).unwrap();
+        assert_eq!(tags_kept(&t, &filled), (t.edge_count(), t.edge_count(), 0), "grid fill");
+    }
+
+    #[test]
     fn bridging_two_facing_rims_joins_the_tubes() {
         let m = two_tubes();
         assert_eq!(border_edges(&m).len(), 32);

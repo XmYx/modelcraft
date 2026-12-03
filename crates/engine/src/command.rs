@@ -263,6 +263,12 @@ pub enum Command {
     Collapse {
         id: ObjectId,
     },
+    /// Replace a generator (generator, spline generator, array, symmetry, smooth cage or clone
+    /// generator) with a mesh object of what it shows. The inputs it used are removed; its
+    /// other children, name, transform and material stay.
+    BakeToMesh {
+        id: ObjectId,
+    },
     /// Protect objects from edits (or allow them again).
     SetLocked {
         ids: Vec<ObjectId>,
@@ -369,6 +375,24 @@ pub enum Command {
         #[serde(default = "yes")]
         per_island: bool,
     },
+    /// Give the mesh object `id` the point positions and/or shading normals of the mesh object
+    /// `source`, as history steps on `id` (one undo step). `sample` `closest` (the default) looks
+    /// each point up at the closest point of the source's surface in world space, so the objects
+    /// may sit anywhere and differ in topology; points further than `max_distance` (world units)
+    /// keep their values. `order` copies point by point and corner by corner in object space,
+    /// for meshes of the same topology.
+    TransferAttributes {
+        id: ObjectId,
+        source: ObjectId,
+        #[serde(default)]
+        positions: bool,
+        #[serde(default)]
+        normals: bool,
+        #[serde(default)]
+        sample: modelcraft_ops::transfer::Sample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_distance: Option<f32>,
+    },
     /// Move the vertices of the mesh being sculpted onto the surface of another object, no
     /// further than `reach` (in the sculpted object's units; a tenth of its size when left out).
     SculptProject {
@@ -376,6 +400,18 @@ pub enum Command {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<f32>,
+    },
+    /// Bend, twist, taper, shear, bulge or squash the mesh being sculpted, as far as the mask
+    /// allows (hidden vertices stay put). The deformer's Y axis is `axis` (the object's Y when
+    /// left out) through `center` (the middle of the mesh's box when left out), over the box that
+    /// fits the mesh in that frame.
+    SculptDeform {
+        id: ObjectId,
+        deformer: Deformer,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<glam::Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        center: Option<glam::Vec3>,
     },
     /// Add a mesh object from raw geometry: `positions` as [x, y, z] and `faces` as lists of
     /// vertex indices (counter-clockwise). Faces that do not fit the vertices are dropped and
@@ -511,12 +547,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_cloner", "Change a clone generator's layout (mode, counts, offsets, seed) and target: id, cloner, target?"),
     (
         "add_step",
-        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}): id, op",
+        "Append a history step (extrude, extrude_edges, inset, bevel, bevel_vertices, loop_cut, slice_plane {point, normal, faces}, cut_line {a, b, view, front_only}, connect {verts}, add_polygon {points, toward}, merge, weld, delete_faces, delete_edges, delete_vertices, move_vertices, flip, triangulate, subdivide, set_patch, bridge, fill_hole, mirror, even_remesh, close_holes {max_edges}, corner_colors {rgba}, trim_plane {point, normal, cap}, split_plane {point, normal, apart, cap}, decimate {ratio, keep?}, set_normals {mode, elements, ids?}): id, op",
     ),
     ("set_step", "Change a history step: id, index, op"),
     ("enable_step", "Switch a history step on or off: id, index, enabled"),
     ("remove_step", "Remove a history step: id, index"),
     ("collapse", "Bake an object's history into its mesh: id"),
+    ("bake_to_mesh", "Replace a generator, array, symmetry, smooth cage or clone generator with a mesh of what it shows (its inputs are removed): id"),
     ("set_locked", "Protect objects from edits or allow them again: ids, locked"),
     ("set_template", "Show objects for reference only (not picked in the viewport): ids, template"),
     ("add_selection_set", "Remember a selection: name, ids"),
@@ -542,8 +579,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("sculpt_clip", "Move what lies on the normal's side of a plane onto it: id, point, normal"),
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
+    (
+        "transfer_attributes",
+        "Give a mesh the point positions and/or normals of another, as history steps: id, source, positions?, normals?, sample? (closest, order), max_distance?",
+    ),
     ("transfer_uvs", "Give a mesh the UVs of another by closest-point lookup, as a history step: id, source, max_distance?, per_island?"),
     ("sculpt_project", "Move the sculpted mesh onto the surface of another object, as far as the mask allows: id, source, reach?"),
+    ("sculpt_deform", "Bend, twist, taper, shear, bulge or squash the sculpted mesh, as far as the mask allows: id, deformer {kind, …}, axis?, center?"),
     ("sculpt_detail", "Step up or down a detail level, keeping the sculpted detail: id, op (up, down)"),
     ("sculpt_morph", "The morph target the Restore brush brings the surface back to: id, op (store, clear, switch)"),
     (
@@ -597,6 +639,7 @@ impl Command {
             Command::EnableStep { .. } => "Toggle step".into(),
             Command::RemoveStep { .. } => "Remove step".into(),
             Command::Collapse { .. } => "Collapse history".into(),
+            Command::BakeToMesh { .. } => "Bake to mesh".into(),
             Command::SetLocked { locked: true, .. } => "Lock".into(),
             Command::SetLocked { .. } => "Unlock".into(),
             Command::SetTemplate { .. } => "Reference only".into(),
@@ -653,7 +696,9 @@ impl Command {
             Command::SculptClip { .. } => "Clip to plane".into(),
             Command::SculptExtract { .. } => "Extract shell".into(),
             Command::SculptProject { .. } => "Project detail".into(),
+            Command::SculptDeform { deformer, .. } => format!("Sculpt {}", deformer.kind()),
             Command::TransferUvs { .. } => "Transfer UVs".into(),
+            Command::TransferAttributes { .. } => "Transfer attributes".into(),
             Command::AddMesh { .. } => "Add mesh".into(),
             Command::SetPositions { .. } => "Set positions".into(),
             Command::Batch { label, .. } => label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "Batch".into()),

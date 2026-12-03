@@ -50,7 +50,7 @@ pub const ALL: [Op; 11] = [
 ];
 
 /// The files a reference can point at.
-pub const EXTENSIONS: &[&str] = &["modelcraft", "glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz"];
+pub const EXTENSIONS: &[&str] = &["modelcraft", "glb", "gltf", "obj", "stl", "ply", "fbx", "3mf", "usda", "usd", "usdz", "usdc", "abc"];
 
 impl Op {
     pub fn label(self) -> String {

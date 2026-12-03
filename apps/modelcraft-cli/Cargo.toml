@@ -33,8 +33,14 @@ serde_json = { workspace = true }
 craft-control = { workspace = true }
 craft-mcp-server = { workspace = true }
 modelcraft-render = { workspace = true }
+craft-render-farm = { workspace = true }
 modelcraft-bake = { workspace = true }
 craft-atomic = { workspace = true }
 wgpu = { workspace = true }
 craft-image-codecs = { workspace = true }
 craft-exr = { workspace = true }
+craft-fonts-build = { workspace = true }
+epaint_default_fonts = { workspace = true }
+
+[build-dependencies]
+craft-fonts-build = { workspace = true }

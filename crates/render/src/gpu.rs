@@ -23,6 +23,20 @@ pub struct GpuMesh {
 
 impl GpuMesh {
     pub fn new(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::empty())
+    }
+
+    /// A mesh whose vertices a compute pass may write and read back (GPU subdivision).
+    pub fn new_writable(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
+        GpuMesh::with_usage(device, data, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC)
+    }
+
+    /// The vertex buffer (`MeshVertex` after `MeshVertex`).
+    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
+        &self.vbuf
+    }
+
+    fn with_usage(device: &wgpu::Device, data: &MeshData, extra: wgpu::BufferUsages) -> GpuMesh {
         let verts: &[MeshVertex] = if data.vertices.is_empty() {
             &[MeshVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], mask: 0.0, patch: 0.0, uv: [0.0; 2], color: crate::buffers::WHITE }]
         } else {
@@ -32,7 +46,7 @@ impl GpuMesh {
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh vertices"),
             contents: bytemuck::cast_slice(verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | extra,
         });
         let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh indices"),
@@ -496,6 +510,17 @@ pub fn headless() -> Option<(wgpu::Device, wgpu::Queue, String)> {
     Some((device, queue, name))
 }
 
+/// One GPU device at a time in this crate's test binary. Every test that opens a device holds
+/// this from before the device is made until after it is dropped: several devices made or dropped
+/// at once from one process have crashed inside a vendor driver on a busy machine (a SIGSEGV that
+/// kills the whole test binary). Do not remove it to speed the tests up.
+#[cfg(test)]
+pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed while holding it leaves it poisoned; the next one still takes its turn.
+    TURN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,6 +529,7 @@ mod tests {
 
     #[test]
     fn every_look_shades_the_quad_its_own_way_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
@@ -554,6 +580,7 @@ mod tests {
     #[test]
     fn renders_a_quad_when_a_gpu_is_present() {
         // CI machines without an adapter skip the GPU half (the CPU data path is tested in buffers).
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
@@ -592,6 +619,7 @@ mod tests {
 
     #[test]
     fn a_uv_checker_draws_two_tones_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
         let Some((device, queue, _)) = headless() else { return };
         let mut m = PolyMesh::build(
             vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
