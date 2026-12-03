@@ -56,6 +56,8 @@ struct Params {
     // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
     sampling: vec4<u32>,
     tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
+    visibility: vec4<u32>,    // x: where the objects' [flags, id] pairs start in `words`, y: how many
+                              // (0: every object default), z: 1 when some object casts no shadow
 }
 
 struct Tri {
@@ -83,6 +85,12 @@ struct Attr {
 const FLAG_TRANSMISSIVE: u32 = 1u;
 const FLAG_CUTOUTS: u32 = 2u;
 const FLAG_AXES: u32 = 4u;
+
+// Per-object visibility flags (in `words`, see `params.visibility`); 0 is the default.
+const VIS_NO_CAMERA: u32 = 1u;
+const VIS_NO_SECONDARY: u32 = 2u;
+const VIS_NO_SHADOWS: u32 = 4u;
+const VIS_MATTE: u32 = 8u;
 
 struct Mat {
     base: vec3<f32>, // colour × weight
@@ -137,7 +145,7 @@ struct Pixel {
     radiance: vec4<f32>, // w: samples
     albedo: vec4<f32>,   // w: distance to the first surface
     normal: vec4<f32>,   // w: squared luminance
-    motion: vec4<f32>,   // xy: screen motion in pixels
+    motion: vec4<f32>,   // xy: screen motion in pixels, z: alpha sum, w: bits of sample 0's object ID
     odd: vec4<f32>,      // rgb: radiance of the samples with an odd index, w: how many there are
     diffuse: vec4<f32>,  // rgb: the light passes, which add up to `radiance`
     specular: vec4<f32>,
@@ -390,10 +398,33 @@ struct Hit {
     slot: u32,
 }
 
-// Whether the surface at a hit stops a shadow ray. Cut-outs block in proportion to their
-// opacity; a fixed pattern per point decides, so the answer is repeatable.
+// Visibility flags of object `o`.
+fn object_flags(o: u32) -> u32 {
+    if o >= params.visibility.y {
+        return 0u;
+    }
+    return words[params.visibility.x + 2u * o];
+}
+
+// The object-ID image's value for object `o` (NO_HIT: nothing was hit, 0).
+fn object_id(o: u32) -> u32 {
+    if o == NO_HIT {
+        return 0u;
+    }
+    if o >= params.visibility.y {
+        return o + 1u;
+    }
+    return words[params.visibility.x + 2u * o + 1u];
+}
+
+// Whether the surface at a hit stops a shadow ray. Objects that cast no shadow never do;
+// cut-outs block in proportion to their opacity (a fixed pattern per point decides, so the
+// answer is repeatable).
 fn blocks(slot: u32, u: f32, v: f32) -> bool {
     let at = attrs[slot];
+    if params.visibility.z != 0u && (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_SHADOWS) != 0u {
+        return false;
+    }
     let m = materials[at.material];
     if (m.flags & FLAG_CUTOUTS) == 0u {
         return true;
@@ -449,7 +480,7 @@ fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
 }
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
-    return intersect(o, d, tmax, select(1u, 2u, params.has_cutouts != 0u)).slot != NO_HIT;
+    return intersect(o, d, tmax, select(1u, 2u, params.has_cutouts != 0u || params.visibility.z != 0u)).slot != NO_HIT;
 }
 
 fn spawn_origin(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
@@ -1355,6 +1386,8 @@ var<private> f_depth: f32;
 var<private> f_position: vec3<f32>;
 var<private> f_has_position: bool;
 var<private> f_object: u32;
+// The camera ray's first hit is a holdout: the sample adds no radiance and no alpha.
+var<private> f_matte: bool;
 
 // Where the first surface's point was in the previous frame: its object's motion applied.
 fn position_before() -> vec3<f32> {
@@ -1587,6 +1620,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     f_position = vec3<f32>(0.0);
     f_has_position = false;
     f_object = 0xffffffffu;
+    f_matte = false;
     f_diffuse = vec3<f32>(0.0);
     f_specular = vec3<f32>(0.0);
     f_emission = vec3<f32>(0.0);
@@ -1770,6 +1804,29 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         let m = materials[at.material];
         if in_medium {
             throughput *= exp(-medium * hit.t);
+        }
+        if params.visibility.y != 0u {
+            let flags = object_flags(bitcast<u32>(at.pad.x));
+            // Camera rays (depth 0) and later rays each skip the objects hidden from them.
+            if (flags & select(VIS_NO_SECONDARY, VIS_NO_CAMERA, depth == 0u)) != 0u && passes < 256u {
+                passes += 1u;
+                o = spawn_origin(p, ng, d);
+                continue;
+            }
+            if depth == 0u && (flags & VIS_MATTE) != 0u {
+                f_albedo = m.base_color;
+                f_normal = ns;
+                f_depth = hit.t;
+                f_position = p;
+                f_has_position = true;
+                f_object = bitcast<u32>(at.pad.x);
+                f_matte = true;
+                // A holdout adds nothing to the picture or to any light pass.
+                f_diffuse = vec3<f32>(0.0);
+                f_specular = vec3<f32>(0.0);
+                f_emission = vec3<f32>(0.0);
+                return vec3<f32>(0.0);
+            }
         }
         if (m.flags & FLAG_CUTOUTS) != 0u && passes < 256u {
             let opacity = mat_opacity(m, uv);
@@ -2067,6 +2124,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var luminance_sq = 0.0;
     var motion = vec2<f32>(0.0);
     var odd = vec3<f32>(0.0);
+    var alpha = 0.0;
+    var has_id = false;
+    var id = 0u;
     var p_diffuse = vec3<f32>(0.0);
     var p_specular = vec3<f32>(0.0);
     var p_emission = vec3<f32>(0.0);
@@ -2110,6 +2170,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         albedo += f_albedo;
         normal += f_normal;
         depth += f_depth;
+        alpha += select(1.0, 0.0, f_matte);
+        if index == 0u {
+            has_id = true;
+            id = object_id(f_object);
+        }
         if f_has_position && params.prev_up.w != 0.0 {
             let before = project_previous(position_before());
             if before.z != 0.0 {
@@ -2123,11 +2188,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[pixel].radiance += vec4<f32>(acc, f32(done));
     accum[pixel].albedo += vec4<f32>(albedo, depth);
     accum[pixel].normal += vec4<f32>(normal, luminance_sq);
-    accum[pixel].motion += vec4<f32>(motion, 0.0, 0.0);
+    accum[pixel].motion = add_motion(accum[pixel].motion, motion, alpha, has_id, id);
     accum[pixel].odd += vec4<f32>(odd, f32(odd_done));
     accum[pixel].diffuse += vec4<f32>(p_diffuse, 0.0);
     accum[pixel].specular += vec4<f32>(p_specular, 0.0);
     accum[pixel].emission += vec4<f32>(p_emission, 0.0);
+}
+
+// A pixel's motion row after one pass: xy the motion sum, z the alpha sum, w the bits of the
+// object ID of sample 0 (copied, never added: the bits of a small integer are a denormal float).
+fn add_motion(old: vec4<f32>, motion: vec2<f32>, alpha: f32, has_id: bool, id: u32) -> vec4<f32> {
+    var w = old.w;
+    if has_id {
+        w = bitcast<f32>(id);
+    }
+    return vec4<f32>(old.xy + motion, old.z + alpha, w);
 }
 
 // ---- resampled direct lighting kernels ----------------------------------------------------
@@ -2221,6 +2296,11 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
         }
         let uv = at.uv0 * bw + at.uv1 * hit.u + at.uv2 * hit.v;
         let m = materials[at.material];
+        if (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_CAMERA) != 0u && passes < 256u {
+            passes += 1u;
+            o = spawn_origin(p, ng, d);
+            continue;
+        }
         if (m.flags & FLAG_CUTOUTS) != 0u && passes < 256u {
             let opacity = mat_opacity(m, uv);
             if opacity < 1.0 && next1() >= opacity {
@@ -2618,7 +2698,7 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[i].radiance += vec4<f32>(l, 1.0);
     accum[i].albedo += vec4<f32>(f_albedo, f_depth);
     accum[i].normal += vec4<f32>(f_normal, lum * lum);
-    accum[i].motion += vec4<f32>(motion, 0.0, 0.0);
+    accum[i].motion = add_motion(accum[i].motion, motion, select(1.0, 0.0, f_matte), s == 0u, object_id(f_object));
     accum[i].diffuse += vec4<f32>(f_diffuse * params.white_balance.rgb, 0.0);
     accum[i].specular += vec4<f32>(f_specular * params.white_balance.rgb, 0.0);
     accum[i].emission += vec4<f32>(f_emission * params.white_balance.rgb, 0.0);

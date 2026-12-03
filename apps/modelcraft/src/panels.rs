@@ -123,7 +123,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 ui.separator();
-                for a in [Action::DetailUp, Action::DetailDown, Action::ShapeAdd, Action::LiveDetail, Action::EvenRemesh] {
+                for a in [Action::DetailUp, Action::DetailDown, Action::DetailReconstruct, Action::ShapeAdd, Action::LiveDetail, Action::EvenRemesh] {
                     action_button(app, ui, a);
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
@@ -1281,6 +1281,20 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         }
+        // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
+        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
+            ui.end_row();
+        }
+        for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {
+            let a = Action::Sculpt(crate::sculpt_groups_ui::SculptAction::Tool(t));
+            let keys = a.shortcut_text(app);
+            let tip = if keys.is_empty() { a.label() } else { format!("{} ({keys})", a.label()) };
+            let on = app.doc.sculpt.is_some() && app.sculpt_groups.tool == t;
+            if ui.add_sized([104.0, 22.0], egui::Button::selectable(on, t.label())).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+        ui.end_row();
     });
     ui.add_space(6.0);
     egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {
@@ -1395,6 +1409,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::spline_points_ui::show(app, ctx);
     crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);

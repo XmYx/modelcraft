@@ -30,6 +30,7 @@ fn to_camera(v: &SavedView) -> Camera {
         distance: v.distance,
         fov_y: v.fov_y,
         projection: if v.orthographic { Projection::Orthographic } else { Projection::Perspective },
+        ..Default::default()
     }
 }
 
