@@ -1,5 +1,6 @@
 //! Tool options for the polygon tools that take numbers: extrude (faces and border edges),
-//! bevel (edges and vertices), loop cut, slide and smooth.
+//! bevel (edges and vertices), loop cut, slide and smooth, and extrude along a spline (which also
+//! picks the spline: the other selected spline, else the last one used, else the first one).
 //!
 //! Starting a tool adds its step with the last settings and opens an options window. Every change
 //! in the window rewrites that step (`Command::SetStep`), so the viewport shows the result live.
@@ -11,6 +12,7 @@ use egui::Key;
 use modelcraft_engine::Command;
 use modelcraft_engine::ops::bevel::{BevelProfile, MAX_SEGMENTS};
 use modelcraft_engine::ops::extrude::MAX_SUBDIVISIONS;
+use modelcraft_engine::ops::extrude_path::{MAX_PATH_SEGMENTS, MAX_TAPER};
 use modelcraft_engine::ops::loopcut::MAX_CUTS;
 use modelcraft_engine::scene::{ObjectId, StepOp};
 
@@ -28,6 +30,8 @@ pub struct Options {
     /// closes rather than guess.
     expected: usize,
     focus_pending: bool,
+    /// The spline an Extrude Along Spline step was taken from (the window can pick another).
+    spline: Option<ObjectId>,
 }
 
 /// Settings kept between uses.
@@ -41,6 +45,11 @@ pub struct State {
     pub bevel_tension: f32,
     pub extrude_rows: u32,
     pub extrude_caps: bool,
+    pub extrude_vertex_width: f32,
+    pub path_spline: Option<ObjectId>,
+    pub path_segments: u32,
+    pub path_twist: f32,
+    pub path_taper: f32,
     pub crease: f32,
     /// Booleans on faces leave the cut open instead of closing it with the cutting faces.
     pub bool_open_cuts: bool,
@@ -60,6 +69,11 @@ impl Default for State {
             bevel_tension: 0.5,
             extrude_rows: 1,
             extrude_caps: true,
+            extrude_vertex_width: 0.2,
+            path_spline: None,
+            path_segments: 12,
+            path_twist: 0.0,
+            path_taper: 1.0,
             crease: 10.0,
             bool_open_cuts: false,
             slide_amount: 0.25,
@@ -76,6 +90,11 @@ impl State {
 
 /// Add `op` as a step and open its options window.
 pub(crate) fn begin(app: &mut ModelApp, op: StepOp) {
+    begin_with(app, None, |app, _| app.add_step(op));
+}
+
+/// Run `add` (which adds one step to the edit target) and open the options window on that step.
+fn begin_with(app: &mut ModelApp, spline: Option<ObjectId>, add: impl FnOnce(&mut ModelApp, ObjectId)) {
     // A window that is still open is applied before the next tool starts.
     apply(app);
     let Some(id) = app.edit_target() else {
@@ -83,23 +102,59 @@ pub(crate) fn begin(app: &mut ModelApp, op: StepOp) {
         return;
     };
     let mark = app.doc.undo_mark();
-    app.add_step(op);
+    add(app, id);
     let steps = app.doc.scene.get(id).map(|o| o.steps().to_vec()).unwrap_or_default();
     let Some(last) = steps.last() else { return };
     if app.doc.undo_mark() == mark {
         return; // the command failed; the status says why
     }
-    app.modeling.window = Some(Options { object: id, index: steps.len() - 1, step_id: last.id, mark, expected: app.doc.undo_mark(), focus_pending: true });
+    app.modeling.window =
+        Some(Options { object: id, index: steps.len() - 1, step_id: last.id, mark, expected: app.doc.undo_mark(), focus_pending: true, spline });
+}
+
+/// The spline objects of the scene, in scene order, with their names.
+fn splines(app: &ModelApp) -> Vec<(ObjectId, String)> {
+    app.doc.scene.objects().iter().filter(|o| app.doc.scene.is_spline(o.id)).map(|o| (o.id, o.name.clone())).collect()
+}
+
+/// Extrude the selected faces along a spline: `spline`, else a selected spline object, else the
+/// one used last, else the first in the scene.
+pub fn extrude_along_spline(app: &mut ModelApp, spline: Option<ObjectId>) {
+    let faces: Vec<u32> = app.components.iter().copied().collect();
+    if app.mode != SelectMode::Face || faces.is_empty() {
+        app.status = tl!("Select faces (face mode) to extrude along a spline");
+        return;
+    }
+    let all = splines(app);
+    let has = |id: &ObjectId| all.iter().any(|(s, _)| s == id);
+    let pick = spline
+        .filter(|s| has(s))
+        .or_else(|| app.selection.iter().rev().copied().find(|s| has(s)))
+        .or(app.modeling.path_spline.filter(|s| has(s)))
+        .or(all.first().map(|(s, _)| *s));
+    let Some(spline) = pick else {
+        app.status = tl!("Add a spline to extrude along first (the Create menu, Splines)");
+        return;
+    };
+    app.modeling.path_spline = Some(spline);
+    let (segments, twist, taper, caps) = (app.modeling.path_segments, app.modeling.path_twist, app.modeling.path_taper, app.modeling.extrude_caps);
+    begin_with(app, Some(spline), |app, id| {
+        if app.run(Command::ExtrudeAlongSpline { id, faces, spline, segments, twist, taper, caps, individual: false }) {
+            app.selection = vec![id];
+            app.components.clear();
+        }
+    });
 }
 
 pub fn extrude(app: &mut ModelApp) {
     let sel: Vec<u32> = app.components.iter().copied().collect();
-    if sel.is_empty() || app.mode == SelectMode::Object || app.mode == SelectMode::Vertex {
-        app.status = tl!("Select faces (face mode) or border edges (edge mode) first");
+    if sel.is_empty() || app.mode == SelectMode::Object {
+        app.status = tl!("Select faces (face mode), border edges (edge mode) or vertices (vertex mode) first");
         return;
     }
     let (rows, caps, distance) = (app.modeling.extrude_rows, app.modeling.extrude_caps, app.ops.extrude);
     let op = match app.mode {
+        SelectMode::Vertex => StepOp::ExtrudeVertices { verts: sel, width: app.modeling.extrude_vertex_width, distance },
         SelectMode::Edge => StepOp::ExtrudeEdges { edges: sel, distance: distance.abs().max(0.05), lift: 0.0 },
         _ => StepOp::Extrude { faces: sel, distance, offset: 0.0, subdivisions: rows, variation: 0.0, seed: 0, caps, individual: false },
     };
@@ -135,6 +190,8 @@ fn title(op: &StepOp) -> String {
     match op {
         StepOp::Extrude { .. } => tl!("Extrude Options"),
         StepOp::ExtrudeEdges { .. } => tl!("Extrude Edges Options"),
+        StepOp::ExtrudeVertices { .. } => tl!("Extrude Vertices Options"),
+        StepOp::ExtrudeAlongPath { .. } => tl!("Extrude Along Spline Options"),
         StepOp::Bevel { .. } => tl!("Bevel Options"),
         StepOp::BevelVertices { .. } => tl!("Bevel Vertices Options"),
         StepOp::LoopCut { .. } => tl!("Loop Cut Options"),
@@ -156,6 +213,16 @@ fn remember(app: &mut ModelApp, op: &StepOp) {
             app.modeling.extrude_caps = *caps;
         }
         StepOp::ExtrudeEdges { distance, .. } => app.ops.extrude = *distance,
+        StepOp::ExtrudeVertices { width, distance, .. } => {
+            app.modeling.extrude_vertex_width = *width;
+            app.ops.extrude = *distance;
+        }
+        StepOp::ExtrudeAlongPath { segments, twist, taper, caps, .. } => {
+            app.modeling.path_segments = *segments;
+            app.modeling.path_twist = *twist;
+            app.modeling.path_taper = *taper;
+            app.modeling.extrude_caps = *caps;
+        }
         StepOp::Bevel { width, segments, profile, tension, .. } => {
             app.ops.bevel = *width;
             app.modeling.bevel_segments = *segments;
@@ -230,6 +297,17 @@ fn draw_fields(ui: &mut egui::Ui, op: &mut StepOp, place: Place) -> Vec<egui::Re
         StepOp::ExtrudeEdges { distance, lift, .. } => {
             rs.push(num(ui, place, distance, 0.01, -100.0..=100.0, tl!("Distance")));
             rs.push(num(ui, place, lift, 0.01, -100.0..=100.0, tl!("Lift")));
+        }
+        StepOp::ExtrudeVertices { width, distance, .. } => {
+            rs.push(num(ui, place, width, 0.005, 0.0..=10.0, tl!("Width")));
+            rs.push(num(ui, place, distance, 0.01, -100.0..=100.0, tl!("Distance")));
+        }
+        StepOp::ExtrudeAlongPath { segments, twist, taper, caps, individual, .. } => {
+            rs.push(int(ui, place, segments, 1..=MAX_PATH_SEGMENTS, tl!("Segments")));
+            rs.push(num(ui, place, twist, 1.0, -3600.0..=3600.0, tl!("Twist (degrees)")));
+            rs.push(num(ui, place, taper, 0.01, 0.0..=MAX_TAPER, tl!("Scale at the end")));
+            rs.push(check(ui, place, caps, tl!("Caps")));
+            rs.push(check(ui, place, individual, tl!("Each face on its own")));
         }
         StepOp::Bevel { width, segments, profile, tension, .. } => {
             rs.push(num(ui, place, width, 0.005, 0.0..=10.0, tl!("Width")));
@@ -330,8 +408,22 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     let error = app.doc.eval.evaluate(&app.doc.scene, object).errors.into_iter().find(|e| e.step == index).map(|e| e.message);
     let (mut do_apply, mut do_cancel, mut changed) = (false, false, false);
     let mut focus_pending = app.modeling.window.as_ref().is_some_and(|w| w.focus_pending);
+    // Extrude Along Spline also picks the spline; another pick takes the step again from it.
+    let current_spline = app.modeling.window.as_ref().and_then(|w| w.spline);
+    let spline_list = if matches!(op, StepOp::ExtrudeAlongPath { .. }) { splines(app) } else { Vec::new() };
+    let mut repick: Option<ObjectId> = None;
     egui::Window::new(title(&op)).collapsible(false).resizable(false).anchor(egui::Align2::RIGHT_TOP, [-12.0, 60.0]).show(ctx, |ui| {
         let rs = ui.vertical(|ui| draw_fields(ui, &mut op, Place::Window)).inner;
+        if !spline_list.is_empty() {
+            ui.label(tl!("Spline"));
+            for (sid, name) in spline_list.iter().take(64) {
+                let r = ui.radio(current_spline == Some(*sid), name.as_str());
+                set_name(ui, &r, Place::Window.name(&crate::tlf!("Spline: {name}", name = name)));
+                if r.clicked() && current_spline != Some(*sid) {
+                    repick = Some(*sid);
+                }
+            }
+        }
         changed = rs.iter().any(|r| r.changed() || r.drag_stopped());
         if focus_pending {
             // Put the keyboard on the first number so typing starts at once.
@@ -364,6 +456,18 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         if let Some(w) = app.modeling.window.as_mut() {
             w.expected = now;
         }
+    }
+    if let Some(spline) = repick
+        && let StepOp::ExtrudeAlongPath { faces, .. } = &op
+    {
+        // Take the step back and make it again from the other spline, with the same numbers.
+        let (faces, mode) = (faces.clone(), app.mode);
+        cancel(app);
+        app.selection = vec![object];
+        app.mode = mode;
+        app.components = faces.into_iter().collect();
+        extrude_along_spline(app, Some(spline));
+        return;
     }
     if do_cancel {
         cancel(app);

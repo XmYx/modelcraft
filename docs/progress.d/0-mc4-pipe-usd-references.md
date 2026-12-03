@@ -1,0 +1,1 @@
+| 2026-12-02 | USD text export keeps a file reference to another USD file as a `references` arc (relative to the exported file) instead of copying its contents, where the file's axis and unit match and nothing is converted; other references are copied with a note, which File ▸ Export now shows in the status bar |

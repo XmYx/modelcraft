@@ -20,6 +20,8 @@ pub mod control;
 pub mod deformer_weights;
 mod deformers;
 mod document;
+#[cfg(test)]
+mod extrude_path_tests;
 mod groups;
 pub mod hair;
 mod hair_import;
@@ -50,6 +52,9 @@ mod spline_bool;
 pub mod stage;
 pub mod trace;
 mod undo;
+mod usd_refs;
+#[cfg(test)]
+mod usd_refs_tests;
 pub mod variants;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};

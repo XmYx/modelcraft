@@ -94,6 +94,15 @@ fn split(axis: Axis, size: SplitSize, first: Node<Pane>, second: Node<Pane>) -> 
     Node::split(axis, size, first, second)
 }
 
+/// The stacked arrangement (View ▸ Panels ▸ Tree over Properties Layout, any workspace): the view
+/// on the left; on the right the scene tree (the undo history as its tab) over Properties, with
+/// Coordinates under them. A preset beside the defaults, which stay as they are.
+pub fn stacked_layout() -> Arrangement {
+    let attrs = split(Axis::Y, SplitSize::FixedSecond(205.0), tabs(&[Pane::Properties]), tabs(&[Pane::Coordinates]));
+    let side = split(Axis::Y, SplitSize::FixedFirst(230.0), tabs(&[Pane::Tree, Pane::History]), attrs);
+    Arrangement::new(Layout::new(Some(split(Axis::X, SplitSize::FixedSecond(320.0), tabs(&[Pane::Viewport]), side)), Vec::new()))
+}
+
 /// The arrangement a workspace starts with (and View ▸ Reset Panels restores).
 pub fn default_layout(ws: Workspace) -> crate::dock::Arrangement {
     crate::dock::Arrangement::new(default_tree(ws))
