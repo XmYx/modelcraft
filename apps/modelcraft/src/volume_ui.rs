@@ -119,8 +119,22 @@ fn on_volume(app: &mut ModelApp, make: impl FnOnce(ObjectId, &VolumeObject) -> V
 }
 
 /// A `set` command for `id` that changes nothing yet.
-fn unchanged(id: ObjectId) -> VolumeCommand {
-    VolumeCommand::Set { id, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None }
+/// The fields of a `Set` that change (the rest stay as they are).
+#[derive(Default)]
+struct Change {
+    iso: Option<f32>,
+    density: Option<f32>,
+    color: Option<[f32; 3]>,
+    adaptivity: Option<f32>,
+    voxel: Option<f32>,
+    mode: Option<GridClass>,
+}
+
+/// `Set` on `id` changing only what `f` fills in.
+fn change(id: ObjectId, f: impl FnOnce(&mut Change)) -> VolumeCommand {
+    let mut c = Change::default();
+    f(&mut c);
+    VolumeCommand::Set { id, iso: c.iso, density: c.density, color: c.color, adaptivity: c.adaptivity, voxel: c.voxel, mode: c.mode }
 }
 
 /// Run one operation.
@@ -177,7 +191,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
             let r = ui.radio(class == c, kind_label(c));
             set_name(ui, &r, crate::tlf!("{kind}, volume kind", kind = kind_label(c)));
             if r.clicked() && class != c {
-                app.run(Command::Volume(VolumeCommand::Set { mode: Some(c), ..unchanged(id) }));
+                app.run(Command::Volume(change(id, |ch| ch.mode = Some(c))));
             }
         }
     });
@@ -185,7 +199,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
     ui.horizontal(|ui| {
         let r = drag(ui, &mut voxel, (voxel * 0.05).max(1e-4), MIN_VOXEL..=MAX_VOXEL, tl!("Voxel size"));
         // Resampling runs once, when the value is set; dragging shows the number only.
-        commit_edit(app, &r, |_| {}, || Command::Volume(VolumeCommand::Set { voxel: Some(voxel), ..unchanged(id) }), id);
+        commit_edit(app, &r, |_| {}, || Command::Volume(change(id, |ch| ch.voxel = Some(voxel))), id);
     });
     let mut iso = v.iso;
     ui.horizontal(|ui| {
@@ -194,38 +208,26 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
             GridClass::Fog => (0.01, 1e-4..=1e3),
         };
         let r = drag(ui, &mut iso, step, range, tl!("Iso value"));
-        commit_edit(app, &r, |o| preview(o, |v| v.iso = iso), || Command::Volume(VolumeCommand::Set { iso: Some(iso), ..unchanged(id) }), id);
+        commit_edit(app, &r, |o| preview(o, |v| v.iso = iso), || Command::Volume(change(id, |ch| ch.iso = Some(iso))), id);
     });
     if class == GridClass::Fog {
         let mut density = v.density;
         ui.horizontal(|ui| {
             let r = drag(ui, &mut density, 0.05, 0.0..=modelcraft_engine::scene::volume::MAX_DENSITY_SCALE, tl!("Density"));
-            commit_edit(
-                app,
-                &r,
-                |o| preview(o, |v| v.density = density),
-                || Command::Volume(VolumeCommand::Set { density: Some(density), ..unchanged(id) }),
-                id,
-            );
+            commit_edit(app, &r, |o| preview(o, |v| v.density = density), || Command::Volume(change(id, |ch| ch.density = Some(density))), id);
         });
         let mut color = v.color;
         ui.horizontal(|ui| {
             ui.label(tl!("Colour"));
             let r = ui.color_edit_button_rgb(&mut color);
             set_name(ui, &r, tl!("Colour"));
-            commit_edit(app, &r, |o| preview(o, |v| v.color = color), || Command::Volume(VolumeCommand::Set { color: Some(color), ..unchanged(id) }), id);
+            commit_edit(app, &r, |o| preview(o, |v| v.color = color), || Command::Volume(change(id, |ch| ch.color = Some(color))), id);
         });
     }
     let mut adaptivity = v.adaptivity;
     ui.horizontal(|ui| {
         let r = drag(ui, &mut adaptivity, 0.01, 0.0..=1.0, tl!("Adaptivity"));
-        commit_edit(
-            app,
-            &r,
-            |o| preview(o, |v| v.adaptivity = adaptivity),
-            || Command::Volume(VolumeCommand::Set { adaptivity: Some(adaptivity), ..unchanged(id) }),
-            id,
-        );
+        commit_edit(app, &r, |o| preview(o, |v| v.adaptivity = adaptivity), || Command::Volume(change(id, |ch| ch.adaptivity = Some(adaptivity))), id);
     });
     let band = if class == GridClass::Sdf { grid.background() / grid.voxel() } else { 0.0 };
     note(
