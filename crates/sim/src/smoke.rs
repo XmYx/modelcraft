@@ -53,6 +53,20 @@ pub struct SmokeSettings {
     pub ignition: f32,
     /// Pressure iterations per step (more is less compressible and slower).
     pub iterations: u32,
+    /// How thick the smoke renders: light scattered per metre at one unit of smoke.
+    #[serde(default = "default_render_density")]
+    pub render_density: f32,
+    /// How bright the flame renders: light given off per metre at one unit of flame.
+    #[serde(default = "default_glow")]
+    pub glow: f32,
+}
+
+fn default_render_density() -> f32 {
+    20.0
+}
+
+fn default_glow() -> f32 {
+    1.0
 }
 
 impl Default for SmokeSettings {
@@ -71,6 +85,8 @@ impl Default for SmokeSettings {
             burn_rate: 2.0,
             ignition: 0.4,
             iterations: 24,
+            render_density: default_render_density(),
+            glow: default_glow(),
         }
     }
 }
@@ -100,6 +116,8 @@ impl SmokeSettings {
         self.burn_rate = fin(self.burn_rate, 0.0, 100.0, d.burn_rate);
         self.ignition = fin(self.ignition, 0.0, 100.0, d.ignition);
         self.iterations = self.iterations.clamp(1, 200);
+        self.render_density = fin(self.render_density, 0.0, 10_000.0, d.render_density);
+        self.glow = fin(self.glow, 0.0, 10_000.0, d.glow);
     }
 }
 

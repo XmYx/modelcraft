@@ -464,7 +464,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         app.groom.draft = Some((id, hair.grow.clone(), hair.interp.clone()));
     }
     let ctx = ui.ctx().clone();
-    egui::CollapsingHeader::new(tl!("Hair")).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Hair")).default_open(true).show(ui, |ui| {
         ui.label(crate::tlf!("{guides} guides, {strands} hairs", guides = hair.guides.len(), strands = amount_text(&hair.interp.amount)));
         if ui.button(HairAction::Remove.label()).clicked() {
             act(app, HairAction::Remove);
