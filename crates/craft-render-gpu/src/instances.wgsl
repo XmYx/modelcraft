@@ -29,9 +29,13 @@ fn instance_normal(l0: vec4<f32>, l1: vec4<f32>, l2: vec4<f32>, n: vec3<f32>) ->
     return normalize_or(l0.xyz * n.x + l1.xyz * n.y + l2.xyz * n.z, vec3<f32>(0.0));
 }
 
-// Whether an instanced triangle stops a shadow ray (`blocks` with the instance's material and a
-// pattern of the instance's own).
-fn instance_blocks(s: u32, number: u32, material: u32, u: f32, v: f32) -> bool {
+// Whether an instanced triangle stops a shadow ray (`blocks` with the instance's object, its
+// material and a pattern of the instance's own). An instance whose object casts no shadow never
+// does.
+fn instance_blocks(s: u32, number: u32, material: u32, object: u32, u: f32, v: f32) -> bool {
+    if params.visibility.z != 0u && (object_flags(object) & VIS_NO_SHADOWS) != 0u {
+        return false;
+    }
     let m = materials[material];
     if (m.flags & FLAG_CUTOUTS) == 0u {
         return true;
@@ -69,7 +73,7 @@ fn instance_leaf_hit(first: u32, count: u32, tri_first: u32, inst: u32, info: ve
         }
         let t = dot(tri.e2, q) * idet;
         if t > 0.0 && t < (*best).t {
-            if mode == 2u && !instance_blocks(s, info.w, info.y, u, v) {
+            if mode == 2u && !instance_blocks(s, info.w, info.y, info.z, u, v) {
                 continue;
             }
             *best = Hit(t, u, v, s, inst);

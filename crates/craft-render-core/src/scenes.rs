@@ -485,6 +485,40 @@ pub fn water() -> Result<Scene, SceneError> {
     Ok(b.build())
 }
 
+/// Three translucent spheres on a grey floor under a rectangle lamp, with a dim sky: a white one
+/// that scatters far (light glows through it), a reddish one whose red travels furthest (as in
+/// skin) and a green one with forward scattering. The subsurface test scene.
+pub fn subsurface() -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let floor = b.add_material(Material { base_color: Vec3::splat(0.45), specular_roughness: 0.7, ..Material::default() })?;
+    b.add_mesh(&quad(Vec3::new(-5.0, 0.0, -5.0), Vec3::Z * 10.0, Vec3::X * 10.0), Mat4::IDENTITY, floor)?;
+    let translucent = |color: Vec3, radius: f32, scale: Vec3, anisotropy: f32| Material {
+        base_color: color,
+        specular_roughness: 0.35,
+        specular_ior: 1.4,
+        subsurface_weight: 1.0,
+        subsurface_color: color,
+        subsurface_radius: radius,
+        subsurface_radius_scale: scale,
+        subsurface_anisotropy: anisotropy,
+        ..Material::default()
+    };
+    let sphere = uv_sphere(Vec3::ZERO, 0.5, 64, 32);
+    for (x, m) in [
+        (-1.15, translucent(Vec3::new(0.93, 0.92, 0.9), 0.25, Vec3::new(1.0, 0.9, 0.8), 0.0)),
+        (0.0, translucent(Vec3::new(0.85, 0.55, 0.45), 0.12, Vec3::new(1.0, 0.45, 0.25), 0.0)),
+        (1.15, translucent(Vec3::new(0.45, 0.8, 0.55), 0.08, Vec3::ONE, 0.6)),
+    ] {
+        let id = b.add_material(m)?;
+        b.add_mesh(&sphere, Mat4::from_translation(Vec3::new(x, 0.5, 0.0)), id)?;
+    }
+    let lamp = b.add_material(Material::emitter(Vec3::splat(8.0)))?;
+    b.add_mesh(&quad(Vec3::new(-0.75, 2.6, -1.4), Vec3::X * 1.5, Vec3::Z * 0.8), Mat4::IDENTITY, lamp)?;
+    b.set_environment(Vec3::new(0.05, 0.06, 0.08));
+    b.set_camera(Camera { eye: Vec3::new(0.0, 1.3, 3.6), target: Vec3::new(0.0, 0.45, 0.0), fov_y: 40f32.to_radians(), ..Camera::default() });
+    Ok(b.build())
+}
+
 /// A closed box from `min` to `max` whose top is a grid of `n` × `n` cells displaced by small
 /// waves; every face points outwards.
 pub(crate) fn wavy_slab(min: Vec3, max: Vec3, n: u32) -> MeshData {
@@ -595,6 +629,67 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         "campfire" => campfire(64),
         "mist" => misty_box(),
         "fur" => fur(20_000),
+        "subsurface" => subsurface(),
         _ => return None,
     })
+}
+
+/// A stage for per-object visibility, holdouts and the object-ID image, seen by an orthographic
+/// camera looking down −z over x and y in −2..2. The objects, in the order
+/// [`SceneBuilder::add_mesh`] numbers them:
+/// 0. a red box (x −1.6..−1.0, y 0.2..1.2);
+/// 1. a mirror tilted 45° (x 0.5..1.5, y 0..1.4) that shows the box's side;
+/// 2. a green card (x −0.5..0.5, y −1.5..−0.7) in front of
+/// 3. a white wall (y −2..−0.2), on which the card's shadow falls at x −1..0.
+///
+/// A dim sky and a sun from the upper right (+x, +z) light it. `visibility` and `ids`, when
+/// given, are set for the four objects.
+pub fn visibility_stage(visibility: Option<[crate::scene::ObjectVisibility; 4]>, ids: Option<[u32; 4]>) -> Result<Scene, SceneError> {
+    visibility_stage_with(visibility, ids, false)
+}
+
+/// [`visibility_stage`] with the box and the card drawn as instances of shared meshes (moved
+/// into place by their transforms), so visibility and IDs must follow the instance's object.
+pub fn visibility_stage_instanced(visibility: Option<[crate::scene::ObjectVisibility; 4]>, ids: Option<[u32; 4]>) -> Result<Scene, SceneError> {
+    visibility_stage_with(visibility, ids, true)
+}
+
+fn visibility_stage_with(visibility: Option<[crate::scene::ObjectVisibility; 4]>, ids: Option<[u32; 4]>, instanced: bool) -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let red = b.add_material(Material::diffuse(Vec3::new(0.9, 0.02, 0.02)))?;
+    let mirror = b.add_material(Material::metal(Vec3::ONE, 0.0))?;
+    let green = b.add_material(Material::diffuse(Vec3::new(0.05, 0.7, 0.05)))?;
+    let white = b.add_material(Material::diffuse(Vec3::splat(0.8)))?;
+    let id = Mat4::IDENTITY;
+    let objects = if instanced {
+        // The same box and card, stored about the origin and moved into place.
+        let (box_at, card_at) = (Vec3::new(-1.3, 0.7, 0.0), Vec3::new(-0.5, -1.5, 0.0));
+        let box_mesh = b.add_shared_mesh(&cuboid(Vec3::new(-1.6, 0.2, -0.5) - box_at, Vec3::new(-1.0, 1.2, 0.5) - box_at))?;
+        let card_mesh = b.add_shared_mesh(&quad(Vec3::ZERO, Vec3::X, Vec3::Y * 0.8))?;
+        [
+            b.add_instance(box_mesh, Mat4::from_translation(box_at), red)?,
+            b.add_mesh(&quad(Vec3::new(0.5, 0.0, -0.5), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.4, 0.0)), id, mirror)?,
+            b.add_instance(card_mesh, Mat4::from_translation(card_at), green)?,
+            b.add_mesh(&quad(Vec3::new(-2.0, -2.0, -1.0), Vec3::X * 4.0, Vec3::Y * 1.8), id, white)?,
+        ]
+    } else {
+        [
+            b.add_mesh(&cuboid(Vec3::new(-1.6, 0.2, -0.5), Vec3::new(-1.0, 1.2, 0.5)), id, red)?,
+            b.add_mesh(&quad(Vec3::new(0.5, 0.0, -0.5), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.4, 0.0)), id, mirror)?,
+            b.add_mesh(&quad(Vec3::new(-0.5, -1.5, 0.0), Vec3::X, Vec3::Y * 0.8), id, green)?,
+            b.add_mesh(&quad(Vec3::new(-2.0, -2.0, -1.0), Vec3::X * 4.0, Vec3::Y * 1.8), id, white)?,
+        ]
+    };
+    b.add_light(Light::Directional { direction: Vec3::new(0.5, 0.0, 1.0), irradiance: Vec3::splat(3.0) })?;
+    b.set_environment(Vec3::splat(0.2));
+    b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 5.0), target: Vec3::ZERO, up: Vec3::Y, ortho_height: Some(4.0), ..Camera::default() });
+    for (k, o) in objects.iter().enumerate() {
+        if let Some(v) = visibility.as_ref().and_then(|v| v.get(k)) {
+            b.set_object_visibility(*o, *v);
+        }
+        if let Some(i) = ids.as_ref().and_then(|i| i.get(k)) {
+            b.set_object_id(*o, *i);
+        }
+    }
+    Ok(b.build())
 }
