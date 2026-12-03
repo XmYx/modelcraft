@@ -1,0 +1,1 @@
+| 2026-12-03 | Path tracer: per-object camera, reflection and shadow visibility, holdout (matte) objects with an alpha channel, and an object-ID pass, the same on the CPU and the GPU; the farm film carries both (wire version 2) |

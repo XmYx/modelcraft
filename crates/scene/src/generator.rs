@@ -233,6 +233,7 @@ impl Generator {
                 NurbsShape::Torus => "NURBS Torus",
                 NurbsShape::Patch => "NURBS Patch",
                 NurbsShape::Blend => "NURBS Blend",
+                NurbsShape::Fillet => "NURBS Fillet",
             },
         }
     }
@@ -336,8 +337,17 @@ impl Generator {
                 }
                 let mut notes = Vec::new();
                 for b in &inputs[1..] {
-                    let (m, stats) = boolean::combine_with(&acc, b, op, &boolean::Limits::interactive())?;
-                    if stats.attempt > 0 && notes.is_empty() {
+                    let is_open = |m: &PolyMesh| (0..m.edge_count() as u32).any(|e| m.is_boundary_edge(e));
+                    // An open mesh cuts (or is trimmed): an open cutter stands for the side its
+                    // normals point to, an open first mesh keeps its open edges.
+                    let (m, attempt) = if is_open(&acc) || is_open(b) {
+                        let r = boolean::combine_open(&acc, b, op.into(), true, &boolean::Limits::interactive())?;
+                        (r.mesh, r.attempt)
+                    } else {
+                        let (m, stats) = boolean::combine_with(&acc, b, op, &boolean::Limits::interactive())?;
+                        (m, stats.attempt)
+                    };
+                    if attempt > 0 && notes.is_empty() {
                         notes.push(
                             "some faces of the two meshes lie in one plane; the second was moved by a hair to resolve them, so the result is not exact"
                                 .to_string(),
