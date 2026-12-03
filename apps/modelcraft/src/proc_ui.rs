@@ -104,10 +104,16 @@ pub fn run(app: &mut ModelApp, a: ProcAction) {
             app.run(Command::TraceClones { cloner, mode });
         }
         ProcAction::BindWrap | ProcAction::BindWire => match wrap_target(app) {
-            None => app.status = tl!("Select a wrap or wire deformer (or the mesh it is in) to bind"),
+            None => {
+                app.status = if a == ProcAction::BindWire {
+                    tl!("Select a wire deformer (or the mesh it is in) to bind")
+                } else {
+                    tl!("Select a wrap deformer (or the mesh it is in) to bind")
+                }
+            }
             Some(id) => {
                 if app.run(Command::BindWrap { id }) {
-                    app.status = tl!("Bound: the mesh now follows its target");
+                    app.status = tl!("Bound: the mesh now follows its target as it moves and changes");
                 }
             }
         },
