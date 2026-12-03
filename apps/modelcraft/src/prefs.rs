@@ -42,6 +42,8 @@ pub struct Prefs {
     pub shortcuts: craft_keymap::Overrides,
     /// The Asset Library's folders.
     pub asset_folders: Vec<String>,
+    /// ModelCraft's own theme or mode over the suite's; `None` follows the suite.
+    pub appearance: Option<craft_theme::AppChoice>,
 }
 
 impl Default for Prefs {
@@ -69,6 +71,7 @@ impl Default for Prefs {
             language: None,
             shortcuts: Default::default(),
             asset_folders: Vec::new(),
+            appearance: None,
         }
     }
 }

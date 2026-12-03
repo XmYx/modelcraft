@@ -185,7 +185,7 @@ pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) 
                 org(app, OrganizeCommand::RemoveTag { ids: vec![id], kind: "display".into() });
             }
         }
-        ui.label(RichText::new(tl!("Display colour")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Display colour")).color(theme::text_dim()));
         ui.horizontal_wrapped(|ui| {
             let own = obj.display_color.is_none();
             let r = ui.add(egui::Button::selectable(own, tl!("Material")));
@@ -202,7 +202,7 @@ pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) 
                 let fill = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
                 ui.painter().rect_filled(rect.shrink(2.0), 3.0, fill);
                 if on || r.has_focus() {
-                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0, theme::accent()), egui::StrokeKind::Inside);
                 }
                 if r.clicked() && !on {
                     org(app, OrganizeCommand::SetDisplayColor { ids: vec![id], color: Some(*c) });

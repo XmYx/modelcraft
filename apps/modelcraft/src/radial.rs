@@ -263,8 +263,8 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             b.set_label(tl!("Radial menu"));
         });
         let painter = ui.painter();
-        painter.circle_filled(rect.center(), RING + 52.0, crate::theme::PANEL_DEEP.gamma_multiply(0.9));
-        painter.circle_stroke(rect.center(), 6.0, egui::Stroke::new(1.5, crate::theme::TEXT_DIM));
+        painter.circle_filled(rect.center(), RING + 52.0, crate::theme::panel_deep().gamma_multiply(0.9));
+        painter.circle_stroke(rect.center(), 6.0, egui::Stroke::new(1.5, crate::theme::text_dim()));
         for (i, a) in actions.iter().enumerate() {
             let at = rect.center() + slot(i, n);
             let label = format!("{}  {}", i + 1, a.label());

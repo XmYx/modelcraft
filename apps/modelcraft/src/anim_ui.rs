@@ -779,7 +779,7 @@ fn zoom_by(app: &mut ModelApp, factor: f64) {
 fn key_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some(primary) = app.anim.selected.last().cloned() else {
         ui.label(
-            RichText::new(tl!("No key selected. Click a key, or move to one with Tab and the arrow keys and press Space.")).color(theme::TEXT_DIM).small(),
+            RichText::new(tl!("No key selected. Click a key, or move to one with Tab and the arrow keys and press Space.")).color(theme::text_dim()).small(),
         );
         return;
     };
@@ -1056,12 +1056,12 @@ fn ruler(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
         }
     }
     let p = ui.painter_at(rect);
-    p.rect_filled(strip, 2.0, theme::PANEL_DEEP);
+    p.rect_filled(strip, 2.0, theme::panel_deep());
     // The playback range.
     let range =
         Rect::from_min_max(Pos2::new(axis.x(time.start).max(strip.left()), strip.top()), Pos2::new(axis.x(time.end).min(strip.right()), strip.bottom()));
     if range.width() > 0.0 {
-        p.rect_filled(range, 0.0, theme::WIDGET);
+        p.rect_filled(range, 0.0, theme::widget());
     }
     let step = axis.tick_step();
     let mut t = (axis.t0 / step).ceil() * step;
@@ -1071,8 +1071,8 @@ fn ruler(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
             break;
         }
         let x = axis.x(t);
-        p.line_segment([Pos2::new(x, strip.bottom() - 7.0), Pos2::new(x, strip.bottom())], Stroke::new(1.0, theme::TEXT_DIM));
-        p.text(Pos2::new(x + 3.0, strip.top() + 1.0), egui::Align2::LEFT_TOP, frame_text(t), font.clone(), theme::TEXT_DIM);
+        p.line_segment([Pos2::new(x, strip.bottom() - 7.0), Pos2::new(x, strip.bottom())], Stroke::new(1.0, theme::text_dim()));
+        p.text(Pos2::new(x + 3.0, strip.top() + 1.0), egui::Align2::LEFT_TOP, frame_text(t), font.clone(), theme::text_dim());
         t += step;
     }
     // Key marks of the shown curves.
@@ -1081,14 +1081,14 @@ fn ruler(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
     marks.dedup();
     for t in marks.iter().take(4000) {
         let x = axis.x(*t);
-        p.line_segment([Pos2::new(x, strip.bottom() - 11.0), Pos2::new(x, strip.bottom() - 1.0)], Stroke::new(2.0, theme::ACCENT));
+        p.line_segment([Pos2::new(x, strip.bottom() - 11.0), Pos2::new(x, strip.bottom() - 1.0)], Stroke::new(2.0, theme::accent()));
     }
     // The current frame.
     let x = axis.x(frame);
     if axis.shows(frame) {
         p.line_segment([Pos2::new(x, strip.top()), Pos2::new(x, strip.bottom())], Stroke::new(2.0, Color32::WHITE));
     }
-    let focus = if resp.has_focus() { theme::ACCENT } else { theme::TEXT };
+    let focus = if resp.has_focus() { theme::accent() } else { theme::text() };
     p.text(
         Pos2::new(rect.left() + 4.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -1097,7 +1097,7 @@ fn ruler(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
         focus,
     );
     if resp.has_focus() {
-        p.rect_stroke(strip, 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        p.rect_stroke(strip, 2.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
     }
 }
 
@@ -1289,7 +1289,7 @@ fn apply_key_move(app: &mut ModelApp, ctx: &egui::Context, rows: &[Row], row: us
 }
 
 fn paint_key(p: &egui::Painter, c: Pos2, selected: bool, focused: bool, interp: Interp) {
-    let fill = if selected { theme::SELECT } else { theme::TEXT };
+    let fill = if selected { theme::select() } else { theme::text() };
     let r = 5.0;
     // The shape says how the value leaves the key, so colour is never the only cue.
     match interp {
@@ -1311,7 +1311,7 @@ fn paint_key(p: &egui::Painter, c: Pos2, selected: bool, focused: bool, interp: 
         p.circle_stroke(c, r + 2.5, Stroke::new(1.5, Color32::WHITE));
     }
     if focused {
-        p.rect_stroke(Rect::from_center_size(c, egui::vec2(18.0, 18.0)), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Outside);
+        p.rect_stroke(Rect::from_center_size(c, egui::vec2(18.0, 18.0)), 2.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
     }
 }
 
@@ -1326,7 +1326,7 @@ fn empty_hint(app: &ModelApp, ui: &mut egui::Ui) {
     } else {
         tl!("The selected objects have no curves. Select an animated object or tick All Objects.")
     };
-    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+    ui.label(RichText::new(text).color(theme::text_dim()));
 }
 
 fn sheet(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
@@ -1349,7 +1349,7 @@ fn sheet(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
             let strip = Rect::from_min_max(Pos2::new(axis.x0, rect.top()), Pos2::new(axis.x1, rect.bottom()));
             let p = ui.painter_at(rect);
             if ri % 2 == 0 {
-                p.rect_filled(strip, 0.0, theme::PANEL_DEEP);
+                p.rect_filled(strip, 0.0, theme::panel_deep());
             }
             let label_rect = Rect::from_min_max(rect.min, Pos2::new(axis.x0 - 6.0, rect.bottom()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(label_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
@@ -1392,8 +1392,8 @@ fn box_select(app: &mut ModelApp, ui: &egui::Ui, band: &egui::Response, spots: &
     let rect = Rect::from_two_pos(from, to);
     if band.dragged() {
         let p = ui.painter();
-        p.rect_filled(rect, 0.0, theme::ACCENT.gamma_multiply(0.12));
-        p.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+        p.rect_filled(rect, 0.0, theme::accent().gamma_multiply(0.12));
+        p.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
     }
     if band.drag_stopped() {
         app.anim.box_from = None;
@@ -1416,9 +1416,9 @@ fn box_select(app: &mut ModelApp, ui: &egui::Ui, band: &egui::Response, spots: &
 
 fn curve_color(path: &str, index: usize) -> Color32 {
     match path.rsplit('.').next() {
-        Some("x") | Some("0") => theme::AXIS_X,
-        Some("y") | Some("1") => theme::AXIS_Y,
-        Some("z") | Some("2") => theme::AXIS_Z,
+        Some("x") | Some("0") => theme::axis_x(),
+        Some("y") | Some("1") => theme::axis_y(),
+        Some("z") | Some("2") => theme::axis_z(),
         _ => [Color32::from_rgb(0xE6, 0xC2, 0x4A), Color32::from_rgb(0x5C, 0xD0, 0xC8), Color32::from_rgb(0xD0, 0x7C, 0xE0)][index % 3],
     }
 }
@@ -1520,7 +1520,7 @@ fn curves(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
     let value_px = (plot.height() as f64 / (hi - lo)).max(1e-9);
     let y = |v: f64| plot.bottom() - ((v - lo) * value_px) as f32;
     let p = ui.painter_at(plot);
-    p.rect_filled(plot, 2.0, theme::PANEL_DEEP);
+    p.rect_filled(plot, 2.0, theme::panel_deep());
     // Value grid.
     let step = {
         let want = 28.0 / value_px;
@@ -1541,9 +1541,9 @@ fn curves(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
         let strong = v.abs() < step * 0.5;
         p.line_segment(
             [Pos2::new(plot.left(), y(v)), Pos2::new(plot.right(), y(v))],
-            Stroke::new(1.0, if strong { theme::TEXT_DIM } else { Color32::from_rgb(0x30, 0x33, 0x38) }),
+            Stroke::new(1.0, if strong { theme::text_dim() } else { Color32::from_rgb(0x30, 0x33, 0x38) }),
         );
-        p.text(Pos2::new(plot.left() + 3.0, y(v) - 1.0), egui::Align2::LEFT_BOTTOM, value_text(v), egui::FontId::proportional(10.0), theme::TEXT_DIM);
+        p.text(Pos2::new(plot.left() + 3.0, y(v) - 1.0), egui::Align2::LEFT_BOTTOM, value_text(v), egui::FontId::proportional(10.0), theme::text_dim());
         v += step;
     }
     playhead(ui, axis, plot, frame);
@@ -1675,7 +1675,7 @@ fn handles(
                 out_weight,
             }));
         }
-        p.line_segment([center, at], Stroke::new(1.0, theme::TEXT_DIM));
-        p.circle_filled(at, 3.5, if resp.hovered() || resp.dragged() { theme::SELECT } else { theme::TEXT });
+        p.line_segment([center, at], Stroke::new(1.0, theme::text_dim()));
+        p.circle_filled(at, 3.5, if resp.hovered() || resp.dragged() { theme::select() } else { theme::text() });
     }
 }
