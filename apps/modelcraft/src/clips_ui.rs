@@ -150,7 +150,8 @@ pub fn view(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64, t1
             painter.rect_filled(bar, 3.0, fill);
             painter.rect_stroke(bar, 3.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
             painter.text(bar.left_center() + vec2(4.0, 0.0), egui::Align2::LEFT_CENTER, &clip.name, egui::FontId::proportional(11.0), Color32::WHITE);
-            ui.ctx().accesskit_node_builder(resp.id, |n| n.set_label(name.clone()));
+            let bar_name = crate::tlf!("{name} on the timeline", name = name);
+            ui.ctx().accesskit_node_builder(resp.id, |n| n.set_label(bar_name));
             if resp.drag_stopped() {
                 app.clips.drag = None;
                 if let Some(to) = moved.filter(|to| (to - s.start).abs() > 1e-9) {

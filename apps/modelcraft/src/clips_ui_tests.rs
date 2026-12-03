@@ -47,7 +47,7 @@ fn keys_become_a_clip_and_its_strips_are_edited_by_keyboard() {
     assert!(h.state().doc.scene.anim.curve(id, "translate.x").is_none(), "the keys moved into the clip");
     assert_eq!(h.state().doc.scene.anim.value_at(id, "translate.x", 24.0), Some(6.0));
     // The strip's bar and its numbers are in the tree.
-    h.get_by_label("Clip 1 strip 1");
+    h.get_by_label("Clip 1 strip 1 on the timeline");
     let steps = h.state().doc.undo.len();
     h.get_by_role_and_label(Role::SpinButton, "Clip 1 strip 1 speed").set_value_accesskit(2.0);
     h.run();
