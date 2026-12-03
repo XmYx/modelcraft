@@ -1,0 +1,1 @@
+- Lattice points in the viewport: choose Edit Lattice Points to click a lattice's control points (Shift adds more) and drag them, instead of typing their positions.

@@ -1,0 +1,1 @@
+- Save Material to Library keeps a material (with its node graph) in your Asset Library for every project; the library shows each material on a rendered ball and applies it to the selection.
