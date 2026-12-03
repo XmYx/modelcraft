@@ -970,9 +970,14 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
             None => m.as_ref().map(|m| g.mesh(m)),
         };
+        let material = &material_source(&app.doc.scene, o).material;
+        // A display colour wins in the viewport; else a material graph with a base-colour map shows
+        // its texture (in white light), else the material colour.
+        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
         let base = match o.display_color {
             Some([r, g, b]) => [r, g, b, 1.0],
-            None => material_source(&app.doc.scene, o).material.base_color,
+            None if texture.is_some() => [1.0; 4],
+            None => material.base_color,
         };
         specs.push(crate::gpu::DrawSpec {
             key,
@@ -983,6 +988,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             patch_tint: patches || paint,
             uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
             roughness: o.material.roughness,
+            texture,
         });
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
