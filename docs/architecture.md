@@ -161,6 +161,11 @@ Gaps found, to raise in craft-libs rather than copy:
   (no app type, no maths crate: plain arrays in glTF's conventions), follows craft-mesh's error
   and `Limits` shape, and is meant to move to craft-libs, as a module of craft-mesh or beside
   it. `modelcraft-formats::gltf_rig` maps it to and from the scene. Not opened upstream yet.
+- `craft-mesh` reads Alembic at the first sample and does not write it. `crates/craft-abc` writes
+  and reads Ogawa archives with every time sample (`Xform` matrices, `PolyMesh` points, UVs and
+  normals), clean-room from the public Ogawa description; it depends on thiserror only, follows
+  craft-mesh's error and `Limits` shape, and is meant to move to craft-libs.
+  `modelcraft-formats::abc_write` maps export items to it.
 - No shared GPU crate on main yet (RFC-0022 / craft-libs #663): the viewport uses wgpu directly
   behind `modelcraft-render`, with a CPU fallback, ready to move to `craft-gpu`. `craft-render-gpu`
   follows the RFC's rules too (capabilities from the created device, no adapter is a defined
