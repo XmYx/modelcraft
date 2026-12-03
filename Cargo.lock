@@ -910,6 +910,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-abc"
+version = "0.1.0"
+dependencies = [
+ "craft-mesh",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-atomic"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -2986,6 +2995,7 @@ name = "modelcraft-engine"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "craft-abc",
  "craft-atomic",
  "craft-control",
  "craft-gltf-anim",
@@ -3026,6 +3036,7 @@ name = "modelcraft-formats"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "craft-abc",
  "craft-atomic",
  "craft-gltf-anim",
  "craft-image-codecs",
@@ -3153,6 +3164,7 @@ dependencies = [
  "modelcraft-uv",
  "modelcraft-uvpack",
  "proptest",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
