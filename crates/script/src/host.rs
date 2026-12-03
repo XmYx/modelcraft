@@ -233,7 +233,9 @@ impl Shared {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptTopoPairs { .. }
             | Command::TransferUvs { .. }
+            | Command::ExtrudeAlongSpline { .. }
             | Command::TransferAttributes { .. }
             | Command::AddMesh { .. }
             | Command::SetPositions { .. }
@@ -248,6 +250,7 @@ impl Shared {
             | Command::Spline(_)
             | Command::Variant(_)
             | Command::TraceClones { .. }
+            | Command::SimulateClones { .. }
             | Command::AttrGraph(_)
             | Command::Pose(_)
             | Command::AddCloner { .. }

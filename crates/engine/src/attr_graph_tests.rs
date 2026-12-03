@@ -157,3 +157,28 @@ fn paste_adds_nodes_and_their_links_as_one_undo_step_or_nothing() {
     assert!(d.execute(serde_json::from_str(&json).unwrap()).is_err());
     assert_eq!(d.scene.attr_graph, before);
 }
+
+#[test]
+fn nodes_group_collapse_rename_and_ungroup_as_undo_steps_and_survive_deletion() {
+    let mut d = Document::new();
+    let (_, _, drv, remap, out) = door_rig(&mut d);
+    let made = run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"group","nodes":[{drv},{remap},999]}}"#));
+    let gid: u64 = made.warnings.iter().find_map(|w| w.strip_prefix("group ").and_then(|n| n.parse().ok())).unwrap();
+    let g = &d.scene.attr_graph.groups[0];
+    assert_eq!((g.id, g.title.as_str(), g.nodes.clone()), (gid, "Group 1", vec![drv, remap]), "unknown nodes are left out");
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"set_group","id":{gid},"collapsed":true,"title":"Lever"}}"#));
+    assert!(d.scene.attr_graph.groups[0].collapsed && d.scene.attr_graph.groups[0].title == "Lever");
+    // A node joins one group at most: grouping it again moves it.
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"group","nodes":[{remap},{out}],"title":"Out"}}"#));
+    assert_eq!(d.scene.attr_graph.groups[0].nodes, vec![drv]);
+    // Removing a node takes it out of its group; the last one out takes the group too.
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"remove","id":{drv}}}"#));
+    assert_eq!(d.scene.attr_graph.groups.len(), 1);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.attr_graph.groups.len(), 2, "undo brings the group back");
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"ungroup","id":{gid}}}"#));
+    assert!(d.scene.attr_graph.groups.iter().all(|g| g.id != gid));
+    assert!(d.execute(serde_json::from_str(&format!(r#"{{"cmd":"attr_graph","op":"ungroup","id":{gid}}}"#)).unwrap()).is_err());
+    // The graph still drives what it drove: groups are layout only.
+    assert!(crate::attr_graph::problems(&d).is_empty());
+}

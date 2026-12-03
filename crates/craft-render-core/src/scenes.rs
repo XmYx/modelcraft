@@ -7,6 +7,7 @@ use craft_texture::{Image, Kind};
 use glam::{Mat4, Vec3};
 
 use crate::camera::Camera;
+use crate::hair::HairParams;
 use crate::light::Light;
 use crate::material::Material;
 use crate::medium::{Field, Grid, Medium};
@@ -414,6 +415,43 @@ pub fn misty_box() -> Result<Scene, SceneError> {
     Ok(b.build())
 }
 
+/// A ball of brown fur on a grey floor, lit by a sun, a warm point light and a pale sky: fibres
+/// that shadow the floor and each other, seen with the floor's light bouncing back into them.
+/// The hair test scene (`strands` strands of six points).
+pub fn fur(strands: usize) -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let floor = b.add_material(Material::diffuse(Vec3::splat(0.6)))?;
+    b.add_mesh(&quad(Vec3::new(-4.0, 0.0, -4.0), Vec3::Z * 8.0, Vec3::X * 8.0), Mat4::IDENTITY, floor)?;
+    let skin = b.add_material(Material::diffuse(Vec3::new(0.35, 0.22, 0.15)))?;
+    let centre = Vec3::new(0.0, 1.0, 0.0);
+    b.add_mesh(&uv_sphere(centre, 0.7, 32, 16), Mat4::IDENTITY, skin)?;
+    // Strands spread evenly over the sphere (a Fibonacci lattice), each with its own curl.
+    let pps = 6;
+    let mut points = Vec::with_capacity(strands.saturating_mul(pps));
+    let hash = |i: usize, k: u32| {
+        ((i as u32).wrapping_mul(2_654_435_761).wrapping_add(k.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b) >> 8) as f32 / 16_777_216.0
+    };
+    for i in 0..strands {
+        let z = 1.0 - 2.0 * (i as f32 + 0.5) / strands as f32;
+        let phi = i as f32 * 2.399_963;
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        let dir = Vec3::new(r * phi.cos(), z, r * phi.sin());
+        let curl = Vec3::new(hash(i, 2) - 0.5, hash(i, 3) - 0.5, hash(i, 4) - 0.5) * 0.6 - Vec3::Y * 0.25;
+        let length = 0.35 * (0.8 + 0.4 * hash(i, 1));
+        for k in 0..pps {
+            let t = k as f32 / (pps - 1) as f32;
+            points.push(centre + dir * (0.69 + length * t) + curl * (t * t * length));
+        }
+    }
+    let radii: Vec<f32> = (0..points.len()).map(|i| 0.006 * (1.0 - 0.6 * (i % pps) as f32 / (pps - 1) as f32)).collect();
+    b.add_curves(&points, &radii, pps, HairParams::from_color(glam::Vec3A::new(0.45, 0.28, 0.15), 0.35))?;
+    b.add_light(Light::Sun { direction: Vec3::new(0.5, 0.8, 0.35), irradiance: Vec3::new(2.4, 2.2, 1.9), angular_radius: 0.02 })?;
+    b.add_light(Light::Point { position: Vec3::new(-2.0, 2.5, 2.0), intensity: Vec3::new(6.0, 4.5, 3.0) })?;
+    b.set_environment(Vec3::new(0.25, 0.3, 0.4));
+    b.set_camera(Camera { eye: Vec3::new(0.0, 1.5, 4.5), target: Vec3::new(0.0, 0.9, 0.0), fov_y: 34f32.to_radians(), ..Camera::default() });
+    Ok(b.build())
+}
+
 /// A pool of water on a tiled floor in sunlight: a closed slab of water whose top carries small
 /// waves (so the floor shows caustics), seen at an angle so both the refracted floor and the
 /// depth tint read, beside a glass of water. The water test scene.
@@ -507,6 +545,7 @@ pub fn by_name(name: &str) -> Option<Result<Scene, SceneError>> {
         "furnace" => furnace(Material::metal(Vec3::ONE, 0.5)),
         "campfire" => campfire(64),
         "mist" => misty_box(),
+        "fur" => fur(20_000),
         _ => return None,
     })
 }

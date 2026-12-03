@@ -7,7 +7,9 @@
 //! stack ([`Scene::move_in_stack`]); hiding one switches it off.
 //!
 //! - **Blend shapes**: named targets, each a sparse set of point offsets with optional
-//!   in-between shapes, blended by a keyable weight (`target.<index>.weight`).
+//!   in-between shapes, blended by a keyable weight (`target.<index>.weight`). A target with a
+//!   [`PoseDriver`] is a corrective shape: its weight comes from how near a joint is to a stored
+//!   pose instead.
 //! - **Lattice**: a box of control points around (part of) the mesh; moving a control point
 //!   bends what is inside. The object's transform places the box (a unit cube) in the mesh's
 //!   space; control points are keyable (`point.<index>.x`).
@@ -15,7 +17,7 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use modelcraft_anim::deform::{self, MAX_LATTICE_DIVISIONS, MAX_SHAPE_FRAMES, ShapeFrame};
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +56,41 @@ pub struct Target {
     pub weight: f32,
     /// The full shape (`at` 1) and any in-betweens.
     pub frames: Vec<Frame>,
+    /// When set, the weight follows a joint's pose (a corrective shape) and `weight` is unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<PoseDriver>,
+}
+
+/// Drives a blend-shape weight from a joint's rotation: 1 when the joint's own rotation is
+/// `pose`, falling smoothly to 0 when it is `cone` degrees or more away from it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PoseDriver {
+    pub joint: ObjectId,
+    pub pose: Quat,
+    pub cone: f32,
+}
+
+/// Narrowest and widest cone of a pose driver, in degrees.
+pub const MIN_CONE: f32 = 0.5;
+pub const MAX_CONE: f32 = 180.0;
+
+impl PoseDriver {
+    /// The weight for a joint whose own rotation is `rotation`.
+    pub fn weight(&self, rotation: Quat) -> f32 {
+        let angle = self.pose.angle_between(rotation).to_degrees();
+        if !angle.is_finite() {
+            return 0.0;
+        }
+        let t = (angle / self.cone.clamp(MIN_CONE, MAX_CONE)).clamp(0.0, 1.0);
+        // 1 at the pose, 0 at the edge of the cone, flat at both ends.
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+
+    pub fn sanitized(self) -> PoseDriver {
+        let pose = if self.pose.is_finite() && self.pose.length() > 1e-6 { self.pose.normalize() } else { Quat::IDENTITY };
+        let cone = if self.cone.is_finite() { self.cone.clamp(MIN_CONE, MAX_CONE) } else { 60.0 };
+        PoseDriver { joint: self.joint, pose, cone }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +149,7 @@ impl PointDeformer {
                 for t in targets {
                     t.name = t.name.chars().take(MAX_NAME).collect();
                     t.weight = if t.weight.is_finite() { t.weight.clamp(-10.0, 10.0) } else { 0.0 };
+                    t.driver = t.driver.map(PoseDriver::sanitized);
                     t.frames.truncate(MAX_SHAPE_FRAMES);
                     t.frames.retain(|f| f.at.is_finite() && f.at > 1e-6 && f.indices.len() == f.deltas.len());
                     for f in &mut t.frames {
@@ -152,6 +190,31 @@ impl PointDeformer {
                 }
             }
         }
+    }
+
+    /// The joints whose pose drives a weight of this deformer.
+    pub fn drivers(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        let targets: &[Target] = match self {
+            PointDeformer::BlendShapes { targets } => targets,
+            _ => &[],
+        };
+        targets.iter().filter_map(|t| t.driver.map(|d| d.joint))
+    }
+
+    /// The same deformer with every driven weight set from its joint's rotation
+    /// (`rotation_of` gives a joint's own rotation; a missing joint gives weight 0).
+    pub fn with_driven_weights(&self, rotation_of: impl Fn(ObjectId) -> Option<Quat>) -> Option<PointDeformer> {
+        let PointDeformer::BlendShapes { targets } = self else { return None };
+        if targets.iter().all(|t| t.driver.is_none()) {
+            return None;
+        }
+        let mut targets = targets.clone();
+        for t in &mut targets {
+            if let Some(d) = t.driver {
+                t.weight = rotation_of(d.joint).map_or(0.0, |r| d.weight(r));
+            }
+        }
+        Some(PointDeformer::BlendShapes { targets })
     }
 
     /// Deform `points` (in the mesh's space); `local` is the deformer object's own matrix.

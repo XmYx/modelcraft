@@ -506,6 +506,121 @@ pub struct Field {
     /// A field that is off is left out of the stack.
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// When the field is read: now, a while ago, the strongest since a moment, or at one moment.
+    #[serde(default, skip_serializing_if = "TimeMode::is_now")]
+    pub time: TimeMode,
+}
+
+/// When a field is read, so that its effect can lag behind it, leave a trail where it has been
+/// or stay as it was at one moment. Times are in seconds of the animation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum TimeMode {
+    /// Where the field is now.
+    #[default]
+    Now,
+    /// Where the field was `seconds` ago, averaged over the `smooth` seconds before that (0 for a
+    /// plain lag), so the effect follows the field late and softened.
+    Delay {
+        #[serde(default = "half")]
+        seconds: f32,
+        #[serde(default)]
+        smooth: f32,
+    },
+    /// The strongest the field has been at a point from `since` seconds until now: what it has
+    /// passed over stays on, a trail that grows as it moves.
+    Trail {
+        #[serde(default)]
+        since: f32,
+    },
+    /// Where the field was at `at` seconds, whatever the time now.
+    Freeze {
+        #[serde(default)]
+        at: f32,
+    },
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+/// The time mode names, in menu order.
+pub const TIME_MODES: &[&str] = &["now", "delay", "trail", "freeze"];
+
+/// Most moments one timed field is read at (each is a full field evaluation per point).
+pub const MAX_TIME_SAMPLES: usize = 32;
+
+/// Longest time span, in seconds, any time mode reaches.
+const MAX_TIME_SPAN: f32 = 36_000.0;
+
+/// How the readings of a timed field at several moments are joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reduce {
+    Average,
+    Largest,
+}
+
+impl TimeMode {
+    pub fn is_now(&self) -> bool {
+        matches!(self, TimeMode::Now)
+    }
+
+    pub fn default_of(kind: &str) -> Option<TimeMode> {
+        Some(match kind {
+            "now" => TimeMode::Now,
+            "delay" => TimeMode::Delay { seconds: 0.5, smooth: 0.0 },
+            "trail" => TimeMode::Trail { since: 0.0 },
+            "freeze" => TimeMode::Freeze { at: 0.0 },
+            _ => return None,
+        })
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            TimeMode::Now => "now",
+            TimeMode::Delay { .. } => "delay",
+            TimeMode::Trail { .. } => "trail",
+            TimeMode::Freeze { .. } => "freeze",
+        }
+    }
+
+    pub fn sanitized(self) -> TimeMode {
+        let span = |v: f32, d: f32| finite(v, d).clamp(-MAX_TIME_SPAN, MAX_TIME_SPAN);
+        match self {
+            TimeMode::Now => TimeMode::Now,
+            TimeMode::Delay { seconds, smooth } => TimeMode::Delay { seconds: span(seconds, 0.5).max(0.0), smooth: span(smooth, 0.0).max(0.0) },
+            TimeMode::Trail { since } => TimeMode::Trail { since: span(since, 0.0) },
+            TimeMode::Freeze { at } => TimeMode::Freeze { at: span(at, 0.0) },
+        }
+    }
+
+    /// The moments (in seconds) the field is read at when the animation is at `now` seconds, and
+    /// how those readings are joined. At most [`MAX_TIME_SAMPLES`] moments; [`TimeMode::Now`]
+    /// gives just `now`.
+    pub fn moments(&self, now: f64) -> (Vec<f64>, Reduce) {
+        let now = if now.is_finite() { now } else { 0.0 };
+        match self.sanitized() {
+            TimeMode::Now => (vec![now], Reduce::Average),
+            TimeMode::Freeze { at } => (vec![f64::from(at)], Reduce::Average),
+            TimeMode::Delay { seconds, smooth } => {
+                let end = now - f64::from(seconds);
+                if smooth <= 0.0 {
+                    return (vec![end], Reduce::Average);
+                }
+                let n = MAX_TIME_SAMPLES / 2;
+                let start = end - f64::from(smooth);
+                ((0..n).map(|i| start + (end - start) * i as f64 / (n - 1) as f64).collect(), Reduce::Average)
+            }
+            TimeMode::Trail { since } => {
+                let since = f64::from(since);
+                if now <= since {
+                    return (vec![now], Reduce::Largest);
+                }
+                let n = MAX_TIME_SAMPLES;
+                ((0..n).map(|i| since + (now - since) * i as f64 / (n - 1) as f64).collect(), Reduce::Largest)
+            }
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -514,7 +629,7 @@ fn yes() -> bool {
 
 impl Field {
     pub fn default_of(kind: &str) -> Option<Field> {
-        Shape::default_of(kind).map(|shape| Field { shape, remap: Remap::default(), blend: Blend::Multiply, opacity: 1.0, enabled: true })
+        Shape::default_of(kind).map(|shape| Field { shape, remap: Remap::default(), blend: Blend::Multiply, opacity: 1.0, enabled: true, time: TimeMode::Now })
     }
 
     pub fn kind(&self) -> &'static str {
@@ -528,6 +643,7 @@ impl Field {
             blend: self.blend,
             opacity: finite(self.opacity, 1.0).clamp(0.0, 1.0),
             enabled: self.enabled,
+            time: self.time.sanitized(),
         }
     }
 
@@ -547,7 +663,9 @@ pub struct FieldStack {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Layer {
-    frame: Option<Mat4>,
+    /// One frame per moment the field is read at (one for a field read now).
+    frames: Vec<Option<Mat4>>,
+    reduce: Reduce,
     field: Field,
     remap: CompiledRemap,
     /// The parsed formula of a formula field.
@@ -567,15 +685,21 @@ impl FieldStack {
     /// so it weighs 0 and does not switch the others' falloff off. Fields past [`MAX_LAYERS`] are
     /// left out, and so is a field that is switched off.
     pub fn push(&mut self, to_field: Mat4, field: Field) {
-        if self.layers.len() < MAX_LAYERS && field.enabled {
-            let frame = (to_field.is_finite() && to_field.determinant().abs() > 1e-20).then_some(to_field);
+        self.push_timed(&[to_field], Reduce::Average, field);
+    }
+
+    /// Add a field read at several moments: `to_field` holds the matrix into its frame at each
+    /// (at most [`MAX_TIME_SAMPLES`] are used), and `reduce` joins the readings.
+    pub fn push_timed(&mut self, to_field: &[Mat4], reduce: Reduce, field: Field) {
+        if self.layers.len() < MAX_LAYERS && field.enabled && !to_field.is_empty() {
+            let frames = to_field.iter().take(MAX_TIME_SAMPLES).map(|m| (m.is_finite() && m.determinant().abs() > 1e-20).then_some(*m)).collect();
             let field = field.sanitized();
             let remap = field.remap.compile();
             let expr = match &field.shape {
                 Shape::Formula { expr } => Expr::parse(expr).ok(),
                 _ => None,
             };
-            self.layers.push(Layer { frame, field, remap, expr });
+            self.layers.push(Layer { frames, reduce, field, remap, expr });
         }
     }
 
@@ -592,7 +716,11 @@ impl FieldStack {
     pub fn weight(&self, p: Vec3) -> f32 {
         let mut acc: Option<f32> = None;
         for l in &self.layers {
-            let v = l.frame.map_or(0.0, |m| l.remap.apply(l.field.shape.raw(m.transform_point3(p), l.expr.as_ref())));
+            let read = |f: &Option<Mat4>| f.map_or(0.0, |m| l.remap.apply(l.field.shape.raw(m.transform_point3(p), l.expr.as_ref())));
+            let v = match l.reduce {
+                Reduce::Average => l.frames.iter().map(read).sum::<f32>() / l.frames.len().max(1) as f32,
+                Reduce::Largest => l.frames.iter().map(read).fold(0.0, f32::max),
+            };
             let op = l.field.opacity;
             // The first field has nothing to blend with: it fades in from "no falloff" (1).
             let from = acc.unwrap_or(1.0);

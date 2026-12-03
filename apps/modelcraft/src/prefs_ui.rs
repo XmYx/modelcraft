@@ -139,7 +139,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Window::new(tl!("Preferences")).id(egui::Id::unique("preferences")).open(&mut open).default_width(460.0).collapsible(false).show(ctx, |ui| {
         egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-            egui::CollapsingHeader::new(tl!("Interface")).default_open(true).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Interface")).default_open(true).show(ui, |ui| {
                 row(ui, &tl!("Language"), |ui| {
                     let i18n = &*crate::i18n::I18N;
                     let current = app.language.clone();
@@ -179,8 +179,8 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     named(ui, &r.response, tl!("Navigation"));
                 });
             });
-            egui::CollapsingHeader::new(tl!("Appearance")).default_open(true).show(ui, |ui| appearance(app, ui));
-            egui::CollapsingHeader::new(tl!("Units")).default_open(false).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Appearance")).default_open(true).show(ui, |ui| appearance(app, ui));
+            crate::theme::Section::new(tl!("Units")).default_open(false).show(ui, |ui| {
                 row(ui, &tl!("Lengths in"), |ui| {
                     let r = egui::ComboBox::from_id_salt("pref-unit").selected_text(app.unit.label()).show_ui(ui, |ui| {
                         for u in Unit::ALL {
@@ -191,7 +191,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 });
                 ui.label(RichText::new(tl!("Scenes are stored in metres; the unit changes how lengths read and are typed.")).color(theme::text_dim()).small());
             });
-            egui::CollapsingHeader::new(tl!("Display")).default_open(false).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Display")).default_open(false).show(ui, |ui| {
                 ui.checkbox(&mut app.show_grid, tl!("Show the ground grid"));
                 ui.checkbox(&mut app.show_axes, tl!("Show the axis triad"));
                 ui.checkbox(&mut app.show_wire, tl!("Wireframe on Selection"));
@@ -205,7 +205,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     .small(),
                 );
             });
-            egui::CollapsingHeader::new(tl!("Snapping and brushes")).default_open(false).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Snapping and brushes")).default_open(false).show(ui, |ui| {
                 let (mut mv, mut rot, mut sc) = app.snap_steps;
                 let u = app.unit;
                 let mut mv_shown = mv * u.per_metre();
@@ -228,7 +228,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     named(ui, &r, tl!("Brush size"));
                 });
             });
-            egui::CollapsingHeader::new(tl!("Quick Bar")).default_open(false).show(ui, |ui| {
+            crate::theme::Section::new(tl!("Quick Bar")).default_open(false).show(ui, |ui| {
                 ui.label(RichText::new(tl!("Tick the commands that get a button on the Quick Bar.")).color(theme::text_dim()).small());
                 let f = ui.add(egui::TextEdit::singleline(&mut app.prefs_window.filter).hint_text(tl!("Filter commands")));
                 named(ui, &f, tl!("Filter commands"));

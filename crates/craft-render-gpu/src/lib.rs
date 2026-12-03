@@ -200,6 +200,8 @@ struct Params {
     lens: [f32; 4],
     /// The camera's white balance: the gain on every sample (rgb), unused.
     white_balance: [f32; 4],
+    /// Hair: curve sets, where their table starts in `words`, unused (see hair.wgsl).
+    hair: [u32; 4],
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
@@ -448,10 +450,13 @@ enum Traversal {
 /// The shader: the path tracer with one implementation of the ray queries.
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
-        Traversal::Binary => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_binary.wgsl")),
-        Traversal::Wide => format!("{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_wide.wgsl")),
-        // The directive must come before every declaration.
-        Traversal::RayQuery => format!("enable wgpu_ray_query;\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("bvh_rayquery.wgsl")),
+        Traversal::Binary => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_binary.wgsl")),
+        Traversal::Wide => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_wide.wgsl")),
+        // The directive must come before every declaration. Hair fibres are traced in software
+        // beside the hardware's triangles.
+        Traversal::RayQuery => {
+            format!("enable wgpu_ray_query;\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_rayquery.wgsl"))
+        }
     }
 }
 
@@ -485,15 +490,15 @@ impl GpuRenderer {
 
     /// [`GpuRenderer::new`] with options.
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
-        if !scene.curves.is_empty() {
-            return Err(GpuError::Unsupported("hair curves"));
-        }
         if !scene.media.is_empty() {
             return Err(GpuError::Unsupported("smoke, fog and fire"));
         }
         let (w, h) = (settings.width, settings.height);
-        let restir = settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
-        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir {
+        // As on the CPU, a scene with hair uses the plain estimator whatever the settings ask for:
+        // resampling, guiding and splitting do not trace fibres.
+        let no_hair = scene.curves.is_empty();
+        let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
+        if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
         }
         if restir && ctx.caps.max_storage_buffers < 10 {
@@ -645,6 +650,29 @@ impl GpuRenderer {
             env_conditional = words.len() as u32;
             words.extend(conditional.iter().map(|v| v.to_bits()));
         }
+        // Hair: per curve set its BVH nodes (in `words`), its segments and its scattering
+        // parameters (in `blob`), and a table of four words per set saying where they are.
+        fits("hair curves", words.len(), scene.curves.len().saturating_mul(4), 4)?;
+        let curve_table = words.len() as u32;
+        words.resize(words.len() + scene.curves.len() * 4, 0);
+        for (k, set) in scene.curves.iter().enumerate() {
+            let nodes: &[u32] = bytemuck::cast_slice(&set.bvh.bvh.nodes);
+            fits("hair curve tree", words.len(), nodes.len(), 4)?;
+            let node_at = words.len() as u32;
+            words.extend_from_slice(nodes);
+            let segments = &set.bvh.segments;
+            fits("hair curves", blob.len(), segments.len().saturating_mul(2).saturating_add(2), 16)?;
+            let p = set.params.sanitized();
+            let param_at = blob.len() as u32;
+            blob.push([p.sigma_a.x, p.sigma_a.y, p.sigma_a.z, p.eta]);
+            blob.push([p.beta_m, p.beta_n, p.alpha, 0.0]);
+            let segment_at = blob.len() as u32;
+            blob.extend(segments.iter().flat_map(|s| [[s.p0.x, s.p0.y, s.p0.z, s.r0], [s.p1.x, s.p1.y, s.p1.z, s.r1]]));
+            let entry = [node_at, set.bvh.bvh.nodes.len() as u32, segment_at, param_at];
+            if let Some(row) = words.get_mut(curve_table as usize + k * 4..curve_table as usize + k * 4 + 4) {
+                row.copy_from_slice(&entry);
+            }
+        }
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
         // (anything that does not fit falls back), else the compressed 8-wide hierarchy if the scene
@@ -755,6 +783,7 @@ impl GpuRenderer {
             max_bounces_by_lobe: i.max_bounces_by_lobe.map(|n| n.min(MAX_DEPTH)),
             lens: [cam.blades as f32, cam.blade_rotation, cam.distortion, 0.0],
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
+            hair: [scene.curves.len() as u32, curve_table, 0, 0],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
         };
@@ -1037,6 +1066,8 @@ mod restir_tests;
 
 #[cfg(test)]
 mod visibility_tests;
+#[cfg(test)]
+mod hair_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1123,7 +1154,11 @@ pub(crate) mod tests {
             restir: craft_render_core::RestirSettings { mode: craft_render_core::RestirMode::Unbiased, ..Default::default() },
             ..IntegratorSettings::default()
         };
-        for (scene, integrator) in [(scenes::showcase().unwrap(), IntegratorSettings::default()), (scenes::night_street().unwrap(), resampled)] {
+        for (scene, integrator) in [
+            (scenes::showcase().unwrap(), IntegratorSettings::default()),
+            (scenes::night_street().unwrap(), resampled),
+            (scenes::fur(2000).unwrap(), IntegratorSettings { max_depth: 2, ..IntegratorSettings::default() }),
+        ] {
             let Some((g, c)) = both(scene, 32, 32, integrator) else { return };
             for i in 0..g.sum.len() {
                 for k in 0..3 {
