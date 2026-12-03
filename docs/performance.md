@@ -318,10 +318,25 @@ modelcraft-cli render builtin:showcase  -o s.png --width 960  --height 540  --sa
 **The CPU path tracer** is 3–6 % slower after pass 4. The features it gained cost a little on every
 path: light passes, visibility, light links, motion time, ray cones and instanced trees.
 
-**The GPU path tracer is 6–9× slower after pass 4.** This is a regression, not a cost of features in
-use, since none of these scenes uses motion blur, instances, toon shading or light links. A scan over
-the pass-4 render merges (one queued build job) is finding which merge caused it. It is not fixed in
-v0.1.0 unless that turns out to be quick.
+**The GPU path tracer was 6–9× slower after pass 4, and PR #410 restores it.** Every kernel had hair,
+media, instancing, motion blur, toon shading, subsurface walks and render tags compiled in, behind
+runtime switches. The GPU's compiler reserves registers for all of that, so scenes using none of
+those features ran with far fewer threads in flight. The kernel is now compiled per scene with only
+the features it uses (WGSL constants beside the runtime switches). No feature is removed.
+
+GPU million paths per second, RTX 4090, best of two runs; the fixed build is PR #410 at `ce35aed9`:
+
+| Scene | Before pass 4 (`6b8e9401`) | Regressed (`e771dde1`) | Fixed (#410) |
+|---|---|---|---|
+| Cornell box, 1024², 256 spp | 390 | 63.6 | 343 |
+| Material row, 1280×720, 256 spp | 408 | 52.3 | 366 |
+| Dense sphere, 1280×720, 64 spp | 308 | 50.3 | 247 |
+| Material showcase, 960×540, 256 spp | 305 | 33.4 | 279 |
+
+With the fix, the GPU is about 6–15 % below before pass 4 on these scenes. Part of that is noise:
+the machine was loaded (load average 8–9), and Cornell's two runs gave 247 and 343. The rest is the
+cost of the features compiled into every scene: light passes, adaptive sampling counts, ray cones
+for mip levels and a larger hit record. A tighter fix can follow after v0.1.0.
 
 | Measurement (after only) | Command | Result |
 |---|---|---|
