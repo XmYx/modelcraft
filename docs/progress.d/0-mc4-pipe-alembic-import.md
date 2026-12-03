@@ -1,0 +1,1 @@
+| 2026-12-03 | Animated Alembic import: points that move play as a Cache simulation on their mesh and moving transforms are keyed at every sample, read with craft-abc after the importer brings the objects in at their first sample; the playback range grows to cover them |
