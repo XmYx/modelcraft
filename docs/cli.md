@@ -48,6 +48,9 @@ reference is copied and named in a `warning:` line on stderr. A `.usdz` package 
 `export` to `.abc` writes an Alembic archive. A scene with keys or simulations is sampled at every
 frame of the playback range (each object's transform, and the points of meshes that move; their
 polygons must stay the same), a still scene as one sample.
+`import` of an animated `.abc` keeps the animation: points that move become a Cache simulation on
+their mesh and transforms that move are keyed at every sample (only without `up`/`scale`
+conversions, which would apply to the first sample alone).
 
 ## Commands
 
