@@ -124,3 +124,29 @@ fn preferences_change_a_rings_slices_by_keyboard_and_restore_them() {
     assert!(!h.state().radial_custom.contains_key("objects"));
     assert_eq!(crate::radial::ring_items(h.state(), Ring::Objects), Ring::Objects.defaults());
 }
+
+#[test]
+fn in_a_node_editor_the_ring_offers_node_edits_and_runs_them_there() {
+    use crate::node_editor::NodeCommand;
+    let mut h = harness();
+    h.run();
+    crate::ui_tests::palette(&mut h, "Scene Nodes…");
+    h.run();
+    h.get_by_label_contains("Node graph").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Q);
+    h.run();
+    h.run();
+    assert_eq!(h.state().radial.as_ref().map(|r| r.ring), Some(Ring::Nodes), "the node editor has the focus");
+    let items = crate::radial::items(h.state());
+    assert_eq!(items.first(), Some(&Action::NodeEdit(NodeCommand::AddNode)), "{items:?}");
+    // Its first slice, by number: the editor opens its node browser.
+    h.key_press(Key::Num1);
+    h.run();
+    h.run();
+    assert!(h.state().radial.is_none());
+    h.get_by_label("Search nodes");
+    // Node edits are actions too: in the palette, named and with ids.
+    assert!(crate::actions::all().contains(&Action::NodeEdit(NodeCommand::Group)));
+    assert_eq!(Action::NodeEdit(NodeCommand::FrameAll).id(), "nodes.frame_all");
+}
