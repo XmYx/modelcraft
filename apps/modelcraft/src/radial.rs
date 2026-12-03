@@ -1,6 +1,7 @@
 //! The radial menu: eight actions around the pointer, chosen for where it opens and what is being
 //! done: in the view, adding objects, editing components, sculpting or (other workspaces)
-//! switching; over the time bar or the Animation panel, playback and keys. Opened with Shift+Q (a
+//! switching; over the time bar or the Animation panel, playback and keys; in a node editor, node
+//! edits (add, duplicate, copy, paste, delete, group, select all, frame). Opened with Shift+Q (a
 //! rebindable action).
 //!
 //! Hold the keys, flick the pointer towards a slice and let go to pick it (hold and release); let
@@ -47,10 +48,12 @@ pub enum Ring {
     General,
     /// The time bar and the Animation panel.
     Timeline,
+    /// A node editor (Scene, Attribute or Material Nodes).
+    Nodes,
 }
 
 impl Ring {
-    pub const ALL: [Ring; 5] = [Ring::Objects, Ring::Components, Ring::Sculpt, Ring::General, Ring::Timeline];
+    pub const ALL: [Ring; 6] = [Ring::Objects, Ring::Components, Ring::Sculpt, Ring::General, Ring::Timeline, Ring::Nodes];
 
     pub fn label(self) -> String {
         match self {
@@ -59,6 +62,7 @@ impl Ring {
             Ring::Sculpt => tl!("View: sculpting"),
             Ring::General => tl!("Other workspaces"),
             Ring::Timeline => tl!("Timeline"),
+            Ring::Nodes => tl!("Node editors"),
         }
     }
     /// The key it is saved under in the preferences.
@@ -69,6 +73,7 @@ impl Ring {
             Ring::Sculpt => "sculpt",
             Ring::General => "general",
             Ring::Timeline => "timeline",
+            Ring::Nodes => "nodes",
         }
     }
 
@@ -108,7 +113,49 @@ impl Ring {
             ]
             .map(Action::Anim)
             .to_vec(),
+            Ring::Nodes => {
+                use crate::node_editor::NodeCommand as N;
+                [N::AddNode, N::Duplicate, N::Copy, N::Paste, N::Delete, N::Group, N::SelectAll, N::FrameAll].map(Action::NodeEdit).to_vec()
+            }
         }
+    }
+}
+
+/// The node-editor edits that are actions (palette, radial slices, shortcuts).
+pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 9] = {
+    use crate::node_editor::NodeCommand as N;
+    [N::AddNode, N::Delete, N::Duplicate, N::Copy, N::Cut, N::Paste, N::SelectAll, N::FrameAll, N::Group]
+};
+
+/// The name of a node-editor edit as an action.
+pub fn node_label(c: crate::node_editor::NodeCommand) -> String {
+    use crate::node_editor::NodeCommand as N;
+    match c {
+        N::AddNode => tl!("Add Node…"),
+        N::Delete => tl!("Delete Nodes"),
+        N::Duplicate => tl!("Duplicate Nodes"),
+        N::Copy => tl!("Copy Nodes"),
+        N::Cut => tl!("Cut Nodes"),
+        N::Paste => tl!("Paste Nodes"),
+        N::SelectAll => tl!("Select All Nodes"),
+        N::FrameAll => tl!("Frame All Nodes"),
+        N::Group => tl!("Group Nodes"),
+    }
+}
+
+/// The stable id of a node-editor edit.
+pub fn node_id(c: crate::node_editor::NodeCommand) -> &'static str {
+    use crate::node_editor::NodeCommand as N;
+    match c {
+        N::AddNode => "nodes.add",
+        N::Delete => "nodes.delete",
+        N::Duplicate => "nodes.duplicate",
+        N::Copy => "nodes.copy",
+        N::Cut => "nodes.cut",
+        N::Paste => "nodes.paste",
+        N::SelectAll => "nodes.select_all",
+        N::FrameAll => "nodes.frame_all",
+        N::Group => "nodes.group",
     }
 }
 
@@ -208,7 +255,12 @@ pub fn open(app: &mut ModelApp, ctx: &egui::Context) {
     let pointer = ctx.pointer_latest_pos();
     let focus = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).map(|r| r.rect.center());
     let center = pointer.or(focus).unwrap_or_else(|| ctx.content_rect().center());
+    // A node editor wins when it has the focus, or when the pointer is over a window and the
+    // editor last under the pointer is open.
+    let over_window = pointer.and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order != egui::Order::Background);
+    let nodes = crate::node_editor::has_focus(ctx) || (over_window && crate::node_editor::active_mut(app, ctx).is_some());
     let ring = match pointer.and_then(|p| zone_at(ctx, p)).or_else(|| focus.and_then(|p| zone_at(ctx, p))) {
+        _ if nodes => Ring::Nodes,
         Some(Zone::Timeline) => Ring::Timeline,
         None => view_ring(app),
     };
