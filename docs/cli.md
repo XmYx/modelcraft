@@ -594,8 +594,11 @@ window's Export Library). Poses are saved with the project.
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
 model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
-prints one JSON line: device, size, samples, triangles, scene and render seconds, and million
-samples per second.
+prints one JSON line: device, size, samples, triangles, scene and render seconds, million
+samples per second (the samples actually taken), the mean samples per pixel, and, when asked
+for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and
+`time_limit_hit`, and `buckets` (size, order, buckets done of all). Rays per second are not
+counted: a sample is one camera path, whose rays vary with the bounces.
 
 | Option | Meaning |
 |---|---|
@@ -616,6 +619,12 @@ samples per second.
 | `--sun ELEVATION[,AZIMUTH]` | Daylight: a physical sky with the sun at these angles in degrees |
 | `--env FILE.hdr`, `--env-rotation DEG` | Light the scene with a Radiance HDR panorama, optionally turned |
 | `--seed N` | The same seed gives the same image |
+| `--adaptive` | Adaptive sampling: after `--min-samples`, a pixel whose estimated relative error (the larger of the standard error from its samples' variance and half the gap between its even and odd halves, over its mean luminance) is below `--noise-threshold` takes no more samples; the render ends when every pixel has stopped or `--samples` (now the most a pixel takes) is reached. CPU and GPU; resampled direct light (`--restir`) samples every pixel. Saved with a project as Render Settings ▸ Sampling |
+| `--noise-threshold X` | The relative error at which a pixel stops, 0.0001 to 1 (default 0.01, one percent); implies `--adaptive` |
+| `--min-samples N` | Samples every pixel takes before it may stop (default 16) |
+| `--time-limit SECONDS` | Stop at the end of the pass running when the time is up (passes start at one sample and grow, at most 16 on the CPU and 64 on the GPU; buckets: at the end of the bucket). With `--frames`, each frame gets the limit. The JSON says `time_limit_hit` and how many samples were done |
+| `--buckets SIZE` | Render the picture in square buckets of SIZE pixels (16 to 4096), each finished before the next starts: the same image, to the last bit, as without buckets for the same seed and samples. `--guiding`, `--splitting` and `--restir` need whole-image passes and render without buckets |
+| `--bucket-order spiral\|rows` | Buckets outward from the centre, ring by ring (default), or row by row |
 
 A project with light objects is lit by them alone; one without any is lit by a studio set-up (a
 soft sky and one key light sized to the scene) on a matte ground plane. A project with a render
@@ -659,13 +668,17 @@ encrypted: use a LAN or a VPN. The job carries the render options, the project o
 the `--env` panorama; every machine builds the scene from them and a machine whose scene comes
 out different (a linked file it does not have, another version of the program) is not used.
 `--guiding`, `--splitting` and `--denoise` act on this machine only: learning cannot be shared,
-and the filter runs once on the finished picture. `--frames` and `--restir viewport` are refused.
+and the filter runs once on the finished picture. `--frames`, `--restir viewport`, `--adaptive`,
+`--time-limit` and `--buckets` are refused (each decides as one render runs, which a farm splits).
+Films travel with each pixel's sample count (protocol version 3).
 A machine that fails or disappears costs only the piece it held.
 
 `modelcraft-cli render-bench [--scenes a,b] [--size N] [--spp 1,4,16] [--seeds N] [--reference N]
-[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting]` measures error against samples and time on the
+[--device cpu|gpu] [--order z|independent] [--guiding] [--splitting] [--adaptive X [--min-samples N]]` measures error against samples and time on the
 benchmark scenes, each against its own converged reference, and prints one JSON line per scene and
-a table ([performance.md](performance.md) explains the protocol).
+a table ([performance.md](performance.md) explains the protocol). With `--adaptive X` each budget
+is the most samples a pixel takes, and the rows add `mean_spp`, the samples actually taken; compare
+the efficiency column (one over error times seconds) with a run without it for equal-time error.
 
 ## Baking maps
 
