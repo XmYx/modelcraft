@@ -42,6 +42,7 @@ impl UndoEntry {
 fn command_bytes(c: &Command) -> usize {
     match c {
         Command::SculptStroke { stroke, .. } => 64 + stroke.dabs.len() * std::mem::size_of::<modelcraft_sculpt::Dab>(),
+        Command::SculptTube { tube, .. } => 64 + tube.points.len() * 12 + tube.pressure.len() * 4,
         _ => 64,
     }
 }

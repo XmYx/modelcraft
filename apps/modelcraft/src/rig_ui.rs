@@ -39,14 +39,17 @@ pub enum RigAction {
     PlaceJoints,
     PaintWeights,
     FollowSpline,
+    Shake,
     BakeSimulation,
     CopyWeights,
     ImportMotion,
     Retarget,
+    PosedCopy,
+    AddCorrective,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 33] = [
+    pub const ALL: [RigAction; 36] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -76,10 +79,13 @@ impl RigAction {
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
         RigAction::FollowSpline,
+        RigAction::Shake,
         RigAction::BakeSimulation,
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
+        RigAction::PosedCopy,
+        RigAction::AddCorrective,
     ];
 
     pub fn label(self) -> String {
@@ -113,10 +119,13 @@ impl RigAction {
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
+            RigAction::Shake => tl!("Shake"),
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
+            RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
+            RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
         }
     }
 
@@ -151,10 +160,13 @@ impl RigAction {
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
             RigAction::FollowSpline => "rig.follow_spline",
+            RigAction::Shake => "rig.shake",
             RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
+            RigAction::PosedCopy => "rig.posed_copy",
+            RigAction::AddCorrective => "rig.add_corrective",
         }
     }
 
@@ -267,7 +279,9 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddLattice
         | RigAction::AddCluster
         | RigAction::StackEarlier
-        | RigAction::StackLater => crate::deform_ui::act(app, a),
+        | RigAction::StackLater
+        | RigAction::PosedCopy
+        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.

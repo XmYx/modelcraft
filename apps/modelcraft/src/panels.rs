@@ -110,7 +110,16 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::Brush(*k));
                 }
                 ui.separator();
-                for a in [Action::Symmetry, Action::MaskClear, Action::MaskInvert, Action::MaskFill, Action::BrushBigger, Action::BrushSmaller] {
+                for a in [
+                    Action::Symmetry,
+                    Action::TopoSymmetry,
+                    Action::FindTopoPairs,
+                    Action::MaskClear,
+                    Action::MaskInvert,
+                    Action::MaskFill,
+                    Action::BrushBigger,
+                    Action::BrushSmaller,
+                ] {
                     action_button(app, ui, a);
                 }
                 ui.separator();
@@ -119,6 +128,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 crate::sculpt_groups_ui::menu(app, ui);
             });
+            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -546,7 +556,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     let p = ui.painter();
     let c = rect.center();
-    let blue = Color32::from_rgb(120, 180, 240);
+    let blue = theme::readable(Color32::from_rgb(120, 180, 240));
     match &o.kind {
         ObjectKind::Group => {
             p.rect_stroke(rect.shrink(2.0), 1.0, egui::Stroke::new(1.2, theme::text_dim()), egui::StrokeKind::Inside);
@@ -560,12 +570,12 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
             }
         }
         ObjectKind::SmoothCage { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.circle_stroke(c, 5.0, egui::Stroke::new(1.2, g));
             p.circle_filled(c, 2.0, g);
         }
         ObjectKind::Array { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             for dx in [-4.0, 0.0, 4.0] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.5, 8.0)),
@@ -576,7 +586,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
             }
         }
         ObjectKind::Symmetry { .. } => {
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.line_segment([c + egui::vec2(0.0, -6.0), c + egui::vec2(0.0, 6.0)], egui::Stroke::new(1.0, g));
             p.rect_stroke(
                 egui::Rect::from_center_size(c + egui::vec2(-3.5, 0.0), egui::vec2(5.0, 8.0)),
@@ -593,13 +603,13 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Field { .. } => {
             // A soft disc: strong in the middle, fading out.
-            let t = Color32::from_rgb(110, 210, 200);
+            let t = theme::readable(Color32::from_rgb(110, 210, 200));
             p.circle_stroke(c, 5.0, egui::Stroke::new(1.0, t.gamma_multiply(0.5)));
             p.circle_filled(c, 2.5, t);
         }
         ObjectKind::CloneModifier { .. } => {
             // Three squares that grow: a change that ramps along the clones.
-            let o = Color32::from_rgb(240, 170, 90);
+            let o = theme::readable(Color32::from_rgb(240, 170, 90));
             for (dx, s) in [(-4.0, 2.0), (0.0, 3.0), (4.0, 4.0)] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(s, s)),
@@ -611,7 +621,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Generator { .. } => {
             // Two squares with a plus between them: meshes joined into one.
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             for dx in [-4.0, 4.0] {
                 p.rect_stroke(
                     egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(4.0, 7.0)),
@@ -624,14 +634,14 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Cloner { .. } => {
             // Three small squares: one source, many clones.
-            let o = Color32::from_rgb(240, 170, 90);
+            let o = theme::readable(Color32::from_rgb(240, 170, 90));
             for dx in [-4.0, 0.0, 4.0] {
                 p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 3.0)), 0.0, o);
             }
         }
         ObjectKind::SplineGenerator { .. } => {
             // A profile and the surface it makes.
-            let g = Color32::from_rgb(130, 210, 120);
+            let g = theme::readable(Color32::from_rgb(130, 210, 120));
             p.circle_stroke(c + egui::vec2(0.0, -3.5), 2.5, egui::Stroke::new(1.2, g));
             p.line_segment([c + egui::vec2(-2.5, -3.5), c + egui::vec2(-4.0, 4.5)], egui::Stroke::new(1.0, g));
             p.line_segment([c + egui::vec2(2.5, -3.5), c + egui::vec2(4.0, 4.5)], egui::Stroke::new(1.0, g));
@@ -639,25 +649,25 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::Spline { .. } => {
             // A curve with a handle.
-            let k = Color32::from_rgb(130, 200, 240);
+            let k = theme::readable(Color32::from_rgb(130, 200, 240));
             let pts: Vec<egui::Pos2> = (0..=10).map(|j| c + egui::vec2(j as f32 - 5.0, -(j as f32 * 0.63).sin() * 4.0)).collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.4, k)));
             p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(-5.0, 0.0), egui::vec2(3.0, 3.0)), 0.0, k);
         }
         ObjectKind::Deformer { .. } => {
-            let m = Color32::from_rgb(200, 140, 230);
+            let m = theme::readable(Color32::from_rgb(200, 140, 230));
             let pts: Vec<egui::Pos2> = (0..=10).map(|k| c + egui::vec2(k as f32 - 5.0, (k as f32 * 1.2).sin() * 3.0)).collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.4, m)));
         }
         ObjectKind::Joint { .. } => {
             // A bone: a small circle with a line.
-            let j = Color32::from_rgb(115, 205, 240);
+            let j = theme::readable(Color32::from_rgb(115, 205, 240));
             p.circle_stroke(c + egui::vec2(-3.0, 3.0), 2.5, egui::Stroke::new(1.2, j));
             p.line_segment([c + egui::vec2(-1.0, 1.0), c + egui::vec2(5.0, -5.0)], egui::Stroke::new(1.4, j));
         }
         ObjectKind::Hair { .. } => {
             // Hair: three curved strands.
-            let k = Color32::from_rgb(215, 170, 110);
+            let k = theme::readable(Color32::from_rgb(215, 170, 110));
             for dx in [-4.0f32, 0.0, 4.0] {
                 let pts: Vec<egui::Pos2> = (0..=6).map(|j| c + egui::vec2(dx + (j as f32 * 0.6).sin() * 1.5, 5.0 - j as f32 * 1.6)).collect();
                 p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, k)));
@@ -665,14 +675,14 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         }
         ObjectKind::PointDeformer { .. } => {
             // A stack deformer: a small grid.
-            let g = Color32::from_rgb(200, 140, 230);
+            let g = theme::readable(Color32::from_rgb(200, 140, 230));
             p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)), 0.0, egui::Stroke::new(1.2, g), egui::StrokeKind::Inside);
             p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0)], egui::Stroke::new(1.0, g));
             p.line_segment([c + egui::vec2(0.0, -5.0), c + egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, g));
         }
         ObjectKind::Skin { .. } => {
             // A skin: two linked circles.
-            let k = Color32::from_rgb(240, 200, 120);
+            let k = theme::readable(Color32::from_rgb(240, 200, 120));
             p.circle_stroke(c + egui::vec2(-2.5, 0.0), 3.0, egui::Stroke::new(1.2, k));
             p.circle_stroke(c + egui::vec2(2.5, 0.0), 3.0, egui::Stroke::new(1.2, k));
         }
@@ -684,7 +694,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
         ObjectKind::Light { .. } | ObjectKind::Camera { .. } => crate::stage_ui::badge(p, c, &o.kind),
         ObjectKind::Sim { .. } => {
             // A simulation: a falling dot over a small arc.
-            let t = Color32::from_rgb(120, 220, 200);
+            let t = theme::readable(Color32::from_rgb(120, 220, 200));
             p.circle_filled(c + egui::vec2(0.0, -3.0), 2.0, t);
             p.line_segment([c + egui::vec2(-5.0, 5.0), c + egui::vec2(5.0, 5.0)], egui::Stroke::new(1.2, t));
         }
@@ -1037,7 +1047,7 @@ fn history(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     app.run(Command::EnableStep { id, index: i, enabled: on });
                 }
                 if let Some(e) = err {
-                    ui.label(RichText::new("!").strong().color(Color32::from_rgb(240, 180, 60))).on_hover_text(&e.message);
+                    ui.label(RichText::new("!").strong().color(theme::readable(theme::palette().warn))).on_hover_text(&e.message);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let x = ui.small_button("x");
@@ -1301,6 +1311,20 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         }
+        // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
+        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
+            ui.end_row();
+        }
+        for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {
+            let a = Action::Sculpt(crate::sculpt_groups_ui::SculptAction::Tool(t));
+            let keys = a.shortcut_text(app);
+            let tip = if keys.is_empty() { a.label() } else { format!("{} ({keys})", a.label()) };
+            let on = app.doc.sculpt.is_some() && app.sculpt_groups.tool == t;
+            if ui.add_sized([104.0, 22.0], egui::Button::selectable(on, t.label())).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+        ui.end_row();
     });
     ui.add_space(6.0);
     egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {
@@ -1383,6 +1407,8 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    ui.separator();
+    crate::texture_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1413,6 +1439,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);
     if app.about {
