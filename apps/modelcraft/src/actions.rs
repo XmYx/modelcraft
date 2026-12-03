@@ -113,6 +113,8 @@ pub enum Action {
     ScriptRecord,
     PluginsWindow,
     Anim(crate::anim_ui::AnimAction),
+    /// An edit in the node editor last focused or under the pointer ([`crate::node_editor::active_mut`]).
+    NodeEdit(crate::node_editor::NodeCommand),
     Rig(crate::rig_ui::RigAction),
     Sim(crate::sim_ui::SimAction),
     Nurbs(crate::nurbs_ui::NurbsAction),
@@ -305,6 +307,7 @@ pub fn all() -> Vec<Action> {
         About,
     ]);
     v.extend(crate::anim_ui::AnimAction::ALL.iter().copied().map(Anim));
+    v.extend(crate::radial::NODE_COMMANDS.iter().copied().map(NodeEdit));
     v.extend(crate::rig_ui::RigAction::ALL.iter().copied().map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
     v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
@@ -582,6 +585,7 @@ impl Action {
             ToggleSnap => tl!("Toggle Snapping"),
             KeyboardShortcuts => tl!("Keyboard Shortcuts…"),
             Anim(a) => a.label(),
+            NodeEdit(c) => crate::radial::node_label(c),
             Rig(a) => a.label(),
             Sim(a) => a.label(),
             Nurbs(a) => a.label(),
@@ -732,6 +736,7 @@ impl Action {
             Palette => "help.palette",
             KeyboardShortcuts => "help.shortcuts",
             Anim(a) => a.id(),
+            NodeEdit(c) => crate::radial::node_id(c),
             Rig(a) => a.id(),
             Sim(a) => a.id(),
             Nurbs(a) => a.id(),
@@ -896,6 +901,7 @@ impl Action {
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
             Anim(_) => "Animate",
+            NodeEdit(_) => "Nodes",
             Rig(_) => "Rig",
             Sim(_) => "Simulate",
             Nurbs(_) => "Create",

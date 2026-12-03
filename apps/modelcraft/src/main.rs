@@ -251,6 +251,8 @@ mod pose_ui;
 mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
+#[cfg(test)]
+mod proc_context_menu_ui_tests;
 mod proc_ui;
 #[cfg(test)]
 mod proc_ui_tests;
