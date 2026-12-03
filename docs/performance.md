@@ -208,6 +208,29 @@ lines, triangle turning) when its turn comes; nothing in it runs in parallel yet
 the result is a vertex of the input (within 1.2e-7 of the sphere here, the float error of the
 input itself). Project Detail casts two rays per vertex and falls back to a closest-point search.
 
+## Decimate, faster with the same result (`MODELCRAFT_DECIMATE_BENCH=1 cargo test --release -p modelcraft-ops --lib decimate_timings -- --nocapture`)
+
+Measured 2026-12-03 on a shared machine (load average about 30 on 24 threads, other builds
+running), single-threaded, release test build. The mesh is the size of the gallery project's two
+sculpted heads: a 127-segment cube pushed out to a bumpy ball, 96,776 vertices and 193,548
+triangles with six patches and UV seams. "Before" is the previous implementation, kept unchanged
+in `crates/ops/src/decimate_reference.rs` for the tests and timed in the same run; two runs each.
+
+| Ratio | Vertices left | Before | Now |
+|---|---|---|---|
+| 0.04 | 3,873 | 4.96 s, 6.73 s | 2.68 s, 3.37 s |
+| 0.06 | 5,808 | 5.62 s, 7.36 s | 2.21 s, 3.27 s |
+
+The result is the same, bit for bit (positions, topology, UVs, colours and patches):
+`the_result_is_the_same_as_before_bit_for_bit` and a property test compare the two on spheres,
+a noisy grid with vertex colours and a colour seam, sculpted cubes with and without keep weights,
+tori and planes. What changed: each candidate's cost is worked out once when its turn comes (it
+was twice); every vertex keeps its sorted neighbours, whether it is free and whether it lies on an
+open edge, recomputed only for the vertices a collapse touches; the costs no longer allocate; and
+the heap is cleared of stale candidates whenever it has doubled since the last clearing (about 95
+in 100 candidates go stale before their turn). The cost of each new candidate (about 18 per
+collapse) is what remains.
+
 ## Render engine (path tracer)
 
 Measured 2026-11-17 on the same machine, release build. `modelcraft-cli render` prints one JSON
@@ -624,6 +647,30 @@ evaluation included (`modelcraft-cli info`, release build, Core i9-12900K). Repr
 502-line script with `modelcraft-cli run h.modelcraft h.jsonl`, then `time modelcraft-cli info
 h.modelcraft`. Sculpt strokes replay at their dab cost (table above), so a history with many long
 strokes on a dense mesh opens proportionally slower.
+
+## Step chains on several threads (`modelcraft-cli info`)
+
+Before a whole scene is evaluated (opening a project in the window, each viewport frame, a render,
+`modelcraft-cli info` and `validate`), `Evaluator::prepare` runs the stale step chains of every
+mesh object on a thread pool. A chain depends only on its own object's source and steps, so each
+one runs on one thread exactly as before and the results are the same, object for object
+(`step_chains_prepared_on_several_threads_match_one_at_a_time`); it is skipped while a sculpt
+session is open.
+
+The showcase's gallery project (`_showcase/modelcraft/proj/gallery.modelcraft`: 109 objects, 86
+meshes, two 96,770-vertex sculpted heads, each decimated to a low version) with a release build,
+three pairs of runs on a machine under load (load average 70–80 on 24 threads, other builds
+running):
+
+| `modelcraft-cli info gallery.modelcraft` | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| one thread (`RAYON_NUM_THREADS=1`) | 14.72 s | 13.34 s | 9.50 s |
+| several threads | 8.99 s | 7.70 s | 5.86 s |
+
+About 1.6–1.7× in every pair. The two Decimate steps take 4.7–4.9 s each and now run side by
+side, so the wall time is one decimation; the rest of the scene evaluates in milliseconds. A
+faster Decimate shortens it further. Reproduce: `time modelcraft-cli info gallery.modelcraft`,
+then the same with `RAYON_NUM_THREADS=1`.
 
 ## Skinned character (engine, `modelcraft-cli bench-skin --verts 100000 --joints 60 --frames 120`)
 
@@ -1060,5 +1107,6 @@ capped at 60,000,000 segment and point tests.
 
 ## Not yet
 
-Everything above is single-threaded on the CPU (see "Threads, tried and not kept"). Multithreaded
-evaluation and session start are in [gaps.md](gaps.md). Session start and subdivision of million-quad meshes take about a second.
+Sculpt dabs are single-threaded on the CPU (see "Threads, tried and not kept"); step chains of
+different objects run on several threads ("Step chains on several threads"), a single object's
+chain and session start do not. See [gaps.md](gaps.md). Session start and subdivision of million-quad meshes take about a second.
