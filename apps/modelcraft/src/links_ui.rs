@@ -287,7 +287,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The Reference section of a reference's Properties.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(link) = app.doc.scene.get(id).and_then(|o| o.link.as_deref().cloned()) else { return };
-    egui::CollapsingHeader::new(tl!("Reference")).default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Reference")).default_open(true).show(ui, |ui| {
         let r = ui.label(RichText::new(&link.path).color(theme::text_dim()));
         set_name(ui, &r, crate::tlf!("Referenced file: {path}", path = link.path));
         let mut proxy = link.proxy;
