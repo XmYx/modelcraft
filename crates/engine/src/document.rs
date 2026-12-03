@@ -204,6 +204,11 @@ impl Document {
         d.sculpt = None;
         d.replaying = false;
         d.dirty = false;
+        // Going to a frame is not an undo step, so the replay ends on the frame of the last edit;
+        // the saved scene is posed at the frame it was saved on.
+        if d.scene.anim.frame != saved.anim.frame {
+            d.scene.set_frame(saved.anim.frame);
+        }
         if !same_content(&d.scene, saved) {
             return Err("replaying it does not give the saved scene".into());
         }

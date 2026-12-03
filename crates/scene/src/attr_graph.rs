@@ -51,6 +51,38 @@ impl MathOp {
     pub const ALL: [MathOp; 7] = [MathOp::Add, MathOp::Subtract, MathOp::Multiply, MathOp::Divide, MathOp::Minimum, MathOp::Maximum, MathOp::Power];
 }
 
+/// What a vector math node makes of its two vectors (`a` and `b`, three inputs each).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VecOp {
+    #[default]
+    Add,
+    Subtract,
+    /// The vector at right angles to both.
+    Cross,
+    /// `a` times the number in `b`'s first input.
+    Scale,
+    /// `a` at length one (zero stays zero).
+    Normalize,
+}
+
+impl VecOp {
+    pub const ALL: [VecOp; 5] = [VecOp::Add, VecOp::Subtract, VecOp::Cross, VecOp::Scale, VecOp::Normalize];
+}
+
+/// What a vector measure node makes of its vectors: one number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measure {
+    #[default]
+    Length,
+    Dot,
+}
+
+impl Measure {
+    pub const ALL: [Measure; 2] = [Measure::Length, Measure::Dot];
+}
+
 /// How a condition node compares its first two inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -200,6 +232,34 @@ pub enum NodeKind {
         #[serde(default)]
         frame: bool,
     },
+    /// Reads the three parts of a vector attribute (`translate`, `rotate`, `scale`, a colour, a
+    /// vector user attribute) of `object`: outputs X, Y and Z.
+    ReadVector {
+        #[serde(default)]
+        object: Option<ObjectId>,
+        #[serde(default)]
+        path: String,
+    },
+    /// A vector from two: inputs `a` X, Y, Z then `b` X, Y, Z (their numbers where not linked);
+    /// outputs X, Y and Z.
+    VectorMath {
+        #[serde(default)]
+        op: VecOp,
+        #[serde(default)]
+        a: [f64; 3],
+        #[serde(default)]
+        b: [f64; 3],
+    },
+    /// A number from one or two vectors (inputs as for vector math): the length of `a`, or the
+    /// dot product of `a` and `b`.
+    VectorMeasure {
+        #[serde(default)]
+        op: Measure,
+        #[serde(default)]
+        a: [f64; 3],
+        #[serde(default)]
+        b: [f64; 3],
+    },
 }
 
 fn one() -> f64 {
@@ -210,7 +270,8 @@ fn yes() -> bool {
 }
 
 /// The kinds a graph can add, by id.
-pub const KINDS: &[&str] = &["driver", "driven", "math", "remap", "condition", "clamp", "function", "distance", "number", "time"];
+pub const KINDS: &[&str] =
+    &["driver", "driven", "math", "remap", "condition", "clamp", "function", "distance", "number", "time", "read_vector", "vector_math", "vector_measure"];
 
 impl NodeKind {
     pub fn default_of(kind: &str) -> Option<NodeKind> {
@@ -225,6 +286,9 @@ impl NodeKind {
             "distance" => NodeKind::Distance { a: None, b: None },
             "number" => NodeKind::Number { value: 1.0 },
             "time" => NodeKind::Time { frame: false },
+            "read_vector" => NodeKind::ReadVector { object: None, path: "translate".into() },
+            "vector_math" => NodeKind::VectorMath { op: VecOp::Add, a: [0.0; 3], b: [0.0; 3] },
+            "vector_measure" => NodeKind::VectorMeasure { op: Measure::Length, a: [0.0; 3], b: [0.0; 3] },
             _ => return None,
         })
     }
@@ -241,6 +305,9 @@ impl NodeKind {
             NodeKind::Distance { .. } => "distance",
             NodeKind::Number { .. } => "number",
             NodeKind::Time { .. } => "time",
+            NodeKind::ReadVector { .. } => "read_vector",
+            NodeKind::VectorMath { .. } => "vector_math",
+            NodeKind::VectorMeasure { .. } => "vector_measure",
         }
     }
 
@@ -252,13 +319,16 @@ impl NodeKind {
             NodeKind::Math { .. } => (2, 1),
             NodeKind::Remap { .. } | NodeKind::Clamp { .. } | NodeKind::Function { .. } => (1, 1),
             NodeKind::Condition { .. } => (4, 1),
+            NodeKind::ReadVector { .. } => (0, 3),
+            NodeKind::VectorMath { .. } => (6, 3),
+            NodeKind::VectorMeasure { .. } => (6, 1),
         }
     }
 
     fn sanitize(&mut self) {
         let num = |v: &mut f64| *v = if v.is_finite() { v.clamp(-MAX_VALUE, MAX_VALUE) } else { 0.0 };
         match self {
-            NodeKind::Driver { path, .. } | NodeKind::Driven { path, .. } => {
+            NodeKind::Driver { path, .. } | NodeKind::Driven { path, .. } | NodeKind::ReadVector { path, .. } => {
                 if path.len() > attr::MAX_PATH || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
                     path.clear();
                 }
@@ -281,6 +351,11 @@ impl NodeKind {
             NodeKind::Clamp { min, max } => {
                 num(min);
                 num(max);
+            }
+            NodeKind::VectorMath { a, b, .. } | NodeKind::VectorMeasure { a, b, .. } => {
+                for v in a.iter_mut().chain(b.iter_mut()) {
+                    num(v);
+                }
             }
             NodeKind::Time { .. } | NodeKind::Function { .. } | NodeKind::Distance { .. } => {}
         }
@@ -506,7 +581,7 @@ impl AttrGraph {
         self.nodes.retain(|n| n.id != 0 && seen.insert(n.id));
         for n in &mut self.nodes {
             n.kind.sanitize();
-            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } = &mut n.kind
+            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } | NodeKind::ReadVector { object, .. } = &mut n.kind
                 && object.is_some_and(|o| !exists(o))
             {
                 *object = None;
@@ -531,7 +606,7 @@ impl AttrGraph {
     /// Forget an object that left the scene.
     pub fn remove_object(&mut self, id: ObjectId) {
         for n in &mut self.nodes {
-            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } = &mut n.kind
+            if let NodeKind::Driver { object, .. } | NodeKind::Driven { object, .. } | NodeKind::ReadVector { object, .. } = &mut n.kind
                 && *object == Some(id)
             {
                 *object = None;
@@ -561,7 +636,7 @@ impl AttrGraph {
                 let link = inputs.get(&(n.id, 0)).ok_or_else(|| "nothing is linked into it".to_string())?;
                 let mut text = String::new();
                 let mut budget = MAX_NODES * 2;
-                self.write(link.from, &inputs, has_attr, &mut text, &mut budget)?;
+                self.write(link.from, link.output, &inputs, has_attr, &mut text, &mut budget)?;
                 if text.len() > MAX_SOURCE {
                     return Err(format!("the chain is longer than one formula holds ({} of {MAX_SOURCE} characters)", text.len()));
                 }
@@ -578,6 +653,7 @@ impl AttrGraph {
     fn write(
         &self,
         id: u64,
+        output: usize,
         inputs: &BTreeMap<(u64, usize), &GraphLink>,
         has_attr: &dyn Fn(ObjectId, &str) -> bool,
         s: &mut String,
@@ -590,7 +666,7 @@ impl AttrGraph {
         let node = self.node(id).ok_or_else(|| "a linked node is gone".to_string())?;
         let input = |k: usize, s: &mut String, budget: &mut usize, fallback: f64| -> Result<(), String> {
             match inputs.get(&(id, k)) {
-                Some(l) => self.write(l.from, inputs, has_attr, s, budget),
+                Some(l) => self.write(l.from, l.output, inputs, has_attr, s, budget),
                 None => {
                     number(s, fallback);
                     Ok(())
@@ -694,11 +770,103 @@ impl AttrGraph {
                 }
                 s.push(')');
             }
+            NodeKind::ReadVector { object, path } => {
+                let o = object.ok_or_else(|| "a vector reader has no object".to_string())?;
+                let axis = AXES.get(output).ok_or_else(|| "no such output".to_string())?;
+                let full = format!("{path}.{axis}");
+                if !has_attr(o, &full) {
+                    return Err(format!("a vector reader reads {full:?}, which its object does not have"));
+                }
+                let _ = write!(s, "@{}.{full}", o.0);
+            }
+            NodeKind::VectorMath { op, a, b } => {
+                if output > 2 {
+                    return Err("no such output".into());
+                }
+                // Each part is written out of the inputs it needs: `a` is inputs 0..3, `b` 3..6.
+                let part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
+                let (i, j, k) = (output, (output + 1) % 3, (output + 2) % 3);
+                match op {
+                    VecOp::Add | VecOp::Subtract => {
+                        s.push('(');
+                        part(i, s, budget)?;
+                        s.push_str(if *op == VecOp::Add { " + " } else { " - " });
+                        part(3 + i, s, budget)?;
+                        s.push(')');
+                    }
+                    VecOp::Scale => {
+                        s.push('(');
+                        part(i, s, budget)?;
+                        s.push_str(" * ");
+                        part(3, s, budget)?;
+                        s.push(')');
+                    }
+                    VecOp::Cross => {
+                        // (a × b)_i = a_j b_k - a_k b_j
+                        s.push_str("((");
+                        part(j, s, budget)?;
+                        s.push_str(" * ");
+                        part(3 + k, s, budget)?;
+                        s.push_str(") - (");
+                        part(k, s, budget)?;
+                        s.push_str(" * ");
+                        part(3 + j, s, budget)?;
+                        s.push_str("))");
+                    }
+                    VecOp::Normalize => {
+                        // a_i / max(|a|, tiny), so zero stays zero.
+                        s.push('(');
+                        part(i, s, budget)?;
+                        s.push_str(" / max(sqrt(");
+                        for m in 0..3 {
+                            if m > 0 {
+                                s.push_str(" + ");
+                            }
+                            s.push_str("pow(");
+                            part(m, s, budget)?;
+                            s.push_str(", 2)");
+                        }
+                        s.push_str("), 0.000000001))");
+                    }
+                }
+            }
+            NodeKind::VectorMeasure { op, a, b } => {
+                let part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
+                match op {
+                    Measure::Length => {
+                        s.push_str("sqrt(");
+                        for m in 0..3 {
+                            if m > 0 {
+                                s.push_str(" + ");
+                            }
+                            s.push_str("pow(");
+                            part(m, s, budget)?;
+                            s.push_str(", 2)");
+                        }
+                        s.push(')');
+                    }
+                    Measure::Dot => {
+                        s.push('(');
+                        for m in 0..3 {
+                            if m > 0 {
+                                s.push_str(" + ");
+                            }
+                            part(m, s, budget)?;
+                            s.push_str(" * ");
+                            part(3 + m, s, budget)?;
+                        }
+                        s.push(')');
+                    }
+                }
+            }
             NodeKind::Driven { .. } => return Err("a driven node has no output".into()),
         }
         Ok(())
     }
 }
+
+/// The parts of a vector attribute, in output order.
+const AXES: [&str; 3] = ["x", "y", "z"];
 
 /// A number as formula text: finite, and in brackets when negative.
 fn number(s: &mut String, v: f64) {

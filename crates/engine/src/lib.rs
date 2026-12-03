@@ -137,6 +137,8 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod history_frame_tests;
+#[cfg(test)]
 mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
