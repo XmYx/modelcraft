@@ -123,8 +123,7 @@ fn make_real_gives_one_closed_mesh_and_keeps_the_parts_hidden() {
 #[test]
 fn ungroup_puts_the_parts_back_where_they_are() {
     let (mut d, g, cube, ball) = box_minus_sphere();
-    let mut t = Transform::default();
-    t.translation = Vec3::new(0.0, 3.0, 0.0);
+    let t = Transform { translation: Vec3::new(0.0, 3.0, 0.0), ..Transform::default() };
     d.execute(Command::SetTransform { id: g, transform: t }).unwrap();
     let world = d.scene.world_matrix(ball);
     d.execute(Command::LiveBool(LiveBoolCommand::Ungroup { id: cube })).unwrap();
