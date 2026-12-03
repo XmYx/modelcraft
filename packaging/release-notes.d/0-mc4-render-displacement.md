@@ -1,0 +1,1 @@
+- Materials can displace their surface at render time: switch on Properties ▸ Material ▸ Displacement and the painted height or a linked MaterialCraft material's height map moves the surface in renders, split finer where it is near the camera.

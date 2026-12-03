@@ -14,7 +14,7 @@ use egui::{Key, RichText};
 use modelcraft_render::drive::{Plan, Step, adaptive_of, drive};
 use modelcraft_render::pathtrace::{DenoiseMode, RenderSettings, RestirMode, SceneBuilder};
 use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions};
-use modelcraft_render::trace::{ExportOptions, Lighting, export_builder};
+use modelcraft_render::trace::{ExportOptions, Lighting, export_builder_report};
 
 use crate::app::ModelApp;
 use crate::theme;
@@ -359,8 +359,15 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let aspect = app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32;
     // Motion blur from the project's Render Settings, around the current frame.
     let shutter = app.doc.scene.render.shutter_interval(app.doc.scene.anim.frame);
-    let builder = match export_builder(&app.doc.scene, &mut app.doc.eval, &camera, &ExportOptions { lighting, aspect, shutter, ..ExportOptions::default() }) {
-        Ok(b) => b,
+    let options = ExportOptions { lighting, aspect, shutter, picture_height: app.render_view.height.clamp(16, 8192), ..ExportOptions::default() };
+    let builder = match export_builder_report(&app.doc.scene, &mut app.doc.eval, &camera, &options) {
+        Ok((b, report)) => {
+            if report.cap_hit() {
+                // The render goes on with less detail; the status bar says where.
+                app.status = crate::tlf!("Displacement detail reduced to stay under the triangle limit: {objects}", objects = report.capped.join(", "));
+            }
+            b
+        }
         Err(e) => {
             app.render_view.state = crate::tlf!("Render failed: {error}", error = e);
             return;

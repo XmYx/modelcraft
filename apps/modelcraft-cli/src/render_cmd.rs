@@ -7,13 +7,14 @@ use std::time::Instant;
 use modelcraft_engine::Document;
 use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, MAX_SHUTTER, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
 use modelcraft_render::batch;
+use modelcraft_render::displace::DisplacementReport;
 use modelcraft_render::drive::{Plan, drive};
 use modelcraft_render::pathtrace::AdaptiveSampling;
 use modelcraft_render::pathtrace::integrator::IntegratorSettings;
 use modelcraft_render::pathtrace::{DenoiseMode, RestirMode, RestirSettings};
 use modelcraft_render::pathtrace::{Film, RenderSettings, Scene, scenes};
 use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions};
-use modelcraft_render::trace::{ExportOptions, Lighting, export_scene, load_panorama, scene_bounds};
+use modelcraft_render::trace::{ExportOptions, Lighting, export_builder_report, load_panorama, scene_bounds};
 use modelcraft_render::{Camera, Projection};
 
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
@@ -581,6 +582,11 @@ pub fn view_and_light(d: &mut Document, args: &RenderArgs) -> Result<(Camera, Li
 
 /// The path tracer's scene for a document, seen by a camera that frames everything.
 pub fn document_scene(d: &mut Document, args: &RenderArgs) -> Result<Scene, String> {
+    document_scene_report(d, args).map(|(scene, _)| scene)
+}
+
+/// [`document_scene`] and what render-time displacement did, for the run's description.
+pub fn document_scene_report(d: &mut Document, args: &RenderArgs) -> Result<(Scene, DisplacementReport), String> {
     let (cam, lighting) = view_and_light(d, args)?;
     // Motion blur: `--motion-blur` or the project's shutter, around the document's frame.
     let mut config = d.scene.render.clone();
@@ -592,10 +598,26 @@ pub fn document_scene(d: &mut Document, args: &RenderArgs) -> Result<Scene, Stri
         ground: args.ground,
         aspect: args.width.max(1) as f32 / args.height.max(1) as f32,
         scene_camera: !args.no_camera,
+        picture_height: args.height.max(1),
         shutter: config.shutter_interval(d.scene.anim.frame),
         ..ExportOptions::default()
     };
-    export_scene(&d.scene, &mut d.eval, &cam, &options).map_err(|e| e.to_string())
+    let (builder, report) = export_builder_report(&d.scene, &mut d.eval, &cam, &options).map_err(|e| e.to_string())?;
+    Ok((builder.build(), report))
+}
+
+/// The `displacement` part of a run's description; `null` when nothing asked for displacement.
+pub fn displacement_json(report: &DisplacementReport) -> serde_json::Value {
+    if *report == DisplacementReport::default() {
+        return serde_json::Value::Null;
+    }
+    serde_json::json!({
+        "objects": report.objects,
+        "triangles": report.triangles,
+        "cap_hit": report.cap_hit(),
+        "capped": report.capped,
+        "skipped": report.skipped,
+    })
 }
 
 /// Render a range of frames of a document to numbered files.
@@ -765,18 +787,23 @@ pub fn run(source: &str, out: &str, args: &RenderArgs, load: impl FnOnce(&str) -
         }
         return run_frames(source, out, args, range, &mut load(source)?);
     }
-    let (scene, args) = match source.strip_prefix("builtin:") {
-        Some(name) => (builtin(name)?, args.clone()),
+    let (scene, displacement, args) = match source.strip_prefix("builtin:") {
+        Some(name) => (builtin(name)?, DisplacementReport::default(), args.clone()),
         None => {
             let mut d = load(source)?;
             // The project's saved cel shading and contour lines, under the command line's options.
             let args = args.with_project_styles(&d.scene.render);
-            (document_scene(&mut d, &args)?, args)
+            let (scene, report) = document_scene_report(&mut d, &args)?;
+            (scene, report, args)
         }
     };
     let build_seconds = t.elapsed().as_secs_f64();
     let triangles = scene.triangle_count();
-    finish(out, &args, render(scene, &args)?, triangles, build_seconds)
+    let mut described = finish(out, &args, render(scene, &args)?, triangles, build_seconds)?;
+    if let Some(map) = described.as_object_mut() {
+        map.insert("displacement".into(), displacement_json(&displacement));
+    }
+    Ok(described)
 }
 
 /// The picture formats the command writes.
