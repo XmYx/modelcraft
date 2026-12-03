@@ -2086,6 +2086,21 @@ impl Document {
         }
     }
 
+    /// [`Document::bake_points`] written as an Alembic archive (one mesh whose points are
+    /// sampled per frame), with the polygons of the object's mesh as it is now.
+    pub fn bake_points_abc(&mut self, id: ObjectId, start: f64, end: f64, step: f64, world: bool) -> Result<Vec<u8>, EngineError> {
+        let cache = self.bake_points(id, start, end, step, world)?;
+        let mesh = self.eval.evaluate(&self.scene, id).mesh;
+        let (mut counts, mut indices) = (Vec::with_capacity(mesh.face_count()), Vec::new());
+        for f in 0..mesh.face_count() as u32 {
+            let before = indices.len();
+            indices.extend(mesh.face_vertices(f));
+            counts.push((indices.len() - before) as u32);
+        }
+        let name = self.scene.get(id).map(|o| o.name.clone()).unwrap_or_else(|| "object".into());
+        cache.to_abc(&name, counts, indices).map_err(|e| EngineError::Invalid(e.to_string()))
+    }
+
     /// Write the UV layout of a mesh object as `.svg` or `.png`: the given object, or the first
     /// visible mesh that has UVs. `size` is the picture's side in pixels.
     pub fn export_uv_layout(&mut self, path: &Path, object: Option<ObjectId>, size: u32) -> Result<(), EngineError> {
