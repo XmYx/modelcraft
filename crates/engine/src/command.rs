@@ -505,6 +505,9 @@ pub enum Command {
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
+    /// Retopology on a reference surface: `{"cmd":"retopo","op":"face","reference":2,…}`
+    /// ([`crate::retopo::RetopoCommand`]).
+    Retopo(crate::retopo::RetopoCommand),
     /// Lights and cameras: `{"cmd":"stage","op":"add_light","kind":"spot"}` ([`crate::stage::StageCommand`]).
     Stage(crate::stage::StageCommand),
     /// Splines: `{"cmd":"spline","op":"add","kind":"circle"}` ([`crate::spline::SplineCommand`]).
@@ -531,6 +534,9 @@ pub enum Command {
     Pose(crate::pose::PoseCommand),
     /// File references: `{"cmd":"link","op":"add","path":"parts/wheel.glb"}` ([`crate::links::LinkCommand`]).
     Link(crate::links::LinkCommand),
+    /// Texture paint layers and strokes: `{"cmd":"texture_paint","op":"stroke",…}`
+    /// ([`crate::texture_paint::TexturePaintCommand`]).
+    TexturePaint(crate::texture_paint::TexturePaintCommand),
 }
 
 fn default_axis() -> u32 {
@@ -791,6 +797,7 @@ impl Command {
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
             Command::Parts(c) => c.label(),
+            Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),
             Command::Spline(c) => c.label(),
             Command::Variant(c) => c.label(),
@@ -799,6 +806,7 @@ impl Command {
             Command::AttrGraph(c) => c.label(),
             Command::Pose(c) => c.label(),
             Command::Link(c) => c.label(),
+            Command::TexturePaint(c) => c.label(),
         }
     }
 }

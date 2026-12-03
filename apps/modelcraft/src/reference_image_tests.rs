@@ -1,7 +1,6 @@
 //! Tests of reference images: a picture becomes a reference-only image plane at its aspect, out
 //! of renders, with the picture as its material's base colour, in one undo step.
 
-use modelcraft_engine::scene::Tag;
 use modelcraft_engine::scene::matgraph::NodeKind;
 
 use crate::ui_tests::harness;
@@ -27,7 +26,7 @@ fn a_picture_becomes_a_reference_only_image_plane_in_one_undo_step() {
     let o = h.state().doc.scene.get(id).unwrap().clone();
     assert_eq!(o.name, "front");
     assert!(o.template, "reference only: drawn, never picked");
-    assert!(o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false })), "kept out of renders");
+    assert!(o.tags.iter().any(|t| t.hides_from_renders()), "kept out of renders");
     assert!((o.transform.scale.x - 2.0).abs() < 1e-5, "as wide as the picture: {:?}", o.transform.scale);
     let graph = o.material.graph.as_ref().expect("a material graph");
     assert!(graph.nodes.iter().any(|n| matches!(&n.kind, NodeKind::Image { path } if path.ends_with("front.png"))));
