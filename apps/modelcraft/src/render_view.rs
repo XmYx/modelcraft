@@ -191,6 +191,7 @@ fn worker(
     device: Device,
     denoise: bool,
     view: modelcraft_engine::scene::stage::ViewTransform,
+    contours: modelcraft_engine::scene::stage::ContourConfig,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
@@ -208,9 +209,11 @@ fn worker(
             (true, false) => DenoiseMode::Svgf,
             (true, true) => DenoiseMode::Nfor,
         };
-        let pixels = match film.denoise(mode) {
-            Ok(image) if mode != DenoiseMode::Off => modelcraft_render::output::image_to_display(&image, 0.0, view),
-            _ => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
+        let filtered = film.denoise(mode).ok().filter(|_| mode != DenoiseMode::Off);
+        // The project's contour lines, drawn over the picture as finished renders draw them.
+        let pixels = match modelcraft_render::style::with_contours(film, filtered.as_deref(), &contours).or(filtered) {
+            Some(image) => modelcraft_render::output::image_to_display(&image, 0.0, view),
+            None => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
         };
         let label = match &step.gpu {
             Some(name) => crate::tlf!("GPU: {name}", name = name),
@@ -324,8 +327,11 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
-    // The view transform is drawn into the picture, so changing it redraws.
+    // The view transform is drawn into the picture, so changing it redraws; so do the styles.
     h = mix(h, app.doc.scene.render.view as u64);
+    for b in format!("{:?}{:?}", app.doc.scene.render.toon.sanitized(), app.doc.scene.render.contours.sanitized()).bytes() {
+        h = mix(h, u64::from(b));
+    }
     // So do the project's sampling settings, which the view renders with.
     let r = app.doc.scene.render.sanitized();
     for n in
@@ -351,7 +357,9 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
         },
     };
     let aspect = app.render_view.width.max(1) as f32 / app.render_view.height.max(1) as f32;
-    let builder = match export_builder(&app.doc.scene, &mut app.doc.eval, &camera, &ExportOptions { lighting, aspect, ..ExportOptions::default() }) {
+    // Motion blur from the project's Render Settings, around the current frame.
+    let shutter = app.doc.scene.render.shutter_interval(app.doc.scene.anim.frame);
+    let builder = match export_builder(&app.doc.scene, &mut app.doc.eval, &camera, &ExportOptions { lighting, aspect, shutter, ..ExportOptions::default() }) {
         Ok(b) => b,
         Err(e) => {
             app.render_view.state = crate::tlf!("Render failed: {error}", error = e);
@@ -363,6 +371,8 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     (settings.integrator.guiding, settings.integrator.adaptive_splitting) = (v.learn_light, v.learn_light);
     // The view accumulates passes on a still picture, which is what temporal reuse needs.
     settings.integrator.restir.mode = if v.resample_light { RestirMode::Viewport } else { RestirMode::Off };
+    // The project's toon shading (it replaces the estimators above while it is on).
+    settings.integrator.toon = modelcraft_render::style::toon(&app.doc.scene.render.toon);
     let target = v.samples.clamp(1, 1 << 20);
     // Adaptive sampling, the time limit and buckets come from the project's render settings.
     let config = &app.doc.scene.render;
@@ -370,10 +380,11 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     let plan = Plan { samples: target, ..Plan::of(config) };
     let cancel = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let view = app.doc.scene.render.view;
+    let (view, contours) = (app.doc.scene.render.view, app.doc.scene.render.contours);
     let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
-    let spawned = std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, view, c, s, repaint));
+    let spawned =
+        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, view, contours, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -419,7 +430,13 @@ pub(crate) fn save_image(app: &mut ModelApp, path: &Path) {
         };
         let passes: Vec<modelcraft_engine::scene::stage::Pass> =
             modelcraft_engine::scene::stage::Pass::ALL.into_iter().filter(|p| *p != modelcraft_engine::scene::stage::Pass::Beauty).collect();
-        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &modelcraft_render::output::ExrOptions::default()) {
+        let contours = app.doc.scene.render.contours;
+        let options = modelcraft_render::output::ExrOptions {
+            contour: modelcraft_render::style::coverage(&film, &contours),
+            contour_color: contours.sanitized().color,
+            ..modelcraft_render::output::ExrOptions::default()
+        };
+        app.status = match modelcraft_render::output::write_exr(path, &film, None, &passes, None, &options) {
             Ok(()) => crate::tlf!("Saved {file}", file = path.display()),
             Err(e) => crate::tlf!("Save failed: {error}", error = e),
         };

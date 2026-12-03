@@ -109,6 +109,8 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             lighting: job.lighting.clone(),
             aspect: config.width as f32 / config.height as f32,
             previous_world: Some(std::sync::Arc::new(crate::trace::world_matrices(&before))),
+            // Motion blur: the scene is also evaluated where the shutter opens and closes.
+            shutter: config.shutter_interval(f64::from(frame)),
             ..ExportOptions::default()
         };
         let mut eval = Evaluator::new();
@@ -120,6 +122,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             max_depth: config.bounces,
             max_bounces_by_lobe: config.lobe_bounces,
             clamp_indirect: config.clamp,
+            toon: crate::style::toon(&config.toon),
             ..IntegratorSettings::default()
         };
         let done = match render_planned(built, settings, &Plan::of(&config), job.device, cancel) {
@@ -142,7 +145,9 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             None
         };
         let rect = output::crop_rect(film.width, film.height, config.region);
-        let pixels = output::display_pixels(&film, filtered.as_deref(), config.exposure, config.view);
+        // The picture shown carries the contour lines the file does.
+        let drawn = crate::style::with_contours(&film, filtered.as_deref(), &config.contours);
+        let pixels = output::display_pixels(&film, drawn.as_deref().or(filtered.as_deref()), config.exposure, config.view);
         let picture = Picture {
             label: format!("Frame {frame} ({label})"),
             size: [rect.2, rect.3],
@@ -185,6 +190,25 @@ mod tests {
             .unwrap();
         s.edit(id).unwrap().transform = Transform::default();
         s
+    }
+
+    #[test]
+    fn the_frame_queue_blurs_moving_objects_over_the_shutter() {
+        let mut j = job(RenderConfig { width: 48, height: 32, samples: 8, frame_start: 1, frame_end: 1, ..Default::default() }, false);
+        let cube = j.scene.objects().first().map(|o| o.id).unwrap();
+        j.scene.set_key(cube, "translate.x", 0.0, Some(-3.0)).unwrap();
+        j.scene.set_key(cube, "translate.x", 2.0, Some(3.0)).unwrap();
+        let picture = |j: &Job| {
+            let mut out = Vec::new();
+            run(j, &AtomicBool::new(false), &Progress::default(), &mut |f| out.push(f.picture.pixels)).unwrap();
+            out.pop().unwrap()
+        };
+        let sharp = picture(&j);
+        j.config.shutter = 1.0;
+        let blurred = picture(&j);
+        assert_eq!(sharp.len(), blurred.len());
+        let differ = sharp.iter().zip(&blurred).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+        assert!(differ > 40, "the moving cube smears: {differ} bytes differ");
     }
 
     fn job(config: RenderConfig, write: bool) -> Job {
@@ -313,6 +337,41 @@ mod tests {
             let m = largest_motion(f);
             assert!(m > 0.1 && m < 32.0, "{}: {m}", f.display());
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_queue_renders_the_saved_styles_with_contour_layers() {
+        use modelcraft_scene::stage::{ContourConfig, OutputFormat, Pass, ToonConfig};
+        let dir = std::env::temp_dir().join(format!("mc-batch-toon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let styled = RenderConfig {
+            toon: ToonConfig { enabled: true, softness: 0.0, ..ToonConfig::default() },
+            contours: ContourConfig { enabled: true, color: [1.0, 0.0, 0.0], ..ContourConfig::default() },
+            ..small((0, 0), &dir.join("t.exr").display().to_string())
+        };
+        let shown = |config: RenderConfig| {
+            let mut out = Vec::new();
+            run(&job(config, false), &AtomicBool::new(false), &Progress::default(), &mut |f| out.push(f.picture)).unwrap();
+            out.remove(0)
+        };
+        let plain = shown(small((0, 0), ""));
+        let picture = shown(styled.clone());
+        assert_ne!(plain.pixels, picture.pixels);
+        // Red lines round the cube in the picture shown.
+        assert!(picture.pixels.chunks(4).any(|c| c[0] > 200 && c[1] < 40 && c[2] < 40), "a red contour pixel");
+        assert!(!plain.pixels.chunks(4).any(|c| c[0] > 200 && c[1] < 40 && c[2] < 40));
+        // The file: the picture with its lines and the lines as their own layer.
+        let files = run(
+            &job(RenderConfig { format: OutputFormat::Exr, passes: vec![Pass::Contour], ..styled }, true),
+            &AtomicBool::new(false),
+            &Progress::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        let part = craft_exr::decode::decode_part(&std::fs::read(&files[0]).unwrap(), 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
+        let lines = part.channels.iter().find(|c| c.name == "contour.A").unwrap().samples.to_f32();
+        assert!(lines.iter().any(|v| *v > 0.9) && lines.iter().all(|v| (0.0..=1.0).contains(v)));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -4,7 +4,7 @@
 //! `{"cmd":"stage","op":"add_light","kind":"spot"}`, `{"cmd":"stage","op":"set_camera","id":4,"camera":{"focal_length":85}}`
 
 use glam::{Quat, Vec3};
-use modelcraft_scene::stage::{CameraData, LightData, LightKind, RenderConfig};
+use modelcraft_scene::stage::{CameraData, LightData, LightKind, LinkMode, RenderConfig};
 use modelcraft_scene::{ObjectId, ObjectKind, Transform};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,16 @@ pub enum StageCommand {
     },
     /// Change a light's settings.
     SetLight { id: ObjectId, light: LightData },
+    /// Light linking: which objects a light reaches (`all`, `include` or `exclude` the listed
+    /// objects).
+    LinkLight {
+        id: ObjectId,
+        mode: String,
+        #[serde(default)]
+        objects: Vec<ObjectId>,
+    },
+    /// Put a light in a light group (empty: none).
+    SetLightGroup { id: ObjectId, group: String },
     /// Add a camera, at `transform` or in front of the origin looking at it.
     AddCamera {
         #[serde(default)]
@@ -38,6 +48,17 @@ pub enum StageCommand {
     },
     /// Change a camera's lens, film, clipping and focus.
     SetCamera { id: ObjectId, camera: CameraData },
+    /// Focus a camera (the render camera when `id` is left out) on a world `point` or on an
+    /// `object`'s origin: its focus distance becomes the distance to it along the camera's view
+    /// axis. One undo step; auto-key keys the focus distance like any other edit.
+    SetFocus {
+        #[serde(default)]
+        id: Option<ObjectId>,
+        #[serde(default)]
+        point: Option<[f32; 3]>,
+        #[serde(default)]
+        object: Option<ObjectId>,
+    },
     /// Choose the camera renders look through (`null`: the active viewport's view).
     SetRenderCamera {
         #[serde(default)]
@@ -56,8 +77,11 @@ impl StageCommand {
         match self {
             StageCommand::AddLight { kind, .. } => return format!("Add {kind} light"),
             StageCommand::SetLight { .. } => "Light settings",
+            StageCommand::LinkLight { .. } => "Light linking",
+            StageCommand::SetLightGroup { .. } => "Light group",
             StageCommand::AddCamera { .. } => "Add camera",
             StageCommand::SetCamera { .. } => "Camera settings",
+            StageCommand::SetFocus { .. } => "Set focus",
             StageCommand::SetRenderCamera { .. } => "Render camera",
             StageCommand::SetRenderSettings { .. } => "Render settings",
             StageCommand::SaveView { .. } => "Save view",
@@ -69,7 +93,11 @@ impl StageCommand {
     /// The objects the command changes, to check them for protection.
     pub(crate) fn targets(&self) -> Vec<ObjectId> {
         match self {
-            StageCommand::SetLight { id, .. } | StageCommand::SetCamera { id, .. } => vec![*id],
+            StageCommand::SetLight { id, .. }
+            | StageCommand::LinkLight { id, .. }
+            | StageCommand::SetLightGroup { id, .. }
+            | StageCommand::SetCamera { id, .. } => vec![*id],
+            StageCommand::SetFocus { id: Some(id), .. } => vec![*id],
             _ => vec![],
         }
     }
@@ -97,6 +125,14 @@ pub fn default_camera_transform() -> Transform {
     Transform { translation: eye, rotation: Quat::from_rotation_x(pitch), ..Transform::default() }
 }
 
+/// The focus distance that puts `point` in focus for camera `id`: its distance along the camera's
+/// view axis. `None` for a point behind the camera (or too close to focus on), or no camera.
+pub fn focus_distance_to(scene: &modelcraft_scene::Scene, id: ObjectId, point: Vec3) -> Option<f32> {
+    let (p, _) = scene.camera_view(id)?;
+    let d = (point - p.eye).dot(p.forward.normalize_or_zero());
+    (point.is_finite() && d.is_finite() && d >= 1e-3).then_some(d.min(1e6))
+}
+
 fn scene_name(doc: &Document, name: &Option<String>, fallback: &str) -> String {
     let base = name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(fallback);
     doc.scene.unique_name(base)
@@ -115,6 +151,24 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
             ObjectKind::Light { light: slot } => *slot = light.sanitized(),
             _ => return Err(EngineError::Invalid("that object is not a light".into())),
         },
+        StageCommand::LinkLight { id, mode, objects } => {
+            let mode = LinkMode::from_id(mode).ok_or_else(|| EngineError::Invalid(format!("no link mode {mode:?}: all, include or exclude")))?;
+            if let Some(missing) = objects.iter().find(|o| doc.scene.get(**o).is_none()) {
+                return Err(EngineError::Invalid(format!("there is no object {}", missing.0)));
+            }
+            match &mut doc.scene.edit(*id)?.kind {
+                ObjectKind::Light { light } => {
+                    light.link = mode;
+                    light.link_objects = if mode == LinkMode::All { Vec::new() } else { objects.iter().copied().filter(|o| o != id).collect() };
+                    *light = light.sanitized();
+                }
+                _ => return Err(EngineError::Invalid("that object is not a light".into())),
+            }
+        }
+        StageCommand::SetLightGroup { id, group } => match &mut doc.scene.edit(*id)?.kind {
+            ObjectKind::Light { light } => light.group = modelcraft_scene::stage::group_name(group),
+            _ => return Err(EngineError::Invalid("that object is not a light".into())),
+        },
         StageCommand::AddCamera { name, parent, transform } => {
             let name = scene_name(doc, name, "Camera");
             let id = doc.scene.add(name, ObjectKind::Camera { camera: CameraData::default() }, *parent)?;
@@ -125,6 +179,31 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
             ObjectKind::Camera { camera: slot } => *slot = camera.sanitized(),
             _ => return Err(EngineError::Invalid("that object is not a camera".into())),
         },
+        StageCommand::SetFocus { id, point, object } => {
+            let cam = id.or(doc.scene.render.camera).ok_or_else(|| EngineError::Invalid("name a camera: the project has no render camera".into()))?;
+            if doc.scene.camera_data(cam).is_none() {
+                return Err(EngineError::Invalid("only a camera object has a focus".into()));
+            }
+            let target = match (point, object) {
+                (Some(p), None) => Vec3::from_array(*p),
+                (None, Some(o)) => {
+                    if doc.scene.get(*o).is_none() {
+                        return Err(EngineError::Invalid(format!("no object {}", o.0)));
+                    }
+                    doc.scene.world_matrix(*o).transform_point3(Vec3::ZERO)
+                }
+                _ => return Err(EngineError::Invalid("focus on either a point or an object".into())),
+            };
+            let distance = focus_distance_to(&doc.scene, cam, target)
+                .ok_or_else(|| EngineError::Invalid("that point is behind the camera or too close to focus on".into()))?;
+            match &mut doc.scene.edit(cam)?.kind {
+                ObjectKind::Camera { camera } => {
+                    camera.focus_distance = distance;
+                    *camera = camera.sanitized();
+                }
+                _ => return Err(EngineError::Invalid("only a camera object has a focus".into())),
+            }
+        }
         StageCommand::SetRenderCamera { id } => {
             if let Some(id) = id
                 && doc.scene.camera_data(*id).is_none()
@@ -166,17 +245,23 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_light", "Add a light: kind (point, spot, area, sun, dome), name?, parent?, transform?; it shines along its own -Z"),
     (
         "set_light",
-        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights)}",
+        "Change a light: id, light {kind, color [r,g,b], intensity, size, height, spread, softness, image?, shape (rectangle, disk, sphere; area lights), link (all, include, exclude), link_objects [ids], group}",
     ),
+    ("link_light", "Light linking: id, mode (all, include, exclude), objects [ids]: the light reaches only, or all but, the listed objects"),
+    ("set_light_group", "Put a light in a light group (its own picture in an EXR with the light_groups pass): id, group (empty: none)"),
     ("add_camera", "Add a camera looking along its own -Z: name?, parent?, transform?"),
     (
         "set_camera",
         "Change a camera: id, camera {focal_length (mm), sensor_width, sensor_height, near, far, focus_distance, f_stop (0: no blur), orthographic, ortho_height, blades (0 round, 3-16), blade_rotation (degrees), distortion (-0.5..0.5, + barrel), white_balance (kelvin, 6500 neutral)}",
     ),
+    (
+        "set_focus",
+        "Focus a camera on a world point or an object's origin (its focus distance becomes the distance along its view axis): id? (default the render camera), point [x,y,z] | object",
+    ),
     ("set_render_camera", "Choose the camera renders look through: id? (none: the viewport's view)"),
     (
         "set_render_settings",
-        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output, adaptive (stop quiet pixels early), noise_threshold (relative error, 0.0001 to 1), min_samples, time_limit (seconds, 0 none), buckets (render tile by tile), bucket_size (16 to 4096 pixels), bucket_order (spiral, rows)}",
+        "Change the project's render settings: config {camera?, width, height, samples, bounces, lobe_bounces [diffuse, glossy, transmission], clamp (0 none), frame_start, frame_end, frame_step, format (png, exr), exr_half (16-bit colour layers), exr_parts (one part per layer), passes [albedo, normal, depth, motion, variance], region? [left, top, right, bottom], denoise, exposure, view (standard, film), output, adaptive (stop quiet pixels early), noise_threshold (relative error, 0.0001 to 1), min_samples, time_limit (seconds, 0 none), buckets (render tile by tile), bucket_size (16 to 4096 pixels), bucket_order (spiral, rows), shutter (motion blur, fraction of a frame, 0 off, up to 1), shutter_offset (centred, opening)}",
     ),
     ("save_view", "Keep a viewport camera under a name, replacing one of that name: view {name, target [x,y,z], yaw, pitch, distance, fov_y, orthographic}"),
     ("remove_view", "Forget a saved view: name"),

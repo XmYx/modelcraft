@@ -144,7 +144,7 @@ fn films_are_checked_when_they_arrive() {
     film.object_id[2] = 42;
     film.object_id[11] = u32::MAX;
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 12 + 15 * 116);
+    assert_eq!(bytes.len(), 16 + 15 * 116);
     assert_eq!(decode_film(&bytes).unwrap(), film);
     // Per-pixel sample counts (adaptive sampling) travel with the film; counts beyond the film's
     // samples, or more odd samples than samples, are refused.
@@ -155,7 +155,7 @@ fn films_are_checked_when_they_arrive() {
     assert_eq!((back.alpha[3], back.object_id[11], back.emission[14]), (7.0, u32::MAX, [4.0, 0.0, 1.0]));
     assert_eq!((back.count(3), back.odd_count(3), back.total_samples()), (3, 1, adaptive.total_samples()));
     // The counts follow the twelve images (25 numbers, the alpha sum and the object ID a pixel).
-    let counts_at = 12 + 15 * 108;
+    let counts_at = 16 + 15 * 108;
     let mut greedy = encode_film(&adaptive);
     greedy[counts_at..counts_at + 4].copy_from_slice(&10u32.to_le_bytes());
     assert!(decode_film(&greedy).is_err());
@@ -179,6 +179,34 @@ fn films_are_checked_when_they_arrive() {
     poisoned.depth[2] = f32::NEG_INFINITY;
     let back = decode_film(&encode_film(&poisoned)).unwrap();
     assert_eq!((back.sum[0], back.depth[2]), ([0.0, 0.0, 1.0], 0.0));
+    // Light groups travel with their names, together with the counts, the light passes, alpha and
+    // object IDs; a film that lies about how many groups it has is refused.
+    let mut grouped = film.clone();
+    grouped.set_light_groups(&["key".to_string(), "rim é".to_string()]);
+    grouped.light_groups[1].sum[3] = [0.5, 1.0, 2.0];
+    // With per-pixel counts too (adaptive sampling stopped pixel 3 early).
+    let mut counts = vec![9; 15];
+    let mut odd = vec![4; 15];
+    counts[3] = 5;
+    odd[3] = 2;
+    grouped.set_counts(counts, odd).unwrap();
+    let bytes = encode_film(&grouped);
+    assert_eq!(bytes.len(), 16 + (4 + 3) + (4 + 6) + 15 * (116 + 2 * 12));
+    let back = decode_film(&bytes).unwrap();
+    assert_eq!((back.count(3), back.odd_count(3), back.count(0)), (5, 2, 9));
+    assert_eq!((back.alpha[3], back.object_id[2], back.diffuse[2], back.light_groups[1].sum[3]), (7.0, 42, [0.25, 0.5, 0.75], [0.5, 1.0, 2.0]));
+    assert_eq!(back.light_groups[1].name, "rim é");
+    assert_eq!(back, grouped);
+    let mut lying = bytes.clone();
+    lying[12..16].copy_from_slice(&3u32.to_le_bytes());
+    assert!(decode_film(&lying).is_err());
+    lying[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode_film(&lying).is_err());
+    let frame = Message::Film(Box::new(grouped.clone()));
+    let mut wire = Vec::new();
+    frame.write(&mut wire).unwrap();
+    let back = Message::read(&mut std::io::Cursor::new(&wire), &Limits { job_bytes: 0, film_pixels: 15 }).unwrap();
+    assert_eq!(back, frame);
 
     assert!(same_token(b"abc", b"abc") && same_token(b"", b""));
     assert!(!same_token(b"abc", b"abd") && !same_token(b"abc", b"ab") && !same_token(b"", b"a") && !same_token(b"a\0", b"a"));

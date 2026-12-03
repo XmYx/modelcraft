@@ -88,6 +88,52 @@ fn subsurface_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Ob
     }
 }
 
+/// How the render places and filters the material's image maps (a linked `.mcmat`'s, the node
+/// graph's and painted ones): texture coordinates or three projections along the world axes
+/// (with their size and how sharply they meet), and whether maps seen small read smaller copies.
+/// Each change is one `SetMaterial` command.
+pub fn map_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
+    use modelcraft_engine::scene::{MapFilter, MapProjection};
+    let maps = obj.material.maps;
+    ui.label(egui::RichText::new(tl!("Image maps")).strong());
+    ui.horizontal(|ui| {
+        ui.label(tl!("Projection"));
+        for (value, name) in [(MapProjection::Uv, tl!("UV")), (MapProjection::Triplanar, tl!("Triplanar"))] {
+            if ui.radio(maps.projection == value, name).clicked() && maps.projection != value {
+                let mut m = obj.material.clone();
+                m.maps.projection = value;
+                app.run(Command::SetMaterial { id, material: m });
+            }
+        }
+    });
+    let triplanar = maps.projection == MapProjection::Triplanar;
+    type MapField = fn(&mut Material) -> &mut f32;
+    let fields: [(String, MapField, std::ops::RangeInclusive<f32>, f64); 2] = [
+        (tl!("Triplanar scale"), |m| &mut m.maps.triplanar_scale, modelcraft_engine::scene::MAP_SCALE_RANGE, 0.01),
+        (tl!("Blend sharpness"), |m| &mut m.maps.triplanar_sharpness, modelcraft_engine::scene::MAP_SHARPNESS_RANGE, 0.1),
+    ];
+    for (name, field, range, speed) in fields {
+        let mut m = obj.material.clone();
+        ui.horizontal(|ui| {
+            ui.label(name.clone());
+            let r = ui.add_enabled(triplanar, egui::DragValue::new(field(&mut m)).speed(speed).max_decimals(4).range(range));
+            set_name(ui, &r, name);
+            let mm = m.clone();
+            commit_edit(app, &r, |o| o.material = mm.clone(), || Command::SetMaterial { id, material: mm.clone() }, id);
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.label(tl!("Filtering"));
+        for (value, name) in [(MapFilter::Mipmapped, tl!("Mipmapped")), (MapFilter::Bilinear, tl!("Bilinear"))] {
+            if ui.radio(maps.filter == value, name).clicked() && maps.filter != value {
+                let mut m = obj.material.clone();
+                m.maps.filter = value;
+                app.run(Command::SetMaterial { id, material: m });
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::ModelApp;
@@ -129,5 +175,57 @@ mod tests {
         h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         h.run();
         assert!(h.state().doc.scene.get(id).unwrap().material.transmission < after, "undo steps back");
+    }
+
+    #[test]
+    fn image_map_settings_are_named_and_set_from_the_keyboard() {
+        use modelcraft_engine::scene::{MapFilter, MapProjection, Material};
+        let ctx = egui::Context::default();
+        let mut app = ModelApp::with_context(&ctx, Cli::default());
+        let id = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
+        // The settings show for a material with maps: one linked from MaterialCraft here.
+        let linked = Material { linked: Some("tiles.mcmat".into()), ..Material::default() };
+        app.doc.execute(Command::SetMaterial { id, material: linked }).unwrap();
+        app.select_only(id);
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1500.0, 950.0))
+            .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+        h.run();
+        h.get_by_label("Material").click();
+        h.run();
+        let role = |h: &Harness<'static, ModelApp>, label: &str, role: egui::accesskit::Role| {
+            h.get_all_by_label(label).filter(|n| n.accesskit_node().role() == role).count()
+        };
+        for label in ["UV", "Triplanar", "Mipmapped", "Bilinear"] {
+            assert_eq!(role(&h, label, egui::accesskit::Role::RadioButton), 1, "{label} is one named radio button");
+        }
+        for label in ["Triplanar scale", "Blend sharpness"] {
+            assert_eq!(role(&h, label, egui::accesskit::Role::SpinButton), 1, "{label} is one named spin button");
+        }
+        let maps = |h: &Harness<'static, ModelApp>| h.state().doc.scene.get(id).unwrap().material.maps;
+        // Choose triplanar from the keyboard: focus the radio button and press Space.
+        h.get_all_by_label("Triplanar").find(|n| n.accesskit_node().role() == egui::accesskit::Role::RadioButton).expect("the Triplanar radio button").focus();
+        h.run();
+        h.key_press(Key::Space);
+        h.run();
+        assert_eq!(maps(&h).projection, MapProjection::Triplanar);
+        // Raise the scale with the arrow key: each step is a command.
+        h.get_all_by_label("Triplanar scale").find(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton).expect("the scale field").focus();
+        h.run();
+        for _ in 0..5 {
+            h.key_press(Key::ArrowUp);
+            h.run();
+        }
+        assert!(maps(&h).triplanar_scale > 1.0, "scale after five steps: {}", maps(&h).triplanar_scale);
+        h.get_all_by_label("Bilinear").find(|n| n.accesskit_node().role() == egui::accesskit::Role::RadioButton).expect("the Bilinear radio button").focus();
+        h.run();
+        h.key_press(Key::Space);
+        h.run();
+        assert_eq!(maps(&h).filter, MapFilter::Bilinear);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(maps(&h).filter, MapFilter::Mipmapped, "undo steps back");
+        assert_eq!(maps(&h).projection, MapProjection::Triplanar, "one step only");
     }
 }

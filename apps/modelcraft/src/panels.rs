@@ -140,7 +140,13 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::BoolParts(o));
                 }
             });
-            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
+            ui.menu_button(tl!("Paint"), |ui| {
+                crate::texture_paint_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    action_button(app, ui, Action::MatPaint(o));
+                }
+            });
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -436,6 +442,12 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
                 for o in crate::paint_ui::ALL {
                     if ui.button(Action::Paint(o).label()).clicked() {
                         app.act(&ctx, Action::Paint(o));
+                    }
+                }
+                ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    if ui.button(Action::MatPaint(o).label()).clicked() {
+                        app.act(&ctx, Action::MatPaint(o));
                     }
                 }
                 ui.separator();
@@ -998,6 +1010,9 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         {
             crate::assets_ui::import_materialx(app, id, &p);
         }
+        if obj.material.linked.is_some() || obj.material.graph.is_some() {
+            crate::material_ui::map_rows(app, ui, id, &obj);
+        }
     });
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object) {
@@ -1264,6 +1279,7 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
         if r.clicked() {
             target = Some(i as isize + 1);
         }
+        history_menu(ui, &r, i as isize + 1, &mut target);
     }
     for (k, l) in undone.iter().enumerate() {
         let r = ui.add(egui::Button::selectable(false, RichText::new(format!("{}. {}", n + k + 1, l)).color(theme::text_dim())).frame_when_inactive(false));
@@ -1271,6 +1287,7 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
         if r.clicked() {
             target = Some((n + k + 1) as isize);
         }
+        history_menu(ui, &r, (n + k + 1) as isize, &mut target);
     }
     if let Some(t) = target {
         let delta = t - n as isize;
@@ -1279,6 +1296,33 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
             app.act(&ctx, a);
         }
     }
+}
+
+/// A history row's context menu: go to that step, or one step back or forward.
+fn history_menu(ui: &egui::Ui, r: &egui::Response, step: isize, target: &mut Option<isize>) {
+    crate::context_menu::attach(ui, r, |ui| {
+        if ui.button(tl!("Go to This Step")).clicked() {
+            *target = Some(step);
+            ui.close();
+        }
+        if ui.button(tl!("Go to the Step Before")).clicked() {
+            *target = Some((step - 1).max(0));
+            ui.close();
+        }
+    });
+}
+
+/// The context menu of a button that runs `a`: run it, and put it on or take it off the Quick Bar.
+pub(crate) fn action_menu(app: &mut ModelApp, ui: &egui::Ui, r: &egui::Response, a: Action) {
+    crate::context_menu::attach(ui, r, |ui| {
+        crate::context_menu::entry(app, ui, a);
+        ui.separator();
+        let on = crate::shelf::contains(app, a);
+        if ui.button(if on { tl!("Remove from the Quick Bar") } else { tl!("Add to the Quick Bar") }).clicked() {
+            crate::shelf::toggle(app, a);
+            ui.close();
+        }
+    });
 }
 
 // ---------------------------------------------------------------- brushes and paint
@@ -1294,6 +1338,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
             if r.clicked() {
                 app.act(&ctx, a);
             }
+            action_menu(app, ui, &r, a);
             if n % 2 == 1 {
                 ui.end_row();
             }
@@ -1395,8 +1440,11 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    crate::matpaint_ui::pane(app, ui);
     ui.separator();
     crate::texture_paint_ui::pane(app, ui);
+    ui.separator();
+    crate::projection_paint_ui::pane(app, ui);
 }
 
 // ---------------------------------------------------------------- dialogs

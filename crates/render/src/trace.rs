@@ -9,10 +9,12 @@
 use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
-use craft_render_core::{Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, Scene as TraceScene, SceneBuilder, SceneError};
+use craft_render_core::{
+    Camera as TraceCamera, Light as TraceLight, LightLink, LinkCap, Material as TraceMaterial, MeshData, MeshKey, Scene as TraceScene, SceneBuilder, SceneError,
+};
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
-use modelcraft_scene::stage::{AreaShape, LightKind, Placement};
+use modelcraft_scene::stage::{AreaShape, LightData, LightKind, LinkMode, Placement};
 use modelcraft_scene::{Evaluator, ObjectId, ObjectKind, Scene};
 use std::sync::Arc;
 
@@ -49,11 +51,23 @@ pub struct ExportOptions {
     /// World matrices of the objects in the previous frame ([`world_matrices`]), for the motion
     /// image: an object whose matrix changed is given its motion. `None`: nothing moved.
     pub previous_world: Option<Arc<std::collections::HashMap<ObjectId, Mat4>>>,
+    /// Motion blur: the frames (fractional) at which the shutter opens and closes
+    /// ([`modelcraft_scene::stage::RenderConfig::shutter_interval`]). The scene itself is the one
+    /// at the frame rendered. `None`: no motion blur.
+    pub shutter: Option<(f64, f64)>,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 16.0 / 9.0, scene_camera: true, previous_world: None }
+        ExportOptions {
+            lighting: Lighting::Studio,
+            ground: true,
+            linked_materials: true,
+            aspect: 16.0 / 9.0,
+            scene_camera: true,
+            previous_world: None,
+            shutter: None,
+        }
     }
 }
 
@@ -69,6 +83,136 @@ fn to_previous(options: &ExportOptions, id: ObjectId, now: Mat4) -> Option<Mat4>
     let before = options.previous_world.as_ref()?.get(&id)?;
     let m = *before * now.inverse();
     (m.is_finite() && !m.abs_diff_eq(Mat4::IDENTITY, 1e-6)).then_some(m)
+}
+
+/// Moments of the shutter at which object placements are read; each object keeps the fewest of
+/// them (2, 3 or all 5) that follow its path closely enough.
+const SHUTTER_SAMPLES: usize = 5;
+/// The key subsets tried, fewest first.
+const KEY_SETS: [&[usize]; 3] = [&[0, 4], &[0, 2, 4], &[0, 1, 2, 3, 4]];
+
+/// The scene at the moments of an open shutter (motion blur): every object's world matrix at
+/// [`SHUTTER_SAMPLES`] moments, and the scene when the shutter opens and closes, whose meshes
+/// are evaluated for deformation.
+struct ShutterKeys {
+    worlds: Vec<std::collections::HashMap<ObjectId, Mat4>>,
+    open: Scene,
+    close: Scene,
+    eval: Evaluator,
+}
+
+/// One moment of a moving mesh: its world matrix and, when it deforms, its shape then.
+type Key = (Mat4, Option<MeshData>);
+
+impl ShutterKeys {
+    fn new(scene: &Scene, render: bool, open: f64, close: f64) -> Option<ShutterKeys> {
+        if !(open.is_finite() && close.is_finite() && close > open) {
+            return None;
+        }
+        let at = |t: f64| {
+            let mut s = scene.clone();
+            s.set_frame(t);
+            s
+        };
+        let times: Vec<f64> = (0..SHUTTER_SAMPLES).map(|j| open + (close - open) * j as f64 / (SHUTTER_SAMPLES - 1) as f64).collect();
+        let mut scenes: Vec<Scene> = times.iter().map(|t| at(*t)).collect();
+        let worlds = scenes.iter().map(world_matrices).collect();
+        let close = scenes.pop()?;
+        let open = scenes.into_iter().next()?;
+        Some(ShutterKeys { worlds, open, close, eval: if render { Evaluator::for_render() } else { Evaluator::new() } })
+    }
+
+    /// Object `id`'s matrix at every sample, or `None` when one is missing.
+    fn matrices(&self, id: ObjectId) -> Option<Vec<Mat4>> {
+        self.worlds.iter().map(|w| w.get(&id).copied().filter(|m| m.is_finite())).collect()
+    }
+
+    /// Its shape when the shutter opens and closes, when it deforms in between and keeps its
+    /// triangles (`centre` is its shape at the frame); otherwise `None` (with a note when the
+    /// triangles change, which leaves its deformation unblurred).
+    fn deformation(&mut self, id: ObjectId, centre: &MeshData) -> Option<(MeshData, MeshData)> {
+        let a = self.eval.evaluate(&self.open, id).mesh;
+        let b = self.eval.evaluate(&self.close, id).mesh;
+        if Arc::ptr_eq(&a, &b) {
+            return None;
+        }
+        let (a, b) = (trace_mesh(&a), trace_mesh(&b));
+        let same = |m: &MeshData| m.indices == centre.indices && m.positions.len() == centre.positions.len();
+        if !(same(&a) && same(&b)) {
+            log::info!("object {}: its triangles change while the shutter is open, so its deformation is not blurred", id.0);
+            return None;
+        }
+        (a.positions != centre.positions || b.positions != centre.positions).then_some((a, b))
+    }
+
+    /// The keys of object `id` (shape `centre` at the frame, local bounds `lo..hi`) placed by
+    /// `local` in its object: `None` when it neither moves nor deforms.
+    fn keys(&mut self, id: ObjectId, centre: &MeshData, local: Mat4, (lo, hi): (Vec3, Vec3), deforms: bool) -> Option<Vec<Key>> {
+        let mats: Vec<Mat4> = self.matrices(id)?.into_iter().map(|m| m * local).collect();
+        let shape = if deforms { self.deformation(id, centre) } else { None };
+        let first = *mats.first()?;
+        let moves = mats.iter().any(|m| *m != first);
+        if !moves && shape.is_none() {
+            return None;
+        }
+        let set = if moves { pick_keys(&mats, lo, hi) } else { KEY_SETS[0] };
+        Some(
+            set.iter()
+                .map(|j| {
+                    let t = *j as f32 / (SHUTTER_SAMPLES - 1) as f32;
+                    let mesh = shape.as_ref().map(|(a, b)| MeshData {
+                        positions: a.positions.iter().zip(&b.positions).map(|(p, q)| p.lerp(*q, t)).collect(),
+                        normals: a
+                            .normals
+                            .as_ref()
+                            .zip(b.normals.as_ref())
+                            .map(|(na, nb)| na.iter().zip(nb).map(|(x, y)| [0, 1, 2].map(|c| x[c].lerp(y[c], t))).collect()),
+                        ..a.clone()
+                    });
+                    (mats.get(*j).copied().unwrap_or(Mat4::IDENTITY), mesh)
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The fewest keys among [`KEY_SETS`] whose straight-line steps keep the corners of the box
+/// `lo..hi` within half a percent of its size of where `mats` put them at the other samples.
+fn pick_keys(mats: &[Mat4], lo: Vec3, hi: Vec3) -> &'static [usize] {
+    let corners: Vec<Vec3> =
+        (0..8).map(|k| Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z })).collect();
+    let size = mats.get(SHUTTER_SAMPLES / 2).map_or(0.0, |m| (m.transform_point3(hi) - m.transform_point3(lo)).length());
+    let tolerance = 0.005 * size.max(1e-3);
+    for set in KEY_SETS {
+        let fits = set.windows(2).all(|w| {
+            let (a, b) = (w[0], w[1]);
+            (a + 1..b).all(|j| {
+                let f = (j - a) as f32 / (b - a) as f32;
+                let (Some(ma), Some(mb), Some(mj)) = (mats.get(a), mats.get(b), mats.get(j)) else { return false };
+                corners.iter().all(|c| (ma.transform_point3(*c).lerp(mb.transform_point3(*c), f) - mj.transform_point3(*c)).length() <= tolerance)
+            })
+        });
+        if fits {
+            return set;
+        }
+    }
+    KEY_SETS[KEY_SETS.len() - 1]
+}
+
+/// Add a mesh still or, with keys, moving (see [`SceneBuilder::add_moving_mesh`]).
+fn add_keyed(b: &mut SceneBuilder, data: &MeshData, world: Mat4, keys: Option<&[Key]>, material: u32) -> Result<u32, SceneError> {
+    match keys {
+        Some(keys) => {
+            let refs: Vec<MeshKey<'_>> = keys.iter().map(|(m, d)| MeshKey { transform: *m, mesh: d.as_ref() }).collect();
+            let before = b.motion_refused();
+            let object = b.add_moving_mesh(data, &refs, material)?;
+            if b.motion_refused() > before {
+                log::warn!("motion blur: the scene has too many moving triangles; one moving object renders still");
+            }
+            Ok(object)
+        }
+        None => b.add_mesh(data, world, material),
+    }
 }
 
 /// Triangles with auto-smoothed corner normals, as the viewport shades them, and the mesh's
@@ -366,7 +510,7 @@ pub fn compile_graph(
 }
 
 /// An image of a graph's map for the path tracer.
-fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
+pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
     let values: Vec<f32> = map.rgb.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
     Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()).ok()
 }
@@ -484,7 +628,25 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         emission_color: Vec3::from_array(m.emission),
         emission_luminance: m.emission_strength,
         geometry_opacity: m.base_color[3],
+        map_sampling: trace_map_sampling(&m.maps),
         ..TraceMaterial::default()
+    }
+}
+
+/// The path tracer's projection and filtering for a material's map settings.
+pub fn trace_map_sampling(maps: &modelcraft_scene::MapSettings) -> craft_render_core::material::MapSampling {
+    use craft_render_core::material::{MapFilter, MapProjection, MapSampling};
+    MapSampling {
+        projection: match maps.projection {
+            modelcraft_scene::MapProjection::Uv => MapProjection::Uv,
+            modelcraft_scene::MapProjection::Triplanar => MapProjection::Triplanar,
+        },
+        triplanar_scale: maps.triplanar_scale,
+        triplanar_sharpness: maps.triplanar_sharpness,
+        filter: match maps.filter {
+            modelcraft_scene::MapFilter::Mipmapped => MapFilter::Mipmapped,
+            modelcraft_scene::MapFilter::Bilinear => MapFilter::Bilinear,
+        },
     }
 }
 
@@ -602,20 +764,78 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
-fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
-    let mut converted = trace_material(&object.material);
+pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+    full_slot_material(object, 0, options, b)
+}
+
+/// [`full_material`] of one surface-material slot of an object (0: its own material).
+fn full_slot_material(object: &modelcraft_scene::Object, slot: u32, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+    let material = object.slot_material(slot);
+    let mut converted = trace_material(material);
     if options.linked_materials
-        && let Some(path) = &object.material.linked
+        && let Some(path) = &material.linked
         && let Err(e) = apply_linked(path, b, &mut converted)
     {
         log::warn!("linked material {path}: {e}; rendering its plain parameters");
     }
-    if let Some(graph) = &object.material.graph
+    if let Some(graph) = &material.graph
         && let Err(e) = apply_graph(graph, options.linked_materials, b, &mut converted)
     {
         log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
     }
     converted
+}
+
+/// The triangles of [`trace_mesh`] split by the surface-material slot of the face each comes
+/// from, in increasing slot order, each part with only the points it uses. A mesh without
+/// painted materials is one part of slot 0.
+pub fn slot_parts(m: &PolyMesh, data: MeshData) -> Vec<(u32, MeshData)> {
+    let (_, owner) = m.triangulate();
+    if !m.has_materials() || owner.len() != data.indices.len() {
+        return vec![(0, data)];
+    }
+    let mut by_slot: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    for (t, f) in owner.iter().enumerate() {
+        by_slot.entry(m.material(*f)).or_default().push(t);
+    }
+    by_slot
+        .into_iter()
+        .map(|(slot, tris)| {
+            let mut remap: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+            let mut part = MeshData {
+                positions: Vec::new(),
+                indices: Vec::with_capacity(tris.len()),
+                normals: data.normals.as_ref().map(|_| Vec::with_capacity(tris.len())),
+                uvs: data.uvs.as_ref().map(|_| Vec::with_capacity(tris.len())),
+            };
+            for t in tris {
+                let Some(tri) = data.indices.get(t) else { continue };
+                let local = tri.map(|i| {
+                    *remap.entry(i).or_insert_with(|| {
+                        part.positions.push(data.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO));
+                        (part.positions.len() - 1) as u32
+                    })
+                });
+                part.indices.push(local);
+                if let (Some(out), Some(src)) = (&mut part.normals, &data.normals) {
+                    out.push(src.get(t).copied().unwrap_or([Vec3::ZERO; 3]));
+                }
+                if let (Some(out), Some(src)) = (&mut part.uvs, &data.uvs) {
+                    out.push(src.get(t).copied().unwrap_or([Vec2::ZERO; 3]));
+                }
+            }
+            (slot, part)
+        })
+        .collect()
+}
+
+/// Give a render object what the scene object's Render tag says: which rays see it, whether it is
+/// a matte, and its object ID (the tag's, else `fallback_id`, so all clones of one generator
+/// share one ID).
+fn apply_render_tag(b: &mut SceneBuilder, scene: &Scene, id: ObjectId, object: u32, fallback_id: u32) {
+    let (camera, reflections, shadows, matte, tag_id) = scene.render_visibility(id);
+    b.set_object_visibility(object, craft_render_core::ObjectVisibility { camera, secondary: reflections, shadows, matte });
+    b.set_object_id(object, if tag_id != 0 { tag_id } else { fallback_id });
 }
 
 /// Build the scene the path tracer renders. Call `Document::sync_sculpt` first so an open sculpt
@@ -633,21 +853,38 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
+    let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval.is_render(), open, close));
+    // The render objects each scene object became, for light linking.
+    let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };
         let mesh = eval.evaluate(scene, id).mesh;
         if mesh.face_count() == 0 {
             continue;
         }
-        let mut converted = full_material(object, options, &mut b);
-        if let Some(paint) = scene.paint(id) {
-            crate::paint_maps::apply(paint, &object.material, &mut b, &mut converted);
-        }
-        let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
-        let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;
-        if let Some(m) = to_previous(options, id, world) {
-            b.set_object_motion(object, m);
+        // One mesh per surface-material slot painted on it, each with its slot's material. All of
+        // an object's parts take one object ID, the first part's, so the ID pass shows one object.
+        // Motion blur keys each part; a deformation is blurred only on an object of one part (a
+        // part's triangles cannot be matched against the whole shape at the shutter's ends).
+        let parts = slot_parts(&mesh, trace_mesh(&mesh));
+        let whole = parts.len() == 1;
+        let mut first: Option<u32> = None;
+        for (slot, part) in parts {
+            let mut converted = full_slot_material(object, slot, options, &mut b);
+            // Texture paint layers lie over every region's material.
+            if let Some(paint) = scene.paint(id) {
+                crate::paint_maps::apply(paint, object.slot_material(slot), &mut b, &mut converted);
+            }
+            let material = b.add_material(converted)?;
+            let keys = shutter.as_mut().and_then(|k| k.keys(id, &part, Mat4::IDENTITY, mesh.bounds(), whole));
+            let added = add_keyed(&mut b, &part, world, keys.as_deref(), material)?;
+            objects.entry(id).or_default().push(added);
+            let id_of_first = *first.get_or_insert(added);
+            apply_render_tag(&mut b, scene, id, added, id_of_first.saturating_add(1));
+            if let Some(m) = to_previous(options, id, world) {
+                b.set_object_motion(added, m);
+            }
         }
     }
     // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
@@ -677,8 +914,23 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         // colour map) the way the viewport does.
         let converted = full_material(owner, options, &mut b);
         let material = b.add_material(converted.clone())?;
+        // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
+        let mut first_clone: Option<u32> = None;
         let data = trace_mesh(&inst.source);
+        // Each clone is still a copy of its source here (until the path tracer instances them):
+        // refuse a generator that cannot fit before copying any of it, and say which one.
+        let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
+        if b.triangle_count().saturating_add(copies) > craft_render_core::scene::MAX_TRIANGLES {
+            log::warn!(
+                "{}: {} clones of {} triangles are too many for the path tracer until it renders clones as instances; use fewer clones or a lighter source",
+                object.name,
+                inst.clones.instances.len(),
+                inst.source.triangle_count()
+            );
+            return Err(SceneError::TooManyTriangles);
+        }
         let world = scene.world_matrix(id);
+        let bounds = inst.source.bounds();
         // Particles drawn as cards turn to face the render camera.
         let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
@@ -700,9 +952,18 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
+            // Motion blur: clones move with their generator (their own placement as at the frame).
+            // Cards face the camera at every key too.
+            let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, c.matrix, bounds, false)).map(|keys| match turn {
+                Some(t) => keys.into_iter().map(|(m, d)| (modelcraft_scene::sim::facing(m, t), d)).collect(),
+                None => keys,
+            });
             let placed = world * c.matrix;
             let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
-            let object = b.add_mesh(&data, placed, m)?;
+            let object = add_keyed(&mut b, &data, placed, keys.as_deref(), m)?;
+            objects.entry(id).or_default().push(object);
+            let shared = *first_clone.get_or_insert(object.saturating_add(1));
+            apply_render_tag(&mut b, scene, id, object, shared);
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);
@@ -751,8 +1012,11 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             b.add_mesh(&quad(pos - u * half - v * half, v * (2.0 * half), u * (2.0 * half)), Mat4::IDENTITY, key)?;
         }
     }
-    add_scene_lights(&mut b, scene, &scene_lights, options)?;
+    add_scene_lights(&mut b, scene, &scene_lights, options, &objects)?;
     b.set_camera(export_camera(scene, camera, options));
+    if let Some(k) = &shutter {
+        b.set_shutter_cameras(export_camera(&k.open, camera, options), export_camera(&k.close, camera, options));
+    }
     Ok(b)
 }
 
@@ -775,25 +1039,63 @@ fn scaled(image: &Image, power: Vec3) -> Image {
 /// circle by under a percent (the inscribed polygon's area is 0.25 % short at 64).
 const AREA_SEGMENTS: u32 = 64;
 
+/// A light object's link and group for the renderer: its listed scene objects become the render
+/// objects they were exported as (objects that render nothing drop out). Over the engine's caps
+/// the link or group is dropped with a warning.
+fn light_tag(b: &mut SceneBuilder, name: &str, light: &LightData, objects: &std::collections::HashMap<ObjectId, Vec<u32>>) -> craft_render_core::LightTag {
+    let listed = || light.link_objects.iter().filter_map(|o| objects.get(o)).flatten().copied().collect::<Vec<u32>>();
+    let link = match light.link {
+        LinkMode::All => LightLink::All,
+        LinkMode::Include => LightLink::Include(listed()),
+        LinkMode::Exclude => LightLink::Exclude(listed()),
+    };
+    let (tag, capped) = b.light_tag(&light.group, &link);
+    for cap in capped {
+        match cap {
+            LinkCap::TooManyGroups => {
+                log::warn!("{name}: more than {} light groups; its light is in none", craft_render_core::MAX_LIGHT_GROUPS)
+            }
+            LinkCap::TooManyLinkedLights => {
+                log::warn!("{name}: more than {} linked lights; it lights every object", craft_render_core::MAX_LINKED_LIGHTS)
+            }
+        }
+    }
+    tag
+}
+
 /// The scene's light objects as engine lights: points, spots and suns as analytic lights, an area
-/// light as a glowing rectangle, disk or sphere, a dome as the environment.
-fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], options: &ExportOptions) -> Result<(), SceneError> {
+/// light as a glowing rectangle, disk or sphere, a dome as the environment. Each carries its light
+/// link and group (`objects`: the render objects each scene object became).
+fn add_scene_lights(
+    b: &mut SceneBuilder,
+    scene: &Scene,
+    lights: &[ObjectId],
+    options: &ExportOptions,
+    objects: &std::collections::HashMap<ObjectId, Vec<u32>>,
+) -> Result<(), SceneError> {
     for id in lights {
-        let Some(ObjectKind::Light { light }) = scene.get(*id).map(|o| &o.kind) else { continue };
+        let Some(object) = scene.get(*id) else { continue };
+        let ObjectKind::Light { light } = &object.kind else { continue };
         let light = light.sanitized();
+        let tag = light_tag(b, &object.name, &light, objects);
         let power = light.power();
         let world = scene.world_matrix(*id);
         let place = Placement::of(world);
         match light.kind {
-            LightKind::Point => b.add_light(TraceLight::Point { position: place.eye, intensity: power })?,
-            LightKind::Spot => b.add_light(TraceLight::Spot {
-                position: place.eye,
-                direction: place.forward,
-                intensity: power,
-                cone_angle: (light.spread * 0.5).to_radians(),
-                blend: light.softness,
-            })?,
-            LightKind::Sun => b.add_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() })?,
+            LightKind::Point => b.add_tagged_light(TraceLight::Point { position: place.eye, intensity: power }, tag)?,
+            LightKind::Spot => b.add_tagged_light(
+                TraceLight::Spot {
+                    position: place.eye,
+                    direction: place.forward,
+                    intensity: power,
+                    cone_angle: (light.spread * 0.5).to_radians(),
+                    blend: light.softness,
+                },
+                tag,
+            )?,
+            LightKind::Sun => {
+                b.add_tagged_light(TraceLight::Sun { direction: -place.forward, irradiance: power, angular_radius: (light.size * 0.5).to_radians() }, tag)?
+            }
             LightKind::Area => {
                 let flat = light.shape == AreaShape::Rectangle;
                 if power.max_element() <= 0.0 || light.size <= 0.0 || (flat && light.height <= 0.0) {
@@ -809,18 +1111,21 @@ fn add_scene_lights(b: &mut SceneBuilder, scene: &Scene, lights: &[ObjectId], op
                     AreaShape::Disk => disk(Vec3::ZERO, Vec3::NEG_Z, light.size * 0.5, AREA_SEGMENTS),
                     AreaShape::Sphere => uv_sphere(Vec3::ZERO, light.size * 0.5, AREA_SEGMENTS, AREA_SEGMENTS / 2),
                 };
-                b.add_mesh(&mesh, world, material)?;
+                let panel = b.add_mesh(&mesh, world, material)?;
+                b.set_object_light(panel, tag);
             }
             LightKind::Sky => {
                 // The sun comes from where the object's arrow points away from.
                 let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
                 let tint = Vec3::from_array(light.color);
                 b.set_environment_map(scaled(&sky.bake(256), tint), 0.0);
+                b.set_environment_tag(tag);
                 if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
-                    b.add_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius })?;
+                    b.add_tagged_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius }, tag)?;
                 }
             }
             LightKind::Dome => {
+                b.set_environment_tag(tag);
                 let picture = light.image.as_deref().filter(|_| options.linked_materials).and_then(|path| match load_panorama(path) {
                     Ok(image) => Some(image),
                     Err(e) => {
@@ -848,6 +1153,29 @@ mod sample_mcmat_tests;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_render_tag_reaches_the_path_tracer_as_visibility_and_an_object_id() {
+        use modelcraft_scene::{ObjectKind, Primitive, Source, Tag};
+        let mut scene = Scene::default();
+        let add = |scene: &mut Scene, name: &str| {
+            let primitive = Primitive::default_of("cube").unwrap();
+            scene.add(name, ObjectKind::Mesh { source: Source::Primitive { primitive }, steps: Vec::new() }, None).unwrap()
+        };
+        let plain = add(&mut scene, "Plain");
+        let tagged = add(&mut scene, "Tagged");
+        scene.edit(tagged).unwrap().tags.push(Tag::Render { visible: true, camera: false, reflections: true, shadows: false, matte: true, object_id: 7 });
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        let t = export_scene(&scene, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+        let order = renderable(&scene);
+        let (p, q) = (order.iter().position(|i| *i == plain).unwrap() as u32, order.iter().position(|i| *i == tagged).unwrap() as u32);
+        let v = t.visibility_of(q);
+        assert!(!v.camera && v.secondary && !v.shadows && v.matte, "{v:?}");
+        assert_eq!(t.id_of(q), 7);
+        let v = t.visibility_of(p);
+        assert!(v.camera && v.secondary && v.shadows && !v.matte, "an untagged object is seen everywhere");
+        assert_eq!(t.id_of(p), p + 1, "an untagged object is numbered by its order");
+    }
 
     /// An OpenEXR panorama is read as linear colour; a damaged or oversized one is an error.
     #[test]
@@ -947,6 +1275,59 @@ mod tests {
     }
 
     #[test]
+    fn motion_blur_exports_moving_objects_at_the_shutters_ends_and_leaves_still_ones() {
+        let opts = |shutter| ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), shutter, ..ExportOptions::default() };
+        let export = |s: &Scene, shutter| export_scene(s, &mut Evaluator::new(), &Camera::default(), &opts(shutter)).unwrap();
+        // Nothing animated: a shutter changes nothing.
+        let still = cube_scene();
+        assert!(export(&still, Some((4.5, 5.5))).motion.is_none());
+        // The cube slides along x from frame 0 to 10; at frame 5 the shutter is open a frame.
+        let mut s = cube_scene();
+        let cube = renderable(&s)[0];
+        s.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        s.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        s.set_frame(5.0);
+        assert!(export(&s, None).motion.is_none(), "no shutter, no motion blur");
+        let blurred = export(&s, Some((4.5, 5.5)));
+        let m = blurred.motion.as_ref().expect("the cube moves");
+        assert_eq!(m.tris.len(), 12);
+        assert!((2..=5).contains(&m.bvh.keys));
+        let x = |s: &Scene, f: f64| {
+            let mut s = s.clone();
+            s.set_frame(f);
+            s.world_matrix(cube).w_axis.x
+        };
+        let travel = x(&s, 5.5) - x(&s, 4.5);
+        assert!(travel > 0.1, "{travel}");
+        for slot in 0..m.bvh.triangle_count() {
+            let (a, b) = (m.bvh.corners_at(slot, 0.0).unwrap(), m.bvh.corners_at(slot, 1.0).unwrap());
+            for c in 0..3 {
+                let d = b[c] - a[c];
+                assert!((d.x - travel).abs() < 1e-3 && d.y.abs() < 1e-4 && d.z.abs() < 1e-4, "{d:?} against {travel}");
+            }
+        }
+        // The middle of the shutter is the frame itself.
+        assert!((blurred.bounds.max.x - still_bounds_max(&s) - travel * 0.5).abs() < 1e-3);
+        // Hostile intervals are no blur.
+        for bad in [(5.5, 4.5), (f64::NAN, 5.0), (5.0, f64::INFINITY), (5.0, 5.0)] {
+            assert!(export(&s, Some(bad)).motion.is_none(), "{bad:?}");
+        }
+    }
+
+    fn still_bounds_max(s: &Scene) -> f32 {
+        export_scene(
+            s,
+            &mut Evaluator::new(),
+            &Camera::default(),
+            &ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), ..ExportOptions::default() },
+        )
+        .unwrap()
+        .bounds
+        .max
+        .x
+    }
+
+    #[test]
     fn exports_visible_surfaces_with_materials_ground_and_light() {
         let scene = cube_scene();
         let mut eval = Evaluator::new();
@@ -971,6 +1352,40 @@ mod tests {
         assert!(c[0] > 2.0 * c[1] && c[0] > 0.05, "{c:?}");
         let mean = mean_rgb(&img);
         assert!(mean[1] > 0.05 && mean[1] < 2.0, "{mean:?}");
+    }
+
+    #[test]
+    fn painted_surface_materials_render_on_their_own_triangles() {
+        use modelcraft_scene::{Step, StepOp, SurfaceMaterial};
+        let mut scene = cube_scene();
+        let cube = scene.objects()[0].id;
+        let gold = Material { base_color: [1.0, 0.8, 0.1, 1.0], metallic: 1.0, roughness: 0.2, ..Material::default() };
+        let glow = Material { base_color: [0.1, 0.2, 1.0, 1.0], emission: [0.1, 0.2, 1.0], emission_strength: 2.0, ..Material::default() };
+        let o = scene.edit(cube).unwrap();
+        o.surface_materials = vec![SurfaceMaterial { name: "Gold".into(), material: gold }, SurfaceMaterial { name: "Glow".into(), material: glow }];
+        if let ObjectKind::Mesh { steps, .. } = &mut o.kind {
+            steps.push(Step { id: 900, enabled: true, op: StepOp::FillMaterial { faces: vec![0, 1], slot: 1 } });
+            steps.push(Step { id: 901, enabled: true, op: StepOp::FillMaterial { faces: vec![4], slot: 2 } });
+        }
+        let mut eval = Evaluator::new();
+        let mesh = eval.evaluate(&scene, cube).mesh;
+        let mut cam = Camera::default();
+        cam.frame(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let t = export_scene(&scene, &mut eval, &cam, &ExportOptions::default()).unwrap();
+        assert_eq!(t.triangle_count(), 16);
+        // Three cube materials (own, gold, glow), the ground and the key light.
+        assert_eq!(t.materials.len(), 5);
+        let count = |pred: &dyn Fn(&TraceMaterial) -> bool| t.tri_material.iter().filter(|m| t.materials.get(**m as usize).is_some_and(pred)).count();
+        assert_eq!(count(&|m| m.base_metalness == 1.0), 4, "faces 0 and 1 are gold");
+        assert_eq!(count(&|m| m.emission_luminance == 2.0), 2, "face 4 glows");
+        // The gold triangles are exactly the ones of faces 0 and 1.
+        let gold_tris: Vec<[Vec3; 3]> =
+            t.positions.iter().zip(&t.tri_material).filter(|(_, m)| t.materials[**m as usize].base_metalness == 1.0).map(|(p, _)| *p).collect();
+        for tri in gold_tris {
+            let c = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let near = (0..6u32).min_by(|a, b| mesh.face_center(*a).distance(c).total_cmp(&mesh.face_center(*b).distance(c))).unwrap();
+            assert!(near == 0 || near == 1, "a gold triangle on face {near}");
+        }
     }
 
     #[test]
@@ -1241,6 +1656,53 @@ mod tests {
         match render(100.0, true) {
             Some(gpu) => assert!((gpu - cpu).abs() < 0.03 * cpu, "gpu {gpu} cpu {cpu}"),
             None => eprintln!("skipped the GPU half: no adapter on this machine; the CPU reference covers the formula"),
+        }
+    }
+
+    /// Light linking and light groups from the scene's light objects to the renderer, on the CPU
+    /// and the GPU: a spot kept off the floor adds nothing to it, a point light in another group
+    /// lights it, and the groups add up to the picture.
+    #[test]
+    fn light_links_and_groups_reach_the_renderer_on_cpu_and_gpu() {
+        use modelcraft_scene::Transform;
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut scene = spot_scene(100.0);
+        let floor = scene.objects().iter().find(|o| o.name == "Floor").map(|o| o.id).unwrap();
+        let lamp = scene.lights()[0];
+        if let ObjectKind::Light { light } = &mut scene.edit(lamp).unwrap().kind {
+            light.link = LinkMode::Exclude;
+            light.link_objects = vec![floor];
+            light.group = "key".into();
+        }
+        let fill = scene.add("Fill", ObjectKind::Light { light: LightData { group: "fill".into(), ..LightData::of(LightKind::Point) } }, None).unwrap();
+        scene.edit(fill).unwrap().transform = Transform { translation: Vec3::new(0.5, 2.0, 0.0), ..Transform::default() };
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let t = export_scene(&scene, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.links.group_names, ["key", "fill"]);
+        assert_eq!(t.links.object_mask, vec![1], "the floor (render object 0) is kept from the first linked light");
+        let settings = RenderSettings { width: 16, height: 16, ..RenderSettings::default() };
+        let check = |f: &craft_render_core::Film, what: &str| {
+            assert_eq!(f.light_groups.len(), 2, "{what}");
+            let total = |sums: &[[f32; 3]]| sums.iter().map(|p| f64::from(p[1])).sum::<f64>();
+            let (key, fill, all) = (total(&f.light_groups[0].sum), total(&f.light_groups[1].sum), total(&f.sum));
+            assert_eq!(key, 0.0, "{what}: the spot does not light the floor");
+            assert!(fill > 0.0 && (fill - all).abs() < 1e-3 * all, "{what}: fill {fill} against the picture {all}");
+        };
+        let cpu = render_image(Arc::new(t.clone()), settings, 16).unwrap();
+        check(&cpu, "cpu");
+        let _turn = crate::gpu::test_turn();
+        match craft_render_gpu::GpuContext::new() {
+            Some(ctx) => {
+                let mut r = craft_render_gpu::GpuRenderer::new(&ctx, &t, settings).unwrap();
+                r.render(&ctx, 16).unwrap();
+                let g = r.film(&ctx).unwrap();
+                check(&g, "gpu");
+                let (gm, cm) =
+                    (g.light_groups[1].sum.iter().map(|p| f64::from(p[1])).sum::<f64>(), cpu.light_groups[1].sum.iter().map(|p| f64::from(p[1])).sum::<f64>());
+                assert!((gm - cm).abs() < 0.05 * cm, "gpu {gm} cpu {cm}");
+            }
+            None => eprintln!("skipped the GPU half: no adapter on this machine"),
         }
     }
 

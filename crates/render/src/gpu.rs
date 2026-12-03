@@ -5,6 +5,7 @@ use wgpu::util::DeviceExt;
 
 use crate::buffers::{LineVertex, MeshData, MeshVertex};
 use crate::hair_gpu::HairDraw;
+use crate::view_maps::{PackedMap, Slot};
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -110,26 +111,30 @@ impl Target {
     }
 }
 
-/// The instance ranges of `draws` that go out as one draw call: consecutive draws sharing the
-/// same uploaded mesh and texture. Every draw is in exactly one range, in order.
-pub fn batches(draws: &[DrawItem<'_>]) -> Vec<std::ops::Range<u32>> {
-    let same = |a: &DrawItem<'_>, b: &DrawItem<'_>| {
-        std::ptr::eq(a.mesh, b.mesh)
-            && match (a.texture, b.texture) {
-                (None, None) => true,
-                (Some(x), Some(y)) => std::ptr::eq(x, y),
-                _ => false,
-            }
-    };
+/// The runs of equal neighbours in `keys`: every index is in exactly one range, in order.
+pub fn runs<K: PartialEq>(keys: &[K]) -> Vec<std::ops::Range<u32>> {
     let mut out: Vec<std::ops::Range<u32>> = Vec::new();
-    for (i, d) in draws.iter().enumerate() {
+    for (i, k) in keys.iter().enumerate() {
         let i = i as u32;
         match out.last_mut() {
-            Some(run) if draws.get(run.start as usize).is_some_and(|first| same(first, d)) => run.end = i + 1,
+            Some(run) if keys.get(run.start as usize).is_some_and(|first| first == k) => run.end = i + 1,
             _ => out.push(i..i + 1),
         }
     }
     out
+}
+
+/// What two draws must share to go out in one call: the uploaded mesh and every map of the
+/// texture set (a draw without a set samples the neutral texels, as a set with no maps does).
+fn batch_key(d: &DrawItem<'_>) -> (usize, TextureSetKey) {
+    (std::ptr::from_ref(d.mesh) as usize, d.texture.map_or_else(TextureSetKey::default, |t| t.key))
+}
+
+/// The instance ranges of `draws` that go out as one draw call: consecutive draws sharing the
+/// same uploaded mesh and the same maps in every texture slot. Every draw is in exactly one
+/// range, in order.
+pub fn batches(draws: &[DrawItem<'_>]) -> Vec<std::ops::Range<u32>> {
+    runs(&draws.iter().map(batch_key).collect::<Vec<_>>())
 }
 
 /// One mesh to draw.
@@ -142,30 +147,96 @@ pub struct DrawItem<'a> {
     pub patch_tint: bool,
     /// Draw a checker from the UVs instead of the colour (needs UVs on the mesh).
     pub uv_checker: bool,
+    /// Roughness when the texture set has no roughness map (a map replaces it, as in the path
+    /// tracer).
     pub roughness: f32,
-    /// A colour texture multiplied into the colour through the mesh's UVs (`None`: plain colour).
+    /// Metalness when the texture set has no metallic map.
+    pub metallic: f32,
+    /// Emitted radiance (linear colour × strength) when the texture set has no emission map.
+    pub emission: [f32; 3],
+    /// The material's maps (`None`: plain numbers): base colour multiplied into the colour,
+    /// roughness, metallic, a tangent-space normal map and emission, sampled through the mesh's
+    /// UVs. The studio look shades with them.
     pub texture: Option<&'a GpuTexture>,
 }
 
-fn new_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+fn new_texture(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("viewport texture"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }
 
+/// The texture format of a slot: sRGB for colours, plain for numbers and normals.
+fn slot_format(slot: Slot) -> wgpu::TextureFormat {
+    if slot.srgb() { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }
+}
+
+/// The binding of a slot's texture in the texture set (binding 1 is the sampler).
+fn slot_binding(slot: Slot) -> u32 {
+    match slot {
+        Slot::BaseColor => 0,
+        Slot::Roughness => 2,
+        Slot::Metallic => 3,
+        Slot::Normal => 4,
+        Slot::Emission => 5,
+    }
+}
+
 /// Largest side of a viewport texture.
 pub const MAX_TEXTURE_SIDE: u32 = 4096;
 
-/// A colour picture uploaded for the viewport, sampled with the mesh's UVs (repeating).
+/// Tells texture sets apart for [`batches`]: the id of the map in each [`Slot`] (0: none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextureSetKey(pub [u64; 5]);
+
+static NEXT_MAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One map uploaded for one slot of a texture set ([`Renderer::map`]).
+pub struct GpuMap {
+    slot: Slot,
+    view: wgpu::TextureView,
+    scale: f32,
+    id: u64,
+}
+
+impl GpuMap {
+    pub fn slot(&self) -> Slot {
+        self.slot
+    }
+
+    /// Never shared by two uploads.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+/// A draw's textures, sampled with the mesh's UVs (repeating): a map or the neutral texel in
+/// every [`Slot`], bound together ([`Renderer::texture_set`]).
 pub struct GpuTexture {
     bind: wgpu::BindGroup,
+    key: TextureSetKey,
+    /// Which slots hold a map, by [`Slot::index`].
+    has: [bool; 5],
+    /// The emission map's peak radiance.
+    emission_scale: f32,
+}
+
+impl GpuTexture {
+    pub fn key(&self) -> TextureSetKey {
+        self.key
+    }
+
+    /// Whether the set has a map in `slot`.
+    pub fn has(&self, slot: Slot) -> bool {
+        self.has.get(slot.index()).copied().unwrap_or(false)
+    }
 }
 
 pub struct Frame<'a> {
@@ -225,6 +296,40 @@ struct DrawU {
     model: [[f32; 4]; 4],
     color: [f32; 4],
     flags: [f32; 4],
+    /// x: metalness, y: 1 when the set has a normal map.
+    pbr: [f32; 4],
+    /// rgb: emitted radiance (the emission map's scale when it has one).
+    emission: [f32; 4],
+}
+
+/// A number in 0..=1 (anything else, NaN included, is clamped or 0).
+fn unit(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Largest emitted radiance a draw passes on.
+const MAX_EMISSION: f32 = 1.0e4;
+
+/// What the shader reads for one mesh draw: a map in a slot replaces the draw's number there.
+fn draw_values(d: &DrawItem<'_>) -> DrawU {
+    let has = |slot: Slot| d.texture.is_some_and(|t| t.has(slot));
+    let emission = if has(Slot::Emission) {
+        [d.texture.map_or(1.0, |t| t.emission_scale); 3]
+    } else {
+        d.emission.map(|e| if e.is_finite() { e.clamp(0.0, MAX_EMISSION) } else { 0.0 })
+    };
+    DrawU {
+        model: d.model.to_cols_array_2d(),
+        color: d.color,
+        flags: [
+            f32::from(u8::from(d.selected)),
+            f32::from(u8::from(d.show_mask)),
+            if d.uv_checker { 2.0 } else { f32::from(u8::from(d.patch_tint)) },
+            if has(Slot::Roughness) { 1.0 } else { unit(d.roughness) },
+        ],
+        pbr: [if has(Slot::Metallic) { 1.0 } else { unit(d.metallic) }, f32::from(u8::from(has(Slot::Normal))), 0.0, 0.0],
+        emission: [emission[0], emission[1], emission[2], 0.0],
+    }
 }
 
 pub struct Renderer {
@@ -244,14 +349,21 @@ pub struct Renderer {
     instance_buf: wgpu::Buffer,
     instance_bg: wgpu::BindGroup,
     instance_cap: u64,
+    /// Mesh draws the last frame left out because the device's storage binding could not hold them.
+    dropped: u64,
     line_buf: Option<(wgpu::Buffer, u64)>,
     overlay_buf: Option<(wgpu::Buffer, u64)>,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// One white texel: what an untextured draw samples (written on the first render).
-    white: GpuTexture,
+    /// The neutral texels a slot without a map samples (written on the first render): white
+    /// (sRGB) and the flat normal.
     white_texture: wgpu::Texture,
-    white_ready: bool,
+    flat_texture: wgpu::Texture,
+    white_view: wgpu::TextureView,
+    flat_view: wgpu::TextureView,
+    neutral_ready: bool,
+    /// The set of a draw without maps.
+    neutral: GpuTexture,
     look: Look,
 }
 
@@ -289,25 +401,31 @@ impl Renderer {
             bind_group_layouts: &[Some(&cam_layout), Some(&draw_layout)],
             immediate_size: 0,
         });
+        let texture_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        // A texture per slot (base colour, roughness, metallic, normal, emission) and one sampler.
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("texture layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                texture_entry(slot_binding(Slot::BaseColor)),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                texture_entry(slot_binding(Slot::Roughness)),
+                texture_entry(slot_binding(Slot::Metallic)),
+                texture_entry(slot_binding(Slot::Normal)),
+                texture_entry(slot_binding(Slot::Emission)),
             ],
         });
         let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -412,8 +530,16 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let white_texture = new_texture(device, 1, 1);
-        let white = Self::make_texture(device, white_texture.clone(), &texture_layout, &sampler);
+        let white_texture = new_texture(device, 1, 1, slot_format(Slot::BaseColor));
+        let flat_texture = new_texture(device, 1, 1, slot_format(Slot::Normal));
+        let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let flat_view = flat_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let neutral = GpuTexture {
+            bind: Self::bind_set(device, &texture_layout, &sampler, Slot::ALL.map(|s| if s == Slot::Normal { &flat_view } else { &white_view })),
+            key: TextureSetKey::default(),
+            has: [false; 5],
+            emission_scale: 1.0,
+        };
         Renderer {
             mesh_pipe,
             line_pipe,
@@ -430,44 +556,78 @@ impl Renderer {
             instance_buf,
             instance_bg,
             instance_cap: 64,
+            dropped: 0,
             line_buf: None,
             overlay_buf: None,
             texture_layout,
             sampler,
-            white,
             white_texture,
-            white_ready: false,
+            flat_texture,
+            white_view,
+            flat_view,
+            neutral_ready: false,
+            neutral,
             look: Look::Studio,
         }
     }
 
-    fn make_texture(device: &wgpu::Device, texture: wgpu::Texture, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler) -> GpuTexture {
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("texture"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
-            ],
-        });
-        GpuTexture { bind }
+    /// A bind group of one view per slot (in [`Slot::ALL`] order) and the sampler.
+    fn bind_set(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, views: [&wgpu::TextureView; 5]) -> wgpu::BindGroup {
+        let mut entries: Vec<wgpu::BindGroupEntry<'_>> = Slot::ALL
+            .iter()
+            .zip(views)
+            .map(|(slot, view)| wgpu::BindGroupEntry { binding: slot_binding(*slot), resource: wgpu::BindingResource::TextureView(view) })
+            .collect();
+        entries.push(wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) });
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("texture set"), layout, entries: &entries })
     }
 
-    /// Upload an sRGB RGBA8 picture of `width` × `height` (rows from the top); `None` when the
-    /// size is out of range or the bytes do not match it.
-    pub fn texture(&self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> Option<GpuTexture> {
-        if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE || rgba.len() != (width * height * 4) as usize {
+    /// Upload `map` for `slot` (RGBA8, the first row at `v = 0`: see [`crate::view_maps`]);
+    /// `None` when its size is out of range, the bytes do not match it or its scale is not a
+    /// positive number.
+    pub fn map(&self, device: &wgpu::Device, queue: &wgpu::Queue, slot: Slot, map: &PackedMap) -> Option<GpuMap> {
+        let (width, height) = (map.width, map.height);
+        if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
             return None;
         }
-        let texture = new_texture(device, width, height);
+        let bytes = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if map.texels.len() != bytes || !map.scale.is_finite() || map.scale <= 0.0 {
+            return None;
+        }
+        let texture = new_texture(device, width, height, slot_format(slot));
         queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            rgba,
+            &map.texels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
-        Some(Self::make_texture(device, texture, &self.texture_layout, &self.sampler))
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Some(GpuMap { slot, view, scale: map.scale.min(MAX_EMISSION), id: NEXT_MAP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) })
+    }
+
+    /// A draw's texture set from the maps in `maps` (by [`Slot::index`]); an empty slot, or a map
+    /// made for another slot, samples the neutral texel.
+    pub fn texture_set(&self, device: &wgpu::Device, maps: [Option<&GpuMap>; 5]) -> GpuTexture {
+        let fitting: [Option<&GpuMap>; 5] = std::array::from_fn(|i| maps.get(i).copied().flatten().filter(|m| m.slot.index() == i));
+        let views: [&wgpu::TextureView; 5] = std::array::from_fn(|i| match fitting.get(i).copied().flatten() {
+            Some(m) => &m.view,
+            None if i == Slot::Normal.index() => &self.flat_view,
+            None => &self.white_view,
+        });
+        GpuTexture {
+            bind: Self::bind_set(device, &self.texture_layout, &self.sampler, views),
+            key: TextureSetKey(fitting.map(|m| m.map_or(0, |m| m.id))),
+            has: fitting.map(|m| m.is_some()),
+            emission_scale: fitting.get(Slot::Emission.index()).copied().flatten().map_or(1.0, |m| m.scale),
+        }
+    }
+
+    /// Upload an sRGB RGBA8 picture of `width` × `height` (the first row at `v = 0`) as a texture
+    /// set with only a base colour; `None` when the size is out of range or the bytes do not
+    /// match it.
+    pub fn texture(&self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> Option<GpuTexture> {
+        let map = self.map(device, queue, Slot::BaseColor, &PackedMap { width, height, texels: rgba.to_vec(), scale: 1.0 })?;
+        Some(self.texture_set(device, [Some(&map), None, None, None, None]))
     }
 
     fn draw_buffer(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, stride: u64, cap: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -490,6 +650,11 @@ impl Renderer {
             }],
         });
         (buf, bg)
+    }
+
+    /// Mesh draws the last frame left out because they did not fit the device's storage binding.
+    pub fn dropped_draws(&self) -> u64 {
+        self.dropped
     }
 
     fn instance_buffer(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -535,39 +700,34 @@ impl Renderer {
 
     /// Render a frame into `target` and submit it.
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &Target, frame: &Frame<'_>) {
-        if !self.white_ready {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.white_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                &[255, 255, 255, 255],
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
-                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            );
-            self.white_ready = true;
+        if !self.neutral_ready {
+            for (texture, texel) in [(&self.white_texture, Slot::BaseColor.neutral()), (&self.flat_texture, Slot::Normal.neutral())] {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    &texel,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                    wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                );
+            }
+            self.neutral_ready = true;
         }
         let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array(), look: [self.look.index(), 0.0, 0.0, 0.0] };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
-        let meshes = frame.draws.len() as u64;
+        // As many draws as one storage binding of this device holds (a million clones need about
+        // 96 MB, inside the 128 MB every adapter offers); the rest are left out and counted.
+        let size = std::mem::size_of::<DrawU>() as u64;
+        let limits = device.limits();
+        let fit = (limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) / size).max(1);
+        let meshes = (frame.draws.len() as u64).min(fit);
+        self.dropped = frame.draws.len() as u64 - meshes;
         if meshes > self.instance_cap {
-            self.instance_cap = meshes.next_power_of_two();
+            self.instance_cap = meshes.next_power_of_two().min(fit);
             let (b, g) = Self::instance_buffer(device, &self.instance_layout, self.instance_cap);
             self.instance_buf = b;
             self.instance_bg = g;
         }
         if meshes > 0 {
-            let packed: Vec<DrawU> = frame
-                .draws
-                .iter()
-                .map(|d| DrawU {
-                    model: d.model.to_cols_array_2d(),
-                    color: d.color,
-                    flags: [
-                        f32::from(u8::from(d.selected)),
-                        f32::from(u8::from(d.show_mask)),
-                        if d.uv_checker { 2.0 } else { f32::from(u8::from(d.patch_tint)) },
-                        d.roughness,
-                    ],
-                })
-                .collect();
+            let packed: Vec<DrawU> = frame.draws.iter().take(meshes as usize).map(draw_values).collect();
             queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&packed));
         }
         let n = frame.hair.len() as u64;
@@ -579,7 +739,8 @@ impl Renderer {
         }
         if n > 0 {
             let mut bytes = vec![0u8; (self.draw_stride * n) as usize];
-            let hair_uniforms = frame.hair.iter().map(|h| DrawU { model: h.model.to_cols_array_2d(), color: h.color, flags: [0.0; 4] });
+            let hair_uniforms =
+                frame.hair.iter().map(|h| DrawU { model: h.model.to_cols_array_2d(), color: h.color, flags: [0.0; 4], pbr: [0.0; 4], emission: [0.0; 4] });
             for (i, u) in hair_uniforms.enumerate() {
                 let at = i * self.draw_stride as usize;
                 if let Some(slot) = bytes.get_mut(at..at + std::mem::size_of::<DrawU>()) {
@@ -613,14 +774,18 @@ impl Renderer {
             pass.set_bind_group(0, &self.cam_bg, &[]);
             pass.set_pipeline(&self.mesh_pipe);
             pass.set_bind_group(1, &self.instance_bg, &[]);
-            // One draw call per run of draws sharing a mesh and a texture (the clones of one
-            // source): the shader reads each instance's matrix, colour and flags by index.
+            // One draw call per run of draws sharing a mesh and a texture set (the clones of one
+            // source): the shader reads each instance's matrix, colour and numbers by index.
             for run in batches(&frame.draws) {
+                let run = run.start..run.end.min(meshes as u32);
+                if run.is_empty() {
+                    continue;
+                }
                 let Some(d) = frame.draws.get(run.start as usize) else { continue };
                 if d.mesh.index_count == 0 {
                     continue;
                 }
-                pass.set_bind_group(2, &d.texture.unwrap_or(&self.white).bind, &[]);
+                pass.set_bind_group(2, &d.texture.unwrap_or(&self.neutral).bind, &[]);
                 pass.set_vertex_buffer(0, d.mesh.vbuf.slice(..));
                 pass.set_index_buffer(d.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..d.mesh.index_count, 0, run);
@@ -739,6 +904,8 @@ mod tests {
                     patch_tint: false,
                     uv_checker: false,
                     roughness: 0.5,
+                    metallic: 0.0,
+                    emission: [0.0; 3],
                     texture: None,
                 }],
                 lines: &[],
@@ -783,6 +950,8 @@ mod tests {
             patch_tint: false,
             uv_checker: false,
             roughness: 0.5,
+            metallic: 0.0,
+            emission: [0.0; 3],
             texture: None,
         };
         let (mesh, other): (&'static GpuMesh, &'static GpuMesh) = (Box::leak(Box::new(mesh)), Box::leak(Box::new(other)));
@@ -847,6 +1016,8 @@ mod tests {
                 patch_tint: false,
                 uv_checker: false,
                 roughness: 0.5,
+                metallic: 0.0,
+                emission: [0.0; 3],
                 texture: Some(&tex),
             }],
             lines: &[],
@@ -889,6 +1060,8 @@ mod tests {
                 patch_tint: false,
                 uv_checker: false,
                 roughness: 0.5,
+                metallic: 0.0,
+                emission: [0.0; 3],
                 texture: None,
             }],
             lines: &[],
@@ -931,6 +1104,8 @@ mod tests {
                     patch_tint: false,
                     uv_checker: checker,
                     roughness: 0.5,
+                    metallic: 0.0,
+                    emission: [0.0; 3],
                     texture: None,
                 }],
                 lines: &[],
@@ -947,5 +1122,138 @@ mod tests {
         let spread = |v: &[u8]| v.iter().max().copied().unwrap_or(0) - v.iter().min().copied().unwrap_or(0);
         assert!(spread(&row(&flat)) < 25, "{:?}", row(&flat));
         assert!(spread(&row(&checked)) > 60, "{:?}", row(&checked));
+    }
+
+    #[test]
+    fn draws_split_wherever_their_texture_sets_differ() {
+        // No device needed: the keys batches() compares, as batch_key() makes them.
+        let colour = TextureSetKey([1, 0, 0, 0, 0]);
+        let colour_and_normal = TextureSetKey([1, 0, 0, 7, 0]);
+        let colour_and_rough = TextureSetKey([1, 4, 0, 0, 0]);
+        let none = TextureSetKey::default();
+        let keys = [(10usize, colour), (10, colour), (10, colour_and_normal), (10, colour_and_rough), (10, none), (10, none), (20, none)];
+        assert_eq!(runs(&keys), vec![0..2, 2..3, 3..4, 4..6, 6..7]);
+        assert!(runs::<(usize, TextureSetKey)>(&[]).is_empty());
+    }
+
+    fn uv_quad(device: &wgpu::Device) -> GpuMesh {
+        let mut m = PolyMesh::build(
+            vec![Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)],
+            vec![Polygon::new(vec![0, 1, 2, 3])],
+        )
+        .unwrap()
+        .0;
+        m.set_uvs(&[glam::Vec2::new(0.0, 0.0), glam::Vec2::new(1.0, 0.0), glam::Vec2::new(1.0, 1.0), glam::Vec2::new(0.0, 1.0)]).unwrap();
+        GpuMesh::new(device, &crate::buffers::mesh_data(&m))
+    }
+
+    fn one_texel(r: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, slot: Slot, texel: [u8; 4], scale: f32) -> GpuMap {
+        r.map(device, queue, slot, &PackedMap { width: 1, height: 1, texels: texel.to_vec(), scale }).unwrap()
+    }
+
+    #[test]
+    fn texture_sets_batch_by_their_maps_and_hostile_maps_are_refused_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
+        let Some((device, queue, _)) = headless() else { return };
+        let r = Renderer::new(&device);
+        let mesh = uv_quad(&device);
+        let base = one_texel(&r, &device, &queue, Slot::BaseColor, [255, 0, 0, 255], 1.0);
+        let rough = one_texel(&r, &device, &queue, Slot::Roughness, [0; 4], 1.0);
+        assert_ne!(base.id(), rough.id());
+        let a = r.texture_set(&device, [Some(&base), None, None, None, None]);
+        let same = r.texture_set(&device, [Some(&base), None, None, None, None]);
+        let more = r.texture_set(&device, [Some(&base), Some(&rough), None, None, None]);
+        // A map given for another slot is left out.
+        let misplaced = r.texture_set(&device, [Some(&rough), None, None, None, None]);
+        assert_eq!(a.key(), same.key());
+        assert_ne!(a.key(), more.key());
+        assert_eq!(misplaced.key(), TextureSetKey::default());
+        assert!(more.has(Slot::Roughness) && !a.has(Slot::Roughness) && !misplaced.has(Slot::BaseColor));
+        let leak = |t: GpuTexture| -> &'static GpuTexture { Box::leak(Box::new(t)) };
+        let (a, same, more, misplaced) = (leak(a), leak(same), leak(more), leak(misplaced));
+        let mesh: &'static GpuMesh = Box::leak(Box::new(mesh));
+        let on = |texture: Option<&'static GpuTexture>| DrawItem {
+            mesh,
+            model: Mat4::IDENTITY,
+            color: [1.0; 4],
+            selected: false,
+            show_mask: false,
+            patch_tint: false,
+            uv_checker: false,
+            roughness: 0.5,
+            metallic: 0.0,
+            emission: [0.0; 3],
+            texture,
+        };
+        let draws = vec![on(Some(a)), on(Some(same)), on(Some(more)), on(None), on(Some(misplaced))];
+        assert_eq!(batches(&draws), vec![0..2, 2..3, 3..5], "equal sets share a call; a set with another map does not");
+        // Hostile maps: wrong byte count, empty, too large, a scale that is not a positive number.
+        let map =
+            |w: u32, h: u32, n: usize, scale: f32| r.map(&device, &queue, Slot::Emission, &PackedMap { width: w, height: h, texels: vec![255; n], scale });
+        assert!(map(2, 2, 15, 1.0).is_none());
+        assert!(map(0, 1, 0, 1.0).is_none());
+        assert!(map(MAX_TEXTURE_SIDE + 1, 1, 0, 1.0).is_none());
+        assert!(map(1, 1, 4, f32::NAN).is_none());
+        assert!(map(1, 1, 4, 0.0).is_none());
+        assert!(map(1, 1, 4, 2.0).is_some());
+    }
+
+    #[test]
+    fn roughness_normal_and_emission_maps_change_the_studio_pixels_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
+        let Some((device, queue, _)) = headless() else { return };
+        let mesh = uv_quad(&device);
+        let target = Target::new(&device, [64, 64]);
+        let mut r = Renderer::new(&device);
+        r.set_look(Look::Studio);
+        let cam = Camera { yaw: 0.0, pitch: 0.0, distance: 3.0, ..Default::default() };
+        let shoot = |r: &mut Renderer, metallic: f32, texture: Option<&GpuTexture>| {
+            let frame = Frame {
+                view_proj: cam.view_proj(1.0),
+                eye: cam.eye(),
+                clear: [0.0, 0.0, 0.0, 1.0],
+                draws: vec![DrawItem {
+                    mesh: &mesh,
+                    model: Mat4::IDENTITY,
+                    color: [0.8, 0.8, 0.8, 1.0],
+                    selected: false,
+                    show_mask: false,
+                    patch_tint: false,
+                    uv_checker: false,
+                    roughness: 1.0,
+                    metallic,
+                    emission: [0.0; 3],
+                    texture,
+                }],
+                lines: &[],
+                overlay: &[],
+                hair: Vec::new(),
+            };
+            r.render(&device, &queue, &target, &frame);
+            let px = Renderer::readback(&device, &queue, &target).unwrap();
+            let c = (32 * 64 + 32) * 4;
+            [px[c], px[c + 1], px[c + 2]]
+        };
+        let diff = |a: [u8; 3], b: [u8; 3]| a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+        // Roughness: a smooth map (green 0) replaces the draw's roughness of 1, so the metal
+        // mirrors its surround more brightly.
+        let smooth = one_texel(&r, &device, &queue, Slot::Roughness, [0, 0, 0, 255], 1.0);
+        let smooth = r.texture_set(&device, [None, Some(&smooth), None, None, None]);
+        let (rough_plain, rough_mapped) = (shoot(&mut r, 1.0, None), shoot(&mut r, 1.0, Some(&smooth)));
+        assert!(rough_mapped[0] > rough_plain[0] + 15, "a smooth map brightens the metal: {rough_plain:?} -> {rough_mapped:?}");
+        // Normal: a map tilting the normal along the tangent changes the diffuse light.
+        let tilt = one_texel(&r, &device, &queue, Slot::Normal, [255, 128, 128, 255], 1.0);
+        let tilt = r.texture_set(&device, [None, None, None, Some(&tilt), None]);
+        let (flat, tilted) = (shoot(&mut r, 0.0, None), shoot(&mut r, 0.0, Some(&tilt)));
+        assert!(diff(flat, tilted) > 20, "a normal map changes the shading: {flat:?} -> {tilted:?}");
+        // A flat normal map leaves it as it was.
+        let level = one_texel(&r, &device, &queue, Slot::Normal, [128, 128, 255, 255], 1.0);
+        let level = r.texture_set(&device, [None, None, None, Some(&level), None]);
+        assert!(diff(flat, shoot(&mut r, 0.0, Some(&level))) <= 3);
+        // Emission: a red map glows over the grey.
+        let glow = one_texel(&r, &device, &queue, Slot::Emission, [255, 0, 0, 255], 1.0);
+        let glow = r.texture_set(&device, [None, None, None, None, Some(&glow)]);
+        let glowing = shoot(&mut r, 0.0, Some(&glow));
+        assert!(glowing[0] > flat[0] + 40 && glowing[0] > glowing[2] + 40, "an emission map glows red: {flat:?} -> {glowing:?}");
     }
 }
