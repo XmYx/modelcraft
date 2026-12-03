@@ -296,13 +296,21 @@ impl GpuState {
         Some(*id)
     }
 
-    /// Bring the sculpt mesh up to date: a full upload when the session, its patches or what is
-    /// hidden changed, otherwise only the dirty vertex chunks.
+    /// Bring the sculpt mesh up to date: a full upload when the session, its patches, what is
+    /// hidden or the triangles changed, otherwise only the dirty vertex chunks.
+    ///
+    /// Live detail changes the triangles (splits add vertices and triangles at the end;
+    /// collapses and flips rewrite triangles in place without changing the vertex count). The
+    /// sculpt mesh reports both as ranges (`take_dirty_chunks`, `take_dirty_triangles`), but
+    /// `GpuMesh` has exactly sized buffers and an index buffer it cannot write to, so any
+    /// triangle change still re-uploads the whole mesh here.
     pub fn sync_sculpt(&mut self, s: &mut SculptSession) {
         let t0 = std::time::Instant::now();
         let n = s.mesh.vertex_count();
+        let triangles_changed = !s.mesh.take_dirty_triangles().is_empty();
         let fresh = self.sculpt.as_ref().is_none_or(|(id, step, count, _)| *id != s.id.0 || *step != s.step_id || *count != n)
-            || self.sculpt_view.0 != s.mesh.view_rev();
+            || self.sculpt_view.0 != s.mesh.view_rev()
+            || triangles_changed;
         if fresh {
             let (indices, patch) = sculpt_view(&s.mesh);
             let mut data = buffers::shared_data(&s.mesh.positions, &s.mesh.normals, Some(&s.mesh.mask), &[]);
@@ -351,6 +359,11 @@ pub fn sculpt_view(mesh: &modelcraft_engine::sculpt::SculptMesh) -> (Vec<u32>, V
     let mut indices = Vec::with_capacity(tris.len() * 3);
     for (t, tri) in tris.iter().enumerate() {
         if hidden.get(t).copied().unwrap_or(false) {
+            continue;
+        }
+        // A slot live detail collapsed away draws nothing and claims no vertex's patch.
+        if modelcraft_engine::sculpt::live::is_dead(tri) {
+            indices.extend_from_slice(tri);
             continue;
         }
         let p = patches.get(t).copied().unwrap_or(0);

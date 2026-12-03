@@ -284,14 +284,39 @@ fn hemisphere(k: usize) -> Vec<Vec3> {
 
 impl SculptMesh {
     /// Faces of the mesh this session was built from, or triangles once live detail has
-    /// changed them (every triangle is then a face of its own).
+    /// changed them (every triangle that shows is then a face of its own, in the order
+    /// [`SculptMesh::to_poly_mesh`] writes them).
     pub fn face_count(&self) -> usize {
-        if self.topology_changed() { self.tris.len() } else { self.faces }
+        if self.topology_changed() { self.live_triangle_count() } else { self.faces }
     }
 
-    /// The face a triangle belongs to.
+    /// The face a triangle belongs to (for a slot live detail collapsed away: the face after it).
     pub fn face_of_triangle(&self, t: u32) -> u32 {
-        if self.topology_changed() { t } else { self.tri_face.get(t as usize).copied().unwrap_or(t) }
+        if !self.topology_changed() {
+            return self.tri_face.get(t as usize).copied().unwrap_or(t);
+        }
+        if self.dead_tris == 0 {
+            return t;
+        }
+        self.tris.iter().take(t as usize).filter(|x| !crate::live::is_dead(x)).count() as u32
+    }
+
+    /// The face of every triangle slot, None for one live detail collapsed away.
+    fn triangle_faces(&self) -> Vec<Option<u32>> {
+        if !self.topology_changed() {
+            return (0..self.tris.len()).map(|t| Some(self.tri_face.get(t).copied().unwrap_or(t as u32))).collect();
+        }
+        let mut next = 0u32;
+        self.tris
+            .iter()
+            .map(|t| {
+                if crate::live::is_dead(t) {
+                    return None;
+                }
+                next += 1;
+                Some(next - 1)
+            })
+            .collect()
     }
 
     pub fn patch_of_triangle(&self, t: u32) -> Option<u32> {
@@ -306,8 +331,8 @@ impl SculptMesh {
     /// The patch of every face.
     pub fn face_patches(&self) -> Vec<u32> {
         let mut out = vec![0; self.face_count()];
-        for (t, p) in self.tri_patch.iter().enumerate() {
-            if let Some(x) = out.get_mut(self.face_of_triangle(t as u32) as usize) {
+        for (f, p) in self.triangle_faces().iter().zip(&self.tri_patch) {
+            if let Some(x) = f.and_then(|f| out.get_mut(f as usize)) {
                 *x = *p;
             }
         }
@@ -320,8 +345,9 @@ impl SculptMesh {
         if patches.len() != self.face_count() {
             return false;
         }
-        for t in 0..self.tris.len() {
-            let p = patches.get(self.face_of_triangle(t as u32) as usize).copied().unwrap_or(0);
+        for (t, f) in self.triangle_faces().into_iter().enumerate() {
+            let Some(f) = f else { continue };
+            let p = patches.get(f as usize).copied().unwrap_or(0);
             if let Some(x) = self.tri_patch.get_mut(t) {
                 *x = p;
             }
@@ -337,7 +363,7 @@ impl SculptMesh {
             return false;
         }
         self.hidden = if hidden.iter().any(|h| *h) {
-            (0..self.tris.len() as u32).map(|t| hidden.get(self.face_of_triangle(t) as usize).copied().unwrap_or(false)).collect()
+            self.triangle_faces().into_iter().map(|f| f.and_then(|f| hidden.get(f as usize).copied()).unwrap_or(false)).collect()
         } else {
             Vec::new()
         };

@@ -137,6 +137,23 @@ fn detail(layer: &mut SculptLayer, input: &PolyMesh, op: DetailOp) -> Result<(),
             layer.mask = Arc::new(mask);
             layer.level -= 1;
         }
+        DetailOp::Flatten => {
+            if layer.level == 0 && layer.finer.is_empty() {
+                return invalid("there is only one detail level");
+            }
+            if !layer.shapes.is_empty() {
+                return invalid("merge or remove the shape layers before collapsing the detail levels");
+            }
+            // The level shown, with the sculpted positions, becomes the mesh this layer sculpts;
+            // the finer levels' detail is dropped (undo brings it back).
+            if layer.level > 0 {
+                let mut mesh = level_mesh(input, layer.level)?;
+                mesh.set_positions(&layer.positions).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                layer.topology = Some(Arc::new(mesh));
+            }
+            layer.finer.clear();
+            layer.level = 0;
+        }
     }
     reanchor(layer);
     Ok(())

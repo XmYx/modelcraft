@@ -136,6 +136,8 @@ mod implicit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod live_detail_tests;
+#[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
 mod motion_tests;

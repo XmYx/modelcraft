@@ -17,6 +17,7 @@ pub mod deform;
 pub mod detail;
 pub mod groups;
 pub mod live;
+mod live_tidy;
 pub mod preset;
 pub mod project;
 pub mod stroke;
@@ -59,6 +60,12 @@ pub struct SculptMesh {
     topo_edits: i64,
     /// Counts every change of the triangles (strokes, undo, redo).
     topo_rev: u64,
+    /// Triangles live detail collapsed away: their slot is kept (indices stay put for undo and
+    /// the GPU) with all three corners on one vertex ([`live::is_dead`]).
+    dead_tris: usize,
+    /// Triangle chunks (`CHUNK` triangles each) whose corners changed since the renderer last
+    /// asked ([`SculptMesh::take_dirty_triangles`]).
+    dirty_tris: Vec<bool>,
     /// Largest distance any vertex moved since the BVH was last refitted.
     drift: f32,
     dirty_chunks: Vec<bool>,
@@ -204,6 +211,8 @@ impl SculptMesh {
             bvh,
             topo_edits: 0,
             topo_rev: 0,
+            dead_tris: 0,
+            dirty_tris: Vec::new(),
             drift: 0.0,
             dirty_chunks: vec![true; n.div_ceil(CHUNK)],
             stamp: vec![0; n],
@@ -239,8 +248,13 @@ impl SculptMesh {
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.tris
     }
+    /// Triangle slots, including any live detail collapsed away (see [`Self::live_triangle_count`]).
     pub fn triangle_count(&self) -> usize {
         self.tris.len()
+    }
+    /// Triangles that show: the slots minus those live detail collapsed away.
+    pub fn live_triangle_count(&self) -> usize {
+        self.tris.len().saturating_sub(self.dead_tris)
     }
     pub fn neighbors(&self, v: u32) -> &[u32] {
         self.adj.neighbors(v)
@@ -323,6 +337,41 @@ impl SculptMesh {
             *d = false;
             let start = i * CHUNK;
             let len = CHUNK.min(n.saturating_sub(start));
+            match out.last_mut() {
+                Some((s, l)) if *s + *l == start => *l += len,
+                _ => out.push((start, len)),
+            }
+        }
+        out
+    }
+
+    fn mark_tri_dirty(&mut self, t: u32) {
+        let c = t as usize / CHUNK;
+        if self.dirty_tris.len() <= c {
+            self.dirty_tris.resize(c + 1, false);
+        }
+        if let Some(d) = self.dirty_tris.get_mut(c) {
+            *d = true;
+        }
+    }
+
+    /// Triangle ranges whose corners changed (live detail, its undo and redo) since the last
+    /// call, coalesced: `(first triangle, count)`. New triangles are always at the end, so a
+    /// renderer can append them and overwrite the changed ranges instead of uploading every
+    /// index again.
+    pub fn take_dirty_triangles(&mut self) -> Vec<(usize, usize)> {
+        let n = self.tris.len();
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for (i, d) in self.dirty_tris.iter_mut().enumerate() {
+            if !*d {
+                continue;
+            }
+            *d = false;
+            let start = i * CHUNK;
+            let len = CHUNK.min(n.saturating_sub(start));
+            if len == 0 {
+                continue;
+            }
             match out.last_mut() {
                 Some((s, l)) if *s + *l == start => *l += len,
                 _ => out.push((start, len)),
@@ -613,7 +662,7 @@ impl SculptMesh {
         let Some(&patch) = self.tri_patch.get(tri as usize) else { return StrokeUndo::default() };
         let mut inside = vec![false; self.positions.len()];
         for (t, p) in self.tris.iter().zip(&self.tri_patch) {
-            if *p == patch {
+            if *p == patch && !live::is_dead(t) {
                 for v in t {
                     if let Some(x) = inside.get_mut(*v as usize) {
                         *x = true;

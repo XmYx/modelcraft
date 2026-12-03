@@ -278,8 +278,17 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
                 *share = pct / 100.0;
             }
         });
+        let tip = crate::tl!("Strokes also merge edges much shorter than the detail size and turn edges to even out the triangles");
+        ui.checkbox(&mut app.brush.live_collapse, crate::tl!("Collapse short edges")).on_hover_text(tip);
         if let Some(why) = app.doc.live_detail_blocked(id) {
             ui.label(RichText::new(crate::tl!(why)).color(theme::text_dim()).small());
+            // Detail levels: one action away from working.
+            if app.doc.sculpt_layer(id).is_some_and(|l| l.level != 0 || !l.finer.is_empty()) {
+                let tip = crate::tl!("Keep the detail level shown as the mesh being sculpted and drop the others");
+                if ui.button(Action::DetailFlatten.label()).on_hover_text(tip).clicked() {
+                    app.act(&ctx, Action::DetailFlatten);
+                }
+            }
         }
     }
     if ui.button(Action::EvenRemesh.label()).on_hover_text(crate::tl!("Rebuild the surface as even quads (closed meshes; keeps the volume)")).clicked() {
@@ -289,7 +298,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
         app.act(&ctx, Action::CloseHoles);
     }
     let Some(layer) = app.doc.sculpt_layer(id).cloned() else { return };
-    let triangles = app.doc.sculpt.as_ref().map(|s| s.mesh.triangle_count()).unwrap_or(0);
+    let triangles = app.doc.sculpt.as_ref().map(|s| s.mesh.live_triangle_count()).unwrap_or(0);
     ui.add_space(8.0);
     ui.label(RichText::new(crate::tl!("Detail levels")).strong());
     ui.label(crate::tlf!("Level {level}, {triangles} triangles", level = layer.level, triangles = triangles));

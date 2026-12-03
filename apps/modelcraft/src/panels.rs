@@ -1003,7 +1003,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         crate::soft_ui::section(app, ui);
     }
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Object)
-        && let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.triangle_count()))
+        && let Some((verts, tris)) = app.doc.sculpt.as_ref().map(|s| (s.mesh.vertex_count(), s.mesh.live_triangle_count()))
     {
         crate::theme::Section::new(tl!("Sculpt")).default_open(true).show(ui, |ui| {
             ui.label(crate::tlf!("{count} vertices", count = group_digits(verts)));

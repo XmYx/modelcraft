@@ -336,6 +336,15 @@ pub struct BrushSettings {
     /// this (object units). None: the triangles stay as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_detail: Option<f32>,
+    /// With live detail: also collapse edges shorter than 0.4 times
+    /// the detail size and flip edges towards even valences, so the triangles under the brush
+    /// follow the detail size down as well as up. Off in strokes written before it existed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub live_collapse: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn yes() -> bool {
@@ -380,6 +389,7 @@ impl BrushSettings {
             stroke: crate::stroke::StrokeMode::Spaced,
             spacing: default_spacing(),
             live_detail: None,
+            live_collapse: false,
         }
     }
 
@@ -443,6 +453,9 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
             && (!matches!(b.kind, BrushKind::Grab | BrushKind::SurfaceGrab | BrushKind::Rotate) || first)
         {
             m.refine_sphere(st, center, radius, edge);
+            if b.live_collapse {
+                m.tidy_sphere(st, center, radius, edge);
+            }
         }
         if b.kind == BrushKind::Cloth {
             let moved = crate::cloth::dab(m, &b, center, mirror * dab.grab_delta, radius, strength, sign);
@@ -768,7 +781,7 @@ fn tangent_basis(view: Vec3) -> (Vec3, Vec3) {
     (u, n.cross(u))
 }
 
-fn record(st: &mut StrokeState, m: &SculptMesh, v: u32) {
+pub(crate) fn record(st: &mut StrokeState, m: &SculptMesh, v: u32) {
     st.original.entry(v).or_insert_with(|| (m.positions.get(v as usize).copied().unwrap_or_default(), m.mask.get(v as usize).copied().unwrap_or(0.0)));
 }
 
