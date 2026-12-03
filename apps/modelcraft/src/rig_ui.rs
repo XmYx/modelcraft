@@ -39,6 +39,7 @@ pub enum RigAction {
     PlaceJoints,
     PaintWeights,
     FollowSpline,
+    Shake,
     BakeSimulation,
     CopyWeights,
     ImportMotion,
@@ -54,7 +55,7 @@ pub enum RigAction {
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 41] = [
+    pub const ALL: [RigAction; 42] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -84,6 +85,7 @@ impl RigAction {
         RigAction::PlaceJoints,
         RigAction::PaintWeights,
         RigAction::FollowSpline,
+        RigAction::Shake,
         RigAction::BakeSimulation,
         RigAction::CopyWeights,
         RigAction::ImportMotion,
@@ -129,6 +131,7 @@ impl RigAction {
             RigAction::PlaceJoints => tl!("Place Joints by Clicking"),
             RigAction::PaintWeights => tl!("Paint Skin Weights"),
             RigAction::FollowSpline => tl!("Follow Spline"),
+            RigAction::Shake => tl!("Shake"),
             RigAction::BakeSimulation => tl!("Keys from Simulation"),
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
@@ -175,6 +178,7 @@ impl RigAction {
             RigAction::PlaceJoints => "rig.place_joints",
             RigAction::PaintWeights => "rig.paint_weights",
             RigAction::FollowSpline => "rig.follow_spline",
+            RigAction::Shake => "rig.shake",
             RigAction::BakeSimulation => "rig.bake_simulation",
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
