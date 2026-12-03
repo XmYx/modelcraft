@@ -14,6 +14,10 @@ use modelcraft_render::buffers::LineVertex;
 const MAX_EDGES: usize = 400_000;
 /// Most triangles drawn as faint surface for one object in see-through mode.
 const MAX_FACES: usize = 200_000;
+/// Most line and surface vertices the line modes add for all objects together: a clone generator
+/// in wireframe is up to a million copies of its mesh, so the per-object caps alone don't bound it.
+/// Objects past the budget are left out of the lines (they still count in `modes`).
+pub const MAX_LINE_VERTICES: usize = 4_000_000;
 
 /// The mode an object is drawn in: its tag's, else the view's.
 pub fn mode_of(scene: &Scene, id: ObjectId, view: DisplayMode) -> DisplayMode {
@@ -66,6 +70,9 @@ pub fn plan(scene: &Scene, view: DisplayMode, selected: &dyn Fn(ObjectId) -> boo
         let mode = if mesh.is_none() { DisplayMode::Smooth } else { mode_of(scene, *id, view) };
         extras.modes.push(mode);
         let Some(m) = mesh else { continue };
+        if extras.lines.len() + extras.overlay.len() >= MAX_LINE_VERTICES {
+            continue;
+        }
         let tint = if selected(*id) { [1.0, 0.62, 0.25, 0.95] } else { [0.72, 0.78, 0.86, 0.9] };
         let color = scene.get(*id).map_or(*color, |o| o.material.base_color);
         match mode {
@@ -164,6 +171,19 @@ mod tests {
     fn lit(px: &[u8], x: usize, y: usize) -> u32 {
         let i = (y * 64 + x) * 4;
         px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
+    }
+
+    #[test]
+    fn many_clones_in_wireframe_stay_inside_the_line_budget() {
+        let cube = Arc::new(modelcraft_engine::ops::primitives::Primitive::Cube { size: Vec3::splat(1.0), segments: 8 }.build().unwrap());
+        let mut scene = Scene::new();
+        let id = scene.add("A", modelcraft_engine::scene::ObjectKind::Group, None).unwrap();
+        // 20,000 copies of a 768-edge cube: 30 million line vertices without the budget.
+        let items: Vec<_> = (0..20_000).map(|i| (id, Some(cube.clone()), Mat4::from_translation(Vec3::X * i as f32), [1.0; 4])).collect();
+        let extras = plan(&scene, DisplayMode::Wireframe, &|_| false, &items);
+        assert_eq!(extras.modes.len(), items.len(), "every item still has its mode");
+        assert!(extras.lines.len() >= MAX_LINE_VERTICES, "the budget is used: {}", extras.lines.len());
+        assert!(extras.lines.len() <= MAX_LINE_VERTICES + 2 * cube.edge_count(), "at most one object past the budget: {}", extras.lines.len());
     }
 
     #[test]

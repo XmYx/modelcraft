@@ -13,6 +13,7 @@ use modelcraft_render::hair_gpu::{GpuHair, HairDraw};
 use modelcraft_render::subdiv_gpu::{GpuSubdivision, StencilTable};
 
 /// One object to draw: a cached mesh (`key`) or the sculpt mesh (`None`).
+#[derive(Clone)]
 pub struct DrawSpec {
     pub key: Option<usize>,
     pub model: glam::Mat4,
