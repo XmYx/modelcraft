@@ -1,0 +1,1 @@
+- Quad Remesh… (Mesh and Sculpt menus) rebuilds a mesh or a sculpt as a new object of clean quads whose edge loops follow its shape, its sharp creases and any edges you select; set a face count or an edge length, and make it mirror-symmetric across X.

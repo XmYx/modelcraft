@@ -1346,6 +1346,11 @@ pub struct Object {
     /// ([`links`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Box<links::FileLink>>,
+    /// What the object does as a part of a boolean generator it is inside: adds, cuts away or
+    /// keeps the overlap. `None`: the generator's own operation (see
+    /// [`generator::boolean_parts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bool_role: Option<modelcraft_ops::boolean::BoolOp>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1676,6 +1681,7 @@ impl Scene {
             pivot: Vec3::ZERO,
             display_color: None,
             link: None,
+            bool_role: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.
@@ -1854,6 +1860,15 @@ impl Scene {
             Some(ObjectKind::Generator { generator }) => self.generator_inputs(parent, generator).contains(&id),
             Some(ObjectKind::Sim { .. } | ObjectKind::Hair { .. }) => self.is_instancer(parent) && self.generator_input(parent) == Some(id),
             _ => false,
+        }
+    }
+
+    /// The boolean generator `id` is a part of (an input of), if any.
+    pub fn boolean_of(&self, id: ObjectId) -> Option<ObjectId> {
+        let parent = self.get(id)?.parent?;
+        match &self.get(parent)?.kind {
+            ObjectKind::Generator { generator: g @ generator::Generator::Boolean { .. } } => self.generator_inputs(parent, g).contains(&id).then_some(parent),
+            _ => None,
         }
     }
 
