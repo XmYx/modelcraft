@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use modelcraft_engine::Document;
-use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, MAX_SHUTTER, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
 use modelcraft_render::batch;
 use modelcraft_render::drive::{Plan, drive};
 use modelcraft_render::pathtrace::AdaptiveSampling;
@@ -94,6 +94,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --min-samples N               samples every pixel takes before it may stop (default 16)
       --time-limit SECONDS          stop at the end of the pass running when this much time has passed
                                     (each frame with --frames); the report says whether it was reached
+      --motion-blur SHUTTER         motion blur: the shutter as a fraction of a frame (0 off, up to 1)
       --buckets SIZE                render the picture in square buckets of SIZE pixels (16 to 4096), one
                                     after another; the same picture as without them
       --bucket-order spiral|rows    the buckets outward from the centre (default) or row by row
@@ -170,6 +171,8 @@ pub struct RenderArgs {
     /// Bucket side in pixels, when the picture renders bucket by bucket.
     pub buckets: Option<u32>,
     pub bucket_order: BucketOrder,
+    /// Motion blur: the shutter as a fraction of a frame (`None` keeps the project's).
+    pub motion_blur: Option<f32>,
     /// Changes to the cel-shading style (a project's saved style is the starting point).
     pub toon: ToonArgs,
     /// Changes to the contour lines.
@@ -291,6 +294,7 @@ impl Default for RenderArgs {
             time_limit: None,
             buckets: None,
             bucket_order: BucketOrder::Spiral,
+            motion_blur: None,
             toon: ToonArgs::default(),
             contours: ContourArgs::default(),
         }
@@ -413,6 +417,12 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         bucket_order: match value(a, "--bucket-order") {
             None => d.bucket_order,
             Some(v) => BucketOrder::from_id(v).ok_or_else(|| format!("--bucket-order: expected spiral or rows, found {v:?}"))?,
+        },
+        motion_blur: match number::<f32>(a, "--motion-blur")? {
+            Some(x) if !(x.is_finite() && (0.0..=MAX_SHUTTER).contains(&x)) => {
+                return Err(format!("--motion-blur: expected the shutter as a fraction of a frame, 0 (off) to {MAX_SHUTTER}, found {x}"));
+            }
+            x => x,
         },
         toon: parse_toon(a)?,
         contours: parse_contours(a)?,
@@ -632,11 +642,17 @@ pub fn view_and_light(d: &mut Document, args: &RenderArgs) -> Result<(Camera, Li
 /// The path tracer's scene for a document, seen by a camera that frames everything.
 pub fn document_scene(d: &mut Document, args: &RenderArgs) -> Result<Scene, String> {
     let (cam, lighting) = view_and_light(d, args)?;
+    // Motion blur: `--motion-blur` or the project's shutter, around the document's frame.
+    let mut config = d.scene.render.clone();
+    if let Some(s) = args.motion_blur {
+        config.shutter = s;
+    }
     let options = ExportOptions {
         lighting,
         ground: args.ground,
         aspect: args.width.max(1) as f32 / args.height.max(1) as f32,
         scene_camera: !args.no_camera,
+        shutter: config.shutter_interval(d.scene.anim.frame),
         ..ExportOptions::default()
     };
     export_scene(&d.scene, &mut d.eval, &cam, &options).map_err(|e| e.to_string())
@@ -678,6 +694,7 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         buckets: args.buckets.is_some(),
         bucket_size: args.buckets.unwrap_or(d.scene.render.bucket_size),
         bucket_order: args.bucket_order,
+        shutter: args.motion_blur.unwrap_or(d.scene.render.shutter),
         toon: args.toon.over(d.scene.render.toon),
         contours: args.contours.over(d.scene.render.contours),
         ..d.scene.render.clone()
@@ -1286,5 +1303,24 @@ mod tests {
         // An impossible size is an error, not a crash.
         assert!(run("builtin:cornell", out.to_str().unwrap(), &RenderArgs { width: 0, ..small.clone() }, |_| Err("not used".into())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn motion_blur_is_parsed_checked_and_reaches_the_export() {
+        assert_eq!(parse(&args(&[])).unwrap().motion_blur, None);
+        assert_eq!(parse(&args(&["--motion-blur", "0.5"])).unwrap().motion_blur, Some(0.5));
+        for bad in ["-1", "2", "nan", "x"] {
+            assert!(parse(&args(&["--motion-blur", bad])).is_err(), "{bad}");
+        }
+        // A cube sliding along x: with a shutter the exported scene moves, without one it does not.
+        let mut d = Document::new();
+        let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
+        d.scene.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        d.scene.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        d.scene.set_frame(5.0);
+        let small = RenderArgs { width: 32, height: 24, samples: 2, device: Device::Cpu, ..RenderArgs::default() };
+        assert!(document_scene(&mut d, &small).unwrap().motion.is_none());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.5), ..small.clone() }).unwrap().motion.is_some());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.0), ..small }).unwrap().motion.is_none());
     }
 }

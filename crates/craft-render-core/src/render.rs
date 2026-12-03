@@ -468,6 +468,8 @@ pub struct Renderer {
     next_update: u32,
     /// Resampled direct lighting, when the settings ask for it (and the image is small enough).
     restir: Option<crate::restir::RestirState>,
+    /// The camera when the shutter opens and closes, when it moves in between.
+    shutter: Option<[PreparedCamera; 2]>,
     /// Number of the first sample this renderer draws (see [`Renderer::set_first_sample`]).
     first_sample: u32,
     /// Adaptive sampling as this render applies it (off with resampled direct lighting, whose
@@ -572,8 +574,10 @@ impl Renderer {
             .map(|c| c.prepare(settings.width as f32 / settings.height as f32));
         // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
         // uses the plain one.
-        // The cel-shading style traces first surfaces only, with the plain estimator.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && settings.integrator.toon.is_none();
+        // Nor do they trace at a moment of the shutter: a scene with motion blur uses the plain one
+        // too, and the cel-shading style traces first surfaces only, with the plain estimator.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && !scene.has_motion() && settings.integrator.toon.is_none();
+        let shutter = scene.shutter_cameras.map(|c| c.map(|c| c.prepare(settings.width as f32 / settings.height as f32)));
         let restir = (no_hair && settings.integrator.restir.active(&settings.integrator, film.sum.len()))
             .then(|| crate::restir::RestirState::new(settings.width, settings.height));
         // Learned sampling and resampled direct lighting are separate estimators; the latter wins.
@@ -585,6 +589,7 @@ impl Renderer {
             scene,
             settings,
             camera,
+            shutter,
             film,
             previous,
             scratch,
@@ -760,6 +765,8 @@ impl Renderer {
         let region = region.unwrap_or(Tile { x: 0, y: 0, width: self.film.width, height: self.film.height }).clipped(self.film.width, self.film.height);
         let (scene, camera, settings, previous, film, adaptive) = (&*self.scene, &self.camera, &self.settings, &self.previous, &self.film, self.adaptive);
         let (guide, reference) = (self.guide.as_ref(), &self.reference);
+        // Motion blur: every sample is traced at its own moment of the shutter.
+        let (timed, shutter) = (scene.has_motion(), self.shutter);
         let z_bits = crate::sampler::z_order_bits(self.film.width, self.film.height);
         let first_sample = self.first_sample;
         let rows = region.y as usize..(region.y + region.height) as usize;
@@ -802,15 +809,22 @@ impl Renderer {
                         let ordered =
                             if settings.pixel_order == PixelOrder::ZCurve { Sampler::z_ordered(x as u32, y as u32, s, z_bits, settings.seed) } else { None };
                         let mut sampler = ordered.unwrap_or_else(|| Sampler::new(seed, s));
+                        if timed {
+                            sampler.draw_time();
+                        }
                         let jitter = sampler.next2();
                         let lens = sampler.next2();
                         let ndc = Vec2::new((x as f32 + jitter.x) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + jitter.y) / h as f32 * 2.0);
+                        let ray = match &shutter {
+                            Some([open, close]) => open.lerp(close, sampler.time()).ray(ndc, lens),
+                            None => camera.ray(ndc, lens),
+                        };
                         let (l, f) = match guide {
                             Some(guide) => {
                                 let ctx = GuideContext { guide, reference: reference.get(i).copied().unwrap_or(0.0), learn: true };
-                                radiance_guided(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator, &ctx)
+                                radiance_guided(scene, ray, &mut sampler, &settings.integrator, &ctx)
                             }
-                            None => radiance_and_features(scene, camera.ray(ndc, lens), &mut sampler, &settings.integrator),
+                            None => radiance_and_features(scene, ray, &mut sampler, &settings.integrator),
                         };
                         add_sample(&mut acc, gpx, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
                     }

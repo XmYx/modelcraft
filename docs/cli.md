@@ -371,6 +371,20 @@ the other channels in the first number).
 | `clear` | `id`, `channel`, `layer` |
 | `set_bump` | `id`, `bump` (0 to 100) |
 | `stroke` | `id`, `channel`, `layer`, `points` (on the surface, in the object's space), `normals?`, `pressure?`, `radius`, `strength`, `falloff?`, `value`, `erase?` |
+| `add_image` | `name`, `width`, `height`, `rgba` (`width × height` RGBA pixels, eight bits, sRGB, rows from the top, as one base64 string): a picture to project, at most 4096 pixels on a side and 2048 × 2048 pixels in all, 32 per document; its id is a hash of the pixels (the app shows it) |
+| `remove_image` | `image` (the id) |
+| `project` | `id`, `channel`, `layer`, `projection`, `strength?` (0 to 1, default 1), `value?` (the stencil modes' colour, default white): lays the picture onto every texel of the layer that faces the view and lies under it |
+| `project_stroke` | `id`, `channel`, `layer`, `projection`, then the `stroke` fields without `erase`: a stroke that paints the picture's colour, or `value` through it as a stencil |
+
+A `projection` is `{"image": <id>, "clip": [16 numbers], "viewport": [w, h], "overlay": {"center": [x, y], "scale": s, "rotation": degrees}, "mode": "image" | "stencil" | "inverted_stencil", "occlude": bool}`.
+`clip` takes the object's space to clip space (projection × view × the object's world matrix,
+column-major); after the perspective divide x and y run from −1 to 1 across the viewport, y up.
+The overlay places the picture's centre in viewport units from the top-left corner (y down), at
+`scale` units per pixel, turned clockwise by `rotation`. Triangles facing away from the view are
+skipped; `occlude` also skips points hidden behind the object's own surface (a depth buffer of at
+most 1024 pixels a side, so it is approximate near silhouettes). The picture is sampled bilinearly;
+colour channels take its colour, the others its brightness. Because the command carries the view,
+it paints the same texels from the window, a script or the journal.
 
 ### Hair
 
@@ -434,6 +448,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_constraint` | `kind` (point, orient, scale, parent, aim), `target`, `sources`, `weights?` (one per source), `maintain_offset` (default true), `aim` (default y), `up` (default z), `up_object?`, `name?` |
 | `add_ik` | `end` (the chain's end joint), `goal?` (an object; a group is created at the end joint without it), `pole?`, `bones` (default 2), `solver` (auto, two_bone, fabrik, ccd), `name?` |
 | `set_driven_key` | `driver`, `driver_path`, `target`, `path`, `driver_value?`, `value?` (the attributes' current values without them): one key of the curve that maps the driver's value to the driven attribute |
+| `set_driven_key_curve` | `id` (a driven key), `keys` (`[[driver value, value], …]`, 1 to 1024, distinct driver values; sorted, smooth tangents) |
 | `set_expression` | `target`, `path`, `expr` (empty removes it) |
 | `set_shake` | `target`, `position?` (`[x, y, z]` units, 0 to 10000), `rotation?` (`[x, y, z]` degrees, 0 to 360), `scale?` (fraction, 0 to 0.95), `frequency?` (changes a second, default 4), `seed?`: the object shakes about where it would be, the same for the same seed and frame; one per object, all amounts zero remove it |
 | `set_constraint` | `id`, `weight?` (0–1; the IK/FK blend of an IK constraint), `enabled?`, `name?`, `source_weights?`, `solver?`, `iterations?`, `pole?` (an object id, 0 for none) |
@@ -513,8 +528,9 @@ lists the operations.
 | `set_light_group` | `id`, `group`: the light group the light's light is counted in (letters, digits, `_` and `-`; empty: none); one undo step |
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
+| `set_focus` | `id`? (default: the render camera) and either `point` `[x, y, z]` or `object`: the camera's focus distance becomes the distance to that point (or the object's origin) along its view axis; refused behind the camera. One undo step, keyed by auto-key. The app's Pick Focus sends it with the clicked surface point |
 | `set_render_camera` | `id` (none: the viewport's view) |
-| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region` [left, top, right, bottom] from 0 to 1, `denoise`, `exposure`, `view` (standard, rec709, p3, film, aces), `working_space`, `colour_config`, `config_view`, `look`, `output`, `toon` {`enabled`, `bands`, `softness`, `shadow`, `rim`}, `contours` {`enabled`, `width`, `color`, `depth`, `angle`}) |
+| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region` [left, top, right, bottom] from 0 to 1, `denoise`, `exposure`, `view` (standard, rec709, p3, film, aces), `working_space`, `colour_config`, `config_view`, `look`, `output`, `shutter` (motion blur: fraction of a frame, 0 off, up to 1), `shutter_offset` (`centred`, `opening`), `toon` {`enabled`, `bands`, `softness`, `shadow`, `rim`}, `contours` {`enabled`, `width`, `color`, `depth`, `angle`}) |
 | `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
 | `remove_view` | `name` |
 
@@ -662,6 +678,7 @@ counted: a sample is one camera path, whose rays vary with the bounces.
 | `--time-limit SECONDS` | Stop at the end of the pass running when the time is up (passes start at one sample and grow, at most 16 on the CPU and 64 on the GPU; buckets: at the end of the bucket). With `--frames`, each frame gets the limit. The JSON says `time_limit_hit` and how many samples were done |
 | `--buckets SIZE` | Render the picture in square buckets of SIZE pixels (16 to 4096), each finished before the next starts: the same image, to the last bit, as without buckets for the same seed and samples. `--guiding`, `--splitting` and `--restir` need whole-image passes and render without buckets |
 | `--bucket-order spiral\|rows` | Buckets outward from the centre, ring by ring (default), or row by row |
+| `--motion-blur SHUTTER` | Motion blur: the shutter stays open for this fraction of a frame (0 off, up to 1), centred on the frame unless the project's Render Settings open it at the frame. Objects that move or deform (keeping their triangles) and a moving camera blur; each sample is traced at its own moment of the shutter, on the CPU and the GPU. The scene is also evaluated where the shutter opens and closes (and at up to three moments between for curved paths). Overrides the project's Shutter; with `--frames` every frame blurs. Hair, smoke and lights stay where they are at the frame |
 | `--toon [BANDS]` | Toon (cel) shading instead of physically based light: each surface in flat tones of its base colour, `BANDS` lit tones (1–16, default 2) over a shadow tone, per light by the angle to it and whether it is shadowed, every light taken as one point (a glowing object at the centre of its glowing surface, at most the 64 strongest) so the steps stay hard however large the light; the sky lights surfaces flatly; no reflections or bounced light, and no noise from the lights. On the CPU and the GPU, with the same picture. `--no-toon` turns a project's saved toon shading off |
 | `--toon-softness X`, `--toon-shadow X`, `--toon-rim X` | The blend between tones (0–1 of a band, default 0.05), the shadow tone (0–1 of full light, default 0.35) and a rim of the base colour where a surface turns away from the camera (0–4, default 0) |
 | `--contours [WIDTH]` | Contour lines over the finished picture (filtered or not, either style): anti-aliased, `WIDTH` pixels wide (0.5–16, default 1.5), where the depth or the surface direction seen by neighbouring pixels jumps. `--no-contours` turns a project's saved lines off |
