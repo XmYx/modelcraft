@@ -204,6 +204,11 @@ impl Document {
         d.sculpt = None;
         d.replaying = false;
         d.dirty = false;
+        // Going to a frame is not an undo step, so the replay ends on the frame of the last edit;
+        // the saved scene is posed at the frame it was saved on.
+        if d.scene.anim.frame != saved.anim.frame {
+            d.scene.set_frame(saved.anim.frame);
+        }
         if !same_content(&d.scene, saved) {
             return Err("replaying it does not give the saved scene".into());
         }
@@ -739,6 +744,7 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptInsert { .. } | Command::SculptTube { .. } => self.sculpt_add(&cmd)?,
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -1496,6 +1502,13 @@ impl Document {
                     o.material = it.material;
                     ids.push(id);
                 }
+                // An Alembic cache's later samples: moving points play as a Cache simulation,
+                // moving transforms as keys ([`crate::abc_anim`]).
+                if kind == Kind::Abc {
+                    let converted = *up == exchange::Up::Z || scale.is_some_and(|s| (s - 1.0).abs() > 1e-9);
+                    let notes = crate::abc_anim::apply(self, &bytes, &ids, converted);
+                    out.warnings.extend(notes);
+                }
                 out.created.extend(ids);
             }
             Command::Anim(a) => crate::anim::apply(&mut self.scene, a, &mut out)?,
@@ -1607,6 +1620,8 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {

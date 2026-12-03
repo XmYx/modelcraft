@@ -8,6 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod abc_anim;
 #[cfg(test)]
 mod abc_tests;
 pub mod anim;
@@ -44,6 +45,7 @@ pub mod retarget;
 pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
+pub mod sculpt_insert;
 pub mod shots;
 pub mod sim;
 pub mod sim_bake;
@@ -136,6 +138,8 @@ mod hair_geo_tests;
 #[cfg(test)]
 mod hair_tests;
 #[cfg(test)]
+mod history_frame_tests;
+#[cfg(test)]
 mod ik_options_tests;
 #[cfg(test)]
 mod implicit_tests;
@@ -169,6 +173,8 @@ mod retarget_tests;
 mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod sculpt_insert_tests;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]
