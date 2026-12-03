@@ -1,0 +1,1 @@
+| 2026-12-03 | Decimate runs about twice as fast with the same result, bit for bit: one cost check per collapse, cached neighbours and free and open-edge state per vertex, no allocation in the costs, stale candidates cleared from the heap; a test compares it with the previous version on spheres, grids with colours, patched cubes and keep weights |
