@@ -58,6 +58,7 @@ craft-material-graph = { git = "https://github.com/storytold/craft-libs", rev = 
 craft-hdr = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-exr = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0", features = ["decode"] }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
+craft-materialx = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 # colour management: matrices from primaries, .cube look files, 3D LUT sampling
 craft-cms = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }

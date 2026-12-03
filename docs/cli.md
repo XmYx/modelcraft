@@ -13,6 +13,7 @@ modelcraft-cli convert in.obj out.glb
 modelcraft-cli recover scene.modelcraft       # replay the crash journal and save
 modelcraft-cli control [scene.modelcraft]     # JSON-lines channel on stdin/stdout
 modelcraft-cli bake scene.modelcraft Cube out.mcpc --start 0 --end 48 --step 1 --world
+modelcraft-cli bake scene.modelcraft Cube out.abc --world   # the same as an Alembic point cache
                                               # an object's vertices per frame (point cache)
 modelcraft-cli cache-info out.mcpc            # a point cache's header and bounds
 modelcraft-cli run-script scene.modelcraft tool.rhai -o out.modelcraft   # a script over a project
@@ -94,6 +95,7 @@ Object ids are numbers (`info` prints them).
 | `import` | `path` (.glb, .gltf, .obj, .stl, .ply, .fbx, .3mf, .usda, .usdc, .usdz, .abc), `up?` (auto, y, z), `scale?` (metres per file unit) |
 | `link` | File references, `op`: `add` (`path`, a mesh file or a `.modelcraft` project; `parent?`, `up?`, `scale?`), `reload` (`ids?`, every reference without; `force?`), `proxy` (`id`, `proxy`: full, boxes, unloaded), `repath` (`id`, `path`), `make_local` (`id`) |
 | `end_sculpt` | — |
+| `live_bool` | Boolean parts, `op`: `set_role` (`ids`, `role`: union, subtract, intersect or null: what each object does inside a boolean; a boolean folds its parts in order from the first one that adds) · `group` (`ids`: 2 to 16 closed objects of one group go inside a new boolean that shows the result live; a part with no role adds) · `ungroup` (`id`: the boolean or a part; the parts come out where they are and the boolean goes) · `make_real` (`id`: a new mesh of the result; the boolean and its parts are kept, hidden). A sculpt session on a part writes back into the scene when each stroke ends, so the boolean re-runs then; one undo step each |
 | `sculpt_stroke` | `id`, `stroke` {brush {kind, radius, strength, falloff, stamp, invert, symmetry {x,y,z}, hardness? (0..1), stroke? ({mode: spaced, dots, spray {scatter}, trail {leash}, drag}), spacing? (brush radii), live_detail? (edge length: split the triangles under the brush down to it)}, dabs [{center, view_dir, pressure, grab_delta, scale?}]}. Kinds: draw, clay, smooth, inflate, grab, pinch, flatten, crease, mask, pull, plateau, trim, fill, polish, buildup, surface_grab, gouge, slide, bulge, rotate, elastic_move, scrape. `symmetry` also takes radial (copies around an axis, 2 to 64) and radial_axis (0 X, 1 Y, 2 Z). Stamps: {kind: none, noise {scale}, rings {count}, square, image {alpha: dots, scales, cracks, weave, pores, star, stripes, hex; turn}} |
 | `sculpt_mask` | `id`, `op`: clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}} |
 | `sculpt_groups` | `id`, `op`: {by_normal: {angle}} (degrees) · by_uv_island · by_part · from_mask. Makes patches on the mesh being sculpted |
@@ -101,6 +103,7 @@ Object ids are numbers (`info` prints them).
 | `sculpt_region` | `id`, `region` {view_proj (16 numbers, column-major, object space to clip space), points [[x, y]…] (3 to 4096 corners, each −1..1, y up), front_only?, eye? (object space)}, `action`: mask, unmask, hide, isolate |
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
+| `quad_remesh` | `id`, `target_faces?` (2000; 0 uses `edge_length`), `edge_length?`, `crease_angle?` (35 degrees; 180 for none), `guides?` (edge numbers the edge loops follow), `symmetry?` (mirror-symmetric across X = 0): a new mesh object of quads rebuilt from the evaluated surface; the source stays |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
 | `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
@@ -298,6 +301,11 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `make_clip` | `name`, `ids`, `start?`, `end?` (the span of their keys), `keep_keys?`: lift the objects' base curves into a motion clip; without `keep_keys` a strip of it takes their place |
+| `add_strip` | `clip`, `start?` (the current frame), `speed?`, `cycles?` |
+| `set_strip` | `index`, `start?`, `speed?` (0.01 … 100), `cycles?` (0 … 1000), `weight?` (0 … 1), `blend_in?`, `blend_out?` (frames), `mute?` |
+| `remove_strip` | `index` |
+| `remove_clip` | `clip`: the clip and every strip of it |
 | `add_shot` | `camera`, `name?`, `start?` (after the last shot, else the playback start), `end?` (47 frames on): a camera-sequencer shot; renders look through it over its frames |
 | `set_shot` | `index`, `name?`, `camera?`, `start?`, `end?` |
 | `remove_shot` | `index` |
@@ -450,6 +458,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
 | `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
 | `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |
+| `add_muscle` | `mesh`, `origin`, `insertion` (usually joints), `radius?` (15% of its length), `bulge` (default 1), `slide` (default 0.5), `name?`: a muscle in the mesh's stack that bulges the skin as its ends come closer |
+| `set_muscle` | `id`, `radius?`, `bulge?`, `slide?`, `rest_now?` (its ends' distance now becomes its rest length) |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute
@@ -591,7 +601,7 @@ window's Export Library). Poses are saved with the project.
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
-model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
+model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU, and for subsurface scattering `builtin:subsurface`) and
 prints one JSON line: device, size, samples, triangles, scene and render seconds, million
 samples per second (the samples actually taken), the mean samples per pixel, and, when asked
 for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and

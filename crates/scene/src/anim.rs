@@ -119,6 +119,9 @@ pub struct Animation {
     /// The soundtrack played with the timeline ([`crate::sound`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<crate::sound::SoundTrack>,
+    /// Motion clips and the strips that place them on the timeline ([`crate::clips`]).
+    #[serde(default, skip_serializing_if = "crate::clips::Clips::is_empty")]
+    pub clips: crate::clips::Clips,
 }
 
 impl Animation {
@@ -202,7 +205,9 @@ impl Animation {
     /// towards it (by its weight, which may itself be keyed). With a solo layer, only solo layers
     /// play on top of the base. `None` when no layer has a curve with keys for it.
     pub fn value_at(&self, id: ObjectId, path: &str, frame: f64) -> Option<f64> {
-        let mut v = self.track_in(id, path, BASE_LAYER).and_then(|t| t.curve.eval(frame));
+        let base = self.track_in(id, path, BASE_LAYER).and_then(|t| t.curve.eval(frame));
+        // Clip strips sit between the base curves and the layers.
+        let mut v = if self.clips.strips.is_empty() { base } else { self.clips.apply(id, path, frame, base) };
         let solo = self.layers.iter().any(|l| l.solo);
         for l in self.layers.iter().filter(|l| !l.mute && (!solo || l.solo)) {
             let Some(x) = self.track_in(id, path, l.id).and_then(|t| t.curve.eval(frame)) else { continue };
@@ -219,7 +224,11 @@ impl Animation {
     /// Every animated attribute once: `(object, path)` in track order.
     pub fn animated(&self) -> Vec<(ObjectId, &str)> {
         let mut seen = std::collections::HashSet::new();
-        self.tracks.iter().filter(|t| seen.insert((t.target, t.path.as_str()))).map(|t| (t.target, t.path.as_str())).collect()
+        let mut out: Vec<(ObjectId, &str)> =
+            self.tracks.iter().filter(|t| seen.insert((t.target, t.path.as_str()))).map(|t| (t.target, t.path.as_str())).collect();
+        // Attributes only clip strips drive.
+        out.extend(self.clips.driven().into_iter().filter(|(id, p)| seen.insert((*id, *p))));
+        out
     }
     pub fn curve(&self, id: ObjectId, path: &str) -> Option<&Curve> {
         self.track(id, path).map(|t| &*t.curve)
@@ -311,8 +320,16 @@ impl Animation {
     pub fn prune(&mut self) {
         self.tracks.retain(|t| !t.curve.is_empty());
     }
+    /// Take the curves of `id` in `layer` out of the timeline: `(path, curve)` in track order.
+    pub fn take_tracks(&mut self, id: ObjectId, layer: u32) -> Vec<(String, Arc<Curve>)> {
+        let (taken, kept): (Vec<Track>, Vec<Track>) = std::mem::take(&mut self.tracks).into_iter().partition(|t| t.target == id && t.layer == layer);
+        self.tracks = kept;
+        taken.into_iter().map(|t| (t.path, t.curve)).collect()
+    }
+
     pub fn remove_object(&mut self, id: ObjectId) {
         self.tracks.retain(|t| t.target != id);
+        self.clips.remove_object(id);
     }
 
     /// Key times of the given objects (all objects for an empty list), sorted, without repeats.
@@ -354,6 +371,7 @@ impl Animation {
         if !ids.contains(&self.active_layer) {
             self.active_layer = BASE_LAYER;
         }
+        self.clips.repair(&exists);
         let mut seen = std::collections::HashSet::new();
         self.tracks.retain(|t| {
             exists(t.target)
@@ -405,7 +423,7 @@ impl Scene {
     /// Curves set the transforms constraints start from, so the constraints' results are taken
     /// back first; call [`Scene::solve_constraints`] afterwards ([`Scene::set_frame`] does).
     pub fn apply_animation(&mut self) -> usize {
-        if self.anim.tracks.is_empty() {
+        if self.anim.tracks.is_empty() && self.anim.clips.strips.is_empty() {
             return 0;
         }
         self.unsolve_constraints();
@@ -572,7 +590,7 @@ impl Scene {
         let mut c = Some(id);
         for _ in 0..crate::MAX_DEPTH {
             let Some(cur) = c else { break };
-            if self.anim.tracks_of(cur).any(|t| TRANSFORM_PATHS.contains(&t.path.as_str())) {
+            if self.anim.tracks_of(cur).any(|t| TRANSFORM_PATHS.contains(&t.path.as_str())) || self.anim.clips.drives(cur, &TRANSFORM_PATHS) {
                 return true;
             }
             c = self.get(cur).and_then(|o| o.parent);

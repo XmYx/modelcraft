@@ -40,4 +40,5 @@ pollster = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+craft-render-substances = { workspace = true }
 modelcraft-sim = { workspace = true }

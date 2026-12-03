@@ -1,0 +1,1 @@
+| 2026-12-03 | Selection tags: point, edge and face selections stored under names on an object (Store Selection in Tag), selected again or removed from Properties; capped and checked on loading; kittest by keyboard |

@@ -1300,6 +1300,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-materialx"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
+dependencies = [
+ "craft-xml",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-mcmat"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
@@ -3941,6 +3950,7 @@ dependencies = [
  "craft-atomic",
  "craft-gltf-anim",
  "craft-image-codecs",
+ "craft-materialx",
  "craft-mesh",
  "craft-usd",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
@@ -4032,6 +4042,7 @@ dependencies = [
  "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "craft-render-core",
  "craft-render-gpu",
+ "craft-render-substances",
  "craft-sbs-eval",
  "glam 0.33.12",
  "log",
