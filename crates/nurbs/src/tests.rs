@@ -465,3 +465,39 @@ fn a_blend_meets_both_edges_tangent_to_each_surface() {
     let touching = linear_patch(2.0, 6.0, 0.0, false);
     assert!(blend(&a, Edge::U1, &touching, Edge::U0, 1.0, 8).is_err());
 }
+
+fn plane(points: [DVec3; 4]) -> Surface {
+    let k = vec![0.0, 0.0, 1.0, 1.0];
+    Surface::new((1, 1), (k.clone(), k), (2, 2), points.to_vec(), vec![1.0; 4]).unwrap()
+}
+
+#[test]
+fn a_rolling_ball_fillet_rounds_a_right_angle_exactly() {
+    // A floor (y = 0, its normal down) and a wall (x = 0, its normal along +x) meeting along z.
+    let floor = plane([DVec3::new(-2.0, 0.0, -2.0), DVec3::new(-2.0, 0.0, 2.0), DVec3::new(2.0, 0.0, -2.0), DVec3::new(2.0, 0.0, 2.0)]);
+    let wall = plane([DVec3::new(0.0, -2.0, -2.0), DVec3::new(0.0, -2.0, 2.0), DVec3::new(0.0, 2.0, -2.0), DVec3::new(0.0, 2.0, 2.0)]);
+    let f = fillet(&floor, true, &wall, false, 0.5).unwrap();
+    assert!(!f.closed);
+    let ((u0, u1), (v0, v1)) = f.surface.domain();
+    let mut z = (f64::INFINITY, f64::NEG_INFINITY);
+    for i in 0..=30 {
+        for j in 0..=10 {
+            let p = f.surface.point(u0 + (u1 - u0) * i as f64 / 30.0, v0 + (v1 - v0) * j as f64 / 10.0);
+            let off = ((p.x - 0.5).powi(2) + (p.y - 0.5).powi(2)).sqrt();
+            assert!((off - 0.5).abs() < 1e-6, "on the quarter circle round (0.5, 0.5): {p}");
+            assert!(p.x <= 0.5 + 1e-9 && p.y <= 0.5 + 1e-9, "the corner's side: {p}");
+            z = (z.0.min(p.z), z.1.max(p.z));
+        }
+    }
+    assert!(z.0 < -1.9 && z.1 > 1.9, "along the whole meeting line: {z:?}");
+    // The contacts: x = 0.5 on the floor (u = 0.625), y = 0.5 on the wall (u = 0.625).
+    assert!(f.contact_a.iter().all(|(u, _)| (u - 0.625).abs() < 1e-6));
+    assert!(f.contact_b.iter().all(|(u, _)| (u - 0.625).abs() < 1e-6));
+    // Tangent to the floor where it touches it: the fillet runs across horizontally there.
+    let (_, _, across) = f.surface.eval(0.5 * (u0 + u1), v0);
+    assert!(across.normalize().y.abs() < 1e-6, "{across}");
+    // Refused: no radius, and two parallel planes that never meet.
+    assert!(fillet(&floor, true, &wall, false, 0.0).is_err());
+    let ceiling = plane([DVec3::new(-2.0, 3.0, -2.0), DVec3::new(-2.0, 3.0, 2.0), DVec3::new(2.0, 3.0, -2.0), DVec3::new(2.0, 3.0, 2.0)]);
+    assert!(fillet(&floor, true, &ceiling, false, 0.5).is_err());
+}
