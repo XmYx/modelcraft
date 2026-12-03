@@ -41,6 +41,7 @@ pub mod parts;
 pub mod path_follow;
 pub mod pose;
 pub mod procedural;
+mod reconstruct;
 pub mod record;
 #[cfg(test)]
 mod record_tests;
@@ -174,6 +175,8 @@ mod playback_tests;
 mod pose_tests;
 #[cfg(test)]
 mod procedural_tests;
+#[cfg(test)]
+mod reconstruct_tests;
 #[cfg(test)]
 mod retarget_tests;
 #[cfg(test)]

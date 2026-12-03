@@ -1144,6 +1144,7 @@ impl ModelApp {
             BrushSmaller => self.brush_px = (self.brush_px / 1.15).max(4.0),
             DetailUp => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Up }),
             DetailDown => self.sculpt_layer_command(|id| Command::SculptDetail { id, op: modelcraft_engine::DetailOp::Down }),
+            DetailReconstruct => crate::sculpt_reconstruct_ui::reconstruct(self),
             LiveDetail => crate::sculpt_ui::toggle_live_detail(self),
             EvenRemesh => crate::sculpt_ui::even_remesh(self),
             CloseHoles => crate::sculpt_ui::close_holes(self),
@@ -1699,6 +1700,7 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::cut_ui::pen_keys(self, ctx)
             || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::texture_paint_ui::escape(self, ctx)

@@ -1,0 +1,1 @@
+- Store Selection in Tag keeps a point, edge or face selection on an object under a name, to select it again later from Properties.
