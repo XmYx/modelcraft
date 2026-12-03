@@ -52,6 +52,8 @@ pub enum RigAction {
     AddShapeSliders,
     PosedCopy,
     AddCorrective,
+    AddBiped,
+    AddQuadruped,
     AddMuscle,
 }
 
@@ -100,6 +102,8 @@ impl RigAction {
         RigAction::AddShapeSliders,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
+        RigAction::AddBiped,
+        RigAction::AddQuadruped,
         RigAction::AddMuscle,
     ];
 
@@ -147,6 +151,8 @@ impl RigAction {
             RigAction::AddShapeSliders => tl!("Add Sliders for Blend Shapes"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
+            RigAction::AddBiped => tl!("Add Biped Rig"),
+            RigAction::AddQuadruped => tl!("Add Quadruped Rig"),
             RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
         }
     }
@@ -195,6 +201,8 @@ impl RigAction {
             RigAction::AddShapeSliders => "rig.add_shape_sliders",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
+            RigAction::AddBiped => "rig.add_biped",
+            RigAction::AddQuadruped => "rig.add_quadruped",
             RigAction::AddMuscle => "rig.add_muscle",
         }
     }
@@ -314,6 +322,18 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
+        RigAction::AddBiped | RigAction::AddQuadruped => {
+            let kind = if a == RigAction::AddBiped { "biped" } else { "quadruped" };
+            let before = app.doc.scene.len();
+            if app.run(Command::Rig(RigCommand::AddRigTemplate { kind: kind.into(), height: 1.8, name: None })) {
+                // The skeleton's top joint is the first object made.
+                if let Some(root) = app.doc.scene.objects().get(before).map(|o| o.id) {
+                    app.selection = vec![root];
+                }
+                app.status =
+                    crate::tlf!("Rig added: {summary}. Move the goals and turn the controls; Key Character Set keys them all", summary = app.status.clone());
+            }
+        }
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();
