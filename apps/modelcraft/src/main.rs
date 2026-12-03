@@ -49,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod character_ui;
+#[cfg(test)]
+mod character_ui_tests;
 mod clips_ui;
 #[cfg(test)]
 mod clips_ui_tests;
@@ -110,6 +113,8 @@ mod dock;
 mod exchange_ui;
 #[cfg(test)]
 mod extrude_path_ui_tests;
+#[cfg(test)]
+mod face_ui_tests;
 mod field_layers_ui;
 #[cfg(test)]
 mod field_layers_ui_tests;
