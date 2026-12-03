@@ -269,6 +269,8 @@ mod retarget_ui_tests;
 mod retopo_ui;
 #[cfg(test)]
 mod retopo_ui_tests;
+#[cfg(test)]
+mod rig_menu_tests;
 mod rig_tools;
 #[cfg(test)]
 mod rig_tools_tests;

@@ -1781,3 +1781,18 @@ fn handles(
         p.circle_filled(at, 3.5, if resp.hovered() || resp.dragged() { theme::select() } else { theme::text() });
     }
 }
+
+/// The animation entries of the object menu (viewport and Scene tree): keying the selection,
+/// and for objects that move, their paths, ghosts and rotation clean-up. Empty without a selection.
+pub fn context_entries(app: &ModelApp) -> Vec<crate::view_menu::Group> {
+    let scene = &app.doc.scene;
+    let sel: Vec<ObjectId> = app.selection.iter().copied().filter(|id| scene.get(*id).is_some()).collect();
+    if sel.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![AnimAction::KeyTransform];
+    if sel.iter().any(|id| scene.moves(*id)) {
+        v.extend([AnimAction::MotionPaths, AnimAction::Ghosts, AnimAction::EulerFilter]);
+    }
+    vec![(None, v.into_iter().map(crate::actions::Action::Anim).collect())]
+}
