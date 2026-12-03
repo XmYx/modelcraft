@@ -1667,6 +1667,7 @@ impl ModelApp {
         if crate::uv_ui::keys(self, ctx)
             || crate::modeling_ui::escape(self, ctx)
             || crate::cut_ui::escape(self, ctx)
+            || crate::cut_ui::pen_keys(self, ctx)
             || crate::paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)

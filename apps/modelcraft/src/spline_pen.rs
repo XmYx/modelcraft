@@ -919,8 +919,8 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, view: usize, rect: R
         && let Some(now) = painter.ctx().input(|i| i.pointer.hover_pos())
     {
         let r = Rect::from_two_pos(b.from, now);
-        painter.rect_filled(r, 0.0, theme::SELECT.gamma_multiply(0.12));
-        painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::SELECT), egui::StrokeKind::Inside);
+        painter.rect_filled(r, 0.0, theme::select().gamma_multiply(0.12));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::select()), egui::StrokeKind::Inside);
     }
     // The pen: the handle being pulled and the line to the pointer.
     if let Some(pen) = &app.spline.pen

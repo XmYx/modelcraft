@@ -395,7 +395,7 @@ fn knife_line(app: &mut ModelApp, view: usize, rect: Rect, from: Pos2, to: Pos2)
 }
 
 /// Give the tool the pointer. Returns true when it did.
-pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usize, rect: Rect) -> bool {
+pub fn input(app: &mut ModelApp, _ui: &egui::Ui, resp: &egui::Response, view: usize, rect: Rect) -> bool {
     if !app.modeling.cut.tool.is_on() {
         return false;
     }
@@ -438,7 +438,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
                 // A click on the first point closes the polygon (a strip has no first-point close).
                 let closes = !strip && n >= 3 && matches!(&app.modeling.cut.tool, Tool::Pen { points, .. } if points.first() == Some(&p));
                 if closes {
-                    finish_pen(app, view, rect);
+                    finish_pen(app, view);
                 } else if let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
                     && !points.contains(&p)
                     && points.len() < cut::MAX_STRIP_POINTS
@@ -466,23 +466,42 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
                     app.snaps.hint = crate::snap_ui::geometry_snap(app, app.snaps.targets, &[id], &cam, rect, at);
                 }
             }
-            if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                finish_pen(app, view, rect);
-            }
-            if resp.has_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Backspace))
-                && let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool
-            {
-                points.pop();
-                world.pop();
-            }
+            // Enter and Backspace are taken before the shortcuts run (`pen_keys`).
         }
         Tool::None => {}
     }
     true
 }
 
-fn finish_pen(app: &mut ModelApp, view: usize, _rect: Rect) {
+/// The pen's Enter and Backspace, taken before the shortcuts so that Backspace takes the last
+/// point back instead of running Delete: from the viewport, or with nothing focused (a focused
+/// control or text field keeps its own keys). Enter makes the polygon or strip, as seen from the
+/// active view. Returns whether a key was used.
+pub fn pen_keys(app: &mut ModelApp, ctx: &egui::Context) -> bool {
+    if !matches!(app.modeling.cut.tool, Tool::Pen { .. }) || ctx.text_edit_focused() || app.edit_target().is_none() {
+        return false;
+    }
+    let on_viewport = ctx.memory(|m| m.focused()).is_none_or(|f| (0..4usize).any(|i| f == egui::Id::unique(("viewport", i))));
+    if !on_viewport {
+        return false;
+    }
+    let pressed = |k: egui::Key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    if pressed(egui::Key::Enter) {
+        let view = app.active_view;
+        finish_pen(app, view);
+        return true;
+    }
+    if pressed(egui::Key::Backspace) {
+        if let Tool::Pen { points, world, .. } = &mut app.modeling.cut.tool {
+            points.pop();
+            world.pop();
+        }
+        return true;
+    }
+    false
+}
+
+fn finish_pen(app: &mut ModelApp, view: usize) {
     let Tool::Pen { points, strip, .. } = &app.modeling.cut.tool else { return };
     let (points, strip) = (points.clone(), *strip);
     if strip && (points.len() < 4 || !points.len().is_multiple_of(2)) {
@@ -527,7 +546,7 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, view: usize, rect: Rect,
             let pts: Vec<Option<Pos2>> = world.iter().map(|p| to_screen(&cam, rect, *p)).collect();
             let line = |a: Option<&Option<Pos2>>, b: Option<&Option<Pos2>>, w: f32| {
                 if let (Some(Some(a)), Some(Some(b))) = (a, b) {
-                    painter.line_segment([*a, *b], Stroke::new(w, theme::ACCENT));
+                    painter.line_segment([*a, *b], Stroke::new(w, theme::accent()));
                 }
             };
             for i in (0..pts.len()).step_by(2) {
@@ -536,10 +555,10 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, view: usize, rect: Rect,
                 line(pts.get(i + 1), pts.get(i + 3), 1.5);
             }
             if let (Some(Some(last)), Some(at)) = (pts.last(), hover) {
-                painter.line_segment([*last, at], Stroke::new(1.0, theme::TEXT_DIM));
+                painter.line_segment([*last, at], Stroke::new(1.0, theme::text_dim()));
             }
             for p in pts.iter().flatten() {
-                painter.circle_filled(*p, 3.5, theme::SELECT);
+                painter.circle_filled(*p, 3.5, theme::select());
             }
         }
         Tool::Pen { world, .. } => {
