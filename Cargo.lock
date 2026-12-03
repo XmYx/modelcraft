@@ -3948,6 +3948,7 @@ dependencies = [
 name = "modelcraft-ops"
 version = "0.1.0"
 dependencies = [
+ "craft-texture",
  "glam 0.33.12",
  "modelcraft-anim",
  "modelcraft-field",

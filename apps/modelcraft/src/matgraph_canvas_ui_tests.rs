@@ -183,12 +183,12 @@ fn esc_cancels_a_link_first_and_then_closes_the_window() {
 #[test]
 fn the_view_switch_shows_the_cards_and_back() {
     let (mut h, _cube) = open_canvas();
-    focus(&mut h, Role::Button, "Show the graph as Cards");
+    focus(&mut h, Role::Button, "Show the material as Cards");
     key(&mut h, Key::Enter);
     assert_eq!(h.state().materials.view, crate::matgraph_ui::MatView::Cards);
     assert!(h.query_by_label_contains("Node graph, ").is_none(), "no node canvas in the card view");
     h.get_by_role_and_label(Role::Button, "Add Node…");
-    focus(&mut h, Role::Button, "Show the graph as Canvas");
+    focus(&mut h, Role::Button, "Show the material as Canvas");
     key(&mut h, Key::Enter);
     h.get_by_role_and_label(Role::Canvas, "Node graph, 1 nodes and 0 links");
 }
@@ -237,4 +237,23 @@ fn copy_and_paste_on_the_canvas_add_linked_copies_as_one_step_and_leave_the_scen
     h.run();
     assert!(h.query_by_role_and_label(Role::MenuItem, "Copy").is_none());
     h.get_by_role_and_label(Role::MenuItem, "Delete");
+}
+
+#[test]
+fn a_group_made_on_the_canvas_is_saved_in_the_graph_as_one_step() {
+    let (mut h, cube) = open_canvas();
+    add_from_browser(&mut h, "Noise");
+    let undo = h.state().doc.undo.len();
+    focus(&mut h, Role::Group, "Noise, Noise node");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    h.run();
+    h.run();
+    let g = graph_of(&h, cube);
+    assert_eq!(g.groups.len(), 1);
+    assert_eq!(g.groups[0].title, "Group 1");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+    assert!(h.state().doc.scene.objects().len() == 1, "Ctrl+G grouped nodes, not objects");
+    focus(&mut h, Role::Group, "Group 1, group of 1 nodes, open");
+    key(&mut h, Key::Enter);
+    assert!(graph_of(&h, cube).groups[0].collapsed);
 }

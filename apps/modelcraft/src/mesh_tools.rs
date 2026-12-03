@@ -125,7 +125,7 @@ pub fn run(app: &mut ModelApp, t: Tool) {
 /// The Properties section for the edited mesh.
 pub fn section(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some((_, m)) = mesh(app) else { return };
-    egui::CollapsingHeader::new(tl!("Patches and Cleanup")).default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Patches and Cleanup")).default_open(false).show(ui, |ui| {
         let check: MeshCheck = patches::check(&m);
         let used = patches::patches_in_use(&m).len();
         ui.label(crate::tlf!("{count} patches, {shells} shells", count = used, shells = check.shells));

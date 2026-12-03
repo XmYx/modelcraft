@@ -228,6 +228,15 @@ fn apply(app: &mut ModelApp, e: Edit) {
         Edit::Remove(id) => {
             app.run(Command::Delete { ids: vec![ObjectId(id)] });
         }
+        // In the scene, a group is a group object: the nodes go under a new one, in one step.
+        Edit::Group(ids) => {
+            let group = ObjectId(app.doc.scene.fresh_id_peek());
+            let mut commands = vec![Command::AddGroup { name: None }];
+            commands.extend(ids.into_iter().map(|id| Command::Reparent { id: ObjectId(id), parent: Some(group) }));
+            app.run(Command::Batch { label: Some(tl!("Group objects")), commands });
+        }
+        // Scene Nodes shows no frames (`groups` is empty), so these never come.
+        Edit::Ungroup(_) | Edit::Collapse { .. } | Edit::RenameGroup { .. } => {}
         Edit::Copy(ids) => app.scene_nodes.clip = ids.into_iter().map(ObjectId).collect(),
         Edit::Paste { pos } => {
             let clip = app.scene_nodes.clip.clone();
