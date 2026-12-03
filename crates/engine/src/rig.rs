@@ -728,11 +728,7 @@ impl RigCommand {
             RigCommand::CopyWeights { .. } => "Copy weights",
             RigCommand::ImportMotion { .. } => "Import motion capture",
             RigCommand::Retarget { .. } => "Retarget motion",
-            RigCommand::AddControl { .. } => "Add control",
             RigCommand::AddRigTemplate { .. } => "Add rig template",
-            RigCommand::AddCharacterSet { .. } => "Add character set",
-            RigCommand::RemoveCharacterSet { .. } => "Remove character set",
-            RigCommand::KeyCharacterSet { .. } => "Key character set",
             RigCommand::PosedCopy { .. } => "Copy posed mesh",
             RigCommand::AddMuscle { .. } => "Add muscle",
             RigCommand::SetMuscle { .. } => "Muscle settings",
@@ -803,9 +799,6 @@ pub fn apply(doc: &mut Document, cmd: &RigCommand, out: &mut Outcome) -> Result<
         | RigCommand::MoveInStack { .. } => return crate::deformers::apply(doc, cmd, out),
         RigCommand::FollowSpline { .. } | RigCommand::SetPath { .. } => return crate::path_follow::apply(doc, cmd, out),
         RigCommand::AddRigTemplate { .. } => return crate::template::apply(doc, cmd, out),
-        RigCommand::AddControl { .. } | RigCommand::AddCharacterSet { .. } | RigCommand::RemoveCharacterSet { .. } | RigCommand::KeyCharacterSet { .. } => {
-            return crate::character::apply(doc, cmd, out);
-        }
         RigCommand::AddSplineIk { .. } | RigCommand::SetIk { .. } => return crate::ik_options::apply(doc, cmd, out),
         RigCommand::PosedCopy { .. } | RigCommand::AddCorrective { .. } | RigCommand::SetCorrective { .. } => return crate::corrective::apply(doc, cmd, out),
         RigCommand::AddFaceRig { .. } | RigCommand::AddShapeSliders { .. } => return crate::face::apply(doc, cmd, out),
