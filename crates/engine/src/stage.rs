@@ -161,8 +161,8 @@ pub fn apply(doc: &mut Document, cmd: &StageCommand, out: &mut Outcome) -> Resul
                 }
                 _ => return Err(EngineError::Invalid("focus on either a point or an object".into())),
             };
-            let distance =
-                focus_distance_to(&doc.scene, cam, target).ok_or_else(|| EngineError::Invalid("that point is behind the camera or too close to focus on".into()))?;
+            let distance = focus_distance_to(&doc.scene, cam, target)
+                .ok_or_else(|| EngineError::Invalid("that point is behind the camera or too close to focus on".into()))?;
             match &mut doc.scene.edit(cam)?.kind {
                 ObjectKind::Camera { camera } => {
                     camera.focus_distance = distance;

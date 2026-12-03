@@ -104,6 +104,9 @@ mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
+mod focus_pick_ui;
+#[cfg(test)]
+mod focus_pick_ui_tests;
 mod formula_field;
 #[cfg(test)]
 mod formula_field_tests;
@@ -141,9 +144,6 @@ mod key_marker;
 #[cfg(test)]
 mod key_marker_tests;
 mod keys;
-mod focus_pick_ui;
-#[cfg(test)]
-mod focus_pick_ui_tests;
 mod lattice_pick_ui;
 #[cfg(test)]
 mod lattice_pick_ui_tests;

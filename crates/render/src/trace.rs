@@ -9,7 +9,9 @@
 use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
-use craft_render_core::{Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, MeshKey, Scene as TraceScene, SceneBuilder, SceneError};
+use craft_render_core::{
+    Camera as TraceCamera, Light as TraceLight, Material as TraceMaterial, MeshData, MeshKey, Scene as TraceScene, SceneBuilder, SceneError,
+};
 use glam::{Mat4, Vec2, Vec3};
 use modelcraft_mesh::PolyMesh;
 use modelcraft_scene::stage::{AreaShape, LightKind, Placement};
@@ -57,7 +59,15 @@ pub struct ExportOptions {
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { lighting: Lighting::Studio, ground: true, linked_materials: true, aspect: 16.0 / 9.0, scene_camera: true, previous_world: None, shutter: None }
+        ExportOptions {
+            lighting: Lighting::Studio,
+            ground: true,
+            linked_materials: true,
+            aspect: 16.0 / 9.0,
+            scene_camera: true,
+            previous_world: None,
+            shutter: None,
+        }
     }
 }
 
@@ -149,9 +159,11 @@ impl ShutterKeys {
                     let t = *j as f32 / (SHUTTER_SAMPLES - 1) as f32;
                     let mesh = shape.as_ref().map(|(a, b)| MeshData {
                         positions: a.positions.iter().zip(&b.positions).map(|(p, q)| p.lerp(*q, t)).collect(),
-                        normals: a.normals.as_ref().zip(b.normals.as_ref()).map(|(na, nb)| {
-                            na.iter().zip(nb).map(|(x, y)| [0, 1, 2].map(|c| x[c].lerp(y[c], t))).collect()
-                        }),
+                        normals: a
+                            .normals
+                            .as_ref()
+                            .zip(b.normals.as_ref())
+                            .map(|(na, nb)| na.iter().zip(nb).map(|(x, y)| [0, 1, 2].map(|c| x[c].lerp(y[c], t))).collect()),
                         ..a.clone()
                     });
                     (mats.get(*j).copied().unwrap_or(Mat4::IDENTITY), mesh)
@@ -1072,6 +1084,59 @@ mod tests {
         s.edit(hidden).unwrap().visible = false;
         s.add("Group", ObjectKind::Group, None).unwrap();
         s
+    }
+
+    #[test]
+    fn motion_blur_exports_moving_objects_at_the_shutters_ends_and_leaves_still_ones() {
+        let opts = |shutter| ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), shutter, ..ExportOptions::default() };
+        let export = |s: &Scene, shutter| export_scene(s, &mut Evaluator::new(), &Camera::default(), &opts(shutter)).unwrap();
+        // Nothing animated: a shutter changes nothing.
+        let still = cube_scene();
+        assert!(export(&still, Some((4.5, 5.5))).motion.is_none());
+        // The cube slides along x from frame 0 to 10; at frame 5 the shutter is open a frame.
+        let mut s = cube_scene();
+        let cube = renderable(&s)[0];
+        s.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        s.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        s.set_frame(5.0);
+        assert!(export(&s, None).motion.is_none(), "no shutter, no motion blur");
+        let blurred = export(&s, Some((4.5, 5.5)));
+        let m = blurred.motion.as_ref().expect("the cube moves");
+        assert_eq!(m.tris.len(), 12);
+        assert!((2..=5).contains(&m.bvh.keys));
+        let x = |s: &Scene, f: f64| {
+            let mut s = s.clone();
+            s.set_frame(f);
+            s.world_matrix(cube).w_axis.x
+        };
+        let travel = x(&s, 5.5) - x(&s, 4.5);
+        assert!(travel > 0.1, "{travel}");
+        for slot in 0..m.bvh.triangle_count() {
+            let (a, b) = (m.bvh.corners_at(slot, 0.0).unwrap(), m.bvh.corners_at(slot, 1.0).unwrap());
+            for c in 0..3 {
+                let d = b[c] - a[c];
+                assert!((d.x - travel).abs() < 1e-3 && d.y.abs() < 1e-4 && d.z.abs() < 1e-4, "{d:?} against {travel}");
+            }
+        }
+        // The middle of the shutter is the frame itself.
+        assert!((blurred.bounds.max.x - still_bounds_max(&s) - travel * 0.5).abs() < 1e-3);
+        // Hostile intervals are no blur.
+        for bad in [(5.5, 4.5), (f64::NAN, 5.0), (5.0, f64::INFINITY), (5.0, 5.0)] {
+            assert!(export(&s, Some(bad)).motion.is_none(), "{bad:?}");
+        }
+    }
+
+    fn still_bounds_max(s: &Scene) -> f32 {
+        export_scene(
+            s,
+            &mut Evaluator::new(),
+            &Camera::default(),
+            &ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), ..ExportOptions::default() },
+        )
+        .unwrap()
+        .bounds
+        .max
+        .x
     }
 
     #[test]
