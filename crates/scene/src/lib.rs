@@ -32,6 +32,7 @@ pub mod nurbs_stitch;
 pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;
+pub mod playback;
 pub mod point_deform;
 pub mod pose;
 pub mod rig;

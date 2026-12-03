@@ -77,6 +77,8 @@ pub struct Document {
     pub history_note: Option<String>,
     /// Counts the changes made in this session (control clients watch it).
     pub revision: u64,
+    /// Counts the changes other than going to a frame (cached playback watches it).
+    pub edits: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
     /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
@@ -112,6 +114,7 @@ impl Document {
             history_max_bytes: DEFAULT_HISTORY_MAX_BYTES,
             history_note: None,
             revision: 0,
+            edits: 0,
             sim_ready: None,
             undo_extra_bytes: 0,
         }
@@ -470,6 +473,7 @@ impl Document {
         }
         self.dirty = true;
         self.revision += 1;
+        self.edits += 1;
     }
 
     // ---- execution ----
@@ -744,6 +748,7 @@ impl Document {
                 }
                 Outcome::default()
             }
+            Command::SculptInsert { .. } | Command::SculptTube { .. } => self.sculpt_add(&cmd)?,
             Command::SculptGroups { id, .. } | Command::SculptVisibility { id, .. } | Command::SculptRegion { id, .. } | Command::SculptExtract { id, .. } => {
                 let id = *id;
                 self.ensure_session(id)?;
@@ -786,6 +791,9 @@ impl Document {
         if !matches!(cmd, Command::BeginSculpt { .. } | Command::EndSculpt | Command::SculptTopoPairs { .. }) {
             self.dirty = true;
             self.revision += 1;
+        }
+        if !matches!(cmd, Command::Anim(crate::anim::AnimCommand::SetTime { .. })) {
+            self.edits += 1;
         }
         Ok(out)
     }
@@ -1619,6 +1627,8 @@ impl Document {
             | Command::SculptExtract { .. }
             | Command::SculptProject { .. }
             | Command::SculptDeform { .. }
+            | Command::SculptInsert { .. }
+            | Command::SculptTube { .. }
             | Command::SculptTopoPairs { .. }
             | Command::SculptShape { .. }
             | Command::SculptMorph { .. } => {

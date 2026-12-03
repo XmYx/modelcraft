@@ -1,0 +1,1 @@
+- Sculpt: the Insert Part tool stands a sphere, cube, cylinder, torus, ring or a copy of any mesh on the surface (click, or drag to size it), and the Tube tool lays a tube along a stroke; both follow symmetry. Insert Part by Numbers and Tube along Selected Spline do the same from the keyboard.
