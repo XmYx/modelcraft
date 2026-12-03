@@ -510,7 +510,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
-            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
+            || crate::motion_path_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
@@ -945,7 +946,10 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             match e.instances {
                 // Clones share one mesh (and so one GPU upload); each gets its own matrix and tint.
                 Some(inst) => {
-                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), w * c.matrix, c.color)));
+                    // Particles drawn as cards turn to face this view's camera.
+                    let turn = app.doc.scene.draws_cards(*id).then(|| modelcraft_engine::scene::sim::camera_turn(cam.view()));
+                    let place = |m: Mat4| turn.map_or(m, |t| modelcraft_engine::scene::sim::facing(m, t));
+                    items.extend(inst.clones.instances.iter().map(|c| (*id, Some(inst.source.clone()), place(w * c.matrix), c.color)));
                     // A particle system's own mesh is its trails, drawn beside its particles.
                     if app.doc.scene.is_particles(*id) && e.mesh.face_count() > 0 {
                         items.push((*id, Some(e.mesh), w, WHITE));
