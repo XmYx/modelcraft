@@ -1,0 +1,1 @@
+- New deformers: Wind waves a mesh like a flag or grass as the timeline plays, Melt sinks it onto the floor and spreads it out (key its amount to melt over time), and Inflate swells or thins it along its normals.
