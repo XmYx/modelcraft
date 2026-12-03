@@ -133,6 +133,9 @@ struct Pixel {
     normal: vec4<f32>,   // w: squared luminance
     motion: vec4<f32>,   // xy: screen motion in pixels
     odd: vec4<f32>,      // rgb: radiance of the samples with an odd index
+    diffuse: vec4<f32>,  // rgb: the light passes, which add up to `radiance`
+    specular: vec4<f32>,
+    emission: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -804,6 +807,7 @@ fn dielectric_fresnel(b: Bsdf, c: f32) -> vec3<f32> {
 // rgb: f·|cos|, w: pdf, for the incoming direction `wi` (below the surface for transmission).
 fn bsdf_eval(b: Bsdf, wi: vec3<f32>) -> vec4<f32> {
     let wo = b.wo;
+    e_wide = vec3<f32>(0.0);
     var f = vec3<f32>(0.0);
     var pdf = 0.0;
     if wi.z > 0.0 {
@@ -826,6 +830,7 @@ fn bsdf_eval(b: Bsdf, wi: vec3<f32>) -> vec4<f32> {
             f += b.diffuse * (cos_pdf * shape);
             pdf += b.p[DIFFUSE] * cos_pdf;
         }
+        e_wide = f;
         let h = normalize_or(wo + wi, vec3<f32>(0.0));
         if h.z > 0.0 {
             let cos_h = dot(wo, h);
@@ -1324,6 +1329,31 @@ var<private> f_normal: vec3<f32>;
 var<private> f_depth: f32;
 var<private> f_position: vec3<f32>;
 var<private> f_has_position: bool;
+// The path's light passes (diffuse, specular, emission), which add up to what `radiance` returns.
+var<private> f_diffuse: vec3<f32>;
+var<private> f_specular: vec3<f32>;
+var<private> f_emission: vec3<f32>;
+// The diffuse lobes' part of the last `bsdf_eval` (the rest of its value is specular).
+var<private> e_wide: vec3<f32>;
+
+// Light passes: route 0 emission, 1 diffuse, 2 specular, 3 diffuse by `share` and specular the rest.
+fn deposit(c: vec3<f32>, route: u32, share: vec3<f32>) {
+    if route == 0u {
+        f_emission += c;
+    } else if route == 1u {
+        f_diffuse += c;
+    } else if route == 2u {
+        f_specular += c;
+    } else {
+        f_diffuse += c * share;
+        f_specular += c * (vec3<f32>(1.0) - share);
+    }
+}
+
+// The diffuse share of a BSDF value whose diffuse part is `wide`, per channel.
+fn diffuse_share(wide: vec3<f32>, total: vec3<f32>) -> vec3<f32> {
+    return select(vec3<f32>(1.0), clamp(wide / max(total, vec3<f32>(1e-30)), vec3<f32>(0.0), vec3<f32>(1.0)), total > vec3<f32>(0.0));
+}
 
 struct Frame {
     t: vec3<f32>,
@@ -1402,6 +1432,8 @@ fn shading_frame(m: Mat, tri: Tri, at: Attr, uv: vec2<f32>, ng: vec3<f32>, frame
 var<private> rs_active: bool;
 var<private> rs_resv: Resv;
 var<private> rs_killed: bool;
+// The diffuse share of the resampled direct light `restir_direct` last returned.
+var<private> rs_share: vec3<f32>;
 
 fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var o = origin;
@@ -1419,6 +1451,11 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     f_depth = 0.0;
     f_position = vec3<f32>(0.0);
     f_has_position = false;
+    f_diffuse = vec3<f32>(0.0);
+    f_specular = vec3<f32>(0.0);
+    f_emission = vec3<f32>(0.0);
+    // Where light found after the first surface goes (see `deposit`), set when the path leaves it.
+    var route = 0u;
     // Absorption of the object the path is inside, if any.
     var medium = vec3<f32>(0.0);
     var in_medium = false;
@@ -1494,6 +1531,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                     c = min(c, vec3<f32>(clamp_to));
                 }
                 total += c;
+                deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
             }
             if params.has_env != 0u {
                 var w = 1.0;
@@ -1509,6 +1547,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                     c = min(c, vec3<f32>(clamp_to));
                 }
                 total += c;
+                deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
             }
             break;
         }
@@ -1564,6 +1603,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                     c = min(c, vec3<f32>(clamp_to));
                 }
                 total += c;
+                deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
             }
         }
         var frame = frame_new(ns);
@@ -1596,8 +1636,11 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         // Direct light from one chosen light.
         if depth == 0u && rs_active {
             // The first surface's direct light comes from its resampled reservoir.
+            rs_share = vec3<f32>(1.0);
             let c = restir_direct(p, ng, frame, bsdf, transmissive);
-            total += min(sanitize(throughput * c), vec3<f32>(clamp_to));
+            let added = min(sanitize(throughput * c), vec3<f32>(clamp_to));
+            total += added;
+            deposit(added, 3u, rs_share);
         } else if params.strategy != 2u && params.light_count > 0u {
             let pick = next1();
             let u = next2();
@@ -1608,12 +1651,15 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 let side = dot(ls.wi, ng);
                 if side * wi.z > 0.0 && (side > 0.0 || transmissive) {
                     let fe = bsdf_eval(bsdf, wi);
+                    let share = diffuse_share(e_wide, fe.rgb);
                     if max3(fe.rgb) > 0.0 && !occluded(p, ng, ls.wi, ls.distance) {
                         var w = 1.0;
                         if !ls.delta && params.strategy == 0u {
                             w = power_heuristic(ls.pdf, fe.w);
                         }
-                        total += min(sanitize(throughput * fe.rgb * ls.radiance * (w / ls.pdf)), vec3<f32>(clamp_to));
+                        let added = min(sanitize(throughput * fe.rgb * ls.radiance * (w / ls.pdf)), vec3<f32>(clamp_to));
+                        total += added;
+                        deposit(added, select(route, 3u, depth == 0u), share);
                     }
                 }
             }
@@ -1636,6 +1682,9 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             // Crossed the surface: entering sets the object's absorption, leaving clears it.
             in_medium = front && max3(m.absorption) > 0.0;
             medium = m.absorption;
+        }
+        if depth == 0u {
+            route = select(2u, 1u, bs.lobe == 0u);
         }
         bounces[bs.lobe] += 1u;
         let limits = vec3<u32>(params.max_diffuse, params.max_glossy, params.max_transmission);
@@ -1729,6 +1778,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var luminance_sq = 0.0;
     var motion = vec2<f32>(0.0);
     var odd = vec3<f32>(0.0);
+    var p_diffuse = vec3<f32>(0.0);
+    var p_specular = vec3<f32>(0.0);
+    var p_emission = vec3<f32>(0.0);
     for (var s = 0u; s < params.samples; s++) {
         s_index = params.first_sample + s;
         s_seed = seed;
@@ -1746,6 +1798,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let d = cr.d;
         let l = radiance(o, d) * params.white_balance.rgb;
         acc += l;
+        p_diffuse += f_diffuse * params.white_balance.rgb;
+        p_specular += f_specular * params.white_balance.rgb;
+        p_emission += f_emission * params.white_balance.rgb;
         if ((params.first_sample + s) & 1u) == 1u {
             odd += l;
         }
@@ -1767,6 +1822,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[pixel].normal += vec4<f32>(normal, luminance_sq);
     accum[pixel].motion += vec4<f32>(motion, 0.0, 0.0);
     accum[pixel].odd += vec4<f32>(odd, 0.0);
+    accum[pixel].diffuse += vec4<f32>(p_diffuse, 0.0);
+    accum[pixel].specular += vec4<f32>(p_specular, 0.0);
+    accum[pixel].emission += vec4<f32>(p_emission, 0.0);
 }
 
 // ---- resampled direct lighting kernels ----------------------------------------------------
@@ -2220,6 +2278,7 @@ fn restir_direct(p: vec3<f32>, ng: vec3<f32>, frame: Frame, bsdf: Bsdf, transmis
     if !lp.delta && params.strategy != 1u {
         weight = power_heuristic(source, fe.w);
     }
+    rs_share = diffuse_share(e_wide, fe.rgb);
     return fe.rgb * lp.contrib * (r.w * weight);
 }
 
@@ -2257,6 +2316,9 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     accum[i].albedo += vec4<f32>(f_albedo, f_depth);
     accum[i].normal += vec4<f32>(f_normal, lum * lum);
     accum[i].motion += vec4<f32>(motion, 0.0, 0.0);
+    accum[i].diffuse += vec4<f32>(f_diffuse * params.white_balance.rgb, 0.0);
+    accum[i].specular += vec4<f32>(f_specular * params.white_balance.rgb, 0.0);
+    accum[i].emission += vec4<f32>(f_emission * params.white_balance.rgb, 0.0);
     if (s & 1u) == 1u {
         accum[i].odd += vec4<f32>(l, 0.0);
     }

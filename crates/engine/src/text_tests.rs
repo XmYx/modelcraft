@@ -10,8 +10,16 @@ fn text(doc: &mut Document) -> modelcraft_scene::ObjectId {
 }
 
 fn set(doc: &mut Document, id: modelcraft_scene::ObjectId, t: &str) -> Result<Outcome, EngineError> {
-    let generator =
-        Generator::Text { text: t.into(), font: "Tiny".into(), size: 1.0, depth: 0.5, letter_spacing: 0.0, line_spacing: 1.0, align: TextAlign::Left };
+    let generator = Generator::Text {
+        text: t.into(),
+        font: "Tiny".into(),
+        size: 1.0,
+        depth: 0.5,
+        letter_spacing: 0.0,
+        line_spacing: 1.0,
+        align: TextAlign::Left,
+        bevel: Default::default(),
+    };
     doc.execute(Command::Procedural(ProceduralCommand::SetGenerator { id, generator }))
 }
 
@@ -43,8 +51,16 @@ fn missing_letters_warn_bad_fonts_error_and_inputs_are_refused() {
     let e = d.eval.evaluate(&d.scene, id);
     assert!(e.warnings.iter().any(|w| w.message.contains("'X'") || w.message.contains("X")), "{:?}", e.warnings);
     assert!(e.mesh.face_count() > 0);
-    let generator =
-        Generator::Text { text: "A".into(), font: "Nowhere".into(), size: 1.0, depth: 0.5, letter_spacing: 0.0, line_spacing: 1.0, align: TextAlign::Left };
+    let generator = Generator::Text {
+        text: "A".into(),
+        font: "Nowhere".into(),
+        size: 1.0,
+        depth: 0.5,
+        letter_spacing: 0.0,
+        line_spacing: 1.0,
+        align: TextAlign::Left,
+        bevel: Default::default(),
+    };
     d.execute(Command::Procedural(ProceduralCommand::SetGenerator { id, generator })).unwrap();
     let e = d.eval.evaluate(&d.scene, id);
     assert!(e.errors.iter().any(|w| w.message.contains("Nowhere")), "{:?}", e.errors);
@@ -65,11 +81,14 @@ fn hostile_settings_are_clamped() {
         letter_spacing: f32::NEG_INFINITY,
         line_spacing: -3.0,
         align: TextAlign::Right,
+        bevel: modelcraft_ops::cap_bevel::CapBevel { width: f32::NAN, segments: u32::MAX, ..Default::default() },
     };
     d.execute(Command::Procedural(ProceduralCommand::SetGenerator { id, generator })).unwrap();
-    let Some(ObjectKind::Generator { generator: Generator::Text { text, size, depth, line_spacing, .. } }) = d.scene.get(id).map(|o| o.kind.clone()) else {
+    let Some(ObjectKind::Generator { generator: Generator::Text { text, size, depth, line_spacing, bevel, .. } }) = d.scene.get(id).map(|o| o.kind.clone())
+    else {
         panic!()
     };
+    assert_eq!((bevel.width, bevel.segments), (0.0, modelcraft_ops::cap_bevel::MAX_SEGMENTS));
     assert_eq!(text.chars().count(), modelcraft_scene::generator::MAX_TEXT);
     assert!(size.is_finite() && depth.is_finite() && line_spacing >= 0.0);
     let e = d.eval.evaluate(&d.scene, id);
