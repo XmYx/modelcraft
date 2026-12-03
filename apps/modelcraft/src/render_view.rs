@@ -4,6 +4,12 @@
 //!
 //! The render runs on a worker thread through the UI-free engine (`craft-render-core` on the
 //! CPU, `craft-render-gpu` on a GPU); this module only starts and stops it and shows its film.
+//!
+//! The view renders only the project's region when it has one (drawn or dragged on the picture;
+//! see [`crate::render_region`]). Exposure, the view transform, the colour config view and the
+//! look change only how the film is shown: the picture is redrawn from the light already
+//! rendered, without starting again. While a sculpt stroke is under way, a live render restarts
+//! at most every [`STROKE_RESTART`] with the stroke so far, instead of after every dab.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use egui::{Key, RichText};
+use modelcraft_render::colour::Colour;
 use modelcraft_render::drive::{Plan, Step, adaptive_of, drive};
 use modelcraft_render::pathtrace::{DenoiseMode, RenderSettings, RestirMode, SceneBuilder};
 use modelcraft_render::pathtrace_gpu::{GpuContext, GpuOptions};
@@ -83,7 +90,16 @@ struct Shared {
     mean_samples: f64,
     /// Buckets finished and buckets in all, in a bucket render.
     buckets: Option<(usize, usize)>,
+    /// The light of the latest pass (filtered when the picture is), so the window can show it
+    /// again with other colour settings without rendering it again.
+    linear: Option<Arc<Vec<[f32; 3]>>>,
+    /// How the worker turns light into the picture: the colour settings and the exposure.
+    colour: Option<(Arc<Colour>, f32)>,
 }
+
+/// The shortest time between two restarts of a live render while a sculpt stroke runs: each
+/// restart exports the scene again, so restarting with every dab would leave no time to render.
+pub const STROKE_RESTART: std::time::Duration = std::time::Duration::from_millis(400);
 
 struct Job {
     cancel: Arc<AtomicBool>,
@@ -131,6 +147,16 @@ pub struct RenderView {
     /// Film updates already kept in the Picture Viewer, and how many renders it has been given.
     recorded: u64,
     rendered: u32,
+    /// The colour settings the picture is shown with, and what they were made from.
+    display_key: u64,
+    /// When the running render started (live restarts during a sculpt stroke wait for
+    /// [`STROKE_RESTART`] after it).
+    started: Option<Instant>,
+    /// Renders started, and the restarts among them made during sculpt strokes.
+    pub starts: u32,
+    pub stroke_restarts: u32,
+    /// Why the colour settings could not be used, when they could not.
+    pub colour_problem: Option<String>,
 }
 
 impl Default for RenderView {
@@ -157,6 +183,11 @@ impl Default for RenderView {
             had_focus: false,
             recorded: 0,
             rendered: 0,
+            display_key: 0,
+            started: None,
+            starts: 0,
+            stroke_restarts: 0,
+            colour_problem: None,
         }
     }
 }
@@ -190,7 +221,6 @@ fn worker(
     plan: Plan,
     device: Device,
     denoise: bool,
-    view: modelcraft_engine::scene::stage::ViewTransform,
     contours: modelcraft_engine::scene::stage::ContourConfig,
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
@@ -210,17 +240,28 @@ fn worker(
             (true, true) => DenoiseMode::Nfor,
         };
         let filtered = film.denoise(mode).ok().filter(|_| mode != DenoiseMode::Off);
-        // The project's contour lines, drawn over the picture as finished renders draw them.
-        let pixels = match modelcraft_render::style::with_contours(film, filtered.as_deref(), &contours).or(filtered) {
-            Some(image) => modelcraft_render::output::image_to_display(&image, 0.0, view),
-            None => modelcraft_render::output::image_to_display(&film.mean(), 0.0, view),
+        // The project's contour lines, drawn over the picture in linear light as finished
+        // renders draw them; they come from the geometry, so the view and exposure, applied
+        // below and on the display side, never draw them again.
+        let image = match modelcraft_render::style::with_contours(film, filtered.as_deref(), &contours).or(filtered) {
+            Some(image) => image,
+            None => film.mean(),
         };
+        let (colour, exposure) = lock(&shared).colour.clone().unwrap_or_else(|| (Arc::new(Colour::default()), 0.0));
+        let mut pixels = colour.display(&image, exposure);
         let label = match &step.gpu {
             Some(name) => crate::tlf!("GPU: {name}", name = name),
             None => crate::tlf!("CPU: {count} threads", count = threads),
         };
         let stored = store(&shared, &cancel, |s| {
+            // The window changed the colour settings while this pass was drawn: draw it again.
+            if let Some((now, e)) = &s.colour
+                && (!Arc::ptr_eq(now, &colour) || e.to_bits() != exposure.to_bits())
+            {
+                pixels = now.display(&image, *e);
+            }
             s.pixels = pixels;
+            s.linear = Some(Arc::new(image));
             s.samples = film.samples;
             s.mean_samples = film.total_samples() as f64 / film.sum.len().max(1) as f64;
             s.buckets = step.buckets;
@@ -327,13 +368,17 @@ fn scene_key(app: &ModelApp) -> u64 {
     for b in v.panorama.iter().flat_map(|(path, _)| path.bytes()) {
         h = mix(h, u64::from(b));
     }
-    // The view transform is drawn into the picture, so changing it redraws; so do the styles.
-    h = mix(h, app.doc.scene.render.view as u64);
+    // The cel-shading style and contour lines change the light rendered, so changing them
+    // renders again.
     for b in format!("{:?}{:?}", app.doc.scene.render.toon.sanitized(), app.doc.scene.render.contours.sanitized()).bytes() {
         h = mix(h, u64::from(b));
     }
-    // So do the project's sampling settings, which the view renders with.
+    // The project's sampling settings and region, which the view renders with (the colour
+    // settings only change how the light is shown: see `display_key`).
     let r = app.doc.scene.render.sanitized();
+    for v in r.region.iter().flatten() {
+        h = mix(h, u64::from(v.to_bits()));
+    }
     for n in
         [u32::from(r.adaptive), r.noise_threshold.to_bits(), r.min_samples, r.time_limit.to_bits(), u32::from(r.buckets), r.bucket_size, r.bucket_order as u32]
     {
@@ -342,10 +387,61 @@ fn scene_key(app: &ModelApp) -> u64 {
     h
 }
 
+/// What the picture's colours are made from: exposure, view and the colour files.
+fn display_key(app: &ModelApp) -> u64 {
+    let c = &app.doc.scene.render;
+    let mut h = mix(0x9e37_79b9_7f4a_7c15, u64::from(c.exposure.to_bits()));
+    h = mix(h, c.view as u64);
+    for text in [&c.working_space, &c.colour_config, &c.config_view, &c.look] {
+        for b in text.bytes() {
+            h = mix(h, u64::from(b));
+        }
+        h = mix(h, 0xff);
+    }
+    h
+}
+
+/// The colour settings to show the picture with. A file that cannot be read shows the picture
+/// with the built-in view alone, and the window says why.
+fn colour_of(app: &mut ModelApp) -> Arc<Colour> {
+    match Colour::of(&app.doc.scene.render) {
+        Ok(c) => {
+            app.render_view.colour_problem = None;
+            Arc::new(c)
+        }
+        Err(e) => {
+            app.render_view.colour_problem = Some(crate::tlf!("Colour settings: {error}", error = e));
+            Arc::new(Colour::builtin(app.doc.scene.render.view))
+        }
+    }
+}
+
+/// Show the film with the project's current colour settings, when they changed: the worker
+/// uses them from its next pass, and the picture on screen is redrawn from the light now.
+fn refresh_colours(app: &mut ModelApp) {
+    let key = display_key(app);
+    if key == app.render_view.display_key {
+        return;
+    }
+    app.render_view.display_key = key;
+    let colour = colour_of(app);
+    let exposure = app.doc.scene.render.exposure;
+    if let Some(j) = &app.render_view.job {
+        let mut s = lock(&j.shared);
+        s.colour = Some((colour.clone(), exposure));
+        if let Some(image) = s.linear.clone() {
+            s.pixels = colour.display(&image, exposure);
+            s.generation += 1;
+        }
+    }
+}
+
 /// Start (or restart) rendering the scene as it is now.
 pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     app.render_view.job = None;
     app.render_view.recorded = 0;
+    app.render_view.started = Some(Instant::now());
+    app.render_view.starts += 1;
     app.doc.sync_sculpt();
     let camera = app.views[app.active_view.min(3)].camera;
     let lighting = match app.render_view.light {
@@ -384,14 +480,18 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     // Adaptive sampling, the time limit and buckets come from the project's render settings.
     let config = &app.doc.scene.render;
     settings.adaptive = adaptive_of(config);
-    let plan = Plan { samples: target, ..Plan::of(config) };
+    // Only the region's pixels are rendered; the film keeps the view's size.
+    let region = modelcraft_render::drive::region_tile(config.sanitized().region, settings.width, settings.height);
+    let plan = Plan { samples: target, region, ..Plan::of(config) };
     let cancel = Arc::new(AtomicBool::new(false));
-    let shared = Arc::new(Mutex::new(Shared::default()));
-    let (view, contours) = (app.doc.scene.render.view, app.doc.scene.render.contours);
+    let colour = colour_of(app);
+    let shared = Arc::new(Mutex::new(Shared { colour: Some((colour, app.doc.scene.render.exposure)), ..Shared::default() }));
+    app.render_view.display_key = display_key(app);
+    let contours = app.doc.scene.render.contours;
     let v = &mut app.render_view;
     let (c, s, device, denoise, repaint) = (cancel.clone(), shared.clone(), v.device, v.denoise, ctx.clone());
     let spawned =
-        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, view, contours, c, s, repaint));
+        std::thread::Builder::new().name("render-view".into()).spawn(move || worker(builder, settings, plan, device, denoise, contours, c, s, repaint));
     v.key = 0;
     match spawned {
         Ok(_) => {
@@ -465,12 +565,26 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.render_view.open {
         return;
     }
-    // Live update: restart when anything the image depends on changed.
+    // Live update: restart when anything the image depends on changed. A sculpt stroke keeps
+    // its changes in the sculpt session until it ends; while it runs, the render restarts with
+    // the stroke so far at most every `STROKE_RESTART` (start syncs the session into the scene).
+    let stroking = app.doc.sculpt.as_ref().is_some_and(|s| s.unsynced);
+    let due = app.render_view.started.is_none_or(|t| t.elapsed() >= STROKE_RESTART);
+    if app.render_view.live && app.render_view.job.is_some() && stroking {
+        if due {
+            start(app, ctx);
+            app.render_view.stroke_restarts += 1;
+            app.render_view.key = scene_key(app);
+        } else {
+            ctx.request_repaint_after(STROKE_RESTART);
+        }
+    }
     let key = scene_key(app);
     if app.render_view.live && app.render_view.job.is_some() && app.render_view.key != key {
         start(app, ctx);
     }
     app.render_view.key = key;
+    refresh_colours(app);
 
     // Take what the worker has published.
     let mut finished_now = None;
@@ -609,6 +723,11 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             ui.checkbox(&mut v.resample_light, tl!("Resample direct light"))
                 .on_hover_text(tl!("Cleaner pictures with many lights, a little darker (a few percent) near shadows. Takes longer per pass."));
         });
+        picture_row(app, ui);
+        if let Some(problem) = app.render_view.colour_problem.clone() {
+            let line = ui.label(RichText::new(problem).color(theme::text()));
+            ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
+        }
         let (done, target) = app.render_view.progress();
         ui.horizontal(|ui| {
             let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
@@ -621,18 +740,40 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 ui.label(RichText::new(line).color(theme::text_dim()));
             }
         });
-        match &app.render_view.texture {
-            Some((tex, _)) => {
-                let size = tex.size_vec2();
+        match app.render_view.texture.as_ref().map(|(tex, _)| (tex.id(), tex.size_vec2())) {
+            Some((tex, size)) => {
                 let avail = ui.available_size().max(egui::vec2(64.0, 64.0));
                 let scale = (avail.x / size.x).min(avail.y / size.y).min(1.0);
-                let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), size * scale)));
-                let label =
-                    crate::tlf!("Rendered image, {width} by {height} pixels, {samples} samples", width = size.x as u32, height = size.y as u32, samples = done);
+                let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, size * scale)).sense(egui::Sense::drag()));
+                let label = match app.doc.scene.render.region {
+                    Some(g) => crate::tlf!(
+                        "Rendered image, {width} by {height} pixels, {samples} samples, region {left}, {top} to {right}, {bottom}",
+                        width = size.x as u32,
+                        height = size.y as u32,
+                        samples = done,
+                        left = format!("{:.2}", g[0]),
+                        top = format!("{:.2}", g[1]),
+                        right = format!("{:.2}", g[2]),
+                        bottom = format!("{:.2}", g[3])
+                    ),
+                    None => crate::tlf!(
+                        "Rendered image, {width} by {height} pixels, {samples} samples",
+                        width = size.x as u32,
+                        height = size.y as u32,
+                        samples = done
+                    ),
+                };
                 ui.ctx().accesskit_node_builder(r.id, |n| {
                     n.set_role(egui::accesskit::Role::Image);
                     n.set_label(label);
                 });
+                // Drag on the picture to draw the region, or inside it to move it.
+                if let Some(region) = crate::render_region::follow(app, &r, r.rect, None) {
+                    crate::render_region::set_region(app, Some(region));
+                }
+                if let Some(region) = crate::render_region::shown(app, None) {
+                    crate::render_region::paint(ui, r.rect, region, r.rect);
+                }
             }
             None => {
                 ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::text_dim()));
@@ -651,6 +792,53 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         // Keep the progress line moving even if a repaint request was missed.
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
+}
+
+/// The second row: how the picture is shown (exposure and view, the project's own settings) and
+/// the region.
+fn picture_row(app: &mut ModelApp, ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        let mut c = app.doc.scene.render.clone();
+        ui.label(tl!("Exposure (stops)"));
+        let r = ui.add(egui::DragValue::new(&mut c.exposure).speed(0.05).range(-16.0..=16.0).max_decimals(2));
+        name(ui, &r, tl!("Exposure (stops)"));
+        crate::render_ui::commit(app, &r, &c);
+        ui.label(tl!("View"));
+        let views: Vec<String> = match crate::render_ui::colour_config(app) {
+            Ok(Some(f)) => f.views.iter().map(|v| v.name.clone()).collect(),
+            _ => Vec::new(),
+        };
+        let shown = if c.config_view.is_empty() { crate::render_ui::view_label(c.view) } else { c.config_view.clone() };
+        let r = egui::ComboBox::from_id_salt("render-view-view").selected_text(shown).show_ui(ui, |ui| {
+            for v in modelcraft_engine::scene::stage::ViewTransform::ALL {
+                if ui.selectable_label(c.config_view.is_empty() && c.view == v, crate::render_ui::view_label(v)).clicked() {
+                    c.view = v;
+                    c.config_view.clear();
+                }
+            }
+            for n in &views {
+                if ui.selectable_label(c.config_view == *n, n.clone()).clicked() {
+                    c.config_view = n.clone();
+                }
+            }
+        });
+        name(ui, &r.response, tl!("View"));
+        if c.view != app.doc.scene.render.view || c.config_view != app.doc.scene.render.config_view {
+            app.run(modelcraft_engine::Command::Stage(modelcraft_engine::StageCommand::SetRenderSettings { config: c.sanitized() }));
+            r.response.request_focus();
+        }
+        ui.separator();
+        let clear = ui.add_enabled(app.doc.scene.render.region.is_some(), egui::Button::new(tl!("Clear Region")));
+        if clear.clicked() {
+            crate::render_region::set_region(app, None);
+        }
+        let hint = if app.doc.scene.render.region.is_some() {
+            tl!("Only the region renders. Drag inside it to move it, outside to draw a new one.")
+        } else {
+            tl!("Drag on the picture to render only a region.")
+        };
+        ui.label(RichText::new(hint).color(theme::text_dim()).small());
+    });
 }
 
 #[cfg(test)]

@@ -36,8 +36,17 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --device auto|cpu|gpu         auto uses a hardware GPU when there is one
       --yaw DEG --pitch DEG --fov DEG   camera around the framed scene; --ortho for no perspective
       --exposure EV                 brightness in stops (default 0)
-      --view standard|film        how a PNG turns light into colours: the sRGB curve, or a film-like
-                                    curve that rolls highlights off instead of clipping (default standard)
+      --view VIEW                   how a PNG turns light into colours: standard (the sRGB curve), rec709
+                                    (the BT.709 curve), p3 (Display P3), film (a curve that rolls
+                                    highlights off instead of clipping), aces (that curve in ACEScg
+                                    primaries, ACES-style), or a view of --colour-config (default standard)
+      --working-space NAME          the space an EXR holds its light in: rec709 (the light as traced,
+                                    default), acescg, or a space of --colour-config; the file's
+                                    chromaticities name it
+      --look FILE.cube              a 3D LUT applied to the PNG's display colours, after the view
+      --colour-config FILE.toml     ModelCraft's colour config (docs/colour-config.md): more spaces and views
+      --region X0,Y0,X1,Y1          render only this part of the picture (fractions 0..1 from the top
+                                    left); a PNG is cut to it, an EXR keeps it in place in the whole picture
       --guiding --splitting         learn where light comes from and sample that way; end or
                                     multiply paths by their expected contribution (CPU only)
       --restir MODE                 resampled direct light at the first surface (ReSTIR DI):
@@ -114,6 +123,15 @@ pub struct RenderArgs {
     pub exposure: f32,
     /// How a PNG turns light into colours.
     pub view: ViewTransform,
+    /// A view of the colour config, used instead of `view`.
+    pub config_view: Option<String>,
+    /// The space an EXR holds its light in (`rec709`, `acescg` or a config space).
+    pub working_space: String,
+    /// A `.cube` look and a colour config file.
+    pub look: Option<String>,
+    pub colour_config: Option<String>,
+    /// Render only this part of the picture: left, top, right, bottom as fractions.
+    pub region: Option<[f32; 4]>,
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub fov: Option<f32>,
@@ -244,6 +262,11 @@ impl Default for RenderArgs {
             device: Device::Auto,
             exposure: 0.0,
             view: ViewTransform::Standard,
+            config_view: None,
+            working_space: "rec709".into(),
+            look: None,
+            colour_config: None,
+            region: None,
             yaw: None,
             pitch: None,
             fov: None,
@@ -337,10 +360,20 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
             Some(other) => return Err(format!("--device: expected auto, cpu or gpu, found {other:?}")),
         },
         exposure: number(a, "--exposure")?.unwrap_or(d.exposure),
-        view: match value(a, "--view") {
-            None => d.view,
-            Some(v) => ViewTransform::from_id(v).ok_or_else(|| format!("--view: expected standard or film, found {v:?}"))?,
+        view: value(a, "--view").and_then(ViewTransform::from_id).unwrap_or(d.view),
+        config_view: match value(a, "--view") {
+            Some(v) if ViewTransform::from_id(v).is_none() => {
+                if value(a, "--colour-config").is_none() {
+                    return Err(format!("--view: expected standard, rec709, p3, film or aces (or a view of --colour-config), found {v:?}"));
+                }
+                Some(v.to_string())
+            }
+            _ => None,
         },
+        working_space: value(a, "--working-space").map_or(d.working_space, str::to_string),
+        look: value(a, "--look").map(str::to_string),
+        colour_config: value(a, "--colour-config").map(str::to_string),
+        region: parse_region(a)?,
         yaw: number(a, "--yaw")?,
         pitch: number(a, "--pitch")?,
         fov: number(a, "--fov")?,
@@ -459,6 +492,33 @@ pub fn parse_contours(a: &[String]) -> Result<ContourArgs, String> {
         depth: finite(a, "--contour-depth")?,
         angle: finite(a, "--contour-angle")?,
     })
+}
+
+/// `--region X0,Y0,X1,Y1`: the part of the picture to render, as fractions from the top left.
+pub fn parse_region(a: &[String]) -> Result<Option<[f32; 4]>, String> {
+    let Some(v) = value(a, "--region") else { return Ok(None) };
+    let bad = || format!("--region: expected X0,Y0,X1,Y1 with 0 <= X0 < X1 <= 1 and 0 <= Y0 < Y1 <= 1, found {v:?}");
+    let parts: Vec<f32> = v.split(',').map(|p| p.trim().parse::<f32>().map_err(|_| bad())).collect::<Result<_, _>>()?;
+    let [x0, y0, x1, y1] = parts.as_slice() else { return Err(bad()) };
+    let ok = [x0, y0, x1, y1].iter().all(|c| c.is_finite() && (0.0..=1.0).contains(*c)) && x0 < x1 && y0 < y1;
+    if !ok {
+        return Err(bad());
+    }
+    Ok(Some([*x0, *y0, *x1, *y1]))
+}
+
+/// The project-style colour settings the arguments ask for.
+pub fn colour_config(args: &RenderArgs) -> RenderConfig {
+    RenderConfig {
+        view: args.view,
+        config_view: args.config_view.clone().unwrap_or_default(),
+        working_space: args.working_space.clone(),
+        look: args.look.clone().unwrap_or_default(),
+        colour_config: args.colour_config.clone().unwrap_or_default(),
+        exposure: args.exposure,
+        region: args.region,
+        ..RenderConfig::default()
+    }
 }
 
 /// `--frames FIRST-LAST[:STEP]`: a range of frames to render to numbered files.
@@ -643,6 +703,11 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         exr_half: args.half,
         exr_parts: args.multi_part,
         view: args.view,
+        config_view: args.config_view.clone().unwrap_or_default(),
+        working_space: args.working_space.clone(),
+        look: args.look.clone().unwrap_or_default(),
+        colour_config: args.colour_config.clone().unwrap_or_default(),
+        region: args.region.or(d.scene.render.region),
         output: out.to_string(),
         adaptive: args.adaptive,
         noise_threshold: args.noise_threshold,
@@ -738,6 +803,7 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
         time_limit: args.time_limit.and_then(modelcraft_render::pathtrace::sampling::time_limit),
         buckets: args.buckets.map(|size| (size, args.bucket_order)),
         single_pass: true,
+        region: modelcraft_render::drive::region_tile(args.region, args.width, args.height),
     };
     let backend = gpu.as_ref().map(|c| c.caps.backend.clone()).unwrap_or_default();
     let options = GpuOptions { hardware_rays: args.hardware_rays };
@@ -760,21 +826,28 @@ pub fn render(mut scene: Scene, args: &RenderArgs) -> Result<Report, String> {
     })
 }
 
-pub fn write_png(path: &Path, film: &Film, denoised: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform) -> Result<(), String> {
-    modelcraft_render::output::write_png(path, film, denoised, exposure, view, None)
-}
-
-/// Write the film as an OpenEXR of float channels (see [`modelcraft_render::output::write_exr`]):
-/// linear radiance and the passes, in one part or one part per layer, with the render's facts as
-/// text attributes.
-pub fn write_exr(
-    path: &Path,
-    film: &Film,
-    denoised: Option<&[[f32; 3]]>,
-    passes: &[Pass],
-    options: &modelcraft_render::output::ExrOptions,
-) -> Result<(), String> {
-    modelcraft_render::output::write_exr(path, film, denoised, passes, None, options)
+/// Write the picture the arguments ask for: a PNG through their colour settings (view, look,
+/// config) cut to the region, or an EXR in their working space with the region in place. Contour
+/// lines are drawn into the picture in linear light, before the view (and written as the
+/// `contour` layer of an EXR that asks for it).
+pub fn write_output(out: &str, args: &RenderArgs, film: &Film, filtered: Option<&[[f32; 3]]>, attributes: Vec<(String, String)>) -> Result<(), String> {
+    let colour = modelcraft_render::colour::Colour::of(&colour_config(args))?;
+    let contours = args.contours.over(ContourConfig::default());
+    let lines = modelcraft_render::style::coverage(film, &contours);
+    if out.to_ascii_lowercase().ends_with(".exr") {
+        let options = modelcraft_render::output::ExrOptions {
+            half: args.half,
+            multi_part: args.multi_part,
+            attributes,
+            space: colour.file.clone(),
+            contour: lines,
+            contour_color: contours.color,
+        };
+        modelcraft_render::output::write_exr(Path::new(out), film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), args.region, &options)
+    } else {
+        let drawn = lines.map(|l| modelcraft_render::style::draw(film, filtered, &l, &contours));
+        modelcraft_render::output::write_png_in(Path::new(out), film, drawn.as_deref().or(filtered), args.exposure, &colour, args.region)
+    }
 }
 
 /// The whole command: load or build the scene, render, write the image, describe the run.
@@ -821,21 +894,13 @@ pub fn finish(out: &str, args: &RenderArgs, mut report: Report, triangles: usize
         report.denoised = Some((image, t.elapsed().as_secs_f64()));
     }
     let filtered = report.denoised.as_ref().map(|(image, _)| image.as_slice());
-    let contours = args.contours.over(ContourConfig::default());
-    let lines = modelcraft_render::style::coverage(&report.film, &contours);
-    if lower.ends_with(".exr") {
-        let options = modelcraft_render::output::ExrOptions {
-            half: args.half,
-            multi_part: args.multi_part,
-            attributes: vec![("renderSeconds".into(), format!("{:.3}", report.seconds)), ("renderDevice".into(), report.device.clone())],
-            contour: lines,
-            contour_color: contours.color,
-        };
-        write_exr(Path::new(out), &report.film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), &options)?;
+    let attributes = if lower.ends_with(".exr") {
+        vec![("renderSeconds".into(), format!("{:.3}", report.seconds)), ("renderDevice".into(), report.device.clone())]
     } else {
-        let drawn = lines.map(|l| modelcraft_render::style::draw(&report.film, filtered, &l, &contours));
-        write_png(Path::new(out), &report.film, drawn.as_deref().or(filtered), args.exposure, args.view)?;
-    }
+        Vec::new()
+    };
+    write_output(out, args, &report.film, filtered, attributes)?;
+    let contours = args.contours.over(ContourConfig::default());
     let pixels = f64::from(report.film.width) * f64::from(report.film.height);
     Ok(serde_json::json!({
         "output": out,
@@ -947,6 +1012,47 @@ mod tests {
         assert!(parse(&args(&["--sun", "high"])).is_err());
         assert!(load_panorama("/nonexistent/sky.hdr").is_err());
         assert!(builtin("teapot").is_err());
+    }
+
+    #[test]
+    fn region_and_colour_options_render_only_the_region_and_label_the_exr() {
+        assert_eq!(parse(&args(&["--region", "0.25,0,0.75,0.5"])).unwrap().region, Some([0.25, 0.0, 0.75, 0.5]));
+        for bad in ["0.5,0.5,0.4,0.9", "0,0,1", "a,b,c,d", "-0.1,0,1,1", "0,0,1.5,1", "NaN,0,1,1"] {
+            assert!(parse(&args(&["--region", bad])).is_err(), "{bad}");
+        }
+        let views = parse(&args(&["--view", "aces", "--working-space", "acescg", "--look", "a.cube"])).unwrap();
+        assert_eq!(
+            (views.view, views.working_space.as_str(), views.look.as_deref(), views.config_view),
+            (ViewTransform::AcesStyle, "acescg", Some("a.cube"), None)
+        );
+        assert!(parse(&args(&["--view", "Warm"])).is_err(), "a config view needs a config");
+        assert_eq!(parse(&args(&["--view", "Warm", "--colour-config", "c.toml"])).unwrap().config_view.as_deref(), Some("Warm"));
+        let dir = std::env::temp_dir().join(format!("modelcraft-region-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = RenderArgs {
+            width: 32,
+            height: 24,
+            samples: 2,
+            device: Device::Cpu,
+            region: Some([0.5, 0.5, 1.0, 1.0]),
+            working_space: "acescg".into(),
+            ..RenderArgs::default()
+        };
+        let report = render(builtin("cornell").unwrap(), &small).unwrap();
+        assert_eq!(report.film.total_samples(), 2 * 16 * 12, "only the region's pixels were rendered");
+        let exr = dir.join("r.exr");
+        run("builtin:cornell", exr.to_str().unwrap(), &small, |_| Err("no files".into())).unwrap();
+        let bytes = std::fs::read(&exr).unwrap();
+        let info = craft_exr::decode::parts(&bytes, &craft_exr::decode::Limits::default()).unwrap();
+        assert_eq!((info[0].data_window.x, info[0].data_window.y, info[0].data_window.width, info[0].display_window.width), (16, 12, 16, 32));
+        assert_eq!(info[0].text("workingSpace"), Some("acescg"));
+        let png = dir.join("r.png");
+        run("builtin:cornell", png.to_str().unwrap(), &RenderArgs { view: ViewTransform::DisplayP3, ..small.clone() }, |_| Err("no files".into())).unwrap();
+        assert!(std::fs::metadata(&png).unwrap().len() > 0);
+        // A look file that is not there is an error, not a crash.
+        let missing = RenderArgs { look: Some(dir.join("none.cube").display().to_string()), ..small };
+        assert!(run("builtin:cornell", png.to_str().unwrap(), &missing, |_| Err("no files".into())).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

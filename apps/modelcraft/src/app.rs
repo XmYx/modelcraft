@@ -1795,6 +1795,11 @@ impl ModelApp {
         if self.frames < 12 {
             return;
         }
+        // A picture of the Render View waits for its first pass (a few seconds at most).
+        if !self.screenshot_sent && self.render_view.open && self.render_view.image().is_none() && self.render_view.rendering() && self.frames < 1200 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            return;
+        }
         if !self.screenshot_sent {
             self.screenshot_sent = true;
             let slot = self.shot.clone();

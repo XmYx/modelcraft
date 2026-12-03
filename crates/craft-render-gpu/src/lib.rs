@@ -1360,6 +1360,29 @@ impl GpuRenderer {
         Ok(())
     }
 
+    /// Add `samples` samples to the pixels inside `region` only, as
+    /// [`craft_render_core::Renderer::render_region`] does on the CPU: the kernel runs over the
+    /// region's pixels and nothing else, the pixels outside keep their counts (none in a fresh
+    /// film), and [`GpuRenderer::samples`] rises by `samples`. A region covering the whole
+    /// image, an empty one, or a render that cannot go by buckets (resampled direct light)
+    /// renders every pixel.
+    pub fn render_region(&mut self, ctx: &GpuContext, samples: u32, region: Tile) -> Result<(), GpuError> {
+        let (w, h) = (self.params.size[0], self.params.size[1]);
+        let region = region.clipped(w, h);
+        let whole = region.x == 0 && region.y == 0 && region.width == w && region.height == h;
+        if whole || region.is_empty() || !self.renders_buckets() {
+            return self.render(ctx, samples);
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
+        if left == 0 {
+            return Ok(());
+        }
+        // Each pixel starts from the count it holds, so the order of the two lines does not
+        // change which samples it draws (as in a bucket render).
+        self.samples += left;
+        self.dispatch(ctx, region, left)
+    }
+
     /// Run the main kernel over `tile` until each of its pixels has `samples` more samples (or
     /// adaptive sampling stopped it). The work is split into dispatches by the whole image's size,
     /// so a bucket's pixels get their samples in the same groups as a whole-image render.

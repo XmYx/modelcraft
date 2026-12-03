@@ -39,6 +39,14 @@ pub enum RenderAction {
     /// Render the project's frame range to numbered files.
     RenderFrames,
     CancelFrames,
+    /// Draw the render region with the next drag in a viewport.
+    DrawRegion,
+    /// Render the whole picture again.
+    ClearRegion,
+    /// Choose a `.cube` file as the look.
+    ChooseLook,
+    /// Choose a colour config file.
+    ChooseColourConfig,
     /// Turn the project's toon shading for renders on or off.
     ToggleToon,
     /// Turn the project's contour lines for renders on or off.
@@ -46,11 +54,15 @@ pub enum RenderAction {
 }
 
 impl RenderAction {
-    pub const ALL: [RenderAction; 6] = [
+    pub const ALL: [RenderAction; 10] = [
         RenderAction::Settings,
         RenderAction::Pictures,
         RenderAction::RenderFrames,
         RenderAction::CancelFrames,
+        RenderAction::DrawRegion,
+        RenderAction::ClearRegion,
+        RenderAction::ChooseLook,
+        RenderAction::ChooseColourConfig,
         RenderAction::ToggleToon,
         RenderAction::ToggleContours,
     ];
@@ -61,6 +73,10 @@ impl RenderAction {
             RenderAction::Pictures => tl!("Picture Viewer"),
             RenderAction::RenderFrames => tl!("Render Frames to Files"),
             RenderAction::CancelFrames => tl!("Cancel Frame Render"),
+            RenderAction::DrawRegion => tl!("Draw Render Region"),
+            RenderAction::ClearRegion => tl!("Clear Render Region"),
+            RenderAction::ChooseLook => tl!("Choose Look File…"),
+            RenderAction::ChooseColourConfig => tl!("Choose Colour Config…"),
             RenderAction::ToggleToon => tl!("Toon Shading for Renders"),
             RenderAction::ToggleContours => tl!("Contour Lines for Renders"),
         }
@@ -72,6 +88,10 @@ impl RenderAction {
             RenderAction::Pictures => "render.pictures",
             RenderAction::RenderFrames => "render.frames",
             RenderAction::CancelFrames => "render.cancel_frames",
+            RenderAction::DrawRegion => "render.draw_region",
+            RenderAction::ClearRegion => "render.clear_region",
+            RenderAction::ChooseLook => "render.choose_look",
+            RenderAction::ChooseColourConfig => "render.choose_colour_config",
             RenderAction::ToggleToon => "render.toggle_toon",
             RenderAction::ToggleContours => "render.toggle_contours",
         }
@@ -115,6 +135,26 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: RenderAction) {
         RenderAction::Pictures => crate::picture_viewer::toggle(app),
         RenderAction::RenderFrames => start_queue(app, ctx),
         RenderAction::CancelFrames => cancel(app),
+        RenderAction::DrawRegion => {
+            let tool = &mut app.render_ui.region;
+            tool.drawing = !tool.drawing;
+            app.status = if tool.drawing {
+                tl!("Drag in a viewport's render frame to draw the render region; Esc cancels")
+            } else {
+                tl!("Drawing the render region cancelled")
+            };
+        }
+        RenderAction::ClearRegion => crate::render_region::set_region(app, None),
+        RenderAction::ChooseLook => {
+            if let Some(path) = rfd::FileDialog::new().add_filter(tl!("3D LUT"), &["cube"]).pick_file() {
+                set_colour_file(app, ColourFile::Look, path.display().to_string());
+            }
+        }
+        RenderAction::ChooseColourConfig => {
+            if let Some(path) = rfd::FileDialog::new().add_filter(tl!("Colour config"), &["toml"]).pick_file() {
+                set_colour_file(app, ColourFile::Config, path.display().to_string());
+            }
+        }
         RenderAction::ToggleToon | RenderAction::ToggleContours => {
             let mut c = app.doc.scene.render.clone();
             let on = if a == RenderAction::ToggleToon {
@@ -135,12 +175,96 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: RenderAction) {
     }
 }
 
+/// The two colour files a project may name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColourFile {
+    Look,
+    Config,
+}
+
+/// Name a look or colour config file in the project (empty: none), one undo step, and say
+/// whether it could be read.
+pub(crate) fn set_colour_file(app: &mut ModelApp, which: ColourFile, path: String) {
+    let mut config = app.doc.scene.render.clone();
+    match which {
+        ColourFile::Look => config.look = path,
+        ColourFile::Config => {
+            config.colour_config = path;
+            // A view or space of the old config means nothing in the new one.
+            if config.colour_config.is_empty() {
+                config.config_view.clear();
+                if modelcraft_render::colour::Space::builtin(&config.working_space).is_none() {
+                    config.working_space = "rec709".into();
+                }
+            }
+        }
+    }
+    let config = config.sanitized();
+    if config != app.doc.scene.render {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config }));
+    }
+    app.status = match modelcraft_render::colour::Colour::of(&app.doc.scene.render) {
+        Ok(_) => tl!("Colour settings changed"),
+        Err(e) => crate::tlf!("Colour settings: {error}", error = e),
+    };
+}
+
+/// The project's colour config, read once per path (and again when the path changes).
+pub(crate) fn colour_config(app: &mut ModelApp) -> Result<Option<modelcraft_render::colour::ColourConfig>, String> {
+    let path = app.doc.scene.render.colour_config.clone();
+    if path.is_empty() {
+        return Ok(None);
+    }
+    if app.render_ui.colour_cache.as_ref().is_none_or(|(p, _)| *p != path) {
+        let read = modelcraft_render::colour::ColourConfig::load(std::path::Path::new(&path));
+        app.render_ui.colour_cache = Some((path, read));
+    }
+    match &app.render_ui.colour_cache {
+        Some((_, Ok(c))) => Ok(Some(c.clone())),
+        Some((_, Err(e))) => Err(e.clone()),
+        None => Ok(None),
+    }
+}
+
+/// Why the project's colour settings cannot be used (a file that cannot be read, a name that
+/// is not in the config), checked once per change of the settings rather than every frame.
+pub(crate) fn colour_problem(app: &mut ModelApp) -> Option<String> {
+    let c = &app.doc.scene.render;
+    let key = format!("{}\u{0}{}\u{0}{}\u{0}{}", c.colour_config, c.config_view, c.working_space, c.look);
+    if app.render_ui.colour_check.as_ref().is_none_or(|(k, _)| *k != key) {
+        let problem = modelcraft_render::colour::Colour::of(c).err();
+        app.render_ui.colour_check = Some((key, problem));
+    }
+    app.render_ui.colour_check.as_ref().and_then(|(_, p)| p.clone())
+}
+
+/// A built-in view's name in the interface.
+pub(crate) fn view_label(v: ViewTransform) -> String {
+    match v {
+        ViewTransform::Standard => tl!("Standard (sRGB)"),
+        ViewTransform::Rec709 => tl!("Rec. 709 display"),
+        ViewTransform::DisplayP3 => tl!("Display P3"),
+        ViewTransform::FilmCurve => tl!("Film curve"),
+        ViewTransform::AcesStyle => tl!("ACES-style filmic"),
+    }
+}
+
+/// A working space's name in the interface.
+fn space_label(id: &str) -> String {
+    match id {
+        "rec709" => tl!("Linear Rec. 709 (sRGB primaries)"),
+        "acescg" => tl!("ACEScg"),
+        other => other.to_string(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Output,
     Save,
     Passes,
     Region,
+    Colour,
     Quality,
     Sampling,
     Style,
@@ -148,8 +272,17 @@ pub enum Category {
 }
 
 impl Category {
-    const ALL: [Category; 8] =
-        [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Quality, Category::Sampling, Category::Style, Category::Frames];
+    const ALL: [Category; 9] = [
+        Category::Output,
+        Category::Save,
+        Category::Passes,
+        Category::Region,
+        Category::Colour,
+        Category::Quality,
+        Category::Sampling,
+        Category::Style,
+        Category::Frames,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -157,6 +290,7 @@ impl Category {
             Category::Save => tl!("Save"),
             Category::Passes => tl!("Passes"),
             Category::Region => tl!("Region"),
+            Category::Colour => tl!("Colour"),
             Category::Quality => tl!("Quality"),
             Category::Sampling => tl!("Sampling"),
             Category::Style => tl!("Toon and contours"),
@@ -199,6 +333,12 @@ pub struct RenderUi {
     pub written: Vec<std::path::PathBuf>,
     /// The output path while it is being typed.
     output_edit: Option<String>,
+    /// Drawing and dragging the render region.
+    pub region: crate::render_region::RegionTool,
+    /// The colour config file last read, by path.
+    colour_cache: Option<(String, Result<modelcraft_render::colour::ColourConfig, String>)>,
+    /// The colour settings last checked and what was wrong with them.
+    colour_check: Option<(String, Option<String>)>,
 }
 
 impl Default for RenderUi {
@@ -212,6 +352,9 @@ impl Default for RenderUi {
             state: String::new(),
             written: Vec::new(),
             output_edit: None,
+            region: Default::default(),
+            colour_cache: None,
+            colour_check: None,
         }
     }
 }
@@ -342,6 +485,11 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
 
 /// Esc closes the settings window when focus is inside it, and cancels a running queue first.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
+    if (app.render_ui.region.drawing || app.render_ui.region.drag.is_some()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        app.render_ui.region = Default::default();
+        app.status = tl!("Drawing the render region cancelled");
+        return true;
+    }
     if !app.render_ui.open || !app.render_ui.had_focus {
         return false;
     }
@@ -358,7 +506,7 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
 }
 
 /// A change to the project's render settings: previewed while a drag lasts, one undo step after.
-fn commit(app: &mut ModelApp, r: &egui::Response, config: &RenderConfig) {
+pub(crate) fn commit(app: &mut ModelApp, r: &egui::Response, config: &RenderConfig) {
     let new = config.sanitized();
     if r.changed() && r.dragged() {
         if app.prop_snapshot.is_none() {
@@ -554,10 +702,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             });
             ui.horizontal(|ui| {
                 ui.label(tl!("View transform"));
-                let name = |v: ViewTransform| match v {
-                    ViewTransform::Standard => tl!("Standard"),
-                    ViewTransform::FilmCurve => tl!("Film curve"),
-                };
+                let name = view_label;
                 let r = egui::ComboBox::from_id_salt("render-view-transform").selected_text(name(c.view)).show_ui(ui, |ui| {
                     for v in ViewTransform::ALL {
                         ui.selectable_value(&mut c.view, v, name(v));
@@ -616,9 +761,24 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                         commit(app, &resp, c);
                     });
                 }
-                ui.label(RichText::new(tl!("The whole picture is rendered; the saved picture is cut to the region.")).color(theme::text_dim()).small());
+                ui.label(
+                    RichText::new(tl!("Only the region is rendered. PNG pictures are cut to it; EXR files keep its place in the whole picture."))
+                        .color(theme::text_dim())
+                        .small(),
+                );
             }
+            ui.horizontal(|ui| {
+                if ui.button(tl!("Draw in Viewport")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    act(app, &ctx, RenderAction::DrawRegion);
+                }
+                if ui.add_enabled(c.region.is_some(), egui::Button::new(tl!("Clear Region"))).clicked() {
+                    crate::render_region::set_region(app, None);
+                    c.region = None;
+                }
+            });
         }
+        Category::Colour => colour_page(app, ui, c),
         Category::Quality => {
             drag_u32(app, ui, c, tl!("Samples per pixel"), 1..=65_536, |c| &mut c.samples);
             drag_u32(app, ui, c, tl!("Light bounces"), 1..=64, |c| &mut c.bounces);
@@ -668,6 +828,86 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             }
         }
     }
+}
+
+/// Working space, colour config, view and look.
+fn colour_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    let file_config = colour_config(app);
+    let (spaces, views) = match &file_config {
+        Ok(Some(f)) => (f.space_names(), f.views.iter().map(|v| v.name.clone()).collect::<Vec<_>>()),
+        _ => (modelcraft_engine::scene::stage::WORKING_SPACES.iter().map(|s| s.to_string()).collect(), Vec::new()),
+    };
+    ui.horizontal(|ui| {
+        ui.label(tl!("Working colour space"));
+        let r = egui::ComboBox::from_id_salt("render-working-space").selected_text(space_label(&c.working_space)).show_ui(ui, |ui| {
+            for s in &spaces {
+                ui.selectable_value(&mut c.working_space, s.clone(), space_label(s));
+            }
+        });
+        set_name(ui, &r.response, tl!("Working colour space"));
+        if c.working_space != app.doc.scene.render.working_space {
+            app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            r.response.request_focus();
+        }
+    });
+    ui.label(
+        RichText::new(tl!("Light is traced with Rec. 709 primaries; EXR files hold it converted into the working space and say which."))
+            .color(theme::text_dim())
+            .small(),
+    );
+    ui.horizontal(|ui| {
+        ui.label(tl!("View"));
+        let shown = if c.config_view.is_empty() { view_label(c.view) } else { c.config_view.clone() };
+        let r = egui::ComboBox::from_id_salt("render-colour-view").selected_text(shown).show_ui(ui, |ui| {
+            for v in ViewTransform::ALL {
+                if ui.selectable_label(c.config_view.is_empty() && c.view == v, view_label(v)).clicked() {
+                    c.view = v;
+                    c.config_view.clear();
+                }
+            }
+            for name in &views {
+                if ui.selectable_label(c.config_view == *name, name.clone()).clicked() {
+                    c.config_view = name.clone();
+                }
+            }
+        });
+        set_name(ui, &r.response, tl!("View"));
+        if c.view != app.doc.scene.render.view || c.config_view != app.doc.scene.render.config_view {
+            app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            r.response.request_focus();
+        }
+    });
+    for (which, label, current) in [(ColourFile::Look, tl!("Look file"), c.look.clone()), (ColourFile::Config, tl!("Colour config"), c.colour_config.clone())] {
+        ui.horizontal(|ui| {
+            ui.label(label.clone());
+            let shown = if current.is_empty() { tl!("none") } else { current.clone() };
+            ui.label(RichText::new(shown).color(theme::text_dim()));
+            let choose = ui.button(tl!("Choose…"));
+            set_name(ui, &choose, crate::tlf!("Choose {what}", what = label.clone()));
+            if choose.clicked() {
+                let ctx = ui.ctx().clone();
+                act(app, &ctx, if which == ColourFile::Look { RenderAction::ChooseLook } else { RenderAction::ChooseColourConfig });
+            }
+            let clear = ui.add_enabled(!current.is_empty(), egui::Button::new(tl!("Clear")));
+            set_name(ui, &clear, crate::tlf!("Clear {what}", what = label));
+            if clear.clicked() {
+                set_colour_file(app, which, String::new());
+            }
+        });
+    }
+    let problem = match &file_config {
+        Err(e) => Some(e.clone()),
+        Ok(_) => colour_problem(app),
+    };
+    if let Some(e) = problem {
+        let line = ui.label(RichText::new(crate::tlf!("Colour settings: {error}", error = e)).color(theme::text()));
+        ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
+    }
+    ui.label(
+        RichText::new(tl!("A look is a .cube 3D LUT applied to the picture's display colours. A colour config (TOML) adds working spaces and views."))
+            .color(theme::text_dim())
+            .small(),
+    );
 }
 
 fn bucket_order_label(o: BucketOrder) -> String {
