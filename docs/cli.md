@@ -549,7 +549,7 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance` or `none` (default all) |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture |
 
 An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
 or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the
