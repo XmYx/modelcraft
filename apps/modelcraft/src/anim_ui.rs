@@ -629,6 +629,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
+        crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
         transport(app, ui);
         key_fields(app, ui);
         ui.separator();

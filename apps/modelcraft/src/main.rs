@@ -243,6 +243,8 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 mod radial;
+#[cfg(test)]
+mod radial_tests;
 mod reference_image;
 #[cfg(test)]
 mod reference_image_tests;
