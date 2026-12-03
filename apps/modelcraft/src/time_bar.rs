@@ -192,6 +192,8 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.separator();
     crate::context_menu::entries(app, ui, [a(AnimAction::KeyTransform), a(AnimAction::AutoKey), a(AnimAction::PasteKeys)]);
     ui.separator();
+    crate::context_menu::entries(app, ui, [a(AnimAction::CachedPlayback), a(AnimAction::CameraSequencer)]);
+    ui.separator();
     crate::context_menu::entries(app, ui, [a(AnimAction::TogglePanel), Action::TimeBar]);
 }
 

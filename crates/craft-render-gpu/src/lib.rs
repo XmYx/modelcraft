@@ -221,6 +221,15 @@ struct Params {
     /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
     /// z 1 when some object casts no shadow, w unused.
     visibility: [u32; 4],
+    /// Light linking and light groups: x where the per-light words start in `words` (link bit in
+    /// the low byte, group in the next), y where the per-object link masks start, z how many
+    /// objects have a mask (0: no linking), w how many light groups the film has.
+    links: [u32; 4],
+    /// The cel-shading style: bands (0: the physically based style), softness, shadow tone, rim.
+    toon: [f32; 4],
+    /// The cel-shading style's lights: where their rows start in `blob` (three each), how many,
+    /// where the object centres start in `blob` (one row each), how many.
+    toon_lights: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -435,6 +444,8 @@ pub struct GpuRenderer {
     /// Adaptive sampling as this render applies it.
     adaptive: AdaptiveSampling,
     hardware: bool,
+    /// The scene's light groups, whose images follow the pixels in `accum`.
+    group_names: Vec<String>,
     /// Keeps the acceleration structures of the hardware path alive.
     _accel: Option<Box<dyn std::any::Any + Send>>,
 }
@@ -541,19 +552,34 @@ enum Traversal {
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
         Traversal::Binary => {
-            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("media.wgsl"), include_str!("bvh_binary.wgsl"))
+            format!(
+                "{}\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
+                include_str!("toon.wgsl"),
+                include_str!("bvh_binary.wgsl")
+            )
         }
         Traversal::Wide => {
-            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("media.wgsl"), include_str!("bvh_wide.wgsl"))
+            format!(
+                "{}\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("media.wgsl"),
+                include_str!("toon.wgsl"),
+                include_str!("bvh_wide.wgsl")
+            )
         }
         // The directive must come before every declaration. Hair fibres are traced in software
         // beside the hardware's triangles.
         Traversal::RayQuery => {
             format!(
-                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}",
+                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}",
                 include_str!("pathtrace.wgsl"),
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
+                include_str!("toon.wgsl"),
                 include_str!("bvh_rayquery.wgsl")
             )
         }
@@ -592,8 +618,10 @@ impl GpuRenderer {
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
         let (w, h) = (settings.width, settings.height);
         // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
-        // ask for: resampling, guiding and splitting do not trace fibres or media.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        // ask for: resampling, guiding and splitting do not trace fibres or media. The cel-shading
+        // style traces first surfaces only, with the plain kernel.
+        let toon = settings.integrator.toon.map(|t| t.sanitized());
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && toon.is_none();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -735,6 +763,22 @@ impl GpuRenderer {
             let t = m.transpose();
             blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
         }
+        // Light linking and light groups: a word per light entry, then a link mask per object.
+        let group_names: Vec<String> = scene.links.group_names.iter().take(craft_render_core::MAX_LIGHT_GROUPS).cloned().collect();
+        let masks = &scene.links.object_mask;
+        let mut links = [0u32; 4];
+        if !group_names.is_empty() || !masks.is_empty() {
+            fits("light links", words.len(), entries.len() + masks.len(), 4)?;
+            links[0] = words.len() as u32;
+            words.extend((0..entries.len() as u32).map(|k| {
+                let tag = lights.tag(k);
+                u32::from(tag.link) | u32::from(tag.group) << 8
+            }));
+            links[1] = words.len() as u32;
+            words.extend_from_slice(masks);
+            links[2] = masks.len() as u32;
+            links[3] = group_names.len() as u32;
+        }
         // Object visibility and IDs: a pair of words per object, when any object asks for more
         // than the defaults.
         let visibility_at = words.len() as u32;
@@ -747,6 +791,19 @@ impl GpuRenderer {
         for o in 0..objects as u32 {
             words.extend([visibility_flags(scene.visibility_of(o)), scene.id_of(o)]);
         }
+        // The cel-shading style's lights, three rows each (`toon::ToonLight`).
+        let toon_lights_at = blob.len() as u32;
+        let toon_cache = toon.map(|_| craft_render_core::toon::cache(scene));
+        let (toon_lights, toon_centres): (&[craft_render_core::toon::ToonLight], &[glam::Vec3A]) =
+            toon_cache.map_or((&[], &[]), |c| (c.lights.as_slice(), c.centres.as_slice()));
+        fits("toon lights", blob.len(), toon_lights.len() * 3 + toon_centres.len(), 16)?;
+        for l in toon_lights {
+            blob.push([l.position.x, l.position.y, l.position.z, l.kind as u32 as f32]);
+            blob.push([l.color.x, l.color.y, l.color.z, l.a]);
+            blob.push([l.axis.x, l.axis.y, l.axis.z, l.b]);
+        }
+        let toon_centres_at = blob.len() as u32;
+        blob.extend(toon_centres.iter().map(|c| [c.x, c.y, c.z, 0.0]));
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -823,7 +880,10 @@ impl GpuRenderer {
         let lights_buf = storage(ctx, "lights", &entries, Zeroable::zeroed())?;
         let blob_buf = storage(ctx, "tables and textures", &blob, [0.0f32; 4])?;
         let words_buf = storage(ctx, "light tree and sampling tables", &words, 0u32)?;
-        let accum_size = u64::from(w) * u64::from(h) * std::mem::size_of::<GpuPixel>() as u64;
+        // The pixels, then the light group images: a four-float row per pixel and group, eight
+        // rows to a pixel's size.
+        let group_rows = (u64::from(w) * u64::from(h)).saturating_mul(group_names.len() as u64).div_ceil(8);
+        let accum_size = (u64::from(w) * u64::from(h)).saturating_add(group_rows).saturating_mul(std::mem::size_of::<GpuPixel>() as u64);
         let allowed = ctx.caps.max_storage_buffer_binding_size.min(ctx.caps.max_buffer_size);
         if accum_size > allowed {
             return Err(GpuError::TooLarge { what: "image", needed: accum_size, allowed });
@@ -900,6 +960,9 @@ impl GpuRenderer {
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
+            links,
+            toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
+            toon_lights: [toon_lights_at, toon_lights.len() as u32, toon_centres_at, toon_centres.len() as u32],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -976,6 +1039,7 @@ impl GpuRenderer {
                     sample_offset: 0,
                     adaptive,
                     hardware: is_hardware,
+                    group_names,
                     _accel: keep_alive(hardware),
                 };
             }
@@ -1033,6 +1097,7 @@ impl GpuRenderer {
                 sample_offset: 0,
                 adaptive,
                 hardware: is_hardware,
+                group_names,
                 _accel: keep_alive(hardware),
             }
         })
@@ -1200,6 +1265,7 @@ impl GpuRenderer {
     pub fn film(&self, ctx: &GpuContext) -> Result<Film, GpuError> {
         let (w, h) = (self.params.size[0], self.params.size[1]);
         let mut film = Film::new(w, h).map_err(|_| GpuError::BadImageSize(w, h))?;
+        film.set_light_groups(&self.group_names);
         let size = self.accum.size();
         let data = scoped(ctx, || -> Result<Vec<u8>, GpuError> {
             let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1240,6 +1306,16 @@ impl GpuRenderer {
             film.specular[i] = [src.specular[0], src.specular[1], src.specular[2]];
             film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
         }
+        // The light group images follow the pixels, a row per pixel and group.
+        let groups = film.light_groups.len();
+        if groups > 0 {
+            let rows: &[[f32; 4]] = bytemuck::try_cast_slice(pixels.get(film.sum.len()..).unwrap_or_default()).map_err(|e| GpuError::Device(e.to_string()))?;
+            for (k, row) in rows.iter().enumerate().take(film.sum.len() * groups) {
+                if let Some(to) = film.light_groups.get_mut(k % groups).and_then(|g| g.sum.get_mut(k / groups)) {
+                    *to = [row[0], row[1], row[2]];
+                }
+            }
+        }
         film.samples = self.samples;
         film.set_counts(counts, odd_counts).map_err(|e| GpuError::Device(e.to_string()))?;
         Ok(film)
@@ -1267,10 +1343,14 @@ mod hair_tests;
 mod visibility_tests;
 
 #[cfg(test)]
+mod light_link_tests;
+#[cfg(test)]
 mod subsurface_tests;
 
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod toon_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

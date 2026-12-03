@@ -19,7 +19,8 @@ Options:
   --mode light|dark|system   show this mode for this run
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics,
-                             icon-palettes, scene-nodes, attribute-nodes or material-nodes
+                             icon-palettes, scene-nodes, attribute-nodes, material-nodes,
+                             clips, motion-path or camera-sequencer
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit
