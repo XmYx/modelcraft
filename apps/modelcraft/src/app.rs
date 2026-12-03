@@ -1402,8 +1402,11 @@ impl ModelApp {
         // USD is written as text (.usda) or as a package (.usdz).
         let exts: &[&str] = if ext == "usda" { &["usda", "usdz"] } else { &[ext] };
         if let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), exts).set_file_name(format!("model.{ext}")).save_file() {
-            match self.doc.export_with(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
-                Ok(()) => self.status = crate::tlf!("Exported {file}", file = p.display()),
+            match self.doc.export_report(&p, modelcraft_engine::formats::exchange::Convert { up: self.exchange.up, scale: self.exchange.scale }) {
+                Ok(notes) if notes.is_empty() => self.status = crate::tlf!("Exported {file}", file = p.display()),
+                // What the file could not keep as it is in the scene (a reference written as a
+                // copy, a rig): the user should know.
+                Ok(notes) => self.status = crate::tlf!("Exported {file}; {notes}", file = p.display(), notes = notes.join("; ")),
                 Err(e) => self.status = crate::tlf!("Export failed: {error}", error = e),
             }
         }
