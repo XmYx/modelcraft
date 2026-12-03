@@ -163,6 +163,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Asset Library; Add Library Folder…, Rescan Asset Library, Light the Render View, Apply to Selection | content browsers and asset managers | Generic words; the references' own browser product names are not used | Use |
 | Isolate Selection, Hide Selected, Hide Unselected, Unhide All; Safe Frames; Editor Camera | view isolation, hiding and the render-frame overlay | Generic viewing words | Use |
 | USD composition: sublayers, references, payloads, variants (on import); `.usdz` package | USD's own terms | Terms of the open USD specification, describing the format; not used as product names | Use |
+| Export Alembic… | writing an Alembic (`.abc`) archive | Alembic is the open interchange format's own name, used to describe the file written, not as a product name | Use |
 | Reference File…, Reload References, Make Reference Local, Show Reference as Boxes, Unload Reference (proxies) | file referencing, external references and stand-ins | Generic words ("reference", "proxy" in its plain sense); the references' own product terms for referenced scenes are not used as labels | Use |
 | Subdivide Smooth Cages on the GPU | drawing subdivided cages with the graphics card | Plain description | Use |
 | Live Link; Send to Live Link, Follow Referenced File, Follow changes to the file | links between applications | Generic words; the references' own bridge product names are not used | Use |
