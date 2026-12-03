@@ -247,6 +247,9 @@ fn run(cmd: &str, a: &[String]) -> Result<(), String> {
             for (name, help) in modelcraft_engine::parts::COMMANDS {
                 println!("parts op={name}\t{help}");
             }
+            for (name, help) in modelcraft_engine::surface_materials::COMMANDS {
+                println!("surface_material op={name}\t{help}");
+            }
             for (name, help) in modelcraft_engine::retopo::COMMANDS {
                 println!("retopo op={name}\t{help}");
             }
@@ -1027,6 +1030,8 @@ fn bench(polys: u32, dabs: usize) -> Result<(), String> {
                             patch_tint: false,
                             uv_checker: false,
                             roughness: 0.5,
+                            metallic: 0.0,
+                            emission: [0.0; 3],
                             texture: None,
                         }],
                         lines: &[],

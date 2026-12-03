@@ -1,0 +1,2 @@
+- Motion blur: set a shutter in Render Settings ▸ Sampling (or `modelcraft-cli render --motion-blur 0.5`) and moving or deforming objects, and a moving camera, blur in renders on the processor and the graphics card.
+- Pick Focus: in a camera's Properties or the command palette, click a surface in the viewport to focus the camera there; scripts use the `set_focus` command with a point or an object.

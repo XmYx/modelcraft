@@ -123,6 +123,9 @@ mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
+mod focus_pick_ui;
+#[cfg(test)]
+mod focus_pick_ui_tests;
 mod formula_field;
 #[cfg(test)]
 mod formula_field_tests;
@@ -167,6 +170,8 @@ mod lattice_pick_ui;
 #[cfg(test)]
 mod lattice_pick_ui_tests;
 #[cfg(test)]
+mod light_link_ui_tests;
+#[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
@@ -179,6 +184,8 @@ mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 #[cfg(test)]
+mod material_paint_ui_tests;
+#[cfg(test)]
 mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
@@ -188,10 +195,14 @@ mod matgraph_ui;
 mod matgraph_ui_tests;
 #[cfg(test)]
 mod matlib_ui_tests;
+mod matpaint_ui;
 mod menus;
 #[cfg(test)]
 mod menus_tests;
 mod mesh_tools;
+mod model_context;
+#[cfg(test)]
+mod model_context_tests;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
@@ -207,6 +218,9 @@ mod motion_path_ui_tests;
 mod motion_ui_tests;
 #[cfg(test)]
 mod muscle_ui_tests;
+mod nav_triad;
+#[cfg(test)]
+mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -245,12 +259,17 @@ mod pose_ui;
 mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
+#[cfg(test)]
+mod proc_context_menu_ui_tests;
 mod proc_ui;
 #[cfg(test)]
 mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod projection_paint_ui;
+#[cfg(test)]
+mod projection_paint_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
@@ -270,6 +289,8 @@ mod reference_image_tests;
 mod render_mc3_ui_tests;
 #[cfg(test)]
 mod render_sampling_ui_tests;
+#[cfg(test)]
+mod render_toon_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -350,6 +371,8 @@ mod shelf;
 mod shell_ui_tests;
 mod shot_state;
 #[cfg(test)]
+mod sim_context_menu_tests;
+#[cfg(test)]
 mod sim_force_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
@@ -396,6 +419,8 @@ mod stage_ui;
 mod stage_ui_tests;
 #[cfg(test)]
 mod tags_ui_tests;
+#[cfg(test)]
+mod template_ui_tests;
 #[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;

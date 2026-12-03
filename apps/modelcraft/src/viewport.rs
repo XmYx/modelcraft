@@ -506,9 +506,11 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
             || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
+            || crate::focus_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
+            || crate::matpaint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
             || crate::motion_path_ui::input(app, ui, resp, i, rect))
@@ -692,6 +694,23 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
         }
         return;
     }
+    match surface_hit(app, i, &ray) {
+        Some((_, id)) if add => {
+            if let Some(p) = app.selection.iter().position(|s| *s == id) {
+                app.selection.remove(p);
+            } else {
+                app.selection.push(id);
+            }
+        }
+        Some((_, id)) => app.select_only(id),
+        None if !add => app.selection.clear(),
+        None => {}
+    }
+}
+
+/// The nearest surface a world ray meets among what view `i` draws (templates left out): the
+/// distance along the ray and the object.
+pub fn surface_hit(app: &mut ModelApp, i: usize, ray: &Ray) -> Option<(f32, ObjectId)> {
     let mut best: Option<(f32, ObjectId)> = None;
     for id in drawables(app, i) {
         if app.doc.scene.get(id).is_some_and(|o| o.template) {
@@ -704,7 +723,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
             _ => {
                 let e = app.doc.eval.evaluate(&app.doc.scene, id);
                 match e.instances {
-                    Some(inst) => pick_instances(&inst, &ray, w),
+                    Some(inst) => pick_instances(&inst, ray, w),
                     None => pick::pick_face(&e.mesh, &r).map(|h| w.transform_vector3(r.dir * h.t).length()),
                 }
             }
@@ -715,18 +734,7 @@ fn click_select(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2, add: bool) {
             best = Some((dist, id));
         }
     }
-    match best {
-        Some((_, id)) if add => {
-            if let Some(p) = app.selection.iter().position(|s| *s == id) {
-                app.selection.remove(p);
-            } else {
-                app.selection.push(id);
-            }
-        }
-        Some((_, id)) => app.select_only(id),
-        None if !add => app.selection.clear(),
-        None => {}
-    }
+    best
 }
 
 /// The nearest distance at which a world ray hits any clone of a generator (each clone is tested
@@ -920,6 +928,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         app.uv.view_aspect = aspect;
     }
     let ids = drawables(app, i);
+    crate::matpaint_ui::retain_shown(&mut app.matpaint, &app.doc.scene);
     let session = app.doc.sculpt.as_ref().map(|s| s.id);
     let sculpting = app.workspace == Workspace::Sculpt;
     let paint = app.workspace == Workspace::Paint;
@@ -981,14 +990,45 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     };
     let ppp = ui.ctx().pixels_per_point();
     let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
-    let mut specs = Vec::new();
+    let mut specs = Vec::with_capacity(items.len());
+    // The clones of one generator are consecutive items of the same object, mesh and mode: what
+    // their specs share is worked out once and copied (a million clones would otherwise repeat
+    // every lookup below a million times).
+    let mut last: Option<(ObjectId, usize, DisplayMode, crate::gpu::DrawSpec)> = None;
     for (n, (id, m, w, tint)) in items.iter().enumerate() {
-        let Some(o) = app.doc.scene.get(*id) else { continue };
         let mode = modes.get(n).copied().unwrap_or_default();
         if !crate::display_modes::is_solid(mode) {
             continue;
         }
+        let mesh_ptr = m.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);
+        if let Some((lid, lptr, lmode, spec)) = &last
+            && *lid == *id
+            && *lptr == mesh_ptr
+            && *lmode == mode
+            && mesh_ptr != 0
+            && !cages.iter().any(|(i, _)| *i == n)
+        {
+            let mut spec = spec.clone();
+            spec.model = *w;
+            spec.color = [spec.color[0] * tint[0], spec.color[1] * tint[1], spec.color[2] * tint[2], spec.color[3] * tint[3]];
+            specs.push(spec);
+            continue;
+        }
+        let Some(o) = app.doc.scene.get(*id) else { continue };
         let cage = cages.iter().find(|(i, _)| *i == n).map(|(_, c)| c);
+        let source = material_source(&app.doc.scene, o);
+        // A display colour wins in the viewport; else the material as the path tracer sees it:
+        // its numbers and its maps (linked material, material graph and painted channels).
+        let view = match o.display_color {
+            Some([r, g, b]) => {
+                crate::gpu::MaterialView { base_color: [r, g, b, 1.0], roughness: o.material.roughness, metallic: 0.0, emission: [0.0; 3], texture: None }
+            }
+            None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
+        };
+        // Materials painted on regions: the mesh is drawn with each region's colour as vertex
+        // colour, over a white object colour.
+        let regions = m.as_ref().and_then(|m| crate::matpaint_ui::shown_mesh(&mut app.matpaint, o, m, view.texture.is_some()));
+        let m = regions.as_ref().or(m.as_ref());
         let key = match cage {
             // Smooth shading straight from the GPU's subdivision; flat shading, or a cage the GPU
             // declines, draws the CPU's subdivided mesh.
@@ -999,33 +1039,28 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
                     Some(if mode == DisplayMode::Flat { g.mesh_flat(&cpu) } else { g.mesh(&cpu) })
                 }
             },
-            None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
-            None => m.as_ref().map(|m| g.mesh(m)),
+            None if mode == DisplayMode::Flat => m.map(|m| g.mesh_flat(m)),
+            None => m.map(|m| g.mesh(m)),
         };
-        let material = &material_source(&app.doc.scene, o).material;
-        // A display colour wins in the viewport; else a material graph with a base-colour map shows
-        // its texture (in white light), else the material colour.
-        let painted = app.doc.scene.paint(*id).filter(|_| o.display_color.is_none()).and_then(|p| {
-            let c = material.base_color;
-            g.paint_texture(id.0, p, [c[0], c[1], c[2]])
-        });
-        let texture = if o.display_color.is_some() { None } else { painted.or_else(|| material.graph.as_ref().and_then(|graph| g.texture_for(graph))) };
-        let base = match o.display_color {
-            Some([r, g, b]) => [r, g, b, 1.0],
-            None if texture.is_some() => [1.0; 4],
-            None => material.base_color,
-        };
-        specs.push(crate::gpu::DrawSpec {
+        let base = if regions.is_some() && o.display_color.is_none() { [1.0, 1.0, 1.0, view.base_color[3]] } else { view.base_color };
+        let spec = crate::gpu::DrawSpec {
             key,
             model: *w,
-            color: [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]],
+            color: base,
             selected: app.selection.contains(id) && !sculpting,
             show_mask: Some(*id) == session,
-            patch_tint: patches || paint,
-            uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
-            roughness: o.material.roughness,
-            texture,
-        });
+            // Painted materials show their own colours in the Paint workspace, not patch tints.
+            patch_tint: patches || (paint && regions.is_none()),
+            uv_checker: app.uv.viewport_checker && m.is_some_and(|m| m.has_uvs()),
+            roughness: view.roughness,
+            metallic: view.metallic,
+            emission: view.emission,
+            texture: view.texture,
+        };
+        let mut drawn = spec.clone();
+        drawn.color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]];
+        specs.push(drawn);
+        last = cage.is_none().then_some((*id, mesh_ptr, mode, spec));
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
     g.set_look(look);
@@ -1183,6 +1218,10 @@ fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item],
     }
     let mut budget = 120_000usize;
     for (id, m, w, _) in items {
+        // A million clones would otherwise still be walked once the budget is spent.
+        if budget == 0 {
+            break;
+        }
         let Some(m) = m else { continue };
         let sel = app.selection.contains(id);
         let c = if sel { theme::select() } else { theme::text_dim() };
@@ -1211,6 +1250,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     crate::cut_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::retopo_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::spline_pen::overlay(app, &painter, i, rect);
+    crate::projection_paint_ui::overlay(app, ui, i, rect);
     // Focus/active outline (the view's name is in its header).
     let active = app.active_view == i;
     if (app.quad && active) || resp.has_focus() {
@@ -1222,7 +1262,8 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         );
     }
     if crate::view_header::axes_of(app, i) {
-        axis_triad(&painter, &cam, rect);
+        // A navigation aid as well: each axis end turns the view to look along it.
+        crate::nav_triad::show(app, ui, i, rect);
     }
     // Component points; with soft selection on, each is coloured by its weight.
     let soft_w = if app.workspace.models() { crate::soft_ui::weights(app) } else { None };
@@ -1294,17 +1335,6 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     }
     if app.doc.sculpt.is_none() && app.workspace == Workspace::Sculpt {
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::text_dim());
-    }
-}
-
-fn axis_triad(painter: &egui::Painter, cam: &Camera, rect: Rect) {
-    let o = rect.left_bottom() + egui::vec2(34.0, -34.0);
-    let view = cam.view();
-    for (ax, c, n) in [(Vec3::X, theme::axis_x(), "X"), (Vec3::Y, theme::axis_y(), "Y"), (Vec3::Z, theme::axis_z(), "Z")] {
-        let v = view.transform_vector3(ax);
-        let e = o + egui::vec2(v.x, -v.y) * 22.0;
-        painter.line_segment([o, e], Stroke::new(2.0, c));
-        painter.text(e, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(10.0), c);
     }
 }
 

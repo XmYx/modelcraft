@@ -2,7 +2,8 @@
 //!
 //! The Render Settings window edits what the project keeps for its renders
 //! ([`modelcraft_engine::scene::stage::RenderConfig`]): the camera, picture size, the range of
-//! frames, how files are saved, which passes an EXR holds, the region kept, and quality. Every
+//! frames, how files are saved, which passes an EXR holds, the region kept, quality, and the
+//! toon shading and contour lines of the picture. Every
 //! change is a `stage` command, so it is undoable and saved with the project.
 //!
 //! The queue renders the project's frame range on a worker thread from a copy of the scene
@@ -17,7 +18,10 @@ use std::thread::JoinHandle;
 
 use egui::{Key, RichText};
 use modelcraft_engine::scene::ObjectId;
-use modelcraft_engine::scene::stage::{BucketOrder, MAX_BUCKET, MAX_SIDE, MAX_TIME_LIMIT, MIN_BUCKET, OutputFormat, Pass, RenderConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{
+    BucketOrder, MAX_BUCKET, MAX_CONTOUR_WIDTH, MAX_SHUTTER, MAX_SIDE, MAX_TIME_LIMIT, MAX_TOON_BANDS, MIN_BUCKET, OutputFormat, Pass, RenderConfig,
+    ShutterOffset, ViewTransform,
+};
 use modelcraft_engine::{Command, StageCommand};
 use modelcraft_render::batch::{self, Frame, Job, Progress};
 use modelcraft_render::trace::Lighting;
@@ -35,10 +39,21 @@ pub enum RenderAction {
     /// Render the project's frame range to numbered files.
     RenderFrames,
     CancelFrames,
+    /// Turn the project's toon shading for renders on or off.
+    ToggleToon,
+    /// Turn the project's contour lines for renders on or off.
+    ToggleContours,
 }
 
 impl RenderAction {
-    pub const ALL: [RenderAction; 4] = [RenderAction::Settings, RenderAction::Pictures, RenderAction::RenderFrames, RenderAction::CancelFrames];
+    pub const ALL: [RenderAction; 6] = [
+        RenderAction::Settings,
+        RenderAction::Pictures,
+        RenderAction::RenderFrames,
+        RenderAction::CancelFrames,
+        RenderAction::ToggleToon,
+        RenderAction::ToggleContours,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -46,6 +61,8 @@ impl RenderAction {
             RenderAction::Pictures => tl!("Picture Viewer"),
             RenderAction::RenderFrames => tl!("Render Frames to Files"),
             RenderAction::CancelFrames => tl!("Cancel Frame Render"),
+            RenderAction::ToggleToon => tl!("Toon Shading for Renders"),
+            RenderAction::ToggleContours => tl!("Contour Lines for Renders"),
         }
     }
 
@@ -55,6 +72,8 @@ impl RenderAction {
             RenderAction::Pictures => "render.pictures",
             RenderAction::RenderFrames => "render.frames",
             RenderAction::CancelFrames => "render.cancel_frames",
+            RenderAction::ToggleToon => "render.toggle_toon",
+            RenderAction::ToggleContours => "render.toggle_contours",
         }
     }
 
@@ -76,6 +95,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
             .chain(RenderAction::ALL.map(crate::actions::Action::Render))
             .chain(crate::bake_ui::BakeAction::ALL.map(crate::actions::Action::Bake))
             .chain(crate::matgraph_ui::MatAction::ALL.map(crate::actions::Action::Material))
+            .chain(crate::stage_ui::LINK_ACTIONS.map(crate::actions::Action::Stage))
         {
             let b = egui::Button::new(a.label()).shortcut_text(a.shortcut_text(app));
             if ui.add(b).clicked() {
@@ -95,6 +115,23 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, a: RenderAction) {
         RenderAction::Pictures => crate::picture_viewer::toggle(app),
         RenderAction::RenderFrames => start_queue(app, ctx),
         RenderAction::CancelFrames => cancel(app),
+        RenderAction::ToggleToon | RenderAction::ToggleContours => {
+            let mut c = app.doc.scene.render.clone();
+            let on = if a == RenderAction::ToggleToon {
+                c.toon.enabled = !c.toon.enabled;
+                c.toon.enabled
+            } else {
+                c.contours.enabled = !c.contours.enabled;
+                c.contours.enabled
+            };
+            app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+            app.status = match (a, on) {
+                (RenderAction::ToggleToon, true) => tl!("Renders use toon shading"),
+                (RenderAction::ToggleToon, false) => tl!("Renders use physically based light"),
+                (_, true) => tl!("Renders draw contour lines"),
+                (_, false) => tl!("Renders draw no contour lines"),
+            };
+        }
     }
 }
 
@@ -106,11 +143,13 @@ pub enum Category {
     Region,
     Quality,
     Sampling,
+    Style,
     Frames,
 }
 
 impl Category {
-    const ALL: [Category; 7] = [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Quality, Category::Sampling, Category::Frames];
+    const ALL: [Category; 8] =
+        [Category::Output, Category::Save, Category::Passes, Category::Region, Category::Quality, Category::Sampling, Category::Style, Category::Frames];
 
     fn label(self) -> String {
         match self {
@@ -120,6 +159,7 @@ impl Category {
             Category::Region => tl!("Region"),
             Category::Quality => tl!("Quality"),
             Category::Sampling => tl!("Sampling"),
+            Category::Style => tl!("Toon and contours"),
             Category::Frames => tl!("Frame Queue"),
         }
     }
@@ -353,6 +393,66 @@ fn drag_u32(
     });
 }
 
+fn drag_f32(
+    app: &mut ModelApp,
+    ui: &mut egui::Ui,
+    c: &mut RenderConfig,
+    name: String,
+    (range, speed): (std::ops::RangeInclusive<f32>, f64),
+    pick: impl Fn(&mut RenderConfig) -> &mut f32,
+) {
+    ui.horizontal(|ui| {
+        ui.label(name.clone());
+        let r = ui.add(egui::DragValue::new(pick(c)).range(range).speed(speed).max_decimals(3));
+        set_name(ui, &r, name);
+        commit(app, &r, c);
+    });
+}
+
+/// The Toon and contours page: the cel-shading style and the contour lines of renders.
+fn style_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    let r = ui.checkbox(&mut c.toon.enabled, tl!("Toon shading"));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.toon.enabled, |ui| {
+        drag_u32(app, ui, c, tl!("Tone bands"), 1..=MAX_TOON_BANDS, |c| &mut c.toon.bands);
+        drag_f32(app, ui, c, tl!("Tone softness"), (0.0..=1.0, 0.01), |c| &mut c.toon.softness);
+        drag_f32(app, ui, c, tl!("Shadow tone"), (0.0..=1.0, 0.01), |c| &mut c.toon.shadow);
+        drag_f32(app, ui, c, tl!("Rim light"), (0.0..=4.0, 0.01), |c| &mut c.toon.rim);
+    });
+    ui.label(
+        RichText::new(tl!("Surfaces are drawn in flat tones of their base colour, one step per band, with no reflections or bounced light."))
+            .color(theme::text_dim())
+            .small(),
+    );
+    ui.separator();
+    let r = ui.checkbox(&mut c.contours.enabled, tl!("Contour lines"));
+    if r.changed() {
+        app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+    }
+    ui.add_enabled_ui(c.contours.enabled, |ui| {
+        drag_f32(app, ui, c, tl!("Line width (pixels)"), (0.5..=MAX_CONTOUR_WIDTH, 0.05), |c| &mut c.contours.width);
+        for (k, name) in [tl!("Line red"), tl!("Line green"), tl!("Line blue")].into_iter().enumerate() {
+            drag_f32(app, ui, c, name, (0.0..=1.0, 0.01), |c| &mut c.contours.color[k]);
+        }
+        drag_f32(app, ui, c, tl!("Depth step"), (0.001..=10.0, 0.005), |c| &mut c.contours.depth);
+        drag_f32(app, ui, c, tl!("Crease angle (degrees)"), (1.0..=180.0, 0.5), |c| &mut c.contours.angle);
+    });
+    ui.label(
+        RichText::new(tl!(
+            "Lines are drawn where depth jumps by more than the depth step, or the surface turns by more than the crease angle (180 draws outlines only)."
+        ))
+        .color(theme::text_dim())
+        .small(),
+    );
+    ui.label(
+        RichText::new(tl!("Used by frames written to files, the Render View and the command line; an EXR can keep the lines as their own layer."))
+            .color(theme::text_dim())
+            .small(),
+    );
+}
+
 fn drag_i32(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig, name: String, pick: impl Fn(&mut RenderConfig) -> &mut i32) {
     ui.horizontal(|ui| {
         ui.label(name.clone());
@@ -539,6 +639,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             );
         }
         Category::Sampling => sampling_page(app, ui, c),
+        Category::Style => style_page(app, ui, c),
         Category::Frames => {
             ui.horizontal(|ui| {
                 let busy = app.render_ui.busy();
@@ -577,6 +678,43 @@ fn bucket_order_label(o: BucketOrder) -> String {
 }
 
 /// Adaptive sampling, the time limit and buckets: how a render spends its samples.
+fn shutter_offset_label(o: ShutterOffset) -> String {
+    match o {
+        ShutterOffset::Centred => tl!("Centred on the frame"),
+        ShutterOffset::Opening => tl!("Opening at the frame"),
+    }
+}
+
+/// Motion blur: the shutter's length and where it sits around the frame.
+fn motion_blur_section(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
+    ui.horizontal(|ui| {
+        ui.label(tl!("Shutter (frames, 0 for no motion blur)"));
+        let r = ui.add(egui::DragValue::new(&mut c.shutter).speed(0.01).range(0.0..=MAX_SHUTTER).max_decimals(3));
+        set_name(ui, &r, tl!("Shutter (frames, 0 for no motion blur)"));
+        commit(app, &r, c);
+    });
+    ui.add_enabled_ui(c.shutter > 0.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Shutter opens"));
+            let r = egui::ComboBox::from_id_salt("render-shutter-offset").selected_text(shutter_offset_label(c.shutter_offset)).show_ui(ui, |ui| {
+                for o in ShutterOffset::ALL {
+                    ui.selectable_value(&mut c.shutter_offset, o, shutter_offset_label(o));
+                }
+            });
+            set_name(ui, &r.response, tl!("Shutter opens"));
+            if c.shutter_offset != app.doc.scene.render.shutter_offset {
+                app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
+                r.response.request_focus();
+            }
+        });
+    });
+    ui.label(
+        RichText::new(tl!("Objects that move or change shape, and a moving camera, blur over this part of a frame. 0.5 is a common film look."))
+            .color(theme::text_dim())
+            .small(),
+    );
+}
+
 fn sampling_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
     let r = ui
         .checkbox(&mut c.adaptive, tl!("Adaptive sampling"))
@@ -633,6 +771,8 @@ fn sampling_page(app: &mut ModelApp, ui: &mut egui::Ui, c: &mut RenderConfig) {
             }
         });
     });
+    ui.separator();
+    motion_blur_section(app, ui, c);
     ui.label(RichText::new(tl!("These apply to the Render View and to frames written to files.")).color(theme::text_dim()).small());
 }
 

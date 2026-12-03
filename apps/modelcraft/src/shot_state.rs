@@ -1,8 +1,8 @@
 //! `--screenshot-state <name>`: open one window or panel on the first frame, so a
 //! `--screenshot` can picture a state the other start options cannot reach (the Animation panel,
 //! the Curve Editor, the Render View, the Scripts and Plugins windows, Preferences, Keyboard
-//! Shortcuts, the command palette, the Layers window and the Scene, Attribute and Material Nodes
-//! windows). Each state runs the same action a menu
+//! Shortcuts, the command palette, the Layers window, the Scene, Attribute and Material Nodes
+//! windows, the Clips view, the Motion Path window and the Camera Sequencer). Each state runs the same action a menu
 //! item or shortcut runs; nothing here changes the document. Docked panels are left out on purpose:
 //! showing one changes the workspace layout, which is saved in the preferences when the app quits.
 
@@ -26,9 +26,12 @@ pub enum ShotState {
     SceneNodes,
     AttributeNodes,
     MaterialNodes,
+    Clips,
+    MotionPath,
+    CameraSequencer,
 }
 
-pub const ALL: [ShotState; 14] = [
+pub const ALL: [ShotState; 17] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -43,6 +46,9 @@ pub const ALL: [ShotState; 14] = [
     ShotState::SceneNodes,
     ShotState::AttributeNodes,
     ShotState::MaterialNodes,
+    ShotState::Clips,
+    ShotState::MotionPath,
+    ShotState::CameraSequencer,
 ];
 
 impl ShotState {
@@ -62,6 +68,9 @@ impl ShotState {
             ShotState::SceneNodes => "scene-nodes",
             ShotState::AttributeNodes => "attribute-nodes",
             ShotState::MaterialNodes => "material-nodes",
+            ShotState::Clips => "clips",
+            ShotState::MotionPath => "motion-path",
+            ShotState::CameraSequencer => "camera-sequencer",
         }
     }
 
@@ -110,6 +119,12 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         ShotState::AttributeNodes => crate::attr_nodes_ui::toggle(app),
         // The window shows the selected object's material graph.
         ShotState::MaterialNodes => app.act(ctx, Action::Material(crate::matgraph_ui::MatAction::Window)),
+        ShotState::Clips => {
+            app.anim.open = true;
+            app.anim.view = AnimView::Clips;
+        }
+        ShotState::MotionPath => crate::motion_path_ui::toggle(app),
+        ShotState::CameraSequencer => crate::sequencer_ui::toggle(app),
     }
 }
 
@@ -168,6 +183,9 @@ mod tests {
                 ShotState::SceneNodes => app.scene_nodes.open,
                 ShotState::AttributeNodes => app.attr_nodes.open,
                 ShotState::MaterialNodes => app.materials.open,
+                ShotState::Clips => app.anim.open && app.anim.view == AnimView::Clips,
+                ShotState::MotionPath => app.path_edit.open,
+                ShotState::CameraSequencer => app.sequencer.open,
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");

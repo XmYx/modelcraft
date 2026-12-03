@@ -978,6 +978,7 @@ impl Document {
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::LiveBool(c) => return crate::live_bool::check_unlocked(self, c),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
+            Command::SurfaceMaterial(c) => return crate::surface_materials::check_unlocked(self, c),
             Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
             Command::Stage(c) => return crate::stage::check_unlocked(self, c),
             Command::Spline(s) => return crate::spline::check_unlocked(self, s),
@@ -1157,6 +1158,7 @@ impl Document {
                 m.base_color = m.base_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
                 m.metallic = if m.metallic.is_finite() { m.metallic.clamp(0.0, 1.0) } else { 0.0 };
                 m.roughness = if m.roughness.is_finite() { m.roughness.clamp(0.0, 1.0) } else { 0.5 };
+                m.maps = m.maps.sanitized();
                 self.scene.edit(*id)?.material = m;
             }
             Command::SetPrimitive { id, primitive } => match &mut self.scene.edit(*id)?.kind {
@@ -1589,6 +1591,7 @@ impl Document {
                     let o = self.scene.edit(id)?;
                     o.transform = it.transform;
                     o.material = it.material;
+                    o.surface_materials = it.surface_materials;
                     ids.push(id);
                 }
                 // An Alembic cache's later samples: moving points play as a Cache simulation,
@@ -1638,6 +1641,7 @@ impl Document {
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::LiveBool(c) => crate::live_bool::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
+            Command::SurfaceMaterial(c) => crate::surface_materials::apply(self, c, &mut out)?,
             Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
             Command::Stage(c) => crate::stage::apply(self, c, &mut out)?,
             Command::Spline(c) => crate::spline::apply(self, c, &mut out)?,
@@ -1862,7 +1866,14 @@ impl Document {
             let instances = evaluated.as_ref().and_then(|e| e.instances.clone());
             let mesh = if instances.is_some() { None } else { evaluated.map(|e| e.mesh) };
             let here = items.len();
-            items.push(Item { name: o.name.clone(), parent, transform: o.effective_transform(), mesh, material: o.material.clone() });
+            items.push(Item {
+                name: o.name.clone(),
+                parent,
+                transform: o.effective_transform(),
+                mesh,
+                material: o.material.clone(),
+                surface_materials: o.surface_materials.clone(),
+            });
             if let Some(inst) = instances {
                 // Instanced fur without a mesh of its own takes the hair's colour.
                 let material = inst
@@ -1880,6 +1891,7 @@ impl Document {
                         transform,
                         mesh: Some(mesh),
                         material: material.clone(),
+                        surface_materials: Vec::new(),
                     });
                 }
             }
