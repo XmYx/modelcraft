@@ -529,6 +529,55 @@ pub(crate) fn wavy_slab(min: Vec3, max: Vec3, n: u32) -> MeshData {
     MeshData { positions, indices, normals: None, uvs: None }
 }
 
+/// A field of `count` clones on a floor: spheres and cubes turned, scaled (some mirrored) and
+/// coloured four ways (glossy, normal-mapped, cut-out, and every 97th one glowing), each clone
+/// moving since the previous frame. With `instanced` each mesh is added once and placed by
+/// instances ([`SceneBuilder::add_instance`]); without, every clone is a copy. The two render the
+/// same image.
+pub fn clone_field(count: usize, instanced: bool) -> Result<Scene, SceneError> {
+    let mut b = SceneBuilder::new();
+    let floor = b.add_material(Material::diffuse(Vec3::splat(0.5)))?;
+    let waves = b.add_texture(Image::generate_uv(32, 32, Kind::Color, |u, v| {
+        let (x, y) = ((u * 31.0).sin() * 0.5, (v * 23.0).cos() * 0.5);
+        [x * 0.5 + 0.5, y * 0.5 + 0.5, 0.8, 1.0]
+    }))?;
+    let holes = b.add_texture(Image::generate(16, 16, Kind::Color, |x, y| [0.9, 0.8, 0.2, if (x / 4 + y / 4) % 2 == 0 { 1.0 } else { 0.0 }]))?;
+    let materials = [
+        b.add_material(Material { specular_roughness: 0.25, ..Material::diffuse(Vec3::new(0.8, 0.15, 0.1)) })?,
+        b.add_material(Material { normal_texture: Some(waves), normal_scale: 1.0, ..Material::diffuse(Vec3::new(0.2, 0.3, 0.8)) })?,
+        b.add_material(Material { base_color_texture: Some(holes), opacity_texture: Some(holes), ..Material::diffuse(Vec3::ONE) })?,
+    ];
+    let glow = b.add_material(Material::emitter(Vec3::new(4.0, 3.0, 2.0)))?;
+    let side = (count as f64).sqrt().ceil().max(1.0) as usize;
+    let extent = side as f32 * 1.2;
+    b.add_mesh(&quad(Vec3::new(-1.0, 0.0, -1.0), Vec3::Z * (extent + 2.0), Vec3::X * (extent + 2.0)), Mat4::IDENTITY, floor)?;
+    let shapes = [uv_sphere(Vec3::ZERO, 0.5, 16, 8), cuboid(Vec3::splat(-0.4), Vec3::splat(0.4))];
+    let handles = if instanced { Some([b.add_shared_mesh(&shapes[0])?, b.add_shared_mesh(&shapes[1])?]) } else { None };
+    for k in 0..count {
+        let (x, z) = ((k % side) as f32 * 1.2, (k / side) as f32 * 1.2);
+        let s = 0.6 + (k % 5) as f32 * 0.1;
+        let scale = if k % 7 == 3 { Vec3::new(-s, s * 0.8, s) } else { Vec3::new(s, s * 0.8, s) };
+        let m = Mat4::from_translation(Vec3::new(x, 0.5, z)) * Mat4::from_rotation_y(k as f32 * 0.7) * Mat4::from_rotation_x(0.3) * Mat4::from_scale(scale);
+        let material = if k % 97 == 50 { glow } else { materials[k % 3] };
+        let shape = (k / 3) % 2;
+        let object = match handles {
+            Some(h) => b.add_instance(h[shape], m, material)?,
+            None => b.add_mesh(&shapes[shape], m, material)?,
+        };
+        b.set_object_motion(object, Mat4::from_translation(Vec3::new(0.05 * (k % 3) as f32, 0.0, -0.04)));
+    }
+    b.set_environment(Vec3::new(0.3, 0.35, 0.45));
+    b.add_light(Light::Sun { direction: Vec3::new(-0.4, -1.0, -0.3), irradiance: Vec3::splat(2.0), angular_radius: 0.02 })?;
+    let centre = Vec3::new(extent * 0.5, 0.0, extent * 0.5);
+    b.set_camera(Camera {
+        eye: centre + Vec3::new(0.0, extent * 0.6 + 2.0, extent * 0.7 + 3.0),
+        target: centre,
+        fov_y: 50f32.to_radians(),
+        ..Camera::default()
+    });
+    Ok(b.build())
+}
+
 /// The benchmark scenes by name, each isolating one difficulty of light transport.
 pub const BENCHMARKS: &[&str] = &["cornell", "materials", "interior", "night-street", "studio", "showcase"];
 

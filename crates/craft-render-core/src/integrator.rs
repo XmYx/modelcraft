@@ -2,7 +2,7 @@
 //! estimation and multiple importance sampling (Veach and Guibas 1995), and Russian roulette
 //! (Arvo and Kirk 1990).
 
-use craft_render_bvh::Ray;
+use craft_render_bvh::{Hit, Ray};
 use glam::Vec3A;
 
 use crate::bsdf::{Bsdf, Lobe};
@@ -205,7 +205,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     // The kind of the bounce that led here went over its limit: this vertex ends the path.
     let mut last = false;
     while depth <= max_depth {
-        let tri = scene.accel.intersect(&ray);
+        let tri = scene.intersect(&ray);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
         if !scene.media.is_empty() {
             // Smoke, fog and fire between here and the nearest surface.
@@ -327,7 +327,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 continue;
             }
         }
-        if let Some(le) = scene.lights.emitted(hit.prim, sf.front) {
+        if let Some(le) = scene.emitted(&hit, sf.front) {
             let w = if prev_pdf.is_infinite() {
                 1.0
             } else {
@@ -346,26 +346,20 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     normal: sf.frame.n,
                     depth: hit.t,
                     position: Some(sf.p),
-                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    object: scene.object_of(&hit),
                     ..Features::default()
                 };
             }
             break;
         }
-        shading_frame(scene, material, hit.prim, &mut sf);
+        shading_frame(scene, material, &hit, &mut sf);
         let transmissive = material.is_transmissive();
         let inside = transmissive && !sf.front;
         let params = material.params(sf.uv, &scene.textures);
         if first {
             first = false;
-            features = Features {
-                albedo: params.base,
-                normal: sf.frame.n,
-                depth: hit.t,
-                position: Some(sf.p),
-                object: scene.tri_object.get(hit.prim as usize).copied(),
-                ..Features::default()
-            };
+            features =
+                Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.object_of(&hit), ..Features::default() };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
 
@@ -501,12 +495,12 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
 
 /// Apply the material's normal map, bump map and anisotropy direction to the shading frame.
 #[inline]
-pub(crate) fn shading_frame(scene: &Scene, m: &Material, tri: u32, sf: &mut Surface) {
+pub(crate) fn shading_frame(scene: &Scene, m: &Material, hit: &Hit, sf: &mut Surface) {
     let needs_axes = m.normal_texture.is_some() || m.bump_texture.is_some() || m.specular_roughness_anisotropy > 0.0;
     if !needs_axes {
         return;
     }
-    let Some((dpdu, dpdv)) = scene.uv_axes(tri) else { return };
+    let Some((dpdu, dpdv)) = scene.uv_axes_at(hit) else { return };
     let mut n = sf.frame.n;
     let tangent = (dpdu - n * n.dot(dpdu)).normalize_or_zero();
     if tangent == Vec3A::ZERO {

@@ -154,7 +154,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
                 *unsplit += luminance(c) * scale;
             };
-            let Some(hit) = scene.accel.intersect(&ray) else {
+            let Some(hit) = scene.intersect(&ray) else {
                 if first {
                     features.albedo = scene.lights.environment_radiance(ray.dir).min(Vec3A::ONE);
                 }
@@ -200,7 +200,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     continue;
                 }
             }
-            if !forced && let Some(le) = scene.lights.emitted(hit.prim, sf.front) {
+            if !forced && let Some(le) = scene.emitted(&hit, sf.front) {
                 let w = if prev_pdf.is_infinite() {
                     1.0
                 } else {
@@ -221,13 +221,13 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                         normal: sf.frame.n,
                         depth: hit.t,
                         position: Some(sf.p),
-                        object: scene.tri_object.get(hit.prim as usize).copied(),
+                        object: scene.object_of(&hit),
                         ..Features::default()
                     };
                 }
                 break;
             }
-            shading_frame(scene, material, hit.prim, &mut sf);
+            shading_frame(scene, material, &hit, &mut sf);
             let transmissive = material.is_transmissive();
             let inside = transmissive && !sf.front;
             let params = material.params(sf.uv, &scene.textures);
@@ -238,7 +238,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     normal: sf.frame.n,
                     depth: hit.t,
                     position: Some(sf.p),
-                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    object: scene.object_of(&hit),
                     ..Features::default()
                 };
             }

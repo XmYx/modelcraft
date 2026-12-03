@@ -51,13 +51,15 @@ pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
-pub use scene::{Scene, SceneBuilder, SceneError};
+pub use scene::{MeshHandle, Scene, SceneBuilder, SceneError, SharedMesh};
 pub use shapes::MeshData;
 
 #[cfg(test)]
 mod denoise_tests;
 #[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod instance_tests;
 #[cfg(test)]
 mod light_pass_tests;
 #[cfg(test)]
