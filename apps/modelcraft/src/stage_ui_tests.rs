@@ -46,15 +46,21 @@ fn the_palette_adds_every_kind_of_light_and_a_camera() {
         ("Add Area Light", LightKind::Area),
         ("Add Sun Light", LightKind::Sun),
         ("Add Dome Light", LightKind::Dome),
+        ("Add Physical Sky", LightKind::Sky),
     ] {
         palette(&mut h, text);
         let id = h.state().selection[0];
         assert_eq!(light(&h, id).kind, kind, "{text}");
+        if kind == LightKind::Sky {
+            // Its page offers the haze (keyable like any number there).
+            h.run();
+            h.get_by_role_and_label(Role::SpinButton, "Haze");
+        }
     }
     palette(&mut h, "Add Camera");
     let cam = h.state().selection[0];
     assert!(h.state().doc.scene.camera_data(cam).is_some());
-    assert_eq!(h.state().doc.scene.lights().len(), 5);
+    assert_eq!(h.state().doc.scene.lights().len(), 6);
     // The tree lists them by name, and the page for the camera shows its lens.
     h.run();
     h.get_by_role_and_label(Role::TreeItem, "Camera");

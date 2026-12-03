@@ -172,7 +172,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     if mesh_of(&app.doc.scene, id).is_none() {
         return;
     }
-    egui::CollapsingHeader::new(tl!("Point weights")).id_salt(("deformer-weights", id.0)).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Point weights")).id_salt(("deformer-weights", id.0)).show(ui, |ui| {
         let w = weights_of(&app.doc.scene, id);
         let note = match &w {
             None => tl!("Every point takes the full move."),

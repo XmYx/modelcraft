@@ -1,0 +1,1 @@
+| 2026-12-02 | Denoiser fireflies: the final-frame filter turns down a pixel of one half rendering that is far brighter than the other half's 3×3 neighbourhood before filtering, so a single very bright sample no longer leaves a bright square around it; highlights both halves agree on are kept; tested against the unclamped filter |

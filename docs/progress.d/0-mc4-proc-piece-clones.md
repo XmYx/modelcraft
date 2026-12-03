@@ -1,0 +1,1 @@
+| 2026-12-02 | Pieces clone layout (animated text): each patch of the source (a text's letters, a fracture's pieces), or each word or line, is one clone that the clone modifiers move about its own centre; one mesh out, rendered by the path tracer; animated-text row M -> D; `piece_groups` tests, `text_pieces_tests`, `clone_pieces_ui_tests` |

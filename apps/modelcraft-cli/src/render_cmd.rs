@@ -18,9 +18,9 @@ use modelcraft_render::{Camera, Projection};
 pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     path-trace an image. Built-in scenes: cornell, materials,
                                     interior, night-street, studio, showcase, water, furnace, campfire
-                                    (fire and smoke), mist (a room of fog). A .exr output also holds
-                                    the feature images (albedo, normal, depth, motion, variance) and the
-                                    light passes (diffuse, specular, emission)
+                                    (fire and smoke), mist (a room of fog), fur (a ball of hair). A .exr
+                                    output also holds the feature images (albedo, normal, depth, motion,
+                                    variance) and the light passes (diffuse, specular, emission)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -319,7 +319,7 @@ pub fn parse_restir(a: &[String]) -> Result<RestirSettings, String> {
 /// A built-in scene by name.
 pub fn builtin(name: &str) -> Result<Scene, String> {
     scenes::by_name(name)
-        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, furnace, campfire, mist)", scenes::BENCHMARKS.join(", ")))?
+        .ok_or_else(|| format!("unknown built-in scene {name:?} ({}, water, furnace, campfire, mist, fur)", scenes::BENCHMARKS.join(", ")))?
         .map_err(|e| e.to_string())
 }
 
