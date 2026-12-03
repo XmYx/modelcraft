@@ -642,7 +642,10 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         if mesh.face_count() == 0 {
             continue;
         }
-        let converted = full_material(object, options, &mut b);
+        let mut converted = full_material(object, options, &mut b);
+        if let Some(paint) = scene.paint(id) {
+            crate::paint_maps::apply(paint, &object.material, &mut b, &mut converted);
+        }
         let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
         let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;

@@ -182,3 +182,30 @@ fn nodes_group_collapse_rename_and_ungroup_as_undo_steps_and_survive_deletion() 
     // The graph still drives what it drove: groups are layout only.
     assert!(crate::attr_graph::problems(&d).is_empty());
 }
+
+#[test]
+fn vector_nodes_read_three_parts_measure_and_cross_and_each_output_links_on_its_own() {
+    let mut d = Document::new();
+    let lever = group(&mut d, "Lever");
+    let door = group(&mut d, "Door");
+    d.execute(Command::Anim(AnimCommand::SetAttr { id: lever, path: "translate.x".into(), value: 3.0 })).unwrap();
+    d.execute(Command::Anim(AnimCommand::SetAttr { id: lever, path: "translate.y".into(), value: 4.0 })).unwrap();
+    // The lever's distance from its origin drives the door's height: |(3, 4, 0)| = 5.
+    let read = add(&mut d, "read_vector", &format!(r#","node":{{"kind":"read_vector","object":{},"path":"translate"}}"#, lever.0));
+    let length = add(&mut d, "vector_measure", r#","node":{"kind":"vector_measure","op":"length"}"#);
+    let out = add(&mut d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"translate.y"}}"#, door.0));
+    for k in 0..3 {
+        run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{read},"output":{k},"to":{length},"input":{k}}}"#));
+    }
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{length},"to":{out}}}"#));
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 5.0).abs() < 1e-4);
+    // X × Y = Z: the cross product's third output drives the door's depth.
+    let cross = add(&mut d, "vector_math", r#","node":{"kind":"vector_math","op":"cross","a":[1,0,0],"b":[0,1,0]}"#);
+    let depth = add(&mut d, "driven", &format!(r#","node":{{"kind":"driven","object":{},"path":"translate.z"}}"#, door.0));
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"link","from":{cross},"output":2,"to":{depth}}}"#));
+    assert!((d.scene.attr(door, "translate.z").unwrap() - 1.0).abs() < 1e-4);
+    // A vector node has three outputs, not four; a vector with no x part is refused.
+    assert!(d.execute(serde_json::from_str(&format!(r#"{{"cmd":"attr_graph","op":"link","from":{cross},"output":3,"to":{depth}}}"#)).unwrap()).is_err());
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"set","id":{read},"node":{{"kind":"read_vector","object":{},"path":"nothing"}}}}"#, lever.0));
+    assert!(crate::attr_graph::problems(&d).values().any(|p| p.contains("nothing.x")), "{:?}", crate::attr_graph::problems(&d));
+}

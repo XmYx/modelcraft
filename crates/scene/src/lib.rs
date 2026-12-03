@@ -44,6 +44,7 @@ pub mod sound;
 pub mod spline_gen;
 pub mod splines;
 pub mod stage;
+pub mod texture_paint;
 pub mod variants;
 pub mod views;
 
@@ -546,6 +547,16 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
     },
+    /// Retopology: new faces of three or four corners. Corners that are points at the same
+    /// position become one new vertex, so the faces of one step join up.
+    AddFaces {
+        faces: Vec<Vec<modelcraft_ops::retopo::Corner>>,
+    },
+    /// Retopology: points moved onto a reference surface, one position per listed vertex.
+    PlacePoints {
+        verts: Vec<u32>,
+        positions: Vec<Vec3>,
+    },
     LoopCut {
         edge: u32,
         cuts: u32,
@@ -906,6 +917,8 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddFaces { .. } => "Add faces",
+            StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::ExtrudeVertices { .. } => "Extrude vertices",
             StepOp::ExtrudeAlongPath { .. } => "Extrude along spline",
@@ -977,6 +990,8 @@ impl StepOp {
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
+            StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }
             | StepOp::Connect { verts }
             | StepOp::DeleteVertices { verts }
@@ -1318,6 +1333,10 @@ pub struct Scene {
     /// history does not copy the pictures.
     #[serde(default, skip_serializing_if = "stamps_empty")]
     pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+    /// Layers painted on objects' material channels ([`texture_paint`]); their texels are
+    /// project blobs, not JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texture_paint: Vec<texture_paint::PaintedObject>,
 }
 
 fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
@@ -1432,6 +1451,7 @@ impl Scene {
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
         views::repair(&mut self.views);
+        texture_paint::repair(&mut self);
         Ok(self)
     }
 

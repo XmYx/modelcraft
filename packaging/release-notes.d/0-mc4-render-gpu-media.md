@@ -1,0 +1,1 @@
+- Smoke, fog and fire now render on the graphics card too: GPU and automatic renders of scenes with media, such as baked smoke and fire simulations, no longer fall back to the processor, and give the same picture.

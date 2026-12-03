@@ -38,6 +38,7 @@ pub struct Options {
 pub struct State {
     pub window: Option<Options>,
     pub cut: crate::cut_ui::State,
+    pub retopo: crate::retopo_ui::State,
     pub soft: crate::soft_ui::State,
     pub soft_cache: crate::soft_ui::Cache,
     pub bevel_segments: u32,
@@ -60,6 +61,7 @@ impl Default for State {
         State {
             window: None,
             cut: Default::default(),
+            retopo: Default::default(),
             soft: Default::default(),
             soft_cache: Default::default(),
             bevel_segments: 2,
