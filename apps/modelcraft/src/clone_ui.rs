@@ -201,14 +201,14 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
         ui.label(crate::tlf!("{count} clones of one mesh", count = inst.clones.len()));
     }
     for err in &e.errors {
-        ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
     }
     ui.label(
         RichText::new(crate::tlf!(
             "Up to {max} clones. The first mesh inside this generator is the source; any other object inside it is drawn as it is.",
             max = MAX_CLONES
         ))
-        .color(theme::TEXT_DIM)
+        .color(theme::text_dim())
         .small(),
     );
 }
