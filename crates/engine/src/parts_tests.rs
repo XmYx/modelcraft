@@ -2,7 +2,7 @@
 
 use super::*;
 use glam::Vec3;
-use modelcraft_scene::{ObjectId, Transform};
+use modelcraft_scene::{ObjectId, ObjectKind, Transform};
 
 fn cube_at(d: &mut Document, at: Vec3) -> ObjectId {
     let id = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
@@ -113,4 +113,46 @@ fn refusals_are_errors_not_changes() {
     for (op, _) in parts::COMMANDS {
         assert!(!op.is_empty());
     }
+}
+
+#[test]
+fn a_fracture_seeded_at_points_splits_into_piece_objects_in_one_step() {
+    use crate::ProceduralCommand as P;
+    use modelcraft_scene::generator::Generator;
+    let mut d = Document::new();
+    let frac = d.execute(Command::Procedural(P::AddGenerator { kind: "fracture".into(), inputs: vec![] })).unwrap().created[0];
+    // A second object inside: a plane whose four corners seed four pieces.
+    let seeds = d.execute(Command::AddPrimitive { kind: "plane".into(), name: None, parent: Some(frac) }).unwrap().created[0];
+    d.execute(Command::SetTransform { id: seeds, transform: Transform { scale: Vec3::splat(0.25), ..Transform::default() } }).unwrap();
+    let g = Generator::Fracture { pieces: 12, seed: 1, gap: 0.0, from_points: true };
+    d.execute(Command::Procedural(P::SetGenerator { id: frac, generator: g })).unwrap();
+    let m = d.eval.evaluate(&d.scene, frac).mesh;
+    let patches: std::collections::BTreeSet<u32> = (0..m.face_count() as u32).map(|f| m.patch(f)).collect();
+    let corners = d.eval.evaluate(&d.scene, seeds).mesh.vertex_count();
+    assert_eq!(patches.len(), corners.min(256), "one piece per point of the second object");
+    // Split: a group with one object per piece, the fracture hidden, one undo step.
+    let before = d.undo.len();
+    let out = parts(&mut d, PartsCommand::Pieces { id: frac }).unwrap();
+    assert_eq!(d.undo.len(), before + 1);
+    let group = out.created[0];
+    assert!(matches!(d.scene.get(group).unwrap().kind, ObjectKind::Group));
+    assert_eq!(d.scene.children(group).len(), patches.len());
+    assert!(!d.scene.get(frac).unwrap().visible);
+    // The pieces sit where they were: their meshes together fill the same box as the fracture.
+    let (lo, hi) = m.bounds();
+    let world_fracture = d.scene.world_matrix(frac);
+    for c in d.scene.children(group) {
+        let w = world_centre(&mut d, c);
+        let local = world_fracture.inverse().transform_point3(w);
+        assert!(local.cmpge(lo - Vec3::splat(1e-3)).all() && local.cmple(hi + Vec3::splat(1e-3)).all(), "{local}");
+        assert!(d.scene.get(c).unwrap().transform.translation.length() > 1e-3 || patches.len() == 1, "origin at the piece's centre");
+    }
+    d.execute(Command::Undo).unwrap();
+    assert!(d.scene.get(group).is_none());
+    assert!(d.scene.get(frac).unwrap().visible);
+    // A single piece, or an object that makes nothing, is refused.
+    let cube = cube_at(&mut d, Vec3::ZERO);
+    assert!(parts(&mut d, PartsCommand::Pieces { id: cube }).is_err());
+    let json = format!(r#"{{"cmd":"parts","op":"pieces","id":{}}}"#, frac.0);
+    assert!(d.execute(serde_json::from_str::<Command>(&json).unwrap()).is_ok());
 }

@@ -284,6 +284,9 @@ pub struct ModelApp {
     pub deform_brush: Option<crate::deformer_weights_ui::Brush>,
     /// The clone modifier whose clones are being picked in the viewport ([`crate::clone_pick_ui`]).
     pub clone_pick: Option<modelcraft_engine::scene::ObjectId>,
+    /// The lattice whose control points are picked and dragged in the viewport
+    /// ([`crate::lattice_pick_ui`]).
+    pub lattice_edit: Option<crate::lattice_pick_ui::LatticeEdit>,
     pub focus_panel: usize,
     pub last_frame: Option<std::time::Instant>,
     pub autosave_at: Option<std::time::Instant>,
@@ -473,6 +476,7 @@ impl ModelApp {
             rig_tool: crate::rig_tools::RigTool::default(),
             deform_brush: None,
             clone_pick: None,
+            lattice_edit: None,
             focus_panel: 0,
             last_frame: None,
             autosave_at: None,
