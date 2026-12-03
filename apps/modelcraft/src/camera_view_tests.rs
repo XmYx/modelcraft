@@ -2,6 +2,7 @@
 //! and moving the view by keyboard moves the camera without levelling it (`stage_ui`).
 
 use egui::Key;
+use egui_kittest::kittest::Queryable;
 use glam::{Quat, Vec3};
 use modelcraft_engine::scene::{ObjectKind, Transform};
 use modelcraft_engine::{Command, StageCommand};
