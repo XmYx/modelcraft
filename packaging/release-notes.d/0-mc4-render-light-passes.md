@@ -1,0 +1,1 @@
+- Renders now write diffuse, specular and emission light passes into EXR files (choose them under Passes in Render Settings, or with `--passes`). The three add up to the picture, so a compositor can rebalance them.

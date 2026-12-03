@@ -135,10 +135,11 @@ pub enum AnimAction {
     CapturePreview,
     CachedPlayback,
     ClearPlaybackCache,
+    CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 22] = [
+    pub const ALL: [AnimAction; 23] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -161,6 +162,7 @@ impl AnimAction {
         AnimAction::CapturePreview,
         AnimAction::CachedPlayback,
         AnimAction::ClearPlaybackCache,
+        AnimAction::CameraSequencer,
     ];
 
     pub fn label(self) -> String {
@@ -187,6 +189,7 @@ impl AnimAction {
             AnimAction::CapturePreview => tl!("Capture Preview"),
             AnimAction::CachedPlayback => tl!("Cached Playback"),
             AnimAction::ClearPlaybackCache => tl!("Clear Playback Cache"),
+            AnimAction::CameraSequencer => tl!("Camera Sequencer"),
         }
     }
 
@@ -214,6 +217,7 @@ impl AnimAction {
             AnimAction::CapturePreview => "anim.capture_preview",
             AnimAction::CachedPlayback => "anim.cached_playback",
             AnimAction::ClearPlaybackCache => "anim.clear_playback_cache",
+            AnimAction::CameraSequencer => "anim.camera_sequencer",
         }
     }
 
@@ -240,7 +244,8 @@ impl AnimAction {
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
             | AnimAction::CachedPlayback
-            | AnimAction::ClearPlaybackCache => return None,
+            | AnimAction::ClearPlaybackCache
+            | AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -342,6 +347,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::CachedPlayback => {
             app.anim.cached = !app.anim.cached;
             sync_cache(app);

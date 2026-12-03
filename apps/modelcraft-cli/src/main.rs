@@ -556,6 +556,8 @@ fn info(d: &mut Document) {
         }
     }
     let order = d.scene.tree_order();
+    let ids: Vec<_> = order.iter().map(|(id, _)| *id).collect();
+    d.eval.prepare(&d.scene, &ids);
     for (id, depth) in order {
         let Some(o) = d.scene.get(id).cloned() else { continue };
         let e = d.eval.evaluate(&d.scene, id);
@@ -577,6 +579,7 @@ fn info(d: &mut Document) {
 
 fn validate(d: &mut Document) -> Result<(), String> {
     let ids: Vec<_> = d.scene.objects().iter().map(|o| o.id).collect();
+    d.eval.prepare(&d.scene, &ids);
     let mut bad = 0;
     for id in ids {
         let e = d.eval.evaluate(&d.scene, id);
@@ -1015,6 +1018,7 @@ fn bench(polys: u32, dabs: usize) -> Result<(), String> {
                             patch_tint: false,
                             uv_checker: false,
                             roughness: 0.5,
+                            texture: None,
                         }],
                         lines: &[],
                         overlay: &[],
