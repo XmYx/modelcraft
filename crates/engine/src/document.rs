@@ -77,6 +77,8 @@ pub struct Document {
     pub history_note: Option<String>,
     /// Counts the changes made in this session (control clients watch it).
     pub revision: u64,
+    /// Counts the changes other than going to a frame (cached playback watches it).
+    pub edits: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
     /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
@@ -112,6 +114,7 @@ impl Document {
             history_max_bytes: DEFAULT_HISTORY_MAX_BYTES,
             history_note: None,
             revision: 0,
+            edits: 0,
             sim_ready: None,
             undo_extra_bytes: 0,
         }
@@ -470,6 +473,7 @@ impl Document {
         }
         self.dirty = true;
         self.revision += 1;
+        self.edits += 1;
     }
 
     // ---- execution ----
@@ -792,6 +796,9 @@ impl Document {
             self.dirty = true;
             self.revision += 1;
         }
+        if !matches!(cmd, Command::Anim(crate::anim::AnimCommand::SetTime { .. })) {
+            self.edits += 1;
+        }
         Ok(out)
     }
 
@@ -986,6 +993,7 @@ impl Document {
             | Command::SetCloneModifier { id, .. }
             | Command::SetCloner { id, .. }
             | Command::AddStep { id, .. }
+            | Command::BooleanFaces { id, .. }
             | Command::TransferUvs { id, .. }
             | Command::TransferAttributes { id, .. }
             | Command::SetStep { id, .. }
@@ -1311,6 +1319,49 @@ impl Document {
                 let sid = self.scene.fresh_id();
                 self.mesh_steps(*id)?.push(Step { id: sid, enabled: true, op: op.clone() });
                 let e = self.eval.evaluate(&self.scene, *id);
+                out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
+            }
+            Command::BooleanFaces { id, faces, mode, caps, cutter } => {
+                let id = *id;
+                if !matches!(self.scene.get(id).map(|o| &o.kind), Some(ObjectKind::Mesh { .. })) {
+                    return invalid("a boolean on faces needs a mesh object");
+                }
+                let mesh = self.eval.steps_output(&self.scene, id, usize::MAX).mesh;
+                let cutter_mesh = match cutter {
+                    None => None,
+                    Some(c) => {
+                        if *c == id {
+                            return invalid("the cutter must be another object");
+                        }
+                        if self.scene.get(*c).is_none() {
+                            return invalid("the cutter object does not exist");
+                        }
+                        let from = self.eval.evaluate(&self.scene, *c).mesh;
+                        if from.face_count() == 0 {
+                            return invalid("the cutter has no faces");
+                        }
+                        let to_target = self.scene.world_matrix(id).inverse() * self.scene.world_matrix(*c);
+                        if !to_target.is_finite() {
+                            return invalid("the two objects' placements cannot be combined");
+                        }
+                        let mut moved = (*from).clone();
+                        moved.map_positions(|_, p| to_target.transform_point3(p));
+                        Some(std::sync::Arc::new(moved))
+                    }
+                };
+                // Run it once here so that a boolean that cannot be made is refused instead of
+                // leaving a failing step behind.
+                let limits = modelcraft_ops::boolean::Limits::interactive();
+                let r = match &cutter_mesh {
+                    None => modelcraft_ops::boolean::boolean_faces(&mesh, faces, *mode, *caps, &limits),
+                    Some(c) => modelcraft_ops::boolean::boolean_faces_with(&mesh, faces, c, *mode, *caps, &limits),
+                }
+                .map_err(|e| EngineError::Invalid(e.to_string()))?;
+                let sid = self.scene.fresh_id();
+                let op = StepOp::BooleanFaces { faces: faces.clone(), mode: *mode, caps: *caps, cutter: cutter_mesh };
+                self.mesh_steps(id)?.push(Step { id: sid, enabled: true, op });
+                out.edges = r.cut_edge_ids();
+                let e = self.eval.evaluate(&self.scene, id);
                 out.warnings.extend(e.errors.iter().chain(&e.warnings).map(|e| e.message.clone()));
             }
             Command::ExtrudeAlongSpline { id, faces, spline, segments, twist, taper, caps, individual } => {
