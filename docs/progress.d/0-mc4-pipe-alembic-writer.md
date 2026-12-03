@@ -1,0 +1,1 @@
+| 2026-12-03 | Alembic export (File ▸ Export Alembic…, `export` to `.abc`) through `craft-abc`, a clean-room Ogawa writer and reader with every time sample: transforms and meshes with UVs, a keyed or simulated scene sampled at every frame of the playback range; read back by craft-mesh's reader in tests |

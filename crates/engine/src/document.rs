@@ -1720,12 +1720,17 @@ impl Document {
     pub fn export_report(&mut self, path: &Path, convert: exchange::Convert) -> Result<Vec<String>, EngineError> {
         let kind = Kind::from_path(path)
             .filter(|k| k.can_write())
-            .ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf, .usda or .usdz".into()))?;
+            .ok_or_else(|| EngineError::Invalid("export to .glb, .obj, .stl, .fbx, .3mf, .usda, .usdz or .abc".into()))?;
         if kind == Kind::Glb && convert == exchange::Convert::default() && modelcraft_formats::gltf_rig::scene_has_rig(&self.scene) {
             self.sync_sculpt();
             let (bytes, warnings) = modelcraft_formats::gltf_rig::export_glb(&self.scene)?;
             craft_atomic_write(path, &bytes)?;
             return Ok(warnings);
+        }
+        if kind == Kind::Abc {
+            let bytes = self.alembic(convert)?;
+            craft_atomic_write(path, &bytes)?;
+            return Ok(Vec::new());
         }
         let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
             self.usd_with_variants(convert)?
@@ -1737,6 +1742,35 @@ impl Document {
         }
         craft_atomic_write(path, &bytes)?;
         Ok(Vec::new())
+    }
+
+    /// The scene as an Alembic archive. A scene with keys or simulations is sampled at every frame
+    /// of the playback range (transforms and points move, polygons stay); a still one is one
+    /// sample.
+    fn alembic(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+        self.sync_sculpt();
+        let time = self.scene.anim.time;
+        let fps = if time.fps.is_finite() && time.fps > 0.0 { time.fps } else { 24.0 };
+        let moves = !self.scene.anim.is_empty() || self.scene.objects().iter().any(|o| matches!(o.kind, ObjectKind::Sim { .. }));
+        let (first, last) = (time.start.floor(), time.end.floor().max(time.start.floor()));
+        if !moves || !(first.is_finite() && last.is_finite()) || last <= first {
+            return Ok(exchange::export_abc_frames(&[self.export_items()], fps, self.scene.anim.frame / fps, convert)?);
+        }
+        let count = (last - first) as usize + 1;
+        if count > modelcraft_formats::abc_write::MAX_FRAMES {
+            return Err(EngineError::Invalid(format!(
+                "the playback range has {count} frames; an Alembic export holds at most {}",
+                modelcraft_formats::abc_write::MAX_FRAMES
+            )));
+        }
+        // A copy plays the frames, so the open scene stays where it is.
+        let mut d = Document::from_scene(self.scene.clone());
+        let mut frames = Vec::with_capacity(count);
+        for k in 0..count {
+            d.scene.set_frame(first + k as f64);
+            frames.push(d.export_items());
+        }
+        Ok(exchange::export_abc_frames(&frames, fps, first / fps, convert)?)
     }
 
     /// USD text with the scene variants as a variant set: the main scene and each variant applied

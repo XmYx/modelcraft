@@ -98,7 +98,7 @@ impl Kind {
         })
     }
     pub fn can_write(self) -> bool {
-        matches!(self, Kind::Glb | Kind::Obj | Kind::Stl | Kind::Fbx | Kind::ThreeMf | Kind::Usda)
+        matches!(self, Kind::Glb | Kind::Obj | Kind::Stl | Kind::Fbx | Kind::ThreeMf | Kind::Usda | Kind::Abc)
     }
 }
 
@@ -348,6 +348,19 @@ pub fn export_usd_variants(main: &[Item], variants: &[(String, Vec<Item>)], conv
     crate::usd::write_variants(&main, &vs, z, scale)
 }
 
+/// An Alembic archive of the same items at several frames ([`crate::abc_write::write_frames`]),
+/// converted into another up axis or unit as [`export_with`] does.
+pub fn export_abc_frames(frames: &[Vec<Item>], fps: f64, start: f64, convert: Convert) -> Result<Vec<u8>> {
+    let axes = if convert.up == Up::Z { z_to_y().inverse() } else { Mat4::IDENTITY };
+    let scale = convert.scale.and_then(scale_ok).unwrap_or(1.0);
+    let c = Mat4::from_scale(Vec3::splat(1.0 / scale)) * axes;
+    let mut frames = frames.to_vec();
+    for items in &mut frames {
+        convert_roots(items, c);
+    }
+    crate::abc_write::write_frames(&frames, fps, start)
+}
+
 pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u8>> {
     let mut items = items.to_vec();
     // 3MF is Z up unless the settings say otherwise; USD says its axis in the file.
@@ -365,7 +378,7 @@ pub fn export_with(items: &[Item], kind: Kind, convert: Convert) -> Result<Vec<u
         Kind::Fbx => crate::fbx_write::write_in(items, convert.up == Up::Z, scale),
         Kind::ThreeMf => crate::threemf_write::write_in(items, crate::threemf_write::unit_name(scale).unwrap_or("meter")),
         Kind::Usda => crate::usd::write_in(items, z, scale),
-        Kind::Abc => Err(FormatError::Unsupported("writing Alembic".into())),
+        Kind::Abc => crate::abc_write::write_frames(&[items.to_vec()], 24.0, 0.0),
         Kind::Usdc => Err(FormatError::Unsupported("writing binary USD (.usdc); export .usda or .usdz".into())),
         Kind::Glb => cm::gltf::write_glb(&neutral(items), &limits).map_err(mesh_err),
         Kind::Obj | Kind::Stl => {
@@ -513,14 +526,54 @@ mod tests {
         assert!((auto[0].transform.translation - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-3, "{:?}", auto[0].transform.translation);
     }
 
-    /// Alembic comes in through craft-mesh's Ogawa reader (whose own tests read a mesh, transforms,
-    /// face sets and UVs). Here: the extension is routed to it, it is read-only, an HDF5-era file
-    /// and damaged Ogawa headers are errors that name the format, and nothing panics.
+    /// Alembic is written by craft-abc and comes in through craft-mesh's Ogawa reader: an export
+    /// reads back as the same meshes in the same places.
+    #[test]
+    fn alembic_exports_read_back_through_the_importer() {
+        let cube =
+            PolyMesh::build(vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y], vec![modelcraft_mesh::Polygon::new(vec![0, 1, 2, 3])]).unwrap().0;
+        let items = vec![
+            Item {
+                name: "Root".into(),
+                parent: None,
+                transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), ..Transform::default() },
+                mesh: None,
+                material: Material::default(),
+            },
+            Item {
+                name: "Quad".into(),
+                parent: Some(0),
+                transform: Transform { translation: Vec3::new(1.0, 0.0, 0.0), ..Transform::default() },
+                mesh: Some(Arc::new(cube)),
+                material: Material::default(),
+            },
+        ];
+        let bytes = export(&items, Kind::Abc).unwrap();
+        let (back, _) = import(&bytes, Kind::Abc, &mut |_| None).unwrap();
+        let with_mesh: Vec<&Item> = back.iter().filter(|i| i.mesh.is_some()).collect();
+        assert_eq!(with_mesh.len(), 1);
+        let m = with_mesh[0].mesh.as_ref().unwrap();
+        assert_eq!((m.vertex_count(), m.face_count()), (4, 1));
+        // The quad's world place: its own and its parents' transforms over the file's nodes.
+        let world = |i: usize| -> Mat4 {
+            let mut m = back[i].transform.matrix();
+            let mut p = back[i].parent;
+            while let Some(q) = p {
+                m = back[q].transform.matrix() * m;
+                p = back[q].parent;
+            }
+            m
+        };
+        let quad = back.iter().position(|i| i.mesh.is_some()).unwrap();
+        let corner = world(quad).transform_point3(m.positions()[2]);
+        assert!(corner.abs_diff_eq(Vec3::new(2.0, 3.0, 0.0), 1e-5), "{corner}");
+    }
+
+    /// Damaged Alembic files are errors that name the format, and nothing panics.
     #[test]
     fn alembic_is_routed_read_only_and_hostile_files_are_errors() {
         assert_eq!(Kind::from_path(std::path::Path::new("cache.ABC")), Some(Kind::Abc));
-        assert!(!Kind::Abc.can_write());
-        assert!(export(&[], Kind::Abc).is_err());
+        assert!(Kind::Abc.can_write());
         let e = import(b"\x89HDF\r\n\x1a\nrest", Kind::Abc, &mut |_| None).unwrap_err().to_string();
         assert!(e.contains("HDF5"), "{e}");
         let e = import(b"not alembic at all", Kind::Abc, &mut |_| None).unwrap_err().to_string();

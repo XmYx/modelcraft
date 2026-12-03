@@ -1,0 +1,1 @@
+- Export to Alembic (.abc) from File ▸ Export Alembic…: objects with their meshes and UVs, and an animated scene as a cache with every frame of the playback range.
