@@ -515,7 +515,10 @@ subtract, multiply, divide, minimum, maximum, power; a, b), `function` (func neg
 cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), `remap` (in_min,
 in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
 greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
-`number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
+`number` (value), `time` (frame), `read_vector` (object, path: a vector attribute such as
+`translate`; outputs 0–2 are X, Y, Z), `vector_math` (op add, subtract, cross, scale, normalize; a, b:
+three numbers each; inputs 0–2 are a, 3–5 are b; outputs X, Y, Z) and `vector_measure` (op length,
+dot; a, b). Operations: `add` (kind, node?), `remove` (id), `set` (id,
 node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
 title?: groups only arrange the editor) and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
