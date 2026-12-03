@@ -214,8 +214,8 @@ fn a_driven_key_curve_is_edited_key_by_key_from_properties() {
     // A key at the current pose: the lever moved to 2.
     h.state_mut().doc.scene.edit(lever).unwrap().transform.translation.y = 2.0;
     h.run();
-    let add = h.get_by_role_and_label(Role::Button, &format!("Key {name} at the current pose"));
-    add.focus();
+    let add = format!("Key {name} at the current pose");
+    h.get_by_role_and_label(Role::Button, &add).focus();
     h.run();
     h.key_press(Key::Enter);
     h.run();
