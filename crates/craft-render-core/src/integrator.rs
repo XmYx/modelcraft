@@ -497,8 +497,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             throughput *= bs.weight;
             let Some(inside) = material.subsurface() else { break };
             let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, sampler, &mut throughput) else { break };
-            let (direct, next) = crate::subsurface::leave(scene, &exit, sampler, cfg);
-            add(throughput * direct, depth + 1, route);
+            let (direct, group, next) = crate::subsurface::leave(scene, &exit, here, sampler, cfg);
+            add(throughput * direct, depth + 1, route, group);
             let Some((next, pdf)) = next else { break };
             prev_pdf = pdf;
             if depth >= cfg.roulette_start {

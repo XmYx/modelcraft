@@ -395,8 +395,8 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 {
                     throughput *= s.weight / (1.0 - share);
                     if let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, &mut rng, &mut throughput) {
-                        let (direct, next) = crate::subsurface::leave(scene, &exit, &mut rng, cfg);
-                        add(throughput * direct, depth + 1, scale, &mut unsplit, route);
+                        let (direct, group, next) = crate::subsurface::leave(scene, &exit, here, &mut rng, cfg);
+                        add(throughput * direct, depth + 1, scale, &mut unsplit, route, group);
                         if let Some((next, pdf)) = next {
                             prev_pdf = pdf;
                             alive = throughput.is_finite();

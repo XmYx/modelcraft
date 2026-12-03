@@ -2034,7 +2034,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 let pick = next1();
                 let u = next2();
                 let ls = sample_light(ex.p, pick, u);
-                if ls.pdf > 0.0 {
+                let info = light_info(ls.entry);
+                if ls.pdf > 0.0 && reaches(info, here) {
                     let c = dot(ls.wi, ex.n);
                     if c > 0.0 && dot(ls.wi, ex.ng) > 0.0 && !occluded(ex.p, ex.ng, ls.wi, ls.distance) {
                         let f = c / PI;
@@ -2047,6 +2048,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                         let added = min(sanitize(throughput * sanitize(through * ls.radiance * (f * w / ls.pdf))), vec3<f32>(clamp_to));
                         total += added;
                         deposit(added, route, vec3<f32>(1.0));
+                        deposit_group(added, info);
                     }
                 }
             }
