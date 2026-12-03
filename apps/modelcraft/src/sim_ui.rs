@@ -727,6 +727,10 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(count(ui, &mut p.capacity, 1..=1_000_000, tl!("Pool size")));
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
     });
+    ui.horizontal(|ui| {
+        drags.push(count(ui, &mut p.trail_frames, 0..=modelcraft_engine::simulation::particles::MAX_TRAIL_FRAMES, tl!("Trail length (frames)")));
+        drags.push(drag(ui, &mut p.trail_width, 0.01, 0.01..=10.0, tl!("Trail width")));
+    });
     ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::text_dim()).small());
     discrete |= combo(
         ui,

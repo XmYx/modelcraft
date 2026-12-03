@@ -32,6 +32,8 @@ use crate::{DEAD, MAX_POINTS, Rng, SimError, Solver, StepContext};
 pub const MAX_CAPACITY: u32 = 1_000_000;
 /// Most attractors one system has.
 pub const MAX_ATTRACTORS: usize = 64;
+/// Most frames a particle trail reaches back.
+pub const MAX_TRAIL_FRAMES: u32 = 240;
 /// Most triangles an emitter mesh may have for volume sampling.
 const MAX_VOLUME_TRIANGLES: usize = 20_000;
 
@@ -152,6 +154,14 @@ pub struct ParticleSettings {
     /// The size at death, as a share of the size at birth (1: it keeps its size).
     #[serde(default = "one_f", skip_serializing_if = "is_one")]
     pub size_end: f32,
+    /// Frames of each particle's path drawn behind it as a trail (0: none), at most
+    /// [`MAX_TRAIL_FRAMES`].
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub trail_frames: u32,
+    /// A trail's thickness at the particle, as a share of the particle's size; it narrows to a
+    /// fifth of that at its tail.
+    #[serde(default = "trail_width_default")]
+    pub trail_width: f32,
 }
 
 /// What colours a particle.
@@ -176,6 +186,13 @@ impl ColorBy {
 fn white() -> [f32; 4] {
     [1.0; 4]
 }
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+fn trail_width_default() -> f32 {
+    0.4
+}
+
 fn is_white(c: &[f32; 4]) -> bool {
     *c == [1.0; 4]
 }
@@ -225,6 +242,8 @@ impl Default for ParticleSettings {
             color_end: white(),
             speed_full: five(),
             size_end: one_f(),
+            trail_frames: 0,
+            trail_width: trail_width_default(),
         }
     }
 }
@@ -277,6 +296,8 @@ impl ParticleSettings {
         }
         self.speed_full = fin(self.speed_full, 1e-3, 1e5, 5.0);
         self.size_end = fin(self.size_end, 0.0, 100.0, 1.0);
+        self.trail_frames = self.trail_frames.min(MAX_TRAIL_FRAMES);
+        self.trail_width = fin(self.trail_width, 0.01, 10.0, trail_width_default());
     }
 
     /// Whether drawing needs the baked attributes (age, life, speed).
