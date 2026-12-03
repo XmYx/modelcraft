@@ -4,7 +4,7 @@
 //! paste attributes, lock, template). Edits of many objects are one undo step (`Command::Batch`).
 
 use egui::{Color32, RichText};
-use modelcraft_engine::scene::{Material, ObjectId, Tag, TagKind, Transform};
+use modelcraft_engine::scene::{Material, ObjectId, Tag, Transform};
 use modelcraft_engine::{Command, OrganizeCommand};
 
 use crate::actions::Action;
@@ -318,7 +318,6 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut toggle_lock: Option<(ObjectId, bool)> = None;
     let mut toggle_template: Option<(ObjectId, bool)> = None;
     let mut toggle_render: Option<(ObjectId, bool)> = None;
-    let mut tag_edit: Option<OrganizeCommand> = None;
     let mut copy_material: Option<(ObjectId, ObjectId)> = None;
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
     for (row, (id, depth)) in visible_rows.iter().enumerate() {
@@ -444,32 +443,6 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.act(&ctx, Action::Delete);
                     ui.close();
                 }
-                // Tags: add one the object does not have yet, or take one off.
-                let missing: Vec<TagKind> =
-                    TagKind::ALL.into_iter().filter(|k| !o.tags.iter().any(|t| t.kind() == *k) && Tag::default_of(*k).is_some()).collect();
-                if !missing.is_empty() {
-                    ui.menu_button(tl!("Add Tag"), |ui| {
-                        for k in missing {
-                            if ui.button(crate::tlf!("{tag} Tag", tag = crate::organize_ui::tag_label(k))).clicked() {
-                                if let Some(tag) = Tag::default_of(k) {
-                                    tag_edit = Some(OrganizeCommand::SetTag { ids: vec![*id], tag });
-                                }
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-                if !o.tags.is_empty() {
-                    ui.menu_button(tl!("Remove Tag"), |ui| {
-                        for t in &o.tags {
-                            let k = t.kind();
-                            if ui.button(crate::tlf!("{tag} Tag", tag = crate::organize_ui::tag_label(k))).clicked() {
-                                tag_edit = Some(OrganizeCommand::RemoveTag { ids: vec![*id], kind: k.id().into() });
-                                ui.close();
-                            }
-                        }
-                    });
-                }
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
             tag_column(ui, &o);
@@ -500,9 +473,6 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     if let Some((id, template)) = toggle_template {
         app.run(Command::SetTemplate { ids: vec![id], template });
-    }
-    if let Some(c) = tag_edit {
-        app.run(Command::Organize(c));
     }
     if let Some((id, on)) = toggle_render {
         let c = if on {

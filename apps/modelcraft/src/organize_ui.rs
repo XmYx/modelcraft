@@ -20,9 +20,10 @@ pub enum Op {
     MakeUnique,
     PivotToCenter,
     ToggleProtection,
-    /// Put a display, render or look-at tag on the selection (look at: the last selected object
-    /// is the target).
+    /// Put a tag on the selection (look at: the last selected object is the target).
     AddTag(TagKind),
+    /// Take a tag of this kind off the selection.
+    RemoveTag(TagKind),
 }
 
 pub const ALL: &[Op] = &[
@@ -36,6 +37,11 @@ pub const ALL: &[Op] = &[
     Op::AddTag(TagKind::Render),
     Op::AddTag(TagKind::LookAt),
     Op::AddTag(TagKind::Smoothing),
+    Op::RemoveTag(TagKind::Display),
+    Op::RemoveTag(TagKind::Render),
+    Op::RemoveTag(TagKind::Protection),
+    Op::RemoveTag(TagKind::LookAt),
+    Op::RemoveTag(TagKind::Smoothing),
 ];
 
 impl Op {
@@ -48,6 +54,7 @@ impl Op {
             Op::PivotToCenter => tl!("Pivot to Center"),
             Op::ToggleProtection => tl!("Protect or Unprotect"),
             Op::AddTag(k) => crate::tlf!("Add {tag} Tag", tag = tag_label(k)),
+            Op::RemoveTag(k) => crate::tlf!("Remove {tag} Tag", tag = tag_label(k)),
         }
     }
     pub fn id(self) -> &'static str {
@@ -63,6 +70,11 @@ impl Op {
             Op::AddTag(TagKind::Protection) => "organize.tag_protection",
             Op::AddTag(TagKind::LookAt) => "organize.tag_look_at",
             Op::AddTag(TagKind::Smoothing) => "organize.tag_smoothing",
+            Op::RemoveTag(TagKind::Display) => "organize.untag_display",
+            Op::RemoveTag(TagKind::Render) => "organize.untag_render",
+            Op::RemoveTag(TagKind::Protection) => "organize.untag_protection",
+            Op::RemoveTag(TagKind::LookAt) => "organize.untag_look_at",
+            Op::RemoveTag(TagKind::Smoothing) => "organize.untag_smoothing",
         }
     }
 }
@@ -166,7 +178,41 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 _ => app.status = tl!("Select the objects, then the one to look at"),
             },
         },
+        Op::RemoveTag(kind) => {
+            let ids: Vec<ObjectId> = sel.into_iter().filter(|id| app.doc.scene.tag(*id, kind).is_some()).collect();
+            if ids.is_empty() {
+                app.status = crate::tlf!("No {tag} tag on the selection", tag = tag_label(kind));
+            } else {
+                org(app, O::RemoveTag { ids, kind: kind.id().into() });
+            }
+        }
     }
+}
+
+/// The tag entries of the object context menu (the viewport's and the tree row's): Add Tag with
+/// the kinds some selected object lacks, Remove Tag with the kinds some selected object has.
+/// Empty groups are left out, so no entry is dead.
+pub fn context_entries(app: &ModelApp) -> Vec<(Option<String>, Vec<Action>)> {
+    let sel = selected(app);
+    if sel.is_empty() {
+        return Vec::new();
+    }
+    let has = |k: TagKind| sel.iter().any(|id| app.doc.scene.tag(*id, k).is_some());
+    let lacks = |k: TagKind| sel.iter().any(|id| app.doc.scene.tag(*id, k).is_none());
+    let add: Vec<Action> = TagKind::ALL
+        .into_iter()
+        .filter(|k| lacks(*k) && (*k != TagKind::LookAt || sel.len() > 1))
+        .map(|k| Action::Organize(if k == TagKind::Protection { Op::ToggleProtection } else { Op::AddTag(k) }))
+        .collect();
+    let remove: Vec<Action> = TagKind::ALL.into_iter().filter(|k| has(*k)).map(|k| Action::Organize(Op::RemoveTag(k))).collect();
+    let mut out = Vec::new();
+    if !add.is_empty() {
+        out.push((Some(tl!("Add Tag")), add));
+    }
+    if !remove.is_empty() {
+        out.push((Some(tl!("Remove Tag")), remove));
+    }
+    out
 }
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {

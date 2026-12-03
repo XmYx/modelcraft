@@ -77,32 +77,24 @@ fn render_tag_switches_change_one_ray_kind_each_and_keep_the_rest() {
 }
 
 #[test]
-fn the_row_menu_adds_and_removes_tags() {
+fn the_context_entries_offer_only_tags_that_apply_and_remove_works_from_the_palette() {
+    use crate::actions::Action;
+    use crate::organize_ui::{Op, context_entries};
     let mut h = harness();
     h.run();
     palette(&mut h, "Add Cube");
     let id = h.state().selection[0];
-    let row = h.get_by_role_and_label(Role::TreeItem, "Cube").rect().center();
-    let right_click = |h: &mut Harness<'static, ModelApp>| {
-        h.event(egui::Event::PointerMoved(row));
-        h.event(egui::Event::PointerButton { pos: row, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE });
-        h.event(egui::Event::PointerButton { pos: row, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE });
-        h.run();
-        h.run();
-    };
-    right_click(&mut h);
-    h.get_by_label("Add Tag").click();
-    h.run();
-    h.get_by_label("Smoothing Tag").click();
-    h.run();
-    h.run();
-    assert!(h.state().doc.scene.tag(id, TagKind::Smoothing).is_some());
-    h.get_by_label("Smoothing tag");
-    right_click(&mut h);
-    h.get_by_label("Remove Tag").click();
-    h.run();
-    h.get_by_label("Smoothing Tag").click();
-    h.run();
-    h.run();
+    let groups = context_entries(h.state());
+    assert_eq!(groups.len(), 1, "nothing to remove yet: no Remove Tag group");
+    assert_eq!(groups[0].0.as_deref(), Some("Add Tag"));
+    assert!(groups[0].1.contains(&Action::Organize(Op::AddTag(TagKind::Smoothing))));
+    assert!(!groups[0].1.contains(&Action::Organize(Op::AddTag(TagKind::LookAt))), "look at needs a second object");
+    palette(&mut h, "Add Smoothing Tag");
+    let groups = context_entries(h.state());
+    assert!(!groups[0].1.contains(&Action::Organize(Op::AddTag(TagKind::Smoothing))), "it has one already");
+    assert_eq!(groups[1], (Some("Remove Tag".to_string()), vec![Action::Organize(Op::RemoveTag(TagKind::Smoothing))]));
+    palette(&mut h, "Remove Smoothing Tag");
     assert!(h.state().doc.scene.tag(id, TagKind::Smoothing).is_none());
+    h.state_mut().selection.clear();
+    assert!(context_entries(h.state()).is_empty(), "no selection, no entries");
 }
