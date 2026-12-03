@@ -1409,6 +1409,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     numeric(app, ctx);
     crate::modeling_ui::show(app, ctx);
     crate::cut_ui::show(app, ctx);
+    crate::spline_points_ui::show(app, ctx);
     crate::retopo_ui::show(app, ctx);
     crate::sculpt_groups_ui::dialogs(app, ctx);
     rename(app, ctx);

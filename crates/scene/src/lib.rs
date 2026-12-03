@@ -549,6 +549,13 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
     },
+    /// The polygon pen's strip mode: a strip of quads through pairs of points, each quad sharing
+    /// the edge of the pair before it (facing `toward` when it joins no edge).
+    AddQuadStrip {
+        points: Vec<modelcraft_ops::cut::PenPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<Vec3>,
+    },
     /// Retopology: new faces of three or four corners. Corners that are points at the same
     /// position become one new vertex, so the faces of one step join up.
     AddFaces {
@@ -932,6 +939,7 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddQuadStrip { .. } => "Add quad strip",
             StepOp::AddFaces { .. } => "Add faces",
             StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
@@ -1007,7 +1015,7 @@ impl StepOp {
             StepOp::PaintStroke { points, pressure, .. } => points.len() * 12 + pressure.len() * 4,
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
-            StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddPolygon { points, .. } | StepOp::AddQuadStrip { points, .. } => points.len() * 16,
             StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
             StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }
