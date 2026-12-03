@@ -244,6 +244,9 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+mod quad_remesh_ui;
+#[cfg(test)]
+mod quad_remesh_ui_tests;
 mod radial;
 #[cfg(test)]
 mod radial_tests;
@@ -293,6 +296,7 @@ mod script_undo_ui_tests;
 mod sculpt_alpha_ui;
 #[cfg(test)]
 mod sculpt_alpha_ui_tests;
+mod sculpt_bool_ui;
 #[cfg(test)]
 mod sculpt_cloth_ui_tests;
 #[cfg(test)]
@@ -308,6 +312,8 @@ mod sculpt_holes_ui_tests;
 mod sculpt_insert_ui;
 #[cfg(test)]
 mod sculpt_insert_ui_tests;
+#[cfg(test)]
+mod sculpt_live_bool_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 mod sculpt_reconstruct_ui;
