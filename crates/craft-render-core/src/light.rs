@@ -50,6 +50,51 @@ pub struct EmissiveTri {
     pub area: f32,
     pub radiance: Vec3,
     pub two_sided: bool,
+    /// The light group and link of the light object the triangle belongs to.
+    pub tag: LightTag,
+}
+
+/// No light group: the light's contribution is only part of the picture.
+pub const NO_GROUP: u8 = u8::MAX;
+/// No link: the light reaches every object.
+pub const NO_LINK: u8 = u8::MAX;
+/// Most light groups a scene may have (each is one more image the film accumulates).
+pub const MAX_LIGHT_GROUPS: usize = 8;
+/// Most lights a scene may link to some objects only: each takes one bit of a per-object mask.
+pub const MAX_LINKED_LIGHTS: usize = 32;
+
+/// What light linking and light groups know about one light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LightTag {
+    /// The light group whose image its light is added to ([`NO_GROUP`]: none).
+    pub group: u8,
+    /// Its bit in the per-object link masks ([`NO_LINK`]: it reaches every object).
+    pub link: u8,
+}
+
+impl LightTag {
+    /// A light in no group that reaches every object.
+    pub const NONE: LightTag = LightTag { group: NO_GROUP, link: NO_LINK };
+
+    /// The group's index, if the light is in one.
+    #[inline]
+    pub fn group_index(self) -> Option<usize> {
+        let g = usize::from(self.group);
+        (g < MAX_LIGHT_GROUPS).then_some(g)
+    }
+
+    /// Whether the light reaches an object whose link mask is `mask` (the bits of the linked
+    /// lights that do not reach it).
+    #[inline]
+    pub fn reaches_mask(self, mask: u32) -> bool {
+        usize::from(self.link) >= MAX_LINKED_LIGHTS || mask & (1u32 << self.link) == 0
+    }
+}
+
+impl Default for LightTag {
+    fn default() -> Self {
+        LightTag::NONE
+    }
 }
 
 /// A direction towards a light, drawn for next-event estimation.
@@ -63,6 +108,8 @@ pub struct LightSample {
     /// (`delta` lights), selection included.
     pub pdf: f32,
     pub delta: bool,
+    /// The light's entry in [`Lights::selection_cdf`].
+    pub entry: u32,
 }
 
 /// How lights with a position are chosen.
@@ -354,6 +401,10 @@ pub struct Lights {
     pub emissive: Vec<EmissiveTri>,
     /// Point and spot lights first, then directional lights and suns.
     pub analytic: Vec<Light>,
+    /// The group and link of each analytic light (missing ones are [`LightTag::NONE`]).
+    pub analytic_tags: Vec<LightTag>,
+    /// The group and link of the environment.
+    pub env_tag: LightTag,
     /// Constant radiance arriving from every direction that leaves the scene.
     pub environment: Vec3,
     /// An image of the surroundings; replaces `environment` when present.
@@ -366,8 +417,9 @@ pub struct Lights {
     /// How many entries of `cdf` have a position (and so are in the tree).
     positional: usize,
     tree: LightTree,
-    /// Suns with a disk: axis, tangent of the angular radius, irradiance, selection probability.
-    suns: Vec<(Vec3A, f32, Vec3A, f32)>,
+    /// Suns with a disk: axis, tangent of the angular radius, irradiance, selection probability,
+    /// group and link.
+    suns: Vec<(Vec3A, f32, Vec3A, f32, LightTag)>,
 }
 
 /// Smallest tangent of a sun's angular radius that counts as a disk rather than a point.
@@ -392,8 +444,12 @@ impl Lights {
     }
 
     pub(crate) fn build(&mut self, positions: &[[Vec3; 3]], scene_radius: f32) {
-        // Lights with a position come first, so one range of the table belongs to the tree.
-        self.analytic.sort_by_key(|l| l.positional().is_none());
+        // Lights with a position come first, so one range of the table belongs to the tree; each
+        // light keeps its tag.
+        self.analytic_tags.resize(self.analytic.len(), LightTag::NONE);
+        let mut tagged: Vec<(Light, LightTag)> = self.analytic.iter().copied().zip(self.analytic_tags.iter().copied()).collect();
+        tagged.sort_by_key(|(l, _)| l.positional().is_none());
+        (self.analytic, self.analytic_tags) = tagged.into_iter().unzip();
         let mut power = Vec::with_capacity(self.emissive.len() + self.analytic.len() + 1);
         let mut tree_lights = Vec::new();
         self.tri_slot = vec![NO_SLOT; positions.len()];
@@ -446,7 +502,8 @@ impl Lights {
             if let Light::Sun { direction, irradiance, angular_radius } = *l {
                 let (axis, tan) = (Vec3A::from(direction).normalize_or_zero(), angular_radius.clamp(0.0, 0.5).tan());
                 if axis != Vec3A::ZERO && tan > SUN_DISK_MIN {
-                    self.suns.push((axis, tan, irradiance.into(), self.pmf(self.emissive.len() + j)));
+                    let tag = self.analytic_tags.get(j).copied().unwrap_or_default();
+                    self.suns.push((axis, tan, irradiance.into(), self.pmf(self.emissive.len() + j), tag));
                 }
             }
         }
@@ -457,7 +514,7 @@ impl Lights {
     #[inline]
     pub fn sun_radiance(&self, dir: Vec3A) -> (Rgb, f32) {
         let (mut radiance, mut pdf) = (Vec3A::ZERO, 0.0);
-        for (axis, tan, irradiance, pmf) in &self.suns {
+        for (axis, tan, irradiance, pmf, _) in &self.suns {
             let cos = dir.dot(*axis);
             if cos > 0.0 && (1.0 - cos * cos).max(0.0) <= tan * tan * cos * cos {
                 let density = sun_density(*tan, cos);
@@ -466,6 +523,36 @@ impl Lights {
             }
         }
         (radiance, pdf)
+    }
+
+    /// Each sun disk around `dir` on its own: its radiance and its tag (what
+    /// [`Lights::sun_radiance`] adds up), for light linking and light groups.
+    #[inline]
+    pub fn sun_hits(&self, dir: Vec3A) -> impl Iterator<Item = (Rgb, LightTag)> + '_ {
+        self.suns.iter().filter_map(move |(axis, tan, irradiance, _, tag)| {
+            let cos = dir.dot(*axis);
+            (cos > 0.0 && (1.0 - cos * cos).max(0.0) <= tan * tan * cos * cos).then(|| (*irradiance * sun_density(*tan, cos), *tag))
+        })
+    }
+
+    /// The tag of entry `entry` of [`Lights::selection_cdf`]: an emissive triangle's, an analytic
+    /// light's or the environment's.
+    #[inline]
+    pub fn tag(&self, entry: u32) -> LightTag {
+        let e = entry as usize;
+        if let Some(t) = self.emissive.get(e) {
+            return t.tag;
+        }
+        match e.checked_sub(self.emissive.len()).and_then(|j| self.analytic_tags.get(j)) {
+            Some(t) => *t,
+            None => self.env_tag,
+        }
+    }
+
+    /// The tag of the emissive triangle `tri` (none for a triangle that does not emit).
+    #[inline]
+    pub fn tri_tag(&self, tri: u32) -> LightTag {
+        self.emissive_slot(tri).and_then(|s| self.emissive.get(s as usize)).map_or(LightTag::NONE, |e| e.tag)
     }
 
     /// The running sum of selection probabilities by power, in the order emissive triangles,
@@ -587,7 +674,7 @@ impl Lights {
     pub fn sample(&self, positions: &[[Vec3; 3]], p: Vec3A, pick: f32, u: Vec2, mode: LightSampling) -> Option<LightSample> {
         let (entry, pmf) = self.pick(p, pick, mode)?;
         let lp = self.point(positions, entry, p, u)?;
-        Some(LightSample { wi: lp.wi, distance: lp.distance, radiance: lp.contrib * lp.to_solid, pdf: pmf * lp.density * lp.to_solid, delta: lp.delta })
+        Some(LightSample { wi: lp.wi, distance: lp.distance, radiance: lp.contrib * lp.to_solid, pdf: pmf * lp.density * lp.to_solid, delta: lp.delta, entry })
     }
 
     /// The point `u` of light `entry` as seen from `p`, whatever chose the light. `None` when
