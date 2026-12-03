@@ -504,8 +504,9 @@ impl Renderer {
             .map(|c| c.prepare(settings.width as f32 / settings.height as f32));
         // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
         // uses the plain one.
-        // Nor do they trace at a moment of the shutter: a scene with motion blur uses the plain one too.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && !scene.has_motion();
+        // Nor do they trace at a moment of the shutter: a scene with motion blur uses the plain one
+        // too, and the cel-shading style traces first surfaces only, with the plain estimator.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && !scene.has_motion() && settings.integrator.toon.is_none();
         let shutter = scene.shutter_cameras.map(|c| c.map(|c| c.prepare(settings.width as f32 / settings.height as f32)));
         let restir = (no_hair && settings.integrator.restir.active(&settings.integrator, film.sum.len()))
             .then(|| crate::restir::RestirState::new(settings.width, settings.height));

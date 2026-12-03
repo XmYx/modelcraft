@@ -124,6 +124,9 @@ pub struct Scene {
     /// Whether some object does not block shadow rays (set by [`SceneBuilder::build`]), so shadow
     /// rays must look at what they hit.
     pub has_shadow_skips: bool,
+    /// The lights and object centres as the cel-shading style sees them, worked out on first use
+    /// ([`crate::toon::cache`]).
+    pub(crate) toon_cache: std::sync::OnceLock<crate::toon::ToonCache>,
 }
 
 /// Geometry that moves while the shutter is open (see [`craft_render_bvh::motion`]). Times are
@@ -500,6 +503,11 @@ impl SceneBuilder {
         }
         self.scene.textures.push(image);
         Ok(self.scene.textures.len() as u32 - 1)
+    }
+
+    /// The image [`SceneBuilder::add_texture`] gave `id` (`None` for an unknown id).
+    pub fn texture(&self, id: u32) -> Option<&Image> {
+        self.scene.textures.get(id as usize)
     }
 
     /// Add a mesh placed by `transform`. Returns the object's index.

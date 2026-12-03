@@ -57,6 +57,10 @@ pub struct IntegratorSettings {
     /// direct light for that kind. The total stays bounded by `max_depth`. The guided estimator
     /// counts the total only.
     pub max_bounces_by_lobe: [u32; 3],
+    /// Draw the first surface in flat bands of light instead of tracing light transport (the
+    /// cel-shading style, [`crate::toon`]); `None` is the physically based style. With it, the
+    /// bounce limits, the strategy, guiding, splitting and resampling do not apply.
+    pub toon: Option<crate::toon::ToonSettings>,
 }
 
 /// Bounces taken so far by each kind of scattering.
@@ -97,6 +101,7 @@ impl Default for IntegratorSettings {
             adaptive_splitting: false,
             restir: crate::restir::RestirSettings::default(),
             max_bounces_by_lobe: [MAX_DEPTH; 3],
+            toon: None,
         }
     }
 }
@@ -200,6 +205,9 @@ pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool) -> (Rgb, R
 /// [`radiance_and_features`] with the direct light at the first surface taken from `primary`
 /// when there is one (indirect bounces always use next-event estimation).
 pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &IntegratorSettings, mut primary: Option<PrimaryDirect<'_>>) -> (Rgb, Features) {
+    if let Some(toon) = &cfg.toon {
+        return crate::toon::radiance(scene, ray, sampler, toon);
+    }
     let mut features = Features::default();
     let mut first = true;
     let mut total = Vec3A::ZERO;
