@@ -287,28 +287,29 @@ point, directional, uniform-sky and rectangular-area lighting match their closed
 bound; measured with the same 64 samples: showcase 0.00002, cut-outs and maps 0.0001, the Cornell
 box, studio, night street and interior below 0.000001).
 
-### Pass 4 render engine against the table above (not measured yet)
+### Pass 4 render engine against the table above (measurements pending)
 
 The rows below repeat the table above with the pass-4 engine (adaptive sampling, render-time
 instancing, mip-filtered maps, motion blur, light linking and the GPU media). They wait for an idle
 machine: measured under the shared build load the numbers would not compare with the table above.
-"Before" is the table above (2026-11-17); every "after" cell is empty until it has been measured.
+"Before" is the table above (2026-11-17). Every "after" cell reads "measurements pending" until it
+has been measured; 0.1.0 ships without these numbers, and a later docs change fills them in.
 
 | Scene | Before, CPU | After, CPU | Before, GPU | After, GPU |
 |---|---|---|---|---|
-| Cornell box, 1024², 256 spp | 7.5 M paths/s | not measured | 326 M paths/s | not measured |
-| Material row, 1280×720, 256 spp | 10.3 M paths/s | not measured | 561 M paths/s | not measured |
-| Dense sphere, 1280×720, 64 spp | 11.3 M paths/s | not measured | 406 M paths/s | not measured |
-| Material showcase, 960×540, 256 spp | 8.5 M paths/s | not measured | 299 M paths/s | not measured |
+| Cornell box, 1024², 256 spp | 7.5 M paths/s | measurements pending | 326 M paths/s | measurements pending |
+| Material row, 1280×720, 256 spp | 10.3 M paths/s | measurements pending | 561 M paths/s | measurements pending |
+| Dense sphere, 1280×720, 64 spp | 11.3 M paths/s | measurements pending | 406 M paths/s | measurements pending |
+| Material showcase, 960×540, 256 spp | 8.5 M paths/s | measurements pending | 299 M paths/s | measurements pending |
 
 To be added with the same commands and machine:
 
 | Measurement | Command | Result |
 |---|---|---|
-| Adaptive sampling: time to the same error as uniform sampling | `render-bench --adaptive` against `render-bench` | not measured |
-| Instancing: memory and build time for 10,000 copies of the dense sphere | `render` of a cloner scene, with and without instancing | not measured |
-| Mip filtering: noise of a minified texture at equal samples | `render-bench` on a textured floor | not measured |
-| Displacement: triangles and preparation time at 4 and 1 pixel edges | `render` of a displaced plane | not measured |
+| Adaptive sampling: time to the same error as uniform sampling | `render-bench --adaptive` against `render-bench` | measurements pending |
+| Instancing: memory and build time for 10,000 copies of the dense sphere | `render` of a cloner scene, with and without instancing | measurements pending |
+| Mip filtering: noise of a minified texture at equal samples | `render-bench` on a textured floor | measurements pending |
+| Displacement: triangles and preparation time at 4 and 1 pixel edges | `render` of a displaced plane | measurements pending |
 
 ### Benchmark: error against samples and time (`modelcraft-cli render-bench`)
 

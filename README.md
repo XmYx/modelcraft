@@ -18,52 +18,89 @@ command line and AI agents can drive.
   <img alt="Status: preview" src="https://img.shields.io/badge/status-preview-orange">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
   <img alt="Rust 1.95+" src="https://img.shields.io/badge/rust-1.95%2B-orange">
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20FreeBSD-lightgrey">
 </p>
 
 ![The Model workspace: a smooth cage over a box built from history steps, a twisted torus and a cylinder, with the scene tree, the build history in Properties and the time bar](docs/images/guide-model.png)
 
 ![Sculpting a two-million-triangle head with symmetric brushes](docs/images/guide-sculpt.png)
 
-[What it does](#what-it-does) · [Getting started](#getting-started) · [User guide](docs/user-guide.md) ·
+[Install](#install) · [What it does](#what-it-does) · [Getting started](#getting-started) · [User guide](docs/user-guide.md) ·
 [Scripting and agents](#scripting-and-agents) · [Building](#building-from-source) ·
 [Roadmap](#roadmap) · [The Crafting Apps](#the-crafting-apps) · [License and credits](#license-and-credits)
+
+## Install
+
+Download the file for your system from the [latest release](../../releases/latest). Each release
+lists its files with their SHA-256 sums in `SHA256SUMS.txt`.
+
+| System | Files |
+|---|---|
+| Linux (x86_64, aarch64) | `.AppImage` (any distribution: make it executable and run it), `.deb`, `.rpm`, `.flatpak`, `.pkg.tar.zst` and a plain `.tar.gz`; riscv64 as `.deb`, `.rpm` and `.tar.gz` |
+| Windows (x64, arm64) | `.msi` installer, or a portable `.zip` |
+| macOS | A universal `.dmg` (Apple silicon and Intel): drag ModelCraft to Applications. The command line is a separate `.zip` |
+| FreeBSD (x86_64, aarch64) | `.tar.gz` (needs `pkg install libxkbcommon libX11 mesa-libs vulkan-loader alsa-lib`) |
+
+**The Windows and macOS builds of 0.1.0 are unsigned**, so the system warns the first time you
+open them:
+
+- **Windows:** SmartScreen may say it protected your PC. Choose **More info**, then **Run anyway**.
+- **macOS:** the app is ad-hoc signed and not notarized, so Gatekeeper refuses it at first.
+  Right-click (or Control-click) ModelCraft in Applications, choose **Open**, then **Open** again
+  in the dialog; after that it opens normally. On macOS versions that show no Open button there,
+  open System Settings ▸ Privacy & Security and click **Open Anyway** next to the message about
+  ModelCraft.
 
 ## What it does
 
 The [user guide](docs/user-guide.md) covers each area in full. In short:
 
 - **Modeling.** Parametric primitives and generators; a build history whose steps you can edit or
-  switch off later; smooth cages; vertex, edge and face editing with extrude, inset, bevel, loop cut,
-  knife, bridge, fill, slide, creases, custom normals and cleanup; booleans, arrays, symmetry and
-  text.
-- **Deformers, fields and cloners.** Bend, twist, taper, lattice, formula and other deformers with
-  falloff fields; cloners with effectors.
+  switch off later; smooth cages; vertex, edge and face editing with extrude (also along a spline),
+  inset, bevel, loop cut, knife, bridge, fill, slide, creases, custom normals and cleanup; booleans
+  on objects and on selected faces, open sheets included; arrays, symmetry and text; retopology
+  over a surface and automatic Quad Remesh; NURBS surfaces with trims, blends and fillets.
+- **Deformers, fields and cloners.** Bend, twist, taper, lattice, wire, wind, melt, wrinkle,
+  formula and other deformers with falloff fields that can lag, trail or freeze over time; cloners
+  of up to a million clones, along splines, by letter or by fracture piece, with effectors and
+  clone dynamics.
 - **Sculpting.** Brushes for drawing, clay, smoothing, grabbing, pinching, flattening, creasing and
-  more, with stamps, falloff curves, symmetry, masks, detail levels, shape layers, live detail, even
-  remesh and decimate, on meshes of millions of polygons.
-- **UVs, painting and baking.** Unwrapping, packing (UDIM tiles too), the UV Editor, vertex colour
-  painting and map baking; image textures are painted in TextureCraft.
-- **Materials and nodes.** Physically based materials with a material node editor, scene and
-  attribute node editors, formulas and tags.
-- **Rigging and animation.** Joints, skinning, IK and constraints, keys on any attribute, a time
-  bar, Key Sheet and Curve Editor, animation layers, motion paths and BVH motion import.
-- **Simulation and hair.** Rigid bodies, cloth, soft bodies, particles, liquids, smoke and fire,
-  ropes and forces, baked to caches the timeline plays; hair and fur with guides, interpolation and
-  grooming brushes.
-- **Rendering.** A path tracer on the CPU and the GPU with render passes (EXR), denoising, a render
-  queue for frame ranges, and the Render View.
+  more, with stamps, falloff curves, mirror, radial and topological symmetry, masks, detail levels
+  (rebuilt from imported subdivided meshes too), shape layers, live detail, inserted parts and
+  tubes, live booleans between parts, even remesh and decimate, on meshes of millions of polygons.
+- **UVs, painting and baking.** Unwrapping, packing (UDIM tiles too), the UV Editor, UVs kept
+  through modeling edits, vertex colour painting, texture painting in layers of base colour,
+  roughness, metallic, height and emission, projection painting from a picture, materials painted
+  per region, and map baking.
+- **Materials and nodes.** Physically based materials with subsurface scattering, a material node
+  editor with a channels view and a material library, MaterialX import, scene and attribute node
+  editors with node groups, formulas, driven keys, and tags (render, smoothing, selection and more).
+- **Rigging and animation.** Joints, skinning, IK and constraints, biped and quadruped rig
+  templates, controls and character sets, a face rig, corrective shapes and muscles; keys on any
+  attribute, a time bar, Key Sheet and Curve Editor, animation layers, motion clips, editable
+  motion paths, cached playback, a camera sequencer and BVH motion import.
+- **Simulation and hair.** Rigid bodies, cloth, soft bodies, particles (colliding with each other,
+  drawn as cards or with trails), liquids, smoke and fire, ropes and forces, baked to caches the
+  timeline plays; hair and fur with guides, interpolation and grooming brushes.
+- **Rendering.** A path tracer on the CPU and the GPU with the same picture on both: hair, smoke
+  and fire, subsurface scattering, motion blur, light linking and light groups, render tags
+  (holdouts, visibility, object IDs), adaptive sampling, time limits and buckets, toon shading and
+  contour lines, render passes (EXR), denoising, a render queue for frame ranges, and the Render
+  View. The viewport shows roughness, metallic, normal and emission maps.
 - **Files and exchange.** Crash-safe `.modelcraft` projects with a journal and autosave;
   glTF/GLB, OBJ, STL, FBX, 3MF, USD (`.usda`, `.usdz`; `.usdc` read) and Alembic (`.abc`, with
-  animation) in and out, PLY in; file references with proxies, live link between apps, and an
-  asset library.
+  animation, and point caches) in and out, PLY and MaterialX in; file references with proxies,
+  live link between apps, and an asset library.
 - **Scripting and automation.** A sandboxed scripting language with a Scripts window and macro
   recording, plugins as WebAssembly modules, the `modelcraft-cli` command line, and a control
   channel and MCP server for agents.
 - **Accessible and yours.** Every command is in the command palette (Ctrl+K) and can be rebound;
-  context menus and a radial menu; the interface is in the accessibility tree and works from the
-  keyboard; suite light and dark themes.
+  context menus on objects, rows, fields and the time bar, all also from the keyboard; radial menus
+  for the view, the time bar and the node editors; the interface is in the accessibility tree and
+  works from the keyboard; suite light and dark themes and icons.
 
+0.1.0 is the first release and a preview: some features are partial and some are missing. The
+user guide states each limit where it applies, and
 [docs/target-app-parity.md](docs/target-app-parity.md) lists, feature by feature, what is done, what
 is partial and what is missing.
 
@@ -81,7 +118,7 @@ On the test machine (RTX 4090, 24 threads); the commands and the rest of the num
 
 ## Getting started
 
-Download a build from the [Releases](../../releases) page, or build from source (below). Then:
+Install a build ([above](#install)) and start `modelcraft`, or build from source (below) and run:
 
 ```bash
 cargo run --release -p modelcraft                       # an empty scene
