@@ -100,8 +100,9 @@ fn density_and_spline_controls_are_named_and_reach_the_command_by_keyboard() {
 fn a_long_remesh_shows_named_progress_and_escape_stops_it() {
     let (mut h, _) = open_with_a_spline();
     let n = h.state().doc.scene.len();
-    // Many faces: long enough to watch and stop.
-    h.get_by_role_and_label(Role::SpinButton, "Target faces").set_value_accesskit(60_000.0);
+    // Many faces: long enough to watch and stop. (60 000 went past the remesh's sampling
+    // limit and failed before Escape was seen; 20 000 samples about a third as many triangles.)
+    h.get_by_role_and_label(Role::SpinButton, "Target faces").set_value_accesskit(20_000.0);
     h.run();
     h.get_by_role_and_label(Role::Button, "Remesh").click();
     h.run();
