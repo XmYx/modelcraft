@@ -31,6 +31,7 @@ pub mod medium;
 pub mod render;
 pub mod restir;
 pub mod sampler;
+pub mod sampling;
 pub mod scene;
 pub mod scenes;
 pub mod shapes;
@@ -49,6 +50,7 @@ pub use material::Material;
 pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
+pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
 pub use scene::{Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
 
@@ -63,4 +65,8 @@ mod medium_tests;
 #[cfg(test)]
 mod restir_tests;
 #[cfg(test)]
+mod sampling_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uniform_golden_tests;
