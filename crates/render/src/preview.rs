@@ -40,7 +40,7 @@ mod tests {
     fn mean(px: &[u8]) -> [f32; 3] {
         let n = (px.len() / 4) as f32;
         let mut m = [0.0f32; 3];
-        for p in px.chunks_exact(4) {
+        for p in px.as_chunks::<4>().0 {
             for k in 0..3 {
                 m[k] += f32::from(p[k]) / n;
             }

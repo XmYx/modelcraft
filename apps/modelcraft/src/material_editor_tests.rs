@@ -12,24 +12,27 @@ use crate::app::ModelApp;
 use crate::args::Cli;
 use crate::material_editor::Channel;
 
+// The preview renders on a worker thread and repaints until it is done, so these tests step a
+// fixed number of frames (`run_steps`) instead of waiting for the window to settle (`run`).
+
 fn open() -> (Harness<'static, ModelApp>, ObjectId) {
     let ctx = egui::Context::default();
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let cube = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
     app.selection = vec![cube];
     let mut h = Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
-    h.run();
+    h.run_steps(3);
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
-    h.run();
+    h.run_steps(3);
     h.event(egui::Event::Text("Material Nodes".into()));
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::Enter);
-    h.run();
+    h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Show the material as Channels").focus();
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::Enter);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     (h, cube)
 }
 
@@ -43,10 +46,10 @@ fn the_channel_list_is_walked_with_the_arrow_keys() {
     let colour = h.get_by_role_and_label(Role::ListBoxOption, "Colour");
     assert_eq!(colour.accesskit_node().is_selected(), Some(true));
     colour.focus();
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::ArrowDown);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     assert_eq!(h.state().materials.editor.channel, Channel::Reflectance);
     assert!(h.get_by_role_and_label(Role::ListBoxOption, "Reflectance").accesskit_node().is_focused(), "the focus moves with the choice");
     h.get_by_role_and_label(Role::SpinButton, "Metallic");
@@ -58,35 +61,35 @@ fn switching_a_channel_on_and_editing_it_are_one_undo_step_each() {
     let (mut h, cube) = open();
     let undo = h.state().doc.undo.len();
     h.get_by_label("Coat on").focus();
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::Space);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     assert_eq!(h.state().doc.scene.get(cube).unwrap().material.coat, 1.0);
     assert_eq!(h.state().doc.undo.len(), undo + 1);
     // Down from Colour to Coat shows its settings, which take a typed number.
     h.get_by_role_and_label(Role::ListBoxOption, "Colour").focus();
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::ArrowDown);
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::ArrowDown);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     assert_eq!(h.state().materials.editor.channel, Channel::Coat);
     h.get_by_role_and_label(Role::SpinButton, "Coat roughness").set_value_accesskit(0.4);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     assert!((h.state().doc.scene.get(cube).unwrap().material.coat_roughness - 0.4).abs() < 1e-6);
     assert_eq!(h.state().doc.undo.len(), undo + 2);
     // Switching it off sets the coat to nothing; undo brings it back.
     h.get_by_label("Coat on").focus();
-    h.run();
+    h.run_steps(3);
     h.key_press(Key::Space);
-    h.run();
-    h.run();
+    h.run_steps(3);
+    h.run_steps(3);
     assert_eq!(h.state().doc.scene.get(cube).unwrap().material.coat, 0.0);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-    h.run();
+    h.run_steps(3);
     assert_eq!(h.state().doc.scene.get(cube).unwrap().material.coat, 1.0);
 }
 
