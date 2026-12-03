@@ -21,6 +21,7 @@
 pub mod anim;
 pub mod attr;
 pub mod attr_graph;
+pub mod character;
 pub mod clips;
 pub mod constraint;
 pub mod displacement;
@@ -1447,6 +1448,9 @@ pub struct Scene {
     /// Named selections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<SelectionSet>,
+    /// Attributes of several objects keyed together ([`character`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub character_sets: Vec<character::CharacterSet>,
     /// The camera sequencer's shots ([`shots`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<shots::Shot>,
@@ -1588,6 +1592,7 @@ impl Scene {
             s.ids.retain(|i| ids.contains(i));
             s.name = s.name.chars().take(256).collect();
         }
+        character::repair_all(&mut self.character_sets, |id| ids.contains(&id));
         let cameras: std::collections::HashSet<ObjectId> = self.objects.iter().filter(|o| matches!(o.kind, ObjectKind::Camera { .. })).map(|o| o.id).collect();
         shots::repair(&mut self.shots, |id| cameras.contains(&id));
         self.repair_organization();
@@ -1742,6 +1747,9 @@ impl Scene {
         }
         for s in &mut self.sets {
             s.ids.retain(|i| !doomed.contains(i));
+        }
+        for s in &mut self.character_sets {
+            s.members.retain(|m| !doomed.contains(&m.object));
         }
         self.shots.retain(|s| !doomed.contains(&s.camera));
         self.prune_organization();

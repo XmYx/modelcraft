@@ -53,6 +53,13 @@ pub enum AnimCommand {
         #[serde(default)]
         value: Option<f64>,
     },
+    /// Move a point of an object's motion path: key its position at `frame` so that its origin
+    /// is at `position` (world space) on that frame, through its animated parents.
+    SetPathPoint {
+        id: ObjectId,
+        frame: f64,
+        position: [f32; 3],
+    },
     /// Lift the base-layer curves of `ids` into a new motion clip named `name` (over `start`..
     /// `end`, the span of their keys without them). Without `keep_keys` the keys leave the
     /// timeline and a strip of the clip takes their place, so nothing changes on screen.
@@ -370,6 +377,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
     ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
     ("remove_shot", "Remove a shot: index"),
+    ("set_path_point", "Move a motion-path point: key the position at frame so the origin is at position [x,y,z] in world space"),
     ("make_clip", "Lift objects' base curves into a motion clip, a strip taking their place: name, ids, start?, end?, keep_keys?"),
     ("add_strip", "Place a motion clip on the timeline: clip, start? (current frame), speed?, cycles?"),
     ("set_strip", "Change a clip strip: index, start?, speed?, cycles?, weight?, blend_in?, blend_out?, mute?"),
@@ -392,6 +400,7 @@ impl AnimCommand {
             AnimCommand::AddShot { .. } => "Add shot",
             AnimCommand::SetShot { .. } => "Shot",
             AnimCommand::RemoveShot { .. } => "Remove shot",
+            AnimCommand::SetPathPoint { .. } => "Move path point",
             AnimCommand::MakeClip { .. } => "Make clip",
             AnimCommand::AddStrip { .. } => "Add clip strip",
             AnimCommand::SetStrip { .. } => "Clip strip",
@@ -473,6 +482,39 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
                 return Err(SceneError::NoObject(*id).into());
             }
             scene.set_key(*id, path, frame.unwrap_or(now), *value)?;
+        }
+        AnimCommand::SetPathPoint { id, frame, position } => {
+            let p = glam::Vec3::from_array(*position);
+            if !frame.is_finite() || !p.is_finite() {
+                return invalid("a path point needs a finite frame and position");
+            }
+            let t = scene.transform_at(*id, *frame).ok_or(SceneError::NoObject(*id))?;
+            let o = scene.get(*id).ok_or(SceneError::NoObject(*id))?;
+            let parent = o.parent.map_or(glam::Mat4::IDENTITY, |q| scene.world_matrix_at(q, *frame));
+            let to_parent = parent.inverse();
+            // The origin sits at translation + (rotation, scale) applied to minus the pivot.
+            let offset = glam::Mat4::from_scale_rotation_translation(t.scale, t.rotation, glam::Vec3::ZERO).transform_point3(-o.pivot);
+            let local = to_parent.transform_point3(p) - offset;
+            if !to_parent.is_finite() || !local.is_finite() {
+                return invalid("the parent has no size on that frame");
+            }
+            const AXES: [&str; 3] = ["translate.x", "translate.y", "translate.z"];
+            // An axis without a curve keeps its value at the other position keys, so only this
+            // frame of the path moves.
+            let mut times: Vec<f64> = AXES.iter().filter_map(|p| scene.anim.curve(*id, p)).flat_map(|c| c.keys.iter().map(|k| k.t)).collect();
+            times.sort_by(f64::total_cmp);
+            times.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+            for (i, path) in AXES.iter().enumerate() {
+                if scene.anim.curve(*id, path).is_none() {
+                    let still = f64::from(t.translation[i]);
+                    for at in times.iter().filter(|at| (**at - *frame).abs() > 1e-9) {
+                        scene.set_key(*id, path, *at, Some(still))?;
+                    }
+                }
+            }
+            for (path, v) in AXES.into_iter().zip(local.to_array()) {
+                scene.set_key(*id, path, *frame, Some(f64::from(v)))?;
+            }
         }
         AnimCommand::KeyTransform { ids, frame, translate, rotate, scale } => {
             if ids.is_empty() {

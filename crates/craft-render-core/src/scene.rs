@@ -114,6 +114,9 @@ pub struct Scene {
     /// Whether some object does not block shadow rays (set by [`SceneBuilder::build`]), so shadow
     /// rays must look at what they hit.
     pub has_shadow_skips: bool,
+    /// The lights and object centres as the cel-shading style sees them, worked out on first use
+    /// ([`crate::toon::cache`]).
+    pub(crate) toon_cache: std::sync::OnceLock<crate::toon::ToonCache>,
 }
 
 impl Scene {

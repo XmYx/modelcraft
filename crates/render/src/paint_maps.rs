@@ -41,7 +41,7 @@ fn flat_values(m: &modelcraft_scene::Material) -> [f32; 10] {
     [c[0], c[1], c[2], m.roughness, m.metallic, m.emission[0], m.emission[1], m.emission[2], m.emission_strength, 0.0]
 }
 
-fn image(values: &[[f32; 3]], side: u32) -> Option<Image> {
+pub(crate) fn image(values: &[[f32; 3]], side: u32) -> Option<Image> {
     let data: Vec<f32> = values.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
     Image::from_data(side, side, Kind::Color, data, &Limits::default()).ok()
 }
