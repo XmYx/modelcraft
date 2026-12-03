@@ -30,6 +30,9 @@ mod bake_ui;
 mod bake_ui_tests;
 #[cfg(test)]
 mod bake_vector_ui_tests;
+mod bevel_ui;
+#[cfg(test)]
+mod bevel_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
