@@ -10,6 +10,7 @@
 
 #[cfg(test)]
 mod abc_tests;
+mod abc_anim;
 pub mod anim;
 pub mod attr_graph;
 mod command;
