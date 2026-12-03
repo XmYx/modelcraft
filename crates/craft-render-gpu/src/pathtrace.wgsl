@@ -59,6 +59,8 @@ struct Params {
     instancing: vec4<u32>,    // instanced geometry (instances.wgsl)
     visibility: vec4<u32>,    // x: where the objects' [flags, id] pairs start in `words`, y: how many
                               // (0: every object default), z: 1 when some object casts no shadow
+    toon: vec4<f32>,          // the cel-shading style (toon.wgsl): bands (0: off), softness, shadow, rim
+    toon_lights: vec4<u32>,   // x: where its lights' rows start in `blob` (three each), y: how many, z: object centres, w: how many
 }
 
 struct Tri {
@@ -2172,7 +2174,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let ndc = cr.ndc;
         let o = cr.o;
         let d = cr.d;
-        let l = radiance(o, d) * params.white_balance.rgb;
+        var l = vec3<f32>(0.0);
+        if params.toon.x > 0.0 {
+            l = toon_radiance(o, d) * params.white_balance.rgb;
+        } else {
+            l = radiance(o, d) * params.white_balance.rgb;
+        }
         acc += l;
         p_diffuse += f_diffuse * params.white_balance.rgb;
         p_specular += f_specular * params.white_balance.rgb;

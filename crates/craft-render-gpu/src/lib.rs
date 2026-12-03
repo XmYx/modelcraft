@@ -225,6 +225,11 @@ struct Params {
     /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
     /// z 1 when some object casts no shadow, w unused.
     visibility: [u32; 4],
+    /// The cel-shading style: bands (0: the physically based style), softness, shadow tone, rim.
+    toon: [f32; 4],
+    /// The cel-shading style's lights: where their rows start in `blob` (three each), how many,
+    /// where the object centres start in `blob` (one row each), how many.
+    toon_lights: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -624,6 +629,7 @@ fn shader_source(traversal: Traversal) -> String {
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
                 include_str!("instances.wgsl"),
+                include_str!("toon.wgsl"),
                 include_str!("bvh_binary.wgsl")
             )
         }
@@ -634,6 +640,7 @@ fn shader_source(traversal: Traversal) -> String {
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
                 include_str!("instances.wgsl"),
+                include_str!("toon.wgsl"),
                 include_str!("bvh_wide.wgsl")
             )
         }
@@ -646,6 +653,7 @@ fn shader_source(traversal: Traversal) -> String {
                 include_str!("hair.wgsl"),
                 include_str!("media.wgsl"),
                 include_str!("instances.wgsl"),
+                include_str!("toon.wgsl"),
                 include_str!("bvh_rayquery.wgsl")
             )
         }
@@ -684,8 +692,10 @@ impl GpuRenderer {
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
         let (w, h) = (settings.width, settings.height);
         // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
-        // ask for: resampling, guiding and splitting do not trace fibres or media.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        // ask for: resampling, guiding and splitting do not trace fibres or media. The cel-shading
+        // style traces first surfaces only, with the plain kernel.
+        let toon = settings.integrator.toon.map(|t| t.sanitized());
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && toon.is_none();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -848,6 +858,19 @@ impl GpuRenderer {
         for o in 0..objects as u32 {
             words.extend([visibility_flags(scene.visibility_of(o)), scene.id_of(o)]);
         }
+        // The cel-shading style's lights, three rows each (`toon::ToonLight`).
+        let toon_lights_at = blob.len() as u32;
+        let toon_cache = toon.map(|_| craft_render_core::toon::cache(scene));
+        let (toon_lights, toon_centres): (&[craft_render_core::toon::ToonLight], &[glam::Vec3A]) =
+            toon_cache.map_or((&[], &[]), |c| (c.lights.as_slice(), c.centres.as_slice()));
+        fits("toon lights", blob.len(), toon_lights.len() * 3 + toon_centres.len(), 16)?;
+        for l in toon_lights {
+            blob.push([l.position.x, l.position.y, l.position.z, l.kind as u32 as f32]);
+            blob.push([l.color.x, l.color.y, l.color.z, l.a]);
+            blob.push([l.axis.x, l.axis.y, l.axis.z, l.b]);
+        }
+        let toon_centres_at = blob.len() as u32;
+        blob.extend(toon_centres.iter().map(|c| [c.x, c.y, c.z, 0.0]));
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -1003,6 +1026,8 @@ impl GpuRenderer {
             tile: [0, 0, w, h],
             instancing,
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
+            toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
+            toon_lights: [toon_lights_at, toon_lights.len() as u32, toon_centres_at, toon_centres.len() as u32],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1377,6 +1402,8 @@ mod subsurface_tests;
 
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod toon_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

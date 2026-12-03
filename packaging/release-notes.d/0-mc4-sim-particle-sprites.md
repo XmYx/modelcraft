@@ -1,0 +1,1 @@
+- Particles can be drawn as flat cards that always face the camera: turn on "Draw as cards facing the camera" in the Simulation panel. The cards turn towards each view and towards the render camera.

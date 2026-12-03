@@ -367,7 +367,7 @@ pub fn compile_graph(
 }
 
 /// An image of a graph's map for the path tracer.
-fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
+pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
     let values: Vec<f32> = map.rgb.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
     Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()).ok()
 }
@@ -603,7 +603,7 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
-fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
     let mut converted = trace_material(&object.material);
     if options.linked_materials
         && let Some(path) = &object.material.linked
@@ -707,6 +707,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let source =
             b.add_shared_mesh(&trace_mesh(&inst.source)).inspect_err(|e| log::warn!("{}: its source mesh cannot be added to the render: {e}", object.name))?;
         let world = scene.world_matrix(id);
+        // Particles drawn as cards turn to face the render camera.
+        let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
         // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
         let mut tints: std::collections::HashMap<[u8; 3], _> = std::collections::HashMap::new();
@@ -726,8 +728,10 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
+            let placed = world * c.matrix;
+            let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
             // An emissive source is copied per clone (lights are sampled per world triangle).
-            let object = b.add_instance(source, world * c.matrix, m).inspect_err(|e| log::warn!("{}: its clones cannot all be rendered: {e}", object.name))?;
+            let object = b.add_instance(source, placed, m).inspect_err(|e| log::warn!("{}: its clones cannot all be rendered: {e}", object.name))?;
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);

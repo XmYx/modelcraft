@@ -110,6 +110,11 @@ pub struct ExrOptions {
     /// Text attributes written into every part besides the software name and sample count, such
     /// as the render time and the device.
     pub attributes: Vec<(String, String)>,
+    /// Contour lines: how much of each film pixel a line covers ([`crate::style::coverage`]).
+    /// They are drawn into the picture in `contour_color`, and written as the `contour` layer
+    /// when the passes ask for [`Pass::Contour`].
+    pub contour: Option<Vec<f32>>,
+    pub contour_color: [f32; 3],
 }
 
 /// Save an OpenEXR of float channels: `R G B A` (linear radiance, neither exposed nor tone mapped,
@@ -153,14 +158,23 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     // Coverage: the share of samples that saw anything but a holdout object.
     let alpha = || ("A".to_string(), film.mean_scalar(&film.alpha).into_iter().map(|a| a.clamp(0.0, 1.0)).collect::<Vec<f32>>());
     let mut layers = Vec::new();
-    match filtered {
-        Some(image) => {
+    // The picture carries its contour lines; the noisy original and the passes do not.
+    let lines = options.contour.as_deref().filter(|c| c.len() == film.sum.len());
+    let drawn = lines.map(|c| {
+        let mut image = filtered.map_or_else(|| film.mean(), <[[f32; 3]]>::to_vec);
+        craft_render_core::contour::composite(&mut image, c, options.contour_color);
+        image
+    });
+    match (drawn.as_deref().or(filtered), filtered.is_some()) {
+        (Some(image), noisy) => {
             let mut channels = rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]);
             channels.push(alpha());
             layers.push(Layer { part: "rgba", depth: false, channels });
-            layers.push(Layer { part: "noisy", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
+            if noisy {
+                layers.push(Layer { part: "noisy", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
+            }
         }
-        None => {
+        (None, _) => {
             let mut channels = rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]);
             channels.push(alpha());
             layers.push(Layer { part: "rgba", depth: false, channels });
@@ -195,6 +209,9 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         // The integer ID of sample 0's first hit, neither filtered nor averaged.
         layers.push(Layer { part: "object_id", depth: true, channels: vec![("id".into(), film.object_id.iter().map(|id| *id as f32).collect())] });
     }
+    if let (true, Some(c)) = (passes.contains(&Pass::Contour), lines) {
+        layers.push(Layer { part: "contour", depth: false, channels: vec![("A".into(), c.to_vec())] });
+    }
     // In one part, layers are told apart by their channel names, as before.
     let single_name = |layer: &Layer, channel: &str| -> String {
         match layer.part {
@@ -208,6 +225,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             "specular" => format!("specular.{channel}"),
             "emission" => format!("emission.{channel}"),
             "object_id" => "object_id".into(),
+            "contour" => format!("contour.{channel}"),
             _ => "variance".into(),
         }
     };
@@ -268,13 +286,18 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     Ok(out.into_inner())
 }
 
-/// Save a film as the project's settings say: format, passes, region and exposure.
+/// Save a film as the project's settings say: format, passes, region, exposure and contour lines.
 pub fn write_picture(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, config: &RenderConfig) -> Result<(), String> {
     let c = config.sanitized();
+    let lines = crate::style::coverage(film, &c.contours);
     match c.format {
-        OutputFormat::Png => write_png(path, film, filtered, c.exposure, c.view, c.region),
+        OutputFormat::Png => {
+            let drawn = lines.map(|l| crate::style::draw(film, filtered, &l, &c.contours));
+            write_png(path, film, drawn.as_deref().or(filtered), c.exposure, c.view, c.region)
+        }
         OutputFormat::Exr => {
-            write_exr(path, film, filtered, &c.passes, c.region, &ExrOptions { half: c.exr_half, multi_part: c.exr_parts, attributes: Vec::new() })
+            let options = ExrOptions { half: c.exr_half, multi_part: c.exr_parts, attributes: Vec::new(), contour: lines, contour_color: c.contours.color };
+            write_exr(path, film, filtered, &c.passes, c.region, &options)
         }
     }
 }
@@ -609,10 +632,21 @@ mod tests {
         names.sort();
         assert_eq!(names, ["A", "B", "G", "R", "Z", "albedo.B", "albedo.G", "albedo.R"]);
         // A part per layer, each named, with plain channel names and the same facts.
-        let many = exr_bytes(&f, None, &Pass::ALL, Some([0.0, 0.0, 0.5, 1.0]), &ExrOptions { multi_part: true, half: true, attributes: extra }).unwrap();
+        let many = exr_bytes(
+            &f,
+            None,
+            &Pass::ALL,
+            Some([0.0, 0.0, 0.5, 1.0]),
+            &ExrOptions { multi_part: true, half: true, attributes: extra, ..ExrOptions::default() },
+        )
+        .unwrap();
         let info = parts(&many, &Limits::default()).unwrap();
         let part_names: Vec<&str> = info.iter().filter_map(|p| p.name.as_deref()).collect();
-        assert_eq!(part_names, ["rgba", "albedo", "normal", "depth", "motion", "variance", "diffuse", "specular", "emission", "object_id"]);
+        assert_eq!(
+            part_names,
+            ["rgba", "albedo", "normal", "depth", "motion", "variance", "diffuse", "specular", "emission", "object_id"],
+            "no contour layer without lines"
+        );
         assert!(info.iter().all(|p| p.text("renderSeconds") == Some("1.500") && (p.data_window.width, p.data_window.height) == (4, 4)), "cut to the region");
         let depth = info.iter().position(|p| p.name.as_deref() == Some("depth")).unwrap();
         let d = decode_part(&many, depth, &|_| true, &Limits::default()).unwrap();
@@ -700,6 +734,43 @@ mod tests {
         let cfg = RenderConfig { format: OutputFormat::Exr, passes: vec![Pass::Normal], region: Some([0.0, 0.0, 0.5, 0.5]), ..Default::default() };
         write_picture(&dir.join("b.exr"), &f, None, &cfg).unwrap();
         assert!(std::fs::metadata(dir.join("b.exr")).unwrap().len() > 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn contour_lines_go_into_the_picture_and_their_own_layer() {
+        use craft_exr::decode::{Limits, decode_part};
+        let f = film(8, 4);
+        let mut lines = vec![0.0f32; 32];
+        lines[5] = 1.0;
+        lines[6] = 0.5;
+        let options = ExrOptions { contour: Some(lines.clone()), contour_color: [0.0, 0.0, 0.0], ..ExrOptions::default() };
+        let read = |passes: &[Pass], filtered: Option<&[[f32; 3]]>| {
+            let part = decode_part(&exr_bytes(&f, filtered, passes, None, &options).unwrap(), 0, &|_| true, &Limits::default()).unwrap();
+            part.channels.into_iter().map(|c| (c.name, c.samples.to_f32())).collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let with = read(&[Pass::Contour], None);
+        assert_eq!(with["contour.A"], lines);
+        let mean = f.mean();
+        assert_eq!((with["R"][5], with["R"][6], with["R"][7]), (0.0, mean[6][0] * 0.5, mean[7][0]), "black lines, half over a half-covered pixel");
+        assert!(!with.contains_key("noisy.R"), "lines alone are not a filtered picture");
+        assert!(!read(&[], None).contains_key("contour.A"), "the layer only when asked for");
+        let filtered = vec![[2.0f32; 3]; 32];
+        let both = read(&[Pass::Contour], Some(&filtered));
+        assert_eq!((both["R"][0], both["R"][5], both["noisy.R"][5]), (2.0, 0.0, mean[5][0]));
+        // The project's settings draw them into a PNG too.
+        let dir = std::env::temp_dir().join(format!("mc-contour-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = film(8, 8);
+        for i in 0..64 {
+            g.depth[i] = if i % 8 >= 4 { 2.0 * g.samples as f32 } else { 0.0 };
+            g.normal[i] = if i % 8 >= 4 { [0.0, 0.0, g.samples as f32] } else { [0.0; 3] };
+        }
+        let cfg = RenderConfig { contours: modelcraft_scene::stage::ContourConfig { enabled: true, width: 1.0, ..Default::default() }, ..Default::default() };
+        write_picture(&dir.join("c.png"), &g, None, &cfg).unwrap();
+        let png = craft_image_codecs::decode(&std::fs::read(dir.join("c.png")).unwrap()).unwrap();
+        let px = png.to_rgba8();
+        assert_eq!(&px[4 * 4..4 * 4 + 3], &[0, 0, 0], "the square's left column is lined");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
