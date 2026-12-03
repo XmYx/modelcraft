@@ -272,3 +272,36 @@ fn selected_surfaces_are_stitched_from_properties_by_keyboard() {
     assert!(h.state().doc.scene.objects().iter().any(|o| o.name.starts_with("Stitched")));
     assert!(!h.state().doc.scene.get(a).unwrap().visible);
 }
+
+#[test]
+fn two_surfaces_are_blended_from_the_palette_and_properties() {
+    let count =
+        |h: &egui_kittest::Harness<'static, crate::app::ModelApp>| h.state().doc.scene.objects().iter().filter(|o| o.name.starts_with("NURBS Blend")).count();
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Blend NURBS Surfaces");
+    assert!(h.state().status.contains("two NURBS"), "{}", h.state().status);
+    palette(&mut h, "Add NURBS Patch");
+    let a = h.state().selection[0];
+    h.state_mut()
+        .run(modelcraft_engine::Command::Procedural(modelcraft_engine::ProceduralCommand::AddGenerator { kind: "nurbs_patch".into(), inputs: vec![] }));
+    let b = *h.state().selection.last().unwrap();
+    h.state_mut().doc.scene.edit(b).unwrap().transform.translation = glam::Vec3::new(4.0, 1.0, 0.0);
+    h.state_mut().selection = vec![a, b];
+    h.run();
+    palette(&mut h, "Blend NURBS Surfaces");
+    assert_eq!(count(&h), 1, "{}", h.state().status);
+    // From Properties: the edge pickers, the tension and the button, by keyboard.
+    h.state_mut().selection = vec![b, a];
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "This edge");
+    h.get_by_role_and_label(Role::ComboBox, "Other edge");
+    h.get_by_role_and_label(Role::SpinButton, "Tension");
+    let undo = h.state().doc.undo.len();
+    h.get_by_role_and_label(Role::Button, "Blend Surfaces").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(count(&h), 2, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+}

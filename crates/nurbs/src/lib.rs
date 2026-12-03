@@ -635,6 +635,8 @@ mod project;
 pub use project::{CurveOnSurface, MAX_INTERPOLATION_POINTS, MAX_PROJECT_SAMPLES, interpolate, project_curve};
 mod rebuild;
 pub use rebuild::MAX_REBUILD_POINTS;
+mod blend;
+pub use blend::{Edge, MAX_BLEND_SAMPLES, blend};
 mod fillet;
 pub use fillet::{Fillet, MAX_FILLET_STEPS, fillet};
 

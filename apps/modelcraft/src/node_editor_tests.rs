@@ -7,7 +7,7 @@ use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, Part};
 
 /// A host graph: nodes with one output and two inputs, and links that may not loop.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,6 +17,7 @@ struct Toy {
     next: u64,
     /// Copied nodes (title, place) and the links among them by index.
     clip: Option<(Vec<(String, Option<[f32; 2]>)>, Vec<(usize, usize, usize, usize)>)>,
+    groups: Vec<GroupInfo>,
 }
 
 impl Toy {
@@ -63,6 +64,17 @@ impl Toy {
                     n.2 = Some(*pos);
                 }
             }
+            Edit::Group(ids) => {
+                for g in &mut self.groups {
+                    g.nodes.retain(|n| !ids.contains(n));
+                }
+                self.groups.retain(|g| !g.nodes.is_empty());
+                let id = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+                self.groups.push(GroupInfo { id, title: format!("Group {id}"), nodes: ids.clone(), collapsed: false });
+            }
+            Edit::Ungroup(id) => self.groups.retain(|g| g.id != *id),
+            Edit::Collapse { group, collapsed } => self.groups.iter_mut().filter(|g| g.id == *group).for_each(|g| g.collapsed = *collapsed),
+            Edit::RenameGroup { group, title } => self.groups.iter_mut().filter(|g| g.id == *group).for_each(|g| g.title = title.clone()),
             Edit::Copy(ids) => self.clip = Some(self.copy(ids)),
             Edit::Paste { pos } => {
                 if let Some(c) = self.clip.clone() {
@@ -127,6 +139,10 @@ impl GraphSource for Toy {
 
     fn can_paste(&self) -> bool {
         self.clip.is_some()
+    }
+
+    fn groups(&self) -> Vec<GroupInfo> {
+        self.groups.clone()
     }
 
     fn catalog(&self) -> Vec<Entry> {
@@ -554,4 +570,73 @@ fn commands_from_outside_the_editor_run_like_their_shortcuts() {
     h.run();
     h.run();
     assert!(h.state().editor.wants_escape(), "Add Node opened the browser");
+}
+
+/// Alpha and Beta selected and grouped by Ctrl+G.
+fn grouped() -> Harness<'static, State> {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Node(0));
+    press(&mut h, Key::Enter);
+    focus(&mut h, Part::Node(1));
+    chord(&mut h, Modifiers::SHIFT, Key::Enter);
+    chord(&mut h, Modifiers::COMMAND, Key::G);
+    h
+}
+
+#[test]
+fn ctrl_g_groups_the_selection_and_enter_on_the_group_collapses_it() {
+    let mut h = grouped();
+    assert_eq!(h.state().graph.groups.len(), 1);
+    assert_eq!(h.state().graph.groups[0].nodes, vec![1, 0]);
+    assert_eq!(h.state().editor.announcement, "2 nodes grouped");
+    h.get_by_role_and_label(Role::Group, "Group 1, group of 2 nodes, open");
+    focus(&mut h, Part::Group(1));
+    press(&mut h, Key::Enter);
+    assert!(h.state().graph.groups[0].collapsed);
+    h.get_by_role_and_label(Role::Group, "Group 1, group of 2 nodes, collapsed");
+    assert!(h.query_by_role_and_label(Role::Group, "Alpha, Toy node").is_none(), "a collapsed group hides its members");
+    h.get_by_role_and_label(Role::Group, "Gamma, Toy node");
+    assert_eq!(h.state().undo.len(), 2, "grouping and collapsing are one step each");
+    press(&mut h, Key::Enter);
+    h.get_by_role_and_label(Role::Group, "Alpha, Toy node");
+    // The arrows move every member together.
+    let before: Vec<Option<[f32; 2]>> = h.state().graph.nodes.iter().map(|n| n.2).collect();
+    focus(&mut h, Part::Group(1));
+    press(&mut h, Key::ArrowDown);
+    let after: Vec<Option<[f32; 2]>> = h.state().graph.nodes.iter().map(|n| n.2).collect();
+    assert!(after[0].is_some() && after[1].is_some() && after[2] == before[2], "Alpha and Beta moved, Gamma stayed");
+}
+
+#[test]
+fn the_group_menu_renames_selects_and_ungroups_from_the_keyboard() {
+    let mut h = grouped();
+    focus(&mut h, Part::Group(1));
+    chord(&mut h, Modifiers::SHIFT, Key::F10);
+    assert_eq!(focused_label(&h), "Collapse Group");
+    for name in ["Select Members", "Rename Group…", "Ungroup"] {
+        h.get_by_role_and_label(Role::MenuItem, name);
+    }
+    press(&mut h, Key::Escape);
+    // F2 on the group types a new title; Enter keeps it.
+    focus(&mut h, Part::Group(1));
+    press(&mut h, Key::F2);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Group title").accesskit_node().is_focused());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.event(egui::Event::Text("Inputs".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().graph.groups[0].title, "Inputs");
+    h.get_by_role_and_label(Role::Group, "Inputs, group of 2 nodes, open");
+    // Ctrl+Shift+G on a member takes the group apart; the nodes stay.
+    focus(&mut h, Part::Node(0));
+    chord(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::G);
+    assert!(h.state().graph.groups.is_empty());
+    assert_eq!(h.state().graph.nodes.len(), 3);
+    // A command from outside groups too.
+    h.state_mut().editor.command(crate::node_editor::NodeCommand::Group);
+    h.run();
+    h.run();
+    assert_eq!(h.state().graph.groups.len(), 1);
 }

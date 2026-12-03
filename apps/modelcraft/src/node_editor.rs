@@ -70,6 +70,17 @@ pub struct Link {
     pub input: usize,
 }
 
+/// A group of nodes as the editor shows it: a labelled frame around its members, or, collapsed,
+/// one box standing for all of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupInfo {
+    /// The host's key for the group.
+    pub id: u64,
+    pub title: String,
+    pub nodes: Vec<u64>,
+    pub collapsed: bool,
+}
+
 /// A kind of node the browser can add.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -98,6 +109,10 @@ pub trait GraphSource {
     /// Whether a cut can be pasted back later (not where copies refer to what was cut).
     fn can_cut(&self) -> bool {
         true
+    }
+    /// The groups of nodes, each node in at most one.
+    fn groups(&self) -> Vec<GroupInfo> {
+        Vec::new()
     }
 }
 
@@ -130,6 +145,20 @@ pub enum Edit {
     },
     /// Add copies of these nodes (and the links among them) beside them.
     Duplicate(Vec<u64>),
+    /// Put these nodes in a new group (taking them out of any group they are in).
+    Group(Vec<u64>),
+    /// Dissolve the group; its nodes stay.
+    Ungroup(u64),
+    /// Collapse the group to one box, or open it.
+    Collapse {
+        group: u64,
+        collapsed: bool,
+    },
+    /// Give the group a new title.
+    RenameGroup {
+        group: u64,
+        title: String,
+    },
 }
 
 /// The most a host lets the graph hold.
@@ -154,6 +183,9 @@ const NODE_WIDTH: f32 = 170.0;
 const HEADER: f32 = 34.0;
 const ROW: f32 = 20.0;
 const PORT_RADIUS: f32 = 5.0;
+/// Room around a group's members, and the height of its title bar, in canvas units.
+const GROUP_PAD: f32 = 12.0;
+const GROUP_BAR: f32 = 22.0;
 /// Most nodes the automatic layout walks (a host's own cap is lower in practice).
 const LAYOUT_CAP: usize = 4096;
 
@@ -167,6 +199,10 @@ pub enum Part {
     Search,
     /// The `k`th entry of the open context menu.
     MenuItem(usize),
+    /// A group's title bar (or, collapsed, its box).
+    Group(u64),
+    /// The box where a group's new title is typed.
+    Rename,
 }
 
 /// A node-editor action asked for from outside the editor (a radial menu, a menu bar), run by
@@ -186,6 +222,8 @@ pub enum NodeCommand {
     SelectAll,
     /// Pan and zoom so every node is in view.
     FrameAll,
+    /// Put the selection in a new group.
+    Group,
 }
 
 /// What a context-menu entry does.
@@ -206,6 +244,11 @@ enum MenuAct {
     StartLink(u64, usize),
     /// Take away every link from this output.
     UnlinkOutput(u64, usize),
+    Group,
+    Ungroup(u64),
+    Collapse(u64, bool),
+    SelectMembers(u64),
+    Rename(u64),
 }
 
 /// The context menu while it is open.
@@ -245,6 +288,8 @@ pub struct NodeEditor {
     /// An output port a link is being made from.
     pub pending: Option<(u64, usize)>,
     browser: Option<Browser>,
+    /// A group whose new title is being typed, and the text so far.
+    renaming: Option<(u64, String)>,
     /// A node being dragged, and how far.
     moving: Option<(u64, Vec2)>,
     /// What gets the focus next frame.
@@ -267,6 +312,7 @@ impl Default for NodeEditor {
             selection: Default::default(),
             pending: None,
             browser: None,
+            renaming: None,
             moving: None,
             focus: None,
             boxing: None,
@@ -364,7 +410,7 @@ impl NodeEditor {
 
     /// Whether Esc belongs to the editor (a link being made, the browser or a menu open).
     pub fn wants_escape(&self) -> bool {
-        self.pending.is_some() || self.browser.is_some() || self.menu.is_some()
+        self.pending.is_some() || self.browser.is_some() || self.menu.is_some() || self.renaming.is_some()
     }
 
     /// Run `c` on the next frame, as its shortcut would (the selection, the view's middle for
@@ -552,9 +598,134 @@ impl NodeEditor {
                 stroke,
             ));
         };
+        // Groups: an open one is a frame drawn behind its members; a collapsed one is one box in
+        // their place, and links to its members end on the box's edges.
+        let groups: Vec<GroupInfo> = graph.groups().into_iter().filter(|g| g.nodes.iter().any(|n| by_id.contains_key(n))).collect();
+        let group_of: HashMap<u64, u64> = groups.iter().flat_map(|g| g.nodes.iter().map(move |n| (*n, g.id))).collect();
+        let hidden: std::collections::HashSet<u64> = groups.iter().filter(|g| g.collapsed).flat_map(|g| g.nodes.iter().copied()).collect();
+        let node_rect_at = |n: &NodeInfo| Rect::from_min_size(view.screen(place(n.id)), Vec2::new(NODE_WIDTH, node_height(n)) * view.zoom);
+        let group_rects: HashMap<u64, Rect> = groups
+            .iter()
+            .filter_map(|g| {
+                let members: Vec<Rect> = g.nodes.iter().filter_map(|n| by_id.get(n)).map(|n| node_rect_at(n)).collect();
+                let first = *members.first()?;
+                let union = members.iter().fold(first, |a, b| a.union(*b));
+                Some((
+                    g.id,
+                    if g.collapsed {
+                        Rect::from_min_size(union.min, Vec2::new(NODE_WIDTH, HEADER + ROW) * view.zoom)
+                    } else {
+                        union.expand(GROUP_PAD * view.zoom).with_min_y(union.min.y - (GROUP_PAD + GROUP_BAR) * view.zoom)
+                    },
+                ))
+            })
+            .collect();
+        let box_of = |n: u64| group_of.get(&n).filter(|_| hidden.contains(&n)).and_then(|g| group_rects.get(g));
+        for g in groups.iter().filter(|g| !g.collapsed) {
+            if let Some(r) = group_rects.get(&g.id) {
+                painter.rect_filled(*r, CornerRadius::same(6), visuals.selection.bg_fill.gamma_multiply(0.08));
+                painter.rect_stroke(*r, CornerRadius::same(6), Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
+            }
+        }
         for l in &links {
             if by_id.contains_key(&l.from) && by_id.contains_key(&l.to) {
-                curve(view.output(place(l.from), l.output), view.input(place(l.to), l.input), wire);
+                let a = box_of(l.from).map_or_else(|| view.output(place(l.from), l.output), |r| r.right_center());
+                let b = box_of(l.to).map_or_else(|| view.input(place(l.to), l.input), |r| r.left_center());
+                // A link inside one collapsed group is not drawn.
+                if box_of(l.from).is_some() && box_of(l.from) == box_of(l.to) {
+                    continue;
+                }
+                curve(a, b, wire);
+            }
+        }
+        let font_g = FontId::proportional(13.0 * view.zoom.clamp(0.6, 1.6));
+        for g in &groups {
+            let Some(gr) = group_rects.get(&g.id).copied() else { continue };
+            let bar = if g.collapsed { gr } else { Rect::from_min_size(gr.min, Vec2::new(gr.width(), GROUP_BAR * view.zoom)) };
+            let gid = id(Part::Group(g.id));
+            let r = ui.interact(bar.intersect(rect), gid, Sense::click_and_drag());
+            let state = if g.collapsed { tl!("collapsed") } else { tl!("open") };
+            name(ui, gid, Role::Group, crate::tlf!("{title}, group of {n} nodes, {state}", title = g.title, n = g.nodes.len(), state = state), |a| {
+                a.set_expanded(!g.collapsed)
+            });
+            if g.collapsed {
+                painter.rect_filled(gr, CornerRadius::same(6), visuals.widgets.noninteractive.bg_fill);
+                painter.rect_stroke(
+                    gr,
+                    CornerRadius::same(6),
+                    Stroke::new(if r.has_focus() { 2.5 } else { 1.5 }, visuals.selection.stroke.color),
+                    StrokeKind::Inside,
+                );
+                painter.text(gr.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &g.title, font_g.clone(), visuals.strong_text_color());
+                painter.text(
+                    gr.min + Vec2::new(8.0, 19.0) * view.zoom,
+                    Align2::LEFT_TOP,
+                    crate::tlf!("{n} nodes", n = g.nodes.len()),
+                    FontId::proportional(11.0 * view.zoom.clamp(0.6, 1.6)),
+                    visuals.weak_text_color(),
+                );
+            } else {
+                if r.has_focus() {
+                    painter.rect_stroke(gr, CornerRadius::same(6), Stroke::new(2.5, visuals.selection.stroke.color), StrokeKind::Inside);
+                }
+                painter.text(bar.left_center() + Vec2::new(8.0, 0.0) * view.zoom, Align2::LEFT_CENTER, &g.title, font_g.clone(), visuals.text_color());
+            }
+            let members: Vec<u64> = g.nodes.iter().copied().filter(|n| by_id.contains_key(n)).collect();
+            if r.clicked() && ui.input(|i| i.pointer.any_click()) {
+                self.selected = members.first().copied();
+                self.selection = members.iter().skip(1).copied().collect();
+                r.request_focus();
+            }
+            if r.secondary_clicked() {
+                r.request_focus();
+                self.open_menu(Part::Group(g.id), r.interact_pointer_pos().unwrap_or(bar.center()), false);
+            }
+            // Dragging the bar moves the whole group: it selects the members and drags the first.
+            if r.drag_started()
+                && let Some(first) = members.first()
+            {
+                self.selected = Some(*first);
+                self.selection = members.iter().skip(1).copied().collect();
+                self.moving = Some((*first, Vec2::ZERO));
+            }
+            if r.dragged()
+                && let Some((m, d)) = &mut self.moving
+                && members.first() == Some(m)
+            {
+                *d += r.drag_delta() / view.zoom;
+            }
+            if r.drag_stopped()
+                && let Some((m, d)) = self.moving.take()
+                && d != Vec2::ZERO
+                && members.first() == Some(&m)
+            {
+                for t in &members {
+                    let b = positions.get(t).copied().unwrap_or([0.0, 0.0]);
+                    edits.push(Edit::Move { node: *t, pos: [b[0] + d.x, b[1] + d.y] });
+                }
+            }
+            if r.has_focus() {
+                ui.memory_mut(|m| m.set_focus_lock_filter(gid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+                let d = arrows(ui) * NUDGE;
+                if d != Vec2::ZERO {
+                    for t in &members {
+                        let b = positions.get(t).copied().unwrap_or([0.0, 0.0]);
+                        edits.push(Edit::Move { node: *t, pos: [b[0] + d.x, b[1] + d.y] });
+                    }
+                }
+                if key(ui, Key::Enter) {
+                    edits.push(Edit::Collapse { group: g.id, collapsed: !g.collapsed });
+                    self.say(if g.collapsed { crate::tlf!("{title} opened", title = g.title) } else { crate::tlf!("{title} collapsed", title = g.title) });
+                }
+                if key(ui, Key::F2) {
+                    self.renaming = Some((g.id, g.title.clone()));
+                    self.focus = Some(Part::Rename);
+                }
+                if key(ui, Key::Delete) || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)) {
+                    edits.push(Edit::Ungroup(g.id));
+                    self.focus = Some(Part::Canvas);
+                    self.say(crate::tlf!("{title} ungrouped", title = g.title));
+                }
             }
         }
 
@@ -564,6 +735,9 @@ impl NodeEditor {
         let small = FontId::proportional(11.0 * view.zoom.clamp(0.6, 1.6));
         let pointer = ui.input(|i| i.pointer.interact_pos());
         for n in &nodes {
+            if hidden.contains(&n.id) {
+                continue;
+            }
             let p = place(n.id);
             let node_rect = Rect::from_min_size(view.screen(p), Vec2::new(NODE_WIDTH, node_height(n)) * view.zoom);
             let nid = id(Part::Node(n.id));
@@ -762,6 +936,9 @@ impl NodeEditor {
             if f == canvas_id {
                 return Some(Part::Canvas);
             }
+            if let Some(g) = groups.iter().find(|g| f == id(Part::Group(g.id))) {
+                return Some(Part::Group(g.id));
+            }
             nodes.iter().find_map(|n| {
                 if f == id(Part::Node(n.id)) {
                     return Some(Part::Node(n.id));
@@ -785,6 +962,14 @@ impl NodeEditor {
                     self.run(act, on_node, pointer_at, rect, graph, &nodes, &links, &titles, limits, &mut edits);
                 }
             }
+            // Ctrl+Shift+G takes the focused node's group apart; Ctrl+G groups the selection.
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)) {
+                if let Some(g) = on_node.and_then(|n| group_of.get(&n)) {
+                    self.run(MenuAct::Ungroup(*g), on_node, pointer_at, rect, graph, &nodes, &links, &titles, limits, &mut edits);
+                }
+            } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::G)) {
+                self.run(MenuAct::Group, on_node, pointer_at, rect, graph, &nodes, &links, &titles, limits, &mut edits);
+            }
         }
         if let Some(part) = focused_part
             && (ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)) || key(ui, Key::Menu))
@@ -793,6 +978,7 @@ impl NodeEditor {
                 Part::Node(n) => view.screen(place(n)) + Vec2::new(20.0, HEADER) * view.zoom,
                 Part::Input(n, k) => view.input(place(n), k),
                 Part::Output(n, k) => view.output(place(n), k),
+                Part::Group(g) => group_rects.get(&g).map_or(rect.center(), |r| r.left_top() + Vec2::new(20.0, GROUP_BAR) * view.zoom),
                 _ => rect.center(),
             };
             self.open_menu(part, at, true);
@@ -808,6 +994,7 @@ impl NodeEditor {
                 NodeCommand::Paste => MenuAct::Paste,
                 NodeCommand::SelectAll => MenuAct::SelectAll,
                 NodeCommand::FrameAll => MenuAct::FrameAll,
+                NodeCommand::Group => MenuAct::Group,
             };
             self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }
@@ -817,6 +1004,7 @@ impl NodeEditor {
         }
         self.menu_ui(ui, salt, rect, graph, &nodes, &links, &titles, limits, &mut edits);
         self.browser_ui(ui, salt, rect, graph, nodes.len(), limits, &mut edits);
+        self.rename_ui(ui, salt, &group_rects, &mut edits);
         // Tell the app's shortcuts which widget is ours, so its chords stay with the editor.
         if let Some(f) = focused.filter(|_| focused_part.is_some()) {
             ui.ctx().data_mut(|d| d.insert_temp(focus_key(), f));
@@ -825,7 +1013,9 @@ impl NodeEditor {
         if let Some(part) = self.focus.take() {
             let fid = match part {
                 Part::Canvas => canvas_id,
-                Part::MenuItem(_) => id(part),
+                Part::MenuItem(_) | Part::Rename => id(part),
+                Part::Group(g) if !group_rects.contains_key(&g) => canvas_id,
+                Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if hidden.contains(&n) => group_of.get(&n).map_or(canvas_id, |g| id(Part::Group(*g))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if !by_id.contains_key(&n) => canvas_id,
                 p => id(p),
             };
@@ -876,6 +1066,40 @@ impl NodeEditor {
         }
     }
 
+    /// The box where a group's new title is typed: Enter keeps it, Esc leaves the old one.
+    fn rename_ui(&mut self, ui: &mut egui::Ui, salt: impl Hash + std::fmt::Debug + Copy, group_rects: &HashMap<u64, Rect>, edits: &mut Vec<Edit>) {
+        let Some((g, mut text)) = self.renaming.take() else { return };
+        let Some(at) = group_rects.get(&g).map(|r| r.left_top()) else { return };
+        let tid = NodeEditor::part_id(salt, Part::Rename);
+        let mut done: Option<bool> = None;
+        egui::Area::new(Id::unique((salt, "node-rename"))).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut text).id(tid).desired_width(200.0).char_limit(64));
+                crate::panels::set_name(ui, &r, tl!("Group title"));
+                if r.has_focus() {
+                    ui.memory_mut(|m| m.set_focus_lock_filter(tid, EventFilter { escape: true, ..Default::default() }));
+                    if key(ui, Key::Escape) {
+                        done = Some(false);
+                    }
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    done = Some(true);
+                }
+            });
+        });
+        match done {
+            Some(keep) => {
+                let title = text.trim().to_string();
+                if keep && !title.is_empty() {
+                    edits.push(Edit::RenameGroup { group: g, title: title.clone() });
+                    self.say(crate::tlf!("Group renamed {title}", title = title));
+                }
+                self.focus = Some(Part::Group(g));
+            }
+            None => self.renaming = Some((g, text)),
+        }
+    }
+
     fn open_menu(&mut self, target: Part, at: Pos2, from_keyboard: bool) {
         self.menu = Some(Menu { target, at, cursor: 0, focus_first: from_keyboard, new: true });
         self.browser = None;
@@ -920,6 +1144,10 @@ impl NodeEditor {
                     out.push((tl!("Paste"), cmd(Key::V), MenuAct::Paste));
                 }
                 out.push((tl!("Delete"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::Delete));
+                out.push((tl!("Group Selected"), cmd(Key::G), MenuAct::Group));
+                if let Some(g) = graph.groups().into_iter().find(|g| g.nodes.contains(&n)) {
+                    out.push((tl!("Ungroup"), Some(K::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)), MenuAct::Ungroup(g.id)));
+                }
                 out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
             }
             Part::Canvas => {
@@ -946,7 +1174,20 @@ impl NodeEditor {
                     out.push((tl!("Remove Links"), None, MenuAct::UnlinkOutput(n, k)));
                 }
             }
-            Part::Search | Part::MenuItem(_) => {}
+            Part::Group(g) => {
+                if let Some(info) = graph.groups().into_iter().find(|x| x.id == g) {
+                    let enter = Some(K::new(Modifiers::NONE, Key::Enter));
+                    if info.collapsed {
+                        out.push((tl!("Open Group"), enter, MenuAct::Collapse(g, false)));
+                    } else {
+                        out.push((tl!("Collapse Group"), enter, MenuAct::Collapse(g, true)));
+                    }
+                    out.push((tl!("Select Members"), None, MenuAct::SelectMembers(g)));
+                    out.push((tl!("Rename Group…"), Some(K::new(Modifiers::NONE, Key::F2)), MenuAct::Rename(g)));
+                    out.push((tl!("Ungroup"), Some(K::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)), MenuAct::Ungroup(g)));
+                }
+            }
+            Part::Search | Part::MenuItem(_) | Part::Rename => {}
         }
         out
     }
@@ -1043,6 +1284,35 @@ impl NodeEditor {
                 self.pending = Some((n, k));
                 self.focus = Some(Part::Output(n, k));
                 self.say(tl!("Linking: go to an input and press Enter, or Esc to cancel"));
+            }
+            MenuAct::Group => {
+                let ids = self.targets(on_node);
+                if ids.is_empty() {
+                    self.say(tl!("Nothing to group: select nodes first"));
+                } else {
+                    edits.push(Edit::Group(ids.clone()));
+                    self.say(crate::tlf!("{n} nodes grouped", n = ids.len()));
+                }
+            }
+            MenuAct::Ungroup(g) => {
+                edits.push(Edit::Ungroup(g));
+                self.focus = Some(Part::Canvas);
+                self.say(tl!("Group taken apart"));
+            }
+            MenuAct::Collapse(g, c) => {
+                edits.push(Edit::Collapse { group: g, collapsed: c });
+                self.say(if c { tl!("Group collapsed") } else { tl!("Group opened") });
+            }
+            MenuAct::SelectMembers(g) => {
+                let members: Vec<u64> = graph.groups().into_iter().find(|x| x.id == g).map(|x| x.nodes).unwrap_or_default();
+                self.selected = members.first().copied();
+                self.selection = members.iter().skip(1).copied().collect();
+                self.say(crate::tlf!("{n} nodes selected", n = members.len()));
+            }
+            MenuAct::Rename(g) => {
+                let title = graph.groups().into_iter().find(|x| x.id == g).map(|x| x.title).unwrap_or_default();
+                self.renaming = Some((g, title));
+                self.focus = Some(Part::Rename);
             }
             MenuAct::UnlinkOutput(n, k) => {
                 let gone: Vec<&Link> = links.iter().filter(|l| l.from == n && l.output == k).collect();

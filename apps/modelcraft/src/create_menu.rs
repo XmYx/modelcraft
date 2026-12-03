@@ -49,7 +49,7 @@ pub fn groups() -> Vec<Group> {
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
         Group {
             name: tl!("Lights and cameras"),
-            items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
+            items: crate::stage_ui::StageAction::ALL.iter().take(8).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
         },
         Group {
             name: tl!("Rig"),
