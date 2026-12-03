@@ -876,6 +876,7 @@ impl ModelApp {
             ExportFbx => self.export_dialog("fbx"),
             Export3mf => self.export_dialog("3mf"),
             ExportUsda => self.export_dialog("usda"),
+            ExportAbc => self.export_dialog("abc"),
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
