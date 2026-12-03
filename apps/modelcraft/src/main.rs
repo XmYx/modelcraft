@@ -347,6 +347,7 @@ mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+#[cfg(test)]
 mod tags_ui_tests;
 #[cfg(test)]
 mod template_ui_tests;
