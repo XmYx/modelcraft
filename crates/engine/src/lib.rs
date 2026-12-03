@@ -12,9 +12,11 @@
 mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
+pub mod clone_dynamics;
 mod command;
 mod constraints;
 pub mod control;
+pub mod corrective;
 pub mod deformer_weights;
 mod deformers;
 mod document;
@@ -39,6 +41,7 @@ pub mod record;
 #[cfg(test)]
 mod record_tests;
 pub mod retarget;
+pub mod retopo;
 pub mod rig;
 pub mod sculpt_deform;
 pub mod shots;
@@ -70,6 +73,7 @@ pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
+pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
 pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
@@ -102,15 +106,23 @@ mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod clone_dynamics_tests;
+#[cfg(test)]
+mod clone_source_tests;
+#[cfg(test)]
 mod collide_wrap_tests;
 #[cfg(test)]
 mod constraint_tests;
 #[cfg(test)]
 mod copy_weights_tests;
 #[cfg(test)]
+mod corrective_tests;
+#[cfg(test)]
 mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
+#[cfg(test)]
+mod field_time_tests;
 #[cfg(test)]
 mod formats_tests;
 #[cfg(test)]
@@ -153,6 +165,8 @@ mod pose_tests;
 mod procedural_tests;
 #[cfg(test)]
 mod retarget_tests;
+#[cfg(test)]
+mod retopo_tests;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
@@ -202,12 +216,20 @@ mod stamp_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]
+mod text_pieces_tests;
+#[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod topo_sym_tests;
 #[cfg(test)]
 mod trace_tests;
 #[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod wind_melt_tests;
+#[cfg(test)]
+mod wire_tests;
 #[cfg(test)]
 mod wireframe_tests;

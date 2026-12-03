@@ -60,6 +60,8 @@ pub enum Action {
     SelectNone,
     Brush(BrushKind),
     Symmetry,
+    TopoSymmetry,
+    FindTopoPairs,
     MaskClear,
     MaskInvert,
     MaskFill,
@@ -134,6 +136,7 @@ pub enum Action {
     Transfer(crate::transfer_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
+    Retopo(crate::retopo_ui::Op),
     Soft(crate::soft_ui::Op),
     /// The Asset Library ([`crate::assets_ui`]).
     Assets(crate::assets_ui::Op),
@@ -232,6 +235,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
+    v.extend(crate::retopo_ui::ALL.iter().map(|o| Retopo(*o)));
     v.extend(crate::soft_ui::ALL.iter().map(|o| Soft(*o)));
     v.extend(crate::assets_ui::ALL.iter().map(|o| Assets(*o)));
     v.extend(crate::links_ui::ALL.iter().map(|o| Link(*o)));
@@ -242,6 +246,8 @@ pub fn all() -> Vec<Action> {
     v.extend(modelcraft_engine::sculpt::brush::KINDS.iter().map(|k| Brush(*k)));
     v.extend([
         Symmetry,
+        TopoSymmetry,
+        FindTopoPairs,
         MaskClear,
         MaskInvert,
         MaskFill,
@@ -349,6 +355,12 @@ pub fn deformer_label(d: &str) -> String {
         "along_spline" => tl!("Along Spline"),
         "explode" => tl!("Explode"),
         "formula" => tl!("Formula"),
+        "wind" => tl!("Wind"),
+        "melt" => tl!("Melt"),
+        "inflate" => tl!("Inflate"),
+        "wire" => tl!("Wire"),
+        "wrinkle" => tl!("Wrinkle"),
+        "push_sphere" => tl!("Push Sphere"),
         _ => d.to_string(),
     }
 }
@@ -473,6 +485,8 @@ impl Action {
             SelectNone => tl!("Select None"),
             Brush(k) => crate::tlf!("{brush} Brush", brush = brush_label(k)),
             Symmetry => tl!("Toggle X Symmetry"),
+            TopoSymmetry => tl!("Toggle Topological Symmetry"),
+            FindTopoPairs => tl!("Find Pairs from the Selected Edge"),
             MaskClear => tl!("Clear Mask"),
             MaskInvert => tl!("Invert Mask"),
             MaskFill => tl!("Mask All"),
@@ -523,6 +537,7 @@ impl Action {
             Transfer(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
+            Retopo(o) => o.label(),
             Soft(o) => o.label(),
             Assets(o) => o.label(),
             Link(o) => o.label(),
@@ -640,6 +655,8 @@ impl Action {
             ToggleSnap => "view.snap",
             Brush(k) => return format!("sculpt.brush.{}", brush_label_id(k)),
             Symmetry => "sculpt.symmetry_x",
+            TopoSymmetry => "sculpt.symmetry_topological",
+            FindTopoPairs => "sculpt.symmetry_find_pairs",
             MaskClear => "sculpt.mask_clear",
             MaskInvert => "sculpt.mask_invert",
             MaskFill => "sculpt.mask_fill",
@@ -689,6 +706,7 @@ impl Action {
             Transfer(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
+            Retopo(o) => o.id(),
             Soft(o) => o.id(),
             Assets(o) => o.id(),
             Link(o) => o.id(),
@@ -793,6 +811,8 @@ impl Action {
                 _ => return None,
             },
             Symmetry => "Sculpt: X",
+            TopoSymmetry => "Sculpt: Alt+X",
+            FindTopoPairs => "Sculpt: Shift+X",
             MaskInvert => "Sculpt: Cmd+9",
             MaskClear => "Sculpt: Alt+M",
             MaskOp(modelcraft_engine::MaskOp::Grow) => "Sculpt: Cmd+]",
@@ -829,6 +849,7 @@ impl Action {
             Uv(a) => return a.default_binding(),
             ViewExtra(a) => return a.default_binding(),
             Cut(o) => return o.default_binding(),
+            Retopo(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
             Assets(o) => return o.default_binding(),
             Link(o) => return o.default_binding(),
@@ -849,10 +870,10 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
-            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
+            | BakeToMesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
-            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
-            | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
+            | DetailUp | DetailDown | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",

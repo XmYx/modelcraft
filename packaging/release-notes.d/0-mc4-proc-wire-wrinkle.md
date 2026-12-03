@@ -1,0 +1,1 @@
+- Wire deformer: bind a mesh to a spline and the surface near it follows as you move or edit the spline. Wrinkle folds a surface into parallel creases, and Push Sphere presses round dents or bulges into a mesh as it moves.

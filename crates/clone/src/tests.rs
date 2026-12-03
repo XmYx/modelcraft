@@ -285,3 +285,121 @@ fn honeycomb_rows_are_shifted_packed_and_centred() {
     assert!(set.truncated);
     assert!(set.instances.iter().all(|i| i.matrix.is_finite()));
 }
+
+fn along(layout: Layout, paths: &[Path<'_>], frame: Mat4) -> CloneSet {
+    Cloner { layout, seed: 0 }.generate_along(paths, frame).expect("along a spline")
+}
+
+#[test]
+fn spline_clones_spread_evenly_by_length_and_turn_along_the_curve() {
+    // An L: 3 along +X, then 1 along +Z, 4 long in all.
+    let pts = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 1.0)];
+    let set = along(Layout::Spline { count: 5, start: 0.0, end: 1.0, align: true }, &[Path { points: &pts, closed: false }], Mat4::IDENTITY);
+    assert_eq!(set.len(), 5);
+    let want = [Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 1.0)];
+    for (i, w) in want.iter().enumerate() {
+        assert!((translation(&set, i) - *w).length() < 1e-4, "clone {i} at {}", translation(&set, i));
+    }
+    // +X follows the curve and +Y stays up on a flat curve.
+    let m = set.instances[1].matrix;
+    assert!(m.transform_vector3(Vec3::X).dot(Vec3::X) > 0.999);
+    assert!(m.transform_vector3(Vec3::Y).dot(Vec3::Y) > 0.999);
+    let m = set.instances[4].matrix;
+    assert!(m.transform_vector3(Vec3::X).dot(Vec3::Z) > 0.999);
+    assert!(m.transform_vector3(Vec3::Y).dot(Vec3::Y) > 0.999);
+    // Without align the clones keep their own orientation.
+    let flat = along(Layout::Spline { count: 5, start: 0.0, end: 1.0, align: false }, &[Path { points: &pts, closed: false }], Mat4::IDENTITY);
+    assert!(flat.instances.iter().all(|i| i.matrix.transform_vector3(Vec3::X).dot(Vec3::X) > 0.999));
+}
+
+#[test]
+fn a_closed_spline_does_not_stack_the_last_clone_on_the_first_and_a_part_range_does() {
+    let square = [Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0)];
+    let set = along(Layout::Spline { count: 4, start: 0.0, end: 1.0, align: true }, &[Path { points: &square, closed: true }], Mat4::IDENTITY);
+    for (i, p) in square.iter().enumerate() {
+        assert!((translation(&set, i) - *p).length() < 1e-4, "one clone on each corner");
+    }
+    // Half the way round, both ends included.
+    let half = along(Layout::Spline { count: 3, start: 0.0, end: 0.5, align: true }, &[Path { points: &square, closed: true }], Mat4::IDENTITY);
+    assert!((translation(&half, 2) - Vec3::new(1.0, 0.0, 1.0)).length() < 1e-4);
+}
+
+#[test]
+fn spline_clones_follow_the_target_frame_and_refuse_a_missing_or_empty_curve() {
+    let pts = [Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)];
+    let frame = Mat4::from_translation(Vec3::new(0.0, 5.0, 0.0));
+    let set = along(Layout::Spline { count: 2, start: 0.0, end: 1.0, align: true }, &[Path { points: &pts, closed: false }], frame);
+    assert!((translation(&set, 1) - Vec3::new(2.0, 5.0, 0.0)).length() < 1e-4);
+    let c = Cloner::default_of("spline").expect("spline");
+    assert_eq!(c.generate(None), Err(CloneError::NeedsSpline));
+    assert_eq!(c.generate(Some(&cube())), Err(CloneError::NeedsSpline));
+    assert_eq!(c.generate_along(&[], Mat4::IDENTITY), Err(CloneError::EmptySpline));
+    let dot = [Vec3::ONE, Vec3::ONE];
+    assert_eq!(c.generate_along(&[Path { points: &dot, closed: false }], Mat4::IDENTITY), Err(CloneError::EmptySpline));
+    // A vertical curve still gets a clean frame.
+    let up = [Vec3::ZERO, Vec3::Y];
+    let v = c.generate_along(&[Path { points: &up, closed: false }], Mat4::IDENTITY).expect("vertical");
+    assert!(v.instances.iter().all(|i| i.matrix.is_finite() && (i.matrix.determinant() - 1.0).abs() < 1e-3));
+    // The other layouts ignore paths.
+    assert!(Cloner::default_of("linear").expect("linear").generate_along(&[Path { points: &pts, closed: false }], Mat4::IDENTITY).is_ok());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Any curve and any numbers: finite, rigid (no scale), bounded and deterministic clones, or a
+    /// clear error.
+    #[test]
+    fn any_spline_layout_gives_finite_rigid_bounded_clones(
+        count in any::<u32>(), start in any_f32(), end in any_f32(), align in any::<bool>(),
+        pts in proptest::collection::vec(any_vec3(), 0..40), closed in any::<bool>(),
+    ) {
+        let c = Cloner { layout: Layout::Spline { count, start, end, align }, seed: 0 };
+        let paths = [Path { points: &pts, closed }];
+        match c.generate_along(&paths, Mat4::IDENTITY) {
+            Ok(set) => {
+                prop_assert!(!set.is_empty() && set.len() <= MAX_CLONES);
+                prop_assert!(set.instances.iter().all(|i| i.matrix.is_finite() && (i.matrix.determinant() - 1.0).abs() < 1e-2));
+                prop_assert_eq!(set.truncated, u64::from(count.max(1)) > set.len() as u64);
+                prop_assert_eq!(Ok(set), c.generate_along(&paths, Mat4::IDENTITY));
+            }
+            Err(e) => prop_assert!(matches!(e, CloneError::EmptySpline)),
+        }
+    }
+}
+
+/// Flat squares (one patch each) of side 1 at the given lower-left corners: letters of a text.
+fn letters(at: &[(f32, f32)]) -> PolyMesh {
+    let mut pos = Vec::new();
+    let mut polys = Vec::new();
+    for (i, (x, y)) in at.iter().enumerate() {
+        let b = pos.len() as u32;
+        pos.extend([Vec3::new(*x, *y, 0.0), Vec3::new(x + 1.0, *y, 0.0), Vec3::new(x + 1.0, y + 1.0, 0.0), Vec3::new(*x, y + 1.0, 0.0)]);
+        polys.push(modelcraft_mesh::Polygon { verts: vec![b, b + 1, b + 2, b + 3], patch: i as u32, ..Default::default() });
+    }
+    PolyMesh::build(pos, polys).expect("letters").0
+}
+
+#[test]
+fn pieces_group_by_letter_word_and_line_in_reading_order() {
+    // "AB C" on the top line (a word space between B and C), "DE" below.
+    let m = letters(&[(0.0, 2.0), (1.1, 2.0), (2.8, 2.0), (0.0, 0.0), (1.1, 0.0)]);
+    let pieces = piece_groups(&m, PieceGroup::Piece);
+    assert_eq!(pieces.len(), 5);
+    assert!((pieces[0].centre - Vec3::new(0.5, 2.5, 0.0)).length() < 1e-5);
+    let words = piece_groups(&m, PieceGroup::Word);
+    assert_eq!(words.len(), 3, "AB, C, DE");
+    assert_eq!(words[0].faces, vec![0, 1]);
+    assert_eq!(words[1].faces, vec![2]);
+    assert_eq!(words[2].faces, vec![3, 4]);
+    let lines = piece_groups(&m, PieceGroup::Line);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].faces, vec![0, 1, 2], "the top line first");
+    assert!((lines[1].centre - Vec3::new(1.05, 0.5, 0.0)).length() < 1e-5);
+    // The layout itself is laid out from the source, not by generate.
+    let c = Cloner::default_of("pieces").expect("pieces");
+    assert!(c.moves_pieces());
+    assert_eq!(c.generate(None), Err(CloneError::NeedsPieces));
+    let back: Cloner = serde_json::from_str(r#"{"mode":"pieces","by":"word"}"#).expect("json");
+    assert_eq!(back.layout, Layout::Pieces { by: PieceGroup::Word });
+}

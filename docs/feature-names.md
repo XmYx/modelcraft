@@ -26,6 +26,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape, Cloth (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
+| Topological symmetry, Find Pairs from the Selected Edge | symmetry from mesh connectivity | Generic geometry words | Use |
 | Hardness | brush focal shift | Generic | Use |
 | Spaced, Dots, Spray, Trail, Drag out (stroke modes) | freehand, dots, spray, lazy-mouse and drag-rectangle strokes | Generic words; "lazy" naming avoided | Use |
 | Shoulder, Needle (falloff curves) | curve presets | Generic | Use |
@@ -45,7 +46,11 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Picture (field); Load Picture…, Picture size, Repeat the picture | a shader or texture field and texture-map displacement | Generic words; the reference products' shader-field names avoided | Use |
 | Relax (deformer) | a volume-keeping smoothing deformer | Generic word | Use |
 | Pick Clones | picking clones into a clone selection | Generic words | Use |
+| Edit Lattice Points, Stop Editing Points | picking and dragging lattice control points in the viewport | Generic words | Use |
+| Split into Piece Objects; Seed at the points of the second object inside | fracture pieces as objects and point-seeded fracture | Generic words | Use |
 | Bulge, Squash, Smooth, Delta Smooth, Displace, Shrink Wrap, Formula (deformers); Reach, Fit to parent, Within box; Move along | bulge, squash-and-stretch, smoothing, delta smoothing, displacement, shrink-wrap and formula deformers; limited / unlimited / within-box modes; the formula deformer's direction | Generic geometry words; Reach describes how far the effect goes | Use |
+| Wind, Melt, Inflate (deformers); Wavelength, Speed, Flutter, Spread | a travelling-wave wind deformer, a melt deformer and an inflate (push along normals) deformer | Generic weather and physical words; no product names | Use |
+| Wire, Wrinkle, Push Sphere (deformers); Bind Wire, Reach, Wrinkles, Depth, Soft edge | wire, wrinkle and sculpt-object deformers | Generic words (a wire and a wrinkle are plain nouns); the reference's "sculpt" deformer is called Push Sphere for what it does | Use |
 | Radial, Cylinder, Cone, Capsule, Torus, Random, Formula (falloff fields); Falloff layers, Switched on, Opacity | radial, cylinder, cone, capsule, torus, random and formula fields; the field-layer list with its enable switch and opacity | Geometry words and plain descriptions; the formula field uses the expression language of the animation crate | Use |
 | Connect, Thicken, Reduce, Boolean (generators); Union, Subtract, Intersect; Join distance, Thickness, Grow, Keep, Operation | joining, solidify, polygon reduction and boolean generators | Plain geometry words; the reference product's generator names are not used as labels beyond these generic verbs | Use |
 | Round (deformer) | spherify | Generic | Use |
@@ -63,6 +68,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
@@ -97,7 +103,8 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Model / Sculpt / Paint (workspaces) | workspace layouts | Generic | Use |
 | Array, Symmetry, Shear | array / symmetry generators and the shear deformer | Generic modeling words | Use |
 | Falloff Field; Remap, Curve, Slow start, Slow finish, Combine with earlier fields | fields and field layers | Generic geometry and animation words; the reference's field and layer names are not used | Use |
-| Clones, Clone generator; layouts Linear, Radial, Grid, Scatter, Surface, Vertices | the cloner object and its modes | Plain descriptive words. The reference's object name, its motion-graphics brand and "honeycomb" are not used as labels (the internal command id `add_cloner` is not a label) | Use |
+| Read the field: Now, Delayed, Trail, Frozen; Delay (seconds), Soften over (seconds), Trail since (seconds), Frozen at (seconds) | the delay and freeze field layers | Plain time words; the reference's layer names are not used as labels | Use |
+| Clones, Clone generator; layouts Linear, Radial, Grid, Scatter, Surface, Vertices, Along a Spline, Pieces; Move by: Each piece (letter), Words, Lines; Start along the spline, End along the spline, Turn along the curve | the cloner object and its modes | Plain descriptive words. The reference's object name, its motion-graphics brand and "honeycomb" are not used as labels (the internal command id `add_cloner` is not a label) | Use |
 | Simulate (menu), Simulation (panel), Bake, Cancel, Play Cache | the simulation menu and panel | Generic words; the references' dynamics and cache menus are not used as labels | Use |
 | Particles, Emitter, Rate, Burst, Lifetime, Spread, Attractor, Vortex, Drag | particle systems | Generic words; no reference product's particle module, emitter or force names | Use |
 | Colour by, Start colour, End colour, Size at death | per-particle colour and size over life | Generic words | Use |
@@ -118,6 +125,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
 | Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula, Time; Move, Turn, Grow, Tint, Strength; Change per second | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is; Time is a plain word for a change that grows with the seconds | Use |
+| Dynamics (clone modifier mode); Simulate Clones, Clear Simulation, Floor, Floor height, Bounce, Friction | rigid-body dynamics on clones | Generic physics words; the reference's dynamics tag names are not used | Use |
 
 Names deliberately **not** used as labels: the reference products' names and their branded features
 (their remesher, sculpt-mesh, layer and brush product names, object/attribute manager names,
@@ -141,6 +149,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Transfer Positions, Transfer Normals, Copy Positions by Point Order | copying point positions and normals from one mesh to another | Generic modeling terms | Use |
 | Offset Spline, Outline Spline, Spline Union, Spline Difference, Spline Intersection; Offset distance | spline offset/outline and 2D boolean tools | Generic geometry words | Use |
 | Slide, Smooth Vertices, Relax Vertices | edge/vertex slide and smooth/relax tools | Plain verbs | Use |
+| Retopology, Retopology Mode, Retopology Face from Points, Retopology Face by Numbers, Quads from Border Edges, Relax on Surface, Snap Points to Surface, Retopology Symmetry X | quad-drawing / topology-drawing retopology tools | Generic modeling words ("retopology" is the common technical term); the reference products' tool names avoided | Use |
 | Metaballs, Volume (generators); Threshold, Grid cell, Smooth join | metaball and volume-builder/mesher objects | Generic words; the reference products' object names avoided | Use |
 | Wireframe (generator); Atoms, Atom radius, Bonds, Bond radius, Sides | balls on the points and tubes along the edges of a mesh | Generic geometry words; no reference product's generator name | Use |
 | NURBS Sphere, NURBS Cylinder, NURBS Torus, NURBS Patch; Control point, Point X, Point Y, Point Z, Point weight, Knot direction, Along U, Along V, Knot position, Insert Knot, Tolerance | NURBS surface objects, their control points, weights and knots | NURBS is the generic name of the mathematics (non-uniform rational B-splines), not a product; the rest are plain geometry words | Use |
