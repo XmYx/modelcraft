@@ -208,7 +208,7 @@ pub fn marker(ui: &mut Ui, path: &str, label: &str) {
     }
     draw(ui, rect.center(), state, resp.hovered() || resp.has_focus());
     if resp.has_focus() {
-        ui.painter().rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
     }
 }
 
@@ -216,17 +216,17 @@ pub fn marker(ui: &mut Ui, path: &str, label: &str) {
 /// diamond (animated) and a filled diamond (key on this frame).
 fn draw(ui: &Ui, c: Pos2, state: KeyState, lit: bool) {
     let p = ui.painter();
-    let dim = if lit { theme::TEXT } else { theme::TEXT_DIM };
+    let dim = if lit { theme::text() } else { theme::text_dim() };
     let diamond = |r: f32| vec![c + vec2(0.0, -r), c + vec2(r, 0.0), c + vec2(0.0, r), c + vec2(-r, 0.0)];
     match state {
         KeyState::Plain => {
             p.circle_stroke(c, 2.5, Stroke::new(1.0, dim));
         }
         KeyState::Animated => {
-            p.add(Shape::closed_line(diamond(4.5), Stroke::new(1.5, theme::ACCENT)));
+            p.add(Shape::closed_line(diamond(4.5), Stroke::new(1.5, theme::accent())));
         }
         KeyState::Keyed => {
-            p.add(Shape::convex_polygon(diamond(5.0), theme::ACCENT, Stroke::new(1.0, Color32::WHITE)));
+            p.add(Shape::convex_polygon(diamond(5.0), theme::accent(), Stroke::new(1.0, Color32::WHITE)));
         }
     }
 }

@@ -449,7 +449,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         ui.label(
             RichText::new(tl!("The target needs a UV layout. Without the box ticked, the other selected objects are the dense meshes."))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
         );
         ui.separator();
@@ -527,10 +527,10 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             )));
             set_name(ui, &bar, crate::tlf!("Bake progress: {done} of {total} rows", done = done, total = total));
         }
-        let line = ui.label(RichText::new(&app.bake.state).color(theme::TEXT));
+        let line = ui.label(RichText::new(&app.bake.state).color(theme::text()));
         ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
         for f in app.bake.files.iter().take(8) {
-            ui.label(RichText::new(f.display().to_string()).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(f.display().to_string()).color(theme::text_dim()).small());
         }
         let layer = ui.layer_id();
         app.bake.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);

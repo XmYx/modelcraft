@@ -452,21 +452,21 @@ pub fn overlay(app: &ModelApp, painter: &egui::Painter, view: usize, rect: Rect,
     match &app.modeling.cut.tool {
         Tool::Knife { from: Some(from) } => {
             if let Some(to) = hover {
-                painter.line_segment([*from, to], Stroke::new(1.5, theme::ACCENT));
+                painter.line_segment([*from, to], Stroke::new(1.5, theme::accent()));
             }
         }
         Tool::Pen { world, .. } => {
             let pts: Vec<Pos2> = world.iter().filter_map(|p| to_screen(&cam, rect, *p)).collect();
             for w in pts.windows(2) {
                 if let [a, b] = w {
-                    painter.line_segment([*a, *b], Stroke::new(1.5, theme::ACCENT));
+                    painter.line_segment([*a, *b], Stroke::new(1.5, theme::accent()));
                 }
             }
             if let (Some(last), Some(at)) = (pts.last(), hover) {
-                painter.line_segment([*last, at], Stroke::new(1.0, theme::TEXT_DIM));
+                painter.line_segment([*last, at], Stroke::new(1.0, theme::text_dim()));
             }
             for p in &pts {
-                painter.circle_filled(*p, 3.5, theme::SELECT);
+                painter.circle_filled(*p, 3.5, theme::select());
             }
         }
         _ => {}
