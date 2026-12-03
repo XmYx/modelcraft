@@ -64,6 +64,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
 | Clips view, Make Clip from Selection, strip, Add Strip at Current Frame, blend in / out, cycles | non-linear animation editors (clip/track editors) | Generic words | Use |
+| Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
 | Keys from Simulation | bake simulation / bake rigid bodies to keyframes | Generic words | Use |
 | Capture Preview | playblast / viewport preview render | Generic words; the reference apps' feature names are not used | Use |
@@ -87,6 +88,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Mask, Draw, Clay, Smooth, Inflate, Grab, Pinch, Flatten, Crease | sculpt brushes | Generic sculpting verbs used across tools; no product-specific brush names (with trademarks or prefixes) used | Use |
 | Bend, Twist, Taper | deformers | Generic | Use |
 | Extrude, Inset, Bevel, Loop Cut, Merge, Weld, Subdivide, Triangulate | polygon tools | Generic modeling terms | Use |
+| Bevel width, Bevel segments, Bevel shape (Chamfer, Round), Bevel on (Both caps, Start cap, End cap; Front and back, Front, Back) | bevelled caps of the Extrude and Text generators | Generic modeling words; the references' option names for their caps are not used | Use |
 | Scripts (window and menu), Run Script, Run Selection, Output, Quick Scripts | script editors, script consoles and shelves of the references (their product names for them are avoided) | Generic words. A web search (2026-11-17) found no 3D software mark for "Quick Scripts"; the USPTO register itself was not queried, so treat this row as unconfirmed until a maintainer checks it | Use, pending that check |
 | Export UV Layout | UV snapshot / UV template export | Generic description; product terms avoided | Use |
 | Seams, Mark Seam, Clear Seam, Unwrap UVs, Pin | UV cutting and flattening tools | Generic modeling terms; no product-specific tool names used | Use |

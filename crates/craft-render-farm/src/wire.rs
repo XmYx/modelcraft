@@ -11,7 +11,7 @@ use craft_render_core::Film;
 use craft_render_core::render::MAX_IMAGE_SIDE;
 
 /// Version of the protocol; both ends must speak the same one.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Longest token, in bytes.
 pub const MAX_TOKEN: usize = 256;
 /// Longest text (a node's name, an error) in bytes.
@@ -20,8 +20,8 @@ pub const MAX_TEXT: usize = 4096;
 pub const DEFAULT_MAX_JOB_BYTES: u64 = 1 << 30;
 
 const MAGIC: [u8; 4] = *b"CRFM";
-/// Bytes one pixel of a film takes: 16 numbers of four bytes.
-const FILM_PIXEL_BYTES: u64 = 64;
+/// Bytes one pixel of a film takes: 25 numbers of four bytes.
+const FILM_PIXEL_BYTES: u64 = 100;
 const FILM_HEADER_BYTES: u64 = 12;
 
 #[derive(Debug, thiserror::Error)]
@@ -145,7 +145,7 @@ fn get_rows<const N: usize>(r: &mut Reader<'_>, into: &mut [[f32; N]]) -> Result
     Ok(())
 }
 
-/// The bytes of a film: width, height and sample count, then its seven images one after another.
+/// The bytes of a film: width, height and sample count, then its ten images one after another.
 pub fn encode_film(film: &Film) -> Vec<u8> {
     let mut out = Vec::with_capacity((FILM_HEADER_BYTES + film.sum.len() as u64 * FILM_PIXEL_BYTES) as usize);
     for v in [film.width, film.height, film.samples] {
@@ -162,6 +162,9 @@ pub fn encode_film(film: &Film) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     put_rows(&mut out, &film.odd);
+    put_rows(&mut out, &film.diffuse);
+    put_rows(&mut out, &film.specular);
+    put_rows(&mut out, &film.emission);
     out
 }
 
@@ -189,6 +192,9 @@ pub fn decode_film(bytes: &[u8]) -> Result<Film, WireError> {
         *v = clean(r.f32()?);
     }
     get_rows(&mut r, &mut film.odd)?;
+    get_rows(&mut r, &mut film.diffuse)?;
+    get_rows(&mut r, &mut film.specular)?;
+    get_rows(&mut r, &mut film.emission)?;
     r.done()?;
     Ok(film)
 }

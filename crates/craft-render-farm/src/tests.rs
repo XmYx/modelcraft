@@ -67,7 +67,7 @@ fn messages_survive_the_wire_and_bad_frames_are_refused() {
     film.motion[1] = [1.0, -2.0];
     film.odd[2] = [0.25; 3];
     let messages = [
-        Message::Hello { version: 1, token: TOKEN.to_vec() },
+        Message::Hello { version: crate::wire::VERSION, token: TOKEN.to_vec() },
         Message::Welcome { label: "CPU: 8 threads".into() },
         Message::Job { payload: vec![1, 2, 3] },
         Message::Job { payload: Vec::new() },
@@ -137,8 +137,11 @@ fn films_are_checked_when_they_arrive() {
     film.samples = 9;
     film.sum[4] = [1.0, 2.0, 3.0];
     film.luminance_sq[14] = 0.5;
+    film.diffuse[2] = [0.25, 0.5, 0.75];
+    film.specular[7] = [1.5; 3];
+    film.emission[14] = [4.0, 0.0, 1.0];
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 12 + 15 * 64);
+    assert_eq!(bytes.len(), 12 + 15 * 100);
     assert_eq!(decode_film(&bytes).unwrap(), film);
     // Sizes that do not match the bytes, or that no film has.
     assert!(decode_film(&bytes[..bytes.len() - 1]).is_err());
@@ -348,7 +351,7 @@ fn a_node_survives_a_rude_visitor() {
         visitor.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
         drop(visitor);
         let mut early = std::net::TcpStream::connect(&nodes[0]).unwrap();
-        Message::Hello { version: 1, token: TOKEN.to_vec() }.write(&mut early).unwrap();
+        Message::Hello { version: crate::wire::VERSION, token: TOKEN.to_vec() }.write(&mut early).unwrap();
         let limits = Limits { job_bytes: 0, film_pixels: 0 };
         assert!(matches!(Message::read(&mut early, &limits).unwrap(), Message::Welcome { .. }));
         Message::Render { first_sample: 0, samples: 1 }.write(&mut early).unwrap();

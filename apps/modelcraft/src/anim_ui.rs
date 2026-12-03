@@ -132,6 +132,7 @@ pub enum AnimAction {
     PoseLibrary,
     CapturePreview,
     MakeClip,
+    CameraSequencer,
 }
 
 impl AnimAction {
@@ -157,6 +158,7 @@ impl AnimAction {
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
         AnimAction::MakeClip,
+        AnimAction::CameraSequencer,
     ];
 
     pub fn label(self) -> String {
@@ -182,6 +184,7 @@ impl AnimAction {
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
             AnimAction::MakeClip => tl!("Make Clip from Selection"),
+            AnimAction::CameraSequencer => tl!("Camera Sequencer"),
         }
     }
 
@@ -208,6 +211,7 @@ impl AnimAction {
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
             AnimAction::MakeClip => "anim.make_clip",
+            AnimAction::CameraSequencer => "anim.camera_sequencer",
         }
     }
 
@@ -234,6 +238,7 @@ impl AnimAction {
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
             | AnimAction::MakeClip => return None,
+            AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -340,6 +345,7 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             app.anim.open = true;
             app.anim.view = AnimView::Clips;
         }
+        AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");

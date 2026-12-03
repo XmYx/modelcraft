@@ -562,3 +562,55 @@ fn hostile_stamp_pictures_are_repaired_on_load() {
     assert_eq!(s.stamps[0].id, good.id, "the forged id is replaced by the one the values give");
     assert_eq!(s.stamps[0].name, "forged");
 }
+
+#[test]
+fn step_chains_prepared_on_several_threads_match_one_at_a_time() {
+    let mut s = Scene::new();
+    let group = s.add("Group", ObjectKind::Group, None).unwrap();
+    let mut ids = Vec::new();
+    for k in 0..6u32 {
+        let id = s.add("Cube", cube_kind(), (k % 2 == 0).then_some(group)).unwrap();
+        let sid = s.fresh_id();
+        if let ObjectKind::Mesh { steps, .. } = &mut s.edit(id).unwrap().kind {
+            steps.push(Step { id: sid, enabled: true, op: StepOp::extrude(vec![0], 1.0 + k as f32) });
+            steps.push(Step { id: sid + 1, enabled: k != 3, op: StepOp::Subdivide { levels: 1 + k % 2 } });
+            if k == 4 {
+                // A step that no longer fits its mesh: an error, the same either way.
+                steps.push(Step { id: sid + 2, enabled: true, op: StepOp::bevel(vec![500], 0.1) });
+            }
+        }
+        ids.push(id);
+    }
+    let left_out = s.add("Left out", cube_kind(), None).unwrap();
+    let sid = s.fresh_id();
+    if let ObjectKind::Mesh { steps, .. } = &mut s.edit(left_out).unwrap().kind {
+        steps.push(Step { id: sid, enabled: true, op: StepOp::Subdivide { levels: 1 } });
+    }
+    let mut one = Evaluator::new();
+    let expected: Vec<Evaluated> = ids.iter().map(|id| one.evaluate(&s, *id)).collect();
+    assert_eq!(one.runs, 12, "six extrusions, five subdivisions and the stale bevel, which is tried");
+    let mut many = Evaluator::new();
+    // The group brings its three children.
+    many.prepare(&s, &[group, ids[1], ids[3], ids[5]]);
+    assert_eq!(many.runs, one.runs);
+    for (id, want) in ids.iter().zip(&expected) {
+        let got = many.evaluate(&s, *id);
+        assert_eq!(*got.mesh, *want.mesh);
+        assert_eq!(got.errors, want.errors);
+    }
+    assert_eq!(expected[4].errors.len(), 1);
+    assert_eq!(many.runs, one.runs, "every chain was ready: evaluating ran no step");
+    let ready = many.runs;
+    many.prepare(&s, &ids);
+    assert_eq!(many.runs, ready, "chains already cached are not run again");
+    // Editing one object's last step runs only that step again.
+    if let ObjectKind::Mesh { steps, .. } = &mut s.edit(ids[0]).unwrap().kind {
+        steps[1].op = StepOp::Subdivide { levels: 2 };
+    }
+    many.prepare(&s, &ids);
+    assert_eq!(many.runs, ready + 1);
+    assert_eq!(many.evaluate(&s, ids[0]).mesh.face_count(), 160);
+    // An object that was not asked for is evaluated as before, when it is needed.
+    assert_eq!(many.evaluate(&s, left_out).mesh.face_count(), 24);
+    assert_eq!(many.runs, ready + 2);
+}

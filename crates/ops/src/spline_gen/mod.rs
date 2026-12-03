@@ -17,11 +17,12 @@
 //! ([`MAX_STEPS`], [`MAX_FACES`], [`cap::MAX_CAP_POINTS`]) and a request that would pass a cap is an
 //! [`OpError`], decided before the mesh is built.
 
-use glam::{Vec2, Vec3};
+use glam::{DVec2, Vec2, Vec3};
 use modelcraft_spline::Polyline;
 use serde::{Deserialize, Serialize};
 
-use crate::{OpError, OpResult, Polygon, rebuild};
+use crate::cap_bevel::{self, CapBevel};
+use crate::{OpError, OpResult, PolyMesh, Polygon, rebuild};
 
 pub mod cap;
 mod loft;
@@ -229,11 +230,14 @@ pub struct ExtrudeOptions {
     pub steps: u32,
     pub cap_start: bool,
     pub cap_end: bool,
+    /// A bevel on the caps of closed curves (width 0, the default: none).
+    #[serde(default)]
+    pub bevel: CapBevel,
 }
 
 impl Default for ExtrudeOptions {
     fn default() -> Self {
-        ExtrudeOptions { distance: 1.0, axis: Axis::Auto, steps: 1, cap_start: true, cap_end: true }
+        ExtrudeOptions { distance: 1.0, axis: Axis::Auto, steps: 1, cap_start: true, cap_end: true, bevel: CapBevel::default() }
     }
 }
 
@@ -242,6 +246,7 @@ impl ExtrudeOptions {
         ExtrudeOptions {
             distance: if self.distance.is_finite() { self.distance.clamp(-1.0e6, 1.0e6) } else { 1.0 },
             steps: self.steps.clamp(1, MAX_STEPS),
+            bevel: self.bevel.sanitized(),
             ..self
         }
     }
@@ -270,6 +275,12 @@ fn extrude_dir(curves: &[Curve], axis: Axis) -> Vec3 {
 /// Push `curves` along an axis. Closed curves make closed sides (and caps, if asked); open curves
 /// make a ribbon.
 pub fn extrude(curves: &[Polyline], options: &ExtrudeOptions) -> OpResult {
+    extrude_noted(curves, options).map(|(m, _)| m)
+}
+
+/// [`extrude`], with notes on what was changed to make it: a bevel narrowed or left out (see
+/// [`crate::cap_bevel`] for the limits).
+pub fn extrude_noted(curves: &[Polyline], options: &ExtrudeOptions) -> Result<(PolyMesh, Vec<String>), OpError> {
     let o = options.sanitized();
     let mut cs = prepare(curves)?;
     let mut dir = extrude_dir(&cs, o.axis);
@@ -282,6 +293,10 @@ pub fn extrude(curves: &[Polyline], options: &ExtrudeOptions) -> OpResult {
         return Err(OpError::Invalid("the extrusion distance is zero".into()));
     }
     orient(&mut cs, dir)?;
+    let mut notes = Vec::new();
+    if let Some(m) = extrude_bevelled(&cs, dir, dist, &o, &mut notes)? {
+        return Ok((m, notes));
+    }
     let steps = o.steps as usize;
     let edges: usize = cs.iter().map(Curve::edges).sum();
     check_faces(edges.saturating_mul(steps).saturating_add(cs.iter().map(|c| c.pts.len()).sum::<usize>() * 2))?;
@@ -321,7 +336,72 @@ pub fn extrude(curves: &[Polyline], options: &ExtrudeOptions) -> OpResult {
             }
         }
     }
-    rebuild(positions, polys)
+    Ok((rebuild(positions, polys)?, notes))
+}
+
+/// The share of the extrusion one bevel may take when both ends are bevelled (twice that for one):
+/// a strip of plain side always remains.
+pub const BEVEL_DEPTH_SHARE: f32 = 0.45;
+
+/// The bevelled extrusion of the oriented curves, or `None` when no cap is bevelled (or no bevel
+/// fits, with a note), so the plain extrusion is built exactly as before.
+fn extrude_bevelled(cs: &[Curve], dir: Vec3, dist: f32, o: &ExtrudeOptions, notes: &mut Vec<String>) -> Result<Option<PolyMesh>, OpError> {
+    let b = o.bevel;
+    let closed: Vec<usize> = (0..cs.len()).filter(|i| cs[*i].closed).collect();
+    let (at_start, at_end) = (b.is_on() && b.ends.start() && o.cap_start, b.is_on() && b.ends.end() && o.cap_end);
+    if closed.is_empty() || !(at_start || at_end) {
+        return Ok(None);
+    }
+    let (fu, fv) = cap::plane_basis(dir);
+    let flat: Vec<Vec<DVec2>> = cs.iter().map(|c| c.pts.iter().map(|p| DVec2::new(f64::from(p.dot(fu)), f64::from(p.dot(fv)))).collect()).collect();
+    let solid: Vec<Vec<DVec2>> = closed.iter().map(|i| flat[*i].clone()).collect();
+    let miters: Vec<Vec<DVec2>> = solid.iter().map(|r| cap_bevel::miters(r)).collect();
+    let share = if at_start && at_end { BEVEL_DEPTH_SHARE } else { BEVEL_DEPTH_SHARE * 2.0 };
+    let want = f64::from(b.width.min(dist * share));
+    let w = cap_bevel::fit_width(&solid, &miters, want, &cap_bevel::profile(b.shape, b.segments));
+    if w <= 0.0 {
+        notes.push("the bevel was left out: the outline is too narrow or too detailed for it".into());
+        return Ok(None);
+    }
+    if w < f64::from(b.width) * 0.999 {
+        notes.push(format!("the bevel was narrowed to {w:.4} to fit the outline and the extrusion"));
+    }
+    let (ws, we) = (if at_start { w } else { 0.0 }, if at_end { w } else { 0.0 });
+    let bevelled = cap_bevel::levels(dist, o.steps, ws, we, b.shape, b.segments);
+    let plain = cap_bevel::levels(dist, o.steps, 0.0, 0.0, b.shape, b.segments);
+    let edges: usize = cs.iter().map(Curve::edges).sum();
+    check_faces(edges.saturating_mul(bevelled.len()).saturating_add(cs.iter().map(|c| c.pts.len()).sum::<usize>() * 2))?;
+    let along: Vec<Vec<f32>> = cs.iter().map(Curve::along).collect();
+    let frame = cap_bevel::Frame { u: fu, v: fv, axis: dir };
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut polys = Vec::new();
+    let contour = |i: usize| cap_bevel::Contour { base: &cs[i].pts, flat: &flat[i], closed: cs[i].closed, u: &along[i] };
+    let firsts = cap_bevel::side(&closed.iter().map(|i| contour(*i)).collect::<Vec<_>>(), &bevelled, frame, &mut positions, &mut polys);
+    let open: Vec<usize> = (0..cs.len()).filter(|i| !cs[*i].closed).collect();
+    cap_bevel::side(&open.iter().map(|i| contour(*i)).collect::<Vec<_>>(), &plain, frame, &mut positions, &mut polys);
+    let last = bevelled.len().saturating_sub(1);
+    for (cap_on, k, normal, bevelled_end) in [(o.cap_start, 0usize, -dir, at_start), (o.cap_end, last, dir, at_end)] {
+        if !cap_on {
+            continue;
+        }
+        let rings: Vec<Vec<u32>> = closed
+            .iter()
+            .zip(&firsts)
+            .map(|(i, first)| {
+                let n = cs[*i].pts.len();
+                (0..n).map(|j| first + (k * n + j) as u32).collect()
+            })
+            .collect();
+        let from = polys.len();
+        add_cap(&mut polys, &positions, &rings, normal)?;
+        // A round bevel meets the cap at a tangent: the cap shades flat to its very edge.
+        if bevelled_end && b.shape == cap_bevel::BevelShape::Round {
+            for p in &mut polys[from..] {
+                p.normals = Some(vec![normal; p.verts.len()]);
+            }
+        }
+    }
+    Ok(Some(rebuild(positions, polys)?))
 }
 
 // ---------------------------------------------------------------- revolve

@@ -59,6 +59,12 @@ pub enum AnimCommand {
     MakeClip {
         name: String,
         ids: Vec<ObjectId>,
+    /// Add a shot to the camera sequencer: `camera` is looked through from `start` (after the
+    /// last shot) to `end` (48 frames on).
+    AddShot {
+        #[serde(default)]
+        name: Option<String>,
+        camera: ObjectId,
         #[serde(default)]
         start: Option<f64>,
         #[serde(default)]
@@ -100,6 +106,22 @@ pub enum AnimCommand {
     /// Remove a clip from the library and every strip of it.
     RemoveClip {
         clip: u32,
+    },
+    },
+    /// Change a shot: its name, camera, first or last frame.
+    SetShot {
+        index: usize,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        camera: Option<ObjectId>,
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+    },
+    RemoveShot {
+        index: usize,
     },
     /// Key position, rotation and scale of objects at once.
     KeyTransform {
@@ -346,6 +368,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_strip", "Change a clip strip: index, start?, speed?, cycles?, weight?, blend_in?, blend_out?, mute?"),
     ("remove_strip", "Remove a clip strip: index"),
     ("remove_clip", "Remove a motion clip and its strips: clip"),
+    ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
+    ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
+    ("remove_shot", "Remove a shot: index"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -365,6 +390,9 @@ impl AnimCommand {
             AnimCommand::SetStrip { .. } => "Clip strip",
             AnimCommand::RemoveStrip { .. } => "Remove clip strip",
             AnimCommand::RemoveClip { .. } => "Remove clip",
+            AnimCommand::AddShot { .. } => "Add shot",
+            AnimCommand::SetShot { .. } => "Shot",
+            AnimCommand::RemoveShot { .. } => "Remove shot",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
@@ -435,6 +463,7 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
         | AnimCommand::RemoveClip { .. } => {
             return crate::clips::apply(scene, cmd, out);
         }
+        AnimCommand::AddShot { .. } | AnimCommand::SetShot { .. } | AnimCommand::RemoveShot { .. } => return crate::shots::apply(scene, cmd, out),
         AnimCommand::SetKey { id, path, frame, value } => {
             if scene.get(*id).is_none() {
                 return Err(SceneError::NoObject(*id).into());
