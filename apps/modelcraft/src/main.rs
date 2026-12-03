@@ -254,6 +254,9 @@ mod sculpt_groups_ui;
 mod sculpt_holes_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
+mod sculpt_reconstruct_ui;
+#[cfg(test)]
+mod sculpt_reconstruct_ui_tests;
 #[cfg(test)]
 mod sculpt_split_ui_tests;
 mod sculpt_ui;

@@ -756,6 +756,10 @@ impl Document {
                     Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
+                // Reconstructing keeps the vertex count but renumbers the vertices: a new session.
+                if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Reconstruct, .. }) {
+                    self.sculpt = None;
+                }
                 self.refresh_session(id)?;
                 Outcome::default()
             }

@@ -376,7 +376,7 @@ Weight: 6
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
 | Multiresolution subdivision levels | C M Z | D | L | "Detail levels": step up and down, a displacement per level in a surface frame, detail follows coarse edits; the object shows the level being worked on |
-| Reconstruct lower levels from a dense mesh | Z | M | M | |
+| Reconstruct lower levels from a dense mesh | Z | D | M | "Reconstruct Lower Levels" (Sculpt menu, the Detail levels control, palette, `sculpt_detail` op `reconstruct`): a dense quad mesh that came from smooth-cage subdivision (any order of points and faces, open borders, any cage polygons) gets up to 8 levels under it; the coarse mesh is checked by subdividing it again and lining it up with the dense one, and its points are a least-squares fit (an exactly subdivided mesh gives its cage back within 1e-3). The dense points stay exactly as the top level; stepping down fits each level with the detail kept as a displacement. One undo step. Triangles, decimated meshes and quads that are no subdivision are refused with a count. Works from a single level without shape layers; the levels take their UVs linearly from the coarse corners |
 | Dynamic topology | Z | P | L | "Live detail": strokes split the triangles under the brush down to a detail size, with exact undo and journal replay. Splits only (no collapsing or edge flips yet); base detail level only; each split re-uploads the whole mesh to the GPU |
 | Voxel / even remesh | Z | D | L | "Even remesh": a history step that rebuilds a closed mesh as even quads; volume kept within 0.05 % (measured). Closed meshes only; loses UVs and patches |
 | Automatic quad retopology with guides and density | C M Z | M | XL | |

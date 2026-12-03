@@ -68,6 +68,7 @@ pub enum Action {
     BrushSmaller,
     DetailUp,
     DetailDown,
+    DetailReconstruct,
     ShapeAdd,
     LiveDetail,
     EvenRemesh,
@@ -232,6 +233,7 @@ pub fn all() -> Vec<Action> {
         BrushSmaller,
         DetailUp,
         DetailDown,
+        DetailReconstruct,
         ShapeAdd,
         Morph(modelcraft_engine::MorphOp::Store),
         Morph(modelcraft_engine::MorphOp::Clear),
@@ -468,6 +470,7 @@ impl Action {
             BrushSmaller => tl!("Smaller Brush"),
             DetailUp => tl!("Detail Level Up"),
             DetailDown => tl!("Detail Level Down"),
+            DetailReconstruct => tl!("Reconstruct Lower Levels"),
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
             EvenRemesh => tl!("Even Remesh"),
@@ -631,6 +634,7 @@ impl Action {
             BrushSmaller => "sculpt.brush_smaller",
             DetailUp => "sculpt.detail_up",
             DetailDown => "sculpt.detail_down",
+            DetailReconstruct => "sculpt.detail_reconstruct",
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
             EvenRemesh => "sculpt.even_remesh",
@@ -816,8 +820,8 @@ impl Action {
             Extrude | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse | BakeToMesh
             | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
-            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown | ShapeAdd
-            | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            Brush(_) | Symmetry | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller | DetailUp | DetailDown
+            | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
