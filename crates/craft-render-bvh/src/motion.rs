@@ -52,6 +52,12 @@ impl MotionBvh {
         let prims: Vec<PrimInfo> = corners
             .chunks_exact(keys)
             .map(|tri_keys| {
+                // A corner that is not finite at any key leaves the triangle out: growing a box by
+                // NaN keeps the other corners' box, so it has to be checked here.
+                if !tri_keys.iter().flatten().all(|c| c.is_finite()) {
+                    let nan = Vec3A::splat(f32::NAN);
+                    return PrimInfo { bounds: Aabb { min: nan, max: nan }, centroid: nan };
+                }
                 let mut b = Aabb::EMPTY;
                 for c in tri_keys.iter().flatten() {
                     b.grow(Vec3A::from(*c));
