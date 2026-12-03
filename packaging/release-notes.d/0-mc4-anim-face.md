@@ -1,0 +1,1 @@
+- Add Face Rig to Head Joint and Add Sliders for Blend Shapes (Rig menu): a jaw, eyes that look at a target, and on-screen sliders for face shapes.

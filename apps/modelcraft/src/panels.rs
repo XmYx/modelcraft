@@ -1416,6 +1416,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::attr_nodes_ui::show(app, ctx);
     crate::matgraph_ui::show(app, ctx);
     crate::pose_ui::show(app, ctx);
+    crate::character_ui::show(app, ctx);
     crate::motion_path_ui::show(app, ctx);
     crate::sequencer_ui::show(app, ctx);
     crate::capture_ui::show(app, ctx);
