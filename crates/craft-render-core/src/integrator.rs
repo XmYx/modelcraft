@@ -2,7 +2,7 @@
 //! estimation and multiple importance sampling (Veach and Guibas 1995), and Russian roulette
 //! (Arvo and Kirk 1990).
 
-use craft_render_bvh::Ray;
+use craft_render_bvh::{Hit, Ray};
 use glam::Vec3A;
 
 use crate::bsdf::{Bsdf, Lobe};
@@ -194,11 +194,12 @@ pub(crate) enum Visit {
 /// [`Visit`] for a ray at path depth `depth` (0: the camera ray), after `passes` objects and
 /// cut-outs were passed through (at most 256 are; then the surface is seen).
 #[inline]
-pub(crate) fn visit(scene: &Scene, prim: u32, depth: u32, passes: u32) -> Visit {
+pub(crate) fn visit(scene: &Scene, hit: &Hit, depth: u32, passes: u32) -> Visit {
     if scene.object_visibility.is_empty() {
         return Visit::Shade;
     }
-    let vis = scene.visibility_of_triangle(prim);
+    // An instanced hit's `prim` counts in the shared mesh: look the object up by the instance.
+    let vis = scene.visibility_of_hit(hit);
     let seen = if depth == 0 { vis.camera } else { vis.secondary };
     if !seen && passes < 256 {
         Visit::PassThrough
@@ -400,7 +401,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         if let Some(sigma) = medium {
             throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
         }
-        match visit(scene, hit.prim, depth, passes) {
+        match visit(scene, &hit, depth, passes) {
             Visit::PassThrough => {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
@@ -413,7 +414,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     normal: sf.frame.n,
                     depth: hit.t,
                     position: Some(sf.p),
-                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    object: scene.object_of(&hit),
                     matte: true,
                     ..Features::default()
                 };
@@ -430,8 +431,10 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 continue;
             }
         }
+        // Instanced hits never glow (`Scene::emitted`), so the tag is only read for the scene's own
+        // triangles.
         let le_tag = scene.lights.tri_tag(hit.prim);
-        if let Some(le) = scene.lights.emitted(hit.prim, sf.front).filter(|_| scene.reaches(le_tag, from)) {
+        if let Some(le) = scene.emitted(&hit, sf.front).filter(|_| scene.reaches(le_tag, from)) {
             let w = if prev_pdf.is_infinite() {
                 1.0
             } else {
@@ -450,29 +453,23 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     normal: sf.frame.n,
                     depth: hit.t,
                     position: Some(sf.p),
-                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    object: scene.object_of(&hit),
                     ..Features::default()
                 };
             }
             break;
         }
-        shading_frame(scene, material, hit.prim, &mut sf);
+        shading_frame(scene, material, &hit, &mut sf);
         let transmissive = material.is_transmissive();
         let inside = transmissive && !sf.front;
         let params = material.params_at(&at, &scene.textures, &scene.texture_mips);
         if first {
             first = false;
-            features = Features {
-                albedo: params.base,
-                normal: sf.frame.n,
-                depth: hit.t,
-                position: Some(sf.p),
-                object: scene.tri_object.get(hit.prim as usize).copied(),
-                ..Features::default()
-            };
+            features =
+                Features { albedo: params.base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.object_of(&hit), ..Features::default() };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
-        let here = scene.object_of(hit.prim);
+        let here = scene.object_of(&hit);
 
         // Direct light from one chosen light.
         if let (0, Some(direct)) = (depth, primary.as_mut()) {
@@ -645,12 +642,12 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
 
 /// Apply the material's normal map, bump map and anisotropy direction to the shading frame.
 #[inline]
-pub(crate) fn shading_frame(scene: &Scene, m: &Material, tri: u32, sf: &mut Surface) {
+pub(crate) fn shading_frame(scene: &Scene, m: &Material, hit: &Hit, sf: &mut Surface) {
     let needs_axes = m.normal_texture.is_some() || m.bump_texture.is_some() || m.specular_roughness_anisotropy > 0.0;
     if !needs_axes {
         return;
     }
-    let Some((dpdu, dpdv)) = scene.uv_axes(tri) else { return };
+    let Some((dpdu, dpdv)) = scene.uv_axes_at(hit) else { return };
     let mut n = sf.frame.n;
     let tangent = (dpdu - n * n.dot(dpdu)).normalize_or_zero();
     if tangent == Vec3A::ZERO {

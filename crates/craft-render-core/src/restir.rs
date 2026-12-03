@@ -125,6 +125,8 @@ impl RestirSettings {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Gbuf {
     prim: u32,
+    /// The instance the surface is on ([`craft_render_bvh::NO_INSTANCE`]: none).
+    inst: u32,
     u: f32,
     v: f32,
     /// Distance from the camera.
@@ -135,7 +137,7 @@ pub(crate) struct Gbuf {
 }
 
 impl Gbuf {
-    const EMPTY: Gbuf = Gbuf { prim: NONE, u: 0.0, v: 0.0, t: 0.0, dir: Vec3A::ZERO, n: Vec3A::ZERO };
+    const EMPTY: Gbuf = Gbuf { prim: NONE, inst: craft_render_bvh::NO_INSTANCE, u: 0.0, v: 0.0, t: 0.0, dir: Vec3A::ZERO, n: Vec3A::ZERO };
 }
 
 /// A reservoir: the kept point of a light and its unbiased contribution weight.
@@ -198,18 +200,18 @@ fn shade(scene: &Scene, g: &Gbuf) -> Option<Shade> {
     if g.prim == NONE {
         return None;
     }
-    let hit = Hit { t: g.t, u: g.u, v: g.v, prim: g.prim };
+    let hit = Hit { t: g.t, u: g.u, v: g.v, prim: g.prim, inst: g.inst };
     let ray = Ray { origin: Vec3A::ZERO, dir: g.dir, tmin: 0.0, tmax: f32::INFINITY };
     let mut sf = scene.surface(&hit, &ray)?;
     let m = scene.material(sf.material)?;
     // The reservoirs' surface reads maps at full size (as the GPU kernel's does).
     let at = Scene::map_point(&sf, 0.0);
-    shading_frame(scene, m, hit.prim, &mut sf);
+    shading_frame(scene, m, &hit, &mut sf);
     let transmissive = m.is_transmissive();
     let inside = transmissive && !sf.front;
     let params = m.params_at(&at, &scene.textures, &scene.texture_mips);
     let bsdf = Bsdf::new(&params, sf.frame.to_local(-g.dir), inside);
-    Some(Shade { sf, bsdf, transmissive, object: scene.object_of(hit.prim) })
+    Some(Shade { sf, bsdf, transmissive, object: scene.object_of(&hit) })
 }
 
 /// What the surface sends back along the camera ray per unit of the point's measure, and the
@@ -266,7 +268,7 @@ fn primary_surface(scene: &Scene, mut ray: Ray, sampler: &mut Sampler) -> Gbuf {
         let Some(hit) = scene.intersect(&ray, 0.5) else { return Gbuf::EMPTY };
         let Some(sf) = scene.surface(&hit, &ray) else { return Gbuf::EMPTY };
         let Some(material) = scene.material(sf.material) else { return Gbuf::EMPTY };
-        if let crate::integrator::Visit::PassThrough = crate::integrator::visit(scene, hit.prim, 0, passes) {
+        if let crate::integrator::Visit::PassThrough = crate::integrator::visit(scene, &hit, 0, passes) {
             passes += 1;
             ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
             continue;
@@ -279,7 +281,7 @@ fn primary_surface(scene: &Scene, mut ray: Ray, sampler: &mut Sampler) -> Gbuf {
                 continue;
             }
         }
-        return Gbuf { prim: hit.prim, u: hit.u, v: hit.v, t: hit.t, dir: ray.dir, n: sf.frame.n };
+        return Gbuf { prim: hit.prim, inst: hit.inst, u: hit.u, v: hit.v, t: hit.t, dir: ray.dir, n: sf.frame.n };
     }
 }
 

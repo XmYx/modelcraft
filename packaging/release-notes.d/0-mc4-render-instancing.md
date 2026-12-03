@@ -1,0 +1,1 @@
+- The path tracer stores a clone generator's, particle system's or instance object's mesh once and places it per copy, so scenes with hundreds of thousands of clones render in a fraction of the memory and start much sooner.

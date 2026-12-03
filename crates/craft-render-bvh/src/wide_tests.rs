@@ -12,7 +12,7 @@ fn brute(tris: &[[Vec3; 3]], ray: &Ray) -> Option<Hit> {
         let p0 = Vec3A::from(t[0]);
         let acc = TriAccel { p0, e1: Vec3A::from(t[1]) - p0, e2: Vec3A::from(t[2]) - p0 };
         if let Some((t, u, v)) = hit_triangle(&acc, ray, best.map_or(ray.tmax, |h| h.t)) {
-            best = Some(Hit { t, u, v, prim: i as u32 });
+            best = Some(Hit { t, u, v, prim: i as u32, inst: crate::NO_INSTANCE });
         }
     }
     best

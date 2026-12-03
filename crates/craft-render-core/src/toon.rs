@@ -118,7 +118,8 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonS
     let mut parts = LightParts::default();
     let mut passes = 0u32;
     loop {
-        let tri = scene.accel.intersect(&ray);
+        // Cel shading draws no shutter moment: everything at the middle of the shutter.
+        let tri = scene.intersect(&ray, 0.5);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
         if let Some((set, fh)) = fibre {
             let Some(curves) = scene.curves.get(set) else { break };
@@ -150,20 +151,13 @@ pub fn radiance(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, toon: &ToonS
                 continue;
             }
         }
-        if let Some(le) = scene.lights.emitted(hit.prim, sf.front) {
+        if let Some(le) = scene.emitted(&hit, sf.front) {
             parts.emission += sanitize(le);
         }
-        shading_frame(scene, material, hit.prim, &mut sf);
+        shading_frame(scene, material, &hit, &mut sf);
         // Full-size maps (no footprint), placed as the material says (UV or triplanar).
         let base = material.params_at(&Scene::map_point(&sf, 0.0), &scene.textures, &scene.texture_mips).base;
-        features = Features {
-            albedo: base,
-            normal: sf.frame.n,
-            depth: hit.t,
-            position: Some(sf.p),
-            object: scene.tri_object.get(hit.prim as usize).copied(),
-            ..Features::default()
-        };
+        features = Features { albedo: base, normal: sf.frame.n, depth: hit.t, position: Some(sf.p), object: scene.object_of(&hit), ..Features::default() };
         let n = sf.frame.n;
         // A light below the real surface is in shadow whatever the shading normal says.
         let visible = |wi: Vec3A, distance| sf.ng.dot(wi) > 0.0 && !scene.occluded(sf.p, sf.ng, wi, distance);

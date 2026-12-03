@@ -104,7 +104,7 @@ impl MotionBvh {
                 let Some(c) = self.corners_at(slot, time) else { break };
                 let tri = TriAccel { p0: c[0], e1: c[1] - c[0], e2: c[2] - c[0] };
                 if let Some((t, u, v)) = hit_triangle(&tri, ray, *tmax) {
-                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0) };
+                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0), inst: crate::NO_INSTANCE };
                     if accept(&hit) {
                         *tmax = t;
                         best = Some(hit);
@@ -125,7 +125,7 @@ impl MotionBvh {
                 let Some(c) = self.corners_at(slot, time) else { break };
                 let tri = TriAccel { p0: c[0], e1: c[1] - c[0], e2: c[2] - c[0] };
                 if let Some((t, u, v)) = hit_triangle(&tri, ray, *tmax) {
-                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0) };
+                    let hit = Hit { t, u, v, prim: self.bvh.prim_order.get(slot).copied().unwrap_or(0), inst: crate::NO_INSTANCE };
                     if blocks(&hit) {
                         found = true;
                         return true;

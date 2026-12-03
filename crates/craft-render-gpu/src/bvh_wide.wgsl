@@ -21,7 +21,7 @@ fn pow2_exp(byte: u32) -> f32 {
 }
 
 fn intersect(o: vec3<f32>, d: vec3<f32>, limit: f32, mode: u32) -> Hit {
-    var best = Hit(limit, 0.0, 0.0, NO_HIT);
+    var best = Hit(limit, 0.0, 0.0, NO_HIT, NO_HIT);
     if params.node_count == 0u {
         return best;
     }
