@@ -297,15 +297,32 @@ pub fn bridge_faces(m: &PolyMesh, a: u32, b: u32) -> OpResult {
     let (pos, polys) = polys_of(m);
     let mut out: Vec<Polygon> = polys.into_iter().enumerate().filter(|(i, _)| *i as u32 != a && *i as u32 != b).map(|(_, p)| p).collect();
     let uv_mode = m.has_uvs();
+    // UVs: the tube starts on face `a`'s UVs (the face goes, so its UV area is free) and runs into
+    // it, as far as the tube is long times the texel density.
+    let density = crate::uvfill::density_or_default(m);
+    let strips: Vec<crate::uvfill::StripEdge> = if uv_mode {
+        m.face_half_edges(a)
+            .map(|h| {
+                let e = crate::uvfill::StripEdge::of_corner(m, h);
+                // Grow towards the inside of face a: mirror its centre across the edge.
+                crate::uvfill::StripEdge { inside: e.ua + e.ub - e.inside, ..e }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let dirs = crate::uvfill::strip_dirs(&strips, density);
+    let reach = |x: u32, y: u32| {
+        let l = m.position(x).distance(m.position(y));
+        if l.is_finite() { l } else { 0.0 }
+    };
     for i in 0..k {
         let j = (i + 1) % k;
         let (a0, a1) = (va[i], va[j]);
         let (b0, b1) = (vb[(i + off) % k], vb[(j + off) % k]);
         let mut p = Polygon::new(vec![a0, a1, b1, b0]);
-        if uv_mode {
-            let u0 = i as f32 / k as f32;
-            let u1 = (i + 1) as f32 / k as f32;
-            p.uvs = Some(vec![Vec2::new(u0, 0.0), Vec2::new(u1, 0.0), Vec2::new(u1, 1.0), Vec2::new(u0, 1.0)]);
+        if let (Some(e), Some(d)) = (strips.get(i), dirs.get(i)) {
+            p.uvs = Some(vec![e.ua, e.ub, e.ub + d.1 * reach(a1, b1), e.ua + d.0 * reach(a0, b0)]);
         }
         p.patch = m.patch(a);
         out.push(p);
@@ -327,7 +344,10 @@ pub fn fill_hole(m: &PolyMesh, edge: u32) -> OpResult {
     let (pos, mut polys) = polys_of(m);
     let mut p = Polygon::new(lp.clone());
     if m.has_uvs() {
-        p.uvs = Some(vec![Vec2::ZERO; lp.len()]);
+        // A new island: the hole projected onto its plane at the mesh's texel density.
+        let pts: Vec<Vec3> = lp.iter().map(|v| m.position(*v)).collect();
+        let turned = crate::uvfill::Directed::of(&polys).turned(&lp);
+        p.uvs = Some(crate::uvfill::planar_island(&pts, crate::uvfill::density_or_default(m), turned, &mut crate::uvfill::Placer::beside(m)));
     }
     polys.push(p);
     rebuild(pos, polys)

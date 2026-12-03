@@ -69,7 +69,7 @@ pub use modelcraft_uvpack::{Density, Fit, Projection, Rotation};
 use serde::{Deserialize, Serialize};
 
 pub use anim::{Animation, BASE_LAYER, Layer, LayerMode, Track};
-pub use eval::{Evaluated, Evaluator, Instances, StepError};
+pub use eval::{Evaluated, Evaluator, Instances, StepError, even_remesh_keeping_uvs};
 pub use organize::{AttributePreset, DisplayLayer, DisplayMode, PresetParts, Tag, TagKind, UserValue};
 pub use spline_gen::SplineGen;
 pub use splines::{SplineEval, SplineSource};
