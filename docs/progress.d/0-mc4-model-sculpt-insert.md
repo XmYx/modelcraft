@@ -1,0 +1,1 @@
+| 2026-12-03 | Sculpting brushes that add geometry: Insert Part (built-in parts or any mesh, on the surface normal, with symmetry) and Tube along a stroke or a selected spline, one undo step each and replayed exactly from the journal (`sculpt_insert`, `sculpt_tube`) |

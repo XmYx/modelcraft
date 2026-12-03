@@ -102,9 +102,12 @@ Object ids are numbers (`info` prints them).
 | `sculpt_clip` | `id`, `point`, `normal` (object space): what lies on the normal's side moves onto the plane, as far as the mask allows |
 | `sculpt_extract` | `id`, `thickness`: a new object from the fully masked faces, as a closed shell |
 | `sculpt_project` | `id`, `source` (another object), `reach?` (how far a vertex may move, in the sculpted object's units; a tenth of its size when left out): the mesh being sculpted moves onto the source's surface, as far as the mask allows |
+| `boolean_faces` | `id` (the mesh to change), `faces` (selected face ids), `mode` (`union`, `difference` (default), `intersect`, `slice`: both sides as separate shells), `caps?` (default true: close the cut with the cutting faces), `cutter?` (another object, where it is in the world; without it the selected faces act on the rest of the mesh). An open cutter stands for the side its normals point to; an open target is trimmed and keeps its open edges. Stored as a `boolean_faces` history step, one undo step; a boolean that cannot be made (a sheet that does not reach across, a result with holes, a union with an open sheet) is refused and adds nothing. The outcome's `edges` are the new edges along the cut |
 | `extrude_along_spline` | `id` (a mesh), `faces`, `spline` (a spline object), `segments?` (8, up to 256), `twist?` (degrees), `taper?` (end scale, 1), `caps?`, `individual?`. The spline's first curve as placed in the scene is taken into the mesh's space, its start goes on the centre of the faces, and it is stored on an `extrude_along_path` history step (so the step replays without the spline), one undo step |
 | `transfer_attributes` | `id` (the mesh to change), `source` (another mesh), `positions?`, `normals?`, `sample?` (`closest`: the closest point of the source's surface in world space, the default; `order`: point by point and corner by corner, same topology), `max_distance?` (world units; points further keep their values). Stored as `set_positions` and `set_corner_normals` history steps, one undo step |
 | `sculpt_deform` | `id`, `deformer` (`{"kind": "bend", "angle": 45}`; also `twist {angle}`, `taper {amount}`, `shear {x, z}`, `bulge {amount}`, `squash {amount}`), `axis?` ([x, y, z], the object's Y when left out), `center?` (the middle of the mesh when left out): deforms the mesh being sculpted, as far as the mask allows, over the box that fits it; one undo step |
+| `sculpt_insert` | `id`, `part` (`"sphere"`, `"cube"`, `"cylinder"`, `"torus"`, `"ring"`, or `{"object": id}` for a copy of a mesh object, brought to a box of side 1), `place` `{point, normal, size, turn?, lift?}` (object space; the part's +Y follows the normal, `turn` in degrees about it, `lift` in sizes above the surface; the size is capped at ten times the object), `symmetry?` (as a brush's): new shells in a new patch, one undo step |
+| `sculpt_tube` | `id`, `tube` `{points [[x,y,z]…] (up to 4096, object space), pressure? (one per point, 0..1), radius, segments? (3 to 64, 12), caps? (true)}`, `symmetry?`: a tube along the smoothed stroke as a new shell in a new patch, one undo step |
 | `sculpt_detail` | `id`, `op`: up, down (one detail level; the sculpted detail is kept as a displacement per level) |
 | `sculpt_topo_pairs` | `id`, `edge?` ([a, b], two vertex ids of an edge on the mirror line or across it), `axis?` (0 X, 1 Y, 2 Z; without an edge an edge on that plane through the origin is searched): finds each vertex's mirror partner from the mesh's connectivity; changes nothing, and fails with the count of unmatched vertices when the topology is not symmetric. Strokes then name the seed in `brush.symmetry.topo` (`{"a", "b", "across"?}`) |
 | `sculpt_morph` | `id`, `op`: `store` (keep the current shape as the morph target) · `clear` · `switch` (swap the shape and the target); the `restore` brush brings the surface back to the target |
@@ -422,6 +425,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_ik` | `end` (the chain's end joint), `goal?` (an object; a group is created at the end joint without it), `pole?`, `bones` (default 2), `solver` (auto, two_bone, fabrik, ccd), `name?` |
 | `set_driven_key` | `driver`, `driver_path`, `target`, `path`, `driver_value?`, `value?` (the attributes' current values without them): one key of the curve that maps the driver's value to the driven attribute |
 | `set_expression` | `target`, `path`, `expr` (empty removes it) |
+| `set_shake` | `target`, `position?` (`[x, y, z]` units, 0 to 10000), `rotation?` (`[x, y, z]` degrees, 0 to 360), `scale?` (fraction, 0 to 0.95), `frequency?` (changes a second, default 4), `seed?`: the object shakes about where it would be, the same for the same seed and frame; one per object, all amounts zero remove it |
 | `set_constraint` | `id`, `weight?` (0–1; the IK/FK blend of an IK constraint), `enabled?`, `name?`, `source_weights?`, `solver?`, `iterations?`, `pole?` (an object id, 0 for none) |
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
@@ -645,11 +649,13 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,light_groups` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `light_groups` writes a layer `light_<group>` per light group (the light of that group's lights; the picture less all of them is the light of lights in no group) |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,light_groups` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object; `light_groups` writes a layer `light_<group>` per light group (the light of that group's lights; the picture less all of them is the light of lights in no group) |
 
-An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
-or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the
-camera), `motion.X/Y` and `variance`, all 32-bit float. The feature images come from the CPU path.
+An output ending in `.exr` holds linear radiance (`R`, `G`, `B`), its coverage `A` (0 where a
+holdout object covers the pixel) and the feature images a denoiser or compositor reads:
+`albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the camera), `motion.X/Y`,
+`variance` and `object_id` (the integer ID of the object the pixel's first sample hit, 0 for
+nothing), all 32-bit float. The feature images come from the CPU path.
 With `--frames` (and in the app's render queue), `motion.X/Y` is how far each pixel moved in the
 picture since the frame before, in pixels, from the render camera's movement; objects that move on
 their own do not add to it. A single still has no frame before and its motion is zero.

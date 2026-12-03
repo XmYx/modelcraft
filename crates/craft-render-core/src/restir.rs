@@ -264,6 +264,11 @@ fn primary_surface(scene: &Scene, mut ray: Ray, sampler: &mut Sampler) -> Gbuf {
         let Some(hit) = scene.accel.intersect(&ray) else { return Gbuf::EMPTY };
         let Some(sf) = scene.surface(&hit, &ray) else { return Gbuf::EMPTY };
         let Some(material) = scene.material(sf.material) else { return Gbuf::EMPTY };
+        if let crate::integrator::Visit::PassThrough = crate::integrator::visit(scene, hit.prim, 0, passes) {
+            passes += 1;
+            ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+            continue;
+        }
         if material.has_cutouts() && passes < 256 {
             let opacity = material.opacity(sf.uv, &scene.textures);
             if opacity < 1.0 && sampler.next1() >= opacity {
@@ -610,7 +615,7 @@ fn shade_stage(
                 *resv = Resv::EMPTY;
             }
             let gpx = grow.get_mut(x * groups..(x + 1) * groups).unwrap_or_default();
-            add_sample(px, gpx, s, l, camera.white_balance(), &f, ndc, previous, &scene.object_motion, w, h);
+            add_sample(px, gpx, s, l, camera.white_balance(), &f, ndc, previous, scene, w, h);
         }
     });
 }

@@ -51,7 +51,7 @@ pub use medium::{Field, Grid, Medium, MediumError};
 pub use render::{Film, LightGroupImage, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, relative_mse, render_image};
 pub use restir::{RestirMode, RestirSettings};
 pub use sampling::{AdaptiveSampling, BucketOrder, Tile};
-pub use scene::{LightLink, LightLinks, LinkCap, Scene, SceneBuilder, SceneError};
+pub use scene::{LightLink, LightLinks, LinkCap, ObjectVisibility, Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
 
 #[cfg(test)]
@@ -72,3 +72,5 @@ mod sampling_tests;
 mod tests;
 #[cfg(test)]
 mod uniform_golden_tests;
+#[cfg(test)]
+mod visibility_tests;

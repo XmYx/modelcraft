@@ -40,6 +40,9 @@ impl Side {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CrossVertex {
     pub pos: DVec3,
+    /// The mesh whose edge makes the crossing, and that edge.
+    pub side: Side,
+    pub edge: u32,
 }
 
 /// One piece of the intersection curve: the segment where triangle `tri[0]` of A meets triangle
@@ -84,7 +87,10 @@ impl Grid {
     }
 }
 
-pub(crate) fn arrange(a: &Solid, b: &Solid, base: u32, limits: &Limits) -> Result<Arrangement, BoolError> {
+/// Find where `a` and `b` cross. With `skip_shared` the two are parts of one mesh numbered alike,
+/// and a pair of triangles that share a vertex is taken to meet only there (the faces around a
+/// selection's border touch along it; they do not cross).
+pub(crate) fn arrange(a: &Solid, b: &Solid, base: u32, limits: &Limits, skip_shared: bool) -> Result<Arrangement, BoolError> {
     // The region where both meshes' boxes overlap bounds the grid.
     let bounds = |s: &Solid| {
         s.boxes.iter().fold(([i64::MAX; 3], [i64::MIN; 3]), |(lo, hi), (l, h)| {
@@ -178,6 +184,9 @@ pub(crate) fn arrange(a: &Solid, b: &Solid, base: u32, limits: &Limits) -> Resul
                         if out.pairs_tested > limits.max_pairs {
                             return Err(BoolError::TooLarge("too many triangle pairs overlap".into()));
                         }
+                        if skip_shared && a.tris[ta as usize].iter().any(|v| b.tris[tb as usize].contains(v)) {
+                            continue;
+                        }
                         test_pair(a, b, ta, tb, base, &mut out, &mut vertex_of)?;
                     }
                 }
@@ -220,7 +229,7 @@ fn test_pair(
                 None => {
                     let (pos, s) = crossing_position(solid, other, e0, e1, other_tri);
                     let id = base + out.verts.len() as u32;
-                    out.verts.push(CrossVertex { pos });
+                    out.verts.push(CrossVertex { pos, side, edge });
                     out.edge_points[side.index()].entry(edge).or_default().push((s, id));
                     vertex_of.insert(key, id);
                     id

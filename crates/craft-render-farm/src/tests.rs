@@ -140,8 +140,11 @@ fn films_are_checked_when_they_arrive() {
     film.diffuse[2] = [0.25, 0.5, 0.75];
     film.specular[7] = [1.5; 3];
     film.emission[14] = [4.0, 0.0, 1.0];
+    film.alpha[3] = 7.0;
+    film.object_id[2] = 42;
+    film.object_id[11] = u32::MAX;
     let bytes = encode_film(&film);
-    assert_eq!(bytes.len(), 16 + 15 * 108);
+    assert_eq!(bytes.len(), 16 + 15 * 116);
     assert_eq!(decode_film(&bytes).unwrap(), film);
     // Per-pixel sample counts (adaptive sampling) travel with the film; counts beyond the film's
     // samples, or more odd samples than samples, are refused.
@@ -149,8 +152,10 @@ fn films_are_checked_when_they_arrive() {
     adaptive.set_counts((0..15).map(|i| i % 10).collect(), (0..15).map(|i| (i % 10) / 2).collect()).unwrap();
     let back = decode_film(&encode_film(&adaptive)).unwrap();
     assert_eq!(back, adaptive);
+    assert_eq!((back.alpha[3], back.object_id[11], back.emission[14]), (7.0, u32::MAX, [4.0, 0.0, 1.0]));
     assert_eq!((back.count(3), back.odd_count(3), back.total_samples()), (3, 1, adaptive.total_samples()));
-    let counts_at = 16 + 15 * 100;
+    // The counts follow the twelve images (25 numbers, the alpha sum and the object ID a pixel).
+    let counts_at = 16 + 15 * 108;
     let mut greedy = encode_film(&adaptive);
     greedy[counts_at..counts_at + 4].copy_from_slice(&10u32.to_le_bytes());
     assert!(decode_film(&greedy).is_err());
@@ -174,7 +179,8 @@ fn films_are_checked_when_they_arrive() {
     poisoned.depth[2] = f32::NEG_INFINITY;
     let back = decode_film(&encode_film(&poisoned)).unwrap();
     assert_eq!((back.sum[0], back.depth[2]), ([0.0, 0.0, 1.0], 0.0));
-    // Light groups travel with their names; a film that lies about how many it has is refused.
+    // Light groups travel with their names, together with the counts, the light passes, alpha and
+    // object IDs; a film that lies about how many groups it has is refused.
     let mut grouped = film.clone();
     grouped.set_light_groups(&["key".to_string(), "rim é".to_string()]);
     grouped.light_groups[1].sum[3] = [0.5, 1.0, 2.0];
@@ -185,9 +191,11 @@ fn films_are_checked_when_they_arrive() {
     odd[3] = 2;
     grouped.set_counts(counts, odd).unwrap();
     let bytes = encode_film(&grouped);
-    assert_eq!(bytes.len(), 16 + (4 + 3) + (4 + 6) + 15 * (108 + 2 * 12));
+    assert_eq!(bytes.len(), 16 + (4 + 3) + (4 + 6) + 15 * (116 + 2 * 12));
     let back = decode_film(&bytes).unwrap();
     assert_eq!((back.count(3), back.odd_count(3), back.count(0)), (5, 2, 9));
+    assert_eq!((back.alpha[3], back.object_id[2], back.diffuse[2], back.light_groups[1].sum[3]), (7.0, 42, [0.25, 0.5, 0.75], [0.5, 1.0, 2.0]));
+    assert_eq!(back.light_groups[1].name, "rim é");
     assert_eq!(back, grouped);
     let mut lying = bytes.clone();
     lying[12..16].copy_from_slice(&3u32.to_le_bytes());
@@ -386,10 +394,17 @@ fn a_node_survives_a_rude_visitor() {
     let film = with_nodes(vec![cpu()], TOKEN, |nodes| {
         // Somebody connects and sends something else, then somebody asks to render before
         // sending a scene; the node drops them and serves the coordinator that comes next.
+        // Bounded: a protocol mismatch fails the test instead of hanging it.
+        let bounded = |s: &std::net::TcpStream| {
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            s.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
+        };
         let mut visitor = std::net::TcpStream::connect(&nodes[0]).unwrap();
+        bounded(&visitor);
         visitor.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
         drop(visitor);
         let mut early = std::net::TcpStream::connect(&nodes[0]).unwrap();
+        bounded(&early);
         Message::Hello { version: crate::wire::VERSION, token: TOKEN.to_vec() }.write(&mut early).unwrap();
         let limits = Limits { job_bytes: 0, film_pixels: 0 };
         assert!(matches!(Message::read(&mut early, &limits).unwrap(), Message::Welcome { .. }));

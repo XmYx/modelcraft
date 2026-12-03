@@ -114,6 +114,8 @@ pub struct Features {
     pub position: Option<Vec3A>,
     /// The object (as the scene numbers them) the first surface belongs to, if any.
     pub object: Option<u32>,
+    /// The camera ray's first hit is a holdout object: the sample adds no radiance and no alpha.
+    pub matte: bool,
     /// The path's radiance in three parts that add up to it, for the light passes.
     pub light: LightParts,
 }
@@ -167,6 +169,33 @@ pub(crate) fn via(depth: u32, route: Route) -> Route {
 pub(crate) fn diffuse_share(wide: Rgb, narrow: Rgb) -> Rgb {
     let sum = wide + narrow;
     Vec3A::select(sum.cmpgt(Vec3A::ZERO), (wide / sum.max(Vec3A::splat(1e-30))).clamp(Vec3A::ZERO, Vec3A::ONE), Vec3A::ONE)
+}
+
+/// What a path does at a triangle hit of the object `vis` describes, before it shades it.
+pub(crate) enum Visit {
+    /// The ray does not see the object: go on past it.
+    PassThrough,
+    /// A holdout seen by the camera ray: the sample ends with no radiance.
+    Matte,
+    Shade,
+}
+
+/// [`Visit`] for a ray at path depth `depth` (0: the camera ray), after `passes` objects and
+/// cut-outs were passed through (at most 256 are; then the surface is seen).
+#[inline]
+pub(crate) fn visit(scene: &Scene, prim: u32, depth: u32, passes: u32) -> Visit {
+    if scene.object_visibility.is_empty() {
+        return Visit::Shade;
+    }
+    let vis = scene.visibility_of_triangle(prim);
+    let seen = if depth == 0 { vis.camera } else { vis.secondary };
+    if !seen && passes < 256 {
+        Visit::PassThrough
+    } else if depth == 0 && vis.matte {
+        Visit::Matte
+    } else {
+        Visit::Shade
+    }
 }
 
 /// Radiance arriving along `ray` (one path).
@@ -349,6 +378,26 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         let Some(material) = scene.material(sf.material) else { break };
         if let Some(sigma) = medium {
             throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
+        }
+        match visit(scene, hit.prim, depth, passes) {
+            Visit::PassThrough => {
+                passes += 1;
+                ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                continue;
+            }
+            Visit::Matte => {
+                features = Features {
+                    albedo: Vec3A::from(material.base_color),
+                    normal: sf.frame.n,
+                    depth: hit.t,
+                    position: Some(sf.p),
+                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    matte: true,
+                    ..Features::default()
+                };
+                return (Vec3A::ZERO, features);
+            }
+            Visit::Shade => {}
         }
         if material.has_cutouts() && passes < 256 {
             let opacity = material.opacity(sf.uv, &scene.textures);
