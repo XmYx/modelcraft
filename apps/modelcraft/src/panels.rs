@@ -37,7 +37,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 ui.menu_button(tl!("Open Recent"), |ui| {
                     if app.recent.is_empty() {
-                        ui.label(RichText::new(tl!("No recent files")).color(theme::TEXT_DIM));
+                        ui.label(RichText::new(tl!("No recent files")).color(theme::text_dim()));
                     }
                     for r in app.recent.clone() {
                         if ui.button(&r).clicked() {
@@ -197,7 +197,7 @@ fn tab(ui: &mut egui::Ui, on: bool, label: String, tip: String) -> bool {
 
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::PANEL_DEEP).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
+    egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
         ui.horizontal(|ui| {
             for ws in crate::dock::WORKSPACES {
                 let a = Action::Workspace(ws);
@@ -314,7 +314,7 @@ pub(crate) fn range_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::Rang
 
 pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
         ui.horizontal(|ui| match app.workspace {
             Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
                 crate::create_menu::workspace_strip(app, ui);
@@ -385,7 +385,7 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             }
             Workspace::Sculpt => {
-                ui.label(RichText::new(actions::brush_label(app.brush.kind)).color(theme::ACCENT).strong());
+                ui.label(RichText::new(actions::brush_label(app.brush.kind)).color(theme::accent()).strong());
                 ui.separator();
                 ui.label(tl!("Radius"));
                 let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
@@ -418,16 +418,16 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
 
 pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let tris = app.doc.triangle_count();
-    egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(theme::PANEL_DEEP).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
+    egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
         ui.horizontal(|ui| {
-            let status = ui.label(RichText::new(&app.status).color(theme::TEXT));
+            let status = ui.label(RichText::new(&app.status).color(theme::text()));
             ui.ctx().accesskit_node_builder(status.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if let Some(hint) = crate::tool_hints::hint(app) {
                 ui.separator();
-                ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(hint).color(theme::text_dim()).small());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let dim = |s: String| RichText::new(s).color(theme::TEXT_DIM).small();
+                let dim = |s: String| RichText::new(s).color(theme::text_dim()).small();
                 let ft: Vec<f32> = app.frame_times.iter().copied().collect();
                 if !ft.is_empty() {
                     let mean = ft.iter().sum::<f32>() / ft.len() as f32;
@@ -472,7 +472,7 @@ pub fn dock_panel(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         // The tab above names the panel; the header shows the name while it has keyboard focus
         // (F6 lands here), so the focus is visible.
         if resp.has_focus() {
-            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, p.label().to_uppercase(), egui::FontId::proportional(11.0), theme::ACCENT);
+            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, p.label().to_uppercase(), egui::FontId::proportional(11.0), theme::accent());
         }
         let menu = ui.menu_button("...", |ui| {
             for (m, l) in [
@@ -526,7 +526,7 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
     let blue = Color32::from_rgb(120, 180, 240);
     match &o.kind {
         ObjectKind::Group => {
-            p.rect_stroke(rect.shrink(2.0), 1.0, egui::Stroke::new(1.2, theme::TEXT_DIM), egui::StrokeKind::Inside);
+            p.rect_stroke(rect.shrink(2.0), 1.0, egui::Stroke::new(1.2, theme::text_dim()), egui::StrokeKind::Inside);
         }
         ObjectKind::Mesh { steps, .. } => {
             let pts = vec![c + egui::vec2(0.0, -5.0), c + egui::vec2(5.0, 0.0), c + egui::vec2(0.0, 5.0), c + egui::vec2(-5.0, 0.0)];
@@ -699,8 +699,8 @@ pub(crate) fn commit_edit(app: &mut ModelApp, resp: &egui::Response, preview: im
 pub(crate) fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f32) -> Vec<egui::Response> {
     let mut out = Vec::new();
     ui.horizontal(|ui| {
-        ui.add_sized([62.0, 18.0], egui::Label::new(RichText::new(label).color(theme::TEXT_DIM)));
-        for (axis, c, val) in [("X", theme::AXIS_X, &mut v.x), ("Y", theme::AXIS_Y, &mut v.y), ("Z", theme::AXIS_Z, &mut v.z)] {
+        ui.add_sized([62.0, 18.0], egui::Label::new(RichText::new(label).color(theme::text_dim())));
+        for (axis, c, val) in [("X", theme::axis_x(), &mut v.x), ("Y", theme::axis_y(), &mut v.y), ("Z", theme::axis_z(), &mut v.z)] {
             ui.label(RichText::new(axis).color(c).small());
             let r = ui.add_sized([58.0, 18.0], egui::DragValue::new(val).speed(speed).max_decimals(3));
             set_name(ui, &r, format!("{label} {axis}"));
@@ -733,10 +733,11 @@ impl KeyPaths {
 pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mut Vec3, speed: f32) -> Vec<egui::Response> {
     let mut out = Vec::new();
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).color(theme::TEXT_DIM));
+        ui.label(RichText::new(label).color(theme::text_dim()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for (i, (axis, c, val)) in [("X", theme::AXIS_X, &mut v.x), ("Y", theme::AXIS_Y, &mut v.y), ("Z", theme::AXIS_Z, &mut v.z)].into_iter().enumerate()
+            for (i, (axis, c, val)) in
+                [("X", theme::axis_x(), &mut v.x), ("Y", theme::axis_y(), &mut v.y), ("Z", theme::axis_z(), &mut v.z)].into_iter().enumerate()
             {
                 let name = format!("{label} {axis}");
                 let path = paths.path(i);
@@ -771,14 +772,14 @@ fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
 fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let Some(id) = app.active() else {
-        ui.label(RichText::new(tl!("Nothing selected.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Nothing selected.")).color(theme::text_dim()));
         return;
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
     ui.horizontal(|ui| {
         kind_badge(ui, &obj);
         ui.label(RichText::new(&obj.name).strong());
-        ui.label(RichText::new(tl!(obj.kind.type_name())).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!(obj.kind.type_name())).color(theme::text_dim()).small());
     });
     crate::properties_pages::tabs(app, ui);
     if crate::properties_pages::shows(app, crate::properties_pages::Page::Basic) {
@@ -844,7 +845,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
                             );
                         });
                     }
-                    ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::TEXT_DIM).small());
+                    ui.label(RichText::new(tl!("Shows its first mesh child subdivided. Edit the child; the cage follows.")).color(theme::text_dim()).small());
                 });
             }
             ObjectKind::Array { array } => {
@@ -908,7 +909,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(tl!("Material")).default_open(false).show(ui, |ui| {
         if obj.material.graph.is_some() {
             // The graph's surface node decides these where it renders; say so where they are.
-            ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::TEXT_DIM));
+            ui.label(RichText::new(tl!("This material has a node graph: its surface node sets the render's colour, metallic, roughness and emission. Edit them in Material Nodes.")).color(theme::text_dim()));
         }
         let mut m = obj.material.clone();
         let mut rgb = [m.base_color[0], m.base_color[1], m.base_color[2]];
@@ -938,7 +939,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
         crate::material_ui::rows(app, ui, id, &obj);
         ui.horizontal(|ui| {
             ui.label(tl!("MaterialCraft link"));
-            ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::TEXT_DIM));
+            ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::text_dim()));
             if ui.button(tl!("Link .mcmat…")).clicked()
                 && let Some(p) = rfd::FileDialog::new().add_filter("MaterialCraft", &["mcmat"]).pick_file()
             {
@@ -996,10 +997,10 @@ fn history(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             ObjectKind::Mesh { source: Source::Primitive { primitive }, .. } => crate::tlf!("Source: {shape}", shape = primitive.kind().replace('_', " ")),
             _ => tl!("Source: stored mesh"),
         };
-        ui.label(RichText::new(base).color(theme::TEXT_DIM));
+        ui.label(RichText::new(base).color(theme::text_dim()));
         let steps = obj.steps().to_vec();
         if steps.is_empty() {
-            ui.label(RichText::new(tl!("No steps yet: edit components to build history.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("No steps yet: edit components to build history.")).color(theme::text_dim()).small());
         }
         let mut remove = None;
         for (i, step) in steps.iter().enumerate() {
@@ -1198,14 +1199,14 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
     let done = app.doc.undo.labels();
     let undone = app.doc.undo.redo_labels();
     if done.is_empty() && undone.is_empty() {
-        ui.label(RichText::new(tl!("Nothing to undo yet.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Nothing to undo yet.")).color(theme::text_dim()));
         return;
     }
     let mut target: Option<isize> = None;
     let n = done.len();
     let first = n.saturating_sub(200);
     if first > 0 {
-        ui.label(RichText::new(crate::tlf!("{count} earlier steps", count = first)).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(crate::tlf!("{count} earlier steps", count = first)).color(theme::text_dim()).small());
     }
     for (i, l) in done.iter().enumerate().skip(first) {
         let r = ui.add(egui::Button::selectable(i + 1 == n, format!("{}. {}", i + 1, l)).frame_when_inactive(false));
@@ -1215,7 +1216,7 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     }
     for (k, l) in undone.iter().enumerate() {
-        let r = ui.add(egui::Button::selectable(false, RichText::new(format!("{}. {}", n + k + 1, l)).color(theme::TEXT_DIM)).frame_when_inactive(false));
+        let r = ui.add(egui::Button::selectable(false, RichText::new(format!("{}. {}", n + k + 1, l)).color(theme::text_dim())).frame_when_inactive(false));
         set_name(ui, &r, crate::tlf!("Undone step {n}: {name}", n = n + k + 1, name = l));
         if r.clicked() {
             target = Some((n + k + 1) as isize);
@@ -1288,7 +1289,7 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
     crate::sculpt_ui::brush_options(app, ui);
     ui.add_space(6.0);
-    ui.label(RichText::new(tl!("Ctrl inverts, Shift smooths. Pen pressure scales strength (and size when enabled).")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("Ctrl inverts, Shift smooths. Pen pressure scales strength (and size when enabled).")).color(theme::text_dim()).small());
     if app.doc.sculpt.is_some() && app.brush.kind == BrushKind::Mask {
         ui.horizontal_wrapped(|ui| {
             use modelcraft_engine::MaskOp as M;
@@ -1341,7 +1342,6 @@ pub struct Palette {
 }
 
 pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
-    crate::keys::dialog(app, ctx);
     crate::render_view::show(app, ctx);
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
@@ -1399,7 +1399,7 @@ fn save_prompt(app: &mut ModelApp, ctx: &egui::Context) {
     let name = app.doc.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tl!("Untitled"));
     egui::Window::new(tl!("Save changes?")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         ui.label(crate::tlf!("{file} has changes that are not saved.", file = name));
-        ui.label(RichText::new(tl!("The crash journal keeps them until you choose.")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("The crash journal keeps them until you choose.")).color(theme::text_dim()).small());
         ui.horizontal(|ui| {
             let save = ui.button(tl!("Save"));
             if !ui.memory(|m| m.focused().is_some()) {
@@ -1466,7 +1466,7 @@ fn palette(app: &mut ModelApp, ctx: &egui::Context) {
                             run = Some(*a);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(keys.as_str()).color(theme::TEXT_DIM).small());
+                            ui.label(RichText::new(keys.as_str()).color(theme::text_dim()).small());
                         });
                     });
                 }

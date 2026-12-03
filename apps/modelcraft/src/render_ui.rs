@@ -392,7 +392,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             let [w, h] = c.output_size();
             ui.label(
                 RichText::new(crate::tlf!("{count} frames, each {width} by {height} pixels", count = c.frames().len(), width = w, height = h))
-                    .color(theme::TEXT_DIM),
+                    .color(theme::text_dim()),
             );
         }
         Category::Save => {
@@ -473,7 +473,9 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             }
         }
         Category::Passes => {
-            ui.label(RichText::new(tl!("An EXR file keeps these as layers next to the picture. A PNG holds the picture only.")).color(theme::TEXT_DIM).small());
+            ui.label(
+                RichText::new(tl!("An EXR file keeps these as layers next to the picture. A PNG holds the picture only.")).color(theme::text_dim()).small(),
+            );
             let enabled = c.format == OutputFormat::Exr;
             let before = c.passes.clone();
             for pass in Pass::ALL.into_iter().filter(|p| *p != Pass::Beauty) {
@@ -491,7 +493,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                 app.run(Command::Stage(StageCommand::SetRenderSettings { config: c.sanitized() }));
             }
             if !enabled {
-                ui.label(RichText::new(tl!("Choose the EXR format on the Save page to keep passes.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("Choose the EXR format on the Save page to keep passes.")).color(theme::text_dim()).small());
             }
         }
         Category::Region => {
@@ -512,7 +514,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                         commit(app, &resp, c);
                     });
                 }
-                ui.label(RichText::new(tl!("The whole picture is rendered; the saved picture is cut to the region.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("The whole picture is rendered; the saved picture is cut to the region.")).color(theme::text_dim()).small());
             }
         }
         Category::Quality => {
@@ -527,9 +529,11 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                 set_name(ui, &r, tl!("Brightest indirect sample"));
                 commit(app, &r, c);
             });
-            ui.label(RichText::new(tl!("0 leaves indirect light unbounded; a limit removes bright specks.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("0 leaves indirect light unbounded; a limit removes bright specks.")).color(theme::text_dim()).small());
             ui.label(
-                RichText::new(tl!("These are used for frames written to files. The Render View has its own, lighter settings.")).color(theme::TEXT_DIM).small(),
+                RichText::new(tl!("These are used for frames written to files. The Render View has its own, lighter settings."))
+                    .color(theme::text_dim())
+                    .small(),
             );
         }
         Category::Frames => {
@@ -556,7 +560,7 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
                 set_name(ui, &bar, crate::tlf!("Frame render progress: {done} of {total} frames", done = done, total = total));
             }
             for p in app.render_ui.written.iter().rev().take(5) {
-                ui.label(RichText::new(p.display().to_string()).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(p.display().to_string()).color(theme::text_dim()).small());
             }
         }
     }
@@ -592,7 +596,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 });
             });
             ui.separator();
-            let line = ui.label(RichText::new(&app.render_ui.state).color(theme::TEXT));
+            let line = ui.label(RichText::new(&app.render_ui.state).color(theme::text()));
             ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
             let layer = ui.layer_id();
             app.render_ui.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);

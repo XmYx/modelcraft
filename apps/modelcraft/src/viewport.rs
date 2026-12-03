@@ -228,6 +228,11 @@ fn preset_label(p: ViewPreset) -> String {
 fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     let id = egui::Id::unique(("viewport", i));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
+    // The active view is the window's document canvas for the craft-ui runtime: its keys stay
+    // ModelCraft's shortcuts while it or nothing has the focus.
+    if i == app.active_view {
+        crate::framework::host_canvas(ui.ctx(), id);
+    }
     let label = view_label(app, i);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, &label));
     publish_objects(app, ui, resp.id);
@@ -999,7 +1004,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
     g.set_look(look);
-    if let Some(tex) = g.draw(i, size, cam.view_proj(aspect), cam.eye(), theme::VIEWPORT_BG, &specs, &lines, &overlay, &hair) {
+    if let Some(tex) = g.draw(i, size, cam.view_proj(aspect), cam.eye(), theme::viewport_bg(), &specs, &lines, &overlay, &hair) {
         ui.painter_at(rect).image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
 }
@@ -1155,7 +1160,7 @@ fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item],
     for (id, m, w, _) in items {
         let Some(m) = m else { continue };
         let sel = app.selection.contains(id);
-        let c = if sel { theme::SELECT } else { theme::TEXT_DIM };
+        let c = if sel { theme::select() } else { theme::text_dim() };
         for e in 0..(m.edge_count() as u32).min(30_000).min(budget as u32) {
             budget = budget.saturating_sub(1);
             let (a, b) = m.edge_vertices(e);
@@ -1169,7 +1174,7 @@ fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item],
         egui::Align2::RIGHT_BOTTOM,
         tl!("Wireframe preview (no GPU)"),
         egui::FontId::proportional(11.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
 }
 
@@ -1186,7 +1191,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         painter.rect_stroke(
             rect.shrink(0.5),
             0.0,
-            Stroke::new(1.0, if resp.has_focus() { theme::ACCENT } else { Color32::from_rgb(70, 74, 80) }),
+            Stroke::new(1.0, if resp.has_focus() { theme::accent() } else { Color32::from_rgb(70, 74, 80) }),
             egui::StrokeKind::Inside,
         );
     }
@@ -1209,7 +1214,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
             if let Some(p) = to_screen(&cam, rect, w.transform_point3(m.position(v))) {
                 let sel = vertex_mode && app.components.contains(&v);
                 let color = if sel {
-                    theme::SELECT
+                    theme::select()
                 } else if weight > 0.0 {
                     crate::soft_ui::weight_color(weight)
                 } else {
@@ -1235,7 +1240,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     {
         let r = Rect::from_two_pos(*start, cur);
         painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(232, 138, 60, 28));
-        painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
     }
     if app.workspace.models() {
         gizmo(app, &painter, i, rect);
@@ -1246,30 +1251,30 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         let w = app.doc.scene.world_matrix(st.object);
         let pts: Vec<Pos2> = st.maker.curve_points().filter_map(|p| to_screen(&cam, rect, w.transform_point3(p))).collect();
         if pts.len() > 1 {
-            painter.add(egui::Shape::line(pts, Stroke::new(1.5, theme::ACCENT)));
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, theme::accent())));
         }
     }
     if app.workspace == Workspace::Sculpt
         && app.sculpt_groups.tool == crate::sculpt_groups_ui::RegionTool::Brush
         && let Some(at) = resp.hover_pos()
     {
-        let col = if app.brush.kind == BrushKind::Mask { Color32::from_rgb(110, 160, 255) } else { theme::ACCENT };
+        let col = if app.brush.kind == BrushKind::Mask { Color32::from_rgb(110, 160, 255) } else { theme::accent() };
         let on_surface = sculpt_hit(app, &cam, rect, at).is_some();
-        painter.circle_stroke(at, app.brush_px, Stroke::new(if on_surface { 1.5 } else { 1.0 }, if on_surface { col } else { theme::TEXT_DIM }));
+        painter.circle_stroke(at, app.brush_px, Stroke::new(if on_surface { 1.5 } else { 1.0 }, if on_surface { col } else { theme::text_dim() }));
         painter.circle_filled(at, 1.5, col);
         if app.brush.symmetry.x {
             painter.text(at + egui::vec2(app.brush_px + 4.0, -8.0), egui::Align2::LEFT_TOP, "X", egui::FontId::proportional(10.0), col);
         }
     }
     if app.doc.sculpt.is_none() && app.workspace == Workspace::Sculpt {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::TEXT_DIM);
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::text_dim());
     }
 }
 
 fn axis_triad(painter: &egui::Painter, cam: &Camera, rect: Rect) {
     let o = rect.left_bottom() + egui::vec2(34.0, -34.0);
     let view = cam.view();
-    for (ax, c, n) in [(Vec3::X, theme::AXIS_X, "X"), (Vec3::Y, theme::AXIS_Y, "Y"), (Vec3::Z, theme::AXIS_Z, "Z")] {
+    for (ax, c, n) in [(Vec3::X, theme::axis_x(), "X"), (Vec3::Y, theme::axis_y(), "Y"), (Vec3::Z, theme::axis_z(), "Z")] {
         let v = view.transform_vector3(ax);
         let e = o + egui::vec2(v.x, -v.y) * 22.0;
         painter.line_segment([o, e], Stroke::new(2.0, c));
@@ -1289,7 +1294,7 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
         Some(Drag { kind: DragKind::Gizmo { handle, .. }, .. }) => Some(*handle),
         _ => None,
     };
-    let cols = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z];
+    let cols = [theme::axis_x(), theme::axis_y(), theme::axis_z()];
     let axes = match &app.drag {
         Some(Drag { kind: DragKind::Gizmo { axes, .. }, .. }) => *axes,
         _ => crate::snap_ui::gizmo_axes(app),
