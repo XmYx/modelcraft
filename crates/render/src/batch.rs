@@ -5,17 +5,17 @@
 //! serves the app and `modelcraft-cli render --frames`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use craft_render_core::integrator::IntegratorSettings;
-use craft_render_core::{DenoiseMode, Film, RenderSettings, Renderer};
-use craft_render_gpu::{GpuContext, GpuRenderer};
+use craft_render_core::{DenoiseMode, Film, RenderSettings};
+use craft_render_gpu::{GpuContext, GpuOptions};
 use modelcraft_scene::stage::RenderConfig;
 use modelcraft_scene::{Evaluator, Scene};
 
 use crate::camera::Camera;
+use crate::drive::{Plan, Rendered, adaptive_of, drive};
 use crate::output::{self, Picture};
 use crate::trace::{ExportOptions, Lighting, export_builder, export_camera};
 
@@ -38,40 +38,19 @@ pub fn render_film(
     device: Device,
     cancel: &AtomicBool,
 ) -> Result<(Film, String), String> {
+    let done = render_planned(scene, settings, &Plan::samples(samples), device, cancel)?;
+    let label = done.label();
+    Ok((done.film, label))
+}
+
+/// Render a scene as `plan` says (time limit, buckets) with the device asked for.
+pub fn render_planned(scene: craft_render_core::Scene, settings: RenderSettings, plan: &Plan, device: Device, cancel: &AtomicBool) -> Result<Rendered, String> {
     let gpu = match device {
         Device::Cpu => None,
         Device::Gpu => Some(GpuContext::new().ok_or("no graphics card is available; use the processor instead")?),
         Device::Auto => GpuContext::new().filter(|c| !c.caps.software),
     };
-    if let Some(ctx) = gpu {
-        let attempt = (|| -> Result<(Film, String), String> {
-            let mut r = GpuRenderer::new(&ctx, &scene, settings).map_err(|e| e.to_string())?;
-            while r.samples() < samples && !cancel.load(Ordering::Relaxed) {
-                let n = r.samples().clamp(1, 64).min(samples - r.samples());
-                r.render(&ctx, n).map_err(|e| e.to_string())?;
-            }
-            if r.samples() == 0 {
-                return Err("cancelled".into());
-            }
-            Ok((r.film(&ctx).map_err(|e| e.to_string())?, format!("GPU: {}", ctx.caps.adapter)))
-        })();
-        match attempt {
-            Ok(done) => return Ok(done),
-            Err(e) if device == Device::Gpu || e == "cancelled" => return Err(e),
-            Err(e) => log::warn!("the GPU could not render this ({e}); using the CPU"),
-        }
-    }
-    let mut r = Renderer::new(Arc::new(scene), settings).map_err(|e| e.to_string())?;
-    while r.film().samples < samples {
-        let n = r.film().samples.clamp(1, 16).min(samples - r.film().samples);
-        if !r.render(n, cancel) {
-            break;
-        }
-    }
-    if r.film().samples == 0 {
-        return Err("cancelled".into());
-    }
-    Ok((r.film().clone(), format!("CPU: {} threads", std::thread::available_parallelism().map_or(1, usize::from))))
+    drive(scene, settings, plan, gpu.as_ref(), GpuOptions::default(), device == Device::Auto, cancel, None)
 }
 
 /// What a queue renders: the project as it was when the queue started.
@@ -129,18 +108,24 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         let mut before = job.scene.clone();
         before.set_frame(f64::from(frame) - 1.0);
         let previous_camera = Some(export_camera(&before, &job.viewport, &options));
-        let mut settings = RenderSettings { width: config.width, height: config.height, previous_camera, ..RenderSettings::default() };
+        let mut settings =
+            RenderSettings { width: config.width, height: config.height, previous_camera, adaptive: adaptive_of(&config), ..RenderSettings::default() };
         settings.integrator = IntegratorSettings {
             max_depth: config.bounces,
             max_bounces_by_lobe: config.lobe_bounces,
             clamp_indirect: config.clamp,
             ..IntegratorSettings::default()
         };
-        let (film, label) = match render_film(built, settings, config.samples, job.device, cancel) {
+        let done = match render_planned(built, settings, &Plan::of(&config), job.device, cancel) {
             Ok(done) => done,
             Err(e) if e == "cancelled" => break,
             Err(e) => return Err(format!("frame {frame}: {e}")),
         };
+        if done.time_limit_hit {
+            log::info!("frame {frame}: the time limit stopped the render at {} samples", done.film.samples);
+        }
+        let label = done.label();
+        let film = done.film;
         let filtered = if config.denoise { film.denoise(DenoiseMode::Nfor).ok() } else { None };
         let path = if job.write {
             let path = output::numbered(Path::new(&config.output), frame, config.format);
