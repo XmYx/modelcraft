@@ -145,7 +145,10 @@ fn a_fracture_seeded_at_points_splits_into_piece_objects_in_one_step() {
         let w = world_centre(&mut d, c);
         let local = world_fracture.inverse().transform_point3(w);
         assert!(local.cmpge(lo - Vec3::splat(1e-3)).all() && local.cmple(hi + Vec3::splat(1e-3)).all(), "{local}");
-        assert!(d.scene.get(c).unwrap().transform.translation.length() > 1e-3 || patches.len() == 1, "origin at the piece's centre");
+        // Each piece's own points are centred on its origin (the transform carries the place).
+        let own = d.eval.evaluate(&d.scene, c).mesh;
+        let mean = own.positions().iter().copied().sum::<Vec3>() / own.vertex_count().max(1) as f32;
+        assert!(mean.length() < 1e-3, "origin at the piece's centre: {mean}");
     }
     d.execute(Command::Undo).unwrap();
     assert!(d.scene.get(group).is_none());
