@@ -14,6 +14,7 @@ mod anim_ui;
 #[cfg(test)]
 mod anim_ui_tests;
 mod app;
+mod appearance;
 mod args;
 mod assets_ui;
 #[cfg(test)]
@@ -30,6 +31,9 @@ mod bake_ui;
 mod bake_ui_tests;
 #[cfg(test)]
 mod bake_vector_ui_tests;
+mod bevel_ui;
+#[cfg(test)]
+mod bevel_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
@@ -96,6 +100,7 @@ mod formula_modes_ui;
 mod formula_modes_ui_tests;
 #[cfg(test)]
 mod fracture_ui_tests;
+mod framework;
 mod generator_ui;
 #[cfg(test)]
 mod generator_ui_tests;
@@ -113,6 +118,8 @@ mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+#[cfg(test)]
+mod ik_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
@@ -130,6 +137,8 @@ mod links_ui_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 mod material_ui;
+#[cfg(test)]
+mod matgraph_canvas_ui_tests;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
@@ -140,6 +149,8 @@ mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
+#[cfg(test)]
+mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
@@ -186,7 +197,13 @@ mod procedural_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
+mod properties_pages;
+#[cfg(test)]
+mod properties_pages_tests;
 mod radial;
+mod reference_image;
+#[cfg(test)]
+mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
 mod render_ui;
@@ -244,7 +261,12 @@ mod sculpt_split_ui_tests;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
+mod sequencer_ui;
+#[cfg(test)]
+mod sequencer_ui_tests;
 mod shelf;
+#[cfg(test)]
+mod shell_ui_tests;
 mod shot_state;
 #[cfg(test)]
 mod sim_force_ui_tests;
@@ -333,7 +355,7 @@ mod wireframe_ui_tests;
 use args::{Cli, Launch};
 
 /// Reverse-DNS app id: Linux `.desktop` file, hicolor icon name and Wayland app id.
-const APP_ID: &str = "ai.storyteller.modelcraft";
+pub const APP_ID: &str = "ai.storyteller.modelcraft";
 
 fn main() -> eframe::Result {
     let cli = match args::parse(std::env::args().skip(1)) {

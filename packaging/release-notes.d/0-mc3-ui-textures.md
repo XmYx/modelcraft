@@ -1,0 +1,1 @@
+- Viewport: materials with an image or other base-colour map show it as a texture, and Create ▸ Reference Image… stands a picture in the scene to model against.

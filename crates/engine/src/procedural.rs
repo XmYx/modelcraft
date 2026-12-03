@@ -77,7 +77,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "set_generator",
-        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell} | {gen: wireframe, atom_radius, bond_radius, sides, atoms, bonds} | {gen: nurbs, shape, surface, tolerance}",
+        "Change a generator: id, generator {gen: connect, weld} | {gen: thicken, amount, direction} | {gen: reduce, ratio} | {gen: boolean, op} | {gen: fracture, pieces, seed, gap} | {gen: text, text, font, size, depth, letter_spacing, line_spacing, align: left|center|right, bevel? {width, segments, shape: chamfer|round, ends: both|start|end}} | {gen: metaballs, threshold, cell} | {gen: volume, blend: union|subtract|intersect, smooth, cell} | {gen: wireframe, atom_radius, bond_radius, sides, atoms, bonds} | {gen: nurbs, shape, surface, tolerance}",
     ),
     ("set_nurbs_point", "Move a NURBS object's control point: id, index (row-major, u then v), position [x, y, z], weight"),
     ("insert_nurbs_knot", "Insert a knot into a NURBS object, keeping its shape: id, direction (u or v), at (0 to 1)"),

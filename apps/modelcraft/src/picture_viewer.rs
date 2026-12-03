@@ -154,7 +154,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         |ui| {
             let v = &mut app.pictures;
             if v.history.is_empty() {
-                let r = ui.label(RichText::new(tl!("No pictures yet. Finished renders appear here.")).color(theme::TEXT_DIM));
+                let r = ui.label(RichText::new(tl!("No pictures yet. Finished renders appear here.")).color(theme::text_dim()));
                 ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
             }
             ui.horizontal_top(|ui| {
@@ -202,7 +202,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     });
                     ui.label(
                         RichText::new(crate::tlf!("{count} pictures, {mb} MB kept", count = v.history.len(), mb = v.history.bytes() >> 20))
-                            .color(theme::TEXT_DIM)
+                            .color(theme::text_dim())
                             .small(),
                     );
                     // Counted once per picture, not every frame.
@@ -274,7 +274,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                             ),
                             None => tl!("The pictures differ in size, so they cannot be compared."),
                         };
-                        let r = ui.label(RichText::new(text).color(theme::TEXT));
+                        let r = ui.label(RichText::new(text).color(theme::text()));
                         ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
                     }
                     // The picture.
