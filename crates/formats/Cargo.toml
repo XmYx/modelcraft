@@ -26,6 +26,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 craft-mesh = { workspace = true }
 craft-zip = { workspace = true }
+craft-materialx = { workspace = true }
 craft-atomic = { workspace = true }
 chrono = { workspace = true }
 

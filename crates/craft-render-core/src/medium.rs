@@ -513,16 +513,16 @@ impl Volume {
 
 /// A small generator for the long, cheap sequences of numbers that tracking needs (a Weyl
 /// sequence through a mixing function). It is seeded from the path's own sampler, so renders stay
-/// repeatable.
-struct Rng(u32);
+/// repeatable. Subsurface walks ([`crate::subsurface`]) draw from it too.
+pub(crate) struct Rng(u32);
 
 impl Rng {
-    fn new(sampler: &mut Sampler) -> Rng {
+    pub(crate) fn new(sampler: &mut Sampler) -> Rng {
         let u = sampler.next2();
         Rng(hash_combine(u.x.to_bits(), u.y.to_bits()))
     }
     #[inline]
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9e37_79b9);
         (hash32(self.0) >> 8) as f32 * (1.0 / 16_777_216.0)
     }
