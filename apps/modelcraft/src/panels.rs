@@ -1006,6 +1006,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
         });
         crate::material_ui::rows(app, ui, id, &obj);
+        crate::displacement_ui::rows(app, ui, id, &obj);
         ui.horizontal(|ui| {
             ui.label(tl!("MaterialCraft link"));
             ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::text_dim()));

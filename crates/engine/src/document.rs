@@ -1152,6 +1152,7 @@ impl Document {
                 m.base_color = m.base_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
                 m.metallic = if m.metallic.is_finite() { m.metallic.clamp(0.0, 1.0) } else { 0.0 };
                 m.roughness = if m.roughness.is_finite() { m.roughness.clamp(0.0, 1.0) } else { 0.5 };
+                m.displacement = m.displacement.sanitized();
                 m.maps = m.maps.sanitized();
                 self.scene.edit(*id)?.material = m;
             }
