@@ -144,6 +144,8 @@ fn the_app_draws_a_smooth_cage_from_the_gpu_when_there_is_one() {
         patch_tint: false,
         uv_checker: false,
         roughness: 0.5,
+        metallic: 0.0,
+        emission: [0.0; 3],
         texture: None,
     };
     let cam = modelcraft_render::Camera::default();
