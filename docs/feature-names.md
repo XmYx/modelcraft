@@ -18,6 +18,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
+| Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
@@ -26,6 +27,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape, Cloth (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
+| Insert Part, Insert Part by Numbers, Tube, Tube along Selected Spline, Add Geometry | the reference sculpting app's insert-mesh and curve-tube brushes | Generic words; the reference brush names avoided | Use |
 | Topological symmetry, Find Pairs from the Selected Edge | symmetry from mesh connectivity | Generic geometry words | Use |
 | Hardness | brush focal shift | Generic | Use |
 | Spaced, Dots, Spray, Trail, Drag out (stroke modes) | freehand, dots, spray, lazy-mouse and drag-rectangle strokes | Generic words; "lazy" naming avoided | Use |
@@ -162,6 +164,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Rebuild Surface; Rebuild degree U, Rebuild degree V, Rebuild points U, Rebuild points V | a NURBS surface re-approximated to a chosen degree and point count | "Rebuild" is the plain word for making it again from its own points | Use |
 | Stitch Selected Surfaces | surfaces joined into one mesh without cracks | "Stitch" is the plain word for joining along an edge | Use |
 | NURBS Blend, Blend NURBS Surfaces, Blend Surfaces; This edge, Other edge, Nearest, U start, U end, V start, V end, Tension | a surface between two surfaces' edges, tangent to both | Generic geometry words ("blend" for a surface joining two others smoothly) | Use |
+| NURBS Fillet, Fillet NURBS Surfaces, Fillet Surfaces; Fillet radius, Round on this surface's back, Round on the other surface's back, Trim both back to the fillet | a rolling-ball round between two crossing surfaces, each trimmed back to it | Generic geometry words ("fillet" for a rounded join of two surfaces, a common engineering and drafting term) | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |

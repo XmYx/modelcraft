@@ -39,6 +39,8 @@ mod bridge_ui;
 mod bridge_ui_tests;
 #[cfg(test)]
 mod cage_ui_tests;
+#[cfg(test)]
+mod camera_view_tests;
 mod capture;
 mod capture_ui;
 #[cfg(test)]
@@ -282,6 +284,9 @@ mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
+mod sculpt_insert_ui;
+#[cfg(test)]
+mod sculpt_insert_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 #[cfg(test)]

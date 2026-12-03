@@ -1293,6 +1293,20 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         }
+        // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
+        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
+            ui.end_row();
+        }
+        for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {
+            let a = Action::Sculpt(crate::sculpt_groups_ui::SculptAction::Tool(t));
+            let keys = a.shortcut_text(app);
+            let tip = if keys.is_empty() { a.label() } else { format!("{} ({keys})", a.label()) };
+            let on = app.doc.sculpt.is_some() && app.sculpt_groups.tool == t;
+            if ui.add_sized([104.0, 22.0], egui::Button::selectable(on, t.label())).on_hover_text(tip).clicked() {
+                app.act(&ctx, a);
+            }
+        }
+        ui.end_row();
     });
     ui.add_space(6.0);
     egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {

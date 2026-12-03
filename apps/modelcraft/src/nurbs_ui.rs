@@ -117,6 +117,18 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, generator: &G
                 tension: f64::from(tension),
             }));
         }
+        // Fillet with the same other object: a rolling ball rounding where the two meet.
+        let key = egui::Id::unique(("nurbs-fillet", id.0));
+        let (mut radius, mut flip_a, mut flip_b, mut trim) =
+            ui.data(|d| d.get_temp::<(f32, bool, bool, bool)>(key)).unwrap_or((default_radius(app, id, other) as f32, false, false, true));
+        ui.horizontal(|ui| drag(ui, &mut radius, 0.01, 0.0001..=1000.0, tl!("Fillet radius")));
+        ui.checkbox(&mut flip_a, tl!("Round on this surface's back"));
+        ui.checkbox(&mut flip_b, tl!("Round on the other surface's back"));
+        ui.checkbox(&mut trim, tl!("Trim both back to the fillet"));
+        ui.data_mut(|d| d.insert_temp(key, (radius, flip_a, flip_b, trim)));
+        if ui.button(tl!("Fillet Surfaces")).clicked() {
+            app.run(Command::Procedural(ProceduralCommand::FilletNurbs { a: id, b: other, radius: f64::from(radius), flip_a, flip_b, trim }));
+        }
     }
     // Trims: each one listed, with a button that removes it.
     if !trims.is_empty() {
@@ -308,20 +320,24 @@ fn is_nurbs(app: &ModelApp, id: ObjectId) -> bool {
 pub enum NurbsAction {
     /// A surface between the two selected NURBS objects' nearest edges, tangent to both.
     Blend,
+    /// A rolling-ball fillet where the two selected NURBS objects meet, both trimmed back to it.
+    Fillet,
 }
 
 impl NurbsAction {
-    pub const ALL: [NurbsAction; 1] = [NurbsAction::Blend];
+    pub const ALL: [NurbsAction; 2] = [NurbsAction::Blend, NurbsAction::Fillet];
 
     pub fn label(self) -> String {
         match self {
             NurbsAction::Blend => tl!("Blend NURBS Surfaces"),
+            NurbsAction::Fillet => tl!("Fillet NURBS Surfaces"),
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
             NurbsAction::Blend => "nurbs.blend",
+            NurbsAction::Fillet => "nurbs.fillet",
         }
     }
 }
@@ -338,5 +354,38 @@ pub fn act(app: &mut ModelApp, a: NurbsAction) {
                 _ => app.status = tl!("Select two NURBS objects to blend between"),
             }
         }
+        NurbsAction::Fillet => {
+            let picked: Vec<ObjectId> = app.selection.iter().copied().filter(|o| is_nurbs(app, *o)).collect();
+            match picked.as_slice() {
+                [.., first, second] => {
+                    let (a, b) = (*first, *second);
+                    let radius = default_radius(app, a, b);
+                    app.run(Command::Procedural(ProceduralCommand::FilletNurbs { a, b, radius, flip_a: false, flip_b: false, trim: true }));
+                }
+                _ => app.status = tl!("Select two NURBS objects that meet to fillet between"),
+            }
+        }
+    }
+}
+
+/// A fillet radius in scale with two NURBS objects: a tenth of the smaller one's control-point
+/// extent, as placed.
+fn default_radius(app: &ModelApp, a: ObjectId, b: ObjectId) -> f64 {
+    let extent = |id: ObjectId| -> Option<f64> {
+        let o = app.doc.scene.get(id)?;
+        let ObjectKind::Generator { generator: Generator::Nurbs { surface, .. } } = &o.kind else { return None };
+        let m = app.doc.scene.world_matrix(id).as_dmat4();
+        let mut lo = glam::DVec3::splat(f64::INFINITY);
+        let mut hi = glam::DVec3::splat(f64::NEG_INFINITY);
+        for p in surface.points() {
+            let q = m.transform_point3(*p);
+            (lo, hi) = (lo.min(q), hi.max(q));
+        }
+        let size = (hi - lo).max_element();
+        (size.is_finite() && size > 0.0).then_some(size)
+    };
+    match (extent(a), extent(b)) {
+        (Some(x), Some(y)) => 0.1 * x.min(y),
+        _ => 0.1,
     }
 }
