@@ -6,7 +6,8 @@
 //! cube the surface passes through (at the mean of where the surface crosses the cube's edges,
 //! the "surface nets" construction of Gibson, 1998), and every grid edge that crosses the
 //! surface gives one quad joining the four cubes around it. The result keeps the volume and
-//! loses UVs, patches and anything thinner than a cell.
+//! loses UVs, patches and anything thinner than a cell; the history step
+//! (`modelcraft_scene::even_remesh_keeping_uvs`) transfers the UVs back from the source.
 
 use std::collections::HashMap;
 
