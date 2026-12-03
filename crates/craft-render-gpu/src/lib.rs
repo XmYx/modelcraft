@@ -208,6 +208,9 @@ struct Params {
     /// Media: how many, where their table starts in `words`, where the black-body table starts
     /// in `blob` and its rows (see media.wgsl).
     media: [u32; 4],
+    /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
+    /// four each), y how many objects have one (0: none moved).
+    motion: [u32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -585,7 +588,8 @@ impl GpuRenderer {
                     n2: n[2].to_array(),
                     prim: *i,
                     uv: scene.uvs.get(*i as usize).map_or([[0.0; 2]; 3], |t| t.map(|v| v.to_array())),
-                    pad: [0.0; 2],
+                    // The object the triangle belongs to, for object motion.
+                    pad: [f32::from_bits(scene.tri_object.get(*i as usize).copied().unwrap_or(0)), 0.0],
                 }
             })
             .collect();
@@ -679,6 +683,13 @@ impl GpuRenderer {
         words.extend(tree);
         let tree_paths = words.len() as u32;
         words.extend(paths.iter().flat_map(|p| [*p as u32, (*p >> 32) as u32]));
+        // Object motion: an affine matrix per object, as three rows.
+        let motion_at = blob.len() as u32;
+        fits("object motion", blob.len(), scene.object_motion.len() * 3, 16)?;
+        for m in &scene.object_motion {
+            let t = m.transpose();
+            blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
+        }
         let (mut env_w, mut env_h, mut env_pixels, mut env_marginal, mut env_conditional, mut env_turn) = (0, 0, 0, 0, 0, 0.0);
         if let Some(map) = &lights.env_map {
             (env_w, env_h, env_turn) = (map.image.width(), map.image.height(), map.turn);
@@ -769,7 +780,8 @@ impl GpuRenderer {
         let has_env = lights.has_environment();
         let env_pmf = if has_env { lights.pmf(cdf.len().saturating_sub(1)) } else { 0.0 };
         let aspect = w as f32 / h as f32;
-        let prev = settings.previous_camera.map(|c| c.prepare(aspect).data());
+        // Without a previous camera, moving objects still move against the camera that stayed.
+        let prev = settings.previous_camera.or_else(|| (!scene.object_motion.is_empty()).then_some(scene.camera)).map(|c| c.prepare(aspect).data());
         let prev_or = |f: fn(&craft_render_core::camera::CameraData) -> [f32; 3], w: f32| prev.as_ref().map_or([0.0; 4], |c| with(f(c), w));
         let params = Params {
             cam_origin: with(cam.origin, cam.half_width),
@@ -825,6 +837,7 @@ impl GpuRenderer {
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
             media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
+            motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1169,6 +1182,19 @@ pub(crate) mod tests {
         // renders would (differences come from floating-point order only).
         let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
         assert!(err < 2e-3, "relative MSE between GPU and CPU: {err}");
+    }
+
+    /// Object motion on the GPU matches the CPU's motion image.
+    #[test]
+    fn gpu_object_motion_matches_the_cpu() {
+        let mut scene = scenes::cornell_box().unwrap();
+        // Every object slid 0.2 to the left since the previous frame.
+        scene.object_motion = vec![glam::Mat4::from_translation(glam::Vec3::new(-0.2, 0.0, 0.0)); 16];
+        let Some((g, c)) = both(scene, 32, 8, IntegratorSettings::default()) else { return };
+        let mean = |f: &Film| f.motion.iter().map(|m| f64::from(m[0])).sum::<f64>() / (f.motion.len() as f64 * f64::from(f.samples));
+        let (gm, cm) = (mean(&g), mean(&c));
+        assert!(cm > 0.5, "the CPU sees the motion: {cm}");
+        assert!((gm - cm).abs() < 0.02 * cm, "gpu {gm} cpu {cm}");
     }
 
     /// The light passes match the CPU's pass by pass, and add up to the image, plain and with

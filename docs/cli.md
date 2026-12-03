@@ -40,6 +40,11 @@ rebuild the history and save it again, as the app does, so the app can still und
 `--no-history`, anywhere on the command line, makes them skip the replay and save without a history
 (for script-built projects whose history nobody will undo).
 
+`export` to `.usda` keeps a file reference to another USD file as a `references` arc to it (written
+relative to the exported file) instead of copying what it holds, where that file is Y up in metres,
+the reference converts nothing and neither does the export (`--up`, `--scale`); every other
+reference is copied and named in a `warning:` line on stderr. A `.usdz` package copies everything.
+
 `export` to `.abc` writes an Alembic archive. A scene with keys or simulations is sampled at every
 frame of the playback range (each object's transform, and the points of meshes that move; their
 polygons must stay the same), a still scene as one sample.
@@ -510,7 +515,10 @@ cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), 
 in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
 greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
 `number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
-node), `link` (from, output?, to, input?) and `unlink` (to, input?). An input with no link uses the
+node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
+title?: groups only arrange the editor) and `paste` (nodes: a list of
+node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
+step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,
 ordered and cycle-checked with the other constraints; a graph holds at most 256 nodes and 1024
 links, and links never make a loop. The Attribute Nodes window edits the same graph.

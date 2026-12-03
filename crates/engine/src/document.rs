@@ -1620,6 +1620,11 @@ impl Document {
 
     /// The scene as export items: evaluated meshes, smooth cages replacing their inputs.
     pub fn export_items(&mut self) -> Vec<Item> {
+        self.export_items_indexed().0
+    }
+
+    /// [`Document::export_items`] and the item each exported object became.
+    pub(crate) fn export_items_indexed(&mut self) -> (Vec<Item>, std::collections::HashMap<ObjectId, usize>) {
         self.sync_sculpt();
         let order = self.scene.tree_order();
         let mut index: std::collections::HashMap<ObjectId, usize> = std::collections::HashMap::new();
@@ -1670,7 +1675,7 @@ impl Document {
                 }
             }
         }
-        items
+        (items, index)
     }
 
     pub fn export(&mut self, path: &Path) -> Result<(), EngineError> {
@@ -1700,16 +1705,25 @@ impl Document {
             craft_atomic_write(path, &bytes)?;
             return Ok(Vec::new());
         }
+        let usdz = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz"));
+        let mut notes = Vec::new();
         let mut bytes = if kind == Kind::Usda && !self.scene.variants.list.is_empty() {
-            self.usd_with_variants(convert)?
+            self.usd_with_variants(convert, (!usdz).then_some(path), &mut notes)?
+        } else if kind == Kind::Usda && !usdz {
+            // Text USD keeps file references to other USD files as references; a package must
+            // hold everything, so a .usdz copies them.
+            let (items, index) = self.export_items_indexed();
+            let (references, why) = crate::usd_refs::references(self, &index, path, convert);
+            notes.extend(why);
+            exchange::export_usd_referencing(&items, &references, convert)?
         } else {
             exchange::export_with(&self.export_items(), kind, convert)?
         };
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("usdz")) {
+        if usdz {
             bytes = modelcraft_formats::usd::package(&bytes)?;
         }
         craft_atomic_write(path, &bytes)?;
-        Ok(Vec::new())
+        Ok(notes)
     }
 
     /// The scene as an Alembic archive. A scene with keys or simulations is sampled at every frame
@@ -1743,19 +1757,30 @@ impl Document {
 
     /// USD text with the scene variants as a variant set: the main scene and each variant applied
     /// to a copy of the scene, exported the same way ([`exchange::export_usd_variants`]).
-    fn usd_with_variants(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
+    /// With `referencing` (the exported file), file references to other USD files stay
+    /// references ([`crate::usd_refs`]); `notes` gets why others were copied.
+    fn usd_with_variants(&mut self, convert: exchange::Convert, referencing: Option<&Path>, notes: &mut Vec<String>) -> Result<Vec<u8>, EngineError> {
         self.sync_sculpt();
-        let items_with = |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<Vec<Item>, EngineError> {
-            let mut s = scene.clone();
-            s.switch_variant(which)?;
-            Ok(Document::from_scene(s).export_items())
-        };
-        let main = items_with(&self.scene, None)?;
+        let items_with =
+            |scene: &modelcraft_scene::Scene, which: Option<u32>| -> Result<(Vec<Item>, std::collections::HashMap<ObjectId, usize>), EngineError> {
+                let mut s = scene.clone();
+                s.switch_variant(which)?;
+                Ok(Document::from_scene(s).export_items_indexed())
+            };
+        let (main, index) = items_with(&self.scene, None)?;
         let mut variants = Vec::new();
         for v in self.scene.variants.list.clone() {
-            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?));
+            variants.push((v.name.clone(), items_with(&self.scene, Some(v.id))?.0));
         }
-        Ok(exchange::export_usd_variants(&main, &variants, convert)?)
+        let references = match referencing {
+            Some(out) => {
+                let (references, why) = crate::usd_refs::references(self, &index, out, convert);
+                notes.extend(why);
+                references
+            }
+            None => Vec::new(),
+        };
+        Ok(exchange::export_usd_variants_referencing(&main, &variants, &references, convert)?)
     }
 
     /// Replace a generator with a mesh object of what it shows ([`Command::BakeToMesh`]). Refused
