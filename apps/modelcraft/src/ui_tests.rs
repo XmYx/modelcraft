@@ -328,7 +328,7 @@ fn live_detail_and_even_remesh_by_keyboard() {
     // With a finer level kept, live detail explains why it stays off.
     h.key_press(Key::PageUp);
     h.run();
-    h.get_by_label_contains("live detail works on the base detail level only");
+    h.get_by_label_contains("live detail needs a single detail level");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     // Even remesh adds a history step and sculpting carries on.

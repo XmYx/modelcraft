@@ -779,8 +779,12 @@ Changing the detail level drops the morph target.
 ### Live detail
 
 **Live Detail** (Shift+L) splits the triangles under the brush down to a detail size as you
-sculpt. It only adds triangles (it never collapses them), works on the base detail level only,
-waits until every hidden part is shown, and drops UVs.
+sculpt. With **Collapse short edges** (on by default) it also merges edges much shorter than the
+detail size and turns edges to even out the triangles, so a stroke with a larger detail size
+makes the surface coarser again. Borders, patch borders, UV seams and masked parts keep their
+shape; UVs are kept. Live detail waits until every hidden part is shown. With detail levels it
+stays off and offers **Collapse to This Level**, which keeps the level shown as the mesh and drops
+the others (one undo step).
 
 ### Remeshing and reducing
 

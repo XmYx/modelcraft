@@ -38,6 +38,9 @@ pub enum MaskOp {
 pub enum DetailOp {
     Up,
     Down,
+    /// Keep the level shown as the mesh being sculpted and drop the others (live detail needs
+    /// one level). JSON `"flatten"`.
+    Flatten,
     /// Find the lower levels under a dense mesh of quads that came from subdividing: the mesh
     /// becomes the top level, the coarse ones below it (see `modelcraft_sculpt::reconstruct`).
     Reconstruct,
@@ -698,7 +701,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
-    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, symmetry?: {x, y, z, radial?, topo?}}, dabs}"),
+    (
+        "sculpt_stroke",
+        "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, live_collapse?: bool, symmetry?: {x, y, z, radial?, topo?}}, dabs}",
+    ),
     ("sculpt_mask", "Change the mask: id, op (clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}})"),
     ("sculpt_groups", "Make patches while sculpting: id, op ({by_normal: {angle}}, by_uv_island, by_part, from_mask)"),
     (
@@ -740,7 +746,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "sculpt_detail",
-        "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
+        "Step up or down a detail level, keeping the sculpted detail, keep only the level shown, or reconstruct the levels under a dense quad mesh: id, op (up, down, flatten, reconstruct)",
     ),
     (
         "volume",
@@ -819,6 +825,7 @@ impl Command {
             Command::SculptMask { .. } => "Mask".into(),
             Command::SculptDetail { op: DetailOp::Up, .. } => "Detail level up".into(),
             Command::SculptDetail { op: DetailOp::Down, .. } => "Detail level down".into(),
+            Command::SculptDetail { op: DetailOp::Flatten, .. } => "Collapse to this level".into(),
             Command::SculptDetail { op: DetailOp::Reconstruct, .. } => "Reconstruct lower levels".into(),
             Command::SculptShape { op, .. } => match op {
                 ShapeOp::Add { .. } => "Add shape layer",

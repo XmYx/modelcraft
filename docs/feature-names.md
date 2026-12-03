@@ -19,6 +19,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
+| Collapse short edges, Collapse to This Level | edge collapse in dynamic topology; collapsing multiresolution levels into the base mesh | Generic words; the reference products' command names avoided | Use |
 | Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Quad Remesh | automatic quad retopology products and their remesher names | Generic words; the reference products' remesher names avoided | Use |

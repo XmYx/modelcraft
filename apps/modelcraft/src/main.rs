@@ -179,6 +179,8 @@ mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
 mod links_ui_tests;
+#[cfg(test)]
+mod live_detail_ui_tests;
 mod material_editor;
 #[cfg(test)]
 mod material_editor_tests;
