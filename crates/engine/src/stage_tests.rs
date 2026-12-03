@@ -129,3 +129,43 @@ fn default_placements_face_the_scene() {
     let l = d.execute(Command::Stage(S::AddLight { kind: "point".into(), name: Some("Lamp".into()), parent: None, transform: Some(at) })).unwrap().created[0];
     assert_eq!((d.scene.get(l).unwrap().name.as_str(), d.scene.get(l).unwrap().transform.translation), ("Lamp", Vec3::new(1.0, 2.0, 3.0)));
 }
+
+#[test]
+fn light_linking_and_groups_are_commands_with_one_undo_step_and_are_saved() {
+    use modelcraft_scene::stage::LinkMode;
+    let mut d = Document::new();
+    let l = light(&mut d, "spot");
+    let a = camera(&mut d);
+    let b = light(&mut d, "point");
+    let read = |d: &Document| match &d.scene.get(l).unwrap().kind {
+        ObjectKind::Light { light } => light.clone(),
+        _ => panic!(),
+    };
+    // As the command line sends it.
+    let cmd: Command =
+        serde_json::from_str(&format!(r#"{{"cmd":"stage","op":"link_light","id":{},"mode":"exclude","objects":[{},{},{}]}}"#, l.0, a.0, b.0, l.0)).unwrap();
+    d.execute(cmd).unwrap();
+    let got = read(&d);
+    assert_eq!((got.link, got.link_objects.clone()), (LinkMode::Exclude, vec![a, b]), "a light is never in its own list");
+    d.execute(Command::Stage(S::SetLightGroup { id: l, group: " key light! ".into() })).unwrap();
+    assert_eq!(read(&d).group, "key_light");
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(read(&d).group, "", "one undo step per change");
+    assert_eq!(read(&d).link, LinkMode::Exclude);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!((read(&d).link, read(&d).link_objects.len()), (LinkMode::All, 0));
+    d.execute(Command::Redo).unwrap();
+    d.execute(Command::Redo).unwrap();
+    let bytes = modelcraft_formats::project::to_bytes(&d.scene).unwrap();
+    let back = modelcraft_formats::project::from_bytes(&bytes).unwrap();
+    assert!(matches!(&back.get(l).unwrap().kind, ObjectKind::Light { light } if light.group == "key_light" && light.link_objects == vec![a, b]));
+    // Linking to every object clears the list.
+    d.execute(Command::Stage(S::LinkLight { id: l, mode: "all".into(), objects: vec![a] })).unwrap();
+    assert!(read(&d).link_objects.is_empty());
+    // Hostile requests are refused, changing nothing.
+    assert!(d.execute(Command::Stage(S::LinkLight { id: l, mode: "some".into(), objects: vec![] })).is_err());
+    assert!(d.execute(Command::Stage(S::LinkLight { id: l, mode: "include".into(), objects: vec![modelcraft_scene::ObjectId(9_999)] })).is_err());
+    assert!(d.execute(Command::Stage(S::LinkLight { id: a, mode: "include".into(), objects: vec![b] })).is_err(), "a camera is not a light");
+    assert!(d.execute(Command::Stage(S::SetLightGroup { id: a, group: "x".into() })).is_err());
+    assert_eq!(read(&d).link, LinkMode::All);
+}

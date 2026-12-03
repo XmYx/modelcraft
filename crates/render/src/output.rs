@@ -125,7 +125,8 @@ pub struct ExrOptions {
 /// `object_id` with the channel `id`) with plain channel names. With [`ExrOptions::half`] every
 /// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
 /// names the renderer, the sample count and the caller's attributes, and the file carries the
-/// Rec. 709 chromaticities of its light.
+/// Rec. 709 chromaticities of its light. [`Pass::LightGroups`] adds a layer `light_<group>` per
+/// light group of the film (`light_<group>.R/G/B`, or a part of that name).
 pub fn write_exr(
     path: &Path,
     film: &Film,
@@ -140,7 +141,7 @@ pub fn write_exr(
 
 /// One layer of an EXR: its part name, and its channels with their values over the whole film.
 struct Layer {
-    part: &'static str,
+    part: String,
     /// Stored as 32-bit floats even in a half file (depth, object IDs).
     depth: bool,
     channels: Vec<(String, Vec<f32>)>,
@@ -169,52 +170,58 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         (Some(image), noisy) => {
             let mut channels = rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]);
             channels.push(alpha());
-            layers.push(Layer { part: "rgba", depth: false, channels });
+            layers.push(Layer { part: "rgba".into(), depth: false, channels });
             if noisy {
-                layers.push(Layer { part: "noisy", depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
+                layers.push(Layer { part: "noisy".into(), depth: false, channels: rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]) });
             }
         }
         (None, _) => {
             let mut channels = rgb(&|c| of3(&film.sum, c), ["R", "G", "B"]);
             channels.push(alpha());
-            layers.push(Layer { part: "rgba", depth: false, channels });
+            layers.push(Layer { part: "rgba".into(), depth: false, channels });
         }
     }
     if passes.contains(&Pass::Albedo) {
-        layers.push(Layer { part: "albedo", depth: false, channels: rgb(&|c| of3(&film.albedo, c), ["R", "G", "B"]) });
+        layers.push(Layer { part: "albedo".into(), depth: false, channels: rgb(&|c| of3(&film.albedo, c), ["R", "G", "B"]) });
     }
     if passes.contains(&Pass::Normal) {
-        layers.push(Layer { part: "normal", depth: false, channels: rgb(&|c| of3(&film.normal, c), ["X", "Y", "Z"]) });
+        layers.push(Layer { part: "normal".into(), depth: false, channels: rgb(&|c| of3(&film.normal, c), ["X", "Y", "Z"]) });
     }
     if passes.contains(&Pass::Depth) {
-        layers.push(Layer { part: "depth", depth: true, channels: vec![("Z".into(), film.mean_scalar(&film.depth))] });
+        layers.push(Layer { part: "depth".into(), depth: true, channels: vec![("Z".into(), film.mean_scalar(&film.depth))] });
     }
     if passes.contains(&Pass::Motion) {
         let motion = film.mean_of2(&film.motion);
         let m = |c: usize| motion.iter().map(|m| m[c]).collect::<Vec<f32>>();
-        layers.push(Layer { part: "motion", depth: false, channels: vec![("X".into(), m(0)), ("Y".into(), m(1))] });
+        layers.push(Layer { part: "motion".into(), depth: false, channels: vec![("X".into(), m(0)), ("Y".into(), m(1))] });
     }
     if passes.contains(&Pass::Variance) {
-        layers.push(Layer { part: "variance", depth: false, channels: vec![("V".into(), film.variance())] });
+        layers.push(Layer { part: "variance".into(), depth: false, channels: vec![("V".into(), film.variance())] });
     }
     // The light passes add up to the picture (unfiltered).
     for (pass, part, sums) in
         [(Pass::Diffuse, "diffuse", &film.diffuse), (Pass::Specular, "specular", &film.specular), (Pass::Emission, "emission", &film.emission)]
     {
         if passes.contains(&pass) {
-            layers.push(Layer { part, depth: false, channels: rgb(&|c| of3(sums, c), ["R", "G", "B"]) });
+            layers.push(Layer { part: part.into(), depth: false, channels: rgb(&|c| of3(sums, c), ["R", "G", "B"]) });
+        }
+    }
+    // One layer per light group, `light_<name>`: the light of that group's lights.
+    if passes.contains(&Pass::LightGroups) {
+        for g in &film.light_groups {
+            layers.push(Layer { part: format!("light_{}", g.name), depth: false, channels: rgb(&|c| of3(&g.sum, c), ["R", "G", "B"]) });
         }
     }
     if passes.contains(&Pass::ObjectId) {
         // The integer ID of sample 0's first hit, neither filtered nor averaged.
-        layers.push(Layer { part: "object_id", depth: true, channels: vec![("id".into(), film.object_id.iter().map(|id| *id as f32).collect())] });
+        layers.push(Layer { part: "object_id".into(), depth: true, channels: vec![("id".into(), film.object_id.iter().map(|id| *id as f32).collect())] });
     }
     if let (true, Some(c)) = (passes.contains(&Pass::Contour), lines) {
-        layers.push(Layer { part: "contour", depth: false, channels: vec![("A".into(), c.to_vec())] });
+        layers.push(Layer { part: "contour".into(), depth: false, channels: vec![("A".into(), c.to_vec())] });
     }
     // In one part, layers are told apart by their channel names, as before.
     let single_name = |layer: &Layer, channel: &str| -> String {
-        match layer.part {
+        match layer.part.as_str() {
             "rgba" => channel.to_string(),
             "noisy" => format!("noisy.{channel}"),
             "albedo" => format!("albedo.{channel}"),
@@ -225,12 +232,13 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             "specular" => format!("specular.{channel}"),
             "emission" => format!("emission.{channel}"),
             "object_id" => "object_id".into(),
+            "variance" => "variance".into(),
             "contour" => format!("contour.{channel}"),
-            _ => "variance".into(),
+            light => format!("{light}.{channel}"),
         }
     };
     // Every plane cut to the region, with its name and stored type, part by part.
-    let mut parts: Vec<(Option<&'static str>, Vec<(String, craft_exr::SampleType, Vec<f32>)>)> = Vec::new();
+    let mut parts: Vec<(Option<&str>, Vec<(String, craft_exr::SampleType, Vec<f32>)>)> = Vec::new();
     for layer in &layers {
         let sample = if options.half && !layer.depth { craft_exr::SampleType::F16 } else { craft_exr::SampleType::F32 };
         let planes = layer.channels.iter().map(|(name, values)| {
@@ -238,7 +246,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
             (name, sample, crop_plane(values, film.width, rect))
         });
         if options.multi_part || parts.is_empty() {
-            parts.push((options.multi_part.then_some(layer.part), planes.collect()));
+            parts.push((options.multi_part.then_some(layer.part.as_str()), planes.collect()));
         } else if let Some((_, all)) = parts.first_mut() {
             all.extend(planes);
         }
@@ -655,6 +663,34 @@ mod tests {
         let r = rgba.channels.iter().find(|c| c.name.ends_with('R')).unwrap().samples.to_f32();
         // The film's red is its pixel index (over 2 samples, times 2): row 1 of the cut starts at pixel 8.
         assert!((r[4] - 4.0).abs() < 1e-2, "{:?}", &r[..8]);
+    }
+
+    #[test]
+    fn light_groups_are_layers_of_their_own_named_by_the_group() {
+        use craft_exr::decode::{Limits, decode_part, parts};
+        let mut f = film(8, 4);
+        f.set_light_groups(&["key".to_string(), "rim".to_string()]);
+        f.light_groups[1].sum[5] = [4.0, 6.0, 8.0];
+        let one = exr_bytes(&f, None, &[Pass::LightGroups], None, &ExrOptions::default()).unwrap();
+        let part = decode_part(&one, 0, &|_| true, &Limits::default()).unwrap();
+        let mut names: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["A", "B", "G", "R", "light_key.B", "light_key.G", "light_key.R", "light_rim.B", "light_rim.G", "light_rim.R"]);
+        let g = part.channels.iter().find(|c| c.name == "light_rim.G").unwrap().samples.to_f32();
+        assert!((g[5] - 3.0).abs() < 1e-6, "the mean over the film's 2 samples: {}", g[5]);
+        let many = exr_bytes(&f, None, &[Pass::LightGroups], None, &ExrOptions { multi_part: true, ..ExrOptions::default() }).unwrap();
+        let info = parts(&many, &Limits::default()).unwrap();
+        assert_eq!(info.iter().filter_map(|p| p.name.as_deref()).collect::<Vec<_>>(), ["rgba", "light_key", "light_rim"]);
+        // Without the pass, or without groups, there are no such layers (only R, G, B and A).
+        assert_eq!(decode_part(&exr_bytes(&f, None, &[], None, &ExrOptions::default()).unwrap(), 0, &|_| true, &Limits::default()).unwrap().channels.len(), 4);
+        let plain = film(8, 4);
+        assert_eq!(
+            decode_part(&exr_bytes(&plain, None, &[Pass::LightGroups], None, &ExrOptions::default()).unwrap(), 0, &|_| true, &Limits::default())
+                .unwrap()
+                .channels
+                .len(),
+            4
+        );
     }
 
     #[test]
