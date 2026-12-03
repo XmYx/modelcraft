@@ -260,7 +260,8 @@ static GRAPH_CACHE: std::sync::Mutex<Vec<(u64, Arc<modelcraft_matgraph::Compiled
 fn graph_key(graph: &modelcraft_matgraph::Graph, size: u32, read_files: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{graph:?}").hash(&mut h);
+    // Where nodes sit in the editor does not change the maps.
+    graph.hash_output(&mut h);
     (size, read_files).hash(&mut h);
     for n in &graph.nodes {
         if let modelcraft_matgraph::NodeKind::Image { path } = &n.kind
@@ -488,6 +489,7 @@ pub fn instanced(scene: &Scene) -> Vec<ObjectId> {
 
 /// World-space bounds of everything [`renderable`] and [`instanced`], or `None` for an empty scene.
 pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)> {
+    eval.prepare(scene, &renderable(scene));
     let mut bounds: Option<(Vec3, Vec3)> = None;
     for id in renderable(scene) {
         let mesh = eval.evaluate(scene, id).mesh;
@@ -538,6 +540,7 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     if scene.has_render_levels() && !eval.is_render() {
         return export_builder(scene, &mut Evaluator::for_render(), camera, options);
     }
+    eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
     for id in renderable(scene) {
         let Some(object) = scene.get(id) else { continue };

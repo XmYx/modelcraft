@@ -266,6 +266,8 @@ pub struct ModelApp {
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Which pages Properties shows.
+    pub props_pages: crate::properties_pages::Pages,
     /// Back, forward, lock and search of the Properties panel.
     pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
@@ -289,6 +291,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub sequencer: crate::sequencer_ui::State,
     pub capture: crate::capture_ui::State,
     pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
@@ -459,6 +462,7 @@ impl ModelApp {
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
+            props_pages: Default::default(),
             props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
@@ -476,6 +480,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            sequencer: Default::default(),
             capture: Default::default(),
             sound: Default::default(),
             sim: Default::default(),
@@ -871,6 +876,7 @@ impl ModelApp {
             ExportFbx => self.export_dialog("fbx"),
             Export3mf => self.export_dialog("3mf"),
             ExportUsda => self.export_dialog("usda"),
+            ExportAbc => self.export_dialog("abc"),
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
@@ -1115,6 +1121,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
@@ -1581,6 +1588,7 @@ impl ModelApp {
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
             || crate::pose_ui::escape(self, ctx)
+            || crate::sequencer_ui::escape(self, ctx)
             || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)
