@@ -49,7 +49,7 @@ pub enum RigAction {
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 35] = [
+    pub const ALL: [RigAction; 36] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
