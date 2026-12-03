@@ -981,13 +981,31 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     };
     let ppp = ui.ctx().pixels_per_point();
     let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
-    let mut specs = Vec::new();
+    let mut specs = Vec::with_capacity(items.len());
+    // The clones of one generator are consecutive items of the same object, mesh and mode: what
+    // their specs share is worked out once and copied (a million clones would otherwise repeat
+    // every lookup below a million times).
+    let mut last: Option<(ObjectId, usize, DisplayMode, crate::gpu::DrawSpec)> = None;
     for (n, (id, m, w, tint)) in items.iter().enumerate() {
-        let Some(o) = app.doc.scene.get(*id) else { continue };
         let mode = modes.get(n).copied().unwrap_or_default();
         if !crate::display_modes::is_solid(mode) {
             continue;
         }
+        let mesh_ptr = m.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);
+        if let Some((lid, lptr, lmode, spec)) = &last
+            && *lid == *id
+            && *lptr == mesh_ptr
+            && *lmode == mode
+            && mesh_ptr != 0
+            && !cages.iter().any(|(i, _)| *i == n)
+        {
+            let mut spec = spec.clone();
+            spec.model = *w;
+            spec.color = [spec.color[0] * tint[0], spec.color[1] * tint[1], spec.color[2] * tint[2], spec.color[3] * tint[3]];
+            specs.push(spec);
+            continue;
+        }
+        let Some(o) = app.doc.scene.get(*id) else { continue };
         let cage = cages.iter().find(|(i, _)| *i == n).map(|(_, c)| c);
         let key = match cage {
             // Smooth shading straight from the GPU's subdivision; flat shading, or a cage the GPU
@@ -1012,10 +1030,10 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
         };
         let base = view.base_color;
-        specs.push(crate::gpu::DrawSpec {
+        let spec = crate::gpu::DrawSpec {
             key,
             model: *w,
-            color: [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]],
+            color: base,
             selected: app.selection.contains(id) && !sculpting,
             show_mask: Some(*id) == session,
             patch_tint: patches || paint,
@@ -1024,7 +1042,11 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             metallic: view.metallic,
             emission: view.emission,
             texture: view.texture,
-        });
+        };
+        let mut drawn = spec.clone();
+        drawn.color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]];
+        specs.push(drawn);
+        last = cage.is_none().then_some((*id, mesh_ptr, mode, spec));
     }
     let hair = crate::hair_ui::hair_specs(&mut app.doc, &app.groom, &app.selection, g);
     g.set_look(look);
@@ -1182,6 +1204,10 @@ fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item],
     }
     let mut budget = 120_000usize;
     for (id, m, w, _) in items {
+        // A million clones would otherwise still be walked once the budget is spent.
+        if budget == 0 {
+            break;
+        }
         let Some(m) = m else { continue };
         let sel = app.selection.contains(id);
         let c = if sel { theme::select() } else { theme::text_dim() };
@@ -1221,7 +1247,8 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         );
     }
     if crate::view_header::axes_of(app, i) {
-        axis_triad(&painter, &cam, rect);
+        // A navigation aid as well: each axis end turns the view to look along it.
+        crate::nav_triad::show(app, ui, i, rect);
     }
     // Component points; with soft selection on, each is coloured by its weight.
     let soft_w = if app.workspace.models() { crate::soft_ui::weights(app) } else { None };
@@ -1293,17 +1320,6 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     }
     if app.doc.sculpt.is_none() && app.workspace == Workspace::Sculpt {
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Select a mesh to sculpt"), egui::FontId::proportional(14.0), theme::text_dim());
-    }
-}
-
-fn axis_triad(painter: &egui::Painter, cam: &Camera, rect: Rect) {
-    let o = rect.left_bottom() + egui::vec2(34.0, -34.0);
-    let view = cam.view();
-    for (ax, c, n) in [(Vec3::X, theme::axis_x(), "X"), (Vec3::Y, theme::axis_y(), "Y"), (Vec3::Z, theme::axis_z(), "Z")] {
-        let v = view.transform_vector3(ax);
-        let e = o + egui::vec2(v.x, -v.y) * 22.0;
-        painter.line_segment([o, e], Stroke::new(2.0, c));
-        painter.text(e, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(10.0), c);
     }
 }
 

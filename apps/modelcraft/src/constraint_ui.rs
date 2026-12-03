@@ -198,7 +198,7 @@ pub fn tick(app: &mut ModelApp) {
     }
 }
 
-fn kind_label(k: &ConstraintKind) -> String {
+pub(crate) fn kind_label(k: &ConstraintKind) -> String {
     match k {
         ConstraintKind::Point { .. } => tl!("Position"),
         ConstraintKind::Orient { .. } => tl!("Rotation"),
