@@ -24,7 +24,7 @@ fn box_entry(index: u32, o: vec3<f32>, inv: vec3<f32>, tmax: f32) -> f32 {
 
 // The closest hit (mode 0), any hit (mode 1) or any hit that blocks light (mode 2).
 fn intersect(o: vec3<f32>, d: vec3<f32>, limit: f32, mode: u32) -> Hit {
-    var best = Hit(limit, 0.0, 0.0, NO_HIT);
+    var best = Hit(limit, 0.0, 0.0, NO_HIT, NO_HIT);
     if params.node_count == 0u {
         return best;
     }

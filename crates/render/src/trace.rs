@@ -6,6 +6,7 @@
 //! rig when it has none. The camera is the scene's render camera object, else the viewport's.
 //! The path tracer itself lives in the UI-free `craft-render-*` crates.
 
+use craft_render_core::bvh::instance::MAX_INSTANCES;
 use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
@@ -627,9 +628,16 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
-    for id in renderable(scene) {
+    let meshes: Vec<(ObjectId, Arc<PolyMesh>)> = renderable(scene).into_iter().map(|id| (id, eval.evaluate(scene, id).mesh)).collect();
+    // A mesh several objects show (an object and its instance objects) is stored once and placed
+    // by render-time instances; a mesh only one object shows is copied into the world as before.
+    let mut users: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for (_, mesh) in &meshes {
+        *users.entry(Arc::as_ptr(mesh) as usize).or_default() += 1;
+    }
+    let mut shared: std::collections::HashMap<usize, craft_render_core::MeshHandle> = std::collections::HashMap::new();
+    for (id, mesh) in meshes {
         let Some(object) = scene.get(id) else { continue };
-        let mesh = eval.evaluate(scene, id).mesh;
         if mesh.face_count() == 0 {
             continue;
         }
@@ -639,7 +647,20 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         }
         let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
-        let object = b.add_mesh(&trace_mesh(&mesh), world, material)?;
+        let key = Arc::as_ptr(&mesh) as usize;
+        let object = if users.get(&key).is_some_and(|n| *n > 1) {
+            let handle = match shared.get(&key) {
+                Some(h) => *h,
+                None => {
+                    let h = b.add_shared_mesh(&trace_mesh(&mesh))?;
+                    shared.insert(key, h);
+                    h
+                }
+            };
+            b.add_instance(handle, world, material)?
+        } else {
+            b.add_mesh(&trace_mesh(&mesh), world, material)?
+        };
         if let Some(m) = to_previous(options, id, world) {
             b.set_object_motion(object, m);
         }
@@ -655,7 +676,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
         }
     }
-    // Clones and particles: the one source mesh placed once per instance.
+    // Clones and particles: the one source mesh stored once and placed by a render-time instance
+    // per clone (each its own object, for motion and the like).
     for id in instanced(scene) {
         if as_media.contains(&id) {
             continue;
@@ -670,8 +692,14 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         // Linked maps and graphs too, as for any object; a tint scales the colour (or the
         // colour map) the way the viewport does.
         let converted = full_material(owner, options, &mut b);
+        let clones = inst.clones.instances.len();
+        if b.instance_count().saturating_add(clones) > MAX_INSTANCES {
+            log::warn!("{}: its {clones} clones would take the render past {MAX_INSTANCES} instances; the render stops here", object.name);
+            return Err(SceneError::TooManyInstances);
+        }
         let material = b.add_material(converted.clone())?;
-        let data = trace_mesh(&inst.source);
+        let source =
+            b.add_shared_mesh(&trace_mesh(&inst.source)).inspect_err(|e| log::warn!("{}: its source mesh cannot be added to the render: {e}", object.name))?;
         let world = scene.world_matrix(id);
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
         // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
@@ -692,7 +720,8 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                     }
                 }
             };
-            let object = b.add_mesh(&data, world * c.matrix, m)?;
+            // An emissive source is copied per clone (lights are sampled per world triangle).
+            let object = b.add_instance(source, world * c.matrix, m).inspect_err(|e| log::warn!("{}: its clones cannot all be rendered: {e}", object.name))?;
             // Clones move with their generator (their own placement is taken as unchanged).
             if let Some(motion) = to_previous(options, id, world) {
                 b.set_object_motion(object, motion);
@@ -982,10 +1011,32 @@ mod tests {
         let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         let per = trace_mesh(&modelcraft_scene::sim::particle_sphere()).indices.len();
         assert_eq!(t.triangle_count(), 3 * per, "three live particles, each a sphere");
+        assert_eq!((t.instance_count(), t.stored_triangle_count()), (3, per), "the sphere is stored once and placed three times");
         assert_eq!(t.materials.len(), 1);
         // Hidden, they are gone.
         s.edit(id).unwrap().visible = false;
         assert_eq!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().triangle_count(), 0);
+    }
+
+    /// Instance objects share their master's mesh at render time; each keeps its own material
+    /// and object, and the picture is the one copies would give.
+    #[test]
+    fn instance_objects_share_their_masters_mesh() {
+        let mut s = cube_scene();
+        let cube = s.tree_order().into_iter().map(|(id, _)| id).find(|id| s.get(*id).is_some_and(|o| o.name == "Cube")).unwrap();
+        let copy = s.add("Copy", ObjectKind::Instance { of: cube }, None).unwrap();
+        s.edit(copy).unwrap().transform.translation = Vec3::new(3.0, 0.0, 0.0);
+        s.edit(copy).unwrap().material = Material { base_color: [0.1, 0.1, 0.9, 1.0], ..Material::default() };
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { lighting: Lighting::Sky(Vec3::ONE), ground: true, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.instance_count(), 2, "the cube and its instance");
+        assert_eq!(t.triangle_count(), 12 * 2 + 2, "two cubes and the ground");
+        assert_eq!(t.stored_triangle_count(), 12 + 2, "the cube is stored once");
+        assert_eq!(t.inst_material.iter().map(|m| t.materials[*m as usize].base_color.z > 0.5).collect::<Vec<_>>(), [false, true]);
+        assert!(t.bounds.max.x > 3.9, "the bounds cover the instance: {:?}", t.bounds);
+        let film = render_image(Arc::new(t), RenderSettings { width: 24, height: 24, ..RenderSettings::default() }, 2).unwrap();
+        assert!(mean_rgb(&film.mean())[0] > 0.01);
     }
 
     #[test]

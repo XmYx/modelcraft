@@ -56,6 +56,7 @@ struct Params {
     // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
     sampling: vec4<u32>,
     tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
+    instancing: vec4<u32>,    // instanced geometry (instances.wgsl)
 }
 
 struct Tri {
@@ -388,6 +389,7 @@ struct Hit {
     u: f32,
     v: f32,
     slot: u32,
+    inst: u32, // the instance (instances.wgsl), or NO_HIT for the scene's own triangles
 }
 
 // Whether the surface at a hit stops a shadow ray. Cut-outs block in proportion to their
@@ -433,7 +435,7 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
             if mode == 2u && !blocks(slot, u, v) {
                 continue;
             }
-            *best = Hit(t, u, v, slot);
+            *best = Hit(t, u, v, slot, NO_HIT);
             if mode != 0u {
                 return true;
             }
@@ -444,12 +446,25 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
 
 // The two ray queries the kernel makes. Everything above is one implementation of them (BVH
 // traversal in the shader); another backend, such as hardware ray queries, replaces these two.
+// Instances (instances.wgsl) are traced in software after them, whichever implementation it is.
 fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
-    return intersect(o, d, INF, 0u);
+    var best = intersect(o, d, INF, 0u);
+    if params.instancing.y != 0u {
+        intersect_instances(o, d, 0u, &best);
+    }
+    return best;
 }
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
-    return intersect(o, d, tmax, select(1u, 2u, params.has_cutouts != 0u)).slot != NO_HIT;
+    let mode = select(1u, 2u, params.has_cutouts != 0u);
+    if intersect(o, d, tmax, mode).slot != NO_HIT {
+        return true;
+    }
+    if params.instancing.y != 0u {
+        var best = Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT);
+        return intersect_instances(o, d, mode, &best);
+    }
+    return false;
 }
 
 fn spawn_origin(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
@@ -1303,7 +1318,8 @@ struct GBuf {
     u: f32,
     v: f32,
     t: f32,
-    dir: vec4<f32>,
+    dir: vec3<f32>,
+    inst: u32, // the instance (instances.wgsl), or NO_HIT
     n: vec4<f32>,
 }
 
@@ -1320,7 +1336,7 @@ struct Resv {
 }
 
 fn gbuf_empty() -> GBuf {
-    return GBuf(RS_NONE, 0.0, 0.0, 0.0, vec4<f32>(0.0), vec4<f32>(0.0));
+    return GBuf(RS_NONE, 0.0, 0.0, 0.0, vec3<f32>(0.0), NO_HIT, vec4<f32>(0.0));
 }
 
 fn resv_empty() -> Resv {
@@ -1631,8 +1647,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             }
             break;
         }
-        let tri = tris[hit.slot];
-        let at = attrs[hit.slot];
+        let tri = hit_tri(hit);
+        let at = hit_attr(hit);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -1989,10 +2005,11 @@ fn shade_gbuf(g: GBuf) -> Shd {
     if g.slot == RS_NONE {
         return sh;
     }
-    let tri = tris[g.slot];
-    let at = attrs[g.slot];
+    let gh = Hit(g.t, g.u, g.v, g.slot, g.inst);
+    let tri = hit_tri(gh);
+    let at = hit_attr(gh);
     let bw = 1.0 - g.u - g.v;
-    let d = g.dir.xyz;
+    let d = g.dir;
     let p = tri.p0 + tri.e1 * g.u + tri.e2 * g.v;
     let gn = cross(tri.e1, tri.e2);
     let gl = length(gn);
@@ -2035,8 +2052,8 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
         if hit.slot == NO_HIT {
             return gbuf_empty();
         }
-        let tri = tris[hit.slot];
-        let at = attrs[hit.slot];
+        let tri = hit_tri(hit);
+        let at = hit_attr(hit);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -2058,7 +2075,7 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
                 continue;
             }
         }
-        return GBuf(hit.slot, hit.u, hit.v, hit.t, vec4<f32>(d, 0.0), vec4<f32>(0.0));
+        return GBuf(hit.slot, hit.u, hit.v, hit.t, d, hit.inst, vec4<f32>(0.0));
     }
     return gbuf_empty();
 }
