@@ -8,9 +8,10 @@ use modelcraft_engine::SculptSession;
 use modelcraft_engine::mesh::PolyMesh;
 use modelcraft_render::buffers::LineVertex;
 use modelcraft_render::buffers::{self, MeshVertex};
-use modelcraft_render::gpu::{DrawItem, Frame, GpuMesh, GpuTexture, Renderer, Target};
+use modelcraft_render::gpu::{DrawItem, Frame, GpuMap, GpuMesh, GpuTexture, Renderer, Target, TextureSetKey};
 use modelcraft_render::hair_gpu::{GpuHair, HairDraw};
 use modelcraft_render::subdiv_gpu::{GpuSubdivision, StencilTable};
+use modelcraft_render::view_maps::{self, Slot, ViewMaps};
 
 /// One object to draw: a cached mesh (`key`) or the sculpt mesh (`None`).
 #[derive(Clone)]
@@ -23,33 +24,80 @@ pub struct DrawSpec {
     pub patch_tint: bool,
     pub uv_checker: bool,
     pub roughness: f32,
-    /// A colour texture from [`GpuState::texture_for`].
-    pub texture: Option<usize>,
+    pub metallic: f32,
+    /// Emitted radiance (linear colour × strength).
+    pub emission: [f32; 3],
+    /// The object whose texture set to draw with ([`GpuState::material_view`]).
+    pub texture: Option<u64>,
 }
 
-/// A painted base colour uploaded for the viewport ([`GpuState::paint_texture`]).
-struct PaintTexture {
-    paint: Arc<modelcraft_engine::ops::texpaint::TexturePaint>,
-    base: [u32; 3],
-    texture: Option<GpuTexture>,
+/// What the viewport draws an object's material with ([`GpuState::material_view`]): the numbers
+/// for [`DrawSpec`] and the object whose texture set to use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialView {
+    pub base_color: [f32; 4],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub emission: [f32; 3],
+    pub texture: Option<u64>,
+}
+
+/// One uploaded map per [`Slot`] (by [`Slot::index`]).
+type Slots = [Option<GpuMap>; 5];
+
+/// The maps of an object's linked material and material graph, uploaded, with what they were
+/// made from and the frame they were last used.
+struct MaterialMaps {
+    /// Kept alive so the address compared stays this graph's.
+    graph: Option<Arc<modelcraft_engine::scene::matgraph::Graph>>,
+    linked: Option<LinkedStamp>,
+    flat: [u32; 10],
+    /// The path tracer's numbers for the material (a graph replaces the flat ones).
+    numbers: ([f32; 3], f32, f32, [f32; 3]),
+    maps: Slots,
     used: u64,
 }
 
-/// Keys of painted textures in [`DrawSpec::texture`] carry this bit (graph keys are addresses).
-const PAINT_KEY: usize = 1 << (usize::BITS - 1);
-/// Largest side of a painted texture in the viewport.
+/// An object's painted channels uploaded, with the paint and flat values they show.
+struct PaintMaps {
+    paint: Arc<modelcraft_engine::ops::texpaint::TexturePaint>,
+    flat: [u32; 10],
+    maps: Slots,
+    used: u64,
+}
+
+/// The texture set an object draws with: its paint's maps over its material's.
+struct SetEntry {
+    key: TextureSetKey,
+    set: GpuTexture,
+    used: u64,
+}
+
+/// A linked material file: its path, size and modification time (a changed file is read again).
+type LinkedStamp = (String, u64, u128);
+
+fn linked_stamp(path: &str) -> LinkedStamp {
+    let meta = std::fs::metadata(path).ok();
+    let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    (path.to_string(), meta.map_or(0, |m| m.len()), modified)
+}
+
+fn flat_bits(m: &modelcraft_engine::scene::Material) -> [u32; 10] {
+    let c = m.base_color;
+    [c[0], c[1], c[2], m.roughness, m.metallic, m.emission[0], m.emission[1], m.emission[2], m.emission_strength, c[3]].map(f32::to_bits)
+}
+
+/// Upload every map of `maps`.
+fn upload(renderer: &Renderer, rs: &egui_wgpu::RenderState, maps: &ViewMaps) -> Slots {
+    Slot::ALL.map(|slot| maps.get(slot).and_then(|m| renderer.map(&rs.device, &rs.queue, slot, m)))
+}
+
+/// Largest side of a painted map in the viewport.
 pub const PAINT_VIEW_SIDE: u32 = 1024;
 
-/// Side of the texture a material graph's base colour is baked into for the viewport.
-pub const TEXTURE_SIDE: u32 = 256;
-/// Most material textures kept at once; further materials show their plain colour.
+/// Most objects whose linked material or material graph maps are kept at once; further ones show
+/// their plain numbers.
 pub const MAX_TEXTURES: usize = 64;
-
-fn linear_to_srgb8(v: f32) -> u8 {
-    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    (s * 255.0 + 0.5) as u8
-}
 
 /// One hair object to draw: its uploaded strands (`key`, see [`GpuState::hair`]), the emitter's
 /// world matrix, a colour and the share of the strands to draw.
@@ -90,12 +138,12 @@ pub struct GpuState {
     /// shows (empty while every triangle is in patch 0).
     sculpt_view: (u64, Vec<f32>),
     hairs: HashMap<u64, HairEntry>,
-    /// Base-colour textures of material graphs, by the graph's address (kept alive here), with
-    /// the frame they were last used; `None` when the graph has no base-colour map.
-    textures: HashMap<usize, (Arc<modelcraft_engine::scene::matgraph::Graph>, Option<GpuTexture>, u64)>,
-    /// Painted base colours, by object (one each: a new stroke replaces the texture), with the
-    /// paint and flat colour they show and the frame they were last used.
-    paint_textures: HashMap<u64, PaintTexture>,
+    /// Linked-material and material-graph maps, by object.
+    materials: HashMap<u64, MaterialMaps>,
+    /// Painted maps, by object (a new stroke replaces them).
+    paints: HashMap<u64, PaintMaps>,
+    /// The texture set each object draws with, by object.
+    sets: HashMap<u64, SetEntry>,
     /// Smooth Cages subdivided on the GPU, by object: the cage topology, the last cage drawn and
     /// the GPU's refined mesh.
     cages: HashMap<u64, CageEntry>,
@@ -116,8 +164,9 @@ impl GpuState {
             sculpt: None,
             sculpt_view: (0, Vec::new()),
             hairs: HashMap::new(),
-            textures: HashMap::new(),
-            paint_textures: HashMap::new(),
+            materials: HashMap::new(),
+            paints: HashMap::new(),
+            sets: HashMap::new(),
             cages: HashMap::new(),
             frame: 0,
             upload_ms: 0.0,
@@ -132,58 +181,99 @@ impl GpuState {
         self.meshes.retain(|_, (_, _, used)| f.saturating_sub(*used) < 30);
         self.hairs.retain(|_, e| f.saturating_sub(e.used) < 30);
         self.cages.retain(|_, e| f.saturating_sub(e.used) < 30);
-        self.textures.retain(|_, e| f.saturating_sub(e.2) < 120);
-        self.paint_textures.retain(|_, e| f.saturating_sub(e.used) < 120);
+        self.materials.retain(|_, e| f.saturating_sub(e.used) < 120);
+        self.paints.retain(|_, e| f.saturating_sub(e.used) < 120);
+        self.sets.retain(|_, e| f.saturating_sub(e.used) < 120);
     }
 
-    /// The viewport texture of object `object`'s painted base colour over `base` (linear), made
-    /// again when the paint or the colour changed; `None` when nothing is painted on it.
-    pub fn paint_texture(&mut self, object: u64, paint: &Arc<modelcraft_engine::ops::texpaint::TexturePaint>, base: [f32; 3]) -> Option<usize> {
-        use modelcraft_engine::ops::texpaint::{Channel, flatten::flatten};
+    /// How the viewport draws object `object` with the material of `source` (its own object, or
+    /// the source of clones) and its `paint`: the path tracer's numbers and maps for it, from its
+    /// linked `.mcmat` material, its material graph and its painted channels, a painted channel
+    /// over the material's map for it ([`view_maps`]). Maps are uploaded again only when what
+    /// they are made from changed.
+    pub fn material_view(
+        &mut self,
+        object: u64,
+        source: &modelcraft_engine::scene::Object,
+        paint: Option<&Arc<modelcraft_engine::ops::texpaint::TexturePaint>>,
+    ) -> MaterialView {
         let f = self.frame;
-        let bits = base.map(f32::to_bits);
-        let key = PAINT_KEY | (object as usize & !PAINT_KEY);
-        if let Some(e) = self.paint_textures.get_mut(&object)
-            && Arc::ptr_eq(&e.paint, paint)
-            && e.base == bits
-        {
+        let GpuState { renderer, rs, materials, paints, sets, .. } = self;
+        let m = &source.material;
+        let flat = flat_bits(m);
+        let linked = m.linked.as_deref().map(linked_stamp);
+        if m.graph.is_none() && linked.is_none() {
+            materials.remove(&object);
+        } else {
+            let same_graph = |e: &MaterialMaps| match (&e.graph, &m.graph) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            };
+            // A graph's numbers follow the flat values it falls back to; linked maps do not.
+            let stale = materials.get(&object).is_none_or(|e| !same_graph(e) || e.linked != linked || (m.graph.is_some() && e.flat != flat));
+            if stale && (materials.contains_key(&object) || materials.len() < MAX_TEXTURES) {
+                let v = view_maps::material(source, true);
+                let maps = upload(renderer, rs, &v.maps);
+                let numbers = (v.base_color, v.roughness, v.metallic, v.emission);
+                materials.insert(object, MaterialMaps { graph: m.graph.clone(), linked, flat, numbers, maps, used: f });
+            }
+        }
+        match paint {
+            Some(p) => {
+                if paints.get(&object).is_none_or(|e| !Arc::ptr_eq(&e.paint, p) || e.flat != flat) {
+                    let maps = upload(renderer, rs, &view_maps::paint(p, m, PAINT_VIEW_SIDE));
+                    paints.insert(object, PaintMaps { paint: p.clone(), flat, maps, used: f });
+                }
+            }
+            None => {
+                paints.remove(&object);
+            }
+        }
+        let material = materials.get_mut(&object);
+        let painted = paints.get_mut(&object);
+        let numbers = match &material {
+            Some(e) if m.graph.is_some() => e.numbers,
+            _ => ([m.base_color[0], m.base_color[1], m.base_color[2]], m.roughness, m.metallic, m.emission.map(|e| e * m.emission_strength)),
+        };
+        // Each slot: the painted map, else the material's.
+        let pick = |i: usize| {
+            painted
+                .as_ref()
+                .and_then(|e| e.maps.get(i))
+                .and_then(Option::as_ref)
+                .or_else(|| material.as_ref().and_then(|e| e.maps.get(i)).and_then(Option::as_ref))
+        };
+        let chosen: [Option<&GpuMap>; 5] = std::array::from_fn(pick);
+        let key = TextureSetKey(chosen.map(|c| c.map_or(0, GpuMap::id)));
+        let texture = if key == TextureSetKey::default() {
+            sets.remove(&object);
+            None
+        } else {
+            if sets.get(&object).is_none_or(|e| e.key != key) {
+                let set = renderer.texture_set(&rs.device, chosen);
+                sets.insert(object, SetEntry { key, set, used: f });
+            } else if let Some(e) = sets.get_mut(&object) {
+                e.used = f;
+            }
+            Some(object)
+        };
+        let mapped_base = chosen.get(Slot::BaseColor.index()).is_some_and(Option::is_some);
+        let (base, roughness, metallic, emission) = numbers;
+        if let Some(e) = material {
             e.used = f;
-            return e.texture.as_ref().map(|_| key);
         }
-        let side = paint.size.min(PAINT_VIEW_SIDE);
-        let texture = flatten(paint, Channel::BaseColor, base, side).and_then(|v| {
-            // The viewport's shader reads the first row at v = 0; the paint keeps v = 1 there (as
-            // the path tracer reads it), so the rows go in the other way up.
-            let rgba: Vec<u8> =
-                v.chunks(side as usize).rev().flatten().flat_map(|c| [linear_to_srgb8(c[0]), linear_to_srgb8(c[1]), linear_to_srgb8(c[2]), 255]).collect();
-            self.renderer.texture(&self.rs.device, &self.rs.queue, side, side, &rgba)
-        });
-        let found = texture.is_some();
-        self.paint_textures.insert(object, PaintTexture { paint: paint.clone(), base: bits, texture, used: f });
-        found.then_some(key)
-    }
-
-    /// The viewport texture of a material graph's base colour, baked at [`TEXTURE_SIDE`] the first
-    /// time the graph is seen (a changed graph is a new graph); `None` when the graph has no
-    /// base-colour map, cannot be compiled, or [`MAX_TEXTURES`] are in use.
-    pub fn texture_for(&mut self, graph: &Arc<modelcraft_engine::scene::matgraph::Graph>) -> Option<usize> {
-        let key = Arc::as_ptr(graph) as usize;
-        let f = self.frame;
-        if let Some(e) = self.textures.get_mut(&key) {
-            e.2 = f;
-            return e.1.as_ref().map(|_| key);
+        if let Some(e) = painted {
+            e.used = f;
         }
-        if self.textures.len() >= MAX_TEXTURES {
-            return None;
+        MaterialView {
+            // A base-colour map stands for the whole colour, as in the path tracer.
+            base_color: if mapped_base { [1.0; 4] } else { [base[0], base[1], base[2], m.base_color[3]] },
+            roughness,
+            metallic,
+            emission,
+            texture,
         }
-        let map = graph.compile(TEXTURE_SIDE, &modelcraft_render::trace::FileImages::default()).ok().and_then(|c| c.base_color);
-        let texture = map.and_then(|m| {
-            let rgba: Vec<u8> = m.rgb.iter().flat_map(|c| [linear_to_srgb8(c[0]), linear_to_srgb8(c[1]), linear_to_srgb8(c[2]), 255]).collect();
-            self.renderer.texture(&self.rs.device, &self.rs.queue, m.width, m.height, &rgba)
-        });
-        let found = texture.is_some();
-        self.textures.insert(key, (graph.clone(), texture, f));
-        found.then_some(key)
     }
 
     /// Make sure the strands of hair object `key` at revision `rev` are uploaded, at least `wanted`
@@ -313,7 +403,7 @@ impl GpuState {
         hair: &[HairSpec],
     ) -> Option<egui::TextureId> {
         self.target(view, size)?;
-        let GpuState { renderer, targets, meshes, sculpt, hairs, textures, paint_textures, cages, rs, .. } = self;
+        let GpuState { renderer, targets, meshes, sculpt, hairs, sets, cages, rs, .. } = self;
         let (target, id) = targets.get(&view)?;
         let draws = specs
             .iter()
@@ -332,13 +422,9 @@ impl GpuState {
                     patch_tint: s.patch_tint,
                     uv_checker: s.uv_checker,
                     roughness: s.roughness,
-                    texture: s.texture.and_then(|k| {
-                        if k & PAINT_KEY != 0 {
-                            paint_textures.get(&((k & !PAINT_KEY) as u64)).and_then(|e| e.texture.as_ref())
-                        } else {
-                            textures.get(&k).and_then(|e| e.1.as_ref())
-                        }
-                    }),
+                    metallic: s.metallic,
+                    emission: s.emission,
+                    texture: s.texture.and_then(|k| sets.get(&k).map(|e| &e.set)),
                 })
             })
             .collect();

@@ -1020,19 +1020,16 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             None if mode == DisplayMode::Flat => m.as_ref().map(|m| g.mesh_flat(m)),
             None => m.as_ref().map(|m| g.mesh(m)),
         };
-        let material = &material_source(&app.doc.scene, o).material;
-        // A display colour wins in the viewport; else a material graph with a base-colour map shows
-        // its texture (in white light), else the material colour.
-        let painted = app.doc.scene.paint(*id).filter(|_| o.display_color.is_none()).and_then(|p| {
-            let c = material.base_color;
-            g.paint_texture(id.0, p, [c[0], c[1], c[2]])
-        });
-        let texture = if o.display_color.is_some() { None } else { painted.or_else(|| material.graph.as_ref().and_then(|graph| g.texture_for(graph))) };
-        let base = match o.display_color {
-            Some([r, g, b]) => [r, g, b, 1.0],
-            None if texture.is_some() => [1.0; 4],
-            None => material.base_color,
+        let source = material_source(&app.doc.scene, o);
+        // A display colour wins in the viewport; else the material as the path tracer sees it:
+        // its numbers and its maps (linked material, material graph and painted channels).
+        let view = match o.display_color {
+            Some([r, g, b]) => {
+                crate::gpu::MaterialView { base_color: [r, g, b, 1.0], roughness: o.material.roughness, metallic: 0.0, emission: [0.0; 3], texture: None }
+            }
+            None => g.material_view(id.0, source, app.doc.scene.paint(*id)),
         };
+        let base = view.base_color;
         let spec = crate::gpu::DrawSpec {
             key,
             model: *w,
@@ -1041,8 +1038,10 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
             show_mask: Some(*id) == session,
             patch_tint: patches || paint,
             uv_checker: app.uv.viewport_checker && m.as_ref().is_some_and(|m| m.has_uvs()),
-            roughness: o.material.roughness,
-            texture,
+            roughness: view.roughness,
+            metallic: view.metallic,
+            emission: view.emission,
+            texture: view.texture,
         };
         let mut drawn = spec.clone();
         drawn.color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2], base[3] * tint[3]];
