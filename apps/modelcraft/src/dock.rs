@@ -1,16 +1,22 @@
-//! The docked workspace (craft-ui docking): the viewport in the middle, the panels around it in
-//! tab groups and splits that can be dragged, tabbed together, floated and closed. Each workspace
-//! (Model, Sculpt, Paint) keeps its own layout, saved in the preferences. Every move has a
-//! keyboard path: the panel's options menu (Dock Left, Dock Right, Tab With …, Float, Hide), the
-//! tab menu craft-ui draws, and View ▸ Panels.
+//! The docked workspace, on the suite's dock (`craft_behavior::dock::Workspace` shown by
+//! `craft_ui::patterns::dock::DockArea`): the viewport in the middle as the window's canvas, the
+//! panels around it in tab groups and splits that can be dragged, tabbed together, floated and
+//! closed. Each workspace (Model, Sculpt, Paint ...) keeps its own arrangement, saved in the
+//! preferences. Every move has a keyboard path: the panel's options menu (Dock Left, Dock Right,
+//! Tab With …, Float, Hide), the group menu the dock draws, and View ▸ Panels.
 
-use craft_ui::docking::{Action, DockArea, DockStyle, Layout, Node, Permissions, Placement, Zone};
-use craft_ui::layout::{SplitAxis, SplitSize};
+use std::sync::Arc;
+
+use craft_behavior::dock::{Action, DockPlacement, DockSide, Layout, Node, Permissions, SplitSize};
+use craft_behavior::flow::Axis;
+use craft_ui::contract::{Bind, BodyCx, PlainData, SizeLimits, Tracked};
+use craft_ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec, PanelSpecs};
+use craft_ui::patterns::dock::DockArea;
 use serde::{Deserialize, Serialize};
 
 use crate::app::{ModelApp, PanelId, Workspace};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pane {
     Viewport,
@@ -62,27 +68,45 @@ impl Pane {
     fn permissions(self) -> Permissions {
         match self {
             // The viewport stays put and is never closed; panels may split it.
-            Pane::Viewport => Permissions { movable: false, floatable: false, closable: false, accepts_tabs: false, accepts_splits: true },
-            _ => Permissions::default(),
+            Pane::Viewport => Permissions::PROTECTED.accepts_splits(true),
+            _ => Permissions::ALL,
         }
     }
+    pub const ALL: [Pane; 10] = [
+        Pane::Viewport,
+        Pane::Tree,
+        Pane::Properties,
+        Pane::Brushes,
+        Pane::Paint,
+        Pane::History,
+        Pane::Simulation,
+        Pane::Coordinates,
+        Pane::Variants,
+        Pane::Assets,
+    ];
 }
 
 fn tabs(panels: &[Pane]) -> Node<Pane> {
-    Node::Tabs { panels: panels.to_vec(), active: 0 }
+    Node::tabs(panels.to_vec(), 0)
 }
 
-fn split(axis: SplitAxis, size: SplitSize, first: Node<Pane>, second: Node<Pane>) -> Node<Pane> {
-    Node::Split { axis, size, first: Box::new(first), second: Box::new(second) }
+fn split(axis: Axis, size: SplitSize, first: Node<Pane>, second: Node<Pane>) -> Node<Pane> {
+    Node::split(axis, size, first, second)
 }
 
-/// The layout a workspace starts with (and View ▸ Reset Panels restores).
-pub fn default_layout(ws: Workspace) -> Layout<Pane> {
+/// The arrangement a workspace starts with (and View ▸ Reset Panels restores).
+pub fn default_layout(ws: Workspace) -> crate::dock::Arrangement {
+    crate::dock::Arrangement::new(default_tree(ws))
+}
+
+pub type Arrangement = craft_behavior::dock::Workspace<Pane>;
+
+fn default_tree(ws: Workspace) -> Layout<Pane> {
     let viewport = tabs(&[Pane::Viewport]);
-    let h = SplitAxis::Horizontal;
+    let h = Axis::X;
     let root = match ws {
         Workspace::Model => {
-            let left = split(SplitAxis::Vertical, SplitSize::Ratio(0.62), tabs(&[Pane::Tree]), tabs(&[Pane::History]));
+            let left = split(Axis::Y, SplitSize::Ratio(0.62), tabs(&[Pane::Tree]), tabs(&[Pane::History]));
             split(h, SplitSize::FixedFirst(250.0), left, split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
         }
         Workspace::Sculpt => {
@@ -109,7 +133,7 @@ pub fn default_layout(ws: Workspace) -> Layout<Pane> {
             split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(340.0), viewport, tabs(&[Pane::Properties])))
         }
     };
-    Layout { root: Some(root), floating: Vec::new() }
+    Layout::new(Some(root), Vec::new())
 }
 
 pub const WORKSPACES: [Workspace; 6] = [Workspace::Model, Workspace::Sculpt, Workspace::Paint, Workspace::Uv, Workspace::Animate, Workspace::Groom];
@@ -125,16 +149,19 @@ fn key(ws: Workspace) -> &'static str {
     }
 }
 
-/// The layouts of every workspace.
+/// The arrangements of every workspace, and what the dock area keeps between passes.
 #[derive(Clone, Debug)]
 pub struct Layouts {
-    pub per: [Layout<Pane>; 6],
+    pub per: [Arrangement; 6],
     raise: Option<Pane>,
+    /// The `Arc` the dock shows: kept while the arrangement is the same, so an idle pass reads no
+    /// spec.
+    shown: Option<(usize, Arc<Arrangement>)>,
 }
 
 impl Default for Layouts {
     fn default() -> Self {
-        Layouts { per: WORKSPACES.map(default_layout), raise: None }
+        Layouts { per: WORKSPACES.map(default_layout), raise: None, shown: None }
     }
 }
 
@@ -142,21 +169,22 @@ fn index(ws: Workspace) -> usize {
     WORKSPACES.iter().position(|w| *w == ws).unwrap_or(0)
 }
 
-/// A layout read back from the preferences is used only when it is valid and still holds the
-/// viewport; anything else falls back to the default.
-fn usable(l: Layout<Pane>) -> Option<Layout<Pane>> {
-    (l.validate().is_ok() && l.contains(&Pane::Viewport)).then_some(l)
+/// An arrangement read back from the preferences is used only when it is valid, of a version
+/// this build reads, and still holds the viewport; anything else (an arrangement saved by the
+/// earlier dock, a damaged or hostile one) falls back to the default.
+fn usable(w: Arrangement) -> Option<Arrangement> {
+    (w.version() <= Arrangement::VERSION && w.validate().is_ok() && w.layout().contains(&Pane::Viewport)).then_some(w)
 }
 
 impl Layouts {
-    pub fn get(&self, ws: Workspace) -> &Layout<Pane> {
+    pub fn get(&self, ws: Workspace) -> &Arrangement {
         &self.per[index(ws)]
     }
-    pub fn get_mut(&mut self, ws: Workspace) -> &mut Layout<Pane> {
+    pub fn get_mut(&mut self, ws: Workspace) -> &mut Arrangement {
         &mut self.per[index(ws)]
     }
     pub fn shown(&self, ws: Workspace, p: PanelId) -> bool {
-        self.get(ws).contains(&Pane::of(p))
+        self.get(ws).layout().contains(&Pane::of(p))
     }
     /// The panels shown in a workspace, in [`PanelId::ALL`] order.
     pub fn shown_panels(&self, ws: Workspace) -> Vec<PanelId> {
@@ -164,7 +192,28 @@ impl Layouts {
     }
     /// Apply a move; a refused one leaves the layout as it was and says why.
     pub fn apply(&mut self, ws: Workspace, a: Action<Pane>) -> Result<(), String> {
-        self.get_mut(ws).apply_with_permissions(a, |p| p.permissions()).map(|_| ()).map_err(|e| format!("{e:?}"))
+        let mut next = self.get(ws).clone();
+        next.apply(a, false, |p| p.permissions()).map_err(|e| format!("{e:?}"))?;
+        // Never leave an arrangement without the viewport, whatever the move.
+        if !next.layout().contains(&Pane::Viewport) {
+            return Err("the viewport stays".into());
+        }
+        *self.get_mut(ws) = next;
+        Ok(())
+    }
+
+    /// The `Arc` the dock shows for `ws`: the last one while the arrangement is unchanged.
+    fn arc(&mut self, ws: Workspace) -> Arc<Arrangement> {
+        let i = index(ws);
+        if let Some((at, a)) = &self.shown
+            && *at == i
+            && **a == self.per[i]
+        {
+            return Arc::clone(a);
+        }
+        let a = Arc::new(self.per[i].clone());
+        self.shown = Some((i, Arc::clone(&a)));
+        a
     }
     pub fn reset(&mut self, ws: Workspace) {
         self.per[index(ws)] = default_layout(ws);
@@ -182,7 +231,7 @@ impl Layouts {
         let mut l = Layouts::default();
         for ws in WORKSPACES {
             if let Some(text) = saved.get(key(ws)).filter(|t| t.len() < 256 * 1024)
-                && let Some(layout) = serde_json::from_str::<Layout<Pane>>(text).ok().and_then(usable)
+                && let Some(layout) = serde_json::from_str::<Arrangement>(text).ok().and_then(usable)
             {
                 l.per[index(ws)] = layout;
             }
@@ -210,15 +259,15 @@ pub fn move_panel(app: &mut ModelApp, p: PanelId, m: Move) {
     let shown = app.layouts.shown(ws, p);
     let action = match m {
         Move::Left | Move::Right | Move::Below => {
-            let zone = match m {
-                Move::Left => Zone::Left,
-                Move::Right => Zone::Right,
-                _ => Zone::Bottom,
+            let side = match m {
+                Move::Left => DockSide::Start,
+                Move::Right => DockSide::End,
+                _ => DockSide::Bottom,
             };
             if shown {
-                Action::Move { panel: pane, anchor: Pane::Viewport, placement: Placement::Split(zone) }
+                Action::move_beside(pane, Pane::Viewport, DockPlacement::Split(side))
             } else {
-                Action::OpenAt { panel: pane, anchor: Pane::Viewport, placement: Placement::Split(zone) }
+                Action::open_at(pane, Pane::Viewport, DockPlacement::Split(side))
             }
         }
         Move::TabWith(other) => {
@@ -227,21 +276,17 @@ pub fn move_panel(app: &mut ModelApp, p: PanelId, m: Move) {
                 app.status = crate::tlf!("{panel} is not shown", panel = other.label());
                 return;
             }
-            if shown {
-                Action::Move { panel: pane, anchor, placement: Placement::Tab { before: None } }
-            } else {
-                Action::Open { panel: pane, anchor: Some(anchor) }
-            }
+            if shown { Action::move_beside(pane, anchor, DockPlacement::tab(None)) } else { Action::open(pane, Some(anchor)) }
         }
         Move::Float => {
-            if !shown && let Err(e) = app.layouts.apply(ws, Action::OpenAt { panel: pane, anchor: Pane::Viewport, placement: Placement::Split(Zone::Right) }) {
+            if !shown && let Err(e) = app.layouts.apply(ws, Action::open_at(pane, Pane::Viewport, DockPlacement::Split(DockSide::End))) {
                 app.status = e;
                 return;
             }
-            Action::Float { panel: pane, rect: [320.0, 160.0, 300.0, 420.0] }
+            Action::float(pane, egui::Rect::from_min_size(egui::pos2(320.0, 160.0), egui::vec2(300.0, 420.0)))
         }
-        Move::Hide if shown => Action::Close { panel: pane },
-        Move::Show if !shown => Action::OpenAt { panel: pane, anchor: Pane::Viewport, placement: Placement::Split(Zone::Right) },
+        Move::Hide if shown => Action::close(pane),
+        Move::Show if !shown => Action::open_at(pane, Pane::Viewport, DockPlacement::Split(DockSide::End)),
         Move::Hide | Move::Show => return,
     };
     match app.layouts.apply(ws, action) {
@@ -256,53 +301,92 @@ pub fn move_panel(app: &mut ModelApp, p: PanelId, m: Move) {
     }
 }
 
+/// What the dock reads of the panels: their tab names, in [`Pane::ALL`] order.
+#[derive(Clone, Debug, Default, PartialEq, PlainData)]
+struct Specs {
+    labels: Vec<String>,
+}
+
+impl PanelSpecs<Pane> for Specs {
+    fn spec(&self, panel: &Pane) -> PanelSpec {
+        let label = Pane::ALL.iter().position(|p| p == panel).and_then(|i| self.labels.get(i)).cloned().unwrap_or_default();
+        // Every body is ModelCraft's own egui code: the dock runs it with the window's style.
+        let min = if *panel == Pane::Viewport { egui::vec2(200.0, 150.0) } else { egui::vec2(160.0, 60.0) };
+        let spec = PanelSpec::new(label).limits(SizeLimits::at_least(min)).float_size(egui::vec2(300.0, 420.0)).host_body();
+        if *panel == Pane::Viewport { spec.canvas() } else { spec }
+    }
+
+    fn permissions(&self, panel: &Pane) -> Permissions {
+        panel.permissions()
+    }
+}
+
+thread_local! {
+    /// The specs the dock area reads, kept between passes so their revision moves only when a
+    /// label changes (a language switch).
+    static SPECS: std::cell::RefCell<Tracked<Specs>> = std::cell::RefCell::new(Tracked::default());
+}
+
+struct Panes<'a> {
+    app: &'a mut ModelApp,
+}
+
+impl DockPanels<Pane> for Panes<'_> {
+    fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
+        let Some(p) = panel.panel() else { return };
+        egui::ScrollArea::vertical().id_salt(("panel-scroll", p as u8)).auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| crate::panels::dock_panel(self.app, ui, p));
+        });
+    }
+
+    /// The viewport, edge to edge in its group, with the time bar over it.
+    fn group_view(&mut self, panels: &[Pane], _: usize, ui: &mut egui::Ui, at: GroupAt, _: &mut BodyCx<'_>) -> Option<f32> {
+        let GroupAt::Show(rect) = at else { return None };
+        if !panels.contains(&Pane::Viewport) {
+            return None;
+        }
+        crate::time_bar::show(self.app, ui);
+        egui::Frame::NONE.fill(crate::theme::panel_deep()).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            crate::viewport::show(self.app, ui)
+        });
+        Some(rect.height())
+    }
+}
+
 /// Draw the docked workspace into the space left by the bars.
 pub fn show(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ws = app.workspace;
-    let layout = app.layouts.get(ws).clone();
-    let mut style = DockStyle::from_ui(ui);
-    style.float_label = tl!("Float Panel");
-    style.close_label = tl!("Close Panel");
-    style.move_panel_to_label = tl!("Move Panel to Group");
-    style.panels_label = tl!("Panels");
-    style.resize_label = tl!("Resize panels");
-    style.resize_window_label = tl!("Resize panel window");
-    style.close_group_label = tl!("Close Tab Group");
-    style.minimize_label = tl!("Minimize");
-    style.expand_label = tl!("Expand");
-    style.float_group_label = tl!("Float Tab Group");
-    style.move_group_to_label = tl!("Move Group To");
-    let mut area = DockArea::new(egui::Id::unique(("modelcraft-dock", index(ws))));
-    if let Some(p) = app.layouts.raise.take() {
-        area = area.raise_panel(p);
-    }
-    let out = area.show(
-        ui,
-        &layout,
-        &style,
-        |p| p.label(),
-        |p| p.permissions(),
-        |ui, pane| match pane.panel() {
-            None => {
-                crate::time_bar::show(app, ui);
-                egui::Frame::NONE.fill(crate::theme::PANEL_DEEP).show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    crate::viewport::show(app, ui)
-                });
-            }
-            Some(p) => {
-                egui::ScrollArea::vertical().id_salt(("panel-scroll", p as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| crate::panels::dock_panel(app, ui, p));
-                });
-            }
-        },
-    );
-    if let Some(e) = out.error {
-        log::warn!("panel layout: {e:?}; restoring the default layout");
+    let shown = app.layouts.arc(ws);
+    let raise = app.layouts.raise.take();
+    let labels: Vec<String> = Pane::ALL.iter().map(|p| p.label()).collect();
+    let specs = SPECS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.labels != labels {
+            s.labels = labels;
+        }
+        std::mem::take(&mut *s)
+    });
+    let config = DockConfig::default();
+    let output = {
+        let mut panes = Panes { app: &mut *app };
+        let mut area = DockArea::new("modelcraft-dock", Bind::given(Arc::clone(&shown)), &specs, &mut panes, config);
+        if let Some(p) = raise {
+            area = area.raise(p);
+        }
+        area.show(ui)
+    };
+    SPECS.with(|s| *s.borrow_mut() = specs);
+    if let Some(e) = &output.error {
+        log::warn!("panel layout: {:?}; restoring the default layout", e.error);
         app.layouts.reset(ws);
         return;
     }
-    for action in out.actions {
+    // A panel body that changed the arrangement this pass wins over the dock's gestures.
+    if *app.layouts.get(ws) != *shown {
+        return;
+    }
+    for action in output.actions.into_iter().chain(output.requested) {
         if let Err(e) = app.layouts.apply(ws, action) {
             log::warn!("panel move refused: {e}");
         }
@@ -318,22 +402,26 @@ mod tests {
         let l = Layouts::default();
         for ws in WORKSPACES {
             assert!(l.get(ws).validate().is_ok());
-            assert!(l.get(ws).contains(&Pane::Viewport));
+            assert!(l.get(ws).layout().contains(&Pane::Viewport));
         }
         assert_eq!(l.shown_panels(Workspace::Model), vec![PanelId::Tree, PanelId::Properties, PanelId::History]);
         let mut changed = l.clone();
-        changed.apply(Workspace::Model, Action::Move { panel: Pane::History, anchor: Pane::Properties, placement: Placement::Tab { before: None } }).unwrap();
+        changed.apply(Workspace::Model, Action::move_beside(Pane::History, Pane::Properties, DockPlacement::tab(None))).unwrap();
         let back = Layouts::from_saved(&changed.to_saved());
         assert_eq!(back.get(Workspace::Model), changed.get(Workspace::Model));
         // Hostile or stale saved text falls back to the default.
         let mut bad = std::collections::BTreeMap::new();
-        bad.insert("model".to_string(), "{\"root\":null,\"floating\":[]}".to_string());
+        bad.insert("model".to_string(), serde_json::to_string(&Arrangement::new(Layout::new(None, Vec::new()))).unwrap());
         bad.insert("sculpt".to_string(), "not json".to_string());
         let back = Layouts::from_saved(&bad);
         assert_eq!(back.get(Workspace::Model), &default_layout(Workspace::Model), "a layout without the viewport is refused");
         assert_eq!(back.get(Workspace::Sculpt), &default_layout(Workspace::Sculpt));
         // The viewport never closes.
         let mut l = Layouts::default();
-        assert!(l.apply(Workspace::Model, Action::Close { panel: Pane::Viewport }).is_err());
+        assert!(l.apply(Workspace::Model, Action::close(Pane::Viewport)).is_err());
+        // An arrangement saved by the earlier dock (another format) falls back too.
+        let mut old = std::collections::BTreeMap::new();
+        old.insert("model".to_string(), r#"{"root":{"Tabs":{"panels":["viewport"],"active":0}},"floating":[]}"#.to_string());
+        assert_eq!(Layouts::from_saved(&old).get(Workspace::Model), &default_layout(Workspace::Model));
     }
 }
