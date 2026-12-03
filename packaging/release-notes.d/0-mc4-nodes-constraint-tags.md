@@ -1,0 +1,1 @@
+- The Scene panel shows each object's constraints as marks next to its tags; click one (or press Space on it) to switch that constraint on or off.
