@@ -13,12 +13,34 @@ pub const SAMPLES: u32 = 4;
 /// Largest viewport target (per side).
 pub const MAX_TARGET: u32 = 8192;
 
-/// A mesh on the GPU.
+/// A mesh on the GPU. `vertex_count` and the index count are what is drawn (read when the draw
+/// is recorded, so a mesh may change them between frames); the buffers may hold more
+/// (`vertex_capacity`, `index_capacity`), so a mesh that grows can be appended to in place.
 pub struct GpuMesh {
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
     pub vertex_count: usize,
+    vertex_capacity: usize,
+    index_capacity: usize,
+}
+
+/// Room to leave for `n` items so a growing mesh does not need new buffers every few frames:
+/// the next power of two at or above 1.5 · `n` (at least 64).
+pub fn grown_capacity(n: usize) -> usize {
+    n.saturating_add(n / 2).max(64).checked_next_power_of_two().unwrap_or(usize::MAX)
+}
+
+/// True when the items `first..first + len` lie inside a buffer of `capacity` items (and there
+/// is something to write). Every partial write checks this first.
+pub fn range_fits(first: usize, len: usize, capacity: usize) -> bool {
+    len > 0 && first.checked_add(len).is_some_and(|end| end <= capacity)
+}
+
+/// Bytes for `items` items of `size` bytes, when the device can hold them in one buffer.
+fn buffer_bytes(items: usize, size: usize, max: u64) -> Option<u64> {
+    let bytes = u64::try_from(items.checked_mul(size)?).ok()?;
+    (bytes <= max).then_some(bytes)
 }
 
 impl GpuMesh {
@@ -37,11 +59,7 @@ impl GpuMesh {
     }
 
     fn with_usage(device: &wgpu::Device, data: &MeshData, extra: wgpu::BufferUsages) -> GpuMesh {
-        let verts: &[MeshVertex] = if data.vertices.is_empty() {
-            &[MeshVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], mask: 0.0, patch: 0.0, uv: [0.0; 2], color: crate::buffers::WHITE }]
-        } else {
-            &data.vertices
-        };
+        let verts: &[MeshVertex] = if data.vertices.is_empty() { &[PLACEHOLDER] } else { &data.vertices };
         let idx: &[u32] = if data.indices.is_empty() { &[0, 0, 0] } else { &data.indices };
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh vertices"),
@@ -51,20 +69,101 @@ impl GpuMesh {
         let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("modelcraft mesh indices"),
             contents: bytemuck::cast_slice(idx),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
         });
-        GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32, vertex_count: data.vertices.len() }
+        GpuMesh {
+            vbuf,
+            ibuf,
+            index_count: u32::try_from(data.indices.len()).unwrap_or(0),
+            vertex_count: data.vertices.len(),
+            vertex_capacity: verts.len(),
+            index_capacity: idx.len(),
+        }
     }
 
-    /// Overwrite vertices `first..first + verts.len()` (sculpt updates; out-of-range is ignored).
-    pub fn update(&self, queue: &wgpu::Queue, first: usize, verts: &[MeshVertex]) {
-        if verts.is_empty() || first.saturating_add(verts.len()) > self.vertex_count {
-            return;
+    /// A mesh with room for at least `vertex_capacity` vertices and `index_capacity` indices
+    /// (each also at least what `data` holds), drawing `data`. The spare room is filled with a
+    /// copy of a harmless vertex and index 0, and both buffers can be rewritten in place
+    /// ([`Self::update`], [`Self::update_indices`], [`Self::set_counts`]). None when a buffer
+    /// would be larger than the device allows: the caller makes an exactly sized mesh instead.
+    pub fn with_capacity(device: &wgpu::Device, data: &MeshData, vertex_capacity: usize, index_capacity: usize) -> Option<GpuMesh> {
+        let vcap = vertex_capacity.max(data.vertices.len()).max(1);
+        let icap = index_capacity.max(data.indices.len()).max(3);
+        let max = device.limits().max_buffer_size;
+        buffer_bytes(vcap, std::mem::size_of::<MeshVertex>(), max)?;
+        buffer_bytes(icap, std::mem::size_of::<u32>(), max)?;
+        let index_count = u32::try_from(data.indices.len()).ok()?;
+        let mut verts = Vec::with_capacity(vcap);
+        verts.extend_from_slice(&data.vertices);
+        verts.resize(vcap, PLACEHOLDER);
+        let mut idx = Vec::with_capacity(icap);
+        idx.extend_from_slice(&data.indices);
+        idx.resize(icap, 0u32);
+        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("modelcraft growable mesh vertices"),
+            contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("modelcraft growable mesh indices"),
+            contents: bytemuck::cast_slice(&idx),
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        });
+        Some(GpuMesh { vbuf, ibuf, index_count, vertex_count: data.vertices.len(), vertex_capacity: vcap, index_capacity: icap })
+    }
+
+    /// Vertices the vertex buffer can hold.
+    pub fn vertex_capacity(&self) -> usize {
+        self.vertex_capacity
+    }
+
+    /// Indices the index buffer can hold.
+    pub fn index_capacity(&self) -> usize {
+        self.index_capacity
+    }
+
+    /// Indices drawn.
+    pub fn index_count(&self) -> usize {
+        self.index_count as usize
+    }
+
+    /// Overwrite vertices `first..first + verts.len()` (sculpt updates). Returns false, writing
+    /// nothing, when the range is empty or does not fit the buffer.
+    pub fn update(&self, queue: &wgpu::Queue, first: usize, verts: &[MeshVertex]) -> bool {
+        if !range_fits(first, verts.len(), self.vertex_capacity) {
+            return false;
         }
-        let offset = (first * std::mem::size_of::<MeshVertex>()) as u64;
+        let Some(offset) = first.checked_mul(std::mem::size_of::<MeshVertex>()).and_then(|o| u64::try_from(o).ok()) else { return false };
         queue.write_buffer(&self.vbuf, offset, bytemuck::cast_slice(verts));
+        true
+    }
+
+    /// Overwrite indices `first..first + indices.len()`. Returns false, writing nothing, when the
+    /// range is empty or does not fit the buffer.
+    pub fn update_indices(&self, queue: &wgpu::Queue, first: usize, indices: &[u32]) -> bool {
+        if !range_fits(first, indices.len(), self.index_capacity) {
+            return false;
+        }
+        let Some(offset) = first.checked_mul(std::mem::size_of::<u32>()).and_then(|o| u64::try_from(o).ok()) else { return false };
+        queue.write_buffer(&self.ibuf, offset, bytemuck::cast_slice(indices));
+        true
+    }
+
+    /// Draw the first `vertices` vertices and `indices` indices from now on. Returns false,
+    /// changing nothing, when either is beyond the capacity.
+    pub fn set_counts(&mut self, vertices: usize, indices: usize) -> bool {
+        let Ok(index_count) = u32::try_from(indices) else { return false };
+        if vertices > self.vertex_capacity || indices > self.index_capacity {
+            return false;
+        }
+        self.vertex_count = vertices;
+        self.index_count = index_count;
+        true
     }
 }
+
+/// What fills a vertex buffer where there is no vertex yet.
+const PLACEHOLDER: MeshVertex = MeshVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], mask: 0.0, patch: 0.0, uv: [0.0; 2], color: crate::buffers::WHITE };
 
 /// Offscreen colour/depth target, resolved into `texture` for display.
 pub struct Target {
@@ -635,6 +734,51 @@ mod tests {
     use super::*;
     use crate::camera::Camera;
     use modelcraft_mesh::{PolyMesh, Polygon};
+
+    #[test]
+    fn partial_writes_are_checked_against_the_capacity() {
+        assert!(range_fits(0, 3, 3));
+        assert!(range_fits(5, 5, 10));
+        assert!(!range_fits(8, 3, 10), "past the end");
+        assert!(!range_fits(0, 0, 10), "nothing to write");
+        assert!(!range_fits(usize::MAX, 2, usize::MAX), "an overflowing range");
+        assert_eq!(grown_capacity(0), 64);
+        assert_eq!(grown_capacity(100), 256);
+        assert!(grown_capacity(1000) >= 1500);
+        assert_eq!(grown_capacity(usize::MAX), usize::MAX);
+        assert_eq!(buffer_bytes(10, 4, 40), Some(40));
+        assert_eq!(buffer_bytes(11, 4, 40), None, "larger than the device allows");
+        assert_eq!(buffer_bytes(usize::MAX, 64, u64::MAX), None, "overflow");
+    }
+
+    #[test]
+    fn a_growable_mesh_refuses_writes_past_its_capacity_when_a_gpu_is_present() {
+        let _turn = crate::gpu::test_turn();
+        let Some((device, queue, _)) = headless() else { return };
+        let v = PLACEHOLDER;
+        let data = MeshData { vertices: vec![v; 3], indices: vec![0, 1, 2] };
+        let mut g = GpuMesh::with_capacity(&device, &data, 8, 12).unwrap();
+        assert_eq!((g.vertex_count, g.index_count(), g.vertex_capacity(), g.index_capacity()), (3, 3, 8, 12));
+        // Appending within the room works; anything past it is refused and changes nothing.
+        assert!(g.update(&queue, 3, &[v; 5]));
+        assert!(!g.update(&queue, 4, &[v; 5]));
+        assert!(g.update_indices(&queue, 3, &[0, 2, 3, 3, 4, 5]));
+        assert!(!g.update_indices(&queue, 10, &[0, 1, 2]));
+        assert!(!g.update_indices(&queue, 0, &[]));
+        assert!(g.set_counts(6, 9));
+        assert_eq!((g.vertex_count, g.index_count()), (6, 9));
+        assert!(!g.set_counts(9, 9));
+        assert!(!g.set_counts(6, 13));
+        assert_eq!((g.vertex_count, g.index_count()), (6, 9));
+        // More than the device can hold in one buffer: no mesh, so the caller falls back.
+        let too_many = usize::try_from(device.limits().max_buffer_size).unwrap_or(usize::MAX);
+        assert!(GpuMesh::with_capacity(&device, &data, too_many, 12).is_none());
+        // An exactly sized mesh can have its indices rewritten too, within its size.
+        let exact = GpuMesh::new(&device, &data);
+        assert_eq!((exact.vertex_capacity(), exact.index_capacity()), (3, 3));
+        assert!(exact.update_indices(&queue, 0, &[2, 1, 0]));
+        assert!(!exact.update(&queue, 1, &[v; 3]));
+    }
 
     #[test]
     fn every_look_shades_the_quad_its_own_way_when_a_gpu_is_present() {
