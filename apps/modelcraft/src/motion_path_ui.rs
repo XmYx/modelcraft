@@ -193,7 +193,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         let painter = ui.painter_at(rect);
         for (_, _, p) in marks(app) {
             if let Some(s) = crate::viewport::to_screen(&cam, rect, p) {
-                painter.circle_stroke(s, 5.0, egui::Stroke::new(1.5, theme::ACCENT));
+                painter.circle_stroke(s, 5.0, egui::Stroke::new(1.5, theme::accent()));
             }
         }
         return false;
@@ -222,7 +222,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
         }
     }
     if let Some(s) = crate::viewport::to_screen(&cam, rect, app.path_edit.drag.as_ref().map_or(from, |d| d.to)) {
-        ui.painter_at(rect).circle_filled(s, 5.0, theme::ACCENT);
+        ui.painter_at(rect).circle_filled(s, 5.0, theme::accent());
     }
     true
 }
@@ -246,18 +246,18 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
 
 fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some(id) = app.active().filter(|id| app.doc.scene.moves(*id)) else {
-        ui.label(RichText::new(tl!("Select an object with position keys to edit its path.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Select an object with position keys to edit its path.")).color(theme::text_dim()));
         return;
     };
     let name = app.doc.scene.get(id).map(|o| o.name.clone()).unwrap_or_default();
     ui.label(
         RichText::new(crate::tlf!("Points of the path of {name}, in world space; drag a mark in the viewport or type a position.", name = name))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
     let frames = key_frames(&app.doc.scene, id);
     if frames.is_empty() {
-        ui.label(RichText::new(tl!("It moves with a parent but has no position keys of its own.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("It moves with a parent but has no position keys of its own.")).color(theme::text_dim()));
         return;
     }
     let mut first = std::mem::take(&mut app.path_edit.focus_pending);
