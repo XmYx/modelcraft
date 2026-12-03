@@ -332,6 +332,11 @@ impl SceneBuilder {
         Ok(self.scene.textures.len() as u32 - 1)
     }
 
+    /// The image [`SceneBuilder::add_texture`] gave `id` (`None` for an unknown id).
+    pub fn texture(&self, id: u32) -> Option<&Image> {
+        self.scene.textures.get(id as usize)
+    }
+
     /// Add a mesh placed by `transform`. Returns the object's index.
     pub fn add_mesh(&mut self, mesh: &MeshData, transform: Mat4, material: u32) -> Result<u32, SceneError> {
         let s = &mut self.scene;

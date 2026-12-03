@@ -8,6 +8,9 @@
 //!   the UI shows). It follows RFC-0022's rules ahead of the shared GPU crates: capabilities come
 //!   from the created device, a device that cannot be created means "no GPU" (the app falls back
 //!   to its CPU wireframe view), and nothing here panics.
+//! - [`view_maps`]: the material maps the viewport shows (base colour, roughness, metallic,
+//!   normal and emission), from the same linked materials, graphs and paint as the path tracer,
+//!   turned the viewport's way up.
 //! - [`hair_gpu`]: hair strands as line strips with a percentage display by index prefix.
 //! - [`output`]: saving renders (PNG, EXR with passes, a region), numbered frame files and the
 //!   picture history behind the picture viewer.
@@ -34,6 +37,7 @@ pub mod smoke_media;
 pub mod style;
 pub mod subdiv_gpu;
 pub mod trace;
+pub mod view_maps;
 
 pub use craft_render_core as pathtrace;
 pub use craft_render_gpu as pathtrace_gpu;

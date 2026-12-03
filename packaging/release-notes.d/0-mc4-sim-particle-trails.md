@@ -1,0 +1,1 @@
+- Particles can leave trails: set Trail length (frames) in the Simulation panel and each particle draws its recent path behind it, in the viewport and in renders. Trail width sets how thick the trails are.
