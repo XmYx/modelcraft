@@ -155,3 +155,37 @@ fn detail_levels_and_hidden_faces_block_inserts() {
     d.execute(Command::SculptDetail { id, op: crate::DetailOp::Up }).unwrap();
     assert!(d.execute(insert(id, InsertPart::Builtin(PartShape::Cube), Symmetry::default())).is_err());
 }
+
+#[test]
+fn inserted_geometry_reaches_the_evaluated_mesh_export_and_a_reopened_file() {
+    let dir = tmp("reach");
+    let p = dir.join("reach.modelcraft");
+    let mut d = Document::new();
+    let id = d.execute(Command::AddPrimitive { kind: "round_cube".into(), name: None, parent: None }).unwrap().created[0];
+    let base = d.eval.evaluate(&d.scene, id).mesh.triangle_count();
+    d.execute(Command::BeginSculpt { id }).unwrap();
+    d.execute(insert(id, InsertPart::Builtin(PartShape::Cube), Symmetry { x: true, ..Symmetry::default() })).unwrap();
+    d.execute(tube(id)).unwrap();
+    let total = d.sculpt.as_ref().unwrap().mesh.triangle_count();
+    assert!(total > base + 24);
+    // Leaving the session: the object evaluates to the sculpt with its parts.
+    d.execute(Command::EndSculpt).unwrap();
+    assert!(d.sculpt.is_none());
+    let m = d.eval.evaluate(&d.scene, id);
+    assert!(m.errors.is_empty(), "{:?}", m.errors);
+    assert_eq!(m.mesh.triangle_count(), total);
+    // A GLB export carries them.
+    let glb = dir.join("reach.glb");
+    d.export(&glb).unwrap();
+    let mut g = Document::new();
+    let made = g.execute(Command::Import { path: glb.to_string_lossy().into_owned(), up: Default::default(), scale: None }).unwrap().created;
+    let tris: usize = made.iter().map(|o| g.eval.evaluate(&g.scene, *o).mesh.triangle_count()).sum();
+    assert_eq!(tris, total);
+    // Saved, closed and opened again without a session.
+    d.save_as(&p).unwrap();
+    drop(d);
+    let mut o = Document::open(&p).unwrap();
+    assert!(o.sculpt.is_none());
+    assert_eq!(o.eval.evaluate(&o.scene, id).mesh.triangle_count(), total);
+    let _ = std::fs::remove_dir_all(dir);
+}
