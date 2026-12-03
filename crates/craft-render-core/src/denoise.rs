@@ -50,16 +50,15 @@ impl FrameData {
 impl Film {
     /// The film's images as the filters want them.
     pub fn frame_data(&self) -> FrameData {
-        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
         FrameData {
             width: self.width as usize,
             height: self.height as usize,
             color: self.mean(),
             albedo: self.mean_of(&self.albedo),
             normal: self.mean_of(&self.normal),
-            depth: self.depth.iter().map(|d| d * k).collect(),
-            variance: (self.samples >= 2).then(|| self.variance()),
-            motion: self.motion.iter().map(|m| [m[0] * k, m[1] * k]).collect(),
+            depth: self.mean_scalar(&self.depth),
+            variance: self.has_two_samples().then(|| self.variance()),
+            motion: self.mean_of2(&self.motion),
         }
     }
 

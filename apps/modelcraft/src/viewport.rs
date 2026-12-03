@@ -255,6 +255,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
             _ => model_input(app, ui, &resp, i, rect),
         }
     }
+    context_menu(app, ui, &resp, i, rect);
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
     crate::view_extras::overlay(app, ui, i, rect);
@@ -504,7 +505,9 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
         && (crate::rig_tools::input(app, ui, resp, i, rect)
             || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
+            || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
+            || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
             || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
@@ -839,6 +842,7 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         brush.live_detail = crate::sculpt_ui::live_detail_edge(app, brush.radius);
         let object = app.doc.sculpt.as_ref().map(|s| s.id).unwrap_or_default();
         let mut maker = modelcraft_engine::sculpt::DabMaker::new(&brush);
+        crate::sculpt_topo_ui::check_before_stroke(app);
         app.doc.stroke_begin(brush);
         let world_hit = w.transform_point3(hit);
         for d in maker.push(hit, dir, pressure(ui)).dabs {
@@ -983,7 +987,11 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         let material = &material_source(&app.doc.scene, o).material;
         // A display colour wins in the viewport; else a material graph with a base-colour map shows
         // its texture (in white light), else the material colour.
-        let texture = if o.display_color.is_some() { None } else { material.graph.as_ref().and_then(|graph| g.texture_for(graph)) };
+        let painted = app.doc.scene.paint(*id).filter(|_| o.display_color.is_none()).and_then(|p| {
+            let c = material.base_color;
+            g.paint_texture(id.0, p, [c[0], c[1], c[2]])
+        });
+        let texture = if o.display_color.is_some() { None } else { painted.or_else(|| material.graph.as_ref().and_then(|graph| g.texture_for(graph))) };
         let base = match o.display_color {
             Some([r, g, b]) => [r, g, b, 1.0],
             None if texture.is_some() => [1.0; 4],
@@ -1144,7 +1152,7 @@ fn face_overlay(app: &mut ModelApp) -> Vec<LineVertex> {
 fn cpu_view(app: &ModelApp, ui: &egui::Ui, i: usize, rect: Rect, items: &[Item], lines: &[LineVertex]) {
     let cam = app.views[i].camera;
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(29, 31, 34));
+    painter.rect_filled(rect, 0.0, theme::panel_deep());
     let to = |p: [f32; 3]| to_screen(&cam, rect, Vec3::from(p));
     for pair in lines.chunks(2).take(50_000) {
         if let [a, b] = pair
@@ -1183,6 +1191,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
     let cam = app.views[i].camera;
     crate::snap_ui::overlay(app, &painter, &cam, rect);
     crate::cut_ui::overlay(app, &painter, i, rect, resp.hover_pos());
+    crate::retopo_ui::overlay(app, &painter, i, rect, resp.hover_pos());
     crate::spline_pen::overlay(app, &painter, i, rect);
     // Focus/active outline (the view's name is in its header).
     let active = app.active_view == i;
@@ -1190,7 +1199,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         painter.rect_stroke(
             rect.shrink(0.5),
             0.0,
-            Stroke::new(1.0, if resp.has_focus() { theme::accent() } else { Color32::from_rgb(70, 74, 80) }),
+            Stroke::new(1.0, if resp.has_focus() { theme::accent() } else { theme::palette().divider }),
             egui::StrokeKind::Inside,
         );
     }
@@ -1217,7 +1226,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
                 } else if weight > 0.0 {
                     crate::soft_ui::weight_color(weight)
                 } else {
-                    Color32::from_rgb(150, 160, 175)
+                    theme::text_dim()
                 };
                 painter.circle_filled(
                     p,
@@ -1238,7 +1247,7 @@ fn overlays(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         && *view == i
     {
         let r = Rect::from_two_pos(*start, cur);
-        painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(232, 138, 60, 28));
+        painter.rect_filled(r, 0.0, theme::accent().gamma_multiply(0.12));
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
     }
     if app.workspace.models() {
@@ -1322,6 +1331,32 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
         let c = if active == Some(Handle::Free) { Color32::from_rgb(255, 220, 90) } else { Color32::from_rgb(230, 230, 230) };
         painter.rect_stroke(Rect::from_center_size(ps, egui::vec2(12.0, 12.0)), 1.0, Stroke::new(1.5, c), egui::StrokeKind::Inside);
     }
+}
+
+/// The view's context menu: a right click (which first selects what is under the pointer, unless
+/// it is already selected) or the Menu key / Shift+F10 on the focused view. It offers what applies
+/// to the selection and the mode ([`crate::view_menu`]).
+fn context_menu(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) {
+    let req = crate::context_menu::requested(ui, resp);
+    if req == crate::context_menu::Request::Pointer {
+        app.active_view = i;
+        resp.request_focus();
+        if app.workspace != Workspace::Sculpt
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            let before = (app.selection.clone(), app.components.clone());
+            click_select(app, i, rect, at, false);
+            // A right click on something already selected, or on empty space, keeps the selection.
+            let keep = match app.mode {
+                SelectMode::Object => app.selection.first().is_none_or(|id| before.0.contains(id)),
+                _ => app.components.iter().next().is_none_or(|c| before.1.contains(c)),
+            };
+            if keep {
+                (app.selection, app.components) = before;
+            }
+        }
+    }
+    crate::context_menu::show(ui, resp, req, |ui| crate::view_menu::items(app, ui, i));
 }
 
 #[cfg(test)]

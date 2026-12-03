@@ -46,8 +46,10 @@ pub fn mesh_groups() -> Vec<MeshGroup> {
                 .chain(crate::normals_ui::ALL.iter().map(|o| Action::Normals(*o)))
                 .collect(),
         },
+        MeshGroup { name: tl!("Booleans"), items: crate::bool_select_ui::ALL.iter().map(|o| Action::BoolSelect(*o)).collect() },
         MeshGroup { name: tl!("Transfer"), items: crate::transfer_ui::ALL.iter().map(|o| Action::Transfer(*o)).collect() },
         MeshGroup { name: tl!("More Edits"), items: crate::poly_ui::ALL.iter().map(|o| Action::Poly(*o)).collect() },
+        MeshGroup { name: tl!("Retopology"), items: crate::retopo_ui::ALL.iter().map(|o| Action::Retopo(*o)).collect() },
         MeshGroup { name: tl!("Patches and Cleanup"), items: crate::mesh_tools::ALL.iter().map(|t| Action::MeshTool(*t)).collect() },
         MeshGroup { name: tl!("Parts and Arrangement"), items: crate::parts_ui::ALL.iter().map(|o| Action::Parts(*o)).collect() },
     ]

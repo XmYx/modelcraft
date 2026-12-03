@@ -176,6 +176,23 @@ fn frame_field(app: &mut ModelApp, ui: &mut egui::Ui) {
     if r.changed() && f.is_finite() {
         app.doc.set_frame(f);
     }
+    crate::context_menu::attach(ui, &r, |ui| menu(app, ui));
+}
+
+/// The time bar's context menu (on the frame field and the slider): playback, keys at this
+/// frame, and the panel.
+pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use crate::actions::Action;
+    let a = |x: AnimAction| Action::Anim(x);
+    crate::context_menu::entries(
+        app,
+        ui,
+        [a(AnimAction::PlayPause), a(AnimAction::FirstFrame), a(AnimAction::PrevKey), a(AnimAction::NextKey), a(AnimAction::LastFrame)],
+    );
+    ui.separator();
+    crate::context_menu::entries(app, ui, [a(AnimAction::KeyTransform), a(AnimAction::AutoKey), a(AnimAction::PasteKeys)]);
+    ui.separator();
+    crate::context_menu::entries(app, ui, [a(AnimAction::TogglePanel), Action::TimeBar]);
 }
 
 fn slider(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -191,6 +208,7 @@ fn slider(app: &mut ModelApp, ui: &mut egui::Ui) {
     if r.changed() && (r.dragged() || r.clicked() || pressed) && f.is_finite() {
         app.doc.set_frame(f);
     }
+    crate::context_menu::attach(ui, &r, |ui| menu(app, ui));
     // Key ticks over the slider's track.
     let rect = r.rect;
     let span = (end - start).max(1e-9);

@@ -284,3 +284,35 @@ fn formulas_on_any_attribute_survive_save_undo_and_crash_recovery() {
     assert_eq!(back.scene.attr(ball, "translate.y"), Some(6.5), "and the formula reading it runs after it");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn set_shake_adds_changes_and_removes_one_shake_per_object() {
+    let mut d = Document::new();
+    let o = group(&mut d, [1.0, 0.0, 0.0], "Bell");
+    run(&mut d, &format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"position":[0.2,0.2,0.2],"seed":3}}"#, o.0));
+    assert_eq!(d.scene.constraints.list().len(), 1);
+    let moved = (1..20).any(|f| {
+        d.set_frame(f64::from(f));
+        !near(pos(&d, o), Vec3::new(1.0, 0.0, 0.0))
+    });
+    assert!(moved, "it shakes over the frames");
+    // Setting again changes the same shake; all amounts zero remove it.
+    run(&mut d, &format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"rotation":[0,15,0],"frequency":8}}"#, o.0));
+    assert_eq!(d.scene.constraints.list().len(), 1);
+    assert!(matches!(d.scene.constraints.list()[0].kind, ConstraintKind::Shake { frequency: 8.0, .. }));
+    run(&mut d, &format!(r#"{{"cmd":"rig","op":"set_shake","target":{}}}"#, o.0));
+    assert!(d.scene.constraints.list().is_empty());
+    d.set_frame(5.0);
+    assert!(near(pos(&d, o), Vec3::new(1.0, 0.0, 0.0)), "back where it was");
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.constraints.list().len(), 1, "removing is one undo step");
+    for bad in [
+        format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"position":[-1,0,0]}}"#, o.0),
+        format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"scale":1.5}}"#, o.0),
+        format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"rotation":[0,0,400]}}"#, o.0),
+        format!(r#"{{"cmd":"rig","op":"set_shake","target":{},"position":[1,0,0],"frequency":1000}}"#, o.0),
+        r#"{"cmd":"rig","op":"set_shake","target":999,"position":[1,0,0]}"#.to_string(),
+    ] {
+        assert!(d.execute(serde_json::from_str(&bad).unwrap()).is_err(), "{bad}");
+    }
+}

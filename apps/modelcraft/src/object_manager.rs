@@ -58,6 +58,8 @@ pub struct State {
     pub copied: Option<Copied>,
     /// The name typed for a new selection set.
     pub set_name: String,
+    /// The kinds of object the tree leaves out (bits of [`crate::tree_menu::Kind`]).
+    pub hidden_kinds: u16,
 }
 
 /// The selected objects that exist, in selection order.
@@ -213,7 +215,7 @@ fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 
 /// Whether the object goes into renders (no Render tag that keeps it out).
 fn rendered(o: &modelcraft_engine::scene::Object) -> bool {
-    !o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false }))
+    !o.tags.iter().any(|t| t.hides_from_renders())
 }
 
 /// A material being dragged from one row's swatch onto another row.
@@ -248,6 +250,16 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
                 p.circle_stroke(c, 4.5, s);
                 p.circle_filled(c, 1.5, col);
             }
+            // A curve meeting a corner: smooth up to an angle.
+            Tag::Smoothing { .. } => {
+                p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
+                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [c + egui::vec2(-4.0, 4.0), c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0)],
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
+            }
         }
     }
     let [r, g, b, _] = o.material.base_color;
@@ -268,7 +280,8 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
     let mut keep = std::collections::HashSet::new();
     for (id, _) in order {
         let Some(o) = scene.get(*id) else { continue };
-        if needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle) {
+        let matches = needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle);
+        if matches && crate::tree_menu::kind_shown(app, o) {
             let mut cur = Some(*id);
             let mut guard = 0;
             while let Some(c) = cur {
@@ -284,6 +297,7 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
 }
 
 pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
+    crate::tree_menu::menu_row(app, ui);
     let ctx = ui.ctx().clone();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
@@ -394,7 +408,13 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     move_to = Some((row, 1));
                 }
             }
-            r.context_menu(|ui| {
+            // A right click or the Menu key on a row that is not selected selects it first, so the
+            // menu acts on the row it was opened on.
+            let req = crate::context_menu::requested(ui, &r);
+            if req != crate::context_menu::Request::None && !app.selection.contains(id) {
+                app.select_only(*id);
+            }
+            crate::context_menu::show(ui, &r, req, |ui| {
                 if ui.button(Action::Rename.label()).clicked() {
                     app.rename = Some((*id, name.clone()));
                     ui.close();
@@ -433,6 +453,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.act(&ctx, Action::Delete);
                     ui.close();
                 }
+                // Everything else that applies to the selected objects, as in the viewport's menu.
+                ui.separator();
+                let more: Vec<_> = crate::view_menu::object_groups(app).into_iter().skip(1).collect();
+                crate::view_menu::fill(app, ui, more);
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
             tag_column(ui, &o);
@@ -468,7 +492,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         let c = if on {
             OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
         } else {
-            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } }
+            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }
         };
         app.run(Command::Organize(c));
     }
@@ -495,6 +519,26 @@ fn selection_sets(app: &mut ModelApp, ui: &mut egui::Ui) {
                     app.selection = s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
                     app.status = crate::tlf!("Selected the set {name}", name = s.name);
                 }
+                crate::context_menu::attach(ui, &r, |ui| {
+                    if ui.button(tl!("Select")).clicked() {
+                        app.selection = s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()).collect();
+                        app.status = crate::tlf!("Selected the set {name}", name = s.name);
+                        ui.close();
+                    }
+                    if ui.button(tl!("Add to Selection")).clicked() {
+                        for id in s.ids.iter().copied().filter(|id| app.doc.scene.get(*id).is_some()) {
+                            if !app.selection.contains(&id) {
+                                app.selection.push(id);
+                            }
+                        }
+                        app.status = crate::tlf!("Added the set {name} to the selection", name = s.name);
+                        ui.close();
+                    }
+                    if ui.button(tl!("Remove Set")).clicked() {
+                        remove = Some(i);
+                        ui.close();
+                    }
+                });
                 let x = ui.small_button("×");
                 ui.ctx().accesskit_node_builder(x.id, |n| n.set_label(crate::tlf!("Remove set {name}", name = s.name)));
                 if x.clicked() {

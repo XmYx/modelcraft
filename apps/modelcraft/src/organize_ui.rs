@@ -20,9 +20,10 @@ pub enum Op {
     MakeUnique,
     PivotToCenter,
     ToggleProtection,
-    /// Put a display, render or look-at tag on the selection (look at: the last selected object
-    /// is the target).
+    /// Put a tag on the selection (look at: the last selected object is the target).
     AddTag(TagKind),
+    /// Take a tag of this kind off the selection.
+    RemoveTag(TagKind),
 }
 
 pub const ALL: &[Op] = &[
@@ -35,6 +36,12 @@ pub const ALL: &[Op] = &[
     Op::AddTag(TagKind::Display),
     Op::AddTag(TagKind::Render),
     Op::AddTag(TagKind::LookAt),
+    Op::AddTag(TagKind::Smoothing),
+    Op::RemoveTag(TagKind::Display),
+    Op::RemoveTag(TagKind::Render),
+    Op::RemoveTag(TagKind::Protection),
+    Op::RemoveTag(TagKind::LookAt),
+    Op::RemoveTag(TagKind::Smoothing),
 ];
 
 impl Op {
@@ -47,6 +54,7 @@ impl Op {
             Op::PivotToCenter => tl!("Pivot to Center"),
             Op::ToggleProtection => tl!("Protect or Unprotect"),
             Op::AddTag(k) => crate::tlf!("Add {tag} Tag", tag = tag_label(k)),
+            Op::RemoveTag(k) => crate::tlf!("Remove {tag} Tag", tag = tag_label(k)),
         }
     }
     pub fn id(self) -> &'static str {
@@ -61,6 +69,12 @@ impl Op {
             Op::AddTag(TagKind::Render) => "organize.tag_render",
             Op::AddTag(TagKind::Protection) => "organize.tag_protection",
             Op::AddTag(TagKind::LookAt) => "organize.tag_look_at",
+            Op::AddTag(TagKind::Smoothing) => "organize.tag_smoothing",
+            Op::RemoveTag(TagKind::Display) => "organize.untag_display",
+            Op::RemoveTag(TagKind::Render) => "organize.untag_render",
+            Op::RemoveTag(TagKind::Protection) => "organize.untag_protection",
+            Op::RemoveTag(TagKind::LookAt) => "organize.untag_look_at",
+            Op::RemoveTag(TagKind::Smoothing) => "organize.untag_smoothing",
         }
     }
 }
@@ -93,6 +107,7 @@ pub(crate) fn tag_label(k: TagKind) -> String {
         TagKind::Render => tl!("Render"),
         TagKind::Protection => tl!("Protection"),
         TagKind::LookAt => tl!("Look At"),
+        TagKind::Smoothing => tl!("Smoothing"),
     }
 }
 
@@ -163,7 +178,44 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 _ => app.status = tl!("Select the objects, then the one to look at"),
             },
         },
+        Op::RemoveTag(kind) => {
+            let ids: Vec<ObjectId> = sel.into_iter().filter(|id| app.doc.scene.tag(*id, kind).is_some()).collect();
+            if ids.is_empty() {
+                app.status = crate::tlf!("No {tag} tag on the selection", tag = tag_label(kind));
+            } else {
+                org(app, O::RemoveTag { ids, kind: kind.id().into() });
+            }
+        }
     }
+}
+
+/// The tag entries of the object context menu (the viewport's and the tree row's): Add Tag with
+/// the kinds some selected object lacks, Remove Tag with the kinds some selected object has.
+/// Empty groups are left out, so no entry is dead.
+// Allowed: called from the shared object menu (mc4-ui's `view_menu::object_groups`), which lands
+// after this; its test calls it already.
+#[allow(dead_code)]
+pub fn context_entries(app: &ModelApp) -> Vec<(Option<String>, Vec<Action>)> {
+    let sel = selected(app);
+    if sel.is_empty() {
+        return Vec::new();
+    }
+    let has = |k: TagKind| sel.iter().any(|id| app.doc.scene.tag(*id, k).is_some());
+    let lacks = |k: TagKind| sel.iter().any(|id| app.doc.scene.tag(*id, k).is_none());
+    let add: Vec<Action> = TagKind::ALL
+        .into_iter()
+        .filter(|k| lacks(*k) && (*k != TagKind::LookAt || sel.len() > 1))
+        .map(|k| Action::Organize(if k == TagKind::Protection { Op::ToggleProtection } else { Op::AddTag(k) }))
+        .collect();
+    let remove: Vec<Action> = TagKind::ALL.into_iter().filter(|k| has(*k)).map(|k| Action::Organize(Op::RemoveTag(k))).collect();
+    let mut out = Vec::new();
+    if !add.is_empty() {
+        out.push((Some(tl!("Add Tag")), add));
+    }
+    if !remove.is_empty() {
+        out.push((Some(tl!("Remove Tag")), remove));
+    }
+    out
 }
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -259,10 +311,32 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
                     });
                     set_name(ui, &r.response, tl!("Display tag mode"));
                 }
-                Tag::Render { visible } => {
-                    let mut v = *visible;
-                    if ui.checkbox(&mut v, tl!("Renders")).changed() {
-                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Render { visible: v } });
+                Tag::Render { visible, camera, reflections, shadows, matte, object_id } => {
+                    ui.label(tag_label(TagKind::Render));
+                    // Each switch changes one field and keeps the others.
+                    let mut f = [*visible, *camera, *reflections, *shadows, *matte];
+                    let names = [tl!("Renders"), tl!("Seen by the Camera"), tl!("Seen in Reflections"), tl!("Casts Shadows"), tl!("Matte")];
+                    let mut changed = false;
+                    for (k, name) in names.iter().enumerate() {
+                        changed |= ui.checkbox(&mut f[k], name.clone()).changed();
+                    }
+                    let mut oid = *object_id;
+                    ui.label(tl!("Object ID"));
+                    let r = ui.add(egui::DragValue::new(&mut oid).range(0..=modelcraft_engine::scene::organize::MAX_OBJECT_ID));
+                    set_name(ui, &r, tl!("Object ID"));
+                    changed |= (r.changed() && !r.dragged()) || r.drag_stopped();
+                    if changed {
+                        let tag = Tag::Render { visible: f[0], camera: f[1], reflections: f[2], shadows: f[3], matte: f[4], object_id: oid };
+                        org(app, O::SetTag { ids: targets(app, id), tag });
+                    }
+                }
+                Tag::Smoothing { angle } => {
+                    ui.label(tag_label(TagKind::Smoothing));
+                    let mut a = *angle;
+                    let r = ui.add(egui::DragValue::new(&mut a).range(0.0..=modelcraft_engine::scene::organize::MAX_SMOOTHING_ANGLE).suffix("°").speed(0.5));
+                    set_name(ui, &r, tl!("Smoothing angle"));
+                    if (r.changed() && !r.dragged()) || r.drag_stopped() {
+                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Smoothing { angle: a } });
                     }
                 }
                 Tag::Protection { position, rotation, scale } => {
@@ -475,6 +549,40 @@ fn presets(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
 }
 
 /// The Layers window: every layer with its Show, Render and Lock switches.
+/// A layer's context menu in the Layers window (on its name field): select what is on it, put
+/// the selection on it, switch it, delete it.
+fn layer_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scene::DisplayLayer) {
+    if ui.button(tl!("Select Objects on Layer")).clicked() {
+        app.selection = app.doc.scene.objects().iter().filter(|o| o.layer == Some(l.id)).map(|o| o.id).collect();
+        app.components.clear();
+        ui.close();
+    }
+    if !app.selection.is_empty() && ui.button(tl!("Move Selection to Layer")).clicked() {
+        let ids = app.selection.clone();
+        org(app, O::AssignLayer { ids, layer: Some(l.id) });
+        ui.close();
+    }
+    ui.separator();
+    let flip = |visible: Option<bool>, render: Option<bool>, locked: Option<bool>| O::EditLayer { id: l.id, name: None, color: None, visible, render, locked };
+    if ui.button(if l.visible { tl!("Hide Layer") } else { tl!("Show Layer") }).clicked() {
+        org(app, flip(Some(!l.visible), None, None));
+        ui.close();
+    }
+    if ui.button(if l.render { tl!("Leave Layer out of Renders") } else { tl!("Render Layer") }).clicked() {
+        org(app, flip(None, Some(!l.render), None));
+        ui.close();
+    }
+    if ui.button(if l.locked { tl!("Unlock Layer") } else { tl!("Lock Layer") }).clicked() {
+        org(app, flip(None, None, Some(!l.locked)));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(tl!("Delete Layer")).clicked() {
+        org(app, O::RemoveLayer { id: l.id });
+        ui.close();
+    }
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.organize.layers_open {
         return;
@@ -497,6 +605,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 if r.lost_focus() && name.trim() != l.name && !name.trim().is_empty() {
                     org(app, O::EditLayer { id: l.id, name: Some(name), color: None, visible: None, render: None, locked: None });
                 }
+                crate::context_menu::attach(ui, &r, |ui| layer_menu(app, ui, l));
                 for (label, on, which) in [(tl!("Show"), l.visible, 0), (tl!("Render"), l.render, 1), (tl!("Lock"), l.locked, 2)] {
                     let mut v = on;
                     let r = ui.checkbox(&mut v, label.clone());
