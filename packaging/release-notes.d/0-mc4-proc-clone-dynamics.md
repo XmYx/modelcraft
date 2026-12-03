@@ -1,0 +1,1 @@
+- Dynamics on clones: add a Dynamics clone modifier and choose Simulate Clones to let every clone fall, tumble and pile up on the floor; play the timeline to watch, and blend it with falloff fields.

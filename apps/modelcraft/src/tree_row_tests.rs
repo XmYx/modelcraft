@@ -21,7 +21,7 @@ fn two_objects() -> (Harness<'static, ModelApp>, Vec<ObjectId>) {
 }
 
 fn kept_out(h: &Harness<'static, ModelApp>, id: ObjectId) -> bool {
-    h.state().doc.scene.get(id).is_some_and(|o| o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false })))
+    h.state().doc.scene.get(id).is_some_and(|o| o.tags.iter().any(|t| t.hides_from_renders()))
 }
 
 #[test]
