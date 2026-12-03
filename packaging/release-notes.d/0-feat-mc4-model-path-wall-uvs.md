@@ -1,0 +1,1 @@
+- Extruding along a path keeps textures readable: the new walls get UVs with square cells along the path instead of thin stretched strips.
