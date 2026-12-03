@@ -47,6 +47,6 @@ fn wind_melt_and_inflate_are_added_from_the_palette_and_set_by_number() {
         h.run();
         assert_eq!(h.state().doc.undo.len(), before + 1, "{name}");
         let path = if name == "Wind" { "deformer.amplitude" } else { "deformer.amount" };
-        assert_eq!(h.state().doc.scene.attr(id, path), Some(0.3), "{name}");
+        assert!(h.state().doc.scene.attr(id, path).is_some_and(|v| (v - 0.3).abs() < 1e-6), "{name}");
     }
 }

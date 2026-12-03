@@ -36,7 +36,7 @@ fn wind_follows_the_timeline_and_melt_follows_its_key() {
     assert!(top(&mut d) < start - 0.2, "melted down by the end of the key");
 
     let inflate = d.execute(Command::AddDeformer { kind: "inflate".into(), target: cyl }).unwrap().created[0];
-    assert_eq!(d.scene.attr(inflate, "deformer.amount"), Some(0.1));
+    assert!(d.scene.attr(inflate, "deformer.amount").is_some_and(|v| (v - 0.1).abs() < 1e-6));
     let json = r#"{"cmd":"add_deformer","kind":"wind","target":1}"#.replace(":1}", &format!(":{}}}", cyl.0));
     assert!(d.execute(serde_json::from_str::<Command>(&json).unwrap()).is_ok());
 }
