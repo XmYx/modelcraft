@@ -144,6 +144,10 @@ pub fn panel() -> Color32 {
 pub fn panel_deep() -> Color32 {
     palette().panel_deep
 }
+/// Bars over the viewport and other chrome strips.
+pub fn chrome() -> Color32 {
+    palette().chrome
+}
 pub fn widget() -> Color32 {
     palette().widget
 }
