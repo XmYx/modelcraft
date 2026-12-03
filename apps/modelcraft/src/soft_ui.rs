@@ -225,7 +225,7 @@ pub fn section(app: &mut ModelApp, ui: &mut egui::Ui) {
         });
         ui.label(
             egui::RichText::new(tl!("Applies to moving, turning and scaling components. Vertices show their weight in colour."))
-                .color(crate::theme::TEXT_DIM)
+                .color(crate::theme::text_dim())
                 .small(),
         );
         s.radius = if s.radius.is_finite() { s.radius.clamp(MIN_RADIUS, MAX_RADIUS) } else { 0.5 };
