@@ -504,6 +504,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
         && (crate::rig_tools::input(app, ui, resp, i, rect)
             || crate::deformer_weights_ui::input(app, ui, resp, i, rect)
             || crate::clone_pick_ui::input(app, ui, resp, i, rect)
+            || crate::lattice_pick_ui::input(app, ui, resp, i, rect)
             || crate::cut_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
@@ -839,6 +840,7 @@ fn sculpt_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
         brush.live_detail = crate::sculpt_ui::live_detail_edge(app, brush.radius);
         let object = app.doc.sculpt.as_ref().map(|s| s.id).unwrap_or_default();
         let mut maker = modelcraft_engine::sculpt::DabMaker::new(&brush);
+        crate::sculpt_topo_ui::check_before_stroke(app);
         app.doc.stroke_begin(brush);
         let world_hit = w.transform_point3(hit);
         for d in maker.push(hit, dir, pressure(ui)).dabs {

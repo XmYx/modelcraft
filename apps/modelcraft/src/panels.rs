@@ -110,7 +110,16 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::Brush(*k));
                 }
                 ui.separator();
-                for a in [Action::Symmetry, Action::MaskClear, Action::MaskInvert, Action::MaskFill, Action::BrushBigger, Action::BrushSmaller] {
+                for a in [
+                    Action::Symmetry,
+                    Action::TopoSymmetry,
+                    Action::FindTopoPairs,
+                    Action::MaskClear,
+                    Action::MaskInvert,
+                    Action::MaskFill,
+                    Action::BrushBigger,
+                    Action::BrushSmaller,
+                ] {
                     action_button(app, ui, a);
                 }
                 ui.separator();
