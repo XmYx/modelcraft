@@ -493,7 +493,7 @@ lists the operations.
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_render_camera` | `id` (none: the viewport's view) |
-| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region` [left, top, right, bottom] from 0 to 1, `denoise`, `exposure`, `view` (standard, rec709, p3, film, aces), `working_space`, `colour_config`, `config_view`, `look`, `output`) |
 | `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
 | `remove_view` | `name` |
 
@@ -612,6 +612,11 @@ counted: a sample is one camera path, whose rays vary with the bounces.
 | `--bvh binary\|wide` | Trace through the binary tree (default) or its compressed 8-wide form: the same images, faster on the CPU for large scenes, slower on the GPU ([performance.md](performance.md)) |
 | `--yaw DEG --pitch DEG --fov DEG --ortho` | The camera, which always frames the whole scene |
 | `--exposure EV` | Brightness in stops |
+| `--view VIEW` | How a PNG turns light into colours: `standard` (the sRGB curve), `rec709` (the ITU-R BT.709 transfer curve, for a Rec. 709 video display), `p3` (Display P3: P3 primaries, the sRGB curve), `film` (a film curve that rolls highlights off) or `aces` (the same curve on each channel in ACEScg primaries, an ACES-style output transform; not the ACES reference transform), or the name of a view in `--colour-config`. Default `standard` |
+| `--working-space NAME` | The space an `.exr` holds its light in: `rec709` (linear Rec. 709 / sRGB primaries, the light as traced; default), `acescg`, or a space of `--colour-config`. The colour layers (picture, noisy, albedo, diffuse, specular, emission) are converted, the file's `chromaticities` attribute names the space and a `workingSpace` text attribute its name. Light is traced with Rec. 709 primaries in every case |
+| `--look FILE.cube` | A 3D LUT (`.cube`, read by craft-cms, at most 129³ and 96 MB) applied to a PNG's display colours after the view |
+| `--colour-config FILE.toml` | ModelCraft's own colour config file, adding working spaces and views ([colour-config.md](colour-config.md)) |
+| `--region X0,Y0,X1,Y1` | Render only this part of the picture, as fractions from the top left (0 to 1, X0 < X1, Y0 < Y1): the pixels outside take no samples, on the CPU and the GPU. A PNG is cut to the region; an `.exr` keeps the whole picture as its display window and the region as its data window, in place. With `--frames`, the project's own region applies when the option is not given |
 | `--sky R,G,B`, `--no-ground` | A uniform sky instead of the studio light; no ground plane |
 | `--sun ELEVATION[,AZIMUTH]` | Daylight: a physical sky with the sun at these angles in degrees |
 | `--env FILE.hdr`, `--env-rotation DEG` | Light the scene with a Radiance HDR panorama, optionally turned |
