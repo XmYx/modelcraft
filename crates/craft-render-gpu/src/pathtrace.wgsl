@@ -1488,8 +1488,14 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 if depth == params.max_depth || last {
                     break;
                 }
+                // Light passes: hair is specular, as on the CPU.
+                if depth == 0u {
+                    route = 2u;
+                }
                 let step = fibre_step(ch.cset, fb, d);
-                total += min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
+                let added = min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
+                total += added;
+                deposit(added, route, vec3<f32>(1.0));
                 if !(step.pdf > 0.0) {
                     break;
                 }

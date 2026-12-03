@@ -1083,7 +1083,11 @@ pub(crate) mod tests {
             restir: craft_render_core::RestirSettings { mode: craft_render_core::RestirMode::Unbiased, ..Default::default() },
             ..IntegratorSettings::default()
         };
-        for (scene, integrator) in [(scenes::showcase().unwrap(), IntegratorSettings::default()), (scenes::night_street().unwrap(), resampled)] {
+        for (scene, integrator) in [
+            (scenes::showcase().unwrap(), IntegratorSettings::default()),
+            (scenes::night_street().unwrap(), resampled),
+            (scenes::fur(2000).unwrap(), IntegratorSettings { max_depth: 2, ..IntegratorSettings::default() }),
+        ] {
             let Some((g, c)) = both(scene, 32, 32, integrator) else { return };
             for i in 0..g.sum.len() {
                 for k in 0..3 {
