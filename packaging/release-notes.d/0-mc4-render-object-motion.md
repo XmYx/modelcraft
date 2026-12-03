@@ -1,0 +1,1 @@
+- The motion pass now shows moving objects, not only camera movement, so motion blur and frame interpolation in a compositor work under a still camera.

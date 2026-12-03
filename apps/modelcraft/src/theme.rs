@@ -121,6 +121,28 @@ pub fn accent_text() -> Color32 {
 /// and the sunken surface of the theme shown now (an editor's syntax colours, a status colour).
 pub fn readable(c: Color32) -> Color32 {
     let p = palette();
+    let key = (c, p.panel, p.panel_deep);
+    if let Some(hit) = READABLE.with(|m| m.borrow().get(&key).copied()) {
+        return hit;
+    }
+    let out = readable_uncached(c, p);
+    READABLE.with(|m| {
+        let mut m = m.borrow_mut();
+        // A handful of colours per theme; the bound only guards against unbounded growth.
+        if m.len() >= 512 {
+            m.clear();
+        }
+        m.insert(key, out);
+    });
+    out
+}
+
+thread_local! {
+    /// [`readable`]'s answers per colour and panel pair (painters ask every frame).
+    static READABLE: std::cell::RefCell<std::collections::HashMap<(Color32, Color32, Color32), Color32>> = Default::default();
+}
+
+fn readable_uncached(c: Color32, p: Palette) -> Color32 {
     let rgba = |c: Color32| {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         Rgba([r, g, b, a])
@@ -153,6 +175,10 @@ pub fn widget() -> Color32 {
 }
 pub fn widget_hover() -> Color32 {
     palette().widget_hover
+}
+/// Thin dividers between bars and items.
+pub fn divider() -> Color32 {
+    palette().divider
 }
 pub fn text() -> Color32 {
     palette().text
@@ -380,6 +406,41 @@ fn spacing(s: &mut egui::Style, t: &Tokens) {
         if let Some(f) = s.text_styles.get_mut(&style) {
             f.size = size.clamp(8.0, 32.0);
         }
+    }
+}
+
+/// A collapsible section of a panel, drawn as the suite's apps draw theirs: a small, upper-case,
+/// tracked title in the muted text colour beside its disclosure chevron. It takes the calls of
+/// egui's `CollapsingHeader` that ModelCraft uses. Its accessible name stays the title as written,
+/// so a screen reader reads words, not capitals.
+pub struct Section {
+    title: String,
+    inner: egui::CollapsingHeader,
+}
+
+impl Section {
+    pub fn new(title: impl Into<String>) -> Section {
+        let title = title.into();
+        let shown = egui::RichText::new(title.to_uppercase()).small().strong().extra_letter_spacing(0.6).color(text_dim());
+        Section { inner: egui::CollapsingHeader::new(shown).id_salt(("modelcraft-section", title.clone())), title }
+    }
+    pub fn default_open(mut self, open: bool) -> Section {
+        self.inner = self.inner.default_open(open);
+        self
+    }
+    pub fn id_salt(mut self, salt: impl egui::AsIdSalt) -> Section {
+        self.inner = self.inner.id_salt(salt);
+        self
+    }
+    pub fn open(mut self, open: Option<bool>) -> Section {
+        self.inner = self.inner.open(open);
+        self
+    }
+    pub fn show<R>(self, ui: &mut egui::Ui, add_body: impl FnOnce(&mut egui::Ui) -> R) -> egui::CollapsingResponse<R> {
+        let response = self.inner.show(ui, add_body);
+        let title = self.title;
+        ui.ctx().accesskit_node_builder(response.header_response.id, |n| n.set_label(title));
+        response
     }
 }
 

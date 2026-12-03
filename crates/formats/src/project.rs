@@ -8,6 +8,7 @@
 //! | `blobs/<object>-<step>.bin` | a sculpt layer |
 //! | `blobs/<object>-<step>-topology.bin` | the triangles of a sculpt layer changed by live detail (a mesh blob) |
 //! | `blobs/<object>-cache.mcpc` | the baked points of a simulation object (a `.mcpc` point cache, see [`crate::pointcache`]) |
+//! | `blobs/<object>-paint-<channel>-<layer>.mctx` | the painted tiles of a texture paint layer ([`crate::blob`]) |
 //! | `history/base.modelcraft` | optional: the scene before the oldest kept undo step, itself a project (without history) |
 //! | `history/commands.json` | optional: `{format, version, done, undone}`, the commands of the undo history ([`History`]) |
 //!
@@ -72,6 +73,9 @@ fn attributes_key(id: ObjectId) -> String {
 }
 fn hair_bake_key(id: ObjectId) -> String {
     format!("{}/hair-bake", id.0)
+}
+fn paint_key(id: ObjectId, channel: modelcraft_ops::texpaint::Channel, layer: u64) -> String {
+    format!("{}/paint/{}/{layer}", id.0, channel.id())
 }
 
 fn zip_err(e: craft_zip::Error) -> FormatError {
@@ -175,6 +179,19 @@ pub fn to_bytes_with_history<T: Serialize>(scene: &Scene, history: Option<&Histo
             }
         }
     }
+    // Texture paint: the layers' texels, one blob per painted layer (the JSON keeps the rest).
+    for p in &light.texture_paint {
+        if light.get(p.object).is_none() {
+            continue;
+        }
+        for c in &p.paint.channels {
+            for l in c.layers.iter().filter(|l| !l.texels.is_empty()) {
+                let entry = format!("blobs/{}-paint-{}-{}.mctx", p.object.0, c.channel.id(), l.id);
+                data.push((entry.clone(), blob::write_paint_layer(&l.texels)));
+                blobs.insert(paint_key(p.object, c.channel, l.id), entry);
+            }
+        }
+    }
     let env = EnvelopeOut {
         format: FORMAT_ID,
         schema_version: SCHEMA_VERSION,
@@ -226,6 +243,18 @@ pub fn from_bytes_with_history<T: for<'de> Deserialize<'de>>(bytes: &[u8], with_
     }
     let scene: Scene = serde_json::from_value(env.scene).map_err(|e| FormatError::Malformed(format!("scene: {e}")))?;
     let mut scene = scene.repaired().map_err(|e| FormatError::Malformed(e.to_string()))?;
+    for p in &mut scene.texture_paint {
+        let paint = Arc::make_mut(&mut p.paint);
+        let size = paint.size;
+        for c in &mut paint.channels {
+            for l in &mut c.layers {
+                if let Some(entry) = env.blobs.get(&paint_key(p.object, c.channel, l.id)) {
+                    let b = zip.read(entry, MAX_BLOB_BYTES).map_err(zip_err)?.ok_or_else(|| FormatError::Malformed(format!("{entry} is missing")))?;
+                    l.texels = blob::read_paint_layer(&b, size)?;
+                }
+            }
+        }
+    }
     let ids: Vec<ObjectId> = scene.objects().iter().map(|o| o.id).collect();
     for id in ids {
         let Ok(o) = scene.edit(id) else { continue };
@@ -439,6 +468,36 @@ mod tests {
             Arc::make_mut(sim).cache = None;
         }
         assert!(!String::from_utf8_lossy(&to_bytes(&empty).unwrap()).contains("-cache.mcpc"));
+    }
+
+    #[test]
+    fn texture_paint_layers_are_saved_as_blobs_and_come_back() {
+        use modelcraft_ops::texpaint::{Blend, Channel, TILE_BYTES, TexturePaint};
+        let mut s = sample();
+        let id = s.objects().iter().find(|o| o.name == "Box").unwrap().id;
+        let mut p = TexturePaint::new(128).unwrap();
+        let a = p.add_layer(Channel::BaseColor, Some("Rust".into())).unwrap();
+        let b = p.add_layer(Channel::Roughness, None).unwrap();
+        p.add_layer(Channel::Roughness, Some("Empty".into())).unwrap();
+        {
+            let l = p.layer_mut(Channel::BaseColor, a).unwrap();
+            assert!(l.texels.set_tile(2, vec![200; TILE_BYTES]));
+            l.blend = Blend::Overlay;
+            l.opacity = 0.25;
+        }
+        p.layer_mut(Channel::Roughness, b).unwrap().texels.fill([10, 10, 10, 255]);
+        s.set_paint(id, Some(Arc::new(p)));
+        let bytes = to_bytes(&s).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains(&format!("blobs/{}-paint-base_color-{a}.mctx", id.0)));
+        assert!(!text.contains("-paint-roughness-3."), "an empty layer has no blob");
+        let back = from_bytes(&bytes).unwrap();
+        assert_eq!(back.paint(id), s.paint(id), "layers, settings and texels come back");
+        // Files from before texture paint have none, and paint of a missing object is dropped.
+        assert!(from_bytes(&to_bytes(&sample()).unwrap()).unwrap().texture_paint.is_empty());
+        let mut orphan = s.clone();
+        orphan.set_paint(ObjectId(9999), s.paint(id).cloned());
+        assert_eq!(from_bytes(&to_bytes(&orphan).unwrap()).unwrap().texture_paint.len(), 1);
     }
 
     #[test]
