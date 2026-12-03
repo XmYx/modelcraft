@@ -121,6 +121,28 @@ pub fn accent_text() -> Color32 {
 /// and the sunken surface of the theme shown now (an editor's syntax colours, a status colour).
 pub fn readable(c: Color32) -> Color32 {
     let p = palette();
+    let key = (c, p.panel, p.panel_deep);
+    if let Some(hit) = READABLE.with(|m| m.borrow().get(&key).copied()) {
+        return hit;
+    }
+    let out = readable_uncached(c, p);
+    READABLE.with(|m| {
+        let mut m = m.borrow_mut();
+        // A handful of colours per theme; the bound only guards against unbounded growth.
+        if m.len() >= 512 {
+            m.clear();
+        }
+        m.insert(key, out);
+    });
+    out
+}
+
+thread_local! {
+    /// [`readable`]'s answers per colour and panel pair (painters ask every frame).
+    static READABLE: std::cell::RefCell<std::collections::HashMap<(Color32, Color32, Color32), Color32>> = Default::default();
+}
+
+fn readable_uncached(c: Color32, p: Palette) -> Color32 {
     let rgba = |c: Color32| {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         Rgba([r, g, b, a])

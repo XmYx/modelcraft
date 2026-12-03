@@ -1,0 +1,1 @@
+| 2026-12-02 | Fracture: seeds at the points of a second object inside (`fracture_at`, up to 256, repeats and broken points left out) and Split into Piece Objects (`parts pieces`: one mesh object per patch with its origin at its centre, in a group in the object's place, the original hidden, one undo step); Voronoi fracture row P -> D |

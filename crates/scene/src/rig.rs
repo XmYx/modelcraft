@@ -86,7 +86,17 @@ impl Scene {
 /// zero for a mesh without skins.
 pub fn pose_key(scene: &Scene, mesh: ObjectId) -> u64 {
     let skins = scene.skins_of(mesh);
-    if skins.is_empty() {
+    // Joints that drive corrective shapes of the mesh.
+    let drivers: Vec<ObjectId> = scene
+        .children(mesh)
+        .into_iter()
+        .filter_map(|c| match scene.get(c).map(|o| &o.kind) {
+            Some(ObjectKind::PointDeformer { deformer }) => Some(deformer.drivers().collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if skins.is_empty() && drivers.is_empty() {
         return 0;
     }
     let mut h: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -99,6 +109,11 @@ pub fn pose_key(scene: &Scene, mesh: ObjectId) -> u64 {
     for (_, s) in &skins {
         for j in &s.joints {
             mix(scene.world_matrix(*j));
+        }
+    }
+    for j in drivers {
+        if let Some(o) = scene.get(j) {
+            mix(Mat4::from_quat(o.transform.rotation));
         }
     }
     h | 1
@@ -299,7 +314,8 @@ pub fn apply_stack(scene: &Scene, mesh_id: ObjectId, mesh: &PolyMesh, targets: &
             }
             ObjectKind::Skin { skin } => skin,
             ObjectKind::PointDeformer { deformer } => {
-                errors.extend(deformer.apply(&mut positions, o.local_matrix()));
+                let driven = deformer.with_driven_weights(|j| scene.get(j).map(|x| x.transform.rotation));
+                errors.extend(driven.as_ref().unwrap_or(deformer).apply(&mut positions, o.local_matrix()));
                 changed = true;
                 continue;
             }

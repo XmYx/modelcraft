@@ -58,6 +58,8 @@ pub struct State {
     pub copied: Option<Copied>,
     /// The name typed for a new selection set.
     pub set_name: String,
+    /// The kinds of object the tree leaves out (bits of [`crate::tree_menu::Kind`]).
+    pub hidden_kinds: u16,
 }
 
 /// The selected objects that exist, in selection order.
@@ -213,7 +215,7 @@ fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 
 /// Whether the object goes into renders (no Render tag that keeps it out).
 fn rendered(o: &modelcraft_engine::scene::Object) -> bool {
-    !o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false }))
+    !o.tags.iter().any(|t| t.hides_from_renders())
 }
 
 /// A material being dragged from one row's swatch onto another row.
@@ -248,6 +250,16 @@ fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
                 p.circle_stroke(c, 4.5, s);
                 p.circle_filled(c, 1.5, col);
             }
+            // A curve meeting a corner: smooth up to an angle.
+            Tag::Smoothing { .. } => {
+                p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
+                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [c + egui::vec2(-4.0, 4.0), c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0)],
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
+            }
         }
     }
     let [r, g, b, _] = o.material.base_color;
@@ -268,7 +280,8 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
     let mut keep = std::collections::HashSet::new();
     for (id, _) in order {
         let Some(o) = scene.get(*id) else { continue };
-        if needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle) {
+        let matches = needle.is_empty() || o.name.to_lowercase().contains(&needle) || tl!(o.kind.type_name()).to_lowercase().contains(&needle);
+        if matches && crate::tree_menu::kind_shown(app, o) {
             let mut cur = Some(*id);
             let mut guard = 0;
             while let Some(c) = cur {
@@ -284,6 +297,7 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
 }
 
 pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
+    crate::tree_menu::menu_row(app, ui);
     let ctx = ui.ctx().clone();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
@@ -478,7 +492,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         let c = if on {
             OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
         } else {
-            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::Render { visible: false } }
+            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }
         };
         app.run(Command::Organize(c));
     }

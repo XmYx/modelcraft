@@ -1,0 +1,1 @@
+- A Smoothing tag sets the angle up to which an object's shading is smooth. The Render tag gains switches for the camera, reflections, shadows, a matte and an object ID.

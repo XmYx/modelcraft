@@ -32,17 +32,20 @@ pub mod nurbs_stitch;
 pub mod nurbs_trim;
 pub mod organize;
 pub mod pick;
+pub mod playback;
 pub mod point_deform;
 pub mod pose;
 pub mod rig;
 mod rle;
 pub mod shots;
 pub mod sim;
+pub mod smoothing;
 pub mod snap;
 pub mod sound;
 pub mod spline_gen;
 pub mod splines;
 pub mod stage;
+pub mod texture_paint;
 pub mod variants;
 pub mod views;
 
@@ -545,6 +548,16 @@ pub enum StepOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toward: Option<Vec3>,
     },
+    /// Retopology: new faces of three or four corners. Corners that are points at the same
+    /// position become one new vertex, so the faces of one step join up.
+    AddFaces {
+        faces: Vec<Vec<modelcraft_ops::retopo::Corner>>,
+    },
+    /// Retopology: points moved onto a reference surface, one position per listed vertex.
+    PlacePoints {
+        verts: Vec<u32>,
+        positions: Vec<Vec3>,
+    },
     LoopCut {
         edge: u32,
         cuts: u32,
@@ -905,6 +918,8 @@ impl StepOp {
             StepOp::FillColor { .. } => "Fill colour",
             StepOp::CornerColors { .. } => "Colours from a picture",
             StepOp::AddPolygon { .. } => "Add polygon",
+            StepOp::AddFaces { .. } => "Add faces",
+            StepOp::PlacePoints { .. } => "Place points on surface",
             StepOp::ExtrudeEdges { .. } => "Extrude edges",
             StepOp::ExtrudeVertices { .. } => "Extrude vertices",
             StepOp::ExtrudeAlongPath { .. } => "Extrude along spline",
@@ -976,6 +991,8 @@ impl StepOp {
             StepOp::CornerColors { rgba } => rgba.len(),
             StepOp::FillColor { verts, .. } => verts.len() * 4,
             StepOp::AddPolygon { points, .. } => points.len() * 16,
+            StepOp::AddFaces { faces } => faces.iter().map(|f| f.len() * 16 + 24).sum(),
+            StepOp::PlacePoints { verts, positions } => verts.len() * 4 + positions.len() * 12,
             StepOp::Merge { verts }
             | StepOp::Connect { verts }
             | StepOp::DeleteVertices { verts }
@@ -1317,6 +1334,10 @@ pub struct Scene {
     /// history does not copy the pictures.
     #[serde(default, skip_serializing_if = "stamps_empty")]
     pub stamps: std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>,
+    /// Layers painted on objects' material channels ([`texture_paint`]); their texels are
+    /// project blobs, not JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texture_paint: Vec<texture_paint::PaintedObject>,
 }
 
 fn stamps_empty(s: &std::sync::Arc<Vec<modelcraft_sculpt::StampPicture>>) -> bool {
@@ -1431,6 +1452,7 @@ impl Scene {
         pose::repair_poses(&mut self.poses);
         variants::repair(&mut self);
         views::repair(&mut self.views);
+        texture_paint::repair(&mut self);
         Ok(self)
     }
 
@@ -1714,7 +1736,15 @@ impl Scene {
 
     pub fn generator_inputs(&self, id: ObjectId, generator: &generator::Generator) -> Vec<ObjectId> {
         let all = self.children(id).into_iter().filter(|c| self.get(*c).is_some_and(|o| o.kind.makes_geometry()));
-        if generator.takes_many() { all.take(MAX_GENERATOR_INPUTS).collect() } else { all.take(1).collect() }
+        // A fracture seeded by points reads its second object's points as well.
+        let n = if generator.takes_many() {
+            MAX_GENERATOR_INPUTS
+        } else if matches!(generator, generator::Generator::Fracture { from_points: true, .. }) {
+            2
+        } else {
+            1
+        };
+        all.take(n).collect()
     }
 
     pub fn visible(&self, id: ObjectId) -> bool {
@@ -1737,11 +1767,26 @@ impl Scene {
     /// The falloff fields inside `id` (a deformer), each with the matrix taking the deformer's
     /// frame into its own. Hidden fields are off.
     pub fn field_stack(&self, id: ObjectId) -> FieldStack {
+        self.field_stack_from(id, Mat4::IDENTITY)
+    }
+
+    /// The falloff fields inside `id`, each frame taking points through `into` (a matrix into
+    /// `id`'s own space, such as a clone modifier's inverse transform) first. A timed field is read
+    /// where its animation had it at each moment it asks for.
+    pub fn field_stack_from(&self, id: ObjectId, into: Mat4) -> FieldStack {
         let mut stack = FieldStack::new();
         for c in self.children(id) {
             let Some(o) = self.get(c) else { continue };
             if let (true, ObjectKind::Field { field }) = (o.visible, &o.kind) {
-                stack.push(o.transform.matrix().inverse(), field.clone());
+                if field.time.is_now() {
+                    stack.push(o.transform.matrix().inverse() * into, field.clone());
+                } else {
+                    // A timed field is read where its animation put it at each moment.
+                    let fps = if self.anim.time.fps.is_finite() && self.anim.time.fps > 0.0 { self.anim.time.fps } else { 24.0 };
+                    let (moments, reduce) = field.time.moments(self.anim.frame / fps);
+                    let frames: Vec<Mat4> = moments.iter().map(|t| self.transform_at(c, t * fps).unwrap_or(o.transform).matrix().inverse() * into).collect();
+                    stack.push_timed(&frames, reduce, field.clone());
+                }
             }
         }
         stack
