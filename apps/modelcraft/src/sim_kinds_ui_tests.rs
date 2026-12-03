@@ -94,7 +94,9 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     let (mut h, smoke) = add("Add Cube", "Add Smoke");
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!(s.fuel_rate, 0.0, "smoke burns no fuel");
-    for name in ["Grid resolution", "Smoke rate", "Heat rate", "Fuel rate (fire)", "Buoyancy", "Swirl", "Cooling", "Pressure iterations"] {
+    for name in
+        ["Grid resolution", "Smoke rate", "Heat rate", "Fuel rate (fire)", "Buoyancy", "Swirl", "Cooling", "Pressure iterations", "Render density", "Glow"]
+    {
         h.get_by_role_and_label(Role::SpinButton, name);
     }
     h.get_by_role_and_label(Role::SpinButton, "Smoke rate").set_value_accesskit(2.0);
@@ -102,6 +104,14 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!(s.smoke_rate, 2.0);
+    // How the smoke renders: its density and the glow of its flames.
+    h.get_by_role_and_label(Role::SpinButton, "Render density").set_value_accesskit(35.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Glow").set_value_accesskit(9.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!((s.render_density, s.glow), (35.0, 9.0));
     // A mesh holds one simulation: on the same cube, Add Fire says so; on a new cube it adds fire.
     palette(&mut h, "Add Fire");
     assert_eq!(h.state().selection, vec![smoke], "{}", h.state().status);

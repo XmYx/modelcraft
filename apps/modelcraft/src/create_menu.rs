@@ -29,11 +29,19 @@ pub fn groups() -> Vec<Group> {
     generators.extend(ARRAYS.iter().map(|a| Action::AddArray(a)));
     generators.push(Action::AddSymmetry);
     generators.extend(modelcraft_engine::scene::generator::KINDS.iter().map(|g| Action::AddGenerator(g)));
+    generators.push(Action::Proc(crate::proc_ui::ProcAction::SplitPieces));
     generators.push(Action::AddGroup);
     let mut clones: Vec<Action> = CLONERS.iter().map(|c| Action::AddCloner(c)).collect();
     clones.extend(MODIFIERS.iter().map(|m| Action::AddCloneModifier(m)));
-    clones
-        .extend([crate::proc_ui::ProcAction::TracePaths, crate::proc_ui::ProcAction::ConnectClones, crate::proc_ui::ProcAction::PickClones].map(Action::Proc));
+    clones.extend(
+        [
+            crate::proc_ui::ProcAction::TracePaths,
+            crate::proc_ui::ProcAction::ConnectClones,
+            crate::proc_ui::ProcAction::PickClones,
+            crate::proc_ui::ProcAction::SimulateClones,
+        ]
+        .map(Action::Proc),
+    );
     vec![
         Group { name: tl!("Primitives"), items: PRIMITIVES.iter().map(|p| Action::AddPrimitive(p)).collect() },
         Group { name: tl!("Generators"), items: generators },
@@ -43,13 +51,21 @@ pub fn groups() -> Vec<Group> {
             items: DEFORMERS
                 .iter()
                 .map(|d| Action::AddDeformer(d))
-                .chain([crate::proc_ui::ProcAction::BindWrap, crate::proc_ui::ProcAction::PaintDeformerWeights].map(Action::Proc))
+                .chain(
+                    [
+                        crate::proc_ui::ProcAction::BindWrap,
+                        crate::proc_ui::ProcAction::BindWire,
+                        crate::proc_ui::ProcAction::PaintDeformerWeights,
+                        crate::proc_ui::ProcAction::EditLatticePoints,
+                    ]
+                    .map(Action::Proc),
+                )
                 .collect(),
         },
         Group { name: tl!("Fields"), items: FIELDS.iter().map(|f| Action::AddField(f)).collect() },
         Group {
             name: tl!("Lights and cameras"),
-            items: crate::stage_ui::StageAction::ALL.iter().take(7).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
+            items: crate::stage_ui::StageAction::ALL.iter().take(8).copied().map(Action::Stage).chain([Action::ReferenceImage]).collect(),
         },
         Group {
             name: tl!("Rig"),
@@ -63,6 +79,7 @@ pub fn groups() -> Vec<Group> {
                 crate::organize_ui::Op::AddTag(TagKind::Render),
                 crate::organize_ui::Op::ToggleProtection,
                 crate::organize_ui::Op::AddTag(TagKind::LookAt),
+                crate::organize_ui::Op::AddTag(TagKind::Smoothing),
             ]
             .map(Action::Organize)
             .to_vec(),
@@ -180,7 +197,7 @@ fn create_column(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::ScrollArea::vertical().id_salt("create-palette-scroll").show(ui, |ui| {
         for (n, g) in groups().into_iter().enumerate() {
-            egui::CollapsingHeader::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
+            crate::theme::Section::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     for a in g.items {

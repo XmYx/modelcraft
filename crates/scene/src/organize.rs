@@ -1,9 +1,10 @@
 //! Organising objects: tags, display layers, user attributes and attribute presets.
 //!
 //! - A **tag** gives one object a behaviour: how it is drawn in the editor ([`Tag::Display`]),
-//!   whether renders include it ([`Tag::Render`]), which transform channels are protected
-//!   ([`Tag::Protection`]) and which object it keeps facing ([`Tag::LookAt`], backed by an aim
-//!   constraint).
+//!   whether and how renders see it ([`Tag::Render`]: to the camera, in reflections and as a
+//!   shadow caster, as a matte, with an object ID), which transform channels are protected
+//!   ([`Tag::Protection`]), which object it keeps facing ([`Tag::LookAt`], backed by an aim
+//!   constraint) and up to which angle its shading is smooth ([`Tag::Smoothing`]).
 //! - A **display layer** ([`DisplayLayer`]) is a named switch for many objects at once: shown or
 //!   hidden, rendered or viewport-only, locked or free. An object is on at most one layer.
 //! - **User attributes** are named values an object carries (a number, a switch, text, a colour
@@ -78,8 +79,26 @@ impl DisplayMode {
 pub enum Tag {
     /// The editor draws this object in `mode` whatever the view's mode is.
     Display { mode: DisplayMode },
-    /// Whether renders include the object (it still shows in the viewport when `false`).
-    Render { visible: bool },
+    /// How renders see the object (it shows in the viewport whatever this says).
+    Render {
+        /// Whether renders include it at all.
+        visible: bool,
+        /// Seen directly by the camera.
+        #[serde(default = "yes")]
+        camera: bool,
+        /// Seen in reflections, refractions and as bounced light.
+        #[serde(default = "yes")]
+        reflections: bool,
+        /// Casts shadows.
+        #[serde(default = "yes")]
+        shadows: bool,
+        /// A matte (holdout): where the camera sees it, the picture is cut out to transparent.
+        #[serde(default)]
+        matte: bool,
+        /// The number its pixels carry in the object ID pass (0: numbered by tree order).
+        #[serde(default)]
+        object_id: u32,
+    },
     /// The checked transform channels cannot be changed until the tag is removed.
     Protection { position: bool, rotation: bool, scale: bool },
     /// The object's +Z axis keeps pointing at `target`. `constraint` is the aim constraint that
@@ -89,7 +108,15 @@ pub enum Tag {
         #[serde(default)]
         constraint: u32,
     },
+    /// Corners whose faces bend less than `angle` degrees from each other share a normal; the
+    /// rest show the edge. Hard edges and custom normals stay as they are.
+    Smoothing { angle: f32 },
 }
+
+/// The largest smoothing angle, in degrees (everything smooth).
+pub const MAX_SMOOTHING_ANGLE: f32 = 180.0;
+/// The largest object ID a render tag may give.
+pub const MAX_OBJECT_ID: u32 = 1 << 24;
 
 /// The kinds of [`Tag`], for adding and removing by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,10 +125,11 @@ pub enum TagKind {
     Render,
     Protection,
     LookAt,
+    Smoothing,
 }
 
 impl TagKind {
-    pub const ALL: [TagKind; 4] = [TagKind::Display, TagKind::Render, TagKind::Protection, TagKind::LookAt];
+    pub const ALL: [TagKind; 5] = [TagKind::Display, TagKind::Render, TagKind::Protection, TagKind::LookAt, TagKind::Smoothing];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -109,6 +137,7 @@ impl TagKind {
             TagKind::Render => "render",
             TagKind::Protection => "protection",
             TagKind::LookAt => "look_at",
+            TagKind::Smoothing => "smoothing",
         }
     }
 
@@ -124,14 +153,36 @@ impl Tag {
             Tag::Render { .. } => TagKind::Render,
             Tag::Protection { .. } => TagKind::Protection,
             Tag::LookAt { .. } => TagKind::LookAt,
+            Tag::Smoothing { .. } => TagKind::Smoothing,
         }
+    }
+
+    /// A render tag that keeps the object out of renders.
+    pub fn hidden_from_renders() -> Tag {
+        Tag::Render { visible: false, camera: true, reflections: true, shadows: true, matte: false, object_id: 0 }
+    }
+
+    /// Whether this tag keeps its object out of renders.
+    pub fn hides_from_renders(&self) -> bool {
+        matches!(self, Tag::Render { visible: false, .. })
+    }
+
+    /// The tag with its numbers put in range (what loading or setting one does).
+    pub fn sanitized(mut self) -> Tag {
+        match &mut self {
+            Tag::Smoothing { angle } => *angle = if angle.is_finite() { angle.clamp(0.0, MAX_SMOOTHING_ANGLE) } else { 40.0 },
+            Tag::Render { object_id, .. } => *object_id = (*object_id).min(MAX_OBJECT_ID),
+            _ => {}
+        }
+        self
     }
 
     /// The tag a new object of that kind starts with.
     pub fn default_of(kind: TagKind) -> Option<Tag> {
         Some(match kind {
             TagKind::Display => Tag::Display { mode: DisplayMode::Wireframe },
-            TagKind::Render => Tag::Render { visible: false },
+            TagKind::Render => Tag::hidden_from_renders(),
+            TagKind::Smoothing => Tag::Smoothing { angle: 40.0 },
             TagKind::Protection => Tag::Protection { position: true, rotation: true, scale: true },
             // Needs a target.
             TagKind::LookAt => return None,
@@ -353,6 +404,23 @@ impl Scene {
         self.get(id)?.tags.iter().find(|t| t.kind() == kind)
     }
 
+    /// The smoothing angle an object's smoothing tag sets, in degrees.
+    pub fn smoothing_angle(&self, id: ObjectId) -> Option<f32> {
+        match self.tag(id, TagKind::Smoothing) {
+            Some(Tag::Smoothing { angle }) => Some(*angle),
+            _ => None,
+        }
+    }
+
+    /// How renders see an object: (camera, reflections, shadows, matte, object ID). An object with
+    /// no render tag is seen everywhere, is no matte and is numbered by tree order (0).
+    pub fn render_visibility(&self, id: ObjectId) -> (bool, bool, bool, bool, u32) {
+        match self.tag(id, TagKind::Render) {
+            Some(Tag::Render { camera, reflections, shadows, matte, object_id, .. }) => (*camera, *reflections, *shadows, *matte, *object_id),
+            _ => (true, true, true, false, 0),
+        }
+    }
+
     /// The display mode an object asks for through its display tag (`Auto` when it has none).
     pub fn display_mode_of(&self, id: ObjectId) -> DisplayMode {
         match self.tag(id, TagKind::Display) {
@@ -370,7 +438,7 @@ impl Scene {
         let mut c = self.get(id);
         for _ in 0..crate::MAX_DEPTH {
             let Some(o) = c else { return true };
-            if o.tags.iter().any(|t| matches!(t, Tag::Render { visible: false })) {
+            if o.tags.iter().any(Tag::hides_from_renders) {
                 return false;
             }
             if o.layer.and_then(|l| self.layer(l)).is_some_and(|l| !l.render) {
@@ -438,6 +506,9 @@ impl Scene {
             if let Some(tags) = &mut p.tags {
                 tags.retain(|t| !matches!(t, Tag::LookAt { .. }));
                 tags.truncate(MAX_TAGS);
+                for t in tags.iter_mut() {
+                    *t = std::mem::replace(t, Tag::Smoothing { angle: 0.0 }).sanitized();
+                }
             }
             if let Some(u) = &mut p.user {
                 u.retain(|k, _| valid_attr_name(k));
@@ -453,6 +524,9 @@ impl Scene {
             let mut kinds = std::collections::HashSet::new();
             o.tags.retain(|t| kinds.insert(t.kind()));
             o.tags.truncate(MAX_TAGS);
+            for t in &mut o.tags {
+                *t = std::mem::replace(t, Tag::Smoothing { angle: 0.0 }).sanitized();
+            }
             o.user.retain(|k, _| valid_attr_name(k));
             while o.user.len() > MAX_USER_ATTRS {
                 o.user.pop_last();

@@ -23,12 +23,13 @@ fn every_light_kind_is_added_named_and_undoable() {
         assert!(matches!(&o.kind, ObjectKind::Light { light } if light.kind == kind));
         assert_eq!(o.kind.type_name(), kind.title());
     }
-    assert_eq!(d.scene.lights().len(), 5);
+    let n = LightKind::ALL.len();
+    assert_eq!(d.scene.lights().len(), n);
     let names: std::collections::HashSet<_> = d.scene.objects().iter().map(|o| o.name.clone()).collect();
-    assert_eq!(names.len(), 5, "names are unique");
+    assert_eq!(names.len(), n, "names are unique");
     assert!(d.execute(Command::Stage(S::AddLight { kind: "laser".into(), name: None, parent: None, transform: None })).is_err());
     d.execute(Command::Undo).unwrap();
-    assert_eq!(d.scene.lights().len(), 4);
+    assert_eq!(d.scene.lights().len(), n - 1);
 }
 
 #[test]
