@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build and package ModelCraft for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
 #
-#   $DIST/modelcraft-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
+#   $DIST/modelcraft-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's and
+#                                                     ALSA (libasound.so.2), which every desktop has;
+#                                                     an AppImage cannot declare dependencies
 #   $DIST/modelcraft-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
 #   $DIST/modelcraft-<version>-linux-<arch>.deb       Debian, Ubuntu, Mint, Pop!_OS, ...
 #   $DIST/modelcraft-<version>-linux-<arch>.rpm       Fedora, openSUSE, RHEL, ...
