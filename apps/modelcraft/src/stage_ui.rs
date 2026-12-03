@@ -142,6 +142,11 @@ fn selected_camera(app: &ModelApp) -> Option<ObjectId> {
     app.active().filter(|id| app.doc.scene.camera_data(*id).is_some())
 }
 
+/// The camera object view `i` looks through, if any.
+pub fn looking_at(app: &ModelApp, i: usize) -> Option<ObjectId> {
+    app.stage.looking.get(i).copied().flatten().map(|(id, _)| id)
+}
+
 /// Make view `i` show camera `id`'s picture.
 pub fn look_through(app: &mut ModelApp, i: usize, id: ObjectId) {
     let aspect = render_aspect(app);
@@ -560,7 +565,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
         LightKind::Dome => {
             ui.horizontal(|ui| {
                 ui.label(tl!("Picture"));
-                ui.label(RichText::new(q.image.as_deref().unwrap_or(&tl!("none"))).color(theme::TEXT_DIM));
+                ui.label(RichText::new(q.image.as_deref().unwrap_or(&tl!("none"))).color(theme::text_dim()));
                 if ui.button(tl!("Choose Picture…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
                 {
@@ -576,7 +581,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
         LightKind::Sky => {
             ui.horizontal(|ui| drags.push(drag(ui, &mut q.haze, 0.05, 0.0..=modelcraft_engine::scene::stage::MAX_HAZE, tl!("Haze"))));
             ui.label(
-                RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::TEXT_DIM),
+                RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::text_dim()),
             );
         }
         LightKind::Point => {}
@@ -589,7 +594,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
     }
     ui.label(
         RichText::new(tl!("The light shines along its own blue (Z) axis, away from where it faces. Move and turn the object to aim it."))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
 }
@@ -641,14 +646,14 @@ pub fn camera_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, camera
             app.run(Command::Stage(StageCommand::SetRenderCamera { id: Some(id) }));
         }
         if used {
-            ui.label(RichText::new(tl!("Renders look through this camera.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Renders look through this camera.")).color(theme::text_dim()).small());
         } else if app.doc.scene.render_camera().is_some() && ui.button(tl!("Render From the View Instead")).clicked() {
             app.run(Command::Stage(StageCommand::SetRenderCamera { id: None }));
         }
     });
     ui.label(
         RichText::new(tl!("The camera looks along its own Z axis, toward the negative end. The picture is as wide as the sensor."))
-            .color(theme::TEXT_DIM)
+            .color(theme::text_dim())
             .small(),
     );
 }
