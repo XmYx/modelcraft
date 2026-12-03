@@ -17,7 +17,11 @@ struct Draw {
 };
 
 @group(0) @binding(0) var<uniform> cam: Camera;
+// Hair: one draw's values in a uniform (dynamic offset).
 @group(1) @binding(0) var<uniform> draw: Draw;
+// Meshes: every draw's values in one storage buffer, read by instance index, so the clones of
+// one mesh go out in a single instanced draw call.
+@group(1) @binding(1) var<storage, read> draws: array<Draw>;
 // The material's colour texture (one white texel when it has none), sampled with the UVs.
 @group(2) @binding(0) var color_tex: texture_2d<f32>;
 @group(2) @binding(1) var color_samp: sampler;
@@ -41,20 +45,26 @@ struct VOut {
     @location(4) uv: vec2<f32>,
     // Vertex colour: tints the object colour (white when nothing was painted).
     @location(5) color: vec4<f32>,
+    // The draw's colour and flags, passed on from the instance's storage entry.
+    @location(6) @interpolate(flat) draw_color: vec4<f32>,
+    @location(7) @interpolate(flat) draw_flags: vec4<f32>,
 };
 
 @vertex
-fn vs_mesh(v: VIn) -> VOut {
+fn vs_mesh(v: VIn, @builtin(instance_index) instance: u32) -> VOut {
     var o: VOut;
-    let w = draw.model * vec4<f32>(v.pos, 1.0);
+    let d = draws[instance];
+    let w = d.model * vec4<f32>(v.pos, 1.0);
     o.world = w.xyz;
     o.clip = cam.view_proj * w;
     // Uniform scale assumed for normals; non-uniform scale is renormalised (good enough for a viewport).
-    o.normal = (draw.model * vec4<f32>(v.normal, 0.0)).xyz;
+    o.normal = (d.model * vec4<f32>(v.normal, 0.0)).xyz;
     o.mask = v.mask;
     o.patch_id = v.patch_id;
     o.uv = v.uv;
     o.color = v.color;
+    o.draw_color = d.color;
+    o.draw_flags = d.flags;
     return o;
 }
 
@@ -70,21 +80,21 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
         n = -n;
     }
     let v = normalize(cam.eye.xyz - i.world);
-    var base = draw.color.rgb * i.color.rgb * textureSample(color_tex, color_samp, i.uv).rgb;
-    if (draw.flags.z > 1.5) {
+    var base = i.draw_color.rgb * i.color.rgb * textureSample(color_tex, color_samp, i.uv).rgb;
+    if (i.draw_flags.z > 1.5) {
         // UV checker: eight cells to the unit square, tinted along u (red) and v (green) so a
         // stretched or mirrored layout shows.
         let cell = floor(i.uv * 8.0);
         let k = abs(fract((cell.x + cell.y) * 0.5) * 2.0);
         let tint = vec3<f32>(0.55 + 0.45 * fract(i.uv.x), 0.55 + 0.45 * fract(i.uv.y), 0.62);
         base = mix(vec3<f32>(0.86), vec3<f32>(0.30), k) * tint;
-    } else if (draw.flags.z > 0.5) {
+    } else if (i.draw_flags.z > 0.5) {
         base = mix(base, 0.35 + 0.6 * hash(i.patch_id + 1.0), 0.55);
     }
     // Light rig in view-relative terms so the model always reads well.
     let key = normalize(v + vec3<f32>(0.45, 0.65, 0.2));
     let fill = normalize(vec3<f32>(-0.6, 0.2, 0.4));
-    let rough = clamp(draw.flags.w, 0.05, 1.0);
+    let rough = clamp(i.draw_flags.w, 0.05, 1.0);
     let diff = max(dot(n, key), 0.0) * 0.62 + max(dot(n, fill), 0.0) * 0.12;
     let hemi = mix(vec3<f32>(0.07, 0.065, 0.06), vec3<f32>(0.20, 0.22, 0.25), n.y * 0.5 + 0.5);
     let h = normalize(key + v);
@@ -118,10 +128,10 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     } else if (look == 5) {
         c = n * 0.5 + vec3<f32>(0.5);
     }
-    if (draw.flags.y > 0.5) {
+    if (i.draw_flags.y > 0.5) {
         c = mix(c, c * vec3<f32>(0.25, 0.27, 0.32), clamp(i.mask, 0.0, 1.0));
     }
-    if (draw.flags.x > 0.5) {
+    if (i.draw_flags.x > 0.5) {
         c = c + vec3<f32>(1.0, 0.55, 0.15) * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.55;
     }
     if (!front) {
