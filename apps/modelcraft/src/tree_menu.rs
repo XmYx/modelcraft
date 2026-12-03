@@ -116,7 +116,7 @@ pub fn menu_row(app: &mut ModelApp, ui: &mut egui::Ui) {
             action_button(app, ui, Action::Objects(crate::object_manager::Op::SaveSelectionSet));
         });
         if app.objects.hidden_kinds != 0 {
-            ui.label(egui::RichText::new(tl!("Filtered")).color(crate::theme::ACCENT).small());
+            ui.label(egui::RichText::new(tl!("Filtered")).color(crate::theme::accent_text()).small());
         }
     });
 }

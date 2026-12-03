@@ -370,12 +370,12 @@ pub fn stats_overlay(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
 /// The view readout at the top right of the view, under the header.
 fn view_readout(ui: &mut Ui, i: usize, rect: Rect, text: &str) {
     let font = FontId::monospace(11.0);
-    let galley = ui.painter().layout(text.to_string(), font, theme::TEXT, 260.0);
+    let galley = ui.painter().layout(text.to_string(), font, theme::text(), 260.0);
     let origin = rect.right_top() + vec2(-8.0 - galley.size().x, HEADER_H + 4.0);
     let area = Rect::from_min_size(origin, galley.size()).expand2(vec2(6.0, 3.0));
     let p = ui.painter_at(rect);
-    p.rect_filled(area, 3.0, Color32::from_rgba_unmultiplied(12, 13, 15, 170));
-    p.galley(origin, galley, theme::TEXT);
+    p.rect_filled(area, 3.0, theme::chrome());
+    p.galley(origin, galley, theme::text());
     let resp = ui.interact(area, Id::unique(("view-readout", i)), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
 }
