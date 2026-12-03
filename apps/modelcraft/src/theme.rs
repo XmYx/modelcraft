@@ -154,6 +154,10 @@ pub fn widget() -> Color32 {
 pub fn widget_hover() -> Color32 {
     palette().widget_hover
 }
+/// Thin dividers between bars and items.
+pub fn divider() -> Color32 {
+    palette().divider
+}
 pub fn text() -> Color32 {
     palette().text
 }

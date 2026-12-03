@@ -339,6 +339,13 @@ impl DockPanels<Pane> for Panes<'_> {
         });
     }
 
+    /// The shown panel's focus target and options menu, in the group's tab row.
+    fn group_header(&mut self, panels: &[Pane], active: usize, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
+        if let Some(p) = panels.get(active).and_then(|p| p.panel()) {
+            crate::panels::panel_header(self.app, ui, p);
+        }
+    }
+
     /// The viewport, edge to edge in its group, with the time bar over it.
     fn group_view(&mut self, panels: &[Pane], _: usize, ui: &mut egui::Ui, at: GroupAt, _: &mut BodyCx<'_>) -> Option<f32> {
         let GroupAt::Show(rect) = at else { return None };

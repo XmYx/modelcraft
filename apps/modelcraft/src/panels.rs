@@ -195,6 +195,14 @@ fn tab(ui: &mut egui::Ui, on: bool, label: String, tip: String) -> bool {
     r.clicked()
 }
 
+/// A toolbar toggle drawn as the suite's icon button (craft-ui `IconButton`, an icon of the suite
+/// set): `label` is its accessible name, `tip` its tooltip, `on` its selected look.
+pub(crate) fn icon_tab(ui: &mut egui::Ui, on: bool, icon: &'static str, label: String, tip: String) -> bool {
+    use craft_ui::contract::{Props as _, Show as _};
+    let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+    craft_ui::buttons::IconButton::new(spec).label(label).tooltip(tip).selected(on).id_salt(("modelcraft-toolbar", icon)).show(ui).clicked()
+}
+
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
@@ -207,25 +215,25 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             ui.separator();
             if app.workspace.models() {
-                for (m, a, l) in [
-                    (SelectMode::Object, Action::ModeObject, tl!("Object")),
-                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex")),
-                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge")),
-                    (SelectMode::Face, Action::ModeFace, tl!("Face")),
+                for (m, a, l, icon) in [
+                    (SelectMode::Object, Action::ModeObject, tl!("Object"), "square"),
+                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex"), "circle_filled"),
+                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge"), "slash"),
+                    (SelectMode::Face, Action::ModeFace, tl!("Face"), "triangle"),
                 ] {
-                    if tab(ui, app.mode == m, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
+                    if icon_tab(ui, app.mode == m, icon, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
                         app.act(&ctx, a);
                     }
                 }
                 ui.separator();
-                for (t, a, l) in [
-                    (Tool::Select, Action::ToolSelect, tl!("Select")),
-                    (Tool::Move, Action::ToolMove, tl!("Move")),
-                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate")),
-                    (Tool::Scale, Action::ToolScale, tl!("Scale")),
+                for (t, a, l, icon) in [
+                    (Tool::Select, Action::ToolSelect, tl!("Select"), "mouse_pointer_2"),
+                    (Tool::Move, Action::ToolMove, tl!("Move"), "move"),
+                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate"), "rotate_cw"),
+                    (Tool::Scale, Action::ToolScale, tl!("Scale"), "scaling"),
                 ] {
                     let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
-                    if tab(ui, app.tool == t, l, tip) {
+                    if icon_tab(ui, app.tool == t, icon, l, tip) {
                         app.act(&ctx, a);
                     }
                 }
@@ -247,12 +255,12 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             if app.workspace.models() {
                 let tip = format!("{} ({})", Action::ToggleSnap.label(), Action::ToggleSnap.shortcut_text(app));
-                if tab(ui, app.snap, tl!("Snap"), tip) {
+                if icon_tab(ui, app.snap, "snap", tl!("Snap"), tip) {
                     app.act(&ctx, Action::ToggleSnap);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tab(ui, app.quad, tl!("Four Views"), Action::ToggleQuad.label()) {
+                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), Action::ToggleQuad.label()) {
                     app.quad = !app.quad;
                 }
                 let nav = egui::ComboBox::from_id_salt("nav")
@@ -416,34 +424,45 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
+/// The status bar, as in the suite's apps: the status and the tool's hint on the left, measured
+/// numbers on the right, each a "name: value" item between thin dividers.
 pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let tris = app.doc.triangle_count();
-    egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
+    let frame = egui::Frame::NONE.fill(theme::chrome()).inner_margin(egui::Margin::symmetric(8, 3)).stroke(egui::Stroke::new(1.0, theme::divider()));
+    egui::Panel::bottom("status").frame(frame).show(ui, |ui| {
         ui.horizontal(|ui| {
-            let status = ui.label(RichText::new(&app.status).color(theme::text()));
+            let status = ui.label(RichText::new(&app.status).color(theme::text()).small());
             ui.ctx().accesskit_node_builder(status.id, |n| n.set_live(egui::accesskit::Live::Polite));
             if let Some(hint) = crate::tool_hints::hint(app) {
                 ui.separator();
                 ui.label(RichText::new(hint).color(theme::text_dim()).small());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let dim = |s: String| RichText::new(s).color(theme::text_dim()).small();
+                let mut items: Vec<String> = Vec::new();
+                items.push(crate::tlf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
                 let ft: Vec<f32> = app.frame_times.iter().copied().collect();
                 if !ft.is_empty() {
                     let mean = ft.iter().sum::<f32>() / ft.len() as f32;
-                    ui.label(dim(crate::tlf!("{fps} fps", fps = format!("{:.0}", 1.0 / mean.max(1e-4)))));
+                    items.push(crate::tlf!("{fps} fps", fps = format!("{:.0}", 1.0 / mean.max(1e-4))));
                 }
-                match &app.gpu {
-                    Some(g) => ui.label(dim(g.rs.adapter.get_info().name)),
-                    None => ui.label(dim(tl!("no GPU"))),
-                };
-                ui.label(dim(crate::tlf!("{count} history steps", count = app.doc.undo.len())));
-                ui.label(dim(crate::tlf!("{count} triangles", count = group_digits(tris))));
-                if app.mode != SelectMode::Object && app.workspace.models() {
-                    ui.label(dim(crate::tlf!("{count} components selected", count = app.components.len())));
-                }
+                items.push(match &app.gpu {
+                    Some(g) => crate::tlf!("GPU: {name}", name = g.rs.adapter.get_info().name),
+                    None => tl!("no GPU"),
+                });
                 if let (Some(g), Some(_)) = (&app.gpu, &app.doc.sculpt) {
-                    ui.label(dim(crate::tlf!("upload {ms} ms", ms = format!("{:.2}", g.upload_ms))));
+                    items.push(crate::tlf!("upload {ms} ms", ms = format!("{:.2}", g.upload_ms)));
+                }
+                items.push(crate::tlf!("{count} history steps", count = app.doc.undo.len()));
+                if app.mode != SelectMode::Object && app.workspace.models() {
+                    items.push(crate::tlf!("{count} components selected", count = app.components.len()));
+                }
+                items.push(crate::tlf!("{count} triangles", count = group_digits(tris)));
+                // Right to left: the first item sits at the far right.
+                for (i, item) in items.into_iter().enumerate() {
+                    if i > 0 {
+                        ui.add(egui::Separator::default().vertical().spacing(10.0));
+                    }
+                    ui.label(RichText::new(item).color(theme::text_dim()).small());
                 }
             });
         });
@@ -462,44 +481,47 @@ pub fn group_digits(n: usize) -> String {
     out
 }
 
+/// A panel's body in its dock group. Its options sit in the group's tab row ([`panel_header`]).
 pub fn dock_panel(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
-    let idx = PanelId::ALL.iter().position(|x| *x == p).unwrap_or(0);
-    ui.horizontal(|ui| {
-        let header_id = egui::Id::unique(("panel-focus", idx));
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 44.0, 20.0), egui::Sense::hover());
-        let resp = ui.interact(rect, header_id, egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.label()));
-        // The tab above names the panel; the header shows the name while it has keyboard focus
-        // (F6 lands here), so the focus is visible.
-        if resp.has_focus() {
-            ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, p.label().to_uppercase(), egui::FontId::proportional(11.0), theme::accent());
-        }
-        let menu = ui.menu_button("...", |ui| {
-            for (m, l) in [
-                (Move::Left, tl!("Dock Left")),
-                (Move::Right, tl!("Dock Right")),
-                (Move::Below, tl!("Dock Below the Viewport")),
-                (Move::Float, tl!("Float")),
-                (Move::Hide, tl!("Hide")),
-            ] {
-                if ui.button(l).clicked() {
-                    crate::dock::move_panel(app, p, m);
-                    ui.close();
-                }
-            }
-            for other in app.layouts.shown_panels(app.workspace).into_iter().filter(|o| *o != p) {
-                if ui.button(crate::tlf!("Tab With {panel}", panel = other.label())).clicked() {
-                    crate::dock::move_panel(app, p, Move::TabWith(other));
-                    ui.close();
-                }
-            }
-        });
-        set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
-    });
-    ui.add_space(2.0);
     panel_body(app, ui, p);
     ui.add_space(8.0);
-    ui.separator();
+}
+
+/// The panel's controls in its dock group's tab row: the keyboard focus target F6 lands on (it
+/// shows the panel's name while focused) and the options menu (Dock Left, Dock Right, Tab With …,
+/// Float, Hide), the keyboard path for every move a drag makes.
+pub fn panel_header(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
+    let idx = PanelId::ALL.iter().position(|x| *x == p).unwrap_or(0);
+    let header_id = egui::Id::unique(("panel-focus", idx));
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, ui.spacing().interact_size.y), egui::Sense::hover());
+    let resp = ui.interact(rect, header_id, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.label()));
+    let menu = ui.menu_button("...", |ui| {
+        for (m, l) in [
+            (Move::Left, tl!("Dock Left")),
+            (Move::Right, tl!("Dock Right")),
+            (Move::Below, tl!("Dock Below the Viewport")),
+            (Move::Float, tl!("Float")),
+            (Move::Hide, tl!("Hide")),
+        ] {
+            if ui.button(l).clicked() {
+                crate::dock::move_panel(app, p, m);
+                ui.close();
+            }
+        }
+        for other in app.layouts.shown_panels(app.workspace).into_iter().filter(|o| *o != p) {
+            if ui.button(crate::tlf!("Tab With {panel}", panel = other.label())).clicked() {
+                crate::dock::move_panel(app, p, Move::TabWith(other));
+                ui.close();
+            }
+        }
+    });
+    set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
+    // F6 lands on the focus target; its ring goes round the options button, so the focus shows.
+    if resp.has_focus() {
+        let ring = menu.response.rect.union(rect).expand(1.0);
+        ui.painter().rect_stroke(ring, 3.0, egui::Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+    }
 }
 
 pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
