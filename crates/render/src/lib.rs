@@ -11,6 +11,7 @@
 //! - [`hair_gpu`]: hair strands as line strips with a percentage display by index prefix.
 //! - [`output`]: saving renders (PNG, EXR with passes, a region), numbered frame files and the
 //!   picture history behind the picture viewer.
+//! - [`style`]: the project's cel-shading style and contour lines as the engine takes them.
 //! - [`batch`]: a queue of frames rendered to numbered files on a worker thread.
 //! - [`trace`]: the scene graph exported to the Craft render engine (the path tracer in the
 //!   `craft-render-*` crates, re-exported here as [`pathtrace`] and [`pathtrace_gpu`]).
@@ -26,6 +27,7 @@ pub mod hair_trace;
 pub mod output;
 pub mod preview;
 pub mod smoke_media;
+pub mod style;
 pub mod subdiv_gpu;
 pub mod trace;
 

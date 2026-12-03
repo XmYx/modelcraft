@@ -205,6 +205,8 @@ struct Params {
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
+    /// The cel-shading style: bands (0: the physically based style), softness, shadow tone, rim.
+    toon: [f32; 4],
 }
 
 // The uniform block is padded to 16 bytes in WGSL; keep both sides the same size.
@@ -422,12 +424,22 @@ enum Traversal {
 /// The shader: the path tracer with one implementation of the ray queries.
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
-        Traversal::Binary => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_binary.wgsl")),
-        Traversal::Wide => format!("{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_wide.wgsl")),
+        Traversal::Binary => {
+            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("toon.wgsl"), include_str!("bvh_binary.wgsl"))
+        }
+        Traversal::Wide => {
+            format!("{}\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("toon.wgsl"), include_str!("bvh_wide.wgsl"))
+        }
         // The directive must come before every declaration. Hair fibres are traced in software
         // beside the hardware's triangles.
         Traversal::RayQuery => {
-            format!("enable wgpu_ray_query;\n{}\n{}\n{}", include_str!("pathtrace.wgsl"), include_str!("hair.wgsl"), include_str!("bvh_rayquery.wgsl"))
+            format!(
+                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}",
+                include_str!("pathtrace.wgsl"),
+                include_str!("hair.wgsl"),
+                include_str!("toon.wgsl"),
+                include_str!("bvh_rayquery.wgsl")
+            )
         }
     }
 }
@@ -468,7 +480,9 @@ impl GpuRenderer {
         let (w, h) = (settings.width, settings.height);
         // As on the CPU, a scene with hair uses the plain estimator whatever the settings ask for:
         // resampling, guiding and splitting do not trace fibres.
-        let no_hair = scene.curves.is_empty();
+        // The cel-shading style traces first surfaces only, with the plain kernel.
+        let toon = settings.integrator.toon.map(|t| t.sanitized());
+        let no_hair = scene.curves.is_empty() && toon.is_none();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -745,6 +759,7 @@ impl GpuRenderer {
             white_balance: [cam.white_balance[0], cam.white_balance[1], cam.white_balance[2], 0.0],
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
+            toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
         };
 
         let pixels = u64::from(w) * u64::from(h);
@@ -1023,6 +1038,9 @@ mod restir_tests;
 
 #[cfg(test)]
 mod hair_tests;
+
+#[cfg(test)]
+mod toon_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

@@ -192,6 +192,12 @@ impl Film {
         sums.iter().map(|p| [p[0] * k, p[1] * k, p[2] * k]).collect()
     }
 
+    /// A one-channel feature image (depth) divided by the sample count.
+    pub fn mean_of_scalar(&self, sums: &[f32]) -> Vec<f32> {
+        let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
+        sums.iter().map(|v| v * k).collect()
+    }
+
     /// The image as 8-bit sRGB with opaque alpha, after scaling by `2^exposure`.
     pub fn to_srgb8(&self, exposure: f32) -> Vec<u8> {
         let k = if self.samples > 0 { 1.0 / self.samples as f32 } else { 0.0 };
@@ -306,7 +312,8 @@ impl Renderer {
             .map(|c| c.prepare(settings.width as f32 / settings.height as f32));
         // The guided and resampling estimators do not trace hair fibres or media, so a scene with either
         // uses the plain one.
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty();
+        // The cel-shading style traces first surfaces only, with the plain estimator.
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && settings.integrator.toon.is_none();
         let restir = (no_hair && settings.integrator.restir.active(&settings.integrator, film.sum.len()))
             .then(|| crate::restir::RestirState::new(settings.width, settings.height));
         // Learned sampling and resampled direct lighting are separate estimators; the latter wins.

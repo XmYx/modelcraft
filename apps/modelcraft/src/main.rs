@@ -213,6 +213,8 @@ mod reference_image;
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+#[cfg(test)]
+mod render_toon_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;

@@ -331,11 +331,13 @@ pub enum Pass {
     Specular,
     /// Light seen directly: lamps, glowing surfaces, the sky.
     Emission,
+    /// How much of each pixel a contour line covers (written when contour lines are on).
+    Contour,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 9] =
-        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission];
+    pub const ALL: [Pass; 10] =
+        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission, Pass::Contour];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -348,6 +350,7 @@ impl Pass {
             Pass::Diffuse => "diffuse",
             Pass::Specular => "specular",
             Pass::Emission => "emission",
+            Pass::Contour => "contour",
         }
     }
 
@@ -366,6 +369,7 @@ impl Pass {
             Pass::Diffuse => "Diffuse light",
             Pass::Specular => "Specular light",
             Pass::Emission => "Emission",
+            Pass::Contour => "Contour lines",
         }
     }
 }
@@ -417,6 +421,86 @@ impl ViewTransform {
     }
 }
 
+/// Most lit bands of the cel-shading style.
+pub const MAX_TOON_BANDS: u32 = 16;
+/// Widest contour line, in pixels.
+pub const MAX_CONTOUR_WIDTH: f32 = 16.0;
+
+fn clamp_or(x: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if x.is_finite() { x.clamp(lo, hi) } else { fallback }
+}
+
+/// The cel-shading style of final renders: surfaces in a few flat tones of their base colour
+/// instead of light transport.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToonConfig {
+    pub enabled: bool,
+    /// Lit tones between the shadow tone and full light (1 to [`MAX_TOON_BANDS`]).
+    pub bands: u32,
+    /// Blend between two tones, as a share of a band (0: hard steps, 1: smooth).
+    pub softness: f32,
+    /// Brightness of the shadow tone (0 to 1 of full light).
+    pub shadow: f32,
+    /// Brightness of a rim where the surface turns away from the camera (0: none, up to 4).
+    pub rim: f32,
+}
+
+impl Default for ToonConfig {
+    /// Off, with two lit tones over a shadow tone of 0.35, like the viewport's Toon look.
+    fn default() -> Self {
+        ToonConfig { enabled: false, bands: 2, softness: 0.05, shadow: 0.35, rim: 0.0 }
+    }
+}
+
+impl ToonConfig {
+    pub fn sanitized(&self) -> ToonConfig {
+        let d = ToonConfig::default();
+        ToonConfig {
+            enabled: self.enabled,
+            bands: self.bands.clamp(1, MAX_TOON_BANDS),
+            softness: clamp_or(self.softness, 0.0, 1.0, d.softness),
+            shadow: clamp_or(self.shadow, 0.0, 1.0, d.shadow),
+            rim: clamp_or(self.rim, 0.0, 4.0, d.rim),
+        }
+    }
+}
+
+/// Contour lines drawn over final renders where depth or surface direction jumps between pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContourConfig {
+    pub enabled: bool,
+    /// Line width in pixels (0.5 to [`MAX_CONTOUR_WIDTH`]).
+    pub width: f32,
+    /// Line colour, linear RGB (0 to 1 each).
+    pub color: [f32; 3],
+    /// Relative depth difference that starts a line (0.001 to 10).
+    pub depth: f32,
+    /// Angle between surface directions that starts a crease line, in degrees (1 to 180; 180
+    /// draws no creases).
+    pub angle: f32,
+}
+
+impl Default for ContourConfig {
+    fn default() -> Self {
+        ContourConfig { enabled: false, width: 1.5, color: [0.0; 3], depth: 0.1, angle: 40.0 }
+    }
+}
+
+impl ContourConfig {
+    pub fn sanitized(&self) -> ContourConfig {
+        let d = ContourConfig::default();
+        ContourConfig {
+            enabled: self.enabled,
+            width: clamp_or(self.width, 0.5, MAX_CONTOUR_WIDTH, d.width),
+            color: self.color.map(|c| clamp_or(c, 0.0, 1.0, 0.0)),
+            depth: clamp_or(self.depth, 1e-3, 10.0, d.depth),
+            angle: clamp_or(self.angle, 1.0, 180.0, d.angle),
+        }
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
 /// Most frames one render queue holds.
@@ -461,6 +545,10 @@ pub struct RenderConfig {
     pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
+    /// The cel-shading style instead of physically based light.
+    pub toon: ToonConfig,
+    /// Contour lines over the finished picture.
+    pub contours: ContourConfig,
 }
 
 impl Default for RenderConfig {
@@ -485,6 +573,8 @@ impl Default for RenderConfig {
             exposure: 0.0,
             view: ViewTransform::Standard,
             output: String::new(),
+            toon: ToonConfig::default(),
+            contours: ContourConfig::default(),
         }
     }
 }
@@ -528,6 +618,8 @@ impl RenderConfig {
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
             view: self.view,
             output: self.output.chars().take(4096).collect(),
+            toon: self.toon.sanitized(),
+            contours: self.contours.sanitized(),
         }
     }
 
@@ -726,6 +818,26 @@ mod tests {
         let p = RenderConfig { passes: vec![Pass::Beauty, Pass::Depth, Pass::Depth, Pass::Normal], ..Default::default() }.sanitized();
         assert_eq!(p.passes, vec![Pass::Depth, Pass::Normal]);
         assert!(RenderConfig::default().is_default() && !q.is_default());
+    }
+
+    #[test]
+    fn toon_and_contour_settings_load_old_projects_and_are_clamped() {
+        let old: RenderConfig = serde_json::from_str(r#"{"width":640,"samples":8}"#).unwrap();
+        assert_eq!((old.toon, old.contours), (ToonConfig::default(), ContourConfig::default()), "projects from before the styles render as before");
+        assert!(!old.toon.enabled && !old.contours.enabled);
+        let partial: RenderConfig = serde_json::from_str(r#"{"toon":{"enabled":true},"contours":{"width":3.0}}"#).unwrap();
+        assert!(partial.toon.enabled && partial.toon.bands == 2 && partial.contours.width == 3.0 && !partial.contours.enabled);
+        let c = RenderConfig {
+            toon: ToonConfig { enabled: true, bands: 0, softness: f32::NAN, shadow: 7.0, rim: -1.0 },
+            contours: ContourConfig { enabled: true, width: 1e9, color: [f32::NAN, 2.0, -1.0], depth: 0.0, angle: f32::INFINITY },
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(c.toon, ToonConfig { enabled: true, bands: 1, softness: 0.05, shadow: 1.0, rim: 0.0 });
+        assert_eq!(c.contours, ContourConfig { enabled: true, width: MAX_CONTOUR_WIDTH, color: [0.0, 1.0, 0.0], depth: 1e-3, angle: 40.0 });
+        let json = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<RenderConfig>(&json).unwrap(), c);
+        assert_eq!(Pass::from_id("contour"), Some(Pass::Contour));
     }
 
     #[test]

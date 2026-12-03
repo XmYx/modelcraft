@@ -462,7 +462,7 @@ lists the operations.
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_render_camera` | `id` (none: the viewport's view) |
-| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`, `toon` {`enabled`, `bands`, `softness`, `shadow`, `rim`}, `contours` {`enabled`, `width`, `color`, `depth`, `angle`}) |
 | `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
 | `remove_view` | `name` |
 
@@ -562,6 +562,10 @@ samples per second.
 | `--sun ELEVATION[,AZIMUTH]` | Daylight: a physical sky with the sun at these angles in degrees |
 | `--env FILE.hdr`, `--env-rotation DEG` | Light the scene with a Radiance HDR panorama, optionally turned |
 | `--seed N` | The same seed gives the same image |
+| `--toon [BANDS]` | Toon (cel) shading instead of physically based light: each surface in flat tones of its base colour, `BANDS` lit tones (1–16, default 2) over a shadow tone, per light by the angle to it and whether it is shadowed; no reflections or bounced light. On the CPU and the GPU, with the same picture. `--no-toon` turns a project's saved toon shading off |
+| `--toon-softness X`, `--toon-shadow X`, `--toon-rim X` | The blend between tones (0–1 of a band, default 0.05), the shadow tone (0–1 of full light, default 0.35) and a rim of the base colour where a surface turns away from the camera (0–4, default 0) |
+| `--contours [WIDTH]` | Contour lines over the finished picture (filtered or not, either style): anti-aliased, `WIDTH` pixels wide (0.5–16, default 1.5), where the depth or the surface direction seen by neighbouring pixels jumps. `--no-contours` turns a project's saved lines off |
+| `--contour-color R,G,B`, `--contour-depth X`, `--contour-angle DEG` | Line colour (linear, 0–1, default black); the relative depth step that starts a line (default 0.1; a plane seen at an angle draws none); the angle between surface directions that starts a crease line (default 40; 180 draws outlines only) |
 
 A project with light objects is lit by them alone; one without any is lit by a studio set-up (a
 soft sky and one key light sized to the scene) on a matte ground plane. A project with a render
@@ -572,7 +576,12 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,contour` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `contour` (`contour.A`, how much of each pixel a line covers) is written when contour lines are on |
+
+A project's saved toon shading and contour lines (Render Settings, Toon and contours; the
+`set_render_settings` fields `toon` and `contours`) apply to `render` and `render --frames`, under
+the options above. With contour lines the picture (`R`, `G`, `B` of an `.exr`, and a `.png`)
+carries the lines; `noisy.R/G/B` and the passes do not. `--nodes` renders use the options only.
 
 An output ending in `.exr` holds linear radiance (`R`, `G`, `B`) and the feature images a denoiser
 or compositor reads: `albedo.R/G/B`, `N.X/Y/Z` (world-space normal), `Z` (distance from the

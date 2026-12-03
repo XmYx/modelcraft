@@ -19,6 +19,7 @@
 
 pub mod bsdf;
 pub mod camera;
+pub mod contour;
 pub mod denoise;
 pub mod flip;
 pub mod guided;
@@ -36,8 +37,10 @@ pub mod scenes;
 pub mod shapes;
 pub mod sky;
 pub mod spectrum;
+pub mod toon;
 
 pub use camera::Camera;
+pub use contour::{ContourInputs, ContourSettings};
 pub use craft_render_bvh as bvh;
 pub use craft_render_denoise as filters;
 pub use craft_render_guide as guide;
@@ -51,6 +54,7 @@ pub use render::{Film, PixelOrder, RenderSettings, Renderer, mean_rgb, mse, rela
 pub use restir::{RestirMode, RestirSettings};
 pub use scene::{Scene, SceneBuilder, SceneError};
 pub use shapes::MeshData;
+pub use toon::ToonSettings;
 
 #[cfg(test)]
 mod denoise_tests;
@@ -64,3 +68,5 @@ mod medium_tests;
 mod restir_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod toon_tests;
