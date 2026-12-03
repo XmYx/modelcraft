@@ -208,6 +208,29 @@ lines, triangle turning) when its turn comes; nothing in it runs in parallel yet
 the result is a vertex of the input (within 1.2e-7 of the sphere here, the float error of the
 input itself). Project Detail casts two rays per vertex and falls back to a closest-point search.
 
+## Decimate, faster with the same result (`MODELCRAFT_DECIMATE_BENCH=1 cargo test --release -p modelcraft-ops --lib decimate_timings -- --nocapture`)
+
+Measured 2026-12-03 on a shared machine (load average about 30 on 24 threads, other builds
+running), single-threaded, release test build. The mesh is the size of the gallery project's two
+sculpted heads: a 127-segment cube pushed out to a bumpy ball, 96,776 vertices and 193,548
+triangles with six patches and UV seams. "Before" is the previous implementation, kept unchanged
+in `crates/ops/src/decimate_reference.rs` for the tests and timed in the same run; two runs each.
+
+| Ratio | Vertices left | Before | Now |
+|---|---|---|---|
+| 0.04 | 3,873 | 4.96 s, 6.73 s | 2.68 s, 3.37 s |
+| 0.06 | 5,808 | 5.62 s, 7.36 s | 2.21 s, 3.27 s |
+
+The result is the same, bit for bit (positions, topology, UVs, colours and patches):
+`the_result_is_the_same_as_before_bit_for_bit` and a property test compare the two on spheres,
+a noisy grid with vertex colours and a colour seam, sculpted cubes with and without keep weights,
+tori and planes. What changed: each candidate's cost is worked out once when its turn comes (it
+was twice); every vertex keeps its sorted neighbours, whether it is free and whether it lies on an
+open edge, recomputed only for the vertices a collapse touches; the costs no longer allocate; and
+the heap is cleared of stale candidates whenever it has doubled since the last clearing (about 95
+in 100 candidates go stale before their turn). The cost of each new candidate (about 18 per
+collapse) is what remains.
+
 ## Render engine (path tracer)
 
 Measured 2026-11-17 on the same machine, release build. `modelcraft-cli render` prints one JSON
