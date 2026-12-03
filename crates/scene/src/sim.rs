@@ -584,7 +584,7 @@ mod tests {
     fn particle_cards_face_the_camera_and_keep_their_place_and_size() {
         // A camera up and to the side, looking at the origin.
         let eye = Vec3::new(3.0, 4.0, 5.0);
-        let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
+        let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
         let turn = camera_turn(view);
         let at = Vec3::new(0.5, -0.25, 1.0);
         let placed = facing(Mat4::from_scale_rotation_translation(Vec3::splat(0.2), Quat::from_rotation_y(1.0), at), turn);
