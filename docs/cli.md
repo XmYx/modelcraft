@@ -492,8 +492,9 @@ lists the operations.
 | `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`) |
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
+| `set_focus` | `id`? (default: the render camera) and either `point` `[x, y, z]` or `object`: the camera's focus distance becomes the distance to that point (or the object's origin) along its view axis; refused behind the camera. One undo step, keyed by auto-key. The app's Pick Focus sends it with the clicked surface point |
 | `set_render_camera` | `id` (none: the viewport's view) |
-| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`, `shutter` (motion blur: fraction of a frame, 0 off, up to 1), `shutter_offset` (`centred`, `opening`)) |
 | `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
 | `remove_view` | `name` |
 

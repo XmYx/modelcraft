@@ -937,4 +937,24 @@ mod tests {
         assert!(run("builtin:cornell", out.to_str().unwrap(), &RenderArgs { width: 0, ..small.clone() }, |_| Err("not used".into())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn motion_blur_is_parsed_checked_and_reaches_the_export() {
+        assert_eq!(parse(&args(&[])).unwrap().motion_blur, None);
+        assert_eq!(parse(&args(&["--motion-blur", "0.5"])).unwrap().motion_blur, Some(0.5));
+        for bad in ["-1", "2", "nan", "x"] {
+            assert!(parse(&args(&["--motion-blur", bad])).is_err(), "{bad}");
+        }
+        // A cube sliding along x: with a shutter the exported scene moves, without one it does not.
+        let mut d = Document::new();
+        d.execute(modelcraft_engine::Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
+        let cube = d.scene.objects()[0].id;
+        d.scene.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        d.scene.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        d.scene.set_frame(5.0);
+        let small = RenderArgs { width: 32, height: 24, samples: 2, device: Device::Cpu, ..RenderArgs::default() };
+        assert!(document_scene(&mut d, &small).unwrap().motion.is_none());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.5), ..small.clone() }).unwrap().motion.is_some());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.0), ..small }).unwrap().motion.is_none());
+    }
 }
