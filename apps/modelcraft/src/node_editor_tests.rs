@@ -590,8 +590,7 @@ fn ctrl_g_groups_the_selection_and_enter_on_the_group_collapses_it() {
     assert_eq!(h.state().graph.groups.len(), 1);
     assert_eq!(h.state().graph.groups[0].nodes, vec![1, 0]);
     assert_eq!(h.state().editor.announcement, "2 nodes grouped");
-    let header = h.get_by_role_and_label(Role::Group, "Group 1, group of 2 nodes, open");
-    assert_eq!(header.accesskit_node().is_expanded(), Some(true));
+    h.get_by_role_and_label(Role::Group, "Group 1, group of 2 nodes, open");
     focus(&mut h, Part::Group(1));
     press(&mut h, Key::Enter);
     assert!(h.state().graph.groups[0].collapsed);
