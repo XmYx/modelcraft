@@ -303,8 +303,19 @@ impl Graph {
         let mut kind = kind;
         sanitize(&mut kind);
         let inputs = vec![None; kind.inputs().len()];
-        self.nodes.push(Node { id, name: kind.title().to_string(), kind, inputs, pos: None });
+        let name = self.unique_name(kind.title());
+        self.nodes.push(Node { id, name, kind, inputs, pos: None });
         Ok(id)
+    }
+
+    /// `base`, or `base 2`, `base 3`… so no two nodes share a name (screen readers tell nodes
+    /// apart by name).
+    fn unique_name(&self, base: &str) -> String {
+        let taken = |n: &str| self.nodes.iter().any(|x| x.name == n);
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..=MAX_NODES + 1).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
     }
 
     /// Put a node at `pos` on the editor's canvas (clamped to [`MAX_POS`]; `None` or a
@@ -313,6 +324,60 @@ impl Graph {
         let i = self.index(id).ok_or(GraphError::NoNode(id))?;
         self.nodes[i].pos = pos.and_then(clamp_pos);
         Ok(())
+    }
+
+    /// Copies of the nodes `ids` for a later [`Graph::paste`]: inputs that come from outside
+    /// the copied nodes are cut, and the surface node is left out (a graph has one).
+    pub fn copy(&self, ids: &[NodeId]) -> Vec<Node> {
+        let keep: HashSet<NodeId> = ids.iter().copied().filter(|i| self.get(*i).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))).collect();
+        self.nodes
+            .iter()
+            .filter(|n| keep.contains(&n.id))
+            .map(|n| {
+                let mut c = n.clone();
+                for i in &mut c.inputs {
+                    if i.is_some_and(|f| !keep.contains(&f)) {
+                        *i = None;
+                    }
+                }
+                c
+            })
+            .collect()
+    }
+
+    /// Add copies of `clip` (from [`Graph::copy`]) with new ids, their links among themselves
+    /// kept: the top left of their places at `at`, or 40 units down and right of where they were
+    /// when `at` is `None` (a duplicate). Everything is added or nothing. Returns the new ids in
+    /// the order of `clip`.
+    pub fn paste(&mut self, clip: &[Node], at: Option<[f32; 2]>) -> Result<Vec<NodeId>, GraphError> {
+        if self.nodes.len().saturating_add(clip.len()) > MAX_NODES {
+            return Err(GraphError::TooManyNodes);
+        }
+        let corner = clip.iter().filter_map(|n| n.pos).fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
+        let shift = match (at, corner) {
+            (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
+            _ => [40.0, 40.0],
+        };
+        let mut g = self.clone();
+        let mut ids = Vec::with_capacity(clip.len());
+        for n in clip {
+            // Named before it is added, so the new node does not count against its own name.
+            let name = g.unique_name(&n.name);
+            let id = g.add(n.kind.clone())?;
+            g.rename(id, &name)?;
+            g.place(id, n.pos.map(|p| [p[0] + shift[0], p[1] + shift[1]]))?;
+            ids.push(id);
+        }
+        let map: HashMap<NodeId, NodeId> = clip.iter().map(|n| n.id).zip(ids.iter().copied()).collect();
+        for (n, id) in clip.iter().zip(&ids) {
+            for (port, from) in n.inputs.iter().enumerate() {
+                if let Some(f) = from.and_then(|f| map.get(&f)) {
+                    g.link(*id, port, Some(*f))?;
+                }
+            }
+        }
+        *self = g;
+        Ok(ids)
     }
 
     /// Whether the two graphs make the same maps: the same nodes, settings and links, wherever
@@ -1253,5 +1318,40 @@ mod tests {
         let mut edited = g.clone();
         edited.set(noise, NodeKind::Noise { scale: 2.0, detail: 3, roughness: 0.5, seed: 7 }).unwrap();
         assert!(!edited.same_output(&g) && key(&edited) != key(&g), "a setting is output");
+    }
+
+    #[test]
+    fn copied_nodes_paste_with_new_ids_their_own_links_and_a_shifted_place() {
+        let mut g = noisy_roughness();
+        let surface = g.surface().unwrap().id;
+        let noise = g.nodes[1].id;
+        let ramp = g.add(NodeKind::Ramp { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])] }).unwrap();
+        g.link(ramp, 0, Some(noise)).unwrap();
+        g.place(noise, Some([100.0, 50.0])).unwrap();
+        g.place(ramp, Some([300.0, 80.0])).unwrap();
+        // The surface is never copied; a link from outside the copy is cut.
+        let clip = g.copy(&[surface, ramp]);
+        assert_eq!(clip.len(), 1);
+        assert_eq!(clip[0].inputs, vec![None]);
+        let clip = g.copy(&[noise, ramp]);
+        let before = g.nodes.len();
+        let ids = g.paste(&clip, Some([0.0, 0.0])).unwrap();
+        assert_eq!(g.nodes.len(), before + 2);
+        assert!(ids.iter().all(|i| *i != noise && *i != ramp));
+        assert_eq!(g.get(ids[1]).unwrap().inputs, vec![Some(ids[0])], "the link between the copies is kept");
+        assert_eq!(g.get(ids[0]).unwrap().pos, Some([0.0, 0.0]), "the top left goes where it was pasted");
+        assert_eq!(g.get(ids[1]).unwrap().pos, Some([200.0, 30.0]));
+        assert_eq!(g.get(ids[0]).unwrap().name, "Noise 2", "copies get names of their own");
+        let names: HashSet<&str> = g.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names.len(), g.nodes.len(), "no two nodes share a name");
+        // A duplicate sits beside the originals.
+        let dup = g.paste(&g.copy(&[noise]), None).unwrap();
+        assert_eq!(g.get(dup[0]).unwrap().pos, Some([140.0, 90.0]));
+        g.validate().unwrap();
+        // Past the node cap nothing is added.
+        let many: Vec<Node> = (0..MAX_NODES).map(|_| clip[0].clone()).collect();
+        let n = g.nodes.len();
+        assert_eq!(g.paste(&many, None), Err(GraphError::TooManyNodes));
+        assert_eq!(g.nodes.len(), n);
     }
 }

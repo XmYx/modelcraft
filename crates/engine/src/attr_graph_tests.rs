@@ -120,3 +120,40 @@ fn a_cycle_through_attributes_is_reported_and_deleted_objects_leave_the_graph() 
     assert!(d.scene.constraints.formula(door, "translate.y").is_none());
     assert!(crate::attr_graph::problems(&d).values().any(|m| m.contains("driver has no object")));
 }
+
+#[test]
+fn paste_adds_nodes_and_their_links_as_one_undo_step_or_nothing() {
+    let mut d = Document::new();
+    let (_, _, _, remap, _) = door_rig(&mut d);
+    let before = d.scene.attr_graph.clone();
+    let undo = d.undo.len();
+    let out = run(
+        &mut d,
+        r#"{"cmd":"attr_graph","op":"paste","nodes":[{"kind":"number","value":3},{"kind":"math","op":"multiply","a":0,"b":2}],"links":[[0,0,1,0]]}"#,
+    );
+    let ids: Vec<u64> = out.warnings.iter().filter_map(|w| w.strip_prefix("node ").and_then(|n| n.parse().ok())).collect();
+    assert_eq!(ids.len(), 2);
+    let g = &d.scene.attr_graph;
+    assert_eq!(g.nodes.len(), before.nodes.len() + 2);
+    assert!(g.links.iter().any(|l| l.from == ids[0] && l.to == ids[1] && l.input == 0), "the link between the pasted nodes came along");
+    assert!(ids.iter().all(|i| *i != remap), "pasted nodes get new ids");
+    assert_eq!(d.undo.len(), undo + 1, "one undo step");
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.attr_graph, before, "undo takes the whole paste back");
+    // A bad link refuses the whole paste: nothing is added.
+    let bad = d.execute(serde_json::from_str(r#"{"cmd":"attr_graph","op":"paste","nodes":[{"kind":"number","value":1}],"links":[[0,0,5,0]]}"#).unwrap());
+    assert!(bad.is_err());
+    let looped = d.execute(
+        serde_json::from_str(
+            r#"{"cmd":"attr_graph","op":"paste","nodes":[{"kind":"clamp","min":0,"max":1},{"kind":"clamp","min":0,"max":1}],"links":[[0,0,1,0],[1,0,0,0]]}"#,
+        )
+        .unwrap(),
+    );
+    assert!(looped.is_err(), "a pasted loop is refused");
+    assert_eq!(d.scene.attr_graph, before);
+    // Too many nodes are refused before anything is added.
+    let many: Vec<String> = (0..300).map(|_| r#"{"kind":"number","value":1}"#.to_string()).collect();
+    let json = format!(r#"{{"cmd":"attr_graph","op":"paste","nodes":[{}]}}"#, many.join(","));
+    assert!(d.execute(serde_json::from_str(&json).unwrap()).is_err());
+    assert_eq!(d.scene.attr_graph, before);
+}
