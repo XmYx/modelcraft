@@ -820,7 +820,7 @@ mod tests {
             let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
             let mut names: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
             names.sort();
-            assert_eq!(names, ["B", "G", "R", "light_key.B", "light_key.G", "light_key.R"]);
+            assert_eq!(names, ["A", "B", "G", "R", "light_key.B", "light_key.G", "light_key.R"]);
             part.channels.iter().find(|c| c.name == "light_key.G").unwrap().samples.to_f32().iter().map(|v| f64::from(*v)).sum::<f64>()
         };
         assert!(key(false) > 0.0, "the lamp lights the cube and the ground");
