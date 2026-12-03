@@ -135,7 +135,7 @@ pub enum AnimAction {
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 21] = [
+    pub const ALL: [AnimAction; 22] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -182,8 +182,8 @@ impl AnimAction {
             AnimAction::Ghosts => tl!("Show Ghosts"),
             AnimAction::PoseLibrary => tl!("Pose Library"),
             AnimAction::CapturePreview => tl!("Capture Preview"),
-            AnimAction::EditMotionPath => tl!("Edit Motion Path"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::EditMotionPath => tl!("Edit Motion Path"),
         }
     }
 
@@ -209,8 +209,8 @@ impl AnimAction {
             AnimAction::Ghosts => "anim.ghosts",
             AnimAction::PoseLibrary => "anim.pose_library",
             AnimAction::CapturePreview => "anim.capture_preview",
-            AnimAction::EditMotionPath => "anim.edit_motion_path",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::EditMotionPath => "anim.edit_motion_path",
         }
     }
 
@@ -236,8 +236,8 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
-            | AnimAction::EditMotionPath => return None,
-            AnimAction::CameraSequencer => return None,
+            | AnimAction::EditMotionPath
+            | AnimAction::CameraSequencer => return None,
         })
     }
 }
@@ -339,8 +339,8 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         }
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
-        AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
         AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
+        AnimAction::EditMotionPath => crate::motion_path_ui::toggle(app),
         AnimAction::EulerFilter | AnimAction::Turntable => {
             if app.selection.is_empty() {
                 app.status = tl!("Select an object first");

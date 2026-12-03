@@ -59,6 +59,7 @@ pub enum AnimCommand {
         id: ObjectId,
         frame: f64,
         position: [f32; 3],
+    },
     /// Add a shot to the camera sequencer: `camera` is looked through from `start` (after the
     /// last shot) to `end` (48 frames on).
     AddShot {
@@ -325,10 +326,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("key_layer_weight", "Key a layer's weight: layer, frame?, value?, clear? (removes its weight keys)"),
     ("move_layer", "Move a layer up or down the stack: layer, delta"),
     ("set_attr", "Set a numeric attribute by path without keying it: id, path, value"),
-    ("set_path_point", "Move a motion-path point: key the position at frame so the origin is at position [x,y,z] in world space"),
     ("add_shot", "Add a camera-sequencer shot: camera, name?, start? (after the last shot), end? (48 frames on)"),
     ("set_shot", "Change a shot: index, name?, camera?, start?, end?"),
     ("remove_shot", "Remove a shot: index"),
+    ("set_path_point", "Move a motion-path point: key the position at frame so the origin is at position [x,y,z] in world space"),
     ("paste_keys", "Paste copied keys into the active layer: keys [{id, path, key {t, v, …}}], offset? (frames), to? (another object)"),
     ("set_active_layer", "Choose the layer keys are set and edited in: layer (0 is the base)"),
     ("flatten_layers", "Bake every layer into the base curves and remove the layers: step (default 1)"),
@@ -343,10 +344,10 @@ impl AnimCommand {
     pub fn label(&self) -> String {
         match self {
             AnimCommand::SetKey { .. } => "Set key",
-            AnimCommand::SetPathPoint { .. } => "Move path point",
             AnimCommand::AddShot { .. } => "Add shot",
             AnimCommand::SetShot { .. } => "Shot",
             AnimCommand::RemoveShot { .. } => "Remove shot",
+            AnimCommand::SetPathPoint { .. } => "Move path point",
             AnimCommand::KeyTransform { .. } => "Key transform",
             AnimCommand::RemoveKeys { .. } => "Remove keys",
             AnimCommand::MoveKeys { .. } => "Move keys",
