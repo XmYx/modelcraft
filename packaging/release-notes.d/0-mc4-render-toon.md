@@ -1,0 +1,2 @@
+- Renders can be drawn in a toon style: flat bands of light over each surface's colour, with an optional rim, set on the Render Settings page Toon and contours, from the command palette, or with `modelcraft-cli render --toon`.
+- Contour lines can be drawn over finished renders, outlining objects and creases in a chosen width and colour; an EXR can keep the lines as their own layer (`--contours` on the command line).

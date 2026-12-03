@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use modelcraft_mesh::{PolyMesh, Polygon};
 
 use crate::{Adj, Bvh, SculptMesh, StrokeState};
@@ -32,11 +32,15 @@ pub struct TopoChange {
     pub new_mask: Vec<f32>,
     pub new_tris: Vec<[u32; 3]>,
     pub new_patch: Vec<u32>,
+    /// Corner UVs of the re-cut triangles, `(before, after)` in the order of `changed`, and of the
+    /// new triangles. Both empty when the mesh has no UVs.
+    pub changed_uv: Vec<([Vec2; 3], [Vec2; 3])>,
+    pub new_uv: Vec<[Vec2; 3]>,
 }
 
 impl TopoChange {
     pub fn heap_bytes(&self) -> usize {
-        self.changed.len() * 28 + self.new_positions.len() * 16 + self.new_tris.len() * 16
+        self.changed.len() * 28 + self.new_positions.len() * 16 + self.new_tris.len() * 16 + self.changed_uv.len() * 48 + self.new_uv.len() * 24
     }
 }
 
@@ -45,8 +49,8 @@ impl TopoChange {
 pub(crate) struct TopoStart {
     pub verts: usize,
     pub tris: usize,
-    /// First value of every pre-existing triangle that was re-cut.
-    pub changed: HashMap<u32, [u32; 3]>,
+    /// First value (corners and corner UVs) of every pre-existing triangle that was re-cut.
+    pub changed: HashMap<u32, ([u32; 3], [Vec2; 3])>,
 }
 
 fn lists_from(tris: &[[u32; 3]], n: usize) -> Adj {
@@ -87,19 +91,34 @@ impl SculptMesh {
         self.topo_rev
     }
 
-    /// The triangles as a mesh (patches kept, no UVs), for storing a live-detail sculpt.
+    /// The triangles as a mesh (patches and UVs kept), for storing a live-detail sculpt.
     pub fn to_poly_mesh(&self) -> Result<PolyMesh, modelcraft_mesh::MeshError> {
+        let uv_mode = self.has_uvs();
         let polys = self
             .tris
             .iter()
             .zip(&self.tri_patch)
-            .map(|(t, p)| {
+            .enumerate()
+            .map(|(i, (t, p))| {
                 let mut poly = Polygon::new(t.to_vec());
                 poly.patch = *p;
+                if uv_mode {
+                    poly.uvs = self.tri_uv.get(i).map(|u| u.to_vec());
+                }
                 poly
             })
             .collect();
         Ok(PolyMesh::build(self.positions.clone(), polys)?.0)
+    }
+
+    /// True when the triangles carry UVs (one per corner).
+    pub fn has_uvs(&self) -> bool {
+        !self.tri_uv.is_empty() && self.tri_uv.len() == self.tris.len()
+    }
+
+    /// The UVs of triangle `t`'s corners, when the mesh has UVs.
+    pub fn triangle_uv(&self, t: u32) -> Option<[Vec2; 3]> {
+        if self.has_uvs() { self.tri_uv.get(t as usize).copied() } else { None }
     }
 
     fn make_live(&mut self) {
@@ -205,9 +224,11 @@ impl SculptMesh {
             affected.sort_unstable();
             affected.dedup();
             let mut touched: Vec<u32> = Vec::new();
+            let uv_mode = self.has_uvs();
             for t in affected {
                 let Some(old) = self.tris.get(t as usize).copied() else { continue };
                 let patch = self.tri_patch.get(t as usize).copied().unwrap_or(0);
+                let old_uv = self.tri_uv.get(t as usize).copied().unwrap_or_default();
                 let m = [0, 1, 2].map(|c| {
                     let (a, b) = (old[c], old[(c + 1) % 3]);
                     mids.get(&(a.min(b), a.max(b))).copied()
@@ -217,7 +238,7 @@ impl SculptMesh {
                 if let Some(start) = &mut st.topo
                     && (t as usize) < start.tris
                 {
-                    start.changed.entry(t).or_insert(old);
+                    start.changed.entry(t).or_insert((old, old_uv));
                 }
                 // Adjacency: the parent leaves its corners, the children join theirs.
                 if let Adj::Lists { vtri, .. } = &mut self.adj {
@@ -233,11 +254,17 @@ impl SculptMesh {
                         if let Some(slot) = self.tris.get_mut(t as usize) {
                             *slot = first;
                         }
+                        if let (true, Some(slot)) = (uv_mode, self.tri_uv.get_mut(t as usize)) {
+                            *slot = child_uv(old, old_uv, m, first);
+                        }
                         t
                     } else {
                         let id = self.tris.len() as u32;
                         self.tris.push(*child);
                         self.tri_patch.push(patch);
+                        if uv_mode {
+                            self.tri_uv.push(child_uv(old, old_uv, m, *child));
+                        }
                         self.bvh.add_child(t, id);
                         id
                     };
@@ -270,10 +297,20 @@ impl SculptMesh {
         if self.positions.len() == start.verts && self.tris.len() == start.tris && start.changed.is_empty() {
             return None;
         }
-        let mut changed: Vec<(u32, [u32; 3], [u32; 3])> =
-            start.changed.iter().filter_map(|(t, before)| Some((*t, *before, *self.tris.get(*t as usize)?))).collect();
-        changed.sort_unstable_by_key(|c| c.0);
+        let mut rows: Vec<(u32, [u32; 3], [u32; 3], [Vec2; 3], [Vec2; 3])> = start
+            .changed
+            .iter()
+            .filter_map(|(t, (before, uv_before))| {
+                Some((*t, *before, *self.tris.get(*t as usize)?, *uv_before, self.tri_uv.get(*t as usize).copied().unwrap_or_default()))
+            })
+            .collect();
+        rows.sort_unstable_by_key(|c| c.0);
+        let uv_mode = self.has_uvs();
+        let changed = rows.iter().map(|r| (r.0, r.1, r.2)).collect();
+        let changed_uv = if uv_mode { rows.iter().map(|r| (r.3, r.4)).collect() } else { Vec::new() };
         Some(TopoChange {
+            changed_uv,
+            new_uv: if uv_mode { self.tri_uv.get(start.tris..).unwrap_or_default().to_vec() } else { Vec::new() },
             verts_before: start.verts as u32,
             tris_before: start.tris as u32,
             changed,
@@ -296,6 +333,12 @@ impl SculptMesh {
         if !fits || c.changed.iter().any(|(t, _, _)| *t as usize >= tb) || c.new_mask.len() != c.new_positions.len() || c.new_patch.len() != c.new_tris.len() {
             return false;
         }
+        // A mesh with UVs needs them for every new and re-cut triangle; one without ignores them.
+        let uv_mode = self.has_uvs();
+        if uv_mode && (c.new_uv.len() != c.new_tris.len() || c.changed_uv.len() != c.changed.len()) {
+            return false;
+        }
+        let finite = |u: &[Vec2; 3]| u.map(|x| if x.is_finite() { x } else { Vec2::ZERO });
         if redo {
             let total = (vb + c.new_positions.len()) as u32;
             if c.new_tris.iter().chain(c.changed.iter().map(|(_, _, after)| after)).flatten().any(|v| *v >= total) {
@@ -305,16 +348,25 @@ impl SculptMesh {
             self.mask.extend(c.new_mask.iter().map(|m| if m.is_finite() { m.clamp(0.0, 1.0) } else { 0.0 }));
             self.tris.extend_from_slice(&c.new_tris);
             self.tri_patch.extend_from_slice(&c.new_patch);
+            if uv_mode {
+                self.tri_uv.extend(c.new_uv.iter().map(finite));
+            }
         } else {
             self.positions.truncate(vb);
             self.normals.truncate(vb);
             self.mask.truncate(vb);
             self.tris.truncate(tb);
             self.tri_patch.truncate(tb);
+            if uv_mode {
+                self.tri_uv.truncate(tb);
+            }
         }
-        for (t, before, after) in &c.changed {
+        for (k, (t, before, after)) in c.changed.iter().enumerate() {
             if let Some(slot) = self.tris.get_mut(*t as usize) {
                 *slot = if redo { *after } else { *before };
+            }
+            if let (true, Some(slot), Some((ub, ua))) = (uv_mode, self.tri_uv.get_mut(*t as usize), c.changed_uv.get(k)) {
+                *slot = finite(if redo { ua } else { ub });
             }
         }
         self.topo_edits += if redo { 1 } else { -1 };
@@ -322,6 +374,27 @@ impl SculptMesh {
         self.rebuild_topology();
         true
     }
+}
+
+/// The corner UVs of every triangle of `tris` (fanned from the faces `owner` of `m`): each corner
+/// takes the UV of its face's corner at the same vertex.
+pub(crate) fn triangle_uvs(m: &PolyMesh, tris: &[[u32; 3]], owner: &[u32]) -> Vec<[Vec2; 3]> {
+    tris.iter().zip(owner).map(|(t, f)| t.map(|v| m.face_half_edges(*f).find(|h| m.origin(*h) == v).map_or(Vec2::ZERO, |h| m.uv(h)))).collect()
+}
+
+/// The corner UVs of `child`, a piece of triangle `old` (corner UVs `uv`) re-cut along the edge
+/// midpoints `mids`: a corner of the parent keeps its UV, a midpoint takes the average of the
+/// two parent corners on that side. Read from the parent's own corners, so a UV seam stays.
+fn child_uv(old: [u32; 3], uv: [Vec2; 3], mids: [Option<u32>; 3], child: [u32; 3]) -> [Vec2; 3] {
+    child.map(|v| {
+        if let Some(c) = old.iter().position(|o| *o == v) {
+            return uv.get(c).copied().unwrap_or_default();
+        }
+        match mids.iter().position(|m| *m == Some(v)) {
+            Some(c) => (uv.get(c).copied().unwrap_or_default() + uv.get((c + 1) % 3).copied().unwrap_or_default()) * 0.5,
+            None => Vec2::ZERO,
+        }
+    })
 }
 
 /// Re-cut triangle `t` along the midpoints `m` of its edges (`m[c]` is on the edge from corner
