@@ -389,6 +389,7 @@ proptest! {
             Mode::Plain => Mode::Plain,
             Mode::Formula { .. } => Mode::Formula { expr: format!("x * {} + sin(time * {}) / (i - {})", p1, p2, seed % 7) },
             Mode::Time { .. } => Mode::Time { start: p1, rate: p2 },
+            Mode::Dynamics { .. } => Mode::Dynamics { floor: Some(p1), bounce: p2, friction: p3, baked: None },
         };
         let mut set = row(count);
         let expected = set.len();
@@ -540,6 +541,48 @@ fn a_weight_map_limits_which_clones_change_and_how_much() {
     assert_eq!(back, s);
     m.weights = Some(Arc::new(vec![1.0; MAX_CLONES + 10]));
     assert_eq!(m.sanitized().weights.map(|w| w.len()), Some(MAX_CLONES));
+}
+
+#[test]
+fn dynamics_plays_baked_poses_back_by_the_time_and_blends_by_strength() {
+    let mut m = made("dynamics");
+    // Unbaked: nothing moves and nothing follows the timeline.
+    assert!(!m.is_time_dependent());
+    let mut set = row(2);
+    m.apply(&mut set, &ctx(1.0, None));
+    assert_eq!(set, row(2));
+    // Two frames at 1 fps from 0 s: clone 1 drops by 2 in the second frame and turns about Y.
+    let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let id = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let drop = [turn.x, turn.y, turn.z, turn.w, 0.0, -2.0, 0.0];
+    let motion = CloneMotion { start: 0.0, fps: 1.0, clones: 2, poses: vec![id, id, id, drop], world: Mat4::IDENTITY.to_cols_array() };
+    assert_eq!(motion.frames(), 2);
+    m.mode = Mode::Dynamics { floor: Some(0.0), bounce: 0.2, friction: 0.5, baked: Some(Arc::new(motion.clone())) };
+    assert!(m.is_time_dependent());
+    let at = |m: &Modifier, time: f32| {
+        let mut set = row(2);
+        m.apply(&mut set, &ctx(time, None));
+        set
+    };
+    let start = at(&m, 0.0);
+    assert_eq!(start, row(2), "the first frame is the rest");
+    let later = at(&m, 5.0);
+    // The move is about the world origin: clone 1 at x = 1 turns to z = -1 and drops by 2.
+    assert!((pos(&later, 1) - Vec3::new(0.0, -2.0, -1.0)).length() < 1e-4, "{}", pos(&later, 1));
+    assert!((pos(&later, 0) - pos(&row(2), 0)).length() < 1e-5);
+    // Half strength goes half way.
+    m.strength = 0.5;
+    let half = at(&m, 5.0);
+    assert!((pos(&half, 1).y + 1.0).abs() < 1e-4);
+    // A bake for another count changes nothing.
+    m.strength = 1.0;
+    let mut set = row(3);
+    m.apply(&mut set, &ctx(5.0, None));
+    assert_eq!(set, row(3));
+    // Hostile poses are skipped.
+    let bad = CloneMotion { poses: vec![[f32::NAN; 7]; 4], ..motion };
+    m.mode = Mode::Dynamics { floor: None, bounce: 0.2, friction: 0.5, baked: Some(Arc::new(bad)) };
+    assert!(finite(&at(&m, 5.0)));
 }
 
 #[test]

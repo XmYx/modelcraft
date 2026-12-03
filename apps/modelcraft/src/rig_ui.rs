@@ -49,10 +49,12 @@ pub enum RigAction {
     CharacterSets,
     AddFaceRig,
     AddShapeSliders,
+    PosedCopy,
+    AddCorrective,
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 39] = [
+    pub const ALL: [RigAction; 41] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -92,6 +94,8 @@ impl RigAction {
         RigAction::CharacterSets,
         RigAction::AddFaceRig,
         RigAction::AddShapeSliders,
+        RigAction::PosedCopy,
+        RigAction::AddCorrective,
     ];
 
     pub fn label(self) -> String {
@@ -135,6 +139,8 @@ impl RigAction {
             RigAction::CharacterSets => tl!("Character Sets"),
             RigAction::AddFaceRig => tl!("Add Face Rig to Head Joint"),
             RigAction::AddShapeSliders => tl!("Add Sliders for Blend Shapes"),
+            RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
+            RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
         }
     }
 
@@ -179,6 +185,8 @@ impl RigAction {
             RigAction::CharacterSets => "rig.character_sets",
             RigAction::AddFaceRig => "rig.add_face_rig",
             RigAction::AddShapeSliders => "rig.add_shape_sliders",
+            RigAction::PosedCopy => "rig.posed_copy",
+            RigAction::AddCorrective => "rig.add_corrective",
         }
     }
 
@@ -291,7 +299,9 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddLattice
         | RigAction::AddCluster
         | RigAction::StackEarlier
-        | RigAction::StackLater => crate::deform_ui::act(app, a),
+        | RigAction::StackLater
+        | RigAction::PosedCopy
+        | RigAction::AddCorrective => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
         RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
         RigAction::BakeSimulation => {

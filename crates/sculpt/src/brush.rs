@@ -255,11 +255,16 @@ pub struct Symmetry {
     /// The axis radial copies turn around: 0 X, 1 Y, 2 Z.
     #[serde(default = "y_axis", skip_serializing_if = "is_y_axis")]
     pub radial_axis: u8,
+    /// Topological symmetry: the edge the vertex pairing is walked from
+    /// ([`crate::topo_sym`]). While the pairing holds it replaces the mirrors and radial
+    /// copies; when the mesh is not symmetric from this edge, they apply instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topo: Option<crate::topo_sym::TopoSeed>,
 }
 
 impl Default for Symmetry {
     fn default() -> Self {
-        Symmetry { x: false, y: false, z: false, radial: 0, radial_axis: 1 }
+        Symmetry { x: false, y: false, z: false, radial: 0, radial_axis: 1, topo: None }
     }
 }
 
@@ -428,7 +433,9 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
     let first = st.dabs.is_empty();
     let mut verts = Vec::new();
     let mut targets: Vec<(u32, Vec3)> = Vec::new();
-    for (pass, mirror) in b.symmetry.passes().into_iter().enumerate() {
+    // A topological pairing mirrors what the dab moved afterwards, vertex by vertex.
+    let passes = if st.pairs.is_some() { vec![Mat3::IDENTITY] } else { b.symmetry.passes() };
+    for (pass, mirror) in passes.into_iter().enumerate() {
         let center = mirror * dab.center;
         let view = mirror * dab.view_dir;
         if let Some(edge) = b.live_detail
@@ -539,6 +546,18 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
                             *x = nm;
                         }
                         changed.push(*v);
+                    }
+                }
+                if let Some(pairs) = st.pairs.clone() {
+                    for v in changed.clone() {
+                        let (Some(w), Some(value)) = (pairs.pair(v), m.mask.get(v as usize).copied()) else { continue };
+                        if w != v && (w as usize) < m.mask.len() {
+                            record(st, m, w);
+                            if let Some(x) = m.mask.get_mut(w as usize) {
+                                *x = value;
+                            }
+                            changed.push(w);
+                        }
                     }
                 }
                 for v in changed {
@@ -656,6 +675,21 @@ pub(crate) fn apply(m: &mut SculptMesh, st: &mut StrokeState, dab: &Dab) {
         }
         commit(m, st, &targets);
     }
+    topo_mirror(m, st);
+}
+
+/// Move the topological partner of every vertex this dab moved by the same displacement,
+/// mirrored in the partner's own tangent frame (a mirror of positions would be wrong once one
+/// side has been posed). [`commit`] worked out each mirrored move before anything moved.
+fn topo_mirror(m: &mut SculptMesh, st: &mut StrokeState) {
+    if st.pairs.is_none() {
+        return;
+    }
+    let moves = std::mem::take(&mut st.topo_moves);
+    let targets: Vec<(u32, Vec3)> = moves.iter().filter_map(|(w, d)| Some((*w, m.positions.get(*w as usize).copied()? + *d))).collect();
+    commit(m, st, &targets);
+    // What the mirrored moves themselves noted is not mirrored back.
+    st.topo_moves.clear();
 }
 
 /// How far the elastic move reaches, in brush radii (its pull fades to nothing there).
@@ -739,6 +773,27 @@ fn record(st: &mut StrokeState, m: &SculptMesh, v: u32) {
 }
 
 fn commit(m: &mut SculptMesh, st: &mut StrokeState, targets: &[(u32, Vec3)]) {
+    // Topological symmetry: work out each partner's move from both frames as they are before
+    // anything moves (the normals change with the move, and the fan triangles a vertex normal
+    // comes from are not mirror images of each other). The partner's mask holds it as it holds
+    // the vertex itself.
+    if let Some(pairs) = st.pairs.clone() {
+        let pos = |v: u32| m.positions.get(v as usize).copied();
+        for (v, q) in targets {
+            let (Some(p), Some(n)) = (pos(*v), m.normals.get(*v as usize).copied()) else { continue };
+            let d = *q - p;
+            if !q.is_finite() || d == Vec3::ZERO {
+                continue;
+            }
+            let (Some(w), Some(r)) = (pairs.pair(*v), pairs.frame_ref(*v)) else { continue };
+            let (Some(pr), Some(pw), Some(nw), Some(pr2)) = (pos(r), pos(w), m.normals.get(w as usize).copied(), pairs.pair(r).and_then(pos)) else {
+                continue;
+            };
+            let keep = 1.0 - m.mask.get(w as usize).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            let d2 = crate::topo_sym::mirror_displacement(d, (n, pr - p), (nw, pr2 - pw)) * keep;
+            st.topo_moves.push((w, d2));
+        }
+    }
     let mut moved = Vec::with_capacity(targets.len());
     for (v, q) in targets {
         if !q.is_finite() {

@@ -154,7 +154,7 @@ pub fn resolve(doc: &Document, path: &str) -> PathBuf {
     }
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>, EngineError> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, EngineError> {
     let meta = std::fs::metadata(path).map_err(|e| EngineError::Invalid(format!("{}: {e}", path.display())))?;
     if meta.len() > MAX_IMPORT_BYTES {
         return Err(EngineError::Invalid(format!("{} is too large", path.display())));
@@ -252,7 +252,7 @@ fn stand_in(doc: &mut Document, root: ObjectId, bounds: Option<(glam::Vec3, glam
     o.transform.translation = (lo + hi) * 0.5;
     o.locked = true;
     o.tags.push(Tag::Display { mode: DisplayMode::Wireframe });
-    o.tags.push(Tag::Render { visible: false });
+    o.tags.push(Tag::hidden_from_renders());
     Ok(())
 }
 
