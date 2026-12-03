@@ -11,6 +11,7 @@ use crate::light::LightSampling;
 use crate::material::Material;
 use crate::math::Frame;
 use crate::math::{Rgb, power_heuristic, sanitize};
+use crate::medium::{self, Tracked};
 use crate::sampler::Sampler;
 use crate::scene::{Scene, Surface};
 
@@ -153,9 +154,47 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut last = false;
     while depth <= max_depth {
         let tri = scene.accel.intersect(&ray);
-        if !scene.curves.is_empty()
-            && let Some((set, fh)) = scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t))
-        {
+        let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
+        if !scene.media.is_empty() {
+            // Smoke, fog and fire between here and the nearest surface.
+            let limit = fibre.as_ref().map(|(_, fh)| fh.t).or(tri.map(|h| h.t)).unwrap_or(f32::INFINITY);
+            let mut glow = Vec3A::ZERO;
+            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow);
+            add(glow, depth);
+            match tracked {
+                Tracked::Through => {}
+                Tracked::Absorbed => break,
+                Tracked::Scatter { p, t, anisotropy, albedo } => {
+                    if let Some(sigma) = medium {
+                        throughput *= Vec3A::new((-sigma.x * t).exp(), (-sigma.y * t).exp(), (-sigma.z * t).exp());
+                    }
+                    if first {
+                        first = false;
+                        features = Features { albedo, normal: Vec3A::ZERO, depth: t, position: Some(p) };
+                    }
+                    if depth == max_depth {
+                        break;
+                    }
+                    let (direct, wi, pdf) = medium_step(scene, p, ray.dir, anisotropy, sampler, cfg);
+                    add(throughput * direct, depth + 1);
+                    prev_pdf = pdf;
+                    if depth >= cfg.roulette_start {
+                        let q = throughput.max_element().min(0.95);
+                        if q <= 0.0 || sampler.next1() >= q {
+                            break;
+                        }
+                        throughput /= q;
+                    }
+                    if !throughput.is_finite() {
+                        break;
+                    }
+                    ray = Ray { origin: p, dir: wi, tmin: 0.0, tmax: f32::INFINITY };
+                    depth += 1;
+                    continue;
+                }
+            }
+        }
+        if let Some((set, fh)) = fibre {
             let Some(curves) = scene.curves.get(set) else { break };
             if first {
                 first = false;
@@ -275,7 +314,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     let (f, pdf_bsdf) = bsdf.eval(wi);
                     if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
                         let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
-                        add(throughput * f * ls.radiance * (w / ls.pdf), depth + 1);
+                        let through = shadow_media(scene, sf.p, ls.wi, ls.distance, sampler);
+                        add(throughput * f * through * ls.radiance * (w / ls.pdf), depth + 1);
                     }
                 }
             }
@@ -314,6 +354,36 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     (total, features)
 }
 
+/// The share of a light's radiance that the scene's media let through to `p` (all of it in a
+/// scene without media, which then draws no random numbers).
+#[inline]
+fn shadow_media(scene: &Scene, p: Vec3A, wi: Vec3A, distance: f32, sampler: &mut Sampler) -> Rgb {
+    if scene.media.is_empty() { Vec3A::ONE } else { medium::transmittance(scene, p, wi, distance, sampler) }
+}
+
+/// One path vertex inside a medium, where light travelling along `dir` is scattered at `p`:
+/// direct light from one chosen light (already weighted), then the direction the path goes on
+/// in and its density. The phase function is sampled exactly, so the path's throughput is
+/// unchanged by the choice.
+fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, Vec3A, f32) {
+    let mut direct = Vec3A::ZERO;
+    if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
+        let pick = sampler.next1();
+        let u = sampler.next2();
+        if let Some(ls) = scene.lights.sample(&scene.positions, p, pick, u, cfg.light_sampling)
+            && ls.pdf > 0.0
+        {
+            let f = medium::phase(dir.dot(ls.wi), anisotropy);
+            if f > 0.0 && !scene.occluded_from_point(p, ls.wi, ls.distance) {
+                let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, f) };
+                direct = sanitize(medium::transmittance(scene, p, ls.wi, ls.distance, sampler) * ls.radiance * (f * weight / ls.pdf));
+            }
+        }
+    }
+    let wi = medium::sample_phase(dir, anisotropy, sampler.next2());
+    (direct, wi, medium::phase(dir.dot(wi), anisotropy))
+}
+
 /// What one fibre hit contributes: direct light already weighted, and the continuing ray with the
 /// throughput factor and density of the direction chosen.
 struct FibreStep {
@@ -337,7 +407,7 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
             let (f, pdf_bsdf) = bsdf.eval(local(ls.wi));
             if f.max_element() > 0.0 && !scene.occluded_from_fibre(fh, ls.wi, ls.distance) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
-                direct = sanitize(f * ls.radiance * (weight / ls.pdf));
+                direct = sanitize(f * shadow_media(scene, fh.p, ls.wi, ls.distance, sampler) * ls.radiance * (weight / ls.pdf));
             }
         }
     }

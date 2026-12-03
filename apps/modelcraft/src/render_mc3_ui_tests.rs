@@ -16,7 +16,10 @@ fn harness() -> Harness<'static, ModelApp> {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     app.render_view.device = Device::Cpu;
     app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
-    Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {

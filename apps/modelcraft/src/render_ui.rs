@@ -473,7 +473,9 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             }
         }
         Category::Passes => {
-            ui.label(RichText::new(tl!("An EXR file keeps these as layers next to the picture. A PNG holds the picture only.")).color(theme::text_dim()).small());
+            ui.label(
+                RichText::new(tl!("An EXR file keeps these as layers next to the picture. A PNG holds the picture only.")).color(theme::text_dim()).small(),
+            );
             let enabled = c.format == OutputFormat::Exr;
             let before = c.passes.clone();
             for pass in Pass::ALL.into_iter().filter(|p| *p != Pass::Beauty) {
@@ -529,7 +531,9 @@ fn page(app: &mut ModelApp, ui: &mut egui::Ui, category: Category, c: &mut Rende
             });
             ui.label(RichText::new(tl!("0 leaves indirect light unbounded; a limit removes bright specks.")).color(theme::text_dim()).small());
             ui.label(
-                RichText::new(tl!("These are used for frames written to files. The Render View has its own, lighter settings.")).color(theme::text_dim()).small(),
+                RichText::new(tl!("These are used for frames written to files. The Render View has its own, lighter settings."))
+                    .color(theme::text_dim())
+                    .small(),
             );
         }
         Category::Frames => {

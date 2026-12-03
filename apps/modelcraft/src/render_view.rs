@@ -619,7 +619,10 @@ mod tests {
         // Small and on the CPU, so the test is quick and the same everywhere.
         app.render_view = RenderView { width: 64, height: 48, samples: 4, device: Device::Cpu, ..RenderView::default() };
         app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
-        Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+        Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1500.0, 950.0))
+            .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
     }
 
     /// A pass that finishes after Stop leaves the render stopped (it used to mark it running

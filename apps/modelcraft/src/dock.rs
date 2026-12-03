@@ -72,8 +72,18 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 10] =
-        [Pane::Viewport, Pane::Tree, Pane::Properties, Pane::Brushes, Pane::Paint, Pane::History, Pane::Simulation, Pane::Coordinates, Pane::Variants, Pane::Assets];
+    pub const ALL: [Pane; 10] = [
+        Pane::Viewport,
+        Pane::Tree,
+        Pane::Properties,
+        Pane::Brushes,
+        Pane::Paint,
+        Pane::History,
+        Pane::Simulation,
+        Pane::Coordinates,
+        Pane::Variants,
+        Pane::Assets,
+    ];
 }
 
 fn tabs(panels: &[Pane]) -> Node<Pane> {

@@ -18,7 +18,10 @@ fn harness() -> (Harness<'static, ModelApp>, ObjectId, ObjectId) {
     let b = app.doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
     app.select_only(a);
     app.selection.push(b);
-    let h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     (h, a, b)
 }
 

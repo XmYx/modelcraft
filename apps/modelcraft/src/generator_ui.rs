@@ -120,7 +120,9 @@ pub fn symmetry_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, axis
         commit_edit(app, r, |o| o.kind = ObjectKind::Symmetry { axis: a, weld: w }, || Command::SetSymmetry { id, axis: a, weld: w }, id);
     }
     problems(app, ui, id);
-    ui.label(RichText::new(tl!("Shows the first mesh inside mirrored across a plane through its origin, joined at the seam.")).color(theme::text_dim()).small());
+    ui.label(
+        RichText::new(tl!("Shows the first mesh inside mirrored across a plane through its origin, joined at the seam.")).color(theme::text_dim()).small(),
+    );
 }
 
 fn problems(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {

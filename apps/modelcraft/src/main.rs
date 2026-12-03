@@ -8,14 +8,13 @@
 
 #[macro_use]
 mod i18n;
-mod framework;
 mod actions;
 mod agents;
-mod appearance;
 mod anim_ui;
 #[cfg(test)]
 mod anim_ui_tests;
 mod app;
+mod appearance;
 mod args;
 mod assets_ui;
 #[cfg(test)]
@@ -98,6 +97,7 @@ mod formula_modes_ui;
 mod formula_modes_ui_tests;
 #[cfg(test)]
 mod fracture_ui_tests;
+mod framework;
 mod generator_ui;
 #[cfg(test)]
 mod generator_ui_tests;
@@ -115,6 +115,8 @@ mod hair_import_ui_tests;
 mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
+#[cfg(test)]
+mod ik_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
@@ -132,6 +134,8 @@ mod links_ui_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 mod material_ui;
+#[cfg(test)]
+mod matgraph_canvas_ui_tests;
 mod matgraph_ui;
 #[cfg(test)]
 mod matgraph_ui_tests;
@@ -142,6 +146,8 @@ mod mesh_tools;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
+#[cfg(test)]
+mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
@@ -188,6 +194,9 @@ mod procedural_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
+mod properties_pages;
+#[cfg(test)]
+mod properties_pages_tests;
 mod radial;
 #[cfg(test)]
 mod render_mc3_ui_tests;
@@ -247,6 +256,8 @@ mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
 mod shelf;
+#[cfg(test)]
+mod shell_ui_tests;
 mod shot_state;
 #[cfg(test)]
 mod sim_force_ui_tests;

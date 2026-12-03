@@ -25,11 +25,14 @@ modelcraft-engine = { path = "crates/engine" }
 modelcraft-render = { path = "crates/render" }
 modelcraft-script = { path = "crates/script" }
 craft-render-bvh = { path = "crates/craft-render-bvh" }
+craft-abc = { path = "crates/craft-abc" }
 craft-render-core = { path = "crates/craft-render-core" }
 craft-gltf-anim = { path = "crates/craft-gltf-anim" }
 craft-render-gpu = { path = "crates/craft-render-gpu" }
 craft-render-guide = { path = "crates/craft-render-guide" }
 craft-render-denoise = { path = "crates/craft-render-denoise" }
+craft-render-substances = { path = "crates/craft-render-substances" }
+craft-render-farm = { path = "crates/craft-render-farm" }
 modelcraft-uv = { path = "crates/uv" }
 modelcraft-uvpack = { path = "crates/uvpack" }
 modelcraft-hair = { path = "crates/hair" }
@@ -61,7 +64,7 @@ craft-video = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6b
 craft-media = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 # the soundtrack: decoding (native decoders only) and playback
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0", default-features = false, features = ["decode-native"] }
-cpal = "0.16"
+cpal = "0.18"
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
@@ -77,7 +80,7 @@ craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "092
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a", version = "=0.1.0" }
 
 # font outlines for 3D text (MIT OR Apache-2.0); the version egui already uses
-skrifa = { version = "0.44", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 # physics (Apache-2.0): rigid bodies and joints
 rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
@@ -148,6 +151,8 @@ opt-level = 3
 [profile.dev.package.craft-render-guide]
 opt-level = 3
 [profile.dev.package.craft-render-denoise]
+opt-level = 3
+[profile.dev.package.craft-render-farm]
 opt-level = 3
 
 # The Craft apps build against the suite's egui and winit forks (same revisions as craft-libs).

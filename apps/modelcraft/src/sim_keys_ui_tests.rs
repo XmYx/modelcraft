@@ -40,7 +40,10 @@ fn harness(select_sim: bool) -> (Harness<'static, ModelApp>, ObjectId, ObjectId)
         .unwrap();
     app.doc.bake_sim(sim).unwrap();
     app.select_only(if select_sim { sim } else { cube });
-    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     (h, cube, sim)
 }

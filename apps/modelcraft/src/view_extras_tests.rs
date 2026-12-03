@@ -20,7 +20,10 @@ fn harness() -> (Harness<'static, ModelApp>, Vec<ObjectId>) {
         ids.push(app.doc.execute(Command::AddPrimitive { kind: kind.into(), name: None, parent: None }).unwrap().created[0]);
     }
     app.select_only(ids[0]);
-    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 1000.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     (h, ids)
 }

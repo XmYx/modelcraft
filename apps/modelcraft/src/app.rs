@@ -270,6 +270,8 @@ pub struct ModelApp {
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
     pub time_bar: crate::time_bar::TimeBar,
+    /// Which pages Properties shows.
+    pub props_pages: crate::properties_pages::Pages,
     /// Back, forward, lock and search of the Properties panel.
     pub props_nav: crate::properties_nav::PropNav,
     pub screenshot: Option<PathBuf>,
@@ -369,9 +371,10 @@ impl ModelApp {
         if !run.0 {
             // The suite's theme choice, shared with the other Craft apps and watched for changes.
             let ctx = cc.egui_ctx.clone();
-            let app_choice = app.look.app.clone();
+            let (app_choice, run_choice) = (app.look.app.clone(), app.look.run.clone());
             app.look = crate::appearance::Look::open(move || ctx.request_repaint());
             app.look.app = app_choice;
+            app.look.run = run_choice;
         }
         let (store, _report) = craft_settings::store::SettingsStore::<crate::prefs::Prefs>::open(run.settings_location());
         app.apply_prefs(store.get().clone());
@@ -398,7 +401,8 @@ impl ModelApp {
         crate::text_ui::register_fonts();
         crate::i18n::set_language(None);
         crate::framework::install_headless(ctx);
-        let look = crate::appearance::Look::memory();
+        let mut look = crate::appearance::Look::memory();
+        look.run = run_choice(&cli);
         let shown = look.shown();
         crate::theme::apply(ctx, &shown);
         let views = [
@@ -478,6 +482,7 @@ impl ModelApp {
             icon_palettes: false,
             view_extras: Default::default(),
             time_bar: Default::default(),
+            props_pages: Default::default(),
             props_nav: Default::default(),
             screenshot: cli.screenshot.clone(),
             screenshot_sent: false,
@@ -895,6 +900,7 @@ impl ModelApp {
             ExportFbx => self.export_dialog("fbx"),
             Export3mf => self.export_dialog("3mf"),
             ExportUsda => self.export_dialog("usda"),
+            ExportAbc => self.export_dialog("abc"),
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
@@ -1502,6 +1508,12 @@ impl ModelApp {
         let name = self.doc.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tl!("Untitled"));
         format!("{}{} — ModelCraft", if self.doc.dirty { "• " } else { "" }, name)
     }
+}
+
+/// The theme and mode the command line asks for this run (`--theme`, `--mode`).
+fn run_choice(cli: &Cli) -> craft_theme::AppChoice {
+    let theme = cli.theme.as_deref().and_then(|id| craft_theme::ThemeId::parse(id).ok()).map(craft_theme::ThemePair::same);
+    craft_theme::AppChoice::new(theme, cli.mode, None)
 }
 
 impl eframe::App for ModelApp {

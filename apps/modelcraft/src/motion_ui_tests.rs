@@ -16,7 +16,10 @@ const BVH: &str = "HIERARCHY ROOT Pelvis { OFFSET 0 0 0 CHANNELS 6 Xposition Ypo
 fn a_bvh_file_imports_as_keyed_joints_and_undoes_by_keyboard() {
     let ctx = egui::Context::default();
     let app = ModelApp::with_context(&ctx, Cli::default());
-    let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
     h.run();
     // The action is listed in the command palette under its label.
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);

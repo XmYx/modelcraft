@@ -9,7 +9,7 @@
 //! App colours that are not interface roles are tokens too: the gizmo axes are
 //! `data.red`/`data.green`/`data.blue`, the viewport background is `surface.canvas`.
 
-use craft_theme::{Appearance, ColorToken, Contrast, Mode, Rgba, Size, TextSize, ThemeDef, ThemeId, Tokens};
+use craft_theme::{Appearance, ColorToken, Mode, Rgba, ThemeDef, ThemeId, Tokens};
 use egui::{Color32, CornerRadius, Stroke, Visuals};
 use std::sync::RwLock;
 
@@ -73,11 +73,7 @@ impl Palette {
         // Accent marks (a checked toggle, a selected key) need 3:1 on the panel; where the theme's
         // solid accent is lighter than that (ArtCraft's light mode), its strong step is used.
         let solid = tokens.color(ColorToken::AccentSolid);
-        let accent = if craft_theme::contrast_ratio(solid, tokens.color(ColorToken::SurfacePanel)) >= 3.0 {
-            color(solid)
-        } else {
-            c(ColorToken::AccentStrong)
-        };
+        let accent = if craft_theme::contrast_ratio(solid, tokens.color(ColorToken::SurfacePanel)) >= 3.0 { color(solid) } else { c(ColorToken::AccentStrong) };
         Palette {
             dark,
             accent,
@@ -203,6 +199,7 @@ pub struct Shown {
     pub appearance: Appearance,
 }
 
+#[cfg(test)]
 impl Shown {
     /// The suite default (`craft.artcraft`) in `mode`, Compact, standard contrast.
     pub fn suite_default(mode: Mode) -> Shown {
@@ -211,7 +208,9 @@ impl Shown {
 }
 
 /// The appearance ModelCraft starts with in `mode`.
+#[cfg(test)]
 pub fn appearance(mode: Mode) -> Appearance {
+    use craft_theme::{Contrast, Size, TextSize};
     Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::default(), reduced_motion: false }
 }
 
@@ -407,7 +406,7 @@ mod tests {
     fn the_default_theme_is_the_suite_default() {
         let shown = Shown::suite_default(Mode::Dark);
         assert_eq!(shown.theme.map(|t| t.id), Some(ThemeId::suite_default()));
-        assert_eq!(shown.appearance.size, Size::Compact);
+        assert_eq!(shown.appearance.size, craft_theme::Size::Compact);
     }
 
     #[test]

@@ -35,19 +35,21 @@ pub struct Look {
     pub app: AppChoice,
     /// The OS's light or dark mode, as egui's integration reports it.
     pub system: Option<Mode>,
+    /// This run's choice from the command line (`--theme`, `--mode`), over the app's; never saved.
+    pub run: AppChoice,
 }
 
 impl Look {
     /// The selection in memory only: tests and picture runs.
     pub fn memory() -> Look {
-        Look { watch: SuiteWatch::memory(), seen: u64::MAX, app: follow_suite(), system: None }
+        Look { watch: SuiteWatch::memory(), seen: u64::MAX, app: follow_suite(), system: None, run: follow_suite() }
     }
 
     /// The user's suite folder, watched for changes other apps make; `wake` repaints.
     pub fn open(wake: impl Fn() + Send + Sync + 'static) -> Look {
         let dir = SuiteDir::resolve(false);
         let options = StoreOptions::new(format!("modelcraft {}", env!("CARGO_PKG_VERSION")));
-        Look { watch: SuiteWatch::open(&dir, options, wake), seen: u64::MAX, app: follow_suite(), system: None }
+        Look { watch: SuiteWatch::open(&dir, options, wake), seen: u64::MAX, app: follow_suite(), system: None, run: follow_suite() }
     }
 
     /// Whether the suite selection changed since the last call (the first call says yes).
@@ -63,7 +65,7 @@ impl Look {
         let snapshot = self.watch.snapshot();
         let defaults = defaults();
         let suite = snapshot.accepted.suite.with_defaults(&defaults);
-        let selection = self.app.apply(&suite);
+        let selection = self.run.apply(&self.app.apply(&suite));
         let system = SystemAppearance { mode: self.system, contrast: None, reduced_motion: None };
         let mut lookup = |id: &ThemeId| snapshot.theme(id).map(crate::theme::with_app_section).or_else(|| crate::theme::builtin(id));
         let shown = craft_theme::resolve_selection(&selection, system, Mode::Dark, &defaults, crate::theme::app_id().as_ref(), &mut lookup);

@@ -16,7 +16,10 @@ pub(crate) fn harness() -> Harness<'static, ModelApp> {
     // worker thread that `crate::gpu::gpu_test_turn` cannot cover, and devices opened at once in
     // one test binary have crashed a vendor driver. A test may still choose the GPU on purpose.
     app.render_view.device = crate::render_view::Device::Cpu;
-    Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
 /// Open the command palette with Ctrl+K, type, press Enter.
@@ -445,9 +448,6 @@ fn panels_dock_tab_and_hide_without_dragging() {
     // Hide it from View > Panels, then show it again.
     h.get_by_label("View").click();
     h.run();
-    for k in h.query_all_by_label("Panels") {
-        eprintln!("PROBE panels node {:?} {:?}", k.accesskit_node().role(), k.rect());
-    }
     // The dock's own region is named "Panels" too: take the menu's entry.
     h.query_all_by_label("Panels").find(|n| matches!(n.accesskit_node().role(), Role::Button | Role::MenuItem)).expect("View > Panels").click();
     h.run();
