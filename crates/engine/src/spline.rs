@@ -90,7 +90,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("add_generator", "Add a generator (extrude, revolve, loft, sweep) around the spline objects inputs?; without inputs it starts with example splines"),
     (
         "set_generator",
-        "Change a generator's options: id, generator {kind: extrude {distance, axis, steps, cap_start, cap_end} | revolve {angle, steps, axis, caps} | loft {steps, smooth, caps, points} | sweep {end_scale, twist, roll, caps}}",
+        "Change a generator's options: id, generator {kind: extrude {distance, axis, steps, cap_start, cap_end, bevel? {width, segments, shape: chamfer|round, ends: both|start|end}} | revolve {angle, steps, axis, caps} | loft {steps, smooth, caps, points} | sweep {end_scale, twist, roll, caps}}",
     ),
     ("to_mesh", "Make a mesh object with a flat face filling the closed curves of a spline (holes by nesting): id"),
     ("boolean", "A new spline combining the closed curves of splines in the first one's plane: ids, mode (union, subtract, intersect)"),
