@@ -71,6 +71,7 @@ pub enum Action {
     BrushSmaller,
     DetailUp,
     DetailDown,
+    DetailReconstruct,
     ShapeAdd,
     LiveDetail,
     EvenRemesh,
@@ -135,6 +136,7 @@ pub enum Action {
     Crease(crate::crease_ui::Op),
     Normals(crate::normals_ui::Op),
     Transfer(crate::transfer_ui::Op),
+    BoolSelect(crate::bool_select_ui::Op),
     Slide(crate::slide_ui::Op),
     Poly(crate::poly_ui::Op),
     Retopo(crate::retopo_ui::Op),
@@ -234,6 +236,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
     v.extend(crate::transfer_ui::ALL.iter().map(|o| Transfer(*o)));
+    v.extend(crate::bool_select_ui::ALL.iter().map(|o| BoolSelect(*o)));
     v.extend(crate::slide_ui::ALL.iter().map(|o| Slide(*o)));
     v.extend(crate::poly_ui::ALL.iter().map(|o| Poly(*o)));
     v.extend(crate::retopo_ui::ALL.iter().map(|o| Retopo(*o)));
@@ -262,6 +265,7 @@ pub fn all() -> Vec<Action> {
         BrushSmaller,
         DetailUp,
         DetailDown,
+        DetailReconstruct,
         ShapeAdd,
         Morph(modelcraft_engine::MorphOp::Store),
         Morph(modelcraft_engine::MorphOp::Clear),
@@ -298,7 +302,7 @@ pub fn all() -> Vec<Action> {
         About,
     ]);
     v.extend(crate::anim_ui::AnimAction::ALL.map(Anim));
-    v.extend(crate::rig_ui::RigAction::ALL.map(Rig));
+    v.extend(crate::rig_ui::RigAction::ALL.iter().copied().map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
     v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
     v.extend(crate::stage_ui::StageAction::ALL.map(Stage));
@@ -510,6 +514,7 @@ impl Action {
             BrushSmaller => tl!("Smaller Brush"),
             DetailUp => tl!("Detail Level Up"),
             DetailDown => tl!("Detail Level Down"),
+            DetailReconstruct => tl!("Reconstruct Lower Levels"),
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
             EvenRemesh => tl!("Even Remesh"),
@@ -538,6 +543,7 @@ impl Action {
             Crease(o) => o.label(),
             Normals(o) => o.label(),
             Transfer(o) => o.label(),
+            BoolSelect(o) => o.label(),
             Slide(o) => o.label(),
             Poly(o) => o.label(),
             Retopo(o) => o.label(),
@@ -681,6 +687,7 @@ impl Action {
             BrushSmaller => "sculpt.brush_smaller",
             DetailUp => "sculpt.detail_up",
             DetailDown => "sculpt.detail_down",
+            DetailReconstruct => "sculpt.detail_reconstruct",
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
             EvenRemesh => "sculpt.even_remesh",
@@ -708,6 +715,7 @@ impl Action {
             Crease(o) => o.id(),
             Normals(o) => o.id(),
             Transfer(o) => o.id(),
+            BoolSelect(o) => o.id(),
             Slide(o) => o.id(),
             Poly(o) => o.id(),
             Retopo(o) => o.id(),
@@ -874,11 +882,11 @@ impl Action {
             AddPrimitive(_) | AddCage | AddDeformer(_) | AddField(_) | AddCloner(_) | AddCloneModifier(_) | AddArray(_) | AddSymmetry | AddGenerator(_)
             | AddGroup => "Create",
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
-            | BakeToMesh | QuadRemesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | Slide(_) | Poly(_)
-            | Retopo(_) => "Mesh",
+            | BakeToMesh | QuadRemesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | BoolSelect(_) | Slide(_)
+            | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
-            | DetailUp | DetailDown | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
+            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) => "Sculpt",
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",

@@ -1,0 +1,1 @@
+- EXR renders hold an alpha channel and an Object ID layer (the ID of the object each pixel shows) for compositing masks.
