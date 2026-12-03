@@ -429,6 +429,7 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `add_ik` | `end` (the chain's end joint), `goal?` (an object; a group is created at the end joint without it), `pole?`, `bones` (default 2), `solver` (auto, two_bone, fabrik, ccd), `name?` |
 | `set_driven_key` | `driver`, `driver_path`, `target`, `path`, `driver_value?`, `value?` (the attributes' current values without them): one key of the curve that maps the driver's value to the driven attribute |
 | `set_expression` | `target`, `path`, `expr` (empty removes it) |
+| `set_shake` | `target`, `position?` (`[x, y, z]` units, 0 to 10000), `rotation?` (`[x, y, z]` degrees, 0 to 360), `scale?` (fraction, 0 to 0.95), `frequency?` (changes a second, default 4), `seed?`: the object shakes about where it would be, the same for the same seed and frame; one per object, all amounts zero remove it |
 | `set_constraint` | `id`, `weight?` (0–1; the IK/FK blend of an IK constraint), `enabled?`, `name?`, `source_weights?`, `solver?`, `iterations?`, `pole?` (an object id, 0 for none) |
 | `remove_constraint` | `id` |
 | `match_ik` | `id`, `to`: `fk` (the joints keep the solved pose, blend 0) or `ik` (the goal and pole move onto the chain, blend 1) |
