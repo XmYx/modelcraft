@@ -197,3 +197,24 @@ fn any_mesh_becomes_a_part_of_side_one() {
     assert_eq!(p.tris.len(), m.triangle_count());
     let _ = Mat4::IDENTITY;
 }
+
+#[test]
+fn a_part_inserted_into_a_mesh_with_uvs_keeps_the_uvs_and_undoes_exactly() {
+    // A cube built as a primitive has UVs; without UVs for the new triangles the insert was refused.
+    let cube = Primitive::Cube { size: Vec3::splat(2.0), segments: 2 }.build().unwrap();
+    let mut s = SculptMesh::new(&cube, None, None);
+    assert!(s.has_uvs());
+    let before = (s.positions.clone(), s.triangles().to_vec());
+    let place = Placement { point: Vec3::new(0.0, 0.0, 1.0), normal: Vec3::Z, size: 0.4, turn: 0.0, lift: 0.5 };
+    let part = Part::builtin(PartShape::Cylinder).transformed(place.matrix(s.max_insert_size()).unwrap());
+    let u = s.add_geometry(&part, &Symmetry::default()).unwrap();
+    assert!(s.has_uvs(), "every triangle, old and new, has UVs");
+    assert!(s.to_poly_mesh().unwrap().has_uvs());
+    let after = (s.positions.clone(), s.triangles().to_vec());
+    s.apply_undo(&u, false);
+    assert_eq!((s.positions.clone(), s.triangles().to_vec()), before);
+    assert!(s.has_uvs());
+    s.apply_undo(&u, true);
+    assert_eq!((s.positions.clone(), s.triangles().to_vec()), after);
+    assert!(s.has_uvs());
+}

@@ -392,6 +392,7 @@ impl Evaluator {
                 if let (modelcraft_sim::SimKind::Particles(p), Some(cache)) = (&sim.kind, &sim.cache) {
                     let (source, source_object) = match scene.generator_input(id) {
                         Some(c) => (self.evaluate_depth(scene, c, depth + 1).mesh, Some(c)),
+                        None if p.sprites => (crate::sim::particle_card(), None),
                         None => (crate::sim::particle_sphere(), None),
                     };
                     let inst = crate::sim::particle_instances(scene, id, p, cache, source, source_object);
