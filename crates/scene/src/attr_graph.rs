@@ -784,7 +784,7 @@ impl AttrGraph {
                     return Err("no such output".into());
                 }
                 // Each part is written out of the inputs it needs: `a` is inputs 0..3, `b` 3..6.
-                let mut part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
+                let part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
                 let (i, j, k) = (output, (output + 1) % 3, (output + 2) % 3);
                 match op {
                     VecOp::Add | VecOp::Subtract => {
@@ -831,7 +831,7 @@ impl AttrGraph {
                 }
             }
             NodeKind::VectorMeasure { op, a, b } => {
-                let mut part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
+                let part = |k: usize, s: &mut String, budget: &mut usize| input(k, s, budget, if k < 3 { a[k] } else { b[k - 3] });
                 match op {
                     Measure::Length => {
                         s.push_str("sqrt(");
