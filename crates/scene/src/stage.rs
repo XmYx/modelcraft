@@ -99,6 +99,63 @@ impl AreaShape {
 
 /// The haziest air a physical sky takes.
 pub const MAX_HAZE: f32 = 50.0;
+/// Most objects one light's link list holds.
+pub const MAX_LINK_OBJECTS: usize = 10_000;
+/// Longest light group name, in characters.
+pub const MAX_GROUP_NAME: usize = 32;
+
+/// Which objects a light reaches (light linking).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkMode {
+    /// Every object.
+    #[default]
+    All,
+    /// Only the objects of its list.
+    Include,
+    /// Every object but those of its list.
+    Exclude,
+}
+
+impl LinkMode {
+    pub const ALL: [LinkMode; 3] = [LinkMode::All, LinkMode::Include, LinkMode::Exclude];
+
+    /// The name in commands and files.
+    pub fn id(self) -> &'static str {
+        match self {
+            LinkMode::All => "all",
+            LinkMode::Include => "include",
+            LinkMode::Exclude => "exclude",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<LinkMode> {
+        LinkMode::ALL.into_iter().find(|m| m.id() == id)
+    }
+
+    /// The English name.
+    pub fn title(self) -> &'static str {
+        match self {
+            LinkMode::All => "Every object",
+            LinkMode::Include => "Only the listed objects",
+            LinkMode::Exclude => "All but the listed objects",
+        }
+    }
+}
+
+/// A light group name as files keep it: letters, digits, `_` and `-` (spaces become `_`, anything
+/// else is dropped), at most [`MAX_GROUP_NAME`] characters; empty is no group.
+pub fn group_name(name: &str) -> String {
+    name.trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('_'),
+            c if c.is_alphanumeric() || c == '_' || c == '-' => Some(c),
+            _ => None,
+        })
+        .take(MAX_GROUP_NAME)
+        .collect()
+}
 
 /// The settings of a light object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +181,13 @@ pub struct LightData {
     pub shape: AreaShape,
     /// Physical sky: how hazy the air is, 1 a clear day, up to 50 for thick mist.
     pub haze: f32,
+    /// Light linking: which objects the light reaches. Glowing materials are not lights here and
+    /// reach every object.
+    pub link: LinkMode,
+    /// The objects of the include or exclude list.
+    pub link_objects: Vec<ObjectId>,
+    /// The light group its light is counted in (a picture of its own in an EXR); empty: none.
+    pub group: String,
 }
 
 impl Default for LightData {
@@ -143,7 +207,21 @@ impl LightData {
             LightKind::Dome => (1.0, 0.0, 0.0),
             LightKind::Sky => (4.0, 0.0, 0.0),
         };
-        LightData { kind, color: [1.0; 3], intensity, size, height, spread: 45.0, softness: 0.2, image: None, shape: AreaShape::Rectangle, haze: 1.0 }
+        LightData {
+            kind,
+            color: [1.0; 3],
+            intensity,
+            size,
+            height,
+            spread: 45.0,
+            softness: 0.2,
+            image: None,
+            shape: AreaShape::Rectangle,
+            haze: 1.0,
+            link: LinkMode::All,
+            link_objects: Vec::new(),
+            group: String::new(),
+        }
     }
 
     /// The settings with every number put in its range; NaN and infinity become the defaults.
@@ -161,6 +239,21 @@ impl LightData {
             image: self.image.clone().filter(|p| p.len() <= 4096),
             shape: self.shape,
             haze: num(self.haze, 0.0, MAX_HAZE, d.haze),
+            link: self.link,
+            link_objects: {
+                let mut seen = std::collections::HashSet::new();
+                self.link_objects.iter().copied().filter(|o| seen.insert(*o)).take(MAX_LINK_OBJECTS).collect()
+            },
+            group: group_name(&self.group),
+        }
+    }
+
+    /// Whether the light reaches object `id` by its link.
+    pub fn reaches(&self, id: ObjectId) -> bool {
+        match self.link {
+            LinkMode::All => true,
+            LinkMode::Include => self.link_objects.contains(&id),
+            LinkMode::Exclude => !self.link_objects.contains(&id),
         }
     }
 
@@ -333,12 +426,14 @@ pub enum Pass {
     Emission,
     /// Which object each pixel's first sample hit (its ID, 0 for nothing), for masks.
     ObjectId,
+    /// One picture per light group: the light that came from the group's lights.
+    LightGroups,
     /// How much of each pixel a contour line covers (written when contour lines are on).
     Contour,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 11] = [
+    pub const ALL: [Pass; 12] = [
         Pass::Beauty,
         Pass::Albedo,
         Pass::Normal,
@@ -349,6 +444,7 @@ impl Pass {
         Pass::Specular,
         Pass::Emission,
         Pass::ObjectId,
+        Pass::LightGroups,
         Pass::Contour,
     ];
 
@@ -364,6 +460,7 @@ impl Pass {
             Pass::Specular => "specular",
             Pass::Emission => "emission",
             Pass::ObjectId => "object_id",
+            Pass::LightGroups => "light_groups",
             Pass::Contour => "contour",
         }
     }
@@ -384,6 +481,7 @@ impl Pass {
             Pass::Specular => "Specular light",
             Pass::Emission => "Emission",
             Pass::ObjectId => "Object ID",
+            Pass::LightGroups => "Light groups",
             Pass::Contour => "Contour lines",
         }
     }
@@ -436,6 +534,34 @@ impl ViewTransform {
     }
 }
 
+/// Where the shutter's open time sits around a frame (motion blur).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShutterOffset {
+    /// Open from half the shutter before the frame to half after it.
+    #[default]
+    Centred,
+    /// Open at the frame, closing the shutter's length after it.
+    Opening,
+}
+
+impl ShutterOffset {
+    pub const ALL: [ShutterOffset; 2] = [ShutterOffset::Centred, ShutterOffset::Opening];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ShutterOffset::Centred => "centred",
+            ShutterOffset::Opening => "opening",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ShutterOffset> {
+        ShutterOffset::ALL.into_iter().find(|o| o.id() == id)
+    }
+}
+
+/// Longest shutter, in frames.
+pub const MAX_SHUTTER: f32 = 1.0;
 /// Most lit bands of the cel-shading style.
 pub const MAX_TOON_BANDS: u32 = 16;
 /// Widest contour line, in pixels.
@@ -609,6 +735,27 @@ pub struct RenderConfig {
     pub toon: ToonConfig,
     /// Contour lines over the finished picture.
     pub contours: ContourConfig,
+    /// Motion blur: how long the shutter stays open, as a fraction of a frame (0: off, the
+    /// default; at most [`MAX_SHUTTER`]). Moving and deforming objects and a moving camera blur.
+    pub shutter: f32,
+    /// When the shutter is open around the frame.
+    pub shutter_offset: ShutterOffset,
+}
+
+impl RenderConfig {
+    /// The frames (fractional) at which the shutter opens and closes around `frame`, or `None`
+    /// when motion blur is off.
+    pub fn shutter_interval(&self, frame: f64) -> Option<(f64, f64)> {
+        let s = self.sanitized().shutter;
+        if s <= 0.0 || !frame.is_finite() {
+            return None;
+        }
+        let s = f64::from(s);
+        Some(match self.shutter_offset {
+            ShutterOffset::Centred => (frame - s * 0.5, frame + s * 0.5),
+            ShutterOffset::Opening => (frame, frame + s),
+        })
+    }
 }
 
 impl Default for RenderConfig {
@@ -640,6 +787,8 @@ impl Default for RenderConfig {
             buckets: false,
             bucket_size: 64,
             bucket_order: BucketOrder::Spiral,
+            shutter: 0.0,
+            shutter_offset: ShutterOffset::Centred,
             toon: ToonConfig::default(),
             contours: ContourConfig::default(),
         }
@@ -696,6 +845,9 @@ impl RenderConfig {
             buckets: self.buckets,
             bucket_size: self.bucket_size.clamp(MIN_BUCKET, MAX_BUCKET),
             bucket_order: self.bucket_order,
+            // Very short shutters are no blur at all.
+            shutter: if self.shutter.is_finite() && self.shutter >= 1e-4 { self.shutter.min(MAX_SHUTTER) } else { 0.0 },
+            shutter_offset: self.shutter_offset,
             toon: self.toon.sanitized(),
             contours: self.contours.sanitized(),
         }
@@ -781,6 +933,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_shutter_is_off_by_default_clamped_and_saved() {
+        let d = RenderConfig::default();
+        assert_eq!((d.shutter, d.shutter_interval(10.0)), (0.0, None));
+        let c = RenderConfig { shutter: 0.5, ..Default::default() };
+        assert_eq!(c.shutter_interval(10.0), Some((9.75, 10.25)));
+        let o = RenderConfig { shutter: 0.5, shutter_offset: ShutterOffset::Opening, ..Default::default() };
+        assert_eq!(o.shutter_interval(10.0), Some((10.0, 10.5)));
+        for bad in [f32::NAN, -1.0, f32::NEG_INFINITY, 1e-6] {
+            assert_eq!(RenderConfig { shutter: bad, ..Default::default() }.sanitized().shutter, 0.0, "{bad}");
+        }
+        assert_eq!(RenderConfig { shutter: 7.0, ..Default::default() }.sanitized().shutter, MAX_SHUTTER);
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains(r#""shutter":0.5"#) && json.contains(r#""shutter_offset":"opening""#), "{json}");
+        let back: RenderConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        let old: RenderConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!((old.shutter, old.shutter_offset), (0.0, ShutterOffset::Centred));
+    }
+
+    #[test]
     fn hostile_values_are_clamped() {
         let l = LightData {
             kind: LightKind::Spot,
@@ -793,8 +965,15 @@ mod tests {
             image: None,
             shape: AreaShape::Disk,
             haze: f32::NAN,
+            link: LinkMode::Include,
+            link_objects: vec![ObjectId(3), ObjectId(3), ObjectId(9)],
+            group: "  key light.R/../é ".into(),
         };
         let s = l.sanitized();
+        assert_eq!(s.link_objects, vec![ObjectId(3), ObjectId(9)], "a link list holds each object once");
+        assert_eq!(s.group, "key_lightRé", "a group name is safe in a layer name");
+        assert!(s.reaches(ObjectId(9)) && !s.reaches(ObjectId(4)));
+        assert_eq!(group_name(&"x".repeat(100)).len(), MAX_GROUP_NAME);
         assert_eq!(s.color, [1.0, 1.0, 0.0]);
         assert_eq!(s.haze, 1.0, "a haze that is not a number becomes a clear day");
         assert_eq!((s.intensity, s.size, s.height, s.spread, s.softness), (300.0, 0.0, MAX_SIZE, 1.0, 1.0));
@@ -852,6 +1031,20 @@ mod tests {
         // A camera saved before these settings reads with neutral ones.
         let old: CameraData = serde_json::from_str(r#"{"focal_length":35}"#).unwrap();
         assert_eq!((old.blades, old.distortion, old.white_balance), (0, 0.0, NEUTRAL_KELVIN));
+    }
+
+    #[test]
+    fn light_links_and_groups_save_and_old_lights_light_everything_in_no_group() {
+        let l = LightData { link: LinkMode::Exclude, link_objects: vec![ObjectId(7)], group: "rim".into(), ..LightData::of(LightKind::Spot) };
+        let back: LightData = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        assert!(!back.reaches(ObjectId(7)) && back.reaches(ObjectId(8)));
+        let old: LightData = serde_json::from_str(r#"{"kind":"point","intensity":5}"#).unwrap();
+        assert_eq!((old.link, old.link_objects.len(), old.group.as_str()), (LinkMode::All, 0, ""));
+        assert!(old.reaches(ObjectId(1)));
+        assert_eq!(LinkMode::ALL.map(LinkMode::id), ["all", "include", "exclude"]);
+        assert_eq!(LinkMode::from_id("exclude"), Some(LinkMode::Exclude));
+        assert_eq!(Pass::from_id("light_groups"), Some(Pass::LightGroups));
     }
 
     #[test]

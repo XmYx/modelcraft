@@ -158,6 +158,9 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 return;
             }
             app.paint.brush = !app.paint.brush;
+            if app.paint.brush {
+                app.matpaint.tool = crate::matpaint_ui::Tool::Off;
+            }
             app.status = if app.paint.brush { tl!("Paint brush on: drag over the mesh") } else { tl!("Paint brush off") };
         }
         Op::RadiusUp | Op::RadiusDown => {
@@ -187,7 +190,14 @@ pub fn run(app: &mut ModelApp, op: Op) {
 
 /// Take the pointer while the brush is on in the Paint workspace.
 pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usize, rect: Rect) -> bool {
-    if !painting(app) || !app.paint.brush {
+    if !painting(app) {
+        return false;
+    }
+    // Placing the projection picture by dragging takes the pointer first.
+    if crate::projection_paint_ui::input(app, ui, resp, view, rect) {
+        return true;
+    }
+    if !app.paint.brush {
         return false;
     }
     if app.texpaint.on {

@@ -212,6 +212,17 @@ struct Params {
     /// Object motion: x where the objects' to-previous matrices start in `blob` (three rows of
     /// four each), y how many objects have one (0: none moved).
     motion: [u32; 4],
+    /// Motion blur: x where the moving triangles' tree starts in `words` (8 words a node), y its
+    /// nodes (0: nothing moves), z keys per triangle, w where their keyed rows start in `blob`
+    /// (six a key: corners, then corner normals).
+    shutter: [u32; 4],
+    /// x: the slot of the first moving triangle in `tris` and `attrs`, y: 1 when the camera moves.
+    shutter_info: [u32; 4],
+    /// The camera when the shutter closes (the main camera is the one when it opens).
+    close_origin: [f32; 4],
+    close_right: [f32; 4],
+    close_up: [f32; 4],
+    close_forward: [f32; 4],
     /// Number of this renderer's first sample, the samples a pixel takes before adaptive sampling
     /// may stop it, the bits of the noise threshold (0: off), unused.
     sampling: [u32; 4],
@@ -221,6 +232,10 @@ struct Params {
     /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
     /// z 1 when some object casts no shadow, w unused.
     visibility: [u32; 4],
+    /// Light linking and light groups: x where the per-light words start in `words` (link bit in
+    /// the low byte, group in the next), y where the per-object link masks start, z how many
+    /// objects have a mask (0: no linking), w how many light groups the film has.
+    links: [u32; 4],
     /// The cel-shading style: bands (0: the physically based style), softness, shadow tone, rim.
     toon: [f32; 4],
     /// The cel-shading style's lights: where their rows start in `blob` (three each), how many,
@@ -319,8 +334,20 @@ struct GpuMaterial {
     /// Where the medium inside starts in `blob`, for subsurface walks (−1: none): scattering and
     /// the weight, then extinction and the anisotropy.
     subsurface: i32,
-    pad: i32,
+    /// How the colour, roughness, metalness and opacity maps are read: [`MAP_TRIPLANAR`] and
+    /// [`MAP_FULL_SIZE`].
+    map_flags: u32,
+    /// World units per repeat of a triplanar map.
+    map_scale: f32,
+    /// Exponent on `|n|` of the triplanar blend.
+    map_sharpness: f32,
+    pad: [u32; 2],
 }
+
+/// [`GpuMaterial::map_flags`]: the maps are projected along the world axes.
+const MAP_TRIPLANAR: u32 = 1;
+/// [`GpuMaterial::map_flags`]: the maps are read at full size (bilinear), never from mip levels.
+const MAP_FULL_SIZE: u32 = 2;
 
 impl GpuMaterial {
     fn new(m: &craft_render_core::Material, texture_count: usize) -> GpuMaterial {
@@ -367,9 +394,25 @@ impl GpuMaterial {
             flags,
             textures,
             subsurface: -1,
-            pad: 0,
+            map_flags: map_flags(&m.map_sampling),
+            map_scale: m.map_sampling.triplanar_scale,
+            map_sharpness: m.map_sampling.triplanar_sharpness,
+            pad: [0; 2],
         }
     }
+}
+
+/// The [`GpuMaterial::map_flags`] of a material's map settings.
+fn map_flags(s: &craft_render_core::material::MapSampling) -> u32 {
+    use craft_render_core::material::{MapFilter, MapProjection};
+    let mut flags = 0;
+    if s.projection == MapProjection::Triplanar {
+        flags |= MAP_TRIPLANAR;
+    }
+    if s.filter == MapFilter::Bilinear {
+        flags |= MAP_FULL_SIZE;
+    }
+    flags
 }
 
 /// What one pixel accumulates on the GPU: radiance and samples, base colour and depth, normal and
@@ -440,6 +483,8 @@ pub struct GpuRenderer {
     /// Adaptive sampling as this render applies it.
     adaptive: AdaptiveSampling,
     hardware: bool,
+    /// The scene's light groups, whose images follow the pixels in `accum`.
+    group_names: Vec<String>,
     /// Keeps the acceleration structures of the hardware path alive.
     _accel: Option<Box<dyn std::any::Any + Send>>,
 }
@@ -543,6 +588,33 @@ enum Traversal {
 }
 
 /// The shader: the path tracer with one implementation of the ray queries.
+/// Motion blur: the moving triangles' tree as eight words a node in `words` and their keys as six
+/// rows each in `blob` (three corners, then three corner normals), in the tree's slot order.
+/// Returns [`Params::shutter`].
+fn pack_motion(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fits: &Fits<'_>) -> Result<[u32; 4], GpuError> {
+    let Some(m) = scene.motion.as_ref().filter(|m| !m.bvh.is_empty()) else { return Ok([0; 4]) };
+    let keys = m.bvh.keys;
+    fits("moving triangles' tree", words.len(), m.bvh.bvh.nodes.len().saturating_mul(8), 4)?;
+    let nodes_at = words.len() as u32;
+    for n in &m.bvh.bvh.nodes {
+        words.extend(n.min.map(f32::to_bits));
+        words.push(n.a);
+        words.extend(n.max.map(f32::to_bits));
+        words.push(n.count);
+    }
+    fits("moving triangles", blob.len(), m.bvh.corners.len().saturating_mul(6), 16)?;
+    let rows_at = blob.len() as u32;
+    for (slot, k) in m.bvh.bvh.prim_order.iter().enumerate() {
+        for key in 0..keys {
+            let c = m.bvh.corners.get(slot * keys + key).copied().unwrap_or_default();
+            let n = m.normals.get(*k as usize * keys + key).copied().unwrap_or_default();
+            blob.extend(c.map(|v| v.extend(0.0).to_array()));
+            blob.extend(n.map(|v| [v.x, v.y, v.z, 0.0]));
+        }
+    }
+    Ok([nodes_at, m.bvh.bvh.nodes.len() as u32, keys as u32, rows_at])
+}
+
 fn shader_source(traversal: Traversal) -> String {
     match traversal {
         Traversal::Binary => {
@@ -612,10 +684,11 @@ impl GpuRenderer {
     pub fn with_options(ctx: &GpuContext, scene: &Scene, settings: RenderSettings, options: GpuOptions) -> Result<GpuRenderer, GpuError> {
         let (w, h) = (settings.width, settings.height);
         // As on the CPU, a scene with hair or media uses the plain estimator whatever the settings
-        // ask for: resampling, guiding and splitting do not trace fibres or media. The cel-shading
-        // style traces first surfaces only, with the plain kernel.
+        // ask for: resampling, guiding and splitting do not trace fibres or media, nor at a moment
+        // of the shutter (motion blur). The cel-shading style traces first surfaces only, with
+        // the plain kernel.
         let toon = settings.integrator.toon.map(|t| t.sanitized());
-        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && toon.is_none();
+        let no_hair = scene.curves.is_empty() && scene.media.is_empty() && !scene.has_motion() && toon.is_none();
         let restir = no_hair && settings.integrator.restir.active(&settings.integrator, w as usize * h as usize) && !scene.lights.is_empty();
         if (settings.integrator.guiding || settings.integrator.adaptive_splitting) && !restir && no_hair {
             return Err(GpuError::Unsupported("path guiding and adaptive splitting"));
@@ -630,10 +703,19 @@ impl GpuRenderer {
         let order = &scene.accel.bvh.prim_order;
         let lights = &scene.lights;
         let emissive_count = lights.emissive.len();
-        let tris: Vec<GpuTri> =
+        let mut tris: Vec<GpuTri> =
             scene.accel.tris.iter().map(|t| GpuTri { p0: t.p0.to_array(), pad0: 0, e1: t.e1.to_array(), pad1: 0, e2: t.e2.to_array(), pad2: 0 }).collect();
+        // Moving triangles follow the still ones, in their own tree's slot order (motion blur).
+        let first_moving = tris.len() as u32;
+        let moving: Vec<u32> =
+            scene.motion.as_ref().map_or(Vec::new(), |m| m.bvh.bvh.prim_order.iter().filter_map(|k| m.tris.get(*k as usize).copied()).collect());
+        for i in &moving {
+            let t = scene.positions.get(*i as usize).copied().unwrap_or([glam::Vec3::ZERO; 3]);
+            tris.push(GpuTri { p0: t[0].to_array(), pad0: 0, e1: (t[1] - t[0]).to_array(), pad1: 0, e2: (t[2] - t[0]).to_array(), pad2: 0 });
+        }
         let attrs: Vec<GpuAttr> = order
             .iter()
+            .chain(&moving)
             .map(|i| {
                 let n = scene.normals.get(*i as usize).copied().unwrap_or([glam::Vec3::Z; 3]);
                 GpuAttr {
@@ -728,10 +810,20 @@ impl GpuRenderer {
             }
             Ok(at as u32)
         };
+        // Per texture: where its pixels start, its size, and a word with the gray flag in bit 0
+        // and the number of levels above it. A texture's mip levels follow level 0 in order
+        // (each halves each side, rounding down, keeping at least 1, as the kernel walks them).
         let texture_table = words.len() as u32;
-        for image in &scene.textures {
+        for (i, image) in scene.textures.iter().enumerate() {
             let at = push_image(&mut blob, image)?;
-            words.extend([at, image.width(), image.height(), u32::from(image.is_gray())]);
+            let mut levels = 1u32;
+            if let Some(Some(chain)) = scene.texture_mips.get(i) {
+                for level in chain.levels().iter().skip(1) {
+                    push_image(&mut blob, level)?;
+                    levels += 1;
+                }
+            }
+            words.extend([at, image.width(), image.height(), u32::from(image.is_gray()) | (levels << 1)]);
         }
         let (tree, paths) = lights.tree_words();
         fits("light tree", words.len(), tree.len() + paths.len() * 2, 4)?;
@@ -756,6 +848,22 @@ impl GpuRenderer {
         for m in &scene.object_motion {
             let t = m.transpose();
             blob.extend([t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]);
+        }
+        // Light linking and light groups: a word per light entry, then a link mask per object.
+        let group_names: Vec<String> = scene.links.group_names.iter().take(craft_render_core::MAX_LIGHT_GROUPS).cloned().collect();
+        let masks = &scene.links.object_mask;
+        let mut links = [0u32; 4];
+        if !group_names.is_empty() || !masks.is_empty() {
+            fits("light links", words.len(), entries.len() + masks.len(), 4)?;
+            links[0] = words.len() as u32;
+            words.extend((0..entries.len() as u32).map(|k| {
+                let tag = lights.tag(k);
+                u32::from(tag.link) | u32::from(tag.group) << 8
+            }));
+            links[1] = words.len() as u32;
+            words.extend_from_slice(masks);
+            links[2] = masks.len() as u32;
+            links[3] = group_names.len() as u32;
         }
         // Object visibility and IDs: a pair of words per object, when any object asks for more
         // than the defaults.
@@ -817,6 +925,7 @@ impl GpuRenderer {
             }
         }
         let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
+        let shutter = pack_motion(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
         // (anything that does not fit falls back), else the compressed 8-wide hierarchy if the scene
@@ -858,7 +967,10 @@ impl GpuRenderer {
         let lights_buf = storage(ctx, "lights", &entries, Zeroable::zeroed())?;
         let blob_buf = storage(ctx, "tables and textures", &blob, [0.0f32; 4])?;
         let words_buf = storage(ctx, "light tree and sampling tables", &words, 0u32)?;
-        let accum_size = u64::from(w) * u64::from(h) * std::mem::size_of::<GpuPixel>() as u64;
+        // The pixels, then the light group images: a four-float row per pixel and group, eight
+        // rows to a pixel's size.
+        let group_rows = (u64::from(w) * u64::from(h)).saturating_mul(group_names.len() as u64).div_ceil(8);
+        let accum_size = (u64::from(w) * u64::from(h)).saturating_add(group_rows).saturating_mul(std::mem::size_of::<GpuPixel>() as u64);
         let allowed = ctx.caps.max_storage_buffer_binding_size.min(ctx.caps.max_buffer_size);
         if accum_size > allowed {
             return Err(GpuError::TooLarge { what: "image", needed: accum_size, allowed });
@@ -867,7 +979,9 @@ impl GpuRenderer {
         let restir_cfg = settings.integrator.restir.clamped();
         // Resampled direct light renders whole-image samples: adaptive sampling does not apply.
         let adaptive = if restir { AdaptiveSampling::OFF } else { settings.adaptive.clamped() };
-        let cam = scene.camera.prepare(w as f32 / h as f32).data();
+        // A camera moving while the shutter is open: the main camera is the one when it opens.
+        let shutter_cams = scene.shutter_cameras.map(|c| c.map(|c| c.prepare(w as f32 / h as f32).data()));
+        let cam = shutter_cams.map_or_else(|| scene.camera.prepare(w as f32 / h as f32).data(), |c| c[0]);
         let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         let i = settings.integrator;
         let env = lights.environment;
@@ -932,9 +1046,16 @@ impl GpuRenderer {
             hair: [scene.curves.len() as u32, curve_table, 0, 0],
             media: [scene.media.len() as u32, media_table, blackbody_at, blackbody_rows],
             motion: [motion_at, scene.object_motion.len() as u32, 0, 0],
+            shutter,
+            shutter_info: [first_moving, u32::from(shutter_cams.is_some()), 0, 0],
+            close_origin: shutter_cams.map_or([0.0; 4], |c| with(c[1].origin, 1.0)),
+            close_right: shutter_cams.map_or([0.0; 4], |c| with(c[1].right, 0.0)),
+            close_up: shutter_cams.map_or([0.0; 4], |c| with(c[1].up, 0.0)),
+            close_forward: shutter_cams.map_or([0.0; 4], |c| with(c[1].forward, 0.0)),
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
+            links,
             toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
             toon_lights: [toon_lights_at, toon_lights.len() as u32, toon_centres_at, toon_centres.len() as u32],
         };
@@ -1013,6 +1134,7 @@ impl GpuRenderer {
                     sample_offset: 0,
                     adaptive,
                     hardware: is_hardware,
+                    group_names,
                     _accel: keep_alive(hardware),
                 };
             }
@@ -1070,6 +1192,7 @@ impl GpuRenderer {
                 sample_offset: 0,
                 adaptive,
                 hardware: is_hardware,
+                group_names,
                 _accel: keep_alive(hardware),
             }
         })
@@ -1237,6 +1360,7 @@ impl GpuRenderer {
     pub fn film(&self, ctx: &GpuContext) -> Result<Film, GpuError> {
         let (w, h) = (self.params.size[0], self.params.size[1]);
         let mut film = Film::new(w, h).map_err(|_| GpuError::BadImageSize(w, h))?;
+        film.set_light_groups(&self.group_names);
         let size = self.accum.size();
         let data = scoped(ctx, || -> Result<Vec<u8>, GpuError> {
             let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1277,6 +1401,16 @@ impl GpuRenderer {
             film.specular[i] = [src.specular[0], src.specular[1], src.specular[2]];
             film.emission[i] = [src.emission[0], src.emission[1], src.emission[2]];
         }
+        // The light group images follow the pixels, a row per pixel and group.
+        let groups = film.light_groups.len();
+        if groups > 0 {
+            let rows: &[[f32; 4]] = bytemuck::try_cast_slice(pixels.get(film.sum.len()..).unwrap_or_default()).map_err(|e| GpuError::Device(e.to_string()))?;
+            for (k, row) in rows.iter().enumerate().take(film.sum.len() * groups) {
+                if let Some(to) = film.light_groups.get_mut(k % groups).and_then(|g| g.sum.get_mut(k / groups)) {
+                    *to = [row[0], row[1], row[2]];
+                }
+            }
+        }
         film.samples = self.samples;
         film.set_counts(counts, odd_counts).map_err(|e| GpuError::Device(e.to_string()))?;
         Ok(film)
@@ -1303,6 +1437,8 @@ mod hair_tests;
 #[cfg(test)]
 mod visibility_tests;
 
+#[cfg(test)]
+mod light_link_tests;
 #[cfg(test)]
 mod subsurface_tests;
 
@@ -1434,6 +1570,51 @@ pub(crate) mod tests {
             let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
             assert!(err < 2e-3, "{limits:?}: relative MSE between GPU and CPU: {err}");
         }
+    }
+
+    /// Motion blur: moving and deforming triangles and a moving camera, traced at each sample's
+    /// moment of the shutter, agree with the CPU (the same samples, so far closer than two seeds).
+    #[test]
+    fn gpu_motion_blur_matches_the_cpu() {
+        use craft_render_core::scene::{MeshKey, SceneBuilder};
+        use craft_render_core::shapes::{quad, uv_sphere};
+        use glam::{Mat4, Vec3};
+        let make = || {
+            let mut b = SceneBuilder::new();
+            let white = b.add_material(Material::diffuse(Vec3::splat(0.8))).unwrap();
+            let red = b.add_material(Material::diffuse(Vec3::new(0.8, 0.1, 0.1))).unwrap();
+            b.add_mesh(&quad(Vec3::new(-4.0, -0.5, -4.0), Vec3::Z * 8.0, Vec3::X * 8.0), Mat4::IDENTITY, white).unwrap();
+            let sphere = uv_sphere(Vec3::ZERO, 0.4, 16, 8);
+            let (a, c) = (Mat4::from_translation(Vec3::new(-0.7, 0.0, 0.0)), Mat4::from_translation(Vec3::new(0.7, 0.2, 0.0)));
+            b.add_moving_mesh(
+                &sphere,
+                &[MeshKey { transform: a, mesh: None }, MeshKey { transform: Mat4::IDENTITY, mesh: None }, MeshKey { transform: c, mesh: None }],
+                red,
+            )
+            .unwrap();
+            let flat = quad(Vec3::new(0.6, -0.5, -1.0), Vec3::X * 0.5, Vec3::Y);
+            let mut tall = flat.clone();
+            tall.positions[2].y += 0.8;
+            b.add_moving_mesh(&flat, &[MeshKey { transform: Mat4::IDENTITY, mesh: None }, MeshKey { transform: Mat4::IDENTITY, mesh: Some(&tall) }], white)
+                .unwrap();
+            b.add_light(craft_render_core::Light::Point { position: Vec3::new(1.0, 3.0, 2.0), intensity: Vec3::splat(12.0) }).unwrap();
+            b.set_environment(Vec3::splat(0.3));
+            let cam = craft_render_core::Camera { eye: Vec3::new(0.0, 0.4, 4.0), target: Vec3::ZERO, ..craft_render_core::Camera::default() };
+            b.set_camera(cam);
+            b.set_shutter_cameras(cam, craft_render_core::Camera { eye: Vec3::new(0.15, 0.4, 4.0), ..cam });
+            b.build()
+        };
+        let scene = make();
+        assert!(scene.motion.is_some() && scene.shutter_cameras.is_some());
+        let Some((g, c)) = both(scene, 32, 64, IntegratorSettings::default()) else { return };
+        let other = render_image(Arc::new(make()), RenderSettings { width: 32, height: 32, seed: 6, ..RenderSettings::default() }, 64).unwrap();
+        let (gm, cm) = (mean_rgb(&g.mean()), mean_rgb(&c.mean()));
+        for k in 0..3 {
+            assert!((gm[k] - cm[k]).abs() < 0.02 * cm[k], "gpu {gm:?} cpu {cm:?}");
+        }
+        let err = craft_render_core::relative_mse(&g.mean(), &c.mean());
+        let seeds = craft_render_core::relative_mse(&c.mean(), &other.mean());
+        assert!(err < 0.5 * seeds, "relative MSE between GPU and CPU {err}, between two CPU seeds {seeds}");
     }
 
     #[test]
@@ -1600,6 +1781,56 @@ pub(crate) mod tests {
         b.set_camera(Camera { eye: Vec3::new(0.0, 2.5, 4.5), target: Vec3::new(0.0, 0.5, 0.0), ..Camera::default() });
         let Some((g, c)) = both(b.build(), 48, 64, IntegratorSettings::default()) else { return };
         agree("cut-outs and maps", &g, &c);
+    }
+
+    #[test]
+    fn gpu_matches_the_cpu_on_mip_levels_and_triplanar_maps() {
+        use craft_render_core::material::{MapFilter, MapProjection, MapSampling};
+        use craft_render_core::shapes::{cuboid, quad};
+        use craft_render_core::texture::{Image, Kind};
+        use craft_render_core::{Camera, Light, SceneBuilder};
+        use glam::{Mat4, Vec3};
+        let build = |filter: MapFilter| {
+            let mut b = SceneBuilder::new();
+            // A checker of single texels on a floor seen at a slant: far parts read small mip
+            // levels, blended trilinearly; the near part is magnified.
+            let checker = b
+                .add_texture(Image::generate(256, 256, Kind::Color, |x, y| if (x + y) % 2 == 0 { [0.9, 0.8, 0.2, 1.0] } else { [0.1, 0.2, 0.6, 1.0] }))
+                .unwrap();
+            let ramp = b.add_texture(Image::generate(64, 8, Kind::Color, |x, y| [(x as f32 + 0.5) / 64.0, (y as f32 + 0.5) / 8.0, 0.4, 1.0])).unwrap();
+            let floor = b
+                .add_material(Material {
+                    base_color: Vec3::ONE,
+                    base_color_texture: Some(checker),
+                    specular_roughness: 0.5,
+                    map_sampling: MapSampling { filter, ..MapSampling::default() },
+                    ..Material::default()
+                })
+                .unwrap();
+            // A box without texture coordinates, coloured by three projections along the axes.
+            let boxed = b
+                .add_material(Material {
+                    base_color: Vec3::ONE,
+                    base_color_texture: Some(ramp),
+                    roughness_texture: Some(ramp),
+                    specular_roughness: 0.6,
+                    map_sampling: MapSampling { projection: MapProjection::Triplanar, triplanar_scale: 0.7, triplanar_sharpness: 3.0, filter },
+                    ..Material::default()
+                })
+                .unwrap();
+            b.add_mesh(&quad(Vec3::new(-6.0, 0.0, -12.0), Vec3::Z * 16.0, Vec3::X * 12.0), Mat4::IDENTITY, floor).unwrap();
+            let mut cube = cuboid(Vec3::new(-0.6, 0.0, -0.6), Vec3::new(0.6, 1.2, 0.6));
+            cube.uvs = None;
+            b.add_mesh(&cube, Mat4::from_rotation_y(0.5), boxed).unwrap();
+            b.add_light(Light::Point { position: Vec3::new(1.0, 4.0, 3.0), intensity: Vec3::splat(60.0) }).unwrap();
+            b.set_environment(Vec3::splat(0.3));
+            b.set_camera(Camera { eye: Vec3::new(0.0, 1.5, 4.0), target: Vec3::new(0.0, 0.4, -2.0), ..Camera::default() });
+            b.build()
+        };
+        for filter in [MapFilter::Mipmapped, MapFilter::Bilinear] {
+            let Some((g, c)) = both(build(filter), 48, 64, IntegratorSettings::default()) else { return };
+            agree(&format!("mip levels and triplanar maps, {filter:?}"), &g, &c);
+        }
     }
 
     #[test]

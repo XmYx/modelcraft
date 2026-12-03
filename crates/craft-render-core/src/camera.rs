@@ -53,6 +53,50 @@ impl Default for Camera {
     }
 }
 
+/// A ray cone for choosing mip levels (Akenine-Möller et al., "Texture Level of Detail
+/// Strategies for Real-Time Ray Tracing", Ray Tracing Gems, 2019): the cone's width where the
+/// ray starts, in world units, and how much it widens per unit of distance (its spread angle,
+/// small-angle approximation). The zero cone reads every map at full size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RayCone {
+    pub width: f32,
+    pub spread: f32,
+}
+
+/// Grazing angles widen a footprint by at most 1 / this cosine.
+pub const MIN_CONE_COSINE: f32 = 0.05;
+/// Most a cone's spread grows to (radians per unit of distance).
+pub const MAX_CONE_SPREAD: f32 = 4.0;
+
+impl RayCone {
+    pub const ZERO: RayCone = RayCone { width: 0.0, spread: 0.0 };
+
+    /// The width of the footprint on a surface the ray meets at distance `t`, where the cosine
+    /// between the ray and the surface normal is `cos`. 0 for anything not finite.
+    #[inline]
+    pub fn footprint(self, t: f32, cos: f32) -> f32 {
+        let f = (self.width + self.spread * t).abs() / cos.abs().max(MIN_CONE_COSINE);
+        if f.is_finite() { f } else { 0.0 }
+    }
+
+    /// The cone of a ray that goes straight on from distance `t` (a cut-out passed).
+    #[inline]
+    pub fn advanced(self, t: f32) -> RayCone {
+        let width = self.width + self.spread * t;
+        RayCone { width: if width.is_finite() { width } else { 0.0 }, spread: self.spread }
+    }
+
+    /// The cone of the ray that leaves a surface met at distance `t` by a lobe of microfacet
+    /// width `alpha` (1 for a diffuse bounce, 0 for a mirror): the spread grows by `2 × alpha`,
+    /// as a reflection about a surface whose normals vary by `alpha` would.
+    #[inline]
+    pub fn scattered(self, t: f32, alpha: f32) -> RayCone {
+        let a = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
+        let next = self.advanced(t);
+        RayCone { width: next.width, spread: (next.spread + 2.0 * a).min(MAX_CONE_SPREAD) }
+    }
+}
+
 /// A camera resolved for one image aspect ratio.
 #[derive(Clone, Copy, Debug)]
 pub struct PreparedCamera {
@@ -172,8 +216,28 @@ impl PreparedCamera {
         Ray { origin, dir: (focus_point - origin).normalize(), tmin: 0.0, tmax: f32::INFINITY }
     }
 
+    /// The cone of a camera ray in an image `height` pixels tall: a pinhole's rays start at a
+    /// point and widen by one pixel per unit of distance; an orthographic camera's start one
+    /// pixel wide and stay so. The lens's aperture and distortion are left out.
+    pub fn pixel_cone(&self, height: u32) -> RayCone {
+        let step = 2.0 * self.half_h / height.max(1) as f32;
+        let step = if step.is_finite() { step } else { 0.0 };
+        if self.ortho { RayCone { width: step, spread: 0.0 } } else { RayCone { width: 0.0, spread: step } }
+    }
+
     pub fn forward(&self) -> Vec3A {
         self.forward
+    }
+
+    /// The camera a fraction `t` of the way from this one to `to` (a moving camera during the
+    /// shutter): the position in a straight line, the axes turned between the two (renormalised,
+    /// so small steps are exact to first order). The lens and the picture stay this camera's.
+    #[inline]
+    pub fn lerp(&self, to: &PreparedCamera, t: f32) -> PreparedCamera {
+        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.5 };
+        let forward = self.forward.lerp(to.forward, t).normalize_or(self.forward);
+        let right = forward.cross(self.up.lerp(to.up, t)).normalize_or(self.right);
+        PreparedCamera { origin: self.origin.lerp(to.origin, t), right, up: right.cross(forward), forward, ..*self }
     }
 
     /// The gain every sample's radiance is multiplied by (the camera's white balance).

@@ -49,7 +49,7 @@ fn is_joint(app: &ModelApp, id: ObjectId) -> bool {
 }
 
 /// The sets that hold one of the selected objects, by index.
-fn sets_of_selection(app: &ModelApp) -> Vec<usize> {
+pub(crate) fn sets_of_selection(app: &ModelApp) -> Vec<usize> {
     app.doc.scene.character_sets.iter().enumerate().filter(|(_, s)| s.objects().any(|o| app.selection.contains(&o))).map(|(i, _)| i).collect()
 }
 

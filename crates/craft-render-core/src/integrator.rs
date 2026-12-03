@@ -6,8 +6,9 @@ use craft_render_bvh::Ray;
 use glam::Vec3A;
 
 use crate::bsdf::{Bsdf, Lobe};
+use crate::camera::RayCone;
 use crate::hair::{CurveSet, FibreHit, HairBsdf, fibre_frame, leave_fibre};
-use crate::light::LightSampling;
+use crate::light::{LightSampling, MAX_LIGHT_GROUPS, NO_GROUP};
 use crate::material::Material;
 use crate::math::Frame;
 use crate::math::{Rgb, power_heuristic, sanitize};
@@ -57,6 +58,10 @@ pub struct IntegratorSettings {
     /// direct light for that kind. The total stays bounded by `max_depth`. The guided estimator
     /// counts the total only.
     pub max_bounces_by_lobe: [u32; 3],
+    /// The cone of the camera rays, for choosing mip levels of image maps
+    /// ([`crate::camera::RayCone`]); [`crate::Renderer::new`] sets it from the camera. The zero
+    /// cone reads every map at full size.
+    pub primary_cone: RayCone,
     /// Draw the first surface in flat bands of light instead of tracing light transport (the
     /// cel-shading style, [`crate::toon`]); `None` is the physically based style. With it, the
     /// bounce limits, the strategy, guiding, splitting and resampling do not apply.
@@ -101,6 +106,7 @@ impl Default for IntegratorSettings {
             adaptive_splitting: false,
             restir: crate::restir::RestirSettings::default(),
             max_bounces_by_lobe: [MAX_DEPTH; 3],
+            primary_cone: RayCone::ZERO,
             toon: None,
         }
     }
@@ -129,11 +135,28 @@ pub struct Features {
 /// diffuse, fuzz; and light scattered by smoke or fog), through a specular lobe (coat, metal or
 /// dielectric reflection, refraction; and hair), or seen directly (emitters, the sky, the sun,
 /// fire). Direct light at the first surface is split by the two parts of the BSDF.
+///
+/// `groups` splits the same radiance a second way, by the light group of the light it came from
+/// (the emitter a path found, or the light next-event estimation chose); light from lights in no
+/// group (and from glowing media) is in none, so the groups add up to at most the radiance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LightParts {
     pub diffuse: Rgb,
     pub specular: Rgb,
     pub emission: Rgb,
+    pub groups: [Rgb; MAX_LIGHT_GROUPS],
+}
+
+impl LightParts {
+    /// Add `c` to the image of light group `group` ([`NO_GROUP`] or past the cap: to none).
+    #[inline]
+    pub(crate) fn add_to_group(&mut self, group: u8, c: Rgb) {
+        if group != NO_GROUP
+            && let Some(g) = self.groups.get_mut(usize::from(group))
+        {
+            *g += c;
+        }
+    }
 }
 
 /// Which light pass a contribution goes to.
@@ -200,7 +223,10 @@ pub fn radiance_and_features(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg
 /// it receives the surface, its BSDF and whether the object is transmissive, and returns the
 /// light the surface sends back (multiple importance weight included), through its diffuse lobes
 /// and through its specular ones.
-pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool) -> (Rgb, Rgb);
+///
+/// It also receives the object the surface belongs to (for light linking) and returns the light
+/// group of the light it used ([`NO_GROUP`]: none).
+pub type PrimaryDirect<'a> = &'a mut dyn FnMut(&Surface, &Bsdf, bool, Option<u32>) -> (Rgb, Rgb, u8);
 
 /// [`radiance_and_features`] with the direct light at the first surface taken from `primary`
 /// when there is one (indirect bounces always use next-event estimation).
@@ -219,10 +245,11 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut parts = LightParts::default();
     // Where light found after the first vertex goes, set when the path leaves it.
     let mut route = Route::Emission;
-    let mut add = |c: Rgb, depth: u32, to: Route| {
+    let mut add = |c: Rgb, depth: u32, to: Route, group: u8| {
         let c = sanitize(c);
         let c = if depth > 0 { c.min(Vec3A::splat(clamp)) } else { c };
         total += c;
+        parts.add_to_group(group, c);
         match to {
             Route::Emission => parts.emission += c,
             Route::Diffuse => parts.diffuse += c,
@@ -241,15 +268,22 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut bounces = LobeBounces::default();
     // The kind of the bounce that led here went over its limit: this vertex ends the path.
     let mut last = false;
+    // The ray's cone, for the mip levels of image maps.
+    let mut cone = cfg.primary_cone;
+    // The moment of the shutter the whole path is traced at (motion blur).
+    let time = sampler.time();
+    // The object of the surface the path last left (light linking): `None` from the camera, a
+    // fibre or a point in a medium, which every light reaches.
+    let mut from: Option<u32> = None;
     while depth <= max_depth {
-        let tri = scene.accel.intersect(&ray);
+        let tri = scene.intersect(&ray, time);
         let fibre = if scene.curves.is_empty() { None } else { scene.intersect_curves(&ray, tri.map_or(f32::INFINITY, |h| h.t)) };
         if !scene.media.is_empty() {
             // Smoke, fog and fire between here and the nearest surface.
             let limit = fibre.as_ref().map(|(_, fh)| fh.t).or(tri.map(|h| h.t)).unwrap_or(f32::INFINITY);
             let mut glow = Vec3A::ZERO;
             let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow);
-            add(glow, depth, via(depth, route));
+            add(glow, depth, via(depth, route), NO_GROUP);
             match tracked {
                 Tracked::Through => {}
                 Tracked::Absorbed => break,
@@ -267,8 +301,9 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     if depth == 0 {
                         route = Route::Diffuse;
                     }
-                    let (direct, wi, pdf) = medium_step(scene, p, ray.dir, anisotropy, sampler, cfg);
-                    add(throughput * direct, depth + 1, route);
+                    let (direct, group, wi, pdf) = medium_step(scene, p, ray.dir, anisotropy, sampler, cfg);
+                    add(throughput * direct, depth + 1, route, group);
+                    from = None;
                     prev_pdf = pdf;
                     if depth >= cfg.roulette_start {
                         let q = throughput.max_element().min(0.95);
@@ -281,6 +316,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         break;
                     }
                     ray = Ray { origin: p, dir: wi, tmin: 0.0, tmax: f32::INFINITY };
+                    cone = cone.scattered(t, 1.0);
                     depth += 1;
                     continue;
                 }
@@ -300,7 +336,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 route = Route::Specular;
             }
             let step = fibre_step(scene, curves, &fh, &ray, sampler, cfg);
-            add(throughput * step.direct, depth + 1, route);
+            add(throughput * step.direct, depth + 1, route, step.group);
+            from = None;
             let Some((next, weight, pdf)) = step.next else { break };
             throughput *= weight;
             prev_pdf = pdf;
@@ -315,6 +352,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 break;
             }
             ray = next;
+            cone = cone.scattered(fh.t, 1.0);
             depth += 1;
             continue;
         }
@@ -322,7 +360,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             if first {
                 features.albedo = scene.lights.environment_radiance(ray.dir).min(Vec3A::ONE);
             }
-            let (sun, sun_pdf) = scene.lights.sun_radiance(ray.dir);
+            let (_, sun_pdf) = scene.lights.sun_radiance(ray.dir);
             if sun_pdf > 0.0 {
                 // The path found a sun's disk by itself; light sampling could have aimed at it too.
                 let w = if prev_pdf.is_infinite() {
@@ -334,9 +372,14 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         Strategy::LightOnly => 0.0,
                     }
                 };
-                add(throughput * sun * w, depth, via(depth, route));
+                for (sun, tag) in scene.lights.sun_hits(ray.dir) {
+                    if scene.reaches(tag, from) {
+                        add(throughput * sun * w, depth, via(depth, route), tag.group);
+                    }
+                }
             }
-            if scene.lights.has_environment() {
+            let env_tag = scene.lights.env_tag;
+            if scene.lights.has_environment() && scene.reaches(env_tag, from) {
                 let env = scene.lights.environment_radiance(ray.dir);
                 let w = if prev_pdf.is_infinite() {
                     1.0
@@ -347,12 +390,13 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                         Strategy::LightOnly => 0.0,
                     }
                 };
-                add(throughput * env * w, depth, via(depth, route));
+                add(throughput * env * w, depth, via(depth, route), env_tag.group);
             }
             break;
         };
-        let Some(mut sf) = scene.surface(&hit, &ray) else { break };
+        let Some(mut sf) = scene.surface_at(&hit, &ray, time) else { break };
         let Some(material) = scene.material(sf.material) else { break };
+        let at = Scene::map_point(&sf, cone.footprint(hit.t, sf.ng.dot(ray.dir)));
         if let Some(sigma) = medium {
             throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
         }
@@ -360,6 +404,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             Visit::PassThrough => {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                cone = cone.advanced(hit.t);
                 continue;
             }
             Visit::Matte => {
@@ -377,14 +422,16 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             Visit::Shade => {}
         }
         if material.has_cutouts() && passes < 256 {
-            let opacity = material.opacity(sf.uv, &scene.textures);
+            let opacity = material.opacity_at(&at, &scene.textures, &scene.texture_mips);
             if opacity < 1.0 && sampler.next1() >= opacity {
                 passes += 1;
                 ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                cone = cone.advanced(hit.t);
                 continue;
             }
         }
-        if let Some(le) = scene.lights.emitted(hit.prim, sf.front) {
+        let le_tag = scene.lights.tri_tag(hit.prim);
+        if let Some(le) = scene.lights.emitted(hit.prim, sf.front).filter(|_| scene.reaches(le_tag, from)) {
             let w = if prev_pdf.is_infinite() {
                 1.0
             } else {
@@ -394,7 +441,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     Strategy::LightOnly => 0.0,
                 }
             };
-            add(throughput * le * w, depth, via(depth, route));
+            add(throughput * le * w, depth, via(depth, route), le_tag.group);
         }
         if depth == max_depth || last {
             if first {
@@ -412,7 +459,7 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
         shading_frame(scene, material, hit.prim, &mut sf);
         let transmissive = material.is_transmissive();
         let inside = transmissive && !sf.front;
-        let params = material.params(sf.uv, &scene.textures);
+        let params = material.params_at(&at, &scene.textures, &scene.texture_mips);
         if first {
             first = false;
             features = Features {
@@ -425,16 +472,18 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             };
         }
         let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
+        let here = scene.object_of(hit.prim);
 
         // Direct light from one chosen light.
         if let (0, Some(direct)) = (depth, primary.as_mut()) {
-            let (wide, narrow) = direct(&sf, &bsdf, transmissive);
-            add(throughput * (wide + narrow), depth + 1, Route::Split(diffuse_share(wide, narrow)));
+            let (wide, narrow, group) = direct(&sf, &bsdf, transmissive, here);
+            add(throughput * (wide + narrow), depth + 1, Route::Split(diffuse_share(wide, narrow)), group);
         } else if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
             let pick = sampler.next1();
             let u = sampler.next2();
             if let Some(ls) = scene.lights.sample(&scene.positions, sf.p, pick, u, cfg.light_sampling)
                 && ls.pdf > 0.0
+                && scene.reaches(scene.lights.tag(ls.entry), here)
             {
                 let wi = sf.frame.to_local(ls.wi);
                 // The shading and the real surface must agree on which side the light is.
@@ -442,11 +491,11 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                 if side * wi.z > 0.0 && (side > 0.0 || transmissive) {
                     let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
                     let f = wide + narrow;
-                    if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
+                    if f.max_element() > 0.0 && !scene.occluded_at(sf.p, sf.ng, ls.wi, ls.distance, time) {
                         let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
                         let through = shadow_media(scene, sf.p, ls.wi, ls.distance, sampler);
                         let to = if depth == 0 { Route::Split(diffuse_share(wide, narrow)) } else { route };
-                        add(throughput * f * through * ls.radiance * (w / ls.pdf), depth + 1, to);
+                        add(throughput * f * through * ls.radiance * (w / ls.pdf), depth + 1, to, scene.lights.tag(ls.entry).group);
                     }
                 }
             }
@@ -470,9 +519,10 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             last = !bounces.take(Lobe::Diffuse, &cfg.max_bounces_by_lobe);
             throughput *= bs.weight;
             let Some(inside) = material.subsurface() else { break };
+            cone = cone.scattered(hit.t, 1.0);
             let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, sampler, &mut throughput) else { break };
-            let (direct, next) = crate::subsurface::leave(scene, &exit, sampler, cfg);
-            add(throughput * direct, depth + 1, route);
+            let (direct, group, next) = crate::subsurface::leave(scene, &exit, here, sampler, cfg);
+            add(throughput * direct, depth + 1, route, group);
             let Some((next, pdf)) = next else { break };
             prev_pdf = pdf;
             if depth >= cfg.roulette_start {
@@ -510,6 +560,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             break;
         }
         ray = Scene::spawn(sf.p, sf.ng, wi, f32::INFINITY);
+        cone = cone.scattered(hit.t, if bs.lobe == Lobe::Diffuse { 1.0 } else { params.roughness * params.roughness });
+        from = here;
         depth += 1;
     }
     features.light = parts;
@@ -526,9 +578,11 @@ fn shadow_media(scene: &Scene, p: Vec3A, wi: Vec3A, distance: f32, sampler: &mut
 /// One path vertex inside a medium, where light travelling along `dir` is scattered at `p`:
 /// direct light from one chosen light (already weighted), then the direction the path goes on
 /// in and its density. The phase function is sampled exactly, so the path's throughput is
-/// unchanged by the choice.
-fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, Vec3A, f32) {
+/// unchanged by the choice. The light's group comes second. A point in a medium belongs to no
+/// object, so every light reaches it.
+fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, u8, Vec3A, f32) {
     let mut direct = Vec3A::ZERO;
+    let mut group = NO_GROUP;
     if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
         let pick = sampler.next1();
         let u = sampler.next2();
@@ -536,30 +590,35 @@ fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &m
             && ls.pdf > 0.0
         {
             let f = medium::phase(dir.dot(ls.wi), anisotropy);
-            if f > 0.0 && !scene.occluded_from_point(p, ls.wi, ls.distance) {
+            if f > 0.0 && !scene.occluded_from_point_at(p, ls.wi, ls.distance, sampler.time()) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, f) };
                 direct = sanitize(medium::transmittance(scene, p, ls.wi, ls.distance, sampler) * ls.radiance * (f * weight / ls.pdf));
+                group = scene.lights.tag(ls.entry).group;
             }
         }
     }
     let wi = medium::sample_phase(dir, anisotropy, sampler.next2());
-    (direct, wi, medium::phase(dir.dot(wi), anisotropy))
+    (direct, group, wi, medium::phase(dir.dot(wi), anisotropy))
 }
 
 /// What one fibre hit contributes: direct light already weighted, and the continuing ray with the
 /// throughput factor and density of the direction chosen.
 struct FibreStep {
     direct: Rgb,
+    /// The light group of the light `direct` came from.
+    group: u8,
     next: Option<(Ray, Rgb, f32)>,
 }
 
 /// One path vertex on a hair fibre: next-event estimation by the lights, then a sampled direction.
+/// A fibre belongs to no object here, so every light reaches it.
 fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sampler: &mut Sampler, cfg: &IntegratorSettings) -> FibreStep {
     let to_viewer = -ray.dir;
     let (t, n, w) = fibre_frame(&fh.frame, to_viewer);
     let local = |v: Vec3A| Vec3A::new(v.dot(t), v.dot(n), v.dot(w));
     let bsdf = HairBsdf::new(&curves.params, local(to_viewer));
     let mut direct = Vec3A::ZERO;
+    let mut group = NO_GROUP;
     if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
         let pick = sampler.next1();
         let u = sampler.next2();
@@ -567,9 +626,10 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
             && ls.pdf > 0.0
         {
             let (f, pdf_bsdf) = bsdf.eval(local(ls.wi));
-            if f.max_element() > 0.0 && !scene.occluded_from_fibre(fh, ls.wi, ls.distance) {
+            if f.max_element() > 0.0 && !scene.occluded_from_fibre_at(fh, ls.wi, ls.distance, sampler.time()) {
                 let weight = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, pdf_bsdf) };
                 direct = sanitize(f * shadow_media(scene, fh.p, ls.wi, ls.distance, sampler) * ls.radiance * (weight / ls.pdf));
+                group = scene.lights.tag(ls.entry).group;
             }
         }
     }
@@ -580,7 +640,7 @@ fn fibre_step(scene: &Scene, curves: &CurveSet, fh: &FibreHit, ray: &Ray, sample
         let wi = (t * s.wi.x + n * s.wi.y + w * s.wi.z).normalize_or(Vec3A::Y);
         (leave_fibre(fh, wi, f32::INFINITY), s.weight, s.pdf)
     });
-    FibreStep { direct, next }
+    FibreStep { direct, group, next }
 }
 
 /// Apply the material's normal map, bump map and anisotropy direction to the shading frame.

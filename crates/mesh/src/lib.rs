@@ -9,7 +9,8 @@
 //!
 //! Conventions: Y up, right-handed, counter-clockwise front faces. A *corner* is a half-edge
 //! that belongs to a face; its UV (if the mesh has UVs) is stored per corner. Each face carries a
-//! *patch* id (a user-defined group of faces used for selection, masking and colouring).
+//! *patch* id (a user-defined group of faces used for selection, masking and colouring) and a
+//! surface-material *slot* (0, the object's own material, unless a material was painted on it).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -51,6 +52,13 @@ pub struct Polygon {
     /// keeps them when any polygon has a non-zero one; the polygons without shade automatically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normals: Option<Vec<Vec3>>,
+    /// The surface-material slot the face is painted with (0: the object's own material).
+    #[serde(default, skip_serializing_if = "u32_is_zero")]
+    pub material: u32,
+}
+
+fn u32_is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 /// What an edge carries besides its ends: how sharp subdivision keeps it, and whether shading
@@ -91,10 +99,10 @@ impl EdgeTag {
 
 impl Polygon {
     pub fn new(verts: Vec<u32>) -> Self {
-        Polygon { verts, uvs: None, patch: 0, colors: None, edges: None, normals: None }
+        Polygon { verts, uvs: None, patch: 0, colors: None, edges: None, normals: None, material: 0 }
     }
     pub fn with_uvs(verts: Vec<u32>, uvs: Vec<Vec2>) -> Self {
-        Polygon { verts, uvs: Some(uvs), patch: 0, colors: None, edges: None, normals: None }
+        Polygon { verts, uvs: Some(uvs), patch: 0, colors: None, edges: None, normals: None, material: 0 }
     }
     /// Turn the polygon around: the corners in reverse order, with their UVs, colours and custom
     /// normals (which turn round with the face), and each edge tag kept on the same edge (it now
@@ -172,6 +180,8 @@ pub struct PolyMesh {
     he_normal: Vec<Vec3>,
     face_he: Vec<u32>,
     face_patch: Vec<u32>,
+    /// Per face surface-material slot: empty when every face has slot 0.
+    face_material: Vec<u32>,
     edge_he: Vec<u32>,
 }
 
@@ -216,6 +226,7 @@ impl PolyMesh {
         let has_colors = polygons.iter().any(|p| p.colors.is_some());
         let has_tags = polygons.iter().any(|p| p.edges.as_ref().is_some_and(|e| e.iter().any(|t| !t.sanitized().is_plain())));
         let has_normals = polygons.iter().any(|p| p.normals.as_ref().is_some_and(|n| n.iter().any(|v| v.is_finite() && *v != Vec3::ZERO)));
+        let has_materials = polygons.iter().any(|p| p.material != 0);
         let nverts = positions.len();
 
         // 1. Clean each polygon: indices in range, no consecutive duplicates, no repeats.
@@ -355,6 +366,7 @@ impl PolyMesh {
             he_normal: Vec::new(),
             face_he: Vec::with_capacity(clean.len()),
             face_patch: Vec::with_capacity(clean.len()),
+            face_material: Vec::new(),
             edge_he: Vec::new(),
         };
         let mut directed: HashMap<(u32, u32), u32> = HashMap::with_capacity(total_corners);
@@ -387,6 +399,12 @@ impl PolyMesh {
             }
             m.face_he.push(first);
             m.face_patch.push(poly.patch);
+            if has_materials {
+                m.face_material.push(poly.material);
+            }
+        }
+        if m.face_material.iter().all(|s| *s == 0) {
+            m.face_material.clear();
         }
         let interior = m.he_origin.len();
         for h in 0..interior {
@@ -506,6 +524,9 @@ impl PolyMesh {
         }
         if self.he_tag.iter().any(|t| !(0.0..=MAX_CREASE).contains(&t.crease)) {
             return bad("a crease is out of range".into());
+        }
+        if !self.face_material.is_empty() && self.face_material.len() != self.face_he.len() {
+            return bad("material array does not match the faces".into());
         }
         if self.face_he.len() != self.face_patch.len() || self.vert_he.len() != self.positions.len() {
             return bad("face or vertex arrays differ in length".into());
@@ -740,6 +761,34 @@ impl PolyMesh {
         Ok(())
     }
 
+    /// Whether any face has a surface-material slot other than 0.
+    pub fn has_materials(&self) -> bool {
+        !self.face_material.is_empty()
+    }
+
+    /// The surface-material slot of every face (empty when every face has slot 0).
+    pub fn face_materials(&self) -> &[u32] {
+        &self.face_material
+    }
+
+    /// Replace the surface-material slot of every face (same count); topology is unchanged.
+    pub fn set_materials(&mut self, slots: &[u32]) -> Result<(), MeshError> {
+        if slots.len() != self.face_he.len() {
+            return Err(MeshError::Topology(format!("{} material slots for {} faces", slots.len(), self.face_he.len())));
+        }
+        if slots.iter().all(|s| *s == 0) {
+            self.face_material.clear();
+        } else {
+            self.face_material = slots.to_vec();
+        }
+        Ok(())
+    }
+
+    /// Give every face slot 0 (the object's own material).
+    pub fn clear_materials(&mut self) {
+        self.face_material.clear();
+    }
+
     /// Replace the patch id of every face (same count); topology is unchanged.
     pub fn set_patches(&mut self, patches: &[u32]) -> Result<(), MeshError> {
         if patches.len() != self.face_patch.len() {
@@ -798,6 +847,11 @@ impl PolyMesh {
     }
     pub fn patch(&self, f: u32) -> u32 {
         self.face_patch.get(idx(f)).copied().unwrap_or(0)
+    }
+    /// The surface-material slot of a face (0, the object's own material, when none is painted
+    /// or the face does not exist).
+    pub fn material(&self, f: u32) -> u32 {
+        self.face_material.get(idx(f)).copied().unwrap_or(0)
     }
     pub fn is_boundary_edge(&self, e: u32) -> bool {
         let h = self.edge_half_edge(e);
@@ -932,6 +986,7 @@ impl PolyMesh {
                 colors: self.has_colors().then(|| self.face_half_edges(f).map(|h| self.color(h)).collect()),
                 edges: self.has_edge_tags().then(|| self.face_half_edges(f).map(|h| self.half_edge_tag(h)).collect()),
                 normals: self.has_custom_normals().then(|| self.face_half_edges(f).map(|h| self.custom_normal(h).unwrap_or(Vec3::ZERO)).collect()),
+                material: self.material(f),
             })
             .collect()
     }
@@ -965,6 +1020,7 @@ impl PolyMesh {
             + self.he_tag.len() * 8
             + self.he_normal.len() * 12
             + self.face_he.len() * 8
+            + self.face_material.len() * 4
             + self.edge_he.len() * 4
     }
 }
