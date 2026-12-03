@@ -339,15 +339,15 @@ pub fn waveform(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64
     let label = crate::tlf!("Sound {file} from frame {frame}, {state}", file = track.file_name(), frame = track.start, state = state);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     let p = ui.painter_at(rect);
-    p.text(Pos2::new(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, track.file_name(), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+    p.text(Pos2::new(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, track.file_name(), egui::FontId::proportional(11.0), theme::text_dim());
     let strip = Rect::from_min_max(Pos2::new(x0, rect.top() + 2.0), Pos2::new(x1.max(x0 + 1.0), rect.bottom() - 2.0));
-    p.rect_filled(strip, 2.0, theme::PANEL_DEEP);
+    p.rect_filled(strip, 2.0, theme::panel_deep());
     let Some(cols) = app.sound.peaks(fps) else {
         let note = app.sound.error.clone().unwrap_or_else(|| tl!("loading"));
-        p.text(strip.center(), egui::Align2::CENTER_CENTER, note, egui::FontId::proportional(11.0), theme::TEXT_DIM);
+        p.text(strip.center(), egui::Align2::CENTER_CENTER, note, egui::FontId::proportional(11.0), theme::text_dim());
         return;
     };
-    let colour = if track.mute { theme::TEXT_DIM } else { theme::ACCENT };
+    let colour = if track.mute { theme::text_dim() } else { theme::accent() };
     let span = (t1 - t0).max(1e-6);
     let (mid, half) = (strip.center().y, strip.height() * 0.5);
     // One line per pixel column: the loudest frame under it.
@@ -392,6 +392,6 @@ pub fn controls(app: &mut ModelApp, ui: &mut egui::Ui) {
         app.run(Command::Anim(AnimCommand::RemoveSound));
     }
     if let Some(e) = &app.sound.stream_error {
-        ui.label(RichText::new(crate::tlf!("No sound output: {error}", error = e.clone())).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(crate::tlf!("No sound output: {error}", error = e.clone())).color(theme::text_dim()).small());
     }
 }
