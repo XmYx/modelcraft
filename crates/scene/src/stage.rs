@@ -331,11 +331,13 @@ pub enum Pass {
     Specular,
     /// Light seen directly: lamps, glowing surfaces, the sky.
     Emission,
+    /// Which object each pixel's first sample hit (its ID, 0 for nothing), for masks.
+    ObjectId,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 9] =
-        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission];
+    pub const ALL: [Pass; 10] =
+        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission, Pass::ObjectId];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -348,6 +350,7 @@ impl Pass {
             Pass::Diffuse => "diffuse",
             Pass::Specular => "specular",
             Pass::Emission => "emission",
+            Pass::ObjectId => "object_id",
         }
     }
 
@@ -366,6 +369,7 @@ impl Pass {
             Pass::Diffuse => "Diffuse light",
             Pass::Specular => "Specular light",
             Pass::Emission => "Emission",
+            Pass::ObjectId => "Object ID",
         }
     }
 }
@@ -417,8 +421,42 @@ impl ViewTransform {
     }
 }
 
+/// The order in which a bucket render fills the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BucketOrder {
+    /// Outward from the centre, ring by ring.
+    #[default]
+    Spiral,
+    /// Row by row from the top left.
+    Rows,
+}
+
+impl BucketOrder {
+    pub const ALL: [BucketOrder; 2] = [BucketOrder::Spiral, BucketOrder::Rows];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            BucketOrder::Spiral => "spiral",
+            BucketOrder::Rows => "rows",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<BucketOrder> {
+        BucketOrder::ALL.into_iter().find(|o| o.id() == id)
+    }
+}
+
 /// Largest picture side a project may ask for.
 pub const MAX_SIDE: u32 = 8192;
+/// Smallest and largest noise threshold of adaptive sampling (a relative error).
+pub const MIN_NOISE_THRESHOLD: f32 = 1e-4;
+pub const MAX_NOISE_THRESHOLD: f32 = 1.0;
+/// Smallest and largest bucket side, in pixels.
+pub const MIN_BUCKET: u32 = 16;
+pub const MAX_BUCKET: u32 = 4096;
+/// The longest time limit, in seconds (a week).
+pub const MAX_TIME_LIMIT: f32 = 604_800.0;
 /// Most frames one render queue holds.
 pub const MAX_FRAMES: u32 = 100_000;
 
@@ -461,6 +499,17 @@ pub struct RenderConfig {
     pub view: ViewTransform,
     /// Where a queue writes; frame numbers go before the extension (or in place of `#` signs).
     pub output: String,
+    /// Adaptive sampling: after `min_samples`, a pixel whose estimated relative error is below
+    /// `noise_threshold` takes no more samples; `samples` stays the most any pixel takes.
+    pub adaptive: bool,
+    pub noise_threshold: f32,
+    pub min_samples: u32,
+    /// Seconds after which a render stops at the end of its current pass (0: no limit).
+    pub time_limit: f32,
+    /// Render the picture in square buckets of `bucket_size` pixels, one after another.
+    pub buckets: bool,
+    pub bucket_size: u32,
+    pub bucket_order: BucketOrder,
 }
 
 impl Default for RenderConfig {
@@ -485,6 +534,13 @@ impl Default for RenderConfig {
             exposure: 0.0,
             view: ViewTransform::Standard,
             output: String::new(),
+            adaptive: false,
+            noise_threshold: 0.01,
+            min_samples: 16,
+            time_limit: 0.0,
+            buckets: false,
+            bucket_size: 64,
+            bucket_order: BucketOrder::Spiral,
         }
     }
 }
@@ -528,6 +584,17 @@ impl RenderConfig {
             exposure: if self.exposure.is_finite() { self.exposure.clamp(-16.0, 16.0) } else { d.exposure },
             view: self.view,
             output: self.output.chars().take(4096).collect(),
+            adaptive: self.adaptive,
+            noise_threshold: if self.noise_threshold.is_finite() {
+                self.noise_threshold.clamp(MIN_NOISE_THRESHOLD, MAX_NOISE_THRESHOLD)
+            } else {
+                d.noise_threshold
+            },
+            min_samples: self.min_samples.clamp(2, 1 << 20),
+            time_limit: if self.time_limit.is_finite() { self.time_limit.clamp(0.0, MAX_TIME_LIMIT) } else { 0.0 },
+            buckets: self.buckets,
+            bucket_size: self.bucket_size.clamp(MIN_BUCKET, MAX_BUCKET),
+            bucket_order: self.bucket_order,
         }
     }
 
@@ -726,6 +793,20 @@ mod tests {
         let p = RenderConfig { passes: vec![Pass::Beauty, Pass::Depth, Pass::Depth, Pass::Normal], ..Default::default() }.sanitized();
         assert_eq!(p.passes, vec![Pass::Depth, Pass::Normal]);
         assert!(RenderConfig::default().is_default() && !q.is_default());
+        // Sampling settings: hostile numbers are held in range, and old projects read as before.
+        let s = RenderConfig { noise_threshold: f32::NAN, min_samples: 0, time_limit: f32::INFINITY, bucket_size: 1, ..Default::default() }.sanitized();
+        assert_eq!((s.noise_threshold, s.min_samples, s.time_limit, s.bucket_size), (0.01, 2, 0.0, MIN_BUCKET));
+        let s = RenderConfig { noise_threshold: 50.0, time_limit: 1e12, bucket_size: u32::MAX, ..Default::default() }.sanitized();
+        assert_eq!((s.noise_threshold, s.time_limit, s.bucket_size), (MAX_NOISE_THRESHOLD, MAX_TIME_LIMIT, MAX_BUCKET));
+        assert_eq!(RenderConfig { time_limit: -5.0, ..Default::default() }.sanitized().time_limit, 0.0);
+        assert!(!old.adaptive && !old.buckets && old.time_limit == 0.0 && old.bucket_order == BucketOrder::Spiral);
+        let json =
+            serde_json::to_string(&RenderConfig { adaptive: true, buckets: true, bucket_order: BucketOrder::Rows, time_limit: 30.0, ..Default::default() })
+                .unwrap();
+        assert!(json.contains(r#""bucket_order":"rows""#) && json.contains(r#""time_limit":30.0"#), "{json}");
+        let back: RenderConfig = serde_json::from_str(&json).unwrap();
+        assert!(back.adaptive && back.buckets && back.bucket_order == BucketOrder::Rows);
+        assert_eq!(BucketOrder::from_id("rows"), Some(BucketOrder::Rows));
     }
 
     #[test]

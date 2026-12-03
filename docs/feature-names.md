@@ -18,6 +18,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Shape layers | sculpt layers / 3D layers with an intensity | Generic words; the reference product's layer names avoided | Use |
 | Morph target, Restore brush | a stored shape to brush back to | Generic words | Use |
 | Live detail | dynamic topology | No live software mark found | Use |
+| Shake | a tag that jitters an object's transform | Generic English word | Use |
 | Even remesh | voxel remeshing products | Generic words; product names avoided | Use |
 | Decimate, Project Detail | polygon reduction and detail projection plug-ins and commands | Generic words; the reference products' names avoided | Use |
 | Bake Vector Displacement | vector displacement map export | Generic words | Use |
@@ -26,6 +27,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Pull, Plateau, Buildup, Surface grab, Gouge, Slide, Bulge (brushes) | the reference sculpting app's hook, layer, clay build-up, topological move, groove, nudge and blob brushes | Plain verbs and nouns; the reference brush names avoided | Use |
 | Trim, Fill, Polish (brushes) | planar trim, fill and polish brushes | Generic tool words | Use |
 | Rotate, Elastic move, Scrape, Cloth (brushes); Radial copies | twist, elastic deform and scrape brushes; radial symmetry | Generic words | Use |
+| Insert Part, Insert Part by Numbers, Tube, Tube along Selected Spline, Add Geometry | the reference sculpting app's insert-mesh and curve-tube brushes | Generic words; the reference brush names avoided | Use |
 | Topological symmetry, Find Pairs from the Selected Edge | symmetry from mesh connectivity | Generic geometry words | Use |
 | Hardness | brush focal shift | Generic | Use |
 | Spaced, Dots, Spray, Trail, Drag out (stroke modes) | freehand, dots, spray, lazy-mouse and drag-rectangle strokes | Generic words; "lazy" naming avoided | Use |
@@ -68,6 +70,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Add IK to Joint Chain, IK blend, Match FK to IK, Match IK to FK, Constrain Position / Rotation / Scale, Constrain as Child, Constrain to Look At, Bake Constraints to Keys, Driven key, Formula | inverse kinematics, FK/IK switching, point / orient / scale / parent / aim constraints, baking, driven keys and expressions | Generic rigging terms and plain descriptions of what each constraint does; the solver names (Two bones, Reaching, Joint by joint) describe the methods, which the docs cite by their paper names | Use |
 | Blend shapes, In-between shape, Lattice, Control point, Cell by cell, Cluster, Move Deformer Earlier / Later | morph targets with in-betweens, free-form deformation (Bézier volume or trilinear), cluster deformer, deformer stack order | Generic terms; "Cell by cell" describes the trilinear mode | Use |
 | Follow Spline (path constraint), turn along the curve, loop | path / motion-path constraint | Generic words | Use |
+| Cached Playback, Clear Playback Cache | cached playback / evaluation caching | Generic words | Use |
 | Copy Posed Mesh for Corrective, Add Corrective Shape from Mesh, cone, Use Current Pose, Stop Driving | pose-space deformation, corrective blend shapes, pose readers / cone readers | Generic rigging terms and plain words | Use |
 | Camera Sequencer, Add Shot, View Follows Shots, Look Through | camera sequencer / shot list | Generic words ("camera sequencer" is a common description) | Use |
 | Add Spline IK to Joint Chain, Stretch to Reach, joint limits (least / most turn), twist | spline IK, IK stretch, joint rotation limits | Generic rigging terms and plain words | Use |
@@ -162,9 +165,14 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Rebuild Surface; Rebuild degree U, Rebuild degree V, Rebuild points U, Rebuild points V | a NURBS surface re-approximated to a chosen degree and point count | "Rebuild" is the plain word for making it again from its own points | Use |
 | Stitch Selected Surfaces | surfaces joined into one mesh without cracks | "Stitch" is the plain word for joining along an edge | Use |
 | NURBS Blend, Blend NURBS Surfaces, Blend Surfaces; This edge, Other edge, Nearest, U start, U end, V start, V end, Tension | a surface between two surfaces' edges, tangent to both | Generic geometry words ("blend" for a surface joining two others smoothly) | Use |
+| NURBS Fillet, Fillet NURBS Surfaces, Fillet Surfaces; Fillet radius, Round on this surface's back, Round on the other surface's back, Trim both back to the fillet | a rolling-ball round between two crossing surfaces, each trimmed back to it | Generic geometry words ("fillet" for a rounded join of two surfaces, a common engineering and drafting term) | Use |
 | Collapse to Point, Poke Faces, Spin Edges, Triangles to Quads | collapse, poke, spin/turn edge and quadrangulate tools | Plain verbs and geometry words | Use |
 | Point Light, Spot Light, Area Light, Sun Light, Dome Light; Camera; Look Through; Render Through This Camera | light and camera objects, viewing through a camera, the camera a render uses | Generic lighting and photography words; the reference products' object names avoided | Use |
 | Render Settings, Picture Viewer, Frame Queue, Passes, Region | render settings and render queue windows, the picture viewer, multi-pass output, render region | Generic words for what they do; the reference products' window names avoided | Use |
+| Sampling (Render Settings page); Adaptive sampling, Noise threshold, Minimum samples | the references' adaptive image samplers and their noise-limit settings | Generic rendering terms used across the literature; the references' own sampler names avoided | Use |
+| Time limit (seconds) | render time limits | Generic words | Use |
+| Buckets, Bucket size (pixels), Bucket order (Spiral from the centre, Rows) | bucket rendering and bucket sequences | Generic rendering term ("bucket" for an image tile is common usage with no single owner); the references' own sequence names avoided | Use |
+| Object ID (render pass) | an object-index ID layer | Generic words for what it holds | Use |
 | Bake Maps; Cage distance, Ray distance; Cavity | map baking, bake cages, cavity maps | Generic words for what they do; the reference products' bake dialog and map names avoided | Use |
 | Spline; Circle, Rectangle, Star, N-Side, Arc, Helix (spline kinds); Intermediate points, Fixed steps, Uniform length, Adaptive, Tolerance, Largest turn (tessellation) | spline objects and their primitives | Plain geometry words; the references' "Points", "Intermediate points" and primitive names are generic nouns, no product term (such as their object type name) is used as a label | Use |
 | Pen Tool; Point, Handle in, Handle out, Handles (Free, Aligned, Mirrored, Smooth), Curve type (Polyline, Bezier, B-spline), Closed, Add Point, Insert Point, Delete Points | spline drawing and point editing | Plain drawing words; the references' pen and tangent terms are generic craft terms, no product tool name is used | Use |
