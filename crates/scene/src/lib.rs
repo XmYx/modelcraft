@@ -38,6 +38,7 @@ pub mod rig;
 mod rle;
 pub mod shots;
 pub mod sim;
+pub mod smoothing;
 pub mod snap;
 pub mod sound;
 pub mod spline_gen;
