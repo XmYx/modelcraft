@@ -80,8 +80,7 @@ fn a_cube_menu_keys_it_and_offers_ghosts_only_once_it_moves() {
     h.run();
     assert!(h.state().doc.scene.anim.curve(id, "translate.x").is_some(), "keyed from the menu");
     assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(10.0), value: Some(2.0) })));
-    h.key_press(Key::Escape);
-    h.run();
+    assert_eq!(h.state().selection, vec![id], "the menu closed and kept the selection");
     open_menu(&mut h);
     assert!(down_to(&mut h, &Action::Anim(AnimAction::Ghosts).label()), "a moving cube has ghosts");
     h.key_press(Key::Enter);
