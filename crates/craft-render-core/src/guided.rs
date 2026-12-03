@@ -26,7 +26,7 @@ use craft_render_guide::{Guide, LEVELS};
 use glam::Vec3A;
 
 use crate::bsdf::Bsdf;
-use crate::integrator::{Features, IntegratorSettings, LightParts, MAX_DEPTH, Route, Strategy, diffuse_share, shading_frame, via};
+use crate::integrator::{Features, IntegratorSettings, LightParts, MAX_DEPTH, Route, Strategy, Visit, diffuse_share, shading_frame, via, visit};
 use crate::math::{Rgb, luminance, power_heuristic, sanitize};
 use crate::sampler::Sampler;
 use crate::scene::Scene;
@@ -191,6 +191,30 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             if let Some(sigma) = medium {
                 throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
             }
+            if !forced {
+                match visit(scene, hit.prim, depth, passes) {
+                    Visit::PassThrough => {
+                        passes += 1;
+                        ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
+                        entry = (throughput, medium);
+                        continue;
+                    }
+                    Visit::Matte => {
+                        // Only the camera ray, before any split, can meet a holdout.
+                        features = Features {
+                            albedo: Vec3A::from(material.base_color),
+                            normal: sf.frame.n,
+                            depth: hit.t,
+                            position: Some(sf.p),
+                            object: scene.tri_object.get(hit.prim as usize).copied(),
+                            matte: true,
+                            ..Features::default()
+                        };
+                        return (Vec3A::ZERO, features);
+                    }
+                    Visit::Shade => {}
+                }
+            }
             if !forced && material.has_cutouts() && passes < 256 {
                 let opacity = material.opacity(sf.uv, &scene.textures);
                 if opacity < 1.0 && rng.next1() >= opacity {
@@ -330,12 +354,47 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             let cell = learned.unwrap_or(0);
             let lobe = rng.next1();
             let u = rng.next2();
+            // A subsurface walk drawn from the BSDF; the guide never draws one.
+            let mut walked = None;
             let local = if lobe < share {
                 guide.sample(cell, u).map(|(dir, _)| sf.frame.to_local(dir))
             } else {
-                bsdf.sample(((lobe - share) / (1.0 - share)).clamp(0.0, 0.999_999), u).map(|s| s.wi)
+                match bsdf.sample(((lobe - share) / (1.0 - share)).clamp(0.0, 0.999_999), u) {
+                    Some(s) if s.walk => {
+                        walked = Some(s);
+                        None
+                    }
+                    s => s.map(|s| s.wi),
+                }
             };
             let mut alive = false;
+            if let Some(s) = walked {
+                // Into the object; the path goes on where the light comes out (a diffuse bounce).
+                let wi = sf.frame.to_world(s.wi);
+                if depth == 0 {
+                    route = Route::Diffuse;
+                }
+                if wi.dot(sf.ng) < 0.0
+                    && let Some(inside) = material.subsurface()
+                {
+                    throughput *= s.weight / (1.0 - share);
+                    if let Some(exit) = crate::subsurface::walk(scene, sf.p, sf.ng, wi, &inside, material.specular_ior, &mut rng, &mut throughput) {
+                        let (direct, next) = crate::subsurface::leave(scene, &exit, &mut rng, cfg);
+                        add(throughput * direct, depth + 1, scale, &mut unsplit, route);
+                        if let Some((next, pdf)) = next {
+                            prev_pdf = pdf;
+                            alive = throughput.is_finite();
+                            if alive && !decided && depth >= cfg.roulette_start {
+                                let q = throughput.max_element().min(0.95);
+                                alive = q > 0.0 && rng.next1() < q;
+                                throughput /= q;
+                            }
+                            ray = next;
+                            entry = (throughput, medium);
+                        }
+                    }
+                }
+            }
             if let Some(local) = local {
                 let wi = sf.frame.to_world(local);
                 let (wide, narrow, pdf_bsdf) = bsdf.eval_split(local);

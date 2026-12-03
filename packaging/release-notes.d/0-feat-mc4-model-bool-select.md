@@ -1,0 +1,1 @@
+- Mesh ▸ Booleans: union, difference, intersect or slice the selected faces with the rest of the mesh, or with another object. A plane or any open sheet can now cut a mesh: Difference removes the side its normals point to and Slice keeps both sides as separate parts, closed or left open (Close Boolean Cuts). The new edges along the cut stay selected.

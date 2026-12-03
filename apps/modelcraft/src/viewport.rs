@@ -255,6 +255,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
             _ => model_input(app, ui, &resp, i, rect),
         }
     }
+    context_menu(app, ui, &resp, i, rect);
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
     crate::view_extras::overlay(app, ui, i, rect);
@@ -1338,6 +1339,32 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
         let c = if active == Some(Handle::Free) { Color32::from_rgb(255, 220, 90) } else { Color32::from_rgb(230, 230, 230) };
         painter.rect_stroke(Rect::from_center_size(ps, egui::vec2(12.0, 12.0)), 1.0, Stroke::new(1.5, c), egui::StrokeKind::Inside);
     }
+}
+
+/// The view's context menu: a right click (which first selects what is under the pointer, unless
+/// it is already selected) or the Menu key / Shift+F10 on the focused view. It offers what applies
+/// to the selection and the mode ([`crate::view_menu`]).
+fn context_menu(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) {
+    let req = crate::context_menu::requested(ui, resp);
+    if req == crate::context_menu::Request::Pointer {
+        app.active_view = i;
+        resp.request_focus();
+        if app.workspace != Workspace::Sculpt
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            let before = (app.selection.clone(), app.components.clone());
+            click_select(app, i, rect, at, false);
+            // A right click on something already selected, or on empty space, keeps the selection.
+            let keep = match app.mode {
+                SelectMode::Object => app.selection.first().is_none_or(|id| before.0.contains(id)),
+                _ => app.components.iter().next().is_none_or(|c| before.1.contains(c)),
+            };
+            if keep {
+                (app.selection, app.components) = before;
+            }
+        }
+    }
+    crate::context_menu::show(ui, resp, req, |ui| crate::view_menu::items(app, ui, i));
 }
 
 #[cfg(test)]

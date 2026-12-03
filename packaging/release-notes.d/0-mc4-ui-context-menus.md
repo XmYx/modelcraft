@@ -1,0 +1,1 @@
+- Right-click menus in the viewport, the Scene tree, on Properties fields (set a key, show the curve, copy and paste a value), the time bar, Layers and selection sets. Every menu also opens from the keyboard with the Menu key or Shift+F10.
