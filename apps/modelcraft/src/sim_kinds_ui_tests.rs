@@ -238,3 +238,16 @@ fn particles_hit_each_other_from_a_named_check_box_and_undo() {
     h.run();
     assert!(!hits(&h));
 }
+
+#[test]
+fn particles_are_drawn_as_cards_from_a_named_check_box() {
+    let (mut h, sim) = add("Add Cube", "Add Particles");
+    let cards = |h: &Harness<'static, ModelApp>| match kind(h, sim) {
+        SimKind::Particles(p) => p.sprites,
+        other => panic!("not particles: {other:?}"),
+    };
+    assert!(!cards(&h), "spheres by default");
+    toggle(&mut h, "Draw as cards facing the camera");
+    assert!(cards(&h), "{}", h.state().status);
+    assert!(h.state().doc.scene.draws_cards(sim));
+}

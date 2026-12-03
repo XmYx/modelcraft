@@ -44,6 +44,12 @@ pub enum RigAction {
     CopyWeights,
     ImportMotion,
     Retarget,
+    AddControl,
+    MakeCharacterSet,
+    KeyCharacterSet,
+    CharacterSets,
+    AddFaceRig,
+    AddShapeSliders,
     PosedCopy,
     AddCorrective,
     AddMuscle,
@@ -86,6 +92,12 @@ impl RigAction {
         RigAction::CopyWeights,
         RigAction::ImportMotion,
         RigAction::Retarget,
+        RigAction::AddControl,
+        RigAction::MakeCharacterSet,
+        RigAction::KeyCharacterSet,
+        RigAction::CharacterSets,
+        RigAction::AddFaceRig,
+        RigAction::AddShapeSliders,
         RigAction::PosedCopy,
         RigAction::AddCorrective,
         RigAction::AddMuscle,
@@ -127,6 +139,12 @@ impl RigAction {
             RigAction::CopyWeights => tl!("Copy Skin Weights to Selected"),
             RigAction::ImportMotion => tl!("Import Motion Capture…"),
             RigAction::Retarget => tl!("Retarget Motion to Selected Skeleton"),
+            RigAction::AddControl => tl!("Add Control to Joint"),
+            RigAction::MakeCharacterSet => tl!("Make Character Set from Selection"),
+            RigAction::KeyCharacterSet => tl!("Key Character Set"),
+            RigAction::CharacterSets => tl!("Character Sets"),
+            RigAction::AddFaceRig => tl!("Add Face Rig to Head Joint"),
+            RigAction::AddShapeSliders => tl!("Add Sliders for Blend Shapes"),
             RigAction::PosedCopy => tl!("Copy Posed Mesh for Corrective"),
             RigAction::AddCorrective => tl!("Add Corrective Shape from Mesh"),
             RigAction::AddMuscle => tl!("Add Muscle Between Selected"),
@@ -169,6 +187,12 @@ impl RigAction {
             RigAction::CopyWeights => "rig.copy_weights",
             RigAction::ImportMotion => "rig.import_motion",
             RigAction::Retarget => "rig.retarget",
+            RigAction::AddControl => "rig.add_control",
+            RigAction::MakeCharacterSet => "rig.make_character_set",
+            RigAction::KeyCharacterSet => "rig.key_character_set",
+            RigAction::CharacterSets => "rig.character_sets",
+            RigAction::AddFaceRig => "rig.add_face_rig",
+            RigAction::AddShapeSliders => "rig.add_shape_sliders",
             RigAction::PosedCopy => "rig.posed_copy",
             RigAction::AddCorrective => "rig.add_corrective",
             RigAction::AddMuscle => "rig.add_muscle",
@@ -289,6 +313,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
         | RigAction::AddCorrective
         | RigAction::AddMuscle => crate::deform_ui::act(app, a),
         RigAction::PlaceJoints | RigAction::PaintWeights => crate::rig_tools::act(app, a),
+        RigAction::AddControl | RigAction::MakeCharacterSet | RigAction::KeyCharacterSet | RigAction::CharacterSets => crate::character_ui::act(app, a),
         RigAction::BakeSimulation => {
             // The selected meshes, or the meshes of selected simulation objects.
             let mut meshes: Vec<ObjectId> = Vec::new();
@@ -349,6 +374,24 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
             if app.run(Command::Rig(cmd)) {
                 app.status =
                     crate::tlf!("Retargeted over the playback range, with the current frame as the rest pose: {summary}", summary = app.status.clone());
+            }
+        }
+        RigAction::AddFaceRig => {
+            let Some(head) = app.active().filter(|id| is_joint(app, *id)) else {
+                app.status = tl!("Select the head joint to add a face rig under it");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddFaceRig { head, size: None })) {
+                app.status = tl!("Face rig added: move the eyes target to aim the eyes, turn the jaw control to open the mouth");
+            }
+        }
+        RigAction::AddShapeSliders => {
+            let Some(mesh) = app.active().filter(|id| is_mesh(app, *id)) else {
+                app.status = tl!("Select a mesh with blend shapes to add sliders for them");
+                return;
+            };
+            if app.run(Command::Rig(RigCommand::AddShapeSliders { mesh, size: None })) {
+                app.status = crate::tlf!("Sliders added beside the mesh ({summary}): raise a knob to turn its shape on", summary = app.status.clone());
             }
         }
         _ => crate::constraint_ui::act(app, a),

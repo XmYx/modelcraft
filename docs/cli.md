@@ -471,6 +471,12 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `copy_weights` | `from` (a bound mesh), `to` (a mesh), `influences` (default 4): the weights at the closest point of `from`'s rest surface, blended by barycentric coordinates; `to` is bound to the same joints when it has no skin, and joints its skin lacks are added |
 | `import_motion` | `path` (a BVH file), `scale` (default 1; 0.01 turns centimetres into metres), `start?` (the scene frame of the file's first frame; the playback start without it), `parent?`: joints keyed every file frame at `start + i · frame time · fps` |
 | `retarget` | `from`, `to` (the top joints of the two skeletons), `map?` (`[[source name, target name], …]`; by name without it, ignoring case, namespaces and punctuation), `start?`, `end?` (the playback range), `step` (default 1), `rest_frame?` (the frame both stand in the same rest pose; the current frame), `translate` (default true: the top joint moves too, scaled by the roots' heights) |
+| `add_control` | `joint`, `shape` (circle, square, star; default circle), `size?` (half the joint's longest bone without it), `mode` (rotate: the joint turns with the control; parent: it also moves), `name?` |
+| `add_face_rig` | `head` (a joint), `size?` (its longest bone): a jaw joint with a control, two eye joints aiming at an eyes target, a Face character set |
+| `add_shape_sliders` | `mesh`, `size?`: a slider per blend shape whose knob height (0 at the bottom of its frame, 1 at the top) drives the weight |
+| `add_character_set` | `name`, `objects`, `paths?` (attributes keyed together; the transform channels without them; attributes an object lacks are left out) |
+| `key_character_set` | `index`, `frame?`: key every attribute of the set |
+| `remove_character_set` | `index` |
 | `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
 | `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
 | `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |
@@ -520,7 +526,7 @@ lists the operations.
 | `add_camera` | `name`, `parent`, `transform` |
 | `set_camera` | `id`, `camera` (`focal_length` mm, `sensor_width`, `sensor_height`, `near`, `far`, `focus_distance`, `f_stop` (0: no blur), `orthographic`, `ortho_height`) |
 | `set_render_camera` | `id` (none: the viewport's view) |
-| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`) |
+| `set_render_settings` | `config` (`width`, `height`, `samples`, `bounces`, `frame_start`, `frame_end`, `frame_step`, `format`, `passes`, `region`, `denoise`, `exposure`, `output`, `toon` {`enabled`, `bands`, `softness`, `shadow`, `rim`}, `contours` {`enabled`, `width`, `color`, `depth`, `angle`}) |
 | `save_view` | `view` (`name`, `target` [x,y,z], `yaw`, `pitch` radians, `distance`, `fov_y` radians, `orthographic`): a viewport camera kept with the project; a view of the same name is replaced; at most 64 |
 | `remove_view` | `name` |
 
@@ -649,6 +655,10 @@ counted: a sample is one camera path, whose rays vary with the bounces.
 | `--time-limit SECONDS` | Stop at the end of the pass running when the time is up (passes start at one sample and grow, at most 16 on the CPU and 64 on the GPU; buckets: at the end of the bucket). With `--frames`, each frame gets the limit. The JSON says `time_limit_hit` and how many samples were done |
 | `--buckets SIZE` | Render the picture in square buckets of SIZE pixels (16 to 4096), each finished before the next starts: the same image, to the last bit, as without buckets for the same seed and samples. `--guiding`, `--splitting` and `--restir` need whole-image passes and render without buckets |
 | `--bucket-order spiral\|rows` | Buckets outward from the centre, ring by ring (default), or row by row |
+| `--toon [BANDS]` | Toon (cel) shading instead of physically based light: each surface in flat tones of its base colour, `BANDS` lit tones (1–16, default 2) over a shadow tone, per light by the angle to it and whether it is shadowed, every light taken as one point (a glowing object at the centre of its glowing surface, at most the 64 strongest) so the steps stay hard however large the light; the sky lights surfaces flatly; no reflections or bounced light, and no noise from the lights. On the CPU and the GPU, with the same picture. `--no-toon` turns a project's saved toon shading off |
+| `--toon-softness X`, `--toon-shadow X`, `--toon-rim X` | The blend between tones (0–1 of a band, default 0.05), the shadow tone (0–1 of full light, default 0.35) and a rim of the base colour where a surface turns away from the camera (0–4, default 0) |
+| `--contours [WIDTH]` | Contour lines over the finished picture (filtered or not, either style): anti-aliased, `WIDTH` pixels wide (0.5–16, default 1.5), where the depth or the surface direction seen by neighbouring pixels jumps. `--no-contours` turns a project's saved lines off |
+| `--contour-color R,G,B`, `--contour-depth X`, `--contour-angle DEG` | Line colour (linear, 0–1, default black); the relative depth step that starts a line (default 0.1; a plane seen at an angle draws none); the angle between surface directions that starts a crease line (default 40; 180 draws outlines only) |
 
 A project with light objects is lit by them alone; one without any is lit by a studio set-up (a
 soft sky and one key light sized to the scene) on a matte ground plane. A project with a render
@@ -659,7 +669,12 @@ NAME|ID` picks one, `--no-camera` ignores it for the framing view, and the frami
 | Option | Meaning |
 |---|---|
 | `--frames FIRST-LAST[:STEP]` | Render these frames of the project (keys, simulations and the camera all follow the frame) to numbered files: `out_0001.png`, or the `#` signs of the name (`out_####.png`); the output may be `.png` or `.exr` |
-| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object |
+| `--passes LIST` | The layers an `.exr` holds besides the picture, `albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,contour` or `none` (default all); the light passes `diffuse`, `specular` and `emission` add up to the unfiltered picture; `object_id` is the ID of the object the pixel's first sample hit (0: nothing), unfiltered; the picture's `A` channel is the share of samples not covered by a holdout (matte) object; `contour` (`contour.A`, how much of each pixel a line covers) is written when contour lines are on |
+
+A project's saved toon shading and contour lines (Render Settings, Toon and contours; the
+`set_render_settings` fields `toon` and `contours`) apply to `render` and `render --frames`, under
+the options above. With contour lines the picture (`R`, `G`, `B` of an `.exr`, and a `.png`)
+carries the lines; `noisy.R/G/B` and the passes do not. `--nodes` renders use the options only.
 
 An output ending in `.exr` holds linear radiance (`R`, `G`, `B`), its coverage `A` (0 where a
 holdout object covers the pixel) and the feature images a denoiser or compositor reads:
