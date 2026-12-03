@@ -313,10 +313,17 @@ pub enum Pass {
     Motion,
     /// How noisy each pixel still is.
     Variance,
+    /// Light the first surface sent on through its diffuse lobes (with what came of it).
+    Diffuse,
+    /// Light the first surface sent on through its specular lobes: reflections, refraction, coat.
+    Specular,
+    /// Light seen directly: lamps, glowing surfaces, the sky.
+    Emission,
 }
 
 impl Pass {
-    pub const ALL: [Pass; 6] = [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance];
+    pub const ALL: [Pass; 9] =
+        [Pass::Beauty, Pass::Albedo, Pass::Normal, Pass::Depth, Pass::Motion, Pass::Variance, Pass::Diffuse, Pass::Specular, Pass::Emission];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -326,6 +333,9 @@ impl Pass {
             Pass::Depth => "depth",
             Pass::Motion => "motion",
             Pass::Variance => "variance",
+            Pass::Diffuse => "diffuse",
+            Pass::Specular => "specular",
+            Pass::Emission => "emission",
         }
     }
 
@@ -341,6 +351,9 @@ impl Pass {
             Pass::Depth => "Depth",
             Pass::Motion => "Motion",
             Pass::Variance => "Noise",
+            Pass::Diffuse => "Diffuse light",
+            Pass::Specular => "Specular light",
+            Pass::Emission => "Emission",
         }
     }
 }
