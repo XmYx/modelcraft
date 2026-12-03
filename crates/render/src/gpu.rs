@@ -349,6 +349,8 @@ pub struct Renderer {
     instance_buf: wgpu::Buffer,
     instance_bg: wgpu::BindGroup,
     instance_cap: u64,
+    /// Mesh draws the last frame left out because the device's storage binding could not hold them.
+    dropped: u64,
     line_buf: Option<(wgpu::Buffer, u64)>,
     overlay_buf: Option<(wgpu::Buffer, u64)>,
     texture_layout: wgpu::BindGroupLayout,
@@ -554,6 +556,7 @@ impl Renderer {
             instance_buf,
             instance_bg,
             instance_cap: 64,
+            dropped: 0,
             line_buf: None,
             overlay_buf: None,
             texture_layout,
@@ -649,6 +652,11 @@ impl Renderer {
         (buf, bg)
     }
 
+    /// Mesh draws the last frame left out because they did not fit the device's storage binding.
+    pub fn dropped_draws(&self) -> u64 {
+        self.dropped
+    }
+
     fn instance_buffer(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instances"),
@@ -705,15 +713,21 @@ impl Renderer {
         }
         let cam = CameraU { view_proj: frame.view_proj.to_cols_array_2d(), eye: frame.eye.extend(1.0).to_array(), look: [self.look.index(), 0.0, 0.0, 0.0] };
         queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&cam));
-        let meshes = frame.draws.len() as u64;
+        // As many draws as one storage binding of this device holds (a million clones need about
+        // 96 MB, inside the 128 MB every adapter offers); the rest are left out and counted.
+        let size = std::mem::size_of::<DrawU>() as u64;
+        let limits = device.limits();
+        let fit = (limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) / size).max(1);
+        let meshes = (frame.draws.len() as u64).min(fit);
+        self.dropped = frame.draws.len() as u64 - meshes;
         if meshes > self.instance_cap {
-            self.instance_cap = meshes.next_power_of_two();
+            self.instance_cap = meshes.next_power_of_two().min(fit);
             let (b, g) = Self::instance_buffer(device, &self.instance_layout, self.instance_cap);
             self.instance_buf = b;
             self.instance_bg = g;
         }
         if meshes > 0 {
-            let packed: Vec<DrawU> = frame.draws.iter().map(draw_values).collect();
+            let packed: Vec<DrawU> = frame.draws.iter().take(meshes as usize).map(draw_values).collect();
             queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&packed));
         }
         let n = frame.hair.len() as u64;
@@ -763,6 +777,10 @@ impl Renderer {
             // One draw call per run of draws sharing a mesh and a texture set (the clones of one
             // source): the shader reads each instance's matrix, colour and numbers by index.
             for run in batches(&frame.draws) {
+                let run = run.start..run.end.min(meshes as u32);
+                if run.is_empty() {
+                    continue;
+                }
                 let Some(d) = frame.draws.get(run.start as usize) else { continue };
                 if d.mesh.index_count == 0 {
                     continue;

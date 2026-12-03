@@ -23,8 +23,9 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     (fire and smoke), mist (a room of fog), fur (a ball of hair),
                                     subsurface (translucent spheres). A .exr
                                     output also holds the feature images (albedo, normal, depth, motion,
-                                    variance, object_id), alpha and the light passes (diffuse, specular,
-                                    emission)
+                                    variance, object_id), alpha, the light passes (diffuse, specular,
+                                    emission) and one layer per light group (light_<group>; see
+                                    set_light_group)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -73,8 +74,8 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     and crease angle (default 40; 180: outlines only) that start a line.
                                     A project's saved styles apply unless these options change them
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,
-                                    diffuse,specular,emission,object_id,contour or
-                                    none (default all; contour only with --contours)
+                                    diffuse,specular,emission,object_id,light_groups,contour
+                                    or none (default all; contour only with --contours)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
                                     specular, emission, object_id)
@@ -468,7 +469,8 @@ pub fn parse_frames(a: &[String]) -> Result<Option<(i32, i32, u32)>, String> {
     Ok(Some((first, last, step)))
 }
 
-/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` (or `none`): the EXR layers to keep.
+/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,light_groups` (or `none`): the
+/// EXR layers to keep.
 pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     let Some(v) = value(a, "--passes") else { return Ok(None) };
     if v == "none" {
@@ -476,8 +478,9 @@ pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     }
     v.split(',')
         .map(|p| {
-            Pass::from_id(p.trim())
-                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, or none)"))
+            Pass::from_id(p.trim()).ok_or_else(|| {
+                format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, light_groups, or none)")
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -964,6 +967,7 @@ mod tests {
         let p = |l: &[&str]| parse(&args(l)).map(|a| a.passes);
         assert_eq!(p(&["--passes", "depth,albedo"]), Ok(Some(vec![Pass::Depth, Pass::Albedo])));
         assert_eq!(p(&["--passes", "none"]), Ok(Some(vec![])));
+        assert_eq!(p(&["--passes", "light_groups,emission"]), Ok(Some(vec![Pass::LightGroups, Pass::Emission])));
         assert_eq!(p(&[]), Ok(None));
         assert!(p(&["--passes", "depth,shine"]).is_err());
     }
@@ -1022,6 +1026,47 @@ mod tests {
         // A camera that does not exist, a built-in scene and a range with nothing to write are errors.
         assert!(run("scene", out.to_str().unwrap(), &RenderArgs { camera: Some("Nobody".into()), ..small.clone() }, scene).is_err());
         assert!(run("builtin:cornell", out.to_str().unwrap(), &small, |_| Err("not used".into())).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A light group set by command reaches an EXR as a layer of its own, and light linking set by
+    /// command keeps the light off the object.
+    #[test]
+    fn light_groups_and_links_set_by_command_reach_the_exr() {
+        use modelcraft_engine::StageCommand;
+        let dir = std::env::temp_dir().join(format!("modelcraft-light-groups-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = |exclude: bool| {
+            move |_: &str| -> Result<Document, String> {
+                let mut d = Document::new();
+                let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).map_err(|e| e.to_string())?.created[0];
+                let lamp = d
+                    .execute(Command::Stage(StageCommand::AddLight { kind: "point".into(), name: None, parent: None, transform: None }))
+                    .map_err(|e| e.to_string())?
+                    .created[0];
+                d.execute(Command::Stage(StageCommand::SetLightGroup { id: lamp, group: "key".into() })).map_err(|e| e.to_string())?;
+                if exclude {
+                    let cmd: Command =
+                        serde_json::from_str(&format!(r#"{{"cmd":"stage","op":"link_light","id":{},"mode":"exclude","objects":[{}]}}"#, lamp.0, cube.0))
+                            .map_err(|e| e.to_string())?;
+                    d.execute(cmd).map_err(|e| e.to_string())?;
+                }
+                Ok(d)
+            }
+        };
+        let small = RenderArgs { width: 24, height: 16, samples: 4, device: Device::Cpu, passes: Some(vec![Pass::LightGroups]), ..RenderArgs::default() };
+        let key = |exclude: bool| {
+            let out = dir.join(format!("groups-{exclude}.exr"));
+            run("scene", out.to_str().unwrap(), &small, scene(exclude)).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
+            let mut names: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
+            names.sort();
+            assert_eq!(names, ["A", "B", "G", "R", "light_key.B", "light_key.G", "light_key.R"]);
+            part.channels.iter().find(|c| c.name == "light_key.G").unwrap().samples.to_f32().iter().map(|v| f64::from(*v)).sum::<f64>()
+        };
+        assert!(key(false) > 0.0, "the lamp lights the cube and the ground");
+        assert!(key(true) < key(false), "kept off the cube, the lamp adds less");
         std::fs::remove_dir_all(&dir).ok();
     }
 

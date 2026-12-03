@@ -487,12 +487,14 @@ fn sample_phase(dir: vec3<f32>, g: f32, u: vec2<f32>) -> vec3<f32> {
 // weighted, then the direction the path goes on in and its density.
 struct MediumStep {
     direct: vec3<f32>,
+    info: u32, // the light `direct` came from (light groups); a point in a medium is lit by every light
     wi: vec3<f32>,
     pdf: f32,
 }
 
 fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32) -> MediumStep {
     var direct = vec3<f32>(0.0);
+    var info = NO_INFO;
     if params.strategy != 2u && params.light_count > 0u {
         let pick = next1();
         let u = next2();
@@ -505,9 +507,10 @@ fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32) -> MediumStep {
                     weight = power_heuristic(ls.pdf, f);
                 }
                 direct = sanitize(transmittance(p, ls.wi, ls.distance) * ls.radiance * (f * weight / ls.pdf));
+                info = light_info(ls.entry);
             }
         }
     }
     let wi = sample_phase(dir, g, next2());
-    return MediumStep(direct, wi, phase_hg(dot(dir, wi), g));
+    return MediumStep(direct, info, wi, phase_hg(dot(dir, wi), g));
 }

@@ -14,6 +14,7 @@ use modelcraft_render::subdiv_gpu::{GpuSubdivision, StencilTable};
 use modelcraft_render::view_maps::{self, Slot, ViewMaps};
 
 /// One object to draw: a cached mesh (`key`) or the sculpt mesh (`None`).
+#[derive(Clone)]
 pub struct DrawSpec {
     pub key: Option<usize>,
     pub model: glam::Mat4,

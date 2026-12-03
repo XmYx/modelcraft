@@ -170,6 +170,8 @@ mod lattice_pick_ui;
 #[cfg(test)]
 mod lattice_pick_ui_tests;
 #[cfg(test)]
+mod light_link_ui_tests;
+#[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
 #[cfg(test)]
@@ -249,6 +251,8 @@ mod pose_ui;
 mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
+#[cfg(test)]
+mod proc_context_menu_ui_tests;
 mod proc_ui;
 #[cfg(test)]
 mod proc_ui_tests;
