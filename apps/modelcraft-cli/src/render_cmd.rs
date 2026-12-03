@@ -947,8 +947,7 @@ mod tests {
         }
         // A cube sliding along x: with a shutter the exported scene moves, without one it does not.
         let mut d = Document::new();
-        d.execute(modelcraft_engine::Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap();
-        let cube = d.scene.objects()[0].id;
+        let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
         d.scene.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
         d.scene.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
         d.scene.set_frame(5.0);
