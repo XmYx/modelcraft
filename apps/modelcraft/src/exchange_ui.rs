@@ -19,12 +19,12 @@ pub fn up_label(u: Up) -> String {
 }
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(egui::RichText::new(tl!("Up axis")).color(crate::theme::TEXT_DIM).small());
+    ui.label(egui::RichText::new(tl!("Up axis")).color(crate::theme::text_dim()).small());
     for u in [Up::Auto, Up::Y, Up::Z] {
         ui.radio_value(&mut app.exchange.up, u, up_label(u));
     }
     ui.separator();
-    ui.label(egui::RichText::new(tl!("File unit")).color(crate::theme::TEXT_DIM).small());
+    ui.label(egui::RichText::new(tl!("File unit")).color(crate::theme::text_dim()).small());
     for (s, label) in UNITS {
         ui.radio_value(&mut app.exchange.scale, *s, tl!(label));
     }
