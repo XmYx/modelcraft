@@ -20,6 +20,7 @@ pub enum RigAction {
     PruneWeights,
     MirrorWeights,
     AddIk,
+    AddSplineIk,
     ConstrainPosition,
     ConstrainRotation,
     ConstrainScale,
@@ -49,7 +50,7 @@ pub enum RigAction {
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    pub const ALL: [RigAction; 37] = [
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -60,6 +61,7 @@ impl RigAction {
         RigAction::PruneWeights,
         RigAction::MirrorWeights,
         RigAction::AddIk,
+        RigAction::AddSplineIk,
         RigAction::ConstrainPosition,
         RigAction::ConstrainRotation,
         RigAction::ConstrainScale,
@@ -100,6 +102,7 @@ impl RigAction {
             RigAction::PruneWeights => tl!("Prune Small Skin Weights"),
             RigAction::MirrorWeights => tl!("Mirror Skin Weights Across X"),
             RigAction::AddIk => tl!("Add IK to Joint Chain"),
+            RigAction::AddSplineIk => tl!("Add Spline IK to Joint Chain"),
             RigAction::ConstrainPosition => tl!("Constrain Position"),
             RigAction::ConstrainRotation => tl!("Constrain Rotation"),
             RigAction::ConstrainScale => tl!("Constrain Scale"),
@@ -141,6 +144,7 @@ impl RigAction {
             RigAction::PruneWeights => "rig.prune_weights",
             RigAction::MirrorWeights => "rig.mirror_weights",
             RigAction::AddIk => "rig.add_ik",
+            RigAction::AddSplineIk => "rig.add_spline_ik",
             RigAction::ConstrainPosition => "rig.constrain_position",
             RigAction::ConstrainRotation => "rig.constrain_rotation",
             RigAction::ConstrainScale => "rig.constrain_scale",
