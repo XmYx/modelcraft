@@ -57,6 +57,23 @@ pub enum GraphCommand {
         #[serde(default)]
         links: Vec<[usize; 4]>,
     },
+    /// Put `nodes` in a new group called `title` (in the editor; nothing is computed differently).
+    Group {
+        nodes: Vec<u64>,
+        #[serde(default)]
+        title: String,
+    },
+    Ungroup {
+        id: u64,
+    },
+    /// Collapse or open a group, or rename it.
+    SetGroup {
+        id: u64,
+        #[serde(default)]
+        collapsed: Option<bool>,
+        #[serde(default)]
+        title: Option<String>,
+    },
 }
 
 /// The `op` names of the `attr_graph` command with one-line descriptions.
@@ -69,6 +86,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set", "Change a node's settings (same kind): id, node"),
     ("link", "Link an output to an input (no loops; replaces the input's link): from, output?, to, input?"),
     ("unlink", "Remove the link into an input: to, input?"),
+    ("group", "Put nodes in a new group in the editor: nodes, title?"),
+    ("ungroup", "Dissolve a group (its nodes stay): id"),
+    ("set_group", "Collapse or open a group, or rename it: id, collapsed?, title?"),
     ("paste", "Add several nodes and the links between them in one step: nodes [node…], links? [[from, output, to, input]…] (indices into nodes)"),
 ];
 
@@ -81,6 +101,9 @@ impl GraphCommand {
             GraphCommand::Link { .. } => "Link graph nodes",
             GraphCommand::Unlink { .. } => "Unlink graph nodes",
             GraphCommand::Paste { .. } => "Paste graph nodes",
+            GraphCommand::Group { .. } => "Group graph nodes",
+            GraphCommand::Ungroup { .. } => "Ungroup graph nodes",
+            GraphCommand::SetGroup { .. } => "Change a node group",
         }
         .into()
     }
@@ -106,6 +129,13 @@ pub fn apply(doc: &mut Document, cmd: &GraphCommand, out: &mut Outcome) -> Resul
         GraphCommand::Set { id, node } => g.set(*id, node.clone()).map_err(invalid)?,
         GraphCommand::Link { from, output, to, input } => g.link(GraphLink { from: *from, output: *output, to: *to, input: *input }).map_err(invalid)?,
         GraphCommand::Unlink { to, input } => g.unlink(*to, *input).map_err(invalid)?,
+        GraphCommand::Group { nodes, title } => {
+            let title = if title.trim().is_empty() { format!("Group {}", g.groups.len() + 1) } else { title.trim().to_string() };
+            let id = g.group(nodes, &title).map_err(invalid)?;
+            out.warnings.push(format!("group {id}"));
+        }
+        GraphCommand::Ungroup { id } => g.ungroup(*id).map_err(invalid)?,
+        GraphCommand::SetGroup { id, collapsed, title } => g.set_group(*id, *collapsed, title.as_deref()).map_err(invalid)?,
         GraphCommand::Paste { nodes, links } => {
             let links: Vec<(usize, usize, usize, usize)> = links.iter().map(|l| (l[0], l[1], l[2], l[3])).collect();
             for id in g.paste(nodes, &links).map_err(invalid)? {

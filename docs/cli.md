@@ -515,7 +515,8 @@ cosine, square_root, floor, round, sign, degrees, radians), `clamp` (min, max), 
 in_max, out_min, out_max, clamp), `condition` (compare less, less_or_equal, greater,
 greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a, b: two objects),
 `number` (value) and `time` (frame). Operations: `add` (kind, node?), `remove` (id), `set` (id,
-node), `link` (from, output?, to, input?), `unlink` (to, input?) and `paste` (nodes: a list of
+node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
+title?: groups only arrange the editor) and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
 step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,

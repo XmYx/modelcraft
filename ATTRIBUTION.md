@@ -27,6 +27,16 @@ Autodesk or any other 3D software vendor.
 | `docs/images/modelcraft-quad.png` | ModelCraft contributors | Original work: screenshot (`--demo model --quad --screenshot`) of the built-in modeling demo in four views | MIT OR Apache-2.0 | README, docs |
 | `docs/images/modelcraft-sculpt.png` | ModelCraft contributors | Original work: screenshot (`--demo sculpt --screenshot`) of the built-in sculpting demo, strokes scripted in `apps/modelcraft/src/demo.rs` | MIT OR Apache-2.0 | README, docs |
 | `assets/materials/tile-floor.mcmat` | ModelCraft contributors | Original work: a MaterialCraft archive (an SBS graph and a 64 px tile picture) written by `crates/render/src/sample_mcmat_tests.rs` | MIT OR Apache-2.0 | Sample linked material |
+| `docs/images/guide-model.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-quad.png` | ModelCraft contributors | Original work: screenshot (`--demo model --quad --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-sculpt.png` | ModelCraft contributors | Original work: screenshot (`--demo sculpt --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-timeline.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state timeline --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-curve-editor.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state curve-editor --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-render-view.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state render-view --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-scripts.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state scripts --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-preferences.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state preferences --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-shortcuts.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state shortcuts --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
+| `docs/images/guide-palette.png` | ModelCraft contributors | Original work: screenshot (`--demo model --screenshot-state palette --screenshot`) of the built-in demo, scaled to 1600 pixels wide | MIT OR Apache-2.0 | README, user guide |
 
 ## Drawn in code
 
