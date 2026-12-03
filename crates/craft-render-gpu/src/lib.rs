@@ -1065,9 +1065,9 @@ mod wide_tests;
 mod restir_tests;
 
 #[cfg(test)]
-mod visibility_tests;
-#[cfg(test)]
 mod hair_tests;
+#[cfg(test)]
+mod visibility_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
