@@ -1,0 +1,1 @@
+- Motion clips (Animation panel ▸ Clips): turn keys into a reusable clip and place, loop, speed up and blend it on the timeline.

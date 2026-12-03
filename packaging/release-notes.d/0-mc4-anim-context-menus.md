@@ -1,0 +1,1 @@
+- The object menu (right click, Shift+F10) offers the rig tools for joints and skinned meshes and keying, paths and ghosts for animated objects.

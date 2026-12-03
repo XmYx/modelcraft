@@ -70,6 +70,32 @@ impl Scatterer {
         (Vec3::from(self.absorption) * scale, Vec3::from(self.reduced_scattering) * (scale / (1.0 - g)))
     }
 
+    /// The substance as the material of a closed mesh whose light scatters inside it (a
+    /// subsurface walk, [`craft_render_core::subsurface`]), for a scene whose unit is
+    /// `millimetres_per_unit` millimetres long: the colour and mean free path per channel that give
+    /// exactly the measured coefficients, the measured index of refraction, and a base colour
+    /// (what a quick preview shows) of the light the paper measured coming back.
+    pub fn subsurface_material(&self, millimetres_per_unit: f32) -> Material {
+        let scale = if millimetres_per_unit.is_finite() && millimetres_per_unit > 0.0 { millimetres_per_unit } else { 1.0 };
+        let (s, a) = (Vec3::from(self.reduced_scattering), Vec3::from(self.absorption));
+        // Mean free path of the reduced medium, in scene units.
+        let path = Vec3::ONE / ((s + a) * scale).max(Vec3::splat(1e-9));
+        let radius = path.max_element();
+        let albedo = self.reduced_albedo();
+        let color = Vec3::from(albedo.to_array().map(craft_render_core::subsurface::color_from_albedo));
+        Material {
+            base_color: crate::subsurface::Profile::new(self).reflectance(),
+            specular_ior: self.index,
+            specular_roughness: 0.3,
+            subsurface_weight: 1.0,
+            subsurface_color: color,
+            subsurface_radius: radius,
+            subsurface_radius_scale: path / radius,
+            subsurface_anisotropy: 0.0,
+            ..Material::default()
+        }
+    }
+
     /// A box of the substance from `min` to `max`.
     pub fn medium(&self, min: Vec3, max: Vec3, anisotropy: f32, millimetres_per_unit: f32) -> Medium {
         let (absorption, scattering) = self.coefficients(anisotropy, millimetres_per_unit);
