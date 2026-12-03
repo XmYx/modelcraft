@@ -1,0 +1,1 @@
+- Importing an animated Alembic (.abc) cache keeps its animation: moving meshes play on the timeline and moving objects get keys.
