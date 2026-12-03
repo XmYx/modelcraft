@@ -1,0 +1,1 @@
+| 2026-12-03 | The suite UI stack: craft-libs main (egui 861d60a), the craft-ui runtime hosted, the dock on the suite workspace model, craft-menu shortcuts dialog, and suite themes (craft.artcraft with a ModelCraft dark section, light and dark, the shared theme choice and an app override in Preferences) |

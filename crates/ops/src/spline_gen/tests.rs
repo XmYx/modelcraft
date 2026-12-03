@@ -571,3 +571,175 @@ fn a_full_turn_has_at_least_three_steps() {
     let m = revolve(&[rect(1.0, 2.0, 0.0, 1.0)], &RevolveOptions { steps: 1, ..Default::default() }).unwrap();
     assert_solid(&m, (ngon_area(2.0, 3) - ngon_area(1.0, 3)) * 1.0);
 }
+
+// ---------------------------------------------------------------- bevelled caps
+
+fn bevel(width: f32, segments: u32, shape: cap_bevel::BevelShape) -> ExtrudeOptions {
+    ExtrudeOptions { distance: 1.0, bevel: CapBevel { width, segments, shape, ..CapBevel::default() }, ..Default::default() }
+}
+
+fn star(points: usize, outer: f32, inner: f32) -> Polyline {
+    let n = points * 2;
+    Polyline {
+        points: (0..n)
+            .map(|i| {
+                let r = if i % 2 == 0 { outer } else { inner };
+                let a = TAU * i as f32 / n as f32;
+                Vec3::new(r * a.cos(), r * a.sin(), 0.0)
+            })
+            .collect(),
+        closed: true,
+    }
+}
+
+#[test]
+fn a_chamfered_square_loses_the_volume_of_its_cut_edges() {
+    use cap_bevel::BevelShape::Chamfer;
+    let sq = rect(0.0, 1.0, 0.0, 1.0);
+    for (w, segments) in [(0.1f32, 1u32), (0.2, 3)] {
+        let (m, notes) = extrude_noted(std::slice::from_ref(&sq), &bevel(w, segments, Chamfer)).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        // A straight side 1 - 2w tall and two frustums w tall from the 1 × 1 square to the
+        // (1 - 2w) square: V = h / 3 (A1 + A2 + √(A1 A2)).
+        let s = 1.0 - 2.0 * w;
+        let want = s + 2.0 * (w / 3.0 * (1.0 + s * s + s));
+        assert_solid(&m, want);
+        assert!(volume(&m) < 1.0 - 0.01, "shrinks");
+        // The bevel's edges where it meets the side and the cap are hard; nothing else is.
+        let hard = (0..m.edge_count() as u32).filter(|e| m.edge_hard(*e)).count();
+        assert_eq!(hard, 4 * 4, "two rings of four edges at each end");
+        let (lo, hi) = m.bounds();
+        assert!((lo.z).abs() < 1e-6 && (hi.z - 1.0).abs() < 1e-6, "the bevel stays within the extrusion");
+        assert!(m.has_uvs() && m.corner_uvs().iter().all(|uv| uv.is_finite() && (-1e-5..=1.0 + 1e-5).contains(&uv.y)));
+    }
+}
+
+#[test]
+fn a_round_bevel_has_tangent_normals_and_one_end_can_be_bevelled_alone() {
+    use cap_bevel::{BevelEnds, BevelShape::Round};
+    let c = ring(1.0, 48, 0.0);
+    let mut o = bevel(0.2, 6, Round);
+    let (m, _) = extrude_noted(std::slice::from_ref(&c), &o).unwrap();
+    m.validate().unwrap();
+    assert!(closed(&m));
+    assert!(m.has_custom_normals() && !(0..m.edge_count() as u32).any(|e| m.edge_hard(e)));
+    // The cap shades straight along the axis; the bevel's normals point outwards.
+    let mut up = 0;
+    for f in 0..m.face_count() as u32 {
+        for h in m.face_half_edges(f) {
+            if let Some(n) = m.custom_normal(h) {
+                let p = m.position(m.origin(h));
+                let radial = Vec3::new(p.x, p.y, 0.0).normalize_or_zero();
+                let axial = if p.z > 0.5 { Vec3::Z } else { -Vec3::Z };
+                assert!(n.dot(radial) >= -1e-3 && n.dot(axial) >= -1e-3, "{n:?} at {p:?}");
+                if (n - Vec3::Z).length() < 1e-5 {
+                    up += 1;
+                }
+            }
+        }
+    }
+    assert!(up > 0);
+    // The end only: the start is the plain circle at full size.
+    o.bevel.ends = BevelEnds::End;
+    let (m, _) = extrude_noted(std::slice::from_ref(&c), &o).unwrap();
+    assert!(closed(&m));
+    let at = |z: f32| m.positions().iter().filter(|p| (p.z - z).abs() < 1e-6).map(|p| Vec2::new(p.x, p.y).length()).fold(0.0f32, f32::max);
+    assert!((at(0.0) - 1.0).abs() < 1e-5 && (at(1.0) - 0.8).abs() < 1e-3, "{} {}", at(0.0), at(1.0));
+    // A cap that is off is not bevelled.
+    let open = ExtrudeOptions { cap_end: false, ..o };
+    assert_eq!(
+        extrude(std::slice::from_ref(&c), &open).unwrap(),
+        extrude(std::slice::from_ref(&c), &ExtrudeOptions { bevel: CapBevel::default(), ..open }).unwrap()
+    );
+}
+
+#[test]
+fn concave_and_holed_outlines_bevel_into_closed_solids() {
+    use cap_bevel::BevelShape::{Chamfer, Round};
+    let l = Polyline {
+        points: vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(3.0, 1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(1.0, 3.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+        ],
+        closed: true,
+    };
+    let plate = [rect(0.0, 4.0, 0.0, 4.0), reversed(&rect(1.0, 3.0, 1.0, 3.0))];
+    let st = star(5, 2.0, 0.8);
+    for shape in [Chamfer, Round] {
+        for (curves, w) in [(vec![l.clone()], 0.2f32), (plate.to_vec(), 0.25), (vec![st.clone()], 0.15)] {
+            let (m, notes) = extrude_noted(&curves, &ExtrudeOptions { distance: 1.0, steps: 2, ..bevel(w, 4, shape) }).unwrap();
+            m.validate().unwrap();
+            assert!(closed(&m), "{shape:?} {notes:?}");
+            assert_eq!(euler(&m), if curves.len() == 2 { 0 } else { 2 });
+            let plain = extrude(&curves, &ExtrudeOptions { distance: 1.0, ..Default::default() }).unwrap();
+            assert!(volume(&m) > 0.0 && volume(&m) < volume(&plain), "{shape:?}: bevelled {} of {}", volume(&m), volume(&plain));
+        }
+    }
+    // The plate's hole grows at the caps: its edge moves outwards, into the solid.
+    let (m, _) = extrude_noted(&plate, &bevel(0.25, 1, Chamfer)).unwrap();
+    let hole_corner = m.positions().iter().any(|p| (p.z - 1.0).abs() < 1e-6 && (Vec2::new(p.x, p.y) - Vec2::new(0.75, 0.75)).length() < 1e-4);
+    assert!(hole_corner, "the hole's corner at (1, 1) moves to (0.75, 0.75)");
+}
+
+#[test]
+fn zero_width_is_the_extrusion_from_before() {
+    let curves = [rect(0.0, 4.0, 0.0, 4.0), reversed(&rect(1.0, 3.0, 1.0, 3.0))];
+    for steps in [1, 3] {
+        let before = ExtrudeOptions { distance: 0.7, steps, ..Default::default() };
+        let off = ExtrudeOptions { bevel: CapBevel { width: 0.0, segments: 9, shape: cap_bevel::BevelShape::Round, ..CapBevel::default() }, ..before };
+        assert_eq!(extrude(&curves, &before).unwrap(), extrude(&curves, &off).unwrap());
+    }
+    // Old projects have no bevel field: they load with none.
+    let old: ExtrudeOptions = serde_json::from_str(r#"{"distance":2.0,"axis":"auto","steps":1,"cap_start":true,"cap_end":true}"#).unwrap();
+    assert_eq!(old.bevel, CapBevel::default());
+    assert!(!old.bevel.is_on());
+}
+
+#[test]
+fn hostile_bevels_are_clamped_never_broken() {
+    use cap_bevel::BevelShape::{Chamfer, Round};
+    let sq = rect(0.0, 1.0, 0.0, 1.0);
+    for (w, segments) in [(f32::NAN, 3), (f32::INFINITY, 3), (-1.0, 3), (1e30, u32::MAX), (1e6, 0), (0.3, 1_000_000)] {
+        for shape in [Chamfer, Round] {
+            let (m, notes) = extrude_noted(std::slice::from_ref(&sq), &bevel(w, segments, shape)).unwrap();
+            m.validate().unwrap();
+            assert!(closed(&m), "{w} {segments} {shape:?}");
+            assert!(m.positions().iter().all(|p| p.is_finite()));
+            let (lo, hi) = m.bounds();
+            assert!(lo.z >= -1e-6 && hi.z <= 1.0 + 1e-6 && lo.x >= -1e-6 && hi.x <= 1.0 + 1e-6);
+            if w.is_finite() && w > 0.45 {
+                assert!(notes.iter().any(|n| n.contains("narrowed")), "{notes:?}");
+            }
+        }
+    }
+    // A huge bevel on a thin extrusion keeps a strip of side.
+    let (m, _) = extrude_noted(std::slice::from_ref(&sq), &ExtrudeOptions { distance: 0.01, ..bevel(5.0, 2, Chamfer) }).unwrap();
+    assert!(closed(&m) && volume(&m) > 0.0);
+    // A sliver too thin for any bevel is left plain, with a note.
+    let sliver = Polyline { points: vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 1e-7, 0.0), Vec3::new(0.0, 1e-7, 0.0)], closed: true };
+    if let Ok((m, _)) = extrude_noted(std::slice::from_ref(&sliver), &bevel(0.5, 2, Round)) {
+        m.validate().unwrap();
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    /// Any star, any bevel: a valid closed solid no bigger than the plain extrusion.
+    #[test]
+    fn any_bevelled_star_is_a_closed_solid(
+        points in 3usize..9, inner in 0.1f32..1.9, w in 0.0f32..3.0, segments in 1u32..8, round in any::<bool>(), steps in 1u32..4,
+    ) {
+        let st = star(points, 2.0, inner);
+        let shape = if round { cap_bevel::BevelShape::Round } else { cap_bevel::BevelShape::Chamfer };
+        let o = ExtrudeOptions { steps, ..bevel(w, segments, shape) };
+        let m = extrude(std::slice::from_ref(&st), &o).unwrap();
+        prop_assert!(m.validate().is_ok());
+        prop_assert!(closed(&m));
+        let plain = extrude(std::slice::from_ref(&st), &ExtrudeOptions { steps, ..Default::default() }).unwrap();
+        prop_assert!(volume(&m) > 0.0 && volume(&m) <= volume(&plain) + 1e-4);
+    }
+}

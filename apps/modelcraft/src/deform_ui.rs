@@ -251,7 +251,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                         let r = crate::panels::drag(ui, &mut w, 0.01, -1.0..=2.0, crate::tlf!("Shape {name}", name = t.name));
                         commit(app, &r, shapes, &format!("target.{i}.weight"), w, || RigCommand::SetShape { mesh, target: i, weight: Some(w), name: None });
                         if t.frames.len() > 1 {
-                            ui.label(RichText::new(crate::tlf!("{count} in-betweens", count = t.frames.len() - 1)).color(theme::TEXT_DIM).small());
+                            ui.label(RichText::new(crate::tlf!("{count} in-betweens", count = t.frames.len() - 1)).color(theme::text_dim()).small());
                         }
                         if ui.button(crate::tlf!("Remove {name}", name = t.name)).clicked() {
                             app.run(Command::Rig(RigCommand::RemoveShape { mesh, target: i, frame: None }));
@@ -262,7 +262,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
             if targets.is_empty() {
                 ui.label(
                     RichText::new(tl!("No shapes left. Select a shaped copy, then the mesh, and add a blend shape from the Rig menu."))
-                        .color(theme::TEXT_DIM)
+                        .color(theme::text_dim())
                         .small(),
                 );
             }
@@ -280,7 +280,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                         z = divisions[2],
                         count = points.len()
                     ))
-                    .color(theme::TEXT_DIM)
+                    .color(theme::text_dim())
                     .small(),
                 );
                 let mut cells = linear;
@@ -323,7 +323,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 }
                 ui.label(
                     RichText::new(tl!("The lattice is one unit wide in its own space; its position and scale place it around the mesh."))
-                        .color(theme::TEXT_DIM)
+                        .color(theme::text_dim())
                         .small(),
                 );
             });

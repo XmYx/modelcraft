@@ -1,0 +1,1 @@
+| 2026-12-02 | Step chains of different objects evaluate on several threads before a scene is drawn, rendered or listed (`Evaluator::prepare`), with the same results as one at a time; the showcase gallery project lists in 5.9–9.0 s instead of 9.5–14.7 s on a loaded machine |

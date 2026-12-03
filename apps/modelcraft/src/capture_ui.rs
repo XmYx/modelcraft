@@ -224,7 +224,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     egui::Window::new(tl!("Capture Preview")).id(egui::Id::unique("capture-preview")).open(&mut open).default_width(320.0).collapsible(false).show(ctx, |ui| {
         ui.label(
             RichText::new(tl!("Records the active view frame by frame: an MP4 movie, or numbered PNG pictures for any other file name."))
-                .color(theme::TEXT_DIM)
+                .color(theme::text_dim())
                 .small(),
         );
         let busy = app.capture.busy();

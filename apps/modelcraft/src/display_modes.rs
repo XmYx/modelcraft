@@ -143,6 +143,7 @@ mod tests {
                 patch_tint: false,
                 uv_checker: false,
                 roughness: 0.5,
+                texture: None,
             }]
         } else {
             Vec::new()
