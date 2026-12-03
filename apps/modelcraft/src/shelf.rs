@@ -56,7 +56,7 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 // The command's suite icon beside its name, when it has one.
                 let r = match crate::action_icons::spec(a) {
                     Some(icon) => {
-                        use craft_ui::contract::{Props as _, Show as _};
+                        use craft_ui::contract::Show as _;
                         craft_ui::buttons::Button::new(a.label()).icon(icon).show(ui).response
                     }
                     None => ui.button(a.label()),
