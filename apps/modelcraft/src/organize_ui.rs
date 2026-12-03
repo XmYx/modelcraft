@@ -192,9 +192,6 @@ pub fn run(app: &mut ModelApp, op: Op) {
 /// The tag entries of the object context menu (the viewport's and the tree row's): Add Tag with
 /// the kinds some selected object lacks, Remove Tag with the kinds some selected object has.
 /// Empty groups are left out, so no entry is dead.
-// Allowed: called from the shared object menu (mc4-ui's `view_menu::object_groups`), which lands
-// after this; its test calls it already.
-#[allow(dead_code)]
 pub fn context_entries(app: &ModelApp) -> Vec<(Option<String>, Vec<Action>)> {
     let sel = selected(app);
     if sel.is_empty() {
