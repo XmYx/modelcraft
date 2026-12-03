@@ -112,7 +112,7 @@ such a label is renamed. Internal ids (command names, file keys) may differ from
 | Hair, Guides, Strands, Density, Clump, Frizz, Comb, Cut, Length, Puff, Smooth (hair tools) | the references' curve-hair and fur systems, their guide and brush names | Plain English words; no reference product, module or brush name (with trademarks or prefixes) is used | Use |
 | Fur Copies, Hair to Cards, Hair to Tubes, Make Polygons, Grow Fibres | instanced fur and feathers, hair-card conversion, and fibres grown from a mask as sculptable geometry | Plain English words; the reference sculpting app's fibre-mesh feature name and the references' fur and card tool names are not used | Use |
 | Import Hair Curves, USD curves | reading a groom's curves from a USD file as hair guides | Plain description; USD is the open file format's own name | Use |
-| Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula; Move, Turn, Grow, Tint, Strength | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is, and "Time" is covered by Delay | Use |
+| Clone Modifier; modes Plain, Random, Noise, Step, Delay, Target, Formula, Time; Move, Turn, Grow, Tint, Strength; Change per second | effectors and their parameter tabs | "Effector" is the reference's term, so it is not used; "Shader" is called Noise because that is what the mode is; Time is a plain word for a change that grows with the seconds | Use |
 
 Names deliberately **not** used as labels: the reference products' names and their branded features
 (their remesher, sculpt-mesh, layer and brush product names, object/attribute manager names,
