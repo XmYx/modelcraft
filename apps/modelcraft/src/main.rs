@@ -469,6 +469,9 @@ mod view_header_tests;
 mod view_look_tests;
 mod view_menu;
 mod viewport;
+mod volume_ui;
+#[cfg(test)]
+mod volume_ui_tests;
 #[cfg(test)]
 mod wind_melt_ui_tests;
 #[cfg(test)]

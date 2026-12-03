@@ -558,7 +558,7 @@ Weight: 2
 | Feature | Refs | Status | Size | Notes |
 |---|---|---|---|---|
 | Read and write sparse volume grids (OpenVDB) | C M R | M | L | |
-| Volume modeling: mesh to volume, volume booleans, smoothing, back to mesh | C | M | L | |
+| Volume modeling: mesh to volume, volume booleans, smoothing, back to mesh | C | P | L | Volume objects hold a sparse voxel volume in blocks of 8 × 8 × 8 (a signed distance or fog density, voxel size, origin; capped at 16.7 M voxels, saved as a project blob, laid out so a sparse-volume file reader can map onto it later). Mesh to Volume (closed meshes: nearest-point distance, ray-parity sign; fog filled or a shell), Volume Boolean (union, subtract, intersect; smooth-minimum join on distances, max / product / min on fog), Smooth Volume (Gaussian or mean passes), Dilate / Erode (within the band, which narrows by the move), Volume Noise (fractal value noise), Volume to Mesh (marching tetrahedra at the iso value, optional reduction where flat), resampling and SDF↔fog conversion; `volume` command, one undo step each; Create ▸ Volumes, palette, a Properties section by keyboard. The viewport shows the iso-surface; a signed distance renders as that surface, fog as a medium in the CPU and GPU path tracers (the smoke's sparse grid). Not yet: adaptive meshing proper (reduction is a decimation after meshing), redistancing to restore a narrowed band (Mesh to Volume again does), measured timings |
 
 ## Scripting and automation
 

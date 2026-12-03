@@ -41,6 +41,9 @@ pub mod retopo;
 pub mod select;
 pub mod slide;
 pub mod soft;
+pub mod sparse_volume;
+#[cfg(test)]
+mod sparse_volume_tests;
 pub mod spline_gen;
 pub mod split;
 pub mod subdivide;

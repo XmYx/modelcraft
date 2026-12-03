@@ -547,6 +547,9 @@ pub enum Command {
     /// Boolean parts: `{"cmd":"live_bool","op":"group","ids":[3,4]}`
     /// ([`crate::live_bool::LiveBoolCommand`]).
     LiveBool(crate::live_bool::LiveBoolCommand),
+    /// Volume modeling: `{"cmd":"volume","op":"from_mesh","id":3,"voxel":0.05}`
+    /// ([`crate::volume::VolumeCommand`]).
+    Volume(crate::volume::VolumeCommand),
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
@@ -733,6 +736,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
     ),
     (
+        "volume",
+        "Volume modeling, op: from_mesh (id, voxel, mode? sdf/fog, band?, fill?), boolean (a, b, blend union/subtract/intersect, smooth?), smooth (id, filter? gaussian/mean, iterations?), offset (id, distance: dilate, negative erodes), noise (id, amplitude, frequency?, octaves?, seed?), to_mesh (id, iso?, adaptivity?), set (id, iso?, density?, color?, adaptivity?, voxel?, mode?)",
+    ),
+    (
         "live_bool",
         "Boolean parts, op: set_role (ids, role union/subtract/intersect/null), group (ids), ungroup (id), make_real (id: a new mesh of the result, the parts kept hidden)",
     ),
@@ -868,6 +875,7 @@ impl Command {
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
             Command::LiveBool(c) => c.label(),
+            Command::Volume(c) => c.label(),
             Command::Parts(c) => c.label(),
             Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),

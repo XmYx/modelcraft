@@ -107,6 +107,8 @@ fn drawables(app: &ModelApp, i: usize) -> Vec<ObjectId> {
                         | ObjectKind::SplineGenerator { .. }
                         | ObjectKind::Cloner { .. }
                         | ObjectKind::Instance { .. }
+                        // A volume shows its iso-surface.
+                        | ObjectKind::Volume { .. }
                 )
             ) || scene.is_instancer(*id)
         })

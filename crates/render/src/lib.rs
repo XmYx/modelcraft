@@ -41,6 +41,9 @@ pub mod style;
 pub mod subdiv_gpu;
 pub mod trace;
 pub mod view_maps;
+pub mod volume_media;
+#[cfg(test)]
+mod volume_media_tests;
 
 pub use craft_render_core as pathtrace;
 pub use craft_render_gpu as pathtrace_gpu;
