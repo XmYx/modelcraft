@@ -402,6 +402,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     }
                     ConstraintKind::Path { position, follow, loops, .. } => path_rows(app, ui, id, c, *position, *follow, *loops),
                     ConstraintKind::SplineIk { start, stretch, twist, .. } => spline_ik_rows(app, ui, c, *start, *stretch, *twist),
+                    ConstraintKind::Driven { .. } => driven_rows(app, ui, c),
                     ConstraintKind::Shake { .. } => shake_rows(app, ui, c),
                     ConstraintKind::Expression { path, expr } => {
                         ui.horizontal(|ui| {
@@ -428,6 +429,92 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         }
         add_rows(app, ui, id);
     });
+}
+
+/// A driven key's curve: a plot of value against driver value with the driver's current value
+/// marked, and one row per key (driver value, value, remove), plus a key at the current pose.
+fn driven_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
+    let ConstraintKind::Driven { driver, driver_path, path, curve, .. } = &c.kind else { return };
+    let cid = c.id;
+    let keys: Vec<[f64; 2]> = curve.keys.iter().map(|k| [k.t, k.v]).collect();
+    let now = app.doc.scene.attr(*driver, driver_path);
+    driven_plot(ui, c, curve, now);
+    let send = |keys: Vec<[f64; 2]>| RigCommand::SetDrivenKeyCurve { id: cid, keys };
+    let mut change: Option<Vec<[f64; 2]>> = None;
+    for (i, [t, v]) in keys.iter().copied().enumerate() {
+        ui.push_id(("driven key", i), |ui| {
+            ui.horizontal(|ui| {
+                let (mut tt, mut vv) = (t as f32, v as f32);
+                let a = crate::panels::drag(ui, &mut tt, 0.01, -1e6..=1e6, crate::tlf!("{name} key {n} driver value", name = c.name, n = i + 1));
+                let b = crate::panels::drag(ui, &mut vv, 0.1, -1e6..=1e6, crate::tlf!("{name} key {n} value", name = c.name, n = i + 1));
+                for r in [&a, &b] {
+                    // Duplicate driver values are refused by the command; the field keeps the old one.
+                    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                        let mut next = keys.clone();
+                        if let Some(slot) = next.get_mut(i) {
+                            *slot = [f64::from(tt), f64::from(vv)];
+                        }
+                        change = Some(next);
+                    }
+                }
+                let remove = ui.add_enabled(keys.len() > 1, egui::Button::new(crate::tlf!("Remove key {n} of {name}", n = i + 1, name = c.name)));
+                if remove.clicked() {
+                    change = Some(keys.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, p)| *p).collect());
+                }
+            });
+        });
+    }
+    let here = now.zip(app.doc.scene.attr(c.target, path));
+    let r = ui.add_enabled(here.is_some(), egui::Button::new(crate::tlf!("Key {name} at the current pose", name = c.name)));
+    if r.clicked()
+        && let Some((t, v)) = here
+    {
+        let mut next: Vec<[f64; 2]> = keys.iter().copied().filter(|[kt, _]| *kt != t).collect();
+        next.push([t, v]);
+        change = Some(next);
+    }
+    if let Some(keys) = change {
+        app.run(Command::Rig(send(keys)));
+    }
+}
+
+/// The curve of a driven key, drawn; its node is an image named with the key count and range.
+fn driven_plot(ui: &mut egui::Ui, c: &Constraint, curve: &modelcraft_engine::animation::Curve, now: Option<f64>) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(240.0), 90.0), egui::Sense::hover());
+    let (Some((t0, t1)), Some((v0, v1))) = (curve.time_range(), curve.value_range()) else { return };
+    let label = crate::tlf!(
+        "{name} curve: {count} keys, driver {t0} to {t1}, value {v0} to {v1}",
+        name = c.name,
+        count = curve.len(),
+        t0 = t0,
+        t1 = t1,
+        v0 = v0,
+        v1 = v1
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+    let p = ui.painter_at(rect);
+    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Inside);
+    // A little room either side, and a flat curve still gets height.
+    let pad = ((t1 - t0) * 0.1).max(0.5);
+    let (t0, t1) = (t0 - pad, t1 + pad);
+    let vpad = ((v1 - v0) * 0.1).max(0.5);
+    let (v0, v1) = (v0 - vpad, v1 + vpad);
+    let at =
+        |t: f64, v: f64| egui::pos2(rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width(), rect.bottom() - ((v - v0) / (v1 - v0)) as f32 * rect.height());
+    let pts: Vec<egui::Pos2> = (0..=64)
+        .filter_map(|i| {
+            let t = t0 + (t1 - t0) * f64::from(i) / 64.0;
+            curve.eval(t).map(|v| at(t, v))
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, theme::accent())));
+    for k in &curve.keys {
+        p.circle_filled(at(k.t, k.v), 3.0, theme::text());
+    }
+    if let Some(t) = now.filter(|t| t.is_finite()) {
+        let x = at(t.clamp(t0, t1), v0).x;
+        p.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], egui::Stroke::new(1.0, theme::text_dim()));
+    }
 }
 
 /// A shake's settings as the command takes them.

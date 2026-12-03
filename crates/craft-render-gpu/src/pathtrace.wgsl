@@ -52,12 +52,24 @@ struct Params {
     hair: vec4<u32>,          // x: curve sets, y: where their table starts in `words` (hair.wgsl)
     media: vec4<u32>,         // x: media, y: their table in `words`, z: black-body table in `blob`, w: its rows (media.wgsl)
     motion: vec4<u32>,        // x: where the objects' to-previous rows start in `blob`, y: how many
+    // Motion blur: x where the moving triangles' tree starts in `words` (8 words a node), y its
+    // nodes (0: nothing moves), z keys per triangle, w where their keyed rows start in `blob`
+    shutter: vec4<u32>,
+    // x: slot of the first moving triangle in `tris` and `attrs`, y: 1 when the camera moves
+    shutter_info: vec4<u32>,
+    close_origin: vec4<f32>,  // the camera when the shutter closes (`cam_*` is it when it opens)
+    close_right: vec4<f32>,
+    close_up: vec4<f32>,
+    close_forward: vec4<f32>,
     // x: number of this renderer's first sample, y: samples a pixel takes before adaptive
     // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
     sampling: vec4<u32>,
     tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
     visibility: vec4<u32>,    // x: where the objects' [flags, id] pairs start in `words`, y: how many
                               // (0: every object default), z: 1 when some object casts no shadow
+    links: vec4<u32>,         // light linking and groups: x where the per-light words start in
+                              // `words`, y where the per-object link masks start, z how many
+                              // objects have a mask, w how many light groups the film has
     toon: vec4<f32>,          // the cel-shading style (toon.wgsl): bands (0: off), softness, shadow, rim
     toon_lights: vec4<u32>,   // x: where its lights' rows start in `blob` (three each), y: how many, z: object centres, w: how many
 }
@@ -478,11 +490,174 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
 // The two ray queries the kernel makes. Everything above is one implementation of them (BVH
 // traversal in the shader); another backend, such as hardware ray queries, replaces these two.
 fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
-    return intersect(o, d, INF, 0u);
+    let hit = intersect(o, d, INF, 0u);
+    if params.shutter.y == 0u {
+        return hit;
+    }
+    return motion_intersect(o, d, hit, 0u);
 }
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
-    return intersect(o, d, tmax, select(1u, 2u, params.has_cutouts != 0u || params.visibility.z != 0u)).slot != NO_HIT;
+    let mode = select(1u, 2u, params.has_cutouts != 0u || params.visibility.z != 0u);
+    if intersect(o, d, tmax, mode).slot != NO_HIT {
+        return true;
+    }
+    return params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT), mode).slot != NO_HIT;
+}
+
+// ---- motion blur ------------------------------------------------------------------------
+// Triangles that move while the shutter is open have their corners at `params.shutter.z` keys
+// spread over it and move in straight lines between keys; every path is traced at its own
+// moment `g_time` (0: open, 1: closed). They have their own tree (bounding every key) in `words`
+// and six rows per key in `blob` (three corners, three corner normals), in the tree's slot order;
+// in `tris` and `attrs` they follow the still triangles. Mirrors craft-render-bvh's motion module.
+
+var<private> g_time: f32;
+
+// The key before `g_time` and how far towards the next, as (key, fraction).
+fn motion_key() -> vec2<f32> {
+    let segments = f32(max(params.shutter.z, 2u) - 1u);
+    let t = clamp(g_time, 0.0, 1.0) * segments;
+    let k = min(floor(t), segments - 1.0);
+    return vec2<f32>(k, t - k);
+}
+
+fn motion_row(slot: u32, key: u32, row: u32) -> vec3<f32> {
+    return blob[params.shutter.w + (slot * params.shutter.z + key) * 6u + row].xyz;
+}
+
+// Corner (rows 0 to 2) or corner normal (rows 3 to 5) of moving slot `slot` at `g_time`.
+fn motion_at(slot: u32, row: u32) -> vec3<f32> {
+    let k = motion_key();
+    let key = u32(k.x);
+    return mix(motion_row(slot, key, row), motion_row(slot, key + 1u, row), k.y);
+}
+
+fn motion_tri(slot: u32) -> Tri {
+    let p0 = motion_at(slot, 0u);
+    return Tri(p0, 0u, motion_at(slot, 1u) - p0, 0u, motion_at(slot, 2u) - p0, 0u);
+}
+
+// The triangle and the attributes of a hit's slot, moving ones where they are at `g_time`.
+fn hit_tri(slot: u32) -> Tri {
+    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+        return motion_tri(slot - params.shutter_info.x);
+    }
+    return tris[slot];
+}
+
+fn hit_attr(slot: u32) -> Attr {
+    var at = attrs[slot];
+    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+        let m = slot - params.shutter_info.x;
+        at.n0 = motion_at(m, 3u);
+        at.n1 = motion_at(m, 4u);
+        at.n2 = motion_at(m, 5u);
+    }
+    return at;
+}
+
+fn motion_box(index: u32, o: vec3<f32>, inv: vec3<f32>, tmax: f32) -> f32 {
+    let at = params.shutter.x + index * 8u;
+    let lo = vec3<f32>(wordf(at), wordf(at + 1u), wordf(at + 2u));
+    let hi = vec3<f32>(wordf(at + 4u), wordf(at + 5u), wordf(at + 6u));
+    let t0 = (lo - o) * inv;
+    let t1 = (hi - o) * inv;
+    let near = max(max(min(t0.x, t1.x), max(min(t0.y, t1.y), min(t0.z, t1.z))), 0.0);
+    let far = min(min(max(t0.x, t1.x), min(max(t0.y, t1.y), max(t0.z, t1.z))), tmax);
+    if near <= far {
+        return near;
+    }
+    return INF;
+}
+
+// `best` with the moving triangles taken into account: the closest hit (mode 0), any hit (mode 1)
+// or any hit that blocks light (mode 2), at `g_time`.
+fn motion_intersect(o: vec3<f32>, d: vec3<f32>, start: Hit, mode: u32) -> Hit {
+    var best = start;
+    let inv = vec3<f32>(1.0) / d;
+    if motion_box(0u, o, inv, best.t) >= INF {
+        return best;
+    }
+    var stack: array<u32, 64>;
+    var sp = 0u;
+    var at = 0u;
+    for (var guard = 0u; guard < 1048576u; guard++) {
+        let base = params.shutter.x + at * 8u;
+        let a = words[base + 3u];
+        let count = words[base + 7u];
+        var next_node = NO_HIT;
+        if count > 0u {
+            for (var slot = a; slot < a + count; slot++) {
+                let tri = motion_tri(slot);
+                let p = cross(d, tri.e2);
+                let det = dot(tri.e1, p);
+                if det == 0.0 {
+                    continue;
+                }
+                let idet = 1.0 / det;
+                let s = o - tri.p0;
+                let u = dot(s, p) * idet;
+                if !(u >= 0.0 && u <= 1.0) {
+                    continue;
+                }
+                let q = cross(s, tri.e1);
+                let v = dot(d, q) * idet;
+                if !(v >= 0.0 && u + v <= 1.0) {
+                    continue;
+                }
+                let t = dot(tri.e2, q) * idet;
+                if t > 0.0 && t < best.t {
+                    let gslot = params.shutter_info.x + slot;
+                    if mode == 2u && !blocks(gslot, u, v) {
+                        continue;
+                    }
+                    best = Hit(t, u, v, gslot);
+                    if mode != 0u {
+                        return best;
+                    }
+                }
+            }
+        } else {
+            let l = at + 1u;
+            let r = at + a;
+            let tl = motion_box(l, o, inv, best.t);
+            let tr = motion_box(r, o, inv, best.t);
+            if tl < INF && tr < INF {
+                next_node = select(r, l, tl <= tr);
+                if sp < 64u {
+                    stack[sp] = select(l, r, tl <= tr);
+                    sp += 1u;
+                }
+            } else if tl < INF {
+                next_node = l;
+            } else if tr < INF {
+                next_node = r;
+            }
+        }
+        if next_node == NO_HIT {
+            if sp == 0u {
+                break;
+            }
+            sp -= 1u;
+            next_node = stack[sp];
+        }
+        at = next_node;
+    }
+    return best;
+}
+
+// The moment of the shutter a sample is traced at, drawn as craft-render-core's
+// `Sampler::draw_time` does: from a branch of the sample's sequence, leaving the rest unchanged.
+fn draw_time() -> f32 {
+    let seed = s_seed;
+    let dim = s_dim;
+    s_seed = hash_combine(seed ^ 0x3c6ef372u, 0x74696d65u);
+    s_dim = 0u;
+    let t = next2().x;
+    s_seed = seed;
+    s_dim = dim;
+    return t;
 }
 
 fn spawn_origin(p: vec3<f32>, ng: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
@@ -1196,6 +1371,7 @@ struct LightSample {
     radiance: vec3<f32>,
     pdf: f32, // 0 when no sample was produced
     delta: bool,
+    entry: u32,
 }
 
 struct Pick {
@@ -1326,7 +1502,7 @@ fn light_point(entry: u32, p: vec3<f32>, u: vec2<f32>) -> LPoint {
 }
 
 fn sample_light(p: vec3<f32>, pick: f32, u: vec2<f32>) -> LightSample {
-    let out = LightSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0, false);
+    let out = LightSample(vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0, false, 0u);
     let pk = pick_light(p, pick);
     if !(pk.pmf > 0.0) {
         return out;
@@ -1335,7 +1511,7 @@ fn sample_light(p: vec3<f32>, pick: f32, u: vec2<f32>) -> LightSample {
     if !lp.ok {
         return out;
     }
-    return LightSample(lp.wi, lp.distance, lp.contrib * lp.to_solid, pk.pmf * lp.density * lp.to_solid, lp.delta);
+    return LightSample(lp.wi, lp.distance, lp.contrib * lp.to_solid, pk.pmf * lp.density * lp.to_solid, lp.delta, pk.entry);
 }
 
 
@@ -1419,6 +1595,55 @@ fn deposit(c: vec3<f32>, route: u32, share: vec3<f32>) {
     } else {
         f_diffuse += c * share;
         f_specular += c * (vec3<f32>(1.0) - share);
+    }
+}
+
+// ---- light linking and light groups (craft-render-core::scene::LightLinks) ----------------
+
+// A light in no group that reaches every object.
+const NO_INFO: u32 = 0xffffu;
+// The pixel `radiance` is rendering, for the light group images.
+var<private> g_pixel: u32;
+
+// Light entry `entry`'s link bit (low byte; 255: it reaches every object) and light group (next
+// byte; 255: none).
+fn light_info(entry: u32) -> u32 {
+    if (params.links.z == 0u && params.links.w == 0u) || entry >= params.light_count {
+        return NO_INFO;
+    }
+    return words[params.links.x + entry];
+}
+
+// Whether a light with `info` reaches a surface of object `object` (NO_HIT: a point of no object,
+// which every light reaches).
+fn reaches(info: u32, object: u32) -> bool {
+    let bit = info & 0xffu;
+    if bit >= 32u || object >= params.links.z {
+        return true;
+    }
+    return (words[params.links.y + object] & (1u << bit)) == 0u;
+}
+
+// Add `c` to the light group image of the light with `info`. The images follow the pixels in
+// `accum`, one four-float row per pixel and group, eight rows to a `Pixel`; each invocation writes
+// only its own pixel's rows.
+fn deposit_group(c: vec3<f32>, info: u32) {
+    let g = (info >> 8u) & 0xffu;
+    if g >= params.links.w {
+        return;
+    }
+    let k = g_pixel * params.links.w + g;
+    let at = params.size.x * params.size.y + k / 8u;
+    let v = vec4<f32>(c * params.white_balance.rgb, 0.0);
+    switch k % 8u {
+        case 0u: { accum[at].radiance += v; }
+        case 1u: { accum[at].albedo += v; }
+        case 2u: { accum[at].normal += v; }
+        case 3u: { accum[at].motion += v; }
+        case 4u: { accum[at].odd += v; }
+        case 5u: { accum[at].diffuse += v; }
+        case 6u: { accum[at].specular += v; }
+        default: { accum[at].emission += v; }
     }
 }
 
@@ -1604,6 +1829,8 @@ var<private> rs_resv: Resv;
 var<private> rs_killed: bool;
 // The diffuse share of the resampled direct light `restir_direct` last returned.
 var<private> rs_share: vec3<f32>;
+// The light information of the light `restir_direct` last used.
+var<private> rs_info: u32;
 
 fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var o = origin;
@@ -1638,6 +1865,9 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     // when the bounce that led here went over its kind's limit.
     var bounces = vec3<u32>(0u);
     var last = false;
+    // The object of the surface the path last left (light linking); NO_HIT from the camera or a
+    // fibre, which every light reaches.
+    var came_from = NO_HIT;
     loop {
         if depth > params.max_depth {
             break;
@@ -1684,6 +1914,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 let added = min(sanitize(throughput * ms.direct), vec3<f32>(clamp_to));
                 total += added;
                 deposit(added, route, vec3<f32>(1.0));
+                deposit_group(added, ms.info);
+                came_from = NO_HIT;
                 prev_pdf = ms.pdf;
                 if depth >= params.roulette_start {
                     let q = min(max3(throughput), 0.95);
@@ -1724,6 +1956,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             let added = min(sanitize(throughput * step.direct), vec3<f32>(clamp_to));
             total += added;
             deposit(added, route, vec3<f32>(1.0));
+            deposit_group(added, step.info);
+            came_from = NO_HIT;
             if !(step.pdf > 0.0) {
                 break;
             }
@@ -1759,14 +1993,26 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                         w = 0.0;
                     }
                 }
-                var c = sanitize(throughput * sun.rgb * w);
-                if depth > 0u {
-                    c = min(c, vec3<f32>(clamp_to));
+                // Each disk on its own, for linking and groups (`Lights::sun_hits`).
+                for (var i = params.positional; i < params.light_count; i++) {
+                    let l = lights[i];
+                    if l.kind == 6u && l.area > SUN_DISK_MIN {
+                        let cs = dot(d, l.p0);
+                        let info = light_info(i);
+                        if cs > 0.0 && max(1.0 - cs * cs, 0.0) <= l.area * l.area * cs * cs && reaches(info, came_from) {
+                            var c = sanitize(throughput * l.radiance * sun_density(l.area, cs) * w);
+                            if depth > 0u {
+                                c = min(c, vec3<f32>(clamp_to));
+                            }
+                            total += c;
+                            deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
+                            deposit_group(c, info);
+                        }
+                    }
                 }
-                total += c;
-                deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
             }
-            if params.has_env != 0u {
+            let env_info = light_info(params.light_count - 1u);
+            if params.has_env != 0u && reaches(env_info, came_from) {
                 var w = 1.0;
                 if prev_pdf < INF {
                     if params.strategy == 0u {
@@ -1781,11 +2027,12 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 }
                 total += c;
                 deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
+                deposit_group(c, env_info);
             }
             break;
         }
-        let tri = tris[hit.slot];
-        let at = attrs[hit.slot];
+        let tri = hit_tri(hit.slot);
+        let at = hit_attr(hit.slot);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -1838,9 +2085,11 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 continue;
             }
         }
+        let here = bitcast<u32>(at.pad.x);
         if at.light >= 0 {
             let l = lights[u32(at.light)];
-            if front || l.kind == 1u {
+            let info = light_info(u32(at.light));
+            if (front || l.kind == 1u) && reaches(info, came_from) {
                 var w = 1.0;
                 if prev_pdf < INF {
                     if params.strategy == 0u {
@@ -1860,6 +2109,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 }
                 total += c;
                 deposit(c, select(0u, route, depth > 0u), vec3<f32>(1.0));
+                deposit_group(c, info);
             }
         }
         var frame = frame_new(ns);
@@ -1895,15 +2145,18 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         if depth == 0u && rs_active {
             // The first surface's direct light comes from its resampled reservoir.
             rs_share = vec3<f32>(1.0);
-            let c = restir_direct(p, ng, frame, bsdf, transmissive);
+            rs_info = NO_INFO;
+            let c = restir_direct(p, ng, frame, bsdf, transmissive, here);
             let added = min(sanitize(throughput * c), vec3<f32>(clamp_to));
             total += added;
             deposit(added, 3u, rs_share);
+            deposit_group(added, rs_info);
         } else if params.strategy != 2u && params.light_count > 0u {
             let pick = next1();
             let u = next2();
             let ls = sample_light(p, pick, u);
-            if ls.pdf > 0.0 {
+            let info = light_info(ls.entry);
+            if ls.pdf > 0.0 && reaches(info, here) {
                 let wi = to_local(frame, ls.wi);
                 // The shading and the real surface must agree on which side the light is.
                 let side = dot(ls.wi, ng);
@@ -1919,6 +2172,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                         let added = min(sanitize(throughput * fe.rgb * through * ls.radiance * (w / ls.pdf)), vec3<f32>(clamp_to));
                         total += added;
                         deposit(added, select(route, 3u, depth == 0u), share);
+                        deposit_group(added, info);
                     }
                 }
             }
@@ -1954,7 +2208,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 let pick = next1();
                 let u = next2();
                 let ls = sample_light(ex.p, pick, u);
-                if ls.pdf > 0.0 {
+                let info = light_info(ls.entry);
+                if ls.pdf > 0.0 && reaches(info, here) {
                     let c = dot(ls.wi, ex.n);
                     if c > 0.0 && dot(ls.wi, ex.ng) > 0.0 && !occluded(ex.p, ex.ng, ls.wi, ls.distance) {
                         let f = c / PI;
@@ -1967,6 +2222,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                         let added = min(sanitize(throughput * sanitize(through * ls.radiance * (f * w / ls.pdf))), vec3<f32>(clamp_to));
                         total += added;
                         deposit(added, route, vec3<f32>(1.0));
+                        deposit_group(added, info);
                     }
                 }
             }
@@ -2016,6 +2272,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         }
         o = spawn_origin(p, ng, wi);
         d = wi;
+        came_from = here;
         depth += 1u;
     }
     return total;
@@ -2059,11 +2316,22 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
         sy *= f;
     }
     var o = params.cam_origin.xyz;
-    var d = params.cam_forward.xyz;
+    var c_right = params.cam_right.xyz;
+    var c_up = params.cam_up.xyz;
+    var c_forward = params.cam_forward.xyz;
+    if params.shutter_info.y != 0u {
+        // A camera moving while the shutter is open, as PreparedCamera::lerp.
+        let t = clamp(g_time, 0.0, 1.0);
+        o = mix(o, params.close_origin.xyz, t);
+        c_forward = normalize_or(mix(c_forward, params.close_forward.xyz, t), params.cam_forward.xyz);
+        c_right = normalize_or(cross(c_forward, mix(c_up, params.close_up.xyz, t)), params.cam_right.xyz);
+        c_up = cross(c_right, c_forward);
+    }
+    var d = c_forward;
     if params.ortho != 0u {
-        o += params.cam_right.xyz * sx + params.cam_up.xyz * sy;
+        o += c_right * sx + c_up * sy;
     } else {
-        let dir = params.cam_forward.xyz + params.cam_right.xyz * sx + params.cam_up.xyz * sy;
+        let dir = c_forward + c_right * sx + c_up * sy;
         d = normalize(dir);
         if params.cam_up.w > 0.0 {
             let focus = o + dir * params.cam_forward.w;
@@ -2071,7 +2339,7 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
             if params.lens.x >= 3.0 {
                 l = polygon_point(lens, u32(params.lens.x), params.lens.y) * params.cam_up.w;
             }
-            o += params.cam_right.xyz * l.x + params.cam_up.xyz * l.y;
+            o += c_right * l.x + c_up * l.y;
             d = normalize(focus - o);
         }
     }
@@ -2119,6 +2387,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let threshold = bitcast<f32>(params.sampling.z);
     let adaptive = threshold > 0.0;
     let seed = hash_combine(hash_combine(params.seed, px), py);
+    g_pixel = pixel;
     var acc = vec3<f32>(0.0);
     var albedo = vec3<f32>(0.0);
     var normal = vec3<f32>(0.0);
@@ -2150,6 +2419,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if params.z_bits < 32u && (params.z_bits == 0u || s_index < (1u << (32u - params.z_bits))) {
             s_index = (s_index << params.z_bits) | spread_bits(px) | (spread_bits(py) << 1u);
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
+        }
+        g_time = 0.5;
+        if params.shutter.y > 0u || params.shutter_info.y != 0u {
+            g_time = draw_time();
         }
         let jitter = next2();
         let lens = next2();
@@ -2234,6 +2507,7 @@ struct Shd {
     frame: Frame,
     bsdf: Bsdf,
     transmissive: bool,
+    object: u32, // light linking
 }
 
 fn shade_gbuf(g: GBuf) -> Shd {
@@ -2242,8 +2516,8 @@ fn shade_gbuf(g: GBuf) -> Shd {
     if g.slot == RS_NONE {
         return sh;
     }
-    let tri = tris[g.slot];
-    let at = attrs[g.slot];
+    let tri = hit_tri(g.slot);
+    let at = hit_attr(g.slot);
     let bw = 1.0 - g.u - g.v;
     let d = g.dir.xyz;
     let p = tri.p0 + tri.e1 * g.u + tri.e2 * g.v;
@@ -2275,6 +2549,7 @@ fn shade_gbuf(g: GBuf) -> Shd {
     sh.ng = ng;
     sh.frame = frame;
     sh.transmissive = transmissive;
+    sh.object = bitcast<u32>(at.pad.x);
     sh.ok = true;
     return sh;
 }
@@ -2288,8 +2563,8 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
         if hit.slot == NO_HIT {
             return gbuf_empty();
         }
-        let tri = tris[hit.slot];
-        let at = attrs[hit.slot];
+        let tri = hit_tri(hit.slot);
+        let at = hit_attr(hit.slot);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -2341,8 +2616,12 @@ fn rs_eval(s: ptr<function, Shd>, lp: LPoint) -> EvalR {
     return r;
 }
 
-// The target function: luminance of the unshadowed contribution of a point.
-fn rs_target(s: ptr<function, Shd>, lp: LPoint) -> f32 {
+// The target function: luminance of the unshadowed contribution of a point of light `entry` (zero
+// where the light does not reach the surface's object).
+fn rs_target(s: ptr<function, Shd>, entry: u32, lp: LPoint) -> f32 {
+    if !reaches(light_info(entry), (*s).object) {
+        return 0.0;
+    }
     let e = rs_eval(s, lp);
     if !e.ok {
         return 0.0;
@@ -2376,7 +2655,7 @@ fn initial_reservoir(at: ptr<function, Shd>) -> Resv {
         if !lp.ok {
             continue;
         }
-        let t = rs_target(at, lp);
+        let t = rs_target(at, pk.entry, lp);
         let src = pk.pmf * lp.density;
         if !(t > 0.0 && src > 0.0) {
             continue;
@@ -2431,7 +2710,7 @@ fn merger_add(mg: ptr<function, Merger>, at: ptr<function, Shd>, r: Resv, m: f32
     if !lp.ok {
         return;
     }
-    let t = rs_target(at, lp);
+    let t = rs_target(at, r.entry, lp);
     if !(t > 0.0) {
         return;
     }
@@ -2462,7 +2741,7 @@ fn z_domain(sh: ptr<function, Shd>, entry: u32, u: vec2<f32>, known_visible: boo
     if !lp.ok {
         return 0u;
     }
-    if !(rs_target(sh, lp) > 0.0) {
+    if !(rs_target(sh, entry, lp) > 0.0) {
         return 0u;
     }
     if known_visible || rs_visible(sh, lp) {
@@ -2641,9 +2920,13 @@ fn selection_pdf(entry: u32, p: vec3<f32>) -> f32 {
 }
 
 // The direct light of the first surface from its final reservoir (called by `radiance`).
-fn restir_direct(p: vec3<f32>, ng: vec3<f32>, frame: Frame, bsdf: Bsdf, transmissive: bool) -> vec3<f32> {
+fn restir_direct(p: vec3<f32>, ng: vec3<f32>, frame: Frame, bsdf: Bsdf, transmissive: bool, object: u32) -> vec3<f32> {
     let r = rs_resv;
     if r.entry == RS_NONE || !(r.w > 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let info = light_info(r.entry);
+    if !reaches(info, object) {
         return vec3<f32>(0.0);
     }
     let lp = light_point(r.entry, p, vec2<f32>(r.ux, r.uy));
@@ -2669,6 +2952,7 @@ fn restir_direct(p: vec3<f32>, ng: vec3<f32>, frame: Frame, bsdf: Bsdf, transmis
         weight = power_heuristic(source, fe.w);
     }
     rs_share = diffuse_share(e_wide, fe.rgb);
+    rs_info = info;
     return fe.rgb * lp.contrib * (r.w * weight);
 }
 
@@ -2689,6 +2973,7 @@ fn restir_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     rs_active = true;
     rs_killed = false;
     rs_resv = resv[plane * n + i];
+    g_pixel = i;
     let l = radiance(cr.o, cr.d) * params.white_balance.rgb;
     if rs_killed {
         // The kept point is hidden from this pixel: the history it would leave counts for nothing.

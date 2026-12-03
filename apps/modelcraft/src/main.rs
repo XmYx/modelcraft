@@ -123,6 +123,9 @@ mod field_time_ui_tests;
 mod field_ui;
 #[cfg(test)]
 mod field_ui_tests;
+mod focus_pick_ui;
+#[cfg(test)]
+mod focus_pick_ui_tests;
 mod formula_field;
 #[cfg(test)]
 mod formula_field_tests;
@@ -166,6 +169,8 @@ mod keys;
 mod lattice_pick_ui;
 #[cfg(test)]
 mod lattice_pick_ui_tests;
+#[cfg(test)]
+mod light_link_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
 mod links_ui;
@@ -246,12 +251,17 @@ mod pose_ui;
 mod pose_ui_tests;
 mod prefs;
 mod prefs_ui;
+#[cfg(test)]
+mod proc_context_menu_ui_tests;
 mod proc_ui;
 #[cfg(test)]
 mod proc_ui_tests;
 mod procedural_ui;
 #[cfg(test)]
 mod procedural_ui_tests;
+mod projection_paint_ui;
+#[cfg(test)]
+mod projection_paint_ui_tests;
 mod properties_nav;
 #[cfg(test)]
 mod properties_nav_tests;
@@ -403,6 +413,8 @@ mod stage_ui;
 mod stage_ui_tests;
 #[cfg(test)]
 mod tags_ui_tests;
+#[cfg(test)]
+mod template_ui_tests;
 #[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;

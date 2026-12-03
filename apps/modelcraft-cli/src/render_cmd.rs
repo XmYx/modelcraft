@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use modelcraft_engine::Document;
-use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
+use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, MAX_SHUTTER, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
 use modelcraft_render::batch;
 use modelcraft_render::drive::{Plan, drive};
 use modelcraft_render::pathtrace::AdaptiveSampling;
@@ -22,8 +22,9 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     (fire and smoke), mist (a room of fog), fur (a ball of hair),
                                     subsurface (translucent spheres). A .exr
                                     output also holds the feature images (albedo, normal, depth, motion,
-                                    variance, object_id), alpha and the light passes (diffuse, specular,
-                                    emission)
+                                    variance, object_id), alpha, the light passes (diffuse, specular,
+                                    emission) and one layer per light group (light_<group>; see
+                                    set_light_group)
       --width N --height N          image size (default 960×540)
       --samples N                   samples per pixel (default 64)
       --depth N                     bounces (default 12)
@@ -72,8 +73,8 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
                                     and crease angle (default 40; 180: outlines only) that start a line.
                                     A project's saved styles apply unless these options change them
       --passes LIST                 EXR layers to keep: albedo,normal,depth,motion,variance,
-                                    diffuse,specular,emission,object_id,contour or
-                                    none (default all; contour only with --contours)
+                                    diffuse,specular,emission,object_id,light_groups,contour
+                                    or none (default all; contour only with --contours)
       --half                        EXR colour layers as 16-bit floats (half the size; depth stays 32-bit)
       --multipart                   EXR with one part per layer (rgba, albedo, normal, depth, motion, variance, diffuse,
                                     specular, emission, object_id)
@@ -84,6 +85,7 @@ pub const USAGE: &str = "  render <file|builtin:NAME> -o <out.png> [options]
       --min-samples N               samples every pixel takes before it may stop (default 16)
       --time-limit SECONDS          stop at the end of the pass running when this much time has passed
                                     (each frame with --frames); the report says whether it was reached
+      --motion-blur SHUTTER         motion blur: the shutter as a fraction of a frame (0 off, up to 1)
       --buckets SIZE                render the picture in square buckets of SIZE pixels (16 to 4096), one
                                     after another; the same picture as without them
       --bucket-order spiral|rows    the buckets outward from the centre (default) or row by row
@@ -151,6 +153,8 @@ pub struct RenderArgs {
     /// Bucket side in pixels, when the picture renders bucket by bucket.
     pub buckets: Option<u32>,
     pub bucket_order: BucketOrder,
+    /// Motion blur: the shutter as a fraction of a frame (`None` keeps the project's).
+    pub motion_blur: Option<f32>,
     /// Changes to the cel-shading style (a project's saved style is the starting point).
     pub toon: ToonArgs,
     /// Changes to the contour lines.
@@ -267,6 +271,7 @@ impl Default for RenderArgs {
             time_limit: None,
             buckets: None,
             bucket_order: BucketOrder::Spiral,
+            motion_blur: None,
             toon: ToonArgs::default(),
             contours: ContourArgs::default(),
         }
@@ -380,6 +385,12 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
             None => d.bucket_order,
             Some(v) => BucketOrder::from_id(v).ok_or_else(|| format!("--bucket-order: expected spiral or rows, found {v:?}"))?,
         },
+        motion_blur: match number::<f32>(a, "--motion-blur")? {
+            Some(x) if !(x.is_finite() && (0.0..=MAX_SHUTTER).contains(&x)) => {
+                return Err(format!("--motion-blur: expected the shutter as a fraction of a frame, 0 (off) to {MAX_SHUTTER}, found {x}"));
+            }
+            x => x,
+        },
         toon: parse_toon(a)?,
         contours: parse_contours(a)?,
     })
@@ -467,7 +478,8 @@ pub fn parse_frames(a: &[String]) -> Result<Option<(i32, i32, u32)>, String> {
     Ok(Some((first, last, step)))
 }
 
-/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id` (or `none`): the EXR layers to keep.
+/// `--passes albedo,normal,depth,motion,variance,diffuse,specular,emission,object_id,light_groups` (or `none`): the
+/// EXR layers to keep.
 pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     let Some(v) = value(a, "--passes") else { return Ok(None) };
     if v == "none" {
@@ -475,8 +487,9 @@ pub fn parse_passes(a: &[String]) -> Result<Option<Vec<Pass>>, String> {
     }
     v.split(',')
         .map(|p| {
-            Pass::from_id(p.trim())
-                .ok_or_else(|| format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, or none)"))
+            Pass::from_id(p.trim()).ok_or_else(|| {
+                format!("--passes: no pass {p:?} (albedo, normal, depth, motion, variance, diffuse, specular, emission, object_id, light_groups, or none)")
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -569,11 +582,17 @@ pub fn view_and_light(d: &mut Document, args: &RenderArgs) -> Result<(Camera, Li
 /// The path tracer's scene for a document, seen by a camera that frames everything.
 pub fn document_scene(d: &mut Document, args: &RenderArgs) -> Result<Scene, String> {
     let (cam, lighting) = view_and_light(d, args)?;
+    // Motion blur: `--motion-blur` or the project's shutter, around the document's frame.
+    let mut config = d.scene.render.clone();
+    if let Some(s) = args.motion_blur {
+        config.shutter = s;
+    }
     let options = ExportOptions {
         lighting,
         ground: args.ground,
         aspect: args.width.max(1) as f32 / args.height.max(1) as f32,
         scene_camera: !args.no_camera,
+        shutter: config.shutter_interval(d.scene.anim.frame),
         ..ExportOptions::default()
     };
     export_scene(&d.scene, &mut d.eval, &cam, &options).map_err(|e| e.to_string())
@@ -610,6 +629,7 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         buckets: args.buckets.is_some(),
         bucket_size: args.buckets.unwrap_or(d.scene.render.bucket_size),
         bucket_order: args.bucket_order,
+        shutter: args.motion_blur.unwrap_or(d.scene.render.shutter),
         toon: args.toon.over(d.scene.render.toon),
         contours: args.contours.over(d.scene.render.contours),
         ..d.scene.render.clone()
@@ -937,6 +957,7 @@ mod tests {
         let p = |l: &[&str]| parse(&args(l)).map(|a| a.passes);
         assert_eq!(p(&["--passes", "depth,albedo"]), Ok(Some(vec![Pass::Depth, Pass::Albedo])));
         assert_eq!(p(&["--passes", "none"]), Ok(Some(vec![])));
+        assert_eq!(p(&["--passes", "light_groups,emission"]), Ok(Some(vec![Pass::LightGroups, Pass::Emission])));
         assert_eq!(p(&[]), Ok(None));
         assert!(p(&["--passes", "depth,shine"]).is_err());
     }
@@ -995,6 +1016,47 @@ mod tests {
         // A camera that does not exist, a built-in scene and a range with nothing to write are errors.
         assert!(run("scene", out.to_str().unwrap(), &RenderArgs { camera: Some("Nobody".into()), ..small.clone() }, scene).is_err());
         assert!(run("builtin:cornell", out.to_str().unwrap(), &small, |_| Err("not used".into())).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A light group set by command reaches an EXR as a layer of its own, and light linking set by
+    /// command keeps the light off the object.
+    #[test]
+    fn light_groups_and_links_set_by_command_reach_the_exr() {
+        use modelcraft_engine::StageCommand;
+        let dir = std::env::temp_dir().join(format!("modelcraft-light-groups-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = |exclude: bool| {
+            move |_: &str| -> Result<Document, String> {
+                let mut d = Document::new();
+                let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).map_err(|e| e.to_string())?.created[0];
+                let lamp = d
+                    .execute(Command::Stage(StageCommand::AddLight { kind: "point".into(), name: None, parent: None, transform: None }))
+                    .map_err(|e| e.to_string())?
+                    .created[0];
+                d.execute(Command::Stage(StageCommand::SetLightGroup { id: lamp, group: "key".into() })).map_err(|e| e.to_string())?;
+                if exclude {
+                    let cmd: Command =
+                        serde_json::from_str(&format!(r#"{{"cmd":"stage","op":"link_light","id":{},"mode":"exclude","objects":[{}]}}"#, lamp.0, cube.0))
+                            .map_err(|e| e.to_string())?;
+                    d.execute(cmd).map_err(|e| e.to_string())?;
+                }
+                Ok(d)
+            }
+        };
+        let small = RenderArgs { width: 24, height: 16, samples: 4, device: Device::Cpu, passes: Some(vec![Pass::LightGroups]), ..RenderArgs::default() };
+        let key = |exclude: bool| {
+            let out = dir.join(format!("groups-{exclude}.exr"));
+            run("scene", out.to_str().unwrap(), &small, scene(exclude)).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            let part = craft_exr::decode::decode_part(&bytes, 0, &|_| true, &craft_exr::decode::Limits::default()).unwrap();
+            let mut names: Vec<String> = part.channels.iter().map(|c| c.name.clone()).collect();
+            names.sort();
+            assert_eq!(names, ["A", "B", "G", "R", "light_key.B", "light_key.G", "light_key.R"]);
+            part.channels.iter().find(|c| c.name == "light_key.G").unwrap().samples.to_f32().iter().map(|v| f64::from(*v)).sum::<f64>()
+        };
+        assert!(key(false) > 0.0, "the lamp lights the cube and the ground");
+        assert!(key(true) < key(false), "kept off the cube, the lamp adds less");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1135,5 +1197,24 @@ mod tests {
         // An impossible size is an error, not a crash.
         assert!(run("builtin:cornell", out.to_str().unwrap(), &RenderArgs { width: 0, ..small.clone() }, |_| Err("not used".into())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn motion_blur_is_parsed_checked_and_reaches_the_export() {
+        assert_eq!(parse(&args(&[])).unwrap().motion_blur, None);
+        assert_eq!(parse(&args(&["--motion-blur", "0.5"])).unwrap().motion_blur, Some(0.5));
+        for bad in ["-1", "2", "nan", "x"] {
+            assert!(parse(&args(&["--motion-blur", bad])).is_err(), "{bad}");
+        }
+        // A cube sliding along x: with a shutter the exported scene moves, without one it does not.
+        let mut d = Document::new();
+        let cube = d.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
+        d.scene.set_key(cube, "translate.x", 0.0, Some(0.0)).unwrap();
+        d.scene.set_key(cube, "translate.x", 10.0, Some(10.0)).unwrap();
+        d.scene.set_frame(5.0);
+        let small = RenderArgs { width: 32, height: 24, samples: 2, device: Device::Cpu, ..RenderArgs::default() };
+        assert!(document_scene(&mut d, &small).unwrap().motion.is_none());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.5), ..small.clone() }).unwrap().motion.is_some());
+        assert!(document_scene(&mut d, &RenderArgs { motion_blur: Some(0.0), ..small }).unwrap().motion.is_none());
     }
 }

@@ -196,14 +196,16 @@ fn transmittance(sigma: Rgb, t: f32) -> Rgb {
 /// the diffuse exit (already weighted, to be multiplied by the throughput), and the ray it goes on
 /// along with that ray's density (the exit passes all light on, so the weight is one). `None` for
 /// the ray when the direction drawn would cross the real surface back in.
-pub fn leave(scene: &Scene, exit: &Exit, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, Option<(Ray, f32)>) {
+pub fn leave(scene: &Scene, exit: &Exit, receiver: Option<u32>, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, u8, Option<(Ray, f32)>) {
     let frame = Frame::new(exit.n);
     let mut direct = Vec3A::ZERO;
+    let mut group = crate::light::NO_GROUP;
     if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
         let pick = sampler.next1();
         let u = sampler.next2();
         if let Some(ls) = scene.lights.sample(&scene.positions, exit.p, pick, u, cfg.light_sampling)
             && ls.pdf > 0.0
+            && scene.reaches(scene.lights.tag(ls.entry), receiver)
         {
             let cos = ls.wi.dot(exit.n);
             if cos > 0.0 && ls.wi.dot(exit.ng) > 0.0 && !scene.occluded(exit.p, exit.ng, ls.wi, ls.distance) {
@@ -211,13 +213,14 @@ pub fn leave(scene: &Scene, exit: &Exit, sampler: &mut Sampler, cfg: &Integrator
                 let w = if ls.delta || cfg.strategy == Strategy::LightOnly { 1.0 } else { power_heuristic(ls.pdf, f) };
                 let through = if scene.media.is_empty() { Vec3A::ONE } else { medium::transmittance(scene, exit.p, ls.wi, ls.distance, sampler) };
                 direct = sanitize(through * ls.radiance * (f * w / ls.pdf));
+                group = scene.lights.tag(ls.entry).group;
             }
         }
     }
     let local = cosine_hemisphere(sampler.next2());
     let wi = frame.to_world(local);
     let next = (wi.dot(exit.ng) > 0.0 && local.z > 0.0).then(|| (Scene::spawn(exit.p, exit.ng, wi, f32::INFINITY), local.z * INV_PI));
-    (direct, next)
+    (direct, group, next)
 }
 
 #[cfg(test)]
