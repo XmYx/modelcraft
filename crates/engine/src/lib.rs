@@ -15,6 +15,7 @@ pub mod anim;
 pub mod attr_graph;
 #[cfg(test)]
 mod bool_faces_tests;
+pub mod clips;
 pub mod clone_dynamics;
 mod command;
 mod constraints;
@@ -113,6 +114,8 @@ mod attr_graph_tests;
 mod bake_mesh_tests;
 #[cfg(test)]
 mod cage_tests;
+#[cfg(test)]
+mod clips_tests;
 #[cfg(test)]
 mod clone_dynamics_tests;
 #[cfg(test)]
