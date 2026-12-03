@@ -30,8 +30,10 @@ fn each_kind_of_object_is_offered_only_the_procedural_entries_that_apply() {
     let mut h = harness();
     h.run();
     let proc = |a: ProcAction| Action::Proc(a).label();
-    // Nothing selected: none of these.
-    let empty = names(&h);
+    // Nothing selected: the object groups offer none of these (the empty-space menu is the Create
+    // menu, which lists every procedural entry on purpose, so it is not checked here).
+    let empty: Vec<String> =
+        crate::view_menu::object_groups(h.state()).into_iter().flat_map(|(name, items)| name.into_iter().chain(items.into_iter().map(|a| a.label()))).collect();
     assert!(!empty.contains(&tl!("Add Deformer")) && !empty.contains(&proc(ProcAction::TracePaths)), "{empty:?}");
 
     // A mesh: deform it or clone it, nothing a generator or modifier needs.
