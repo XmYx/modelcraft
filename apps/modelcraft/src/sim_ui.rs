@@ -529,7 +529,7 @@ fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &
         ForceKind::Attract => tl!("Pulls toward the object; a negative strength pushes away"),
         ForceKind::Drag => tl!("Slows everything down"),
     };
-    ui.label(RichText::new(hint).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(hint).color(theme::text_dim()).small());
     ui.horizontal(|ui| {
         let name = if f.kind == ForceKind::Wind { tl!("Wind speed") } else { tl!("Strength") };
         drags.push(crate::panels::drag_k(ui, modelcraft_engine::scene::attr::FORCE_STRENGTH, &mut f.strength, 0.05, -10_000.0..=10_000.0, name));
@@ -544,7 +544,7 @@ fn force_fields(ui: &mut egui::Ui, f: &mut ForceSettings, id: ObjectId, drags: &
             drags.push(drag(ui, &mut f.speed, 0.01, 0.0..=1000.0, tl!("Change speed")));
         });
     }
-    ui.label(RichText::new(tl!("Acts on")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("Acts on")).color(theme::text_dim()).small());
     ui.horizontal_wrapped(|ui| {
         discrete |= check(ui, &mut f.affects.particles, tl!("Acts on particles"));
         discrete |= check(ui, &mut f.affects.cloth, tl!("Acts on cloth"));
@@ -618,7 +618,7 @@ fn rigid_fields(ui: &mut egui::Ui, r: &mut RigidSettings, id: ObjectId, owner: u
         drags.push(drag(ui, &mut r.friction, 0.01, 0.0..=10.0, tl!("Friction")));
         drags.push(drag(ui, &mut r.bounciness, 0.01, 0.0..=1.0, tl!("Bounciness")));
     });
-    ui.label(RichText::new(tl!("World: set by the body you bake")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("World: set by the body you bake")).color(theme::text_dim()).small());
     ui.horizontal(|ui| drags.push(drag(ui, &mut r.gravity[1], 0.05, -1000.0..=1000.0, tl!("Gravity Y"))));
     let mut ground = r.ground.is_some();
     if check(ui, &mut ground, tl!("Ground plane")) {
@@ -675,7 +675,7 @@ fn cloth_fields(ui: &mut egui::Ui, c: &mut ClothSettings, id: ObjectId, drags: &
         drags.push(drag(ui, &mut c.wind.turbulence, 0.01, 0.0..=1.0, tl!("Turbulence")));
     });
     ui.horizontal(|ui| drags.push(drag(ui, &mut c.gravity[1], 0.05, -1000.0..=1000.0, tl!("Gravity Y"))));
-    ui.label(RichText::new(crate::tlf!("{count} pinned vertices", count = c.pinned.len())).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(crate::tlf!("{count} pinned vertices", count = c.pinned.len())).color(theme::text_dim()).small());
     let _ = id;
     discrete
 }
@@ -727,7 +727,7 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         drags.push(count(ui, &mut p.capacity, 1..=1_000_000, tl!("Pool size")));
         drags.push(drag(ui, &mut p.size, 0.001, 0.0001..=1000.0, tl!("Particle size")));
     });
-    ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(crate::tlf!("{count} attractors", count = p.attractors.len())).color(theme::text_dim()).small());
     discrete |= combo(
         ui,
         ("sim-color-by", id.0),
@@ -753,7 +753,7 @@ fn particle_fields(ui: &mut egui::Ui, p: &mut ParticleSettings, id: ObjectId, dr
         }
     }
     ui.horizontal(|ui| drags.push(drag(ui, &mut p.size_end, 0.01, 0.0..=100.0, tl!("Size at death"))));
-    ui.label(RichText::new(tl!("Colour and size over life need a bake")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("Colour and size over life need a bake")).color(theme::text_dim()).small());
     discrete
 }
 
@@ -854,7 +854,7 @@ fn kind_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, sim: &SimObj
     let mut drags: Vec<egui::Response> = Vec::new();
     let discrete = match &mut kind {
         SimKind::Cache => {
-            ui.label(RichText::new(tl!("This cache came from a file; delete the simulation to remove it.")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("This cache came from a file; delete the simulation to remove it.")).color(theme::text_dim()).small());
             false
         }
         SimKind::Rigid(r) => {
@@ -991,7 +991,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         None => None,
     });
     let Some(sim_id) = current(app) else {
-        ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::text_dim()));
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for a in [
@@ -1012,7 +1012,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             });
         });
-        ui.label(RichText::new(tl!("Forces act on every simulation:")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Forces act on every simulation:")).color(theme::text_dim()).small());
         ui.horizontal_wrapped(|ui| {
             for k in ForceKind::ALL {
                 let a = SimAction::AddForce(k);
@@ -1024,7 +1024,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         if owner.is_none() {
             ui.label(
                 RichText::new(tl!("Select a mesh first: rigid bodies and cloth drive a mesh; particles can come from any object."))
-                    .color(theme::TEXT_DIM)
+                    .color(theme::text_dim())
                     .small(),
             );
         }
@@ -1060,15 +1060,15 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         let text = crate::tlf!("Baking: frame {done} of {total}", done = done, total = total);
         bar.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, text.clone()));
         ui.ctx().accesskit_node_builder(bar.id, |n| n.set_numeric_value(f64::from(fraction * 100.0)));
-        ui.label(RichText::new(tl!("Escape or Cancel stops it after the current frame")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Escape or Cancel stops it after the current frame")).color(theme::text_dim()).small());
     } else if !matches!(sim.kind, SimKind::Force(_)) {
-        ui.label(RichText::new(cache_line(app, sim_id, &sim)).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(cache_line(app, sim_id, &sim)).color(theme::text_dim()).small());
     }
     ui.add_space(4.0);
     if sim.kind.is_solver() {
         egui::CollapsingHeader::new(tl!("Frames and seed")).default_open(true).show(ui, |ui| timing_fields(app, ui, sim_id, &sim));
     } else if matches!(sim.kind, SimKind::Force(_)) {
-        ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(tl!("Bake the simulations it acts on again to see a change")).color(theme::text_dim()).small());
     }
     // A key scope as in Properties: a keyable setting (a force's strength) gets its key marker.
     egui::CollapsingHeader::new(tl!("Settings")).default_open(true).show(ui, |ui| {
@@ -1087,6 +1087,6 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     let e = app.doc.eval.evaluate(&app.doc.scene, sim_id);
     for err in &e.errors {
-        ui.label(RichText::new(&err.message).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(&err.message).color(theme::text_dim()).small());
     }
 }

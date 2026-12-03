@@ -46,7 +46,7 @@ fn value_text(v: f64) -> String {
 pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     let active = app.doc.scene.variants.active;
     let list: Vec<(u32, String)> = app.doc.scene.variants.list.iter().map(|v| (v.id, v.name.clone())).collect();
-    ui.label(RichText::new(tl!("Switch between versions of the scene. The main scene always comes back exactly.")).color(theme::TEXT_DIM).small());
+    ui.label(RichText::new(tl!("Switch between versions of the scene. The main scene always comes back exactly.")).color(theme::text_dim()).small());
     if ui.radio(active.is_none(), tl!("Main scene")).clicked() && active.is_some() && run(app, VariantCommand::Switch { id: None }) {
         app.status = tl!("Main scene applied");
     }
@@ -68,7 +68,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     });
     let Some(a) = active else {
-        ui.label(RichText::new(tl!("Switch to a variant to override attributes in it.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Switch to a variant to override attributes in it.")).color(theme::text_dim()));
         return;
     };
     ui.separator();
@@ -92,7 +92,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(RichText::new(crate::tlf!("Overrides in {name}", name = current)).strong());
     if let Some(id) = app.active() {
         let who = app.doc.scene.get(id).map(|o| o.name.clone()).unwrap_or_default();
-        ui.label(RichText::new(crate::tlf!("Selected: {name}", name = who)).color(theme::TEXT_DIM));
+        ui.label(RichText::new(crate::tlf!("Selected: {name}", name = who)).color(theme::text_dim()));
         let groups: [(String, Vec<&str>); 5] = [
             (tl!("Override Position"), vec!["translate.x", "translate.y", "translate.z"]),
             (tl!("Override Rotation"), vec!["rotate.x", "rotate.y", "rotate.z"]),
@@ -133,7 +133,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         });
     } else {
-        ui.label(RichText::new(tl!("Select an object to override its values.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("Select an object to override its values.")).color(theme::text_dim()));
     }
     // What the variant overrides now.
     let rows: Vec<(ObjectId, String, f64)> = app
@@ -145,7 +145,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         .unwrap_or_default();
     let total = app.doc.scene.variants.get(a).map_or(0, |v| v.overrides.len());
     if rows.is_empty() {
-        ui.label(RichText::new(tl!("No overrides yet.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No overrides yet.")).color(theme::text_dim()));
     }
     let mut clear: Option<(ObjectId, String)> = None;
     for (object, path, value) in &rows {
@@ -161,7 +161,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         });
     }
     if total > rows.len() {
-        ui.label(RichText::new(crate::tlf!("and {count} more", count = total - rows.len())).color(theme::TEXT_DIM));
+        ui.label(RichText::new(crate::tlf!("and {count} more", count = total - rows.len())).color(theme::text_dim()));
     }
     if let Some((object, path)) = clear {
         run(app, VariantCommand::ClearOverride { object, paths: vec![path] });

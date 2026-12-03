@@ -67,7 +67,7 @@ pub fn open(app: &mut ModelApp) {
 
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.add_sized([150.0, 18.0], egui::Label::new(RichText::new(label).color(theme::TEXT_DIM)));
+        ui.add_sized([150.0, 18.0], egui::Label::new(RichText::new(label).color(theme::text_dim())));
         add(ui);
     });
 }
@@ -75,6 +75,60 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 fn named(ui: &egui::Ui, r: &egui::Response, name: impl Into<String>) {
     let name = name.into();
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
+}
+
+/// The theme and mode ModelCraft shows. "Follow the suite" uses the choice shared by every Craft
+/// app (the ArtCraft theme folder); anything else is ModelCraft's own, kept in its preferences.
+fn appearance(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use craft_theme::{ModeChoice, ThemePair};
+    let mut changed = false;
+    row(ui, &tl!("Theme"), |ui| {
+        let themes = app.look.themes();
+        let current = app.look.app.theme.as_ref().map(|t| t.dark.clone());
+        let name = |id: &craft_theme::ThemeId| themes.iter().find(|(t, _)| t == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.as_str().to_string());
+        let shown = current.as_ref().map(name).unwrap_or_else(|| tl!("Follow the suite"));
+        let r = egui::ComboBox::from_id_salt("pref-theme").selected_text(shown).show_ui(ui, |ui| {
+            let mut pick = current.clone();
+            ui.selectable_value(&mut pick, None, tl!("Follow the suite"));
+            for (id, n) in &themes {
+                ui.selectable_value(&mut pick, Some(id.clone()), n.as_str());
+            }
+            pick
+        });
+        named(ui, &r.response, tl!("Theme"));
+        if let Some(pick) = r.inner
+            && pick != current
+        {
+            app.look.app.theme = pick.map(ThemePair::same);
+            changed = true;
+        }
+    });
+    row(ui, &tl!("Mode"), |ui| {
+        let current = app.look.app.mode;
+        let label = |m: Option<ModeChoice>| match m {
+            None => tl!("Follow the suite"),
+            Some(ModeChoice::System) => tl!("Follow the system"),
+            Some(ModeChoice::Light) => tl!("Light"),
+            Some(ModeChoice::Dark) => tl!("Dark"),
+        };
+        let r = egui::ComboBox::from_id_salt("pref-mode").selected_text(label(current)).show_ui(ui, |ui| {
+            let mut pick = current;
+            for m in [None, Some(ModeChoice::System), Some(ModeChoice::Light), Some(ModeChoice::Dark)] {
+                ui.selectable_value(&mut pick, m, label(m));
+            }
+            pick
+        });
+        named(ui, &r.response, tl!("Mode"));
+        if let Some(pick) = r.inner
+            && pick != current
+        {
+            app.look.app.mode = pick;
+            changed = true;
+        }
+    });
+    if changed {
+        app.set_shown(ui.ctx());
+    }
 }
 
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
@@ -113,7 +167,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                         app.language = pick;
                     }
                     if i18n.languages().len() <= 1 {
-                        ui.label(RichText::new(tl!("No translations in this build")).color(theme::TEXT_DIM).small());
+                        ui.label(RichText::new(tl!("No translations in this build")).color(theme::text_dim()).small());
                     }
                 });
                 row(ui, &tl!("Navigation"), |ui| {
@@ -125,6 +179,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     named(ui, &r.response, tl!("Navigation"));
                 });
             });
+            egui::CollapsingHeader::new(tl!("Appearance")).default_open(true).show(ui, |ui| appearance(app, ui));
             egui::CollapsingHeader::new(tl!("Units")).default_open(false).show(ui, |ui| {
                 row(ui, &tl!("Lengths in"), |ui| {
                     let r = egui::ComboBox::from_id_salt("pref-unit").selected_text(app.unit.label()).show_ui(ui, |ui| {
@@ -134,7 +189,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     });
                     named(ui, &r.response, tl!("Length unit"));
                 });
-                ui.label(RichText::new(tl!("Scenes are stored in metres; the unit changes how lengths read and are typed.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("Scenes are stored in metres; the unit changes how lengths read and are typed.")).color(theme::text_dim()).small());
             });
             egui::CollapsingHeader::new(tl!("Display")).default_open(false).show(ui, |ui| {
                 ui.checkbox(&mut app.show_grid, tl!("Show the ground grid"));
@@ -146,7 +201,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     RichText::new(tl!(
                         "A moving cage then costs one upload a frame instead of a new subdivision; flat shading and a machine without a GPU use the CPU."
                     ))
-                    .color(theme::TEXT_DIM)
+                    .color(theme::text_dim())
                     .small(),
                 );
             });
@@ -174,7 +229,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 });
             });
             egui::CollapsingHeader::new(tl!("Quick Bar")).default_open(false).show(ui, |ui| {
-                ui.label(RichText::new(tl!("Tick the commands that get a button on the Quick Bar.")).color(theme::TEXT_DIM).small());
+                ui.label(RichText::new(tl!("Tick the commands that get a button on the Quick Bar.")).color(theme::text_dim()).small());
                 let f = ui.add(egui::TextEdit::singleline(&mut app.prefs_window.filter).hint_text(tl!("Filter commands")));
                 named(ui, &f, tl!("Filter commands"));
                 let filter = app.prefs_window.filter.to_lowercase();
@@ -191,7 +246,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 let k = ui.button(Action::KeyboardShortcuts.label());
                 if k.clicked() {
-                    app.shortcuts_state = Some(craft_keymap::ui::DialogState::new());
+                    app.shortcuts_state = Some(craft_menu::shortcuts::DialogState::new());
                 }
                 if ui.button(tl!("Close")).clicked() {
                     close = true;

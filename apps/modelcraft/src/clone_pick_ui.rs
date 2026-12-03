@@ -106,7 +106,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
             let w = modifier.clone_weight(c.index);
             if let Some(p) = crate::viewport::to_screen(&cam, rect, world.transform_point3(c.matrix.w_axis.truncate())) {
                 painter.circle_filled(p, 5.0, crate::soft_ui::weight_color(w.max(0.02)));
-                painter.circle_stroke(p, 5.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
+                painter.circle_stroke(p, 5.0, egui::Stroke::new(1.0, theme::text_dim()));
             }
         }
     }
