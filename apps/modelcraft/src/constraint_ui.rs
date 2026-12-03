@@ -254,7 +254,7 @@ struct Draft {
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let list: Vec<Constraint> = app.doc.scene.constraints.of(id).cloned().collect();
     let header = if list.is_empty() { tl!("Constraints") } else { crate::tlf!("Constraints ({count})", count = list.len()) };
-    egui::CollapsingHeader::new(header).id_salt("constraints").default_open(true).show(ui, |ui| {
+    crate::theme::Section::new(header).id_salt("constraints").default_open(true).show(ui, |ui| {
         if list.is_empty() {
             ui.label(
                 RichText::new(tl!("None. Select what to follow, then this object, and pick a constraint from the Rig menu.")).color(theme::text_dim()).small(),
@@ -428,7 +428,7 @@ fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
     }
     let chain = app.doc.scene.ik_chain(c.target, *bones);
     let turned: Vec<ObjectId> = chain.iter().copied().take(chain.len().saturating_sub(1)).collect();
-    egui::CollapsingHeader::new(crate::tlf!("{name}: joint limits ({count})", name = c.name, count = limits.len())).id_salt(("limits", cid)).show(ui, |ui| {
+    crate::theme::Section::new(crate::tlf!("{name}: joint limits ({count})", name = c.name, count = limits.len())).id_salt(("limits", cid)).show(ui, |ui| {
         for j in turned {
             let joint = name_of(app, j);
             let current = limits.iter().find(|l| l.joint == j).copied();

@@ -277,7 +277,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, d: Deformer, 
     let group_box = in_group && lim.whole_group;
     // The box and how far the deformer reaches.
     let mut box_drags: Vec<egui::Response> = Vec::new();
-    egui::CollapsingHeader::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(group_box).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Reach")).id_salt(("deformer-reach", id.0)).default_open(group_box).show(ui, |ui| {
         let modes: Vec<String> = LIMIT_MODES.iter().map(|m| limit_label(m)).collect();
         let cur = LIMIT_MODES.iter().position(|m| *m == lim.mode.name()).unwrap_or(0);
         if let Some(i) = pick(ui, ("deformer-mode", id.0), tl!("Mode"), cur, &modes)

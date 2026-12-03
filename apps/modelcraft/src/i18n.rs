@@ -55,13 +55,12 @@ use craft_fonts_build::EmbeddedFace;
 
 pub static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
-/// Add the craft-fonts faces (if the build embedded any) behind egui's own, as fallbacks for
-/// scripts egui's fonts lack.
+/// The interface fonts: the suite's own (Inter, from craft-ui), then the craft-fonts faces the
+/// build embedded (when it embedded any) as fallbacks for the scripts Inter lacks.
 pub fn install_fonts(ctx: &egui::Context) {
-    if CRAFT_FONTS.is_empty() {
-        return;
-    }
-    let mut fonts = egui::FontDefinitions::default();
+    // The suite's faces first (craft-ui: Inter for interface text, with its SemiBold family), then
+    // the script fallbacks craft-fonts embeds.
+    let mut fonts = craft_ui::fonts::deflated_default_definitions();
     for face in CRAFT_FONTS {
         let name = face.name();
         let mut data = egui::FontData::from_static(face.bytes);
