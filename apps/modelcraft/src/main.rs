@@ -226,6 +226,8 @@ mod reference_image;
 mod reference_image_tests;
 #[cfg(test)]
 mod render_mc3_ui_tests;
+#[cfg(test)]
+mod render_sampling_ui_tests;
 mod render_ui;
 #[cfg(test)]
 mod render_ui_tests;
@@ -277,6 +279,9 @@ mod sculpt_deform_ui_tests;
 mod sculpt_groups_ui;
 #[cfg(test)]
 mod sculpt_holes_ui_tests;
+mod sculpt_insert_ui;
+#[cfg(test)]
+mod sculpt_insert_ui_tests;
 #[cfg(test)]
 mod sculpt_morph_ui_tests;
 #[cfg(test)]
