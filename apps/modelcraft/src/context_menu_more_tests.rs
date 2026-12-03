@@ -114,3 +114,29 @@ fn a_layer_is_hidden_and_a_selection_set_removed_from_their_menus() {
     pick(&mut h, "Remove Set");
     assert!(h.state().doc.scene.sets.is_empty(), "the set is removed from its menu");
 }
+
+#[test]
+fn a_history_row_goes_back_to_its_step_and_a_brush_goes_on_the_quick_bar_from_their_menus() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    palette(&mut h, "Add Sphere");
+    assert_eq!(h.state().doc.scene.len(), 2);
+    let row = h
+        .get_all_by_role(Role::Button)
+        .find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("History step 1:")))
+        .map(|n| n.accesskit_node().label().unwrap_or_default());
+    let row = row.expect("the first history row");
+    open_on_label(&mut h, &row, Key::Menu, false);
+    pick(&mut h, "Go to This Step");
+    assert_eq!(h.state().doc.scene.len(), 1, "back to step 1: the sphere is undone");
+    // A brush button's menu puts its brush on the Quick Bar.
+    h.state_mut().set_workspace(crate::app::Workspace::Sculpt);
+    h.run();
+    h.run();
+    let clay = crate::actions::brush_label(modelcraft_engine::sculpt::BrushKind::Clay);
+    open_on_label(&mut h, &clay, Key::F10, true);
+    pick(&mut h, "Add to the Quick Bar");
+    let id = crate::actions::Action::Brush(modelcraft_engine::sculpt::BrushKind::Clay).id();
+    assert!(h.state().shelf.contains(&id), "{:?}", h.state().shelf);
+}
