@@ -115,8 +115,11 @@ impl ShutterKeys {
             s
         };
         let times: Vec<f64> = (0..SHUTTER_SAMPLES).map(|j| open + (close - open) * j as f64 / (SHUTTER_SAMPLES - 1) as f64).collect();
-        let worlds = times.iter().map(|t| world_matrices(&at(*t))).collect();
-        Some(ShutterKeys { worlds, open: at(open), close: at(close), eval: if render { Evaluator::for_render() } else { Evaluator::new() } })
+        let mut scenes: Vec<Scene> = times.iter().map(|t| at(*t)).collect();
+        let worlds = scenes.iter().map(world_matrices).collect();
+        let close = scenes.pop()?;
+        let open = scenes.into_iter().next()?;
+        Some(ShutterKeys { worlds, open, close, eval: if render { Evaluator::for_render() } else { Evaluator::new() } })
     }
 
     /// Object `id`'s matrix at every sample, or `None` when one is missing.
