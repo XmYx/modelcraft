@@ -1,0 +1,1 @@
+- Volume modeling: Create ▸ Volumes ▸ Mesh to Volume turns a closed mesh into a voxel volume (a signed distance, or fog). Combine two volumes with Volume Boolean, round them off with Smooth Volume, grow or shrink them with Dilate and Erode, roughen them with Volume Noise, and turn the result back into a mesh with Volume to Mesh. Fog volumes render as fog in their own colour.

@@ -72,6 +72,10 @@ pub fn fingerprint(scene: &Scene, settings: &RenderSettings) -> u64 {
     for m in &scene.tri_material {
         h.number(u64::from(*m));
     }
+    // Instanced scenes add their instances' materials (nothing for a scene without instances).
+    for m in &scene.inst_material {
+        h.number(u64::from(*m));
+    }
     // Materials and settings are small and hold only values read from the job; their debug text
     // is exact and the same on every machine.
     h.bytes(format!("{:?}", scene.materials).as_bytes());

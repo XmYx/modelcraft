@@ -155,8 +155,8 @@ fn toon_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             }
             break;
         }
-        let tri = tris[hit.slot];
-        let at = attrs[hit.slot];
+        let tri = hit_tri(hit);
+        let at = hit_attr(hit);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);

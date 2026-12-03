@@ -1,0 +1,1 @@
+- Live detail now works both ways: with **Collapse short edges** (on by default) a stroke also merges edges much shorter than the detail size and turns edges to even out the triangles, keeping borders, UV seams, patches and masked parts. With detail levels, **Collapse to This Level** keeps the level shown so live detail can be used.

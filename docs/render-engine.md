@@ -34,6 +34,14 @@ One engine renders ModelCraft's final pictures and its live preview:
   al. 2020) on the processor and the graphics card.
 - Learned sampling: a hash-grid radiance cache and directional distributions, with roulette and
   splitting by expected contribution (Müller et al. 2017; Rath et al. 2022), on the processor.
+- Geometry in a bounding volume hierarchy (binned surface-area heuristic, optional 8-wide form)
+  shared by the processor and the graphics card. Clones, particles, fur copies and instance
+  objects are render-time instances: each mesh is stored once with its own tree in its own
+  space, and a top-level tree over the instances' boxes moves each ray into the mesh's space
+  (a two-level hierarchy, as in Pharr, Jakob and Humphreys' object instancing). An instance
+  keeps its own transform, material and object (motion and the like work per instance); an
+  emissive mesh is copied per instance instead, since lights are sampled per world triangle.
+  At most 4,194,304 instances; transforms that are not finite or not invertible are skipped.
 - Hair as round-cone curves with the fibre scattering model of Chiang et al. 2016.
 - Denoising without vendor libraries: a variance-guided filter for the preview and a first-order
   regression filter for finals.

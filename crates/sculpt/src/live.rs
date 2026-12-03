@@ -6,6 +6,11 @@
 //! Splitting only ever subdivides: children lie inside their parent, which lets the picking
 //! tree keep its boxes until the stroke ends. Everything is done in index order, so replaying
 //! the stroke gives the same mesh (the crash journal and redo depend on that).
+//!
+//! With [`crate::BrushSettings::live_collapse`] a dab also collapses short edges and flips edges
+//! towards even valences (module `live_tidy`). A collapsed triangle keeps its slot with all
+//! three corners on one vertex ([`is_dead`]) and the vertex it removed stays unused, so indices
+//! never move: the undo record below holds collapses and flips the same way as splits.
 
 use std::collections::HashMap;
 
@@ -53,9 +58,18 @@ pub(crate) struct TopoStart {
     pub changed: HashMap<u32, ([u32; 3], [Vec2; 3])>,
 }
 
+/// True for a triangle slot live detail collapsed away (two or three corners on one vertex).
+/// It is drawn as nothing, skipped by picking and left out of [`SculptMesh::to_poly_mesh`].
+pub fn is_dead(t: &[u32; 3]) -> bool {
+    t[0] == t[1] || t[1] == t[2] || t[0] == t[2]
+}
+
 fn lists_from(tris: &[[u32; 3]], n: usize) -> Adj {
     let mut vtri: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (t, tri) in tris.iter().enumerate() {
+        if is_dead(tri) {
+            continue;
+        }
         for v in tri {
             if let Some(l) = vtri.get_mut(*v as usize) {
                 l.push(t as u32);
@@ -69,7 +83,7 @@ fn lists_from(tris: &[[u32; 3]], n: usize) -> Adj {
     Adj::Lists { nbr, vtri }
 }
 
-fn neighbours_of(v: u32, vtri: &[u32], tris: &[[u32; 3]], out: &mut Vec<u32>) {
+pub(crate) fn neighbours_of(v: u32, vtri: &[u32], tris: &[[u32; 3]], out: &mut Vec<u32>) {
     out.clear();
     for t in vtri {
         if let Some(tri) = tris.get(*t as usize) {
@@ -91,7 +105,9 @@ impl SculptMesh {
         self.topo_rev
     }
 
-    /// The triangles as a mesh (patches and UVs kept), for storing a live-detail sculpt.
+    /// The triangles as a mesh (patches and UVs kept), for storing a live-detail sculpt. Slots
+    /// live detail collapsed away are left out; the vertices they removed stay, unused, so the
+    /// vertex count (and every per-vertex array) still matches.
     pub fn to_poly_mesh(&self) -> Result<PolyMesh, modelcraft_mesh::MeshError> {
         let uv_mode = self.has_uvs();
         let polys = self
@@ -99,6 +115,7 @@ impl SculptMesh {
             .iter()
             .zip(&self.tri_patch)
             .enumerate()
+            .filter(|(_, (t, _))| !is_dead(t))
             .map(|(i, (t, p))| {
                 let mut poly = Polygon::new(t.to_vec());
                 poly.patch = *p;
@@ -127,12 +144,22 @@ impl SculptMesh {
         }
     }
 
+    /// Growable adjacency, and the stroke's topology record started.
+    pub(crate) fn begin_topology(&mut self, st: &mut StrokeState) {
+        self.make_live();
+        if st.topo.is_none() {
+            st.topo = Some(TopoStart { verts: self.positions.len(), tris: self.tris.len(), changed: HashMap::new() });
+        }
+    }
+
     /// After triangles or vertices were replaced wholesale (undo, redo): rebuild everything
     /// derived from them.
     pub(crate) fn rebuild_topology(&mut self) {
         let n = self.positions.len();
         self.adj = lists_from(&self.tris, n);
         self.bvh = Bvh::build(&self.positions, &self.tris);
+        self.dead_tris = self.tris.iter().filter(|t| is_dead(t)).count();
+        self.dirty_tris = vec![true; self.tris.len().div_ceil(crate::CHUNK)];
         self.drift = 0.0;
         self.stamp = vec![0; n];
         self.stamp_gen = 0;
@@ -169,10 +196,7 @@ impl SculptMesh {
         }
         let edge = edge.max(radius / FINEST_PER_RADIUS).max(1e-6);
         let (e2, r2) = (edge * edge, radius * radius);
-        self.make_live();
-        if st.topo.is_none() {
-            st.topo = Some(TopoStart { verts: self.positions.len(), tris: self.tris.len(), changed: HashMap::new() });
-        }
+        self.begin_topology(st);
         let mut any = false;
         let mut cand: Vec<u32> = Vec::new();
         for _ in 0..ROUNDS {
@@ -184,6 +208,9 @@ impl SculptMesh {
             let mut split: Vec<(u32, u32)> = Vec::new();
             for t in &cand {
                 let Some(tri) = self.tris.get(*t as usize).copied() else { continue };
+                if is_dead(&tri) {
+                    continue;
+                }
                 for c in 0..3 {
                     let (a, b) = (tri[c], tri[(c + 1) % 3]);
                     let (Some(pa), Some(pb)) = (self.positions.get(a as usize).copied(), self.positions.get(b as usize).copied()) else { continue };
@@ -268,6 +295,7 @@ impl SculptMesh {
                         self.bvh.add_child(t, id);
                         id
                     };
+                    self.mark_tri_dirty(id);
                     if let Adj::Lists { vtri, .. } = &mut self.adj {
                         for v in child {
                             if let Some(l) = vtri.get_mut(*v as usize) {

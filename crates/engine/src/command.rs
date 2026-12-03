@@ -38,6 +38,9 @@ pub enum MaskOp {
 pub enum DetailOp {
     Up,
     Down,
+    /// Keep the level shown as the mesh being sculpted and drop the others (live detail needs
+    /// one level). JSON `"flatten"`.
+    Flatten,
     /// Find the lower levels under a dense mesh of quads that came from subdividing: the mesh
     /// becomes the top level, the coarse ones below it (see `modelcraft_sculpt::reconstruct`).
     Reconstruct,
@@ -387,7 +390,10 @@ pub enum Command {
     /// `crease_angle` degrees, or marked hard), its borders and the guide edges `guides` (edge
     /// numbers of the evaluated mesh). It aims for `target_faces` faces, or for edges of
     /// `edge_length` when `target_faces` is 0; `symmetry` makes the result mirror-symmetric across
-    /// the object's X = 0 plane. The source stays as it is.
+    /// the object's X = 0 plane. `density` scales the edge length by region (from the sculpt
+    /// mask, the vertex colours' lightness or one weight a vertex), and the curves of the spline
+    /// objects `guide_splines`, projected onto the surface, become edge loops too. The source
+    /// stays as it is. See [`crate::quad_remesh`].
     QuadRemesh {
         id: ObjectId,
         #[serde(default = "default_quad_faces")]
@@ -400,6 +406,10 @@ pub enum Command {
         guides: Vec<u32>,
         #[serde(default)]
         symmetry: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        density: Option<modelcraft_ops::quad_remesh::DensitySpec>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guide_splines: Vec<ObjectId>,
     },
     /// Extrude the faces `faces` of the mesh object `id` along the spline object `spline` (its
     /// first curve, as placed in the scene): the curve is taken into the mesh's space, its start
@@ -547,6 +557,9 @@ pub enum Command {
     /// Boolean parts: `{"cmd":"live_bool","op":"group","ids":[3,4]}`
     /// ([`crate::live_bool::LiveBoolCommand`]).
     LiveBool(crate::live_bool::LiveBoolCommand),
+    /// Volume modeling: `{"cmd":"volume","op":"from_mesh","id":3,"voxel":0.05}`
+    /// ([`crate::volume::VolumeCommand`]).
+    Volume(crate::volume::VolumeCommand),
     /// Mesh parts and arrangement: `{"cmd":"parts","op":"separate","id":3}`
     /// ([`crate::parts::PartsCommand`]).
     Parts(crate::parts::PartsCommand),
@@ -688,7 +701,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("import", "Import a glTF, GLB, OBJ, STL, PLY, FBX or 3MF file: path, up? (auto, y, z), scale? (metres per file unit)"),
     ("begin_sculpt", "Start sculpting a mesh object: id"),
     ("end_sculpt", "Stop sculpting"),
-    ("sculpt_stroke", "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, symmetry?: {x, y, z, radial?, topo?}}, dabs}"),
+    (
+        "sculpt_stroke",
+        "Apply a brush stroke: id, stroke {brush {…, live_detail?: edge length, live_collapse?: bool, symmetry?: {x, y, z, radial?, topo?}}, dabs}",
+    ),
     ("sculpt_mask", "Change the mask: id, op (clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}})"),
     ("sculpt_groups", "Make patches while sculpting: id, op ({by_normal: {angle}}, by_uv_island, by_part, from_mask)"),
     (
@@ -703,7 +719,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sculpt_extract", "New object from the masked faces as a closed shell: id, thickness"),
     (
         "quad_remesh",
-        "New object: the surface rebuilt as quads following its shape, creases and guide edges: id, target_faces? (2000), edge_length? (used when target_faces is 0), crease_angle? (35 degrees), guides? (edges), symmetry? (across X = 0)",
+        "New object: the surface rebuilt as quads following its shape, creases, guide edges and guide splines: id, target_faces? (2000), edge_length? (used when target_faces is 0), crease_angle? (35 degrees), guides? (edges), symmetry? (across X = 0), density? {source (mask, vertex_color, weights), weights? (one a vertex, 0..1), strength? (0..1, 1), invert?, range? (1..4, 2)}, guide_splines? (spline objects)",
     ),
     (
         "transfer_attributes",
@@ -730,7 +746,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "sculpt_detail",
-        "Step up or down a detail level, keeping the sculpted detail, or reconstruct the levels under a dense quad mesh: id, op (up, down, reconstruct)",
+        "Step up or down a detail level, keeping the sculpted detail, keep only the level shown, or reconstruct the levels under a dense quad mesh: id, op (up, down, flatten, reconstruct)",
+    ),
+    (
+        "volume",
+        "Volume modeling, op: from_mesh (id, voxel, mode? sdf/fog, band?, fill?), boolean (a, b, blend union/subtract/intersect, smooth?), smooth (id, filter? gaussian/mean, iterations?), offset (id, distance: dilate, negative erodes), noise (id, amplitude, frequency?, octaves?, seed?), to_mesh (id, iso?, adaptivity?), set (id, iso?, density?, color?, adaptivity?, voxel?, mode?)",
     ),
     (
         "live_bool",
@@ -805,6 +825,7 @@ impl Command {
             Command::SculptMask { .. } => "Mask".into(),
             Command::SculptDetail { op: DetailOp::Up, .. } => "Detail level up".into(),
             Command::SculptDetail { op: DetailOp::Down, .. } => "Detail level down".into(),
+            Command::SculptDetail { op: DetailOp::Flatten, .. } => "Collapse to this level".into(),
             Command::SculptDetail { op: DetailOp::Reconstruct, .. } => "Reconstruct lower levels".into(),
             Command::SculptShape { op, .. } => match op {
                 ShapeOp::Add { .. } => "Add shape layer",
@@ -868,6 +889,7 @@ impl Command {
             Command::Sim(c) => c.label(),
             Command::Procedural(c) => c.label(),
             Command::LiveBool(c) => c.label(),
+            Command::Volume(c) => c.label(),
             Command::Parts(c) => c.label(),
             Command::Retopo(c) => c.label(),
             Command::Stage(c) => c.label(),

@@ -6,6 +6,7 @@
 //! rig when it has none. The camera is the scene's render camera object, else the viewport's.
 //! The path tracer itself lives in the UI-free `craft-render-*` crates.
 
+use craft_render_core::bvh::instance::MAX_INSTANCES;
 use craft_render_core::shapes::{disk, quad, uv_sphere};
 use craft_render_core::sky::Sky;
 use craft_render_core::texture::{Image, Kind, Limits, srgb_to_linear};
@@ -51,6 +52,11 @@ pub struct ExportOptions {
     /// World matrices of the objects in the previous frame ([`world_matrices`]), for the motion
     /// image: an object whose matrix changed is given its motion. `None`: nothing moved.
     pub previous_world: Option<Arc<std::collections::HashMap<ObjectId, Mat4>>>,
+    /// Height of the picture in pixels: render-time displacement sizes its triangles in pixels.
+    pub picture_height: u32,
+    /// Most displaced triangles in the render (each instance counted); more detail than this is
+    /// reduced and reported ([`crate::displace::DisplacementReport`]).
+    pub max_displaced_triangles: usize,
     /// Motion blur: the frames (fractional) at which the shutter opens and closes
     /// ([`modelcraft_scene::stage::RenderConfig::shutter_interval`]). The scene itself is the one
     /// at the frame rendered. `None`: no motion blur.
@@ -66,6 +72,8 @@ impl Default for ExportOptions {
             aspect: 16.0 / 9.0,
             scene_camera: true,
             previous_world: None,
+            picture_height: 1080,
+            max_displaced_triangles: crate::displace::MAX_TOTAL_TRIANGLES,
             shutter: None,
         }
     }
@@ -702,6 +710,8 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Instance { .. }
                 )
             ) || scene.is_particles(*id)
+                // A signed-distance volume renders as its surface (fog renders as a medium).
+                || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Volume { volume }) if volume.class() == modelcraft_ops::sparse_volume::GridClass::Sdf)
                 // A clone generator moving its source's own pieces makes a mesh, not instances.
                 || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { cloner, .. }) if cloner.moves_pieces())
         })
@@ -847,18 +857,96 @@ pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, option
 /// [`export_scene`] without the last step: the returned builder still has to build its
 /// acceleration structure, which a caller can do on another thread.
 pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<SceneBuilder, SceneError> {
+    let (b, report) = export_builder_report(scene, eval, camera, options)?;
+    if report.cap_hit() {
+        log::warn!("render-time displacement reduced to stay under the triangle cap: {}", report.capped.join(", "));
+    }
+    Ok(b)
+}
+
+/// The height map a displaced material reads: the painted height when the object has one, else
+/// the material's own height map (a linked `.mcmat`'s, set as its bump). The flag says the map
+/// is the bump, which a displaced surface must then drop so its relief is not counted twice.
+fn displacement_height(b: &SceneBuilder, painted: Option<Image>, converted: &TraceMaterial) -> Option<(Image, bool)> {
+    if let Some(image) = painted {
+        return Some((image, false));
+    }
+    converted.bump_texture.and_then(|t| b.texture(t)).cloned().map(|image| (image, true))
+}
+
+/// The triangles of `mesh` for the path tracer, displaced when `material` asks for it and has a
+/// height map. `world` is the placement the detail is measured at, `copies` how many times the
+/// result is placed (instances), both counted against the render's displacement budget.
+/// Returns whether the surface was displaced.
+fn displaced_surface(
+    data: MeshData,
+    name: &str,
+    material: &modelcraft_scene::Material,
+    height: Option<&Image>,
+    view: &crate::displace::View,
+    world: Mat4,
+    copies: usize,
+    options: &ExportOptions,
+    report: &mut crate::displace::DisplacementReport,
+) -> (MeshData, bool) {
+    let settings = material.displacement.sanitized();
+    if !settings.on {
+        return (data, false);
+    }
+    let Some(height) = height else {
+        report.skipped.push(name.to_string());
+        return (data, false);
+    };
+    let copies = copies.max(1);
+    let remaining = options.max_displaced_triangles.saturating_sub(report.triangles);
+    let budget = (remaining / copies).min(crate::displace::MAX_OBJECT_TRIANGLES);
+    match crate::displace::displace(&data, height, &settings, view, world, budget) {
+        Some(d) => {
+            report.objects += 1;
+            report.triangles = report.triangles.saturating_add(d.mesh.indices.len().saturating_mul(copies));
+            if d.capped {
+                report.capped.push(name.to_string());
+            }
+            (d.mesh, true)
+        }
+        None => {
+            report.skipped.push(name.to_string());
+            (data, false)
+        }
+    }
+}
+
+/// [`export_builder`], also saying what render-time displacement did (objects displaced,
+/// triangles made, objects whose detail the triangle caps reduced).
+pub fn export_builder_report(
+    scene: &Scene,
+    eval: &mut Evaluator,
+    camera: &Camera,
+    options: &ExportOptions,
+) -> Result<(SceneBuilder, crate::displace::DisplacementReport), SceneError> {
     // Smooth cages with their own render levels evaluate apart from the viewport's cache.
     if scene.has_render_levels() && !eval.is_render() {
-        return export_builder(scene, &mut Evaluator::for_render(), camera, options);
+        return export_builder_report(scene, &mut Evaluator::for_render(), camera, options);
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
+    let meshes: Vec<(ObjectId, Arc<PolyMesh>)> = renderable(scene).into_iter().map(|id| (id, eval.evaluate(scene, id).mesh)).collect();
+    // A mesh several objects show (an object and its instance objects) is stored once and placed
+    // by render-time instances; a mesh only one object shows is copied into the world as before.
+    // An object that moves while the shutter is open is always a copy with its keys (instances
+    // carry no motion keys).
+    let mut users: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for (_, mesh) in &meshes {
+        *users.entry(Arc::as_ptr(mesh) as usize).or_default() += 1;
+    }
+    let mut shared: std::collections::HashMap<usize, (craft_render_core::MeshHandle, u32)> = std::collections::HashMap::new();
+    let mut report = crate::displace::DisplacementReport::default();
+    let view = crate::displace::View::new(&export_camera(scene, camera, options), options.picture_height);
     let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval.is_render(), open, close));
     // The render objects each scene object became, for light linking.
     let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
-    for id in renderable(scene) {
+    for (id, mesh) in meshes {
         let Some(object) = scene.get(id) else { continue };
-        let mesh = eval.evaluate(scene, id).mesh;
         if mesh.face_count() == 0 {
             continue;
         }
@@ -866,19 +954,71 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         // One mesh per surface-material slot painted on it, each with its slot's material. All of
         // an object's parts take one object ID, the first part's, so the ID pass shows one object.
         // Motion blur keys each part; a deformation is blurred only on an object of one part (a
-        // part's triangles cannot be matched against the whole shape at the shutter's ends).
-        let parts = slot_parts(&mesh, trace_mesh(&mesh));
+        // part's triangles cannot be matched against the whole shape at the shutter's ends), and
+        // not on a displaced part (its triangles are not the shape's either).
+        // Each part is displaced by its own slot's settings and height map.
+        // A mesh of one part that several objects show is stored once and placed by instances
+        // unless it moves (instances carry no motion keys) or is displaced (displacement is made
+        // for each object's own placement); anything else is copied.
+        let key = Arc::as_ptr(&mesh) as usize;
+        let users_of = users.get(&key).copied().unwrap_or(0);
+        // Without a shutter nothing moves: a mesh already stored is placed without converting it
+        // again, with the material of the slot it was stored for, when this object displaces
+        // nothing.
+        let undisplaced = !mesh.has_materials() && !object.material.displacement.on;
+        let stored = if shutter.is_none() && users_of > 1 && undisplaced { shared.get(&key).copied() } else { None };
+        let parts = match stored {
+            Some((_, slot)) => vec![(slot, None)],
+            None => slot_parts(&mesh, trace_mesh(&mesh)).into_iter().map(|(slot, part)| (slot, Some(part))).collect(),
+        };
         let whole = parts.len() == 1;
+        let is_shared = whole && users_of > 1;
         let mut first: Option<u32> = None;
         for (slot, part) in parts {
+            let slot_material = object.slot_material(slot);
             let mut converted = full_slot_material(object, slot, options, &mut b);
+            let displaces = slot_material.displacement.on;
+            let mut painted = None;
             // Texture paint layers lie over every region's material.
             if let Some(paint) = scene.paint(id) {
-                crate::paint_maps::apply(paint, object.slot_material(slot), &mut b, &mut converted);
+                crate::paint_maps::apply(paint, slot_material, &mut b, &mut converted);
+                if displaces {
+                    painted = crate::paint_maps::height(paint, slot_material);
+                }
+            }
+            let height = if displaces { displacement_height(&b, painted, &converted) } else { None };
+            let (data, displaced) = match part {
+                Some(part) => {
+                    let (d, displaced) =
+                        displaced_surface(part, &object.name, slot_material, height.as_ref().map(|h| &h.0), &view, world, 1, options, &mut report);
+                    (Some(d), displaced)
+                }
+                None => (None, false),
+            };
+            if displaced && height.as_ref().is_some_and(|h| h.1) {
+                converted.bump_texture = None;
             }
             let material = b.add_material(converted)?;
-            let keys = shutter.as_mut().and_then(|k| k.keys(id, &part, Mat4::IDENTITY, mesh.bounds(), whole));
-            let added = add_keyed(&mut b, &part, world, keys.as_deref(), material)?;
+            let added = match (stored, data) {
+                (Some((handle, _)), _) => b.add_instance(handle, world, material)?,
+                (None, Some(data)) => {
+                    let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, Mat4::IDENTITY, mesh.bounds(), whole && !displaced));
+                    if keys.is_some() || !is_shared || displaced {
+                        add_keyed(&mut b, &data, world, keys.as_deref(), material)?
+                    } else {
+                        let handle = match shared.get(&key) {
+                            Some((h, _)) => *h,
+                            None => {
+                                let h = b.add_shared_mesh(&data)?;
+                                shared.insert(key, (h, slot));
+                                h
+                            }
+                        };
+                        b.add_instance(handle, world, material)?
+                    }
+                }
+                (None, None) => continue,
+            };
             objects.entry(id).or_default().push(added);
             let id_of_first = *first.get_or_insert(added);
             apply_render_tag(&mut b, scene, id, added, id_of_first.saturating_add(1));
@@ -898,7 +1038,14 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
         }
     }
-    // Clones and particles: the one source mesh placed once per instance.
+    // Fog volume objects: their voxels as media, the same sparse blocks the smoke uses.
+    for (id, medium) in crate::volume_media::volume_media(scene) {
+        if let Err(e) = b.add_medium(&medium) {
+            log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
+        }
+    }
+    // Clones and particles: the one source mesh stored once and placed by a render-time instance
+    // per clone (each its own object, for motion and the like).
     for id in instanced(scene) {
         if as_media.contains(&id) {
             continue;
@@ -912,24 +1059,37 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let owner = inst.source_object.and_then(|s| scene.get(s)).unwrap_or(object);
         // Linked maps and graphs too, as for any object; a tint scales the colour (or the
         // colour map) the way the viewport does.
-        let converted = full_material(owner, options, &mut b);
-        let material = b.add_material(converted.clone())?;
+        let mut converted = full_material(owner, options, &mut b);
+        let clones = inst.clones.instances.len();
+        if b.instance_count().saturating_add(clones) > MAX_INSTANCES {
+            log::warn!("{}: its {clones} clones would take the render past {MAX_INSTANCES} instances; the render stops here", object.name);
+            return Err(SceneError::TooManyInstances);
+        }
+        // The source mesh (displaced once, as detailed as the nearest copy needs) is stored once,
+        // when the first clone that stays still needs it; clones that move while the shutter is
+        // open are copies with their keys (instances carry none).
+        let mut source: Option<craft_render_core::MeshHandle> = None;
         // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
         let mut first_clone: Option<u32> = None;
-        let data = trace_mesh(&inst.source);
-        // Each clone is still a copy of its source here (until the path tracer instances them):
-        // refuse a generator that cannot fit before copying any of it, and say which one.
-        let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
-        if b.triangle_count().saturating_add(copies) > craft_render_core::scene::MAX_TRIANGLES {
-            log::warn!(
-                "{}: {} clones of {} triangles are too many for the path tracer until it renders clones as instances; use fewer clones or a lighter source",
-                object.name,
-                inst.clones.instances.len(),
-                inst.source.triangle_count()
-            );
-            return Err(SceneError::TooManyTriangles);
-        }
         let world = scene.world_matrix(id);
+        // Displacement is made once for the source, as detailed as the nearest copy needs.
+        let height = if owner.material.displacement.on { displacement_height(&b, None, &converted) } else { None };
+        let nearest = if height.is_some() { nearest_placement(&view, &inst.source, world, &inst.clones.instances) } else { world };
+        let (data, displaced) = displaced_surface(
+            trace_mesh(&inst.source),
+            &owner.name,
+            &owner.material,
+            height.as_ref().map(|h| &h.0),
+            &view,
+            nearest,
+            inst.clones.instances.len(),
+            options,
+            &mut report,
+        );
+        if displaced && height.as_ref().is_some_and(|h| h.1) {
+            converted.bump_texture = None;
+        }
+        let material = b.add_material(converted.clone())?;
         let bounds = inst.source.bounds();
         // Particles drawn as cards turn to face the render camera.
         let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
@@ -960,7 +1120,20 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             });
             let placed = world * c.matrix;
             let placed = turn.map_or(placed, |t| modelcraft_scene::sim::facing(placed, t));
-            let object = add_keyed(&mut b, &data, placed, keys.as_deref(), m)?;
+            let object = if keys.is_some() {
+                add_keyed(&mut b, &data, placed, keys.as_deref(), m).inspect_err(|e| log::warn!("{}: its clones cannot all be rendered: {e}", object.name))?
+            } else {
+                let handle = match source {
+                    Some(h) => h,
+                    None => {
+                        let h = b.add_shared_mesh(&data).inspect_err(|e| log::warn!("{}: its source mesh cannot be added to the render: {e}", object.name))?;
+                        source = Some(h);
+                        h
+                    }
+                };
+                // An emissive source is copied per clone (lights are sampled per world triangle).
+                b.add_instance(handle, placed, m).inspect_err(|e| log::warn!("{}: its clones cannot all be rendered: {e}", object.name))?
+            };
             objects.entry(id).or_default().push(object);
             let shared = *first_clone.get_or_insert(object.saturating_add(1));
             apply_render_tag(&mut b, scene, id, object, shared);
@@ -1017,7 +1190,23 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     if let Some(k) = &shutter {
         b.set_shutter_cameras(export_camera(&k.open, camera, options), export_camera(&k.close, camera, options));
     }
-    Ok(b)
+    Ok((b, report))
+}
+
+/// The placement of the instance of `source` nearest the camera (its bounds' centre), which
+/// sets the detail every copy of a displaced source gets.
+fn nearest_placement(view: &crate::displace::View, source: &PolyMesh, world: Mat4, instances: &[modelcraft_scene::CloneInstance]) -> Mat4 {
+    let (lo, hi) = source.bounds();
+    let centre = (lo + hi) * 0.5;
+    let mut best = (f32::INFINITY, world);
+    for c in instances {
+        let m = world * c.matrix;
+        let d = view.distance(m.transform_point3(centre));
+        if d < best.0 {
+            best = (d, m);
+        }
+    }
+    best.1
 }
 
 /// The camera an export with `options` looks through: the scene's render camera when the options
@@ -1407,10 +1596,76 @@ mod tests {
         let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         let per = trace_mesh(&modelcraft_scene::sim::particle_sphere()).indices.len();
         assert_eq!(t.triangle_count(), 3 * per, "three live particles, each a sphere");
+        assert_eq!((t.instance_count(), t.stored_triangle_count()), (3, per), "the sphere is stored once and placed three times");
         assert_eq!(t.materials.len(), 1);
         // Hidden, they are gone.
         s.edit(id).unwrap().visible = false;
         assert_eq!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().triangle_count(), 0);
+    }
+
+    /// With motion blur, the clones of a generator that moves while the shutter is open are keyed
+    /// copies (instances carry no motion keys) and blur; a still generator's clones stay instances.
+    #[test]
+    fn moving_clones_are_keyed_copies_and_still_clones_stay_instances() {
+        use modelcraft_scene::Cloner;
+        let mut s = Scene::new();
+        let generator = |s: &mut Scene, name: &str, z: f32| {
+            let g = s.add(name, ObjectKind::Cloner { cloner: Cloner::default_of("linear").unwrap(), target: None }, None).unwrap();
+            s.edit(g).unwrap().transform.translation = Vec3::new(0.0, 0.0, z);
+            s.add(
+                "Box",
+                ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] },
+                Some(g),
+            )
+            .unwrap();
+            g
+        };
+        let moving = generator(&mut s, "Moving", 0.0);
+        generator(&mut s, "Still", 4.0);
+        s.set_key(moving, "translate.x", 0.0, Some(0.0)).unwrap();
+        s.set_key(moving, "translate.x", 10.0, Some(10.0)).unwrap();
+        s.set_frame(5.0);
+        let opts = |shutter| ExportOptions { ground: false, lighting: Lighting::Sky(Vec3::ONE), shutter, ..ExportOptions::default() };
+        let export = |s: &Scene, shutter| export_scene(s, &mut Evaluator::new(), &Camera::default(), &opts(shutter)).unwrap();
+        // Without a shutter every clone of both generators is an instance of its box.
+        let plain = export(&s, None);
+        assert!(plain.motion.is_none());
+        let clones = plain.instance_count() / 2;
+        assert!(clones > 0 && plain.instance_count() == 2 * clones, "{}", plain.instance_count());
+        // With one, the moving generator's clones become keyed copies; the still ones stay instances.
+        let blurred = export(&s, Some((4.5, 5.5)));
+        assert_eq!(blurred.instance_count(), clones, "only the still generator's clones are instances");
+        let m = blurred.motion.as_ref().expect("the moving clones are keyed");
+        assert_eq!(m.tris.len(), 12 * clones, "every moving clone is a keyed copy of the box");
+        assert_eq!(blurred.triangle_count(), plain.triangle_count(), "the same triangles either way");
+        for slot in 0..m.bvh.triangle_count() {
+            let (a, b) = (m.bvh.corners_at(slot, 0.0).unwrap(), m.bvh.corners_at(slot, 1.0).unwrap());
+            assert!((b[0] - a[0]).x > 0.1, "the clone travels along x while the shutter is open");
+        }
+        // Both kinds render together.
+        let film = render_image(Arc::new(blurred), RenderSettings { width: 24, height: 24, ..RenderSettings::default() }, 2).unwrap();
+        assert!(mean_rgb(&film.mean()).iter().all(|c| c.is_finite()));
+    }
+
+    /// Instance objects share their master's mesh at render time; each keeps its own material
+    /// and object, and the picture is the one copies would give.
+    #[test]
+    fn instance_objects_share_their_masters_mesh() {
+        let mut s = cube_scene();
+        let cube = s.tree_order().into_iter().map(|(id, _)| id).find(|id| s.get(*id).is_some_and(|o| o.name == "Cube")).unwrap();
+        let copy = s.add("Copy", ObjectKind::Instance { of: cube }, None).unwrap();
+        s.edit(copy).unwrap().transform.translation = Vec3::new(3.0, 0.0, 0.0);
+        s.edit(copy).unwrap().material = Material { base_color: [0.1, 0.1, 0.9, 1.0], ..Material::default() };
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { lighting: Lighting::Sky(Vec3::ONE), ground: true, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.instance_count(), 2, "the cube and its instance");
+        assert_eq!(t.triangle_count(), 12 * 2 + 2, "two cubes and the ground");
+        assert_eq!(t.stored_triangle_count(), 12 + 2, "the cube is stored once");
+        assert_eq!(t.inst_material.iter().map(|m| t.materials[*m as usize].base_color.z > 0.5).collect::<Vec<_>>(), [false, true]);
+        assert!(t.bounds.max.x > 3.9, "the bounds cover the instance: {:?}", t.bounds);
+        let film = render_image(Arc::new(t), RenderSettings { width: 24, height: 24, ..RenderSettings::default() }, 2).unwrap();
+        assert!(mean_rgb(&film.mean())[0] > 0.01);
     }
 
     #[test]
@@ -1704,6 +1959,73 @@ mod tests {
             }
             None => eprintln!("skipped the GPU half: no adapter on this machine"),
         }
+    }
+
+    /// A light linked to leave out a clone generator leaves out every clone, now that clones are
+    /// render-time instances (each its own render object), and still lights a plain mesh.
+    #[test]
+    fn a_light_excluding_a_clone_generator_skips_its_instances_on_the_cpu() {
+        use modelcraft_scene::stage::{CameraData, LightData, LightKind, LinkMode};
+        use modelcraft_scene::{Cloner, Transform};
+        let mut s = Scene::new();
+        let floor = s
+            .add(
+                "Floor",
+                ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Plane { width: 20.0, depth: 20.0, segments: 1 } }, steps: vec![] },
+                None,
+            )
+            .unwrap();
+        s.edit(floor).unwrap().material = Material { base_color: [0.5, 0.5, 0.5, 1.0], metallic: 0.0, roughness: 1.0, ..Material::default() };
+        let gen_id = s.add("Clones", ObjectKind::Cloner { cloner: Cloner::default_of("linear").unwrap(), target: None }, None).unwrap();
+        s.edit(gen_id).unwrap().transform.translation = Vec3::new(-2.0, 1.0, 0.0);
+        s.add(
+            "Box",
+            ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] },
+            Some(gen_id),
+        )
+        .unwrap();
+        let key = s
+            .add(
+                "Key",
+                ObjectKind::Light {
+                    light: LightData { group: "key".into(), link: LinkMode::Exclude, link_objects: vec![gen_id], ..LightData::of(LightKind::Point) },
+                },
+                None,
+            )
+            .unwrap();
+        s.edit(key).unwrap().transform = Transform { translation: Vec3::new(0.0, 3.0, 0.0), ..Transform::default() };
+        let down = glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let cam = s.add("Camera", ObjectKind::Camera { camera: CameraData { focal_length: 18.0, ..CameraData::default() } }, None).unwrap();
+        s.edit(cam).unwrap().transform = Transform { translation: Vec3::new(0.0, 6.0, 0.0), rotation: down, scale: Vec3::ONE };
+        s.render.camera = Some(cam);
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let settings = RenderSettings { width: 16, height: 16, ..RenderSettings::default() };
+        let key_light = |s: &Scene| -> (craft_render_core::Scene, f64) {
+            let t = export_scene(s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            let film = render_image(Arc::new(t.clone()), settings, 16).unwrap();
+            assert_eq!(film.light_groups.len(), 1);
+            let total = film.light_groups[0].sum.iter().map(|p| f64::from(p[1])).sum::<f64>();
+            (t, total)
+        };
+        let (t, with_floor) = key_light(&s);
+        assert_eq!(t.instance_count(), 5, "the five clones are instances");
+        assert_eq!(t.links.object_mask.len(), 6, "a mask for the floor and for each clone");
+        let floor_object = t.tri_object.first().copied().unwrap() as usize;
+        assert_eq!(t.links.object_mask[floor_object], 0, "the key reaches the floor");
+        for o in &t.inst_object {
+            assert_eq!(t.links.object_mask[*o as usize] & 1, 1, "the key is kept from clone object {o}");
+        }
+        assert!(with_floor > 0.0, "the key lights the plain mesh");
+        // Only the clones left: the key adds nothing, though it lights them when not linked.
+        s.edit(floor).unwrap().visible = false;
+        let (t, clones_only) = key_light(&s);
+        assert!(t.positions.is_empty() && t.instance_count() == 5, "only the clones render");
+        assert_eq!(clones_only, 0.0, "the key does not light the generator's clones");
+        if let ObjectKind::Light { light } = &mut s.edit(key).unwrap().kind {
+            light.link = LinkMode::All;
+        }
+        let (_, unlinked) = key_light(&s);
+        assert!(unlinked > 0.0, "unlinked, the key lights the clones the camera sees");
     }
 
     #[test]

@@ -158,7 +158,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
                 *unsplit += luminance(c) * scale;
             };
-            let Some(hit) = scene.accel.intersect(&ray) else {
+            let Some(hit) = scene.intersect(&ray, rng.time()) else {
                 if first {
                     features.albedo = scene.lights.environment_radiance(ray.dir).min(Vec3A::ONE);
                 }
@@ -195,7 +195,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 }
                 break;
             };
-            let Some(mut sf) = scene.surface(&hit, &ray) else { break };
+            let Some(mut sf) = scene.surface_at(&hit, &ray, rng.time()) else { break };
             let Some(material) = scene.material(sf.material) else { break };
             // Mip levels follow the camera ray's cone at the first surface; later bounces, which
             // this estimator splits and copies, read maps at full size.
@@ -205,7 +205,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                 throughput *= Vec3A::new((-sigma.x * hit.t).exp(), (-sigma.y * hit.t).exp(), (-sigma.z * hit.t).exp());
             }
             if !forced {
-                match visit(scene, hit.prim, depth, passes) {
+                match visit(scene, &hit, depth, passes) {
                     Visit::PassThrough => {
                         passes += 1;
                         ray = Scene::spawn(sf.p, sf.ng, ray.dir, f32::INFINITY);
@@ -219,7 +219,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                             normal: sf.frame.n,
                             depth: hit.t,
                             position: Some(sf.p),
-                            object: scene.tri_object.get(hit.prim as usize).copied(),
+                            object: scene.object_of(&hit),
                             matte: true,
                             ..Features::default()
                         };
@@ -239,8 +239,8 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
             }
             let le_tag = scene.lights.tri_tag(hit.prim);
             if !forced
+                && let Some(le) = scene.emitted(&hit, sf.front)
                 && scene.reaches(le_tag, from)
-                && let Some(le) = scene.lights.emitted(hit.prim, sf.front)
             {
                 let w = if prev_pdf.is_infinite() {
                     1.0
@@ -262,13 +262,13 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                         normal: sf.frame.n,
                         depth: hit.t,
                         position: Some(sf.p),
-                        object: scene.tri_object.get(hit.prim as usize).copied(),
+                        object: scene.object_of(&hit),
                         ..Features::default()
                     };
                 }
                 break;
             }
-            shading_frame(scene, material, hit.prim, &mut sf);
+            shading_frame(scene, material, &hit, &mut sf);
             let transmissive = material.is_transmissive();
             let inside = transmissive && !sf.front;
             let params = material.params_at(&at, &scene.textures, &scene.texture_mips);
@@ -279,12 +279,12 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                     normal: sf.frame.n,
                     depth: hit.t,
                     position: Some(sf.p),
-                    object: scene.tri_object.get(hit.prim as usize).copied(),
+                    object: scene.object_of(&hit),
                     ..Features::default()
                 };
             }
             let bsdf = Bsdf::new(&params, sf.frame.to_local(-ray.dir), inside);
-            let here = scene.object_of(hit.prim);
+            let here = scene.object_of(&hit);
             let cells = guide.cells(sf.p, sf.ng);
             // The distribution this vertex samples from, if its surroundings have one yet.
             let learned = if cfg.guiding { guide.finest_trained(&cells) } else { None };
@@ -352,7 +352,7 @@ pub fn radiance_guided(scene: &Scene, ray: Ray, sampler: &mut Sampler, cfg: &Int
                         let (wide, narrow, pdf_bsdf) = bsdf.eval_split(wi);
                         let f = wide + narrow;
                         let to = if depth == 0 { Route::Split(diffuse_share(wide, narrow)) } else { route };
-                        if f.max_element() > 0.0 && !scene.occluded(sf.p, sf.ng, ls.wi, ls.distance) {
+                        if f.max_element() > 0.0 && !scene.occluded_at(sf.p, sf.ng, ls.wi, ls.distance, rng.time()) {
                             // BSDF sampling here is the mixture with the guide; its density is what MIS weighs.
                             let pdf_scatter = match learned {
                                 Some(cell) => {

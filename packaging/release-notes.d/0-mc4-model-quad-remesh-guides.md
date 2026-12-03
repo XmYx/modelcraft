@@ -1,0 +1,1 @@
+- Quad Remesh can make faces smaller or larger by region, from the sculpt mask or the vertex colours (with a strength, a range and invert), can make its edge loops follow any spline objects you tick in the window, and now runs in the background with a progress bar; Stop or Escape stops it.

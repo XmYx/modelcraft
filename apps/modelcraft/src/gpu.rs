@@ -435,12 +435,51 @@ impl GpuState {
     }
 
     /// Bring the sculpt mesh up to date: a full upload when the session, its patches or what is
-    /// hidden changed, otherwise only the dirty vertex chunks.
+    /// hidden changed, otherwise only what changed.
+    ///
+    /// Live detail changes the triangles. Splits add vertices and triangles at the end; collapses
+    /// and flips rewrite triangles in place. On the plain path (no patches shown, nothing hidden)
+    /// triangle t sits at indices 3t..3t+3. So once the triangles have changed, the mesh is
+    /// uploaded with room to grow, and later changes set the drawn counts and rewrite the ranges
+    /// `take_dirty_triangles` and `take_dirty_chunks` report. When they do not fit (no room
+    /// left, patches or hidden parts) it falls back to a full upload.
     pub fn sync_sculpt(&mut self, s: &mut SculptSession) {
         let t0 = std::time::Instant::now();
         let n = s.mesh.vertex_count();
-        let fresh = self.sculpt.as_ref().is_none_or(|(id, step, count, _)| *id != s.id.0 || *step != s.step_id || *count != n)
-            || self.sculpt_view.0 != s.mesh.view_rev();
+        // The vertex count on the GPU before this update (vertices past it were never written).
+        let prev = self.sculpt.as_ref().map_or(n, |(_, _, count, _)| *count);
+        let dirty_tris = s.mesh.take_dirty_triangles();
+        let same = self.sculpt.as_ref().is_some_and(|(id, step, _, _)| *id == s.id.0 && *step == s.step_id) && self.sculpt_view.0 == s.mesh.view_rev();
+        let topology = self.sculpt.as_ref().is_some_and(|(_, _, count, _)| *count != n) || !dirty_tris.is_empty();
+        let mut fresh = !same;
+        let mut indices_written = 0usize;
+        if same && topology {
+            let plain = self.sculpt_view.1.is_empty() && sculpt_is_plain(&s.mesh);
+            let tris = s.mesh.triangles();
+            let indices = tris.len().saturating_mul(3);
+            let queue = &self.rs.queue;
+            fresh = match &mut self.sculpt {
+                Some((_, _, count, g)) if fits_in_place(plain, n, indices, g.vertex_capacity(), g.index_capacity()) => {
+                    let mut ok = g.set_counts(n, indices);
+                    for (start, len) in &dirty_tris {
+                        let (Some(idx), Some(first)) = (triangle_indices(tris, *start, *len), start.checked_mul(3)) else {
+                            ok = false;
+                            break;
+                        };
+                        if idx.is_empty() {
+                            continue;
+                        }
+                        ok &= g.update_indices(queue, first, &idx);
+                        indices_written += idx.len();
+                    }
+                    if ok {
+                        *count = n;
+                    }
+                    !ok
+                }
+                _ => true,
+            };
+        }
         if fresh {
             let (indices, patch) = sculpt_view(&s.mesh);
             let mut data = buffers::shared_data(&s.mesh.positions, &s.mesh.normals, Some(&s.mesh.mask), &[]);
@@ -448,7 +487,15 @@ impl GpuState {
                 v.patch = *p;
             }
             data.indices = indices;
-            let g = GpuMesh::new(&self.rs.device, &data);
+            // A mesh live detail is changing gets room to grow; any other stays exactly sized.
+            let grow = topology || s.mesh.topology_changed();
+            let g = grow
+                .then(|| {
+                    let (vcap, icap) = (modelcraft_render::gpu::grown_capacity(n), modelcraft_render::gpu::grown_capacity(data.indices.len()));
+                    GpuMesh::with_capacity(&self.rs.device, &data, vcap, icap)
+                })
+                .flatten()
+                .unwrap_or_else(|| GpuMesh::new(&self.rs.device, &data));
             let _ = s.mesh.take_dirty_chunks();
             self.sculpt = Some((s.id.0, s.step_id, n, g));
             self.sculpt_view = (s.mesh.view_rev(), patch);
@@ -456,7 +503,7 @@ impl GpuState {
         } else if let Some((_, _, _, g)) = &self.sculpt {
             let mut total = 0;
             let patch = &self.sculpt_view.1;
-            for (start, len) in s.mesh.take_dirty_chunks() {
+            for (start, len) in vertex_ranges(s.mesh.take_dirty_chunks(), prev, n) {
                 let verts: Vec<MeshVertex> = (start..start + len)
                     .map(|i| MeshVertex {
                         patch: patch.get(i).copied().unwrap_or(0.0),
@@ -466,13 +513,52 @@ impl GpuState {
                 g.update(&self.rs.queue, start, &verts);
                 total += len;
             }
-            if total == 0 {
+            if total == 0 && indices_written == 0 {
                 return;
             }
             self.uploaded_vertices = total;
         }
         self.upload_ms = t0.elapsed().as_secs_f32() * 1000.0;
     }
+}
+
+/// The vertex ranges to upload after the sculpt mesh changed in place: the chunks it reports
+/// dirty, plus every vertex appended since the last upload (`prev..n`) whether or not its chunk
+/// was marked, clipped to `n`, sorted and merged. Without the appended range a new triangle could
+/// draw a vertex that was never written (the buffer's filler at the origin).
+fn vertex_ranges(mut ranges: Vec<(usize, usize)>, prev: usize, n: usize) -> Vec<(usize, usize)> {
+    if n > prev {
+        ranges.push((prev, n - prev));
+    }
+    let mut ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|(s, l)| *l > 0 && *s < n).map(|(s, l)| (s, l.min(n - s))).collect();
+    ranges.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (s, l) in ranges {
+        match out.last_mut() {
+            Some((ps, pl)) if s <= ps.saturating_add(*pl) => *pl = (ps.saturating_add(*pl)).max(s.saturating_add(l)) - *ps,
+            _ => out.push((s, l)),
+        }
+    }
+    out
+}
+
+/// True when the sculpt mesh shows no patches and hides nothing: [`sculpt_view`] then lists
+/// every triangle in order, triangle t at indices 3t..3t+3.
+fn sculpt_is_plain(mesh: &modelcraft_engine::sculpt::SculptMesh) -> bool {
+    mesh.hidden_triangles().is_empty() && mesh.triangle_patches().iter().all(|p| *p == 0)
+}
+
+/// Whether changed triangles can be written into the sculpt mesh already on the GPU: only on
+/// the plain path, and only while `vertices` and `indices` fit the buffers.
+fn fits_in_place(plain: bool, vertices: usize, indices: usize, vertex_capacity: usize, index_capacity: usize) -> bool {
+    plain && vertices <= vertex_capacity && indices <= index_capacity
+}
+
+/// The indices of triangles `start..start + len` (cut to the triangles there are), for writing at
+/// index 3 · `start`. None when the range overflows.
+fn triangle_indices(tris: &[[u32; 3]], start: usize, len: usize) -> Option<Vec<u32>> {
+    let end = start.checked_add(len)?.min(tris.len());
+    Some(tris.get(start.min(end)..end)?.iter().flatten().copied().collect())
 }
 
 /// The index list of the visible triangles and the patch each vertex shows. The shader takes a
@@ -489,6 +575,11 @@ pub fn sculpt_view(mesh: &modelcraft_engine::sculpt::SculptMesh) -> (Vec<u32>, V
     let mut indices = Vec::with_capacity(tris.len() * 3);
     for (t, tri) in tris.iter().enumerate() {
         if hidden.get(t).copied().unwrap_or(false) {
+            continue;
+        }
+        // A slot live detail collapsed away draws nothing and claims no vertex's patch.
+        if modelcraft_engine::sculpt::live::is_dead(tri) {
+            indices.extend_from_slice(tri);
             continue;
         }
         let p = patches.get(t).copied().unwrap_or(0);
@@ -523,6 +614,57 @@ mod tests {
     use super::*;
     use modelcraft_engine::ops::primitives::Primitive;
     use modelcraft_engine::sculpt::SculptMesh;
+
+    #[test]
+    fn appended_vertices_are_uploaded_even_when_no_chunk_names_them() {
+        // Nothing marked dirty, ten vertices appended: the new ones are written.
+        assert_eq!(vertex_ranges(Vec::new(), 100, 110), vec![(100, 10)]);
+        // Chunks that overlap or touch the appended range merge into one write.
+        assert_eq!(vertex_ranges(vec![(64, 64)], 100, 140), vec![(64, 76)]);
+        assert_eq!(vertex_ranges(vec![(0, 64), (64, 36)], 100, 120), vec![(0, 120)]);
+        // Apart ranges stay apart and sorted; nothing reaches past the vertex count.
+        assert_eq!(vertex_ranges(vec![(256, 64), (0, 64)], 300, 300), vec![(0, 64), (256, 44)]);
+        assert_eq!(vertex_ranges(vec![(400, 64), (10, 0)], 300, 300), Vec::<(usize, usize)>::new());
+        // A mesh that lost vertices uploads only what is left.
+        assert_eq!(vertex_ranges(vec![(0, 64)], 100, 50), vec![(0, 50)]);
+    }
+
+    #[test]
+    fn live_detail_changes_are_written_in_place_only_while_they_fit() {
+        use modelcraft_engine::sculpt::{BrushKind, BrushSettings, Dab};
+        let m = Primitive::default_of("round_cube").and_then(|p| p.build().ok()).unwrap();
+        let mut s = SculptMesh::new(&m, None, None);
+        // The round cube gives each side its own patch; with none the view is the plain one.
+        assert!(!sculpt_is_plain(&s));
+        assert!(s.set_face_patches(&vec![0; m.face_count()]));
+        assert!(sculpt_is_plain(&s));
+        let _ = s.take_dirty_triangles();
+        let mut b = BrushSettings::new(BrushKind::Draw, 0.4);
+        b.live_detail = Some(0.02);
+        b.live_collapse = true;
+        s.begin_stroke(b);
+        s.dab(Dab { center: glam::Vec3::Y, view_dir: -glam::Vec3::Y, pressure: 1.0, grab_delta: glam::Vec3::ZERO, scale: 1.0 });
+        let dirty = s.take_dirty_triangles();
+        assert!(!dirty.is_empty(), "a split dab reports its triangles");
+        // Every reported range, written at 3 · start, gives the same indices as a full upload.
+        let (full, patch) = sculpt_view(&s);
+        assert!(patch.is_empty());
+        let mut patched = full.clone();
+        for (start, len) in &dirty {
+            let idx = triangle_indices(s.triangles(), *start, *len).unwrap();
+            patched[start * 3..start * 3 + idx.len()].copy_from_slice(&idx);
+        }
+        assert_eq!(patched, full);
+        // Ranges past the end are cut, overflowing ones refused.
+        assert_eq!(triangle_indices(s.triangles(), s.triangle_count() + 5, 10), Some(Vec::new()));
+        assert_eq!(triangle_indices(s.triangles(), usize::MAX, 2), None);
+        // In place only on the plain path, within the room the buffers have.
+        assert!(fits_in_place(true, 10, 30, 16, 48));
+        assert!(!fits_in_place(true, 17, 30, 16, 48));
+        assert!(!fits_in_place(true, 10, 49, 16, 48));
+        assert!(!fits_in_place(false, 10, 30, 16, 48));
+        let _ = s.end_stroke();
+    }
 
     #[test]
     fn the_first_vertex_of_a_triangle_carries_its_patch() {
