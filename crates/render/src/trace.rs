@@ -51,6 +51,11 @@ pub struct ExportOptions {
     /// World matrices of the objects in the previous frame ([`world_matrices`]), for the motion
     /// image: an object whose matrix changed is given its motion. `None`: nothing moved.
     pub previous_world: Option<Arc<std::collections::HashMap<ObjectId, Mat4>>>,
+    /// Height of the picture in pixels: render-time displacement sizes its triangles in pixels.
+    pub picture_height: u32,
+    /// Most displaced triangles in the render (each instance counted); more detail than this is
+    /// reduced and reported ([`crate::displace::DisplacementReport`]).
+    pub max_displaced_triangles: usize,
     /// Motion blur: the frames (fractional) at which the shutter opens and closes
     /// ([`modelcraft_scene::stage::RenderConfig::shutter_interval`]). The scene itself is the one
     /// at the frame rendered. `None`: no motion blur.
@@ -66,6 +71,8 @@ impl Default for ExportOptions {
             aspect: 16.0 / 9.0,
             scene_camera: true,
             previous_world: None,
+            picture_height: 1080,
+            max_displaced_triangles: crate::displace::MAX_TOTAL_TRIANGLES,
             shutter: None,
         }
     }
@@ -628,7 +635,25 @@ pub fn trace_material(m: &modelcraft_scene::Material) -> TraceMaterial {
         emission_color: Vec3::from_array(m.emission),
         emission_luminance: m.emission_strength,
         geometry_opacity: m.base_color[3],
+        map_sampling: trace_map_sampling(&m.maps),
         ..TraceMaterial::default()
+    }
+}
+
+/// The path tracer's projection and filtering for a material's map settings.
+pub fn trace_map_sampling(maps: &modelcraft_scene::MapSettings) -> craft_render_core::material::MapSampling {
+    use craft_render_core::material::{MapFilter, MapProjection, MapSampling};
+    MapSampling {
+        projection: match maps.projection {
+            modelcraft_scene::MapProjection::Uv => MapProjection::Uv,
+            modelcraft_scene::MapProjection::Triplanar => MapProjection::Triplanar,
+        },
+        triplanar_scale: maps.triplanar_scale,
+        triplanar_sharpness: maps.triplanar_sharpness,
+        filter: match maps.filter {
+            modelcraft_scene::MapFilter::Mipmapped => MapFilter::Mipmapped,
+            modelcraft_scene::MapFilter::Bilinear => MapFilter::Bilinear,
+        },
     }
 }
 
@@ -684,6 +709,8 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Instance { .. }
                 )
             ) || scene.is_particles(*id)
+                // A signed-distance volume renders as its surface (fog renders as a medium).
+                || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Volume { volume }) if volume.class() == modelcraft_ops::sparse_volume::GridClass::Sdf)
                 // A clone generator moving its source's own pieces makes a mesh, not instances.
                 || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { cloner, .. }) if cloner.moves_pieces())
         })
@@ -747,19 +774,68 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
 pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
-    let mut converted = trace_material(&object.material);
+    full_slot_material(object, 0, options, b)
+}
+
+/// [`full_material`] of one surface-material slot of an object (0: its own material).
+fn full_slot_material(object: &modelcraft_scene::Object, slot: u32, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+    let material = object.slot_material(slot);
+    let mut converted = trace_material(material);
     if options.linked_materials
-        && let Some(path) = &object.material.linked
+        && let Some(path) = &material.linked
         && let Err(e) = apply_linked(path, b, &mut converted)
     {
         log::warn!("linked material {path}: {e}; rendering its plain parameters");
     }
-    if let Some(graph) = &object.material.graph
+    if let Some(graph) = &material.graph
         && let Err(e) = apply_graph(graph, options.linked_materials, b, &mut converted)
     {
         log::warn!("material graph of {}: {e}; rendering its flat material", object.name);
     }
     converted
+}
+
+/// The triangles of [`trace_mesh`] split by the surface-material slot of the face each comes
+/// from, in increasing slot order, each part with only the points it uses. A mesh without
+/// painted materials is one part of slot 0.
+pub fn slot_parts(m: &PolyMesh, data: MeshData) -> Vec<(u32, MeshData)> {
+    let (_, owner) = m.triangulate();
+    if !m.has_materials() || owner.len() != data.indices.len() {
+        return vec![(0, data)];
+    }
+    let mut by_slot: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    for (t, f) in owner.iter().enumerate() {
+        by_slot.entry(m.material(*f)).or_default().push(t);
+    }
+    by_slot
+        .into_iter()
+        .map(|(slot, tris)| {
+            let mut remap: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+            let mut part = MeshData {
+                positions: Vec::new(),
+                indices: Vec::with_capacity(tris.len()),
+                normals: data.normals.as_ref().map(|_| Vec::with_capacity(tris.len())),
+                uvs: data.uvs.as_ref().map(|_| Vec::with_capacity(tris.len())),
+            };
+            for t in tris {
+                let Some(tri) = data.indices.get(t) else { continue };
+                let local = tri.map(|i| {
+                    *remap.entry(i).or_insert_with(|| {
+                        part.positions.push(data.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO));
+                        (part.positions.len() - 1) as u32
+                    })
+                });
+                part.indices.push(local);
+                if let (Some(out), Some(src)) = (&mut part.normals, &data.normals) {
+                    out.push(src.get(t).copied().unwrap_or([Vec3::ZERO; 3]));
+                }
+                if let (Some(out), Some(src)) = (&mut part.uvs, &data.uvs) {
+                    out.push(src.get(t).copied().unwrap_or([Vec2::ZERO; 3]));
+                }
+            }
+            (slot, part)
+        })
+        .collect()
 }
 
 /// Give a render object what the scene object's Render tag says: which rays see it, whether it is
@@ -780,12 +856,81 @@ pub fn export_scene(scene: &Scene, eval: &mut Evaluator, camera: &Camera, option
 /// [`export_scene`] without the last step: the returned builder still has to build its
 /// acceleration structure, which a caller can do on another thread.
 pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, options: &ExportOptions) -> Result<SceneBuilder, SceneError> {
+    let (b, report) = export_builder_report(scene, eval, camera, options)?;
+    if report.cap_hit() {
+        log::warn!("render-time displacement reduced to stay under the triangle cap: {}", report.capped.join(", "));
+    }
+    Ok(b)
+}
+
+/// The height map a displaced material reads: the painted height when the object has one, else
+/// the material's own height map (a linked `.mcmat`'s, set as its bump). The flag says the map
+/// is the bump, which a displaced surface must then drop so its relief is not counted twice.
+fn displacement_height(b: &SceneBuilder, painted: Option<Image>, converted: &TraceMaterial) -> Option<(Image, bool)> {
+    if let Some(image) = painted {
+        return Some((image, false));
+    }
+    converted.bump_texture.and_then(|t| b.texture(t)).cloned().map(|image| (image, true))
+}
+
+/// The triangles of `mesh` for the path tracer, displaced when `material` asks for it and has a
+/// height map. `world` is the placement the detail is measured at, `copies` how many times the
+/// result is placed (instances), both counted against the render's displacement budget.
+/// Returns whether the surface was displaced.
+fn displaced_surface(
+    data: MeshData,
+    name: &str,
+    material: &modelcraft_scene::Material,
+    height: Option<&Image>,
+    view: &crate::displace::View,
+    world: Mat4,
+    copies: usize,
+    options: &ExportOptions,
+    report: &mut crate::displace::DisplacementReport,
+) -> (MeshData, bool) {
+    let settings = material.displacement.sanitized();
+    if !settings.on {
+        return (data, false);
+    }
+    let Some(height) = height else {
+        report.skipped.push(name.to_string());
+        return (data, false);
+    };
+    let copies = copies.max(1);
+    let remaining = options.max_displaced_triangles.saturating_sub(report.triangles);
+    let budget = (remaining / copies).min(crate::displace::MAX_OBJECT_TRIANGLES);
+    match crate::displace::displace(&data, height, &settings, view, world, budget) {
+        Some(d) => {
+            report.objects += 1;
+            report.triangles = report.triangles.saturating_add(d.mesh.indices.len().saturating_mul(copies));
+            if d.capped {
+                report.capped.push(name.to_string());
+            }
+            (d.mesh, true)
+        }
+        None => {
+            report.skipped.push(name.to_string());
+            (data, false)
+        }
+    }
+}
+
+/// [`export_builder`], also saying what render-time displacement did (objects displaced,
+/// triangles made, objects whose detail the triangle caps reduced).
+pub fn export_builder_report(
+    scene: &Scene,
+    eval: &mut Evaluator,
+    camera: &Camera,
+    options: &ExportOptions,
+) -> Result<(SceneBuilder, crate::displace::DisplacementReport), SceneError> {
     // Smooth cages with their own render levels evaluate apart from the viewport's cache.
     if scene.has_render_levels() && !eval.is_render() {
-        return export_builder(scene, &mut Evaluator::for_render(), camera, options);
+        return export_builder_report(scene, &mut Evaluator::for_render(), camera, options);
     }
     eval.prepare(scene, &renderable(scene));
     let mut b = SceneBuilder::new();
+    let mut report = crate::displace::DisplacementReport::default();
+    let view = crate::displace::View::new(&export_camera(scene, camera, options), options.picture_height);
     let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval.is_render(), open, close));
     // The render objects each scene object became, for light linking.
     let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
@@ -795,19 +940,42 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         if mesh.face_count() == 0 {
             continue;
         }
-        let mut converted = full_material(object, options, &mut b);
-        if let Some(paint) = scene.paint(id) {
-            crate::paint_maps::apply(paint, &object.material, &mut b, &mut converted);
-        }
-        let material = b.add_material(converted)?;
         let world = scene.world_matrix(id);
-        let data = trace_mesh(&mesh);
-        let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, Mat4::IDENTITY, mesh.bounds(), true));
-        let object = add_keyed(&mut b, &data, world, keys.as_deref(), material)?;
-        objects.entry(id).or_default().push(object);
-        apply_render_tag(&mut b, scene, id, object, object.saturating_add(1));
-        if let Some(m) = to_previous(options, id, world) {
-            b.set_object_motion(object, m);
+        // One mesh per surface-material slot painted on it, each with its slot's material. All of
+        // an object's parts take one object ID, the first part's, so the ID pass shows one object.
+        // Motion blur keys each part; a deformation is blurred only on an object of one part (a
+        // part's triangles cannot be matched against the whole shape at the shutter's ends), and
+        // not on a displaced part (its triangles are not the shape's either).
+        // Each part is displaced by its own slot's settings and height map.
+        let parts = slot_parts(&mesh, trace_mesh(&mesh));
+        let whole = parts.len() == 1;
+        let mut first: Option<u32> = None;
+        for (slot, part) in parts {
+            let slot_material = object.slot_material(slot);
+            let mut converted = full_slot_material(object, slot, options, &mut b);
+            let displaces = slot_material.displacement.on;
+            let mut painted = None;
+            // Texture paint layers lie over every region's material.
+            if let Some(paint) = scene.paint(id) {
+                crate::paint_maps::apply(paint, slot_material, &mut b, &mut converted);
+                if displaces {
+                    painted = crate::paint_maps::height(paint, slot_material);
+                }
+            }
+            let height = if displaces { displacement_height(&b, painted, &converted) } else { None };
+            let (data, displaced) = displaced_surface(part, &object.name, slot_material, height.as_ref().map(|h| &h.0), &view, world, 1, options, &mut report);
+            if displaced && height.as_ref().is_some_and(|h| h.1) {
+                converted.bump_texture = None;
+            }
+            let material = b.add_material(converted)?;
+            let keys = shutter.as_mut().and_then(|k| k.keys(id, &data, Mat4::IDENTITY, mesh.bounds(), whole && !displaced));
+            let added = add_keyed(&mut b, &data, world, keys.as_deref(), material)?;
+            objects.entry(id).or_default().push(added);
+            let id_of_first = *first.get_or_insert(added);
+            apply_render_tag(&mut b, scene, id, added, id_of_first.saturating_add(1));
+            if let Some(m) = to_previous(options, id, world) {
+                b.set_object_motion(added, m);
+            }
         }
     }
     // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
@@ -819,6 +987,12 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
                 as_media.insert(id);
             }
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
+        }
+    }
+    // Fog volume objects: their voxels as media, the same sparse blocks the smoke uses.
+    for (id, medium) in crate::volume_media::volume_media(scene) {
+        if let Err(e) = b.add_medium(&medium) {
+            log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
         }
     }
     // Clones and particles: the one source mesh placed once per instance.
@@ -835,11 +1009,9 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let owner = inst.source_object.and_then(|s| scene.get(s)).unwrap_or(object);
         // Linked maps and graphs too, as for any object; a tint scales the colour (or the
         // colour map) the way the viewport does.
-        let converted = full_material(owner, options, &mut b);
-        let material = b.add_material(converted.clone())?;
+        let mut converted = full_material(owner, options, &mut b);
         // Every clone takes the ID of the first, so the ID pass shows the generator as one object.
         let mut first_clone: Option<u32> = None;
-        let data = trace_mesh(&inst.source);
         // Each clone is still a copy of its source here (until the path tracer instances them):
         // refuse a generator that cannot fit before copying any of it, and say which one.
         let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
@@ -853,6 +1025,24 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
             return Err(SceneError::TooManyTriangles);
         }
         let world = scene.world_matrix(id);
+        // Displacement is made once for the source, as detailed as the nearest copy needs.
+        let height = if owner.material.displacement.on { displacement_height(&b, None, &converted) } else { None };
+        let nearest = if height.is_some() { nearest_placement(&view, &inst.source, world, &inst.clones.instances) } else { world };
+        let (data, displaced) = displaced_surface(
+            trace_mesh(&inst.source),
+            &owner.name,
+            &owner.material,
+            height.as_ref().map(|h| &h.0),
+            &view,
+            nearest,
+            inst.clones.instances.len(),
+            options,
+            &mut report,
+        );
+        if displaced && height.as_ref().is_some_and(|h| h.1) {
+            converted.bump_texture = None;
+        }
+        let material = b.add_material(converted.clone())?;
         let bounds = inst.source.bounds();
         // Particles drawn as cards turn to face the render camera.
         let turn = scene.draws_cards(id).then(|| modelcraft_scene::sim::camera_turn(camera.view()));
@@ -940,7 +1130,23 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
     if let Some(k) = &shutter {
         b.set_shutter_cameras(export_camera(&k.open, camera, options), export_camera(&k.close, camera, options));
     }
-    Ok(b)
+    Ok((b, report))
+}
+
+/// The placement of the instance of `source` nearest the camera (its bounds' centre), which
+/// sets the detail every copy of a displaced source gets.
+fn nearest_placement(view: &crate::displace::View, source: &PolyMesh, world: Mat4, instances: &[modelcraft_scene::CloneInstance]) -> Mat4 {
+    let (lo, hi) = source.bounds();
+    let centre = (lo + hi) * 0.5;
+    let mut best = (f32::INFINITY, world);
+    for c in instances {
+        let m = world * c.matrix;
+        let d = view.distance(m.transform_point3(centre));
+        if d < best.0 {
+            best = (d, m);
+        }
+    }
+    best.1
 }
 
 /// The camera an export with `options` looks through: the scene's render camera when the options
@@ -1275,6 +1481,40 @@ mod tests {
         assert!(c[0] > 2.0 * c[1] && c[0] > 0.05, "{c:?}");
         let mean = mean_rgb(&img);
         assert!(mean[1] > 0.05 && mean[1] < 2.0, "{mean:?}");
+    }
+
+    #[test]
+    fn painted_surface_materials_render_on_their_own_triangles() {
+        use modelcraft_scene::{Step, StepOp, SurfaceMaterial};
+        let mut scene = cube_scene();
+        let cube = scene.objects()[0].id;
+        let gold = Material { base_color: [1.0, 0.8, 0.1, 1.0], metallic: 1.0, roughness: 0.2, ..Material::default() };
+        let glow = Material { base_color: [0.1, 0.2, 1.0, 1.0], emission: [0.1, 0.2, 1.0], emission_strength: 2.0, ..Material::default() };
+        let o = scene.edit(cube).unwrap();
+        o.surface_materials = vec![SurfaceMaterial { name: "Gold".into(), material: gold }, SurfaceMaterial { name: "Glow".into(), material: glow }];
+        if let ObjectKind::Mesh { steps, .. } = &mut o.kind {
+            steps.push(Step { id: 900, enabled: true, op: StepOp::FillMaterial { faces: vec![0, 1], slot: 1 } });
+            steps.push(Step { id: 901, enabled: true, op: StepOp::FillMaterial { faces: vec![4], slot: 2 } });
+        }
+        let mut eval = Evaluator::new();
+        let mesh = eval.evaluate(&scene, cube).mesh;
+        let mut cam = Camera::default();
+        cam.frame(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let t = export_scene(&scene, &mut eval, &cam, &ExportOptions::default()).unwrap();
+        assert_eq!(t.triangle_count(), 16);
+        // Three cube materials (own, gold, glow), the ground and the key light.
+        assert_eq!(t.materials.len(), 5);
+        let count = |pred: &dyn Fn(&TraceMaterial) -> bool| t.tri_material.iter().filter(|m| t.materials.get(**m as usize).is_some_and(pred)).count();
+        assert_eq!(count(&|m| m.base_metalness == 1.0), 4, "faces 0 and 1 are gold");
+        assert_eq!(count(&|m| m.emission_luminance == 2.0), 2, "face 4 glows");
+        // The gold triangles are exactly the ones of faces 0 and 1.
+        let gold_tris: Vec<[Vec3; 3]> =
+            t.positions.iter().zip(&t.tri_material).filter(|(_, m)| t.materials[**m as usize].base_metalness == 1.0).map(|(p, _)| *p).collect();
+        for tri in gold_tris {
+            let c = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let near = (0..6u32).min_by(|a, b| mesh.face_center(*a).distance(c).total_cmp(&mesh.face_center(*b).distance(c))).unwrap();
+            assert!(near == 0 || near == 1, "a gold triangle on face {near}");
+        }
     }
 
     #[test]

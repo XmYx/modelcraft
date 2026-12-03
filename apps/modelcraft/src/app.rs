@@ -232,6 +232,7 @@ pub struct ModelApp {
     pub mesh_tools: crate::mesh_tools::State,
     pub modeling: crate::modeling_ui::State,
     pub paint: crate::paint_ui::State,
+    pub matpaint: crate::matpaint_ui::State,
     pub texpaint: crate::texture_paint_ui::State,
     pub projpaint: crate::projection_paint_ui::State,
     pub radial: Option<crate::radial::Radial>,
@@ -474,6 +475,7 @@ impl ModelApp {
             mesh_tools: Default::default(),
             modeling: Default::default(),
             paint: Default::default(),
+            matpaint: Default::default(),
             texpaint: Default::default(),
             projpaint: Default::default(),
             radial: None,
@@ -1252,6 +1254,7 @@ impl ModelApp {
             Cut(op) => crate::cut_ui::run(self, op),
             Parts(op) => crate::parts_ui::run(self, op),
             BoolParts(op) => crate::sculpt_bool_ui::run(self, op),
+            Volume(op) => crate::volume_ui::run(self, op),
             BridgeOp(op) => crate::bridge_ui::run(self, op),
             Crease(op) => crate::crease_ui::run(self, op),
             Normals(op) => crate::normals_ui::run(self, op),
@@ -1264,6 +1267,7 @@ impl ModelApp {
             Assets(op) => crate::assets_ui::run(self, op, ctx),
             Link(op) => crate::links_ui::run(self, op),
             Paint(op) => crate::paint_ui::run(self, op),
+            MatPaint(op) => crate::matpaint_ui::run(self, op),
             TexPaint(op) => crate::texture_paint_ui::run(self, op),
             ProjPaint(op) => crate::projection_paint_ui::run(self, op),
             Proc(op) => crate::proc_ui::run(self, op),
@@ -1744,6 +1748,7 @@ impl ModelApp {
             || crate::cut_ui::pen_keys(self, ctx)
             || crate::retopo_ui::escape(self, ctx)
             || crate::paint_ui::escape(self, ctx)
+            || crate::matpaint_ui::escape(self, ctx)
             || crate::texture_paint_ui::escape(self, ctx)
             || crate::cloth_grab_ui::escape(self, ctx)
             || crate::cloth_pins_ui::escape(self, ctx)

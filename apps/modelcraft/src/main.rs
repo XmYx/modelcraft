@@ -108,6 +108,9 @@ mod deformer_weights_ui;
 #[cfg(test)]
 mod deformer_weights_ui_tests;
 mod demo;
+mod displacement_ui;
+#[cfg(test)]
+mod displacement_ui_tests;
 mod display_modes;
 mod dock;
 mod exchange_ui;
@@ -182,6 +185,8 @@ mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
 #[cfg(test)]
+mod material_paint_ui_tests;
+#[cfg(test)]
 mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
@@ -191,10 +196,14 @@ mod matgraph_ui;
 mod matgraph_ui_tests;
 #[cfg(test)]
 mod matlib_ui_tests;
+mod matpaint_ui;
 mod menus;
 #[cfg(test)]
 mod menus_tests;
 mod mesh_tools;
+mod model_context;
+#[cfg(test)]
+mod model_context_tests;
 mod modeling_ui;
 #[cfg(test)]
 mod modeling_ui_tests;
@@ -268,6 +277,8 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+#[cfg(test)]
+mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
 #[cfg(test)]
 mod quad_remesh_ui_tests;
@@ -415,6 +426,8 @@ mod stage_ui_tests;
 #[cfg(test)]
 mod tags_ui_tests;
 #[cfg(test)]
+mod template_ui_tests;
+#[cfg(test)]
 mod text_outline_ui_tests;
 mod text_ui;
 #[cfg(test)]
@@ -461,6 +474,9 @@ mod view_header_tests;
 mod view_look_tests;
 mod view_menu;
 mod viewport;
+mod volume_ui;
+#[cfg(test)]
+mod volume_ui_tests;
 #[cfg(test)]
 mod wind_melt_ui_tests;
 #[cfg(test)]

@@ -897,7 +897,9 @@ fn noise3(p: Vec3, seed: u32) -> f32 {
     lerp(lerp(x00, x10, s.y), lerp(x01, x11, s.y), s.z)
 }
 
-fn fbm(p: Vec3, octaves: u32, seed: u32) -> f32 {
+/// Fractal value noise in 0..1: `octaves` layers of value noise, each at twice the frequency and
+/// half the weight of the one before (fractional Brownian motion).
+pub fn fbm(p: Vec3, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut norm, mut q) = (0.0, 1.0, 0.0, p);
     for o in 0..octaves.clamp(1, MAX_OCTAVES) {
         sum += noise3(q, seed.wrapping_add(o.wrapping_mul(0x9E37_79B9))) * amp;

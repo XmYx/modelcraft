@@ -140,7 +140,13 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, Action::BoolParts(o));
                 }
             });
-            ui.menu_button(tl!("Paint"), |ui| crate::texture_paint_ui::menu(app, ui));
+            ui.menu_button(tl!("Paint"), |ui| {
+                crate::texture_paint_ui::menu(app, ui);
+                ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    action_button(app, ui, Action::MatPaint(o));
+                }
+            });
             ui.menu_button(tl!("Scripts"), |ui| crate::script_ui::menu(app, ui));
             ui.menu_button(tl!("View"), |ui| {
                 for ws in crate::dock::WORKSPACES {
@@ -439,6 +445,12 @@ pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
                     }
                 }
                 ui.separator();
+                for o in crate::matpaint_ui::ALL {
+                    if ui.button(Action::MatPaint(o).label()).clicked() {
+                        app.act(&ctx, Action::MatPaint(o));
+                    }
+                }
+                ui.separator();
                 if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {
                     app.act(&ctx, Action::ExportGlb);
                 }
@@ -704,6 +716,15 @@ pub(crate) fn kind_badge(ui: &mut egui::Ui, o: &Object) {
             p.add(egui::Shape::dashed_line(&[pts[0], pts[1], pts[2], pts[3], pts[0]], egui::Stroke::new(1.2, blue), 2.0, 2.0));
         }
         ObjectKind::Light { .. } | ObjectKind::Camera { .. } => crate::stage_ui::badge(p, c, &o.kind),
+        ObjectKind::Volume { .. } => {
+            // A volume: a dotted cube of voxels.
+            let v = theme::readable(Color32::from_rgb(150, 190, 240));
+            for dx in [-3.5f32, 0.0, 3.5] {
+                for dy in [-3.5f32, 0.0, 3.5] {
+                    p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, dy), egui::vec2(2.0, 2.0)), 0.0, v);
+                }
+            }
+        }
         ObjectKind::Sim { .. } => {
             // A simulation: a falling dot over a small arc.
             let t = theme::readable(Color32::from_rgb(120, 220, 200));
@@ -936,6 +957,9 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             ObjectKind::Camera { camera } => {
                 crate::theme::Section::new(tl!("Camera")).default_open(true).show(ui, |ui| crate::stage_ui::camera_fields(app, ui, id, camera));
             }
+            ObjectKind::Volume { volume } => {
+                crate::theme::Section::new(tl!("Volume")).default_open(true).show(ui, |ui| crate::volume_ui::fields(app, ui, id, volume));
+            }
             _ => {}
         }
     }
@@ -982,6 +1006,7 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             commit_edit(app, &r, |o| o.material = mm.clone(), || batch, id);
         });
         crate::material_ui::rows(app, ui, id, &obj);
+        crate::displacement_ui::rows(app, ui, id, &obj);
         ui.horizontal(|ui| {
             ui.label(tl!("MaterialCraft link"));
             ui.label(RichText::new(obj.material.linked.clone().unwrap_or_else(|| tl!("none"))).color(theme::text_dim()));
@@ -997,6 +1022,9 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             && let Some(p) = rfd::FileDialog::new().add_filter("MaterialX", &[modelcraft_engine::formats::materialx::EXTENSION]).pick_file()
         {
             crate::assets_ui::import_materialx(app, id, &p);
+        }
+        if obj.material.linked.is_some() || obj.material.graph.is_some() {
+            crate::material_ui::map_rows(app, ui, id, &obj);
         }
     });
     }
@@ -1425,6 +1453,7 @@ fn stamp_label(s: Stamp) -> String {
 
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
+    crate::matpaint_ui::pane(app, ui);
     ui.separator();
     crate::texture_paint_ui::pane(app, ui);
     ui.separator();

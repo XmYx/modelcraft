@@ -10,6 +10,7 @@ A ZIP archive (written by craft-zip, saved atomically by craft-atomic):
 | `blobs/<object>-<step>.bin` | a sculpt layer (`MCSL` encoding) |
 | `blobs/<object>-<step>-topology.bin` | the triangles of a sculpt layer changed by live detail (`MCMB` encoding) |
 | `blobs/<object>-paint-<channel>-<layer>.mctx` | the painted tiles of a texture paint layer (`MCTX` encoding, below) |
+| `blobs/<object>-volume.mcvl` | the voxels of a volume object (`MCVL` encoding, below) |
 | `history/base.modelcraft` | optional: the scene before the oldest kept undo step, a whole project of its own (stored, never with its own history) |
 | `history/commands.json` | optional: `{ "format": "modelcraft.history", "version": 1, "done": [<Command>…], "undone": [<Command>…] }` |
 
@@ -31,6 +32,14 @@ it shows, both as run lengths: `patches` is `[value, count, value, count, …]`,
 lengths of alternating runs starting with a shown one (`[3, 2]`: three faces shown, two hidden).
 Both are optional and left out when empty, so the schema number did not change; a reader refuses
 runs that would expand past the element limit.
+
+An object may carry `surface_materials` (`[{name, material}…]`, left out when empty): materials
+painted on regions of its mesh. Faces pick one by their slot (0 is the object's `material`, `k` is
+entry `k - 1`), which comes from the `material_stroke`, `fill_material` and `remove_material_slot`
+history steps, and, for a stored mesh, from the `MATS` tail of its `MCMB` blob (one slot per face,
+written only when a face has a slot other than 0, so older blobs and readers are unaffected). A
+slot past the end of the list renders with the object's own material. Older files have neither and
+open with every face on slot 0; the schema number did not change.
 
 A newer `schema_version` is refused with a clear message; `0` is invalid. Scenes are repaired on
 load (unique ids, parents exist, no cycles, depth ≤ 64, finite transforms).
@@ -115,6 +124,24 @@ missing are refused like other missing blobs. The JSON is repaired: sizes clampe
 finite, duplicate layer ids and channels dropped, at most 64 layers per channel, and paint of
 objects that do not exist dropped. Builds from before texture paint ignore `texture_paint` and its
 blobs, so the file still opens there without the paint.
+
+A volume object (`{"type": "volume", "volume": {iso, density, color, adaptivity}}`) keeps its voxels
+out of the JSON: a volume with any voxels stored is saved as `blobs/<object>-volume.mcvl`, listed in
+`blobs` under `<object>/volume`, little-endian:
+
+```text
+"MCVL" u32:version=1 u32:class (0 signed distance, 1 fog) f32:voxel f32[3]:origin f32:background
+u32:leaves  leaves × (i32[3]:leaf coordinate  512 × f32)
+```
+
+Each leaf holds 8 × 8 × 8 voxels, x fastest; leaf `[a, b, c]` holds voxels `8a..8a+8` and so on,
+voxel `(i, j, k)` sitting at `origin + voxel × (i, j, k)` in the object's space. Voxels outside every
+leaf hold the background (the band width of a signed distance, zero for fog). On load the voxel size
+must be 0.00001 to 100000, a signed distance's background more than zero and at most 32 voxels, the
+count is checked against the bytes present and against 32 768 leaves, a leaf may appear once and
+within ±131 072 leaves of the origin, values that are not numbers become the background, distances
+are clamped to the band and negative fog to zero. Builds from before volumes cannot open a project
+with a volume object (its type is unknown to them).
 
 ## Point cache (`.mcpc`)
 

@@ -334,8 +334,20 @@ struct GpuMaterial {
     /// Where the medium inside starts in `blob`, for subsurface walks (−1: none): scattering and
     /// the weight, then extinction and the anisotropy.
     subsurface: i32,
-    pad: i32,
+    /// How the colour, roughness, metalness and opacity maps are read: [`MAP_TRIPLANAR`] and
+    /// [`MAP_FULL_SIZE`].
+    map_flags: u32,
+    /// World units per repeat of a triplanar map.
+    map_scale: f32,
+    /// Exponent on `|n|` of the triplanar blend.
+    map_sharpness: f32,
+    pad: [u32; 2],
 }
+
+/// [`GpuMaterial::map_flags`]: the maps are projected along the world axes.
+const MAP_TRIPLANAR: u32 = 1;
+/// [`GpuMaterial::map_flags`]: the maps are read at full size (bilinear), never from mip levels.
+const MAP_FULL_SIZE: u32 = 2;
 
 impl GpuMaterial {
     fn new(m: &craft_render_core::Material, texture_count: usize) -> GpuMaterial {
@@ -382,9 +394,25 @@ impl GpuMaterial {
             flags,
             textures,
             subsurface: -1,
-            pad: 0,
+            map_flags: map_flags(&m.map_sampling),
+            map_scale: m.map_sampling.triplanar_scale,
+            map_sharpness: m.map_sampling.triplanar_sharpness,
+            pad: [0; 2],
         }
     }
+}
+
+/// The [`GpuMaterial::map_flags`] of a material's map settings.
+fn map_flags(s: &craft_render_core::material::MapSampling) -> u32 {
+    use craft_render_core::material::{MapFilter, MapProjection};
+    let mut flags = 0;
+    if s.projection == MapProjection::Triplanar {
+        flags |= MAP_TRIPLANAR;
+    }
+    if s.filter == MapFilter::Bilinear {
+        flags |= MAP_FULL_SIZE;
+    }
+    flags
 }
 
 /// What one pixel accumulates on the GPU: radiance and samples, base colour and depth, normal and
@@ -782,10 +810,20 @@ impl GpuRenderer {
             }
             Ok(at as u32)
         };
+        // Per texture: where its pixels start, its size, and a word with the gray flag in bit 0
+        // and the number of levels above it. A texture's mip levels follow level 0 in order
+        // (each halves each side, rounding down, keeping at least 1, as the kernel walks them).
         let texture_table = words.len() as u32;
-        for image in &scene.textures {
+        for (i, image) in scene.textures.iter().enumerate() {
             let at = push_image(&mut blob, image)?;
-            words.extend([at, image.width(), image.height(), u32::from(image.is_gray())]);
+            let mut levels = 1u32;
+            if let Some(Some(chain)) = scene.texture_mips.get(i) {
+                for level in chain.levels().iter().skip(1) {
+                    push_image(&mut blob, level)?;
+                    levels += 1;
+                }
+            }
+            words.extend([at, image.width(), image.height(), u32::from(image.is_gray()) | (levels << 1)]);
         }
         let (tree, paths) = lights.tree_words();
         fits("light tree", words.len(), tree.len() + paths.len() * 2, 4)?;
@@ -1766,6 +1804,56 @@ pub(crate) mod tests {
         b.set_camera(Camera { eye: Vec3::new(0.0, 2.5, 4.5), target: Vec3::new(0.0, 0.5, 0.0), ..Camera::default() });
         let Some((g, c)) = both(b.build(), 48, 64, IntegratorSettings::default()) else { return };
         agree("cut-outs and maps", &g, &c);
+    }
+
+    #[test]
+    fn gpu_matches_the_cpu_on_mip_levels_and_triplanar_maps() {
+        use craft_render_core::material::{MapFilter, MapProjection, MapSampling};
+        use craft_render_core::shapes::{cuboid, quad};
+        use craft_render_core::texture::{Image, Kind};
+        use craft_render_core::{Camera, Light, SceneBuilder};
+        use glam::{Mat4, Vec3};
+        let build = |filter: MapFilter| {
+            let mut b = SceneBuilder::new();
+            // A checker of single texels on a floor seen at a slant: far parts read small mip
+            // levels, blended trilinearly; the near part is magnified.
+            let checker = b
+                .add_texture(Image::generate(256, 256, Kind::Color, |x, y| if (x + y) % 2 == 0 { [0.9, 0.8, 0.2, 1.0] } else { [0.1, 0.2, 0.6, 1.0] }))
+                .unwrap();
+            let ramp = b.add_texture(Image::generate(64, 8, Kind::Color, |x, y| [(x as f32 + 0.5) / 64.0, (y as f32 + 0.5) / 8.0, 0.4, 1.0])).unwrap();
+            let floor = b
+                .add_material(Material {
+                    base_color: Vec3::ONE,
+                    base_color_texture: Some(checker),
+                    specular_roughness: 0.5,
+                    map_sampling: MapSampling { filter, ..MapSampling::default() },
+                    ..Material::default()
+                })
+                .unwrap();
+            // A box without texture coordinates, coloured by three projections along the axes.
+            let boxed = b
+                .add_material(Material {
+                    base_color: Vec3::ONE,
+                    base_color_texture: Some(ramp),
+                    roughness_texture: Some(ramp),
+                    specular_roughness: 0.6,
+                    map_sampling: MapSampling { projection: MapProjection::Triplanar, triplanar_scale: 0.7, triplanar_sharpness: 3.0, filter },
+                    ..Material::default()
+                })
+                .unwrap();
+            b.add_mesh(&quad(Vec3::new(-6.0, 0.0, -12.0), Vec3::Z * 16.0, Vec3::X * 12.0), Mat4::IDENTITY, floor).unwrap();
+            let mut cube = cuboid(Vec3::new(-0.6, 0.0, -0.6), Vec3::new(0.6, 1.2, 0.6));
+            cube.uvs = None;
+            b.add_mesh(&cube, Mat4::from_rotation_y(0.5), boxed).unwrap();
+            b.add_light(Light::Point { position: Vec3::new(1.0, 4.0, 3.0), intensity: Vec3::splat(60.0) }).unwrap();
+            b.set_environment(Vec3::splat(0.3));
+            b.set_camera(Camera { eye: Vec3::new(0.0, 1.5, 4.0), target: Vec3::new(0.0, 0.4, -2.0), ..Camera::default() });
+            b.build()
+        };
+        for filter in [MapFilter::Mipmapped, MapFilter::Bilinear] {
+            let Some((g, c)) = both(build(filter), 48, 64, IntegratorSettings::default()) else { return };
+            agree(&format!("mip levels and triplanar maps, {filter:?}"), &g, &c);
+        }
     }
 
     #[test]

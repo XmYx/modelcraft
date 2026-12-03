@@ -115,6 +115,7 @@ impl Array {
                 colors: p.colors.clone(),
                 edges: p.edges.clone(),
                 normals: p.normals.as_ref().map(|ns| ns.iter().map(|n| nmat * *n).collect()),
+                material: p.material,
             }));
         }
         crate::rebuild(positions, polygons)

@@ -1,6 +1,6 @@
 //! Smooth-cage subdivision: each level splits every n-gon into n quads and moves the points
 //! towards a smooth limit surface (the Catmull–Clark rules, with boundary edges kept as curves).
-//! UVs are split linearly; patches are kept. Creased edges (an [`modelcraft_mesh::EdgeTag`] crease)
+//! UVs are split linearly; patches and surface-material slots are kept. Creased edges (an [`modelcraft_mesh::EdgeTag`] crease)
 //! stay sharp for as many levels as their sharpness, a fraction blending the smooth and sharp
 //! rules (the semi-sharp creases of DeRose, Kass and Truong, 1998); hard flags carry to the halves.
 
@@ -147,6 +147,7 @@ fn once(m: &PolyMesh) -> OpResult {
                 p.edges = Some(vec![child(h), plain, plain, child(hp)]);
             }
             p.patch = m.patch(f);
+            p.material = m.material(f);
             polys.push(p);
         }
     }

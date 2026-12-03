@@ -149,6 +149,7 @@ mod tests {
                 transform: Transform { translation: Vec3::new(1.0, 0.0, 0.0), rotation: Quat::from_rotation_z(0.5), scale: Vec3::ONE },
                 mesh: None,
                 material: Material::default(),
+                surface_materials: Vec::new(),
             },
             Item {
                 name: "Box <1> & \"2\"".into(),
@@ -156,6 +157,7 @@ mod tests {
                 transform: Transform { translation: Vec3::new(0.0, 2.0, 0.0), ..Default::default() },
                 mesh: Some(cube),
                 material: Material { base_color: [1.0, 0.5, 0.0, 1.0], ..Default::default() },
+                surface_materials: Vec::new(),
             },
         ]
     }
@@ -193,7 +195,14 @@ mod tests {
     #[test]
     fn nothing_to_write_and_too_much_to_write_are_errors() {
         assert!(write_in(&[], "meter").is_err());
-        let group = vec![Item { name: "G".into(), parent: None, transform: Transform::default(), mesh: None, material: Material::default() }];
+        let group = vec![Item {
+            name: "G".into(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: None,
+            material: Material::default(),
+            surface_materials: Vec::new(),
+        }];
         assert!(write_in(&group, "meter").is_err());
     }
 }
@@ -216,6 +225,7 @@ mod exchange_tests {
             transform: Transform { translation: Vec3::new(0.0, 5.0, 0.0), ..Default::default() },
             mesh: Some(cube),
             material: Material::default(),
+            surface_materials: Vec::new(),
         }]
     }
 

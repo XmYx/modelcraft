@@ -20,6 +20,8 @@
 //! - [`batch`]: a queue of frames rendered to numbered files on a worker thread.
 //! - [`drive`]: a render run to its end (samples, time limit, adaptive sampling, buckets) on the
 //!   CPU or a GPU, shared by the queue, the Render View and the command line.
+//! - [`displace`]: render-time displacement, the surface split per edge by its size in the
+//!   picture and moved by the material's height map.
 //! - [`trace`]: the scene graph exported to the Craft render engine (the path tracer in the
 //!   `craft-render-*` crates, re-exported here as [`pathtrace`] and [`pathtrace_gpu`]).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -29,6 +31,7 @@ pub mod batch;
 pub mod buffers;
 pub mod camera;
 pub mod colour;
+pub mod displace;
 pub mod drive;
 pub mod gpu;
 pub mod hair_gpu;
@@ -41,6 +44,9 @@ pub mod style;
 pub mod subdiv_gpu;
 pub mod trace;
 pub mod view_maps;
+pub mod volume_media;
+#[cfg(test)]
+mod volume_media_tests;
 
 pub use craft_render_core as pathtrace;
 pub use craft_render_gpu as pathtrace_gpu;

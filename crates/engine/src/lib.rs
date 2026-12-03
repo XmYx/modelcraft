@@ -47,6 +47,9 @@ pub mod pose;
 pub mod procedural;
 #[cfg(test)]
 mod projection_paint_tests;
+pub mod quad_remesh;
+#[cfg(test)]
+mod quad_remesh_tests;
 mod reconstruct;
 pub mod record;
 #[cfg(test)]
@@ -63,6 +66,8 @@ mod sim_keys;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
+pub mod surface_materials;
+pub mod template;
 pub mod texture_paint;
 #[cfg(test)]
 mod texture_paint_tests;
@@ -72,6 +77,9 @@ mod usd_refs;
 #[cfg(test)]
 mod usd_refs_tests;
 pub mod variants;
+pub mod volume;
+#[cfg(test)]
+mod volume_tests;
 
 pub use anim::{AnimCommand, KeyRef, PastedKey};
 pub use command::{COMMANDS, Command, DetailOp, MAX_BATCH, MAX_BATCH_DEPTH, MaskOp, MorphOp, Outcome, ShapeOp};
@@ -85,6 +93,7 @@ pub use organize::OrganizeCommand;
 pub use parts::PartsCommand;
 pub use pose::PoseCommand;
 pub use procedural::ProceduralCommand;
+pub use quad_remesh::QuadRemeshJob;
 pub use record::{MAX_RECORDED_COMMANDS, Recorded, RecordedCommand, Recorder};
 pub use retopo::RetopoCommand;
 pub use rig::{BindMethod, RigCommand, WeightOp};
@@ -92,9 +101,11 @@ pub use sim::SimCommand;
 pub use sim_bake::{BakeJob, BakeResult};
 pub use spline::SplineCommand;
 pub use stage::StageCommand;
+pub use surface_materials::SurfaceMaterialCommand;
 pub use texture_paint::TexturePaintCommand;
 pub use undo::{UndoEntry, UndoStack};
 pub use variants::VariantCommand;
+pub use volume::VolumeCommand;
 
 pub use modelcraft_anim as animation;
 pub use modelcraft_clone as clone;
@@ -141,6 +152,8 @@ mod deformer_tests;
 #[cfg(test)]
 mod deformer_weights_tests;
 #[cfg(test)]
+mod displacement_tests;
+#[cfg(test)]
 mod face_tests;
 #[cfg(test)]
 mod field_time_tests;
@@ -166,6 +179,8 @@ mod implicit_tests;
 mod links_tests;
 #[cfg(test)]
 mod live_bool_tests;
+#[cfg(test)]
+mod map_settings_tests;
 #[cfg(test)]
 mod morph_tests;
 #[cfg(test)]
@@ -248,6 +263,10 @@ mod spline_tests;
 mod stage_tests;
 #[cfg(test)]
 mod stamp_tests;
+#[cfg(test)]
+mod surface_materials_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod text_outline_tests;
 #[cfg(test)]
