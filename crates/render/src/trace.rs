@@ -366,7 +366,7 @@ pub fn compile_graph(
 }
 
 /// An image of a graph's map for the path tracer.
-fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
+pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
     let values: Vec<f32> = map.rgb.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
     Image::from_data(map.width, map.height, Kind::Color, values, &Limits::default()).ok()
 }
@@ -596,7 +596,7 @@ pub fn scene_bounds(scene: &Scene, eval: &mut Evaluator) -> Option<(Vec3, Vec3)>
 
 /// An object's material for the path tracer with its linked `.mcmat` maps and its material
 /// graph applied; either one that cannot be read is reported and the plain parameters render.
-fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
+pub(crate) fn full_material(object: &modelcraft_scene::Object, options: &ExportOptions, b: &mut SceneBuilder) -> TraceMaterial {
     let mut converted = trace_material(&object.material);
     if options.linked_materials
         && let Some(path) = &object.material.linked
