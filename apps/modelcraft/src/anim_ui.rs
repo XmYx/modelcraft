@@ -27,6 +27,7 @@ const MAX_ROWS: usize = 400;
 pub enum AnimView {
     Sheet,
     Curves,
+    Clips,
 }
 
 /// A tangent handle being dragged in the Curve Editor.
@@ -133,13 +134,14 @@ pub enum AnimAction {
     Ghosts,
     PoseLibrary,
     CapturePreview,
+    MakeClip,
     CachedPlayback,
     ClearPlaybackCache,
     CameraSequencer,
 }
 
 impl AnimAction {
-    pub const ALL: [AnimAction; 23] = [
+    pub const ALL: [AnimAction; 24] = [
         AnimAction::TogglePanel,
         AnimAction::PlayPause,
         AnimAction::KeyTransform,
@@ -160,6 +162,7 @@ impl AnimAction {
         AnimAction::Ghosts,
         AnimAction::PoseLibrary,
         AnimAction::CapturePreview,
+        AnimAction::MakeClip,
         AnimAction::CachedPlayback,
         AnimAction::ClearPlaybackCache,
         AnimAction::CameraSequencer,
@@ -190,6 +193,7 @@ impl AnimAction {
             AnimAction::CachedPlayback => tl!("Cached Playback"),
             AnimAction::ClearPlaybackCache => tl!("Clear Playback Cache"),
             AnimAction::CameraSequencer => tl!("Camera Sequencer"),
+            AnimAction::MakeClip => tl!("Make Clip from Selection"),
         }
     }
 
@@ -218,6 +222,7 @@ impl AnimAction {
             AnimAction::CachedPlayback => "anim.cached_playback",
             AnimAction::ClearPlaybackCache => "anim.clear_playback_cache",
             AnimAction::CameraSequencer => "anim.camera_sequencer",
+            AnimAction::MakeClip => "anim.make_clip",
         }
     }
 
@@ -243,6 +248,7 @@ impl AnimAction {
             | AnimAction::Ghosts
             | AnimAction::PoseLibrary
             | AnimAction::CapturePreview
+            | AnimAction::MakeClip
             | AnimAction::CachedPlayback
             | AnimAction::ClearPlaybackCache
             | AnimAction::CameraSequencer => return None,
@@ -348,6 +354,11 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
         AnimAction::PoseLibrary => crate::pose_ui::toggle(app),
         AnimAction::CapturePreview => crate::capture_ui::toggle(app),
         AnimAction::CameraSequencer => crate::sequencer_ui::toggle(app),
+        AnimAction::MakeClip => {
+            crate::clips_ui::make_clip(app);
+            app.anim.open = true;
+            app.anim.view = AnimView::Clips;
+        }
         AnimAction::CachedPlayback => {
             app.anim.cached = !app.anim.cached;
             sync_cache(app);
@@ -618,6 +629,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
+        crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
         transport(app, ui);
         key_fields(app, ui);
         ui.separator();
@@ -628,6 +640,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         match app.anim.view {
             AnimView::Sheet => sheet(app, ui, &axis, &rows),
             AnimView::Curves => curves(app, ui, &axis, &rows),
+            AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
         }
     });
 }
@@ -701,7 +714,7 @@ fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
         layer_controls(app, ui);
         ui.separator();
-        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor"))] {
+        for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }

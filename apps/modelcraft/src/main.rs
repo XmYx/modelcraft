@@ -8,6 +8,7 @@
 
 #[macro_use]
 mod i18n;
+mod action_icons;
 mod actions;
 mod agents;
 mod anim_ui;
@@ -48,6 +49,9 @@ mod capture;
 mod capture_ui;
 #[cfg(test)]
 mod capture_ui_tests;
+mod clips_ui;
+#[cfg(test)]
+mod clips_ui_tests;
 #[cfg(test)]
 mod clone_dynamics_ui_tests;
 mod clone_pick_ui;
@@ -166,6 +170,8 @@ mod material_editor;
 mod material_editor_tests;
 #[cfg(test)]
 mod material_mc3_ui_tests;
+#[cfg(test)]
+mod material_sss_ui_tests;
 mod material_ui;
 #[cfg(test)]
 mod matgraph_canvas_ui_tests;
@@ -188,6 +194,8 @@ mod modifier_ui;
 mod modifier_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
+#[cfg(test)]
+mod muscle_ui_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
@@ -237,6 +245,8 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 mod radial;
+#[cfg(test)]
+mod radial_tests;
 mod reference_image;
 #[cfg(test)]
 mod reference_image_tests;

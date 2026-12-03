@@ -298,6 +298,11 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `move_layer` | `layer`, `delta` (1 up, −1 down) |
 | `paste_keys` | `keys`: `[{id, path, key: {t, v, interp?, tangent?, …}}]`, `offset?` (frames), `to?` (another object; attributes it lacks are skipped) |
 | `set_attr` | `id`, `path`, `value`: set any numeric attribute without keying it |
+| `make_clip` | `name`, `ids`, `start?`, `end?` (the span of their keys), `keep_keys?`: lift the objects' base curves into a motion clip; without `keep_keys` a strip of it takes their place |
+| `add_strip` | `clip`, `start?` (the current frame), `speed?`, `cycles?` |
+| `set_strip` | `index`, `start?`, `speed?` (0.01 … 100), `cycles?` (0 … 1000), `weight?` (0 … 1), `blend_in?`, `blend_out?` (frames), `mute?` |
+| `remove_strip` | `index` |
+| `remove_clip` | `clip`: the clip and every strip of it |
 | `add_shot` | `camera`, `name?`, `start?` (after the last shot, else the playback start), `end?` (47 frames on): a camera-sequencer shot; renders look through it over its frames |
 | `set_shot` | `index`, `name?`, `camera?`, `start?`, `end?` |
 | `remove_shot` | `index` |
@@ -450,6 +455,8 @@ One command, `rig`, with the operation in `op`: `{"cmd":"rig","op":"add_joint","
 | `posed_copy` | `mesh`, `name?`: a plain mesh with `mesh`'s current (skinned, deformed) points at the same place, to sculpt a corrective on |
 | `add_corrective` | `mesh` (skinned), `from` (the sculpted posed copy, same points), `joint` (drives it), `cone` (degrees, default 60), `name?`: a blend-shape target carried back through the skin, weight 1 in the joint's current pose falling to 0 at the cone's edge |
 | `set_corrective` | `mesh`, `target` (blend-shape index), `cone?`, `pose_now?` (the joint's current rotation becomes the pose), `clear?` (stop driving; weight 0) |
+| `add_muscle` | `mesh`, `origin`, `insertion` (usually joints), `radius?` (15% of its length), `bulge` (default 1), `slide` (default 0.5), `name?`: a muscle in the mesh's stack that bulges the skin as its ends come closer |
+| `set_muscle` | `id`, `radius?`, `bulge?`, `slide?`, `rest_now?` (its ends' distance now becomes its rest length) |
 
 Blend shapes, lattices, clusters and skins are children of the mesh they deform and run in child
 order after the parametric deformers: the deformer stack. A blend shape's weight is the attribute
@@ -607,7 +614,7 @@ window's Export Library). Poses are saved with the project.
 ## Rendering
 
 `modelcraft-cli render <file|builtin:NAME> -o <out.png>` path-traces a project, any importable
-model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, and for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU) and
+model file or a built-in scene (`builtin:cornell`, `builtin:materials`, `builtin:interior`, `builtin:night-street`, `builtin:studio`, `builtin:showcase`, `builtin:furnace`, for smoke and fire `builtin:campfire` and `builtin:mist`, which render on the CPU, and for subsurface scattering `builtin:subsurface`) and
 prints one JSON line: device, size, samples, triangles, scene and render seconds, million
 samples per second (the samples actually taken), the mean samples per pixel, and, when asked
 for, `adaptive` (threshold, minimum and whether every pixel converged), `time_limit` and
