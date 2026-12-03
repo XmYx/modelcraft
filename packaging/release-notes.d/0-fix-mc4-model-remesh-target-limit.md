@@ -1,0 +1,1 @@
+- Quad Remesh no longer stops with "the edge length is too small" for large face counts: Target faces now goes up to 50,000 and always makes a mesh.

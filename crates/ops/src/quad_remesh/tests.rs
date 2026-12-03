@@ -191,8 +191,7 @@ fn hostile_input_is_refused_or_clamped_never_a_panic() {
     for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-9, 1e9] {
         assert!(quad_remesh(&s, &QuadRemeshOptions { target_faces: 0, edge_length: bad, ..opts(0) }).is_err(), "{bad}");
     }
-    // Absurd targets are clamped to the limits.
-    assert!(quad_remesh(&s, &opts(u32::MAX)).is_err() || quad_remesh(&s, &opts(u32::MAX)).is_ok());
+    // Absurd targets are clamped to the limits (`targets_past_the_old_limit_are_clamped_and_fit_the_samples`).
     let (tiny, _) = quad_remesh(&s, &opts(1)).unwrap();
     assert!(tiny.face_count() >= 3);
     // Odd crease angles and guides that do not exist.
@@ -254,4 +253,35 @@ fn quad_remesh_timings() {
         );
         assert!(rep.quad_percent() > 80.0, "{rep:?}");
     }
+}
+
+/// Target faces of 60,000 and more used to stop with "the edge length is too small": the samples
+/// passed their limit. Now the target is clamped and large targets are sampled more coarsely, so
+/// every count the field takes splits within the limit.
+#[test]
+fn targets_past_the_old_limit_are_clamped_and_fit_the_samples() {
+    for kind in ["round_cube", "cube", "sphere", "torus"] {
+        let m = prim(kind);
+        let (tris, _) = m.triangulate();
+        let pos = m.positions().to_vec();
+        let area: f64 = tris.iter().map(|t| tri_area(&pos, t) as f64).sum();
+        let cap = edge_for_target(area, MAX_TARGET_FACES, 1.0);
+        for target in [60_000, 100_000, 400_000, u32::MAX] {
+            assert_eq!(edge_for_target(area, target, 1.0), cap, "{kind} {target} is clamped");
+        }
+        let constrained = constrained_edges(&m, default_crease(), &[]);
+        let len = sample_length(area, cap);
+        assert!(len >= cap / SAMPLES_PER_EDGE, "never finer than before");
+        let (_, stris, _) = split_long(pos, tris, constrained, len).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+        assert!(stris.len() <= MAX_SAMPLE_TRIANGLES, "{kind}: {} sample triangles", stris.len());
+    }
+    // Targets the old sampling already fitted keep it.
+    assert!((sample_length(1.0, 0.03) - 0.01).abs() < 1e-6);
+}
+
+#[test]
+fn the_largest_target_makes_a_mesh() {
+    let s = prim("round_cube");
+    let (r, rep) = quad_remesh(&s, &opts(400_000)).unwrap();
+    assert!(r.face_count() > MAX_TARGET_FACES as usize / 2 && r.face_count() < MAX_TARGET_FACES as usize * 2, "{rep:?}");
 }

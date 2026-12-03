@@ -86,6 +86,7 @@ pub fn object_groups(app: &ModelApp) -> Vec<Group> {
     g.extend(crate::sim_ui::context_entries(app));
     g.extend(crate::hair_ui::context_entries(app));
     g.extend(crate::proc_ui::context_entries(app));
+    g.extend(crate::model_context::context_entries(app));
     g
 }
 
