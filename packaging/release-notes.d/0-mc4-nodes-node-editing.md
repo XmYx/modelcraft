@@ -1,0 +1,1 @@
+- The node editors (Scene, Attribute and Material Nodes) select several nodes at once, copy, cut, paste and duplicate them with their links (Ctrl+C, X, V, D), and have a context menu on every node, port and the background (right-click, Shift+F10 or the Menu key).

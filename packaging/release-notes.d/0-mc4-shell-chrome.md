@@ -1,0 +1,1 @@
+- The toolbar shows the suite's icons for the selection modes and tools, text is set in Inter, panel options sit beside the panel tabs, and the status bar lists its numbers as the other Craft apps do.
