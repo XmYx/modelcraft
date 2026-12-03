@@ -672,6 +672,18 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let converted = full_material(owner, options, &mut b);
         let material = b.add_material(converted.clone())?;
         let data = trace_mesh(&inst.source);
+        // Each clone is still a copy of its source here (until the path tracer instances them):
+        // refuse a generator that cannot fit before copying any of it, and say which one.
+        let copies = inst.source.triangle_count().saturating_mul(inst.clones.instances.len());
+        if b.triangle_count().saturating_add(copies) > craft_render_core::scene::MAX_TRIANGLES {
+            log::warn!(
+                "{}: {} clones of {} triangles are too many for the path tracer until it renders clones as instances; use fewer clones or a lighter source",
+                object.name,
+                inst.clones.instances.len(),
+                inst.source.triangle_count()
+            );
+            return Err(SceneError::TooManyTriangles);
+        }
         let world = scene.world_matrix(id);
         // Tinted instances (particles coloured by age or speed): one material per tint, the tints
         // rounded to 1/16 so a cloud of particles makes at most a few dozen materials.
