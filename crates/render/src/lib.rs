@@ -14,6 +14,7 @@
 //! - [`hair_gpu`]: hair strands as line strips with a percentage display by index prefix.
 //! - [`output`]: saving renders (PNG, EXR with passes, a region), numbered frame files and the
 //!   picture history behind the picture viewer.
+//! - [`style`]: the project's cel-shading style and contour lines as the engine takes them.
 //! - [`batch`]: a queue of frames rendered to numbered files on a worker thread.
 //! - [`drive`]: a render run to its end (samples, time limit, adaptive sampling, buckets) on the
 //!   CPU or a GPU, shared by the queue, the Render View and the command line.
@@ -33,6 +34,7 @@ pub mod output;
 pub mod paint_maps;
 pub mod preview;
 pub mod smoke_media;
+pub mod style;
 pub mod subdiv_gpu;
 pub mod trace;
 pub mod view_maps;
