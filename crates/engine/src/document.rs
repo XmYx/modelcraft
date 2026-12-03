@@ -1717,7 +1717,7 @@ impl Document {
     /// sample.
     fn alembic(&mut self, convert: exchange::Convert) -> Result<Vec<u8>, EngineError> {
         self.sync_sculpt();
-        let time = self.scene.anim.time.clone();
+        let time = self.scene.anim.time;
         let fps = if time.fps.is_finite() && time.fps > 0.0 { time.fps } else { 24.0 };
         let moves = !self.scene.anim.is_empty() || self.scene.objects().iter().any(|o| matches!(o.kind, ObjectKind::Sim { .. }));
         let (first, last) = (time.start.floor(), time.end.floor().max(time.start.floor()));
