@@ -73,6 +73,8 @@ pub fn dispatch(app: &mut ModelApp, ctx: &egui::Context) -> Vec<Action> {
     // itself: Space and Enter press it, the arrows move in it, Escape closes it, Delete clears it.
     // Chords with a command key, function keys and the letter tool keys still run.
     let control = focused.is_some() && !typing && !on_viewport;
+    // A focused node editor answers its own copy, cut, paste, duplicate and select-all chords.
+    let in_nodes = crate::node_editor::has_focus(ctx);
     // The workspace contexts hold the single-letter tool and brush keys ("Model: E", "Sculpt: D").
     // craft-keymap lets a binding in an active context fire even while typing, so while a text
     // field has focus no context is active: those letters go to the field.
@@ -89,7 +91,9 @@ pub fn dispatch(app: &mut ModelApp, ctx: &egui::Context) -> Vec<Action> {
     let popup = egui::Popup::is_any_open(ctx);
     let hits = ctx.input_mut(|i| {
         dispatcher.dispatch_filtered(i, keymap, &active, |hit| {
-            !(control && widget_key(&hit.trigger.chord)) && !((typing || typed_before || popup) && escape(&hit.trigger.chord))
+            !(control && widget_key(&hit.trigger.chord))
+                && !((typing || typed_before || popup) && escape(&hit.trigger.chord))
+                && !(in_nodes && node_editor_key(&hit.trigger.chord))
         })
     });
     hits.iter().filter_map(|h| action_of(&h.command)).collect()
@@ -113,6 +117,16 @@ pub fn end_frame(ctx: &egui::Context) {
 }
 
 /// A plain press of a key that controls use themselves.
+/// The chords a focused node editor keeps: Ctrl+C, X, V, D, A, Ctrl+G and Ctrl+Shift+G (group,
+/// ungroup) and Shift+A.
+fn node_editor_key(chord: &craft_keymap::Chord) -> bool {
+    use craft_keymap::Key;
+    let m = chord.mods;
+    (m.cmd && !m.alt && !m.shift && matches!(chord.key, Key::C | Key::X | Key::V | Key::D | Key::A))
+        || (m.cmd && !m.alt && chord.key == Key::G)
+        || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
+}
+
 fn widget_key(chord: &craft_keymap::Chord) -> bool {
     use craft_keymap::Key;
     chord.is_plain()

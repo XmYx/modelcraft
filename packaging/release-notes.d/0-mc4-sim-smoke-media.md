@@ -1,0 +1,1 @@
+- Smoke and fire now render as real volumes in the path-traced render: smoke scatters light by its density and flames glow by their heat. Render density and Glow in the Simulation panel set how thick the smoke looks and how bright the flames are.
