@@ -43,6 +43,9 @@ pub enum PartsCommand {
     Separate { id: ObjectId },
     /// Join mesh objects into one object in the place of the first; the sources go.
     Combine { ids: Vec<ObjectId> },
+    /// One mesh object per patch of an object's result (a fracture's pieces), each with its
+    /// origin at its centre, in a new group in the object's place; the object is hidden.
+    Pieces { id: ObjectId },
     /// Move objects along an axis (0 X, 1 Y, 2 Z) so their bounds line up with the first one's.
     Align {
         ids: Vec<ObjectId>,
@@ -59,6 +62,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("extract_faces", "Copy faces into a new object; remove: true moves them out of the source: id, faces, remove?"),
     ("separate", "Split a mesh object into one object per connected shell (the source goes): id"),
     ("combine", "Join mesh objects into one in the place of the first (the sources go): ids"),
+    ("pieces", "One object per patch of an object's result, such as a fracture's pieces, in a new group; the object is hidden: id"),
     ("align", "Line objects up with the first along an axis by their bounds: ids, axis (0 X, 1 Y, 2 Z), to (min, center, max)"),
     ("distribute", "Spread objects evenly between the outermost two along an axis: ids, axis"),
 ];
@@ -70,6 +74,7 @@ impl PartsCommand {
             PartsCommand::ExtractFaces { .. } => "Duplicate faces".into(),
             PartsCommand::Separate { .. } => "Separate shells".into(),
             PartsCommand::Combine { .. } => "Combine objects".into(),
+            PartsCommand::Pieces { .. } => "Split into piece objects".into(),
             PartsCommand::Align { .. } => "Align objects".into(),
             PartsCommand::Distribute { .. } => "Distribute objects".into(),
         }
@@ -78,7 +83,7 @@ impl PartsCommand {
     fn targets(&self) -> Vec<ObjectId> {
         match self {
             PartsCommand::ExtractFaces { id, remove: true, .. } | PartsCommand::Separate { id } => vec![*id],
-            PartsCommand::ExtractFaces { .. } => Vec::new(),
+            PartsCommand::ExtractFaces { .. } | PartsCommand::Pieces { .. } => Vec::new(),
             PartsCommand::Combine { ids } | PartsCommand::Align { ids, .. } | PartsCommand::Distribute { ids, .. } => ids.clone(),
         }
     }
@@ -103,6 +108,51 @@ fn mesh_of(doc: &mut Document, id: ObjectId) -> Result<Arc<PolyMesh>, EngineErro
         None => return Err(SceneError::NoObject(id).into()),
     }
     Ok(doc.eval.steps_output(&doc.scene, id, usize::MAX).mesh)
+}
+
+/// Most piece objects one split makes.
+pub const MAX_PIECES: usize = 4_096;
+
+/// The faces of `m` grouped by patch, each as its own mesh centred on the origin, with where its
+/// centre was. At most [`MAX_PIECES`] patches (checked before anything is copied).
+fn pieces_by_patch(m: &PolyMesh) -> Result<Vec<(PolyMesh, Vec3)>, EngineError> {
+    let polys = m.to_polygons();
+    let mut patches: Vec<u32> = polys.iter().map(|p| p.patch).collect();
+    patches.sort_unstable();
+    patches.dedup();
+    if patches.len() > MAX_PIECES {
+        return invalid(format!("the result has {} pieces, more than the {MAX_PIECES} that can become objects", patches.len()));
+    }
+    let pos = m.positions();
+    let mut out = Vec::with_capacity(patches.len());
+    for patch in patches {
+        let mut map: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut positions: Vec<Vec3> = Vec::new();
+        let mut faces = Vec::new();
+        for p in polys.iter().filter(|p| p.patch == patch) {
+            let mut q = p.clone();
+            for v in &mut q.verts {
+                let next = positions.len() as u32;
+                let at = *map.entry(*v).or_insert_with(|| {
+                    positions.push(pos.get(*v as usize).copied().unwrap_or(Vec3::ZERO));
+                    next
+                });
+                *v = at;
+            }
+            q.patch = 0;
+            faces.push(q);
+        }
+        if positions.is_empty() {
+            continue;
+        }
+        let centre = positions.iter().copied().sum::<Vec3>() / positions.len() as f32;
+        for p in &mut positions {
+            *p -= centre;
+        }
+        let (mesh, _) = PolyMesh::build(positions, faces).map_err(|e| EngineError::Invalid(e.to_string()))?;
+        out.push((mesh, centre));
+    }
+    Ok(out)
 }
 
 /// A new mesh object beside `like` (same parent, transform, pivot and material).
@@ -199,6 +249,34 @@ pub fn apply(doc: &mut Document, cmd: &PartsCommand, out: &mut Outcome) -> Resul
                 out.created.push(new);
             }
             doc.scene.remove(*id);
+        }
+        PartsCommand::Pieces { id } => {
+            let Some(o) = doc.scene.get(*id).cloned() else { return Err(SceneError::NoObject(*id).into()) };
+            if !o.kind.makes_geometry() {
+                return invalid(format!("{} makes no geometry to split", o.name));
+            }
+            let m = doc.eval.evaluate(&doc.scene, *id).mesh;
+            let pieces = pieces_by_patch(&m)?;
+            if pieces.len() < 2 {
+                return invalid("the result is one piece; there is nothing to split");
+            }
+            let name = doc.scene.unique_name(&format!("{} pieces", o.name));
+            let group = doc.scene.add(name, ObjectKind::Group, o.parent)?;
+            {
+                let g = doc.scene.edit(group)?;
+                g.transform = o.transform;
+                g.pivot = o.pivot;
+            }
+            out.created.push(group);
+            for (n, (mesh, centre)) in pieces.into_iter().enumerate() {
+                let piece = doc.scene.unique_name(&format!("{} piece {}", o.name, n + 1));
+                let pid = doc.scene.add(piece, ObjectKind::Mesh { source: Source::Mesh { mesh: Arc::new(mesh) }, steps: vec![] }, Some(group))?;
+                let p = doc.scene.edit(pid)?;
+                p.transform.translation = centre;
+                p.material = o.material.clone();
+                out.created.push(pid);
+            }
+            doc.scene.edit(*id)?.visible = false;
         }
         PartsCommand::Combine { ids } => {
             unique_ids(ids, 2)?;

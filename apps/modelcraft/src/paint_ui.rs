@@ -193,6 +193,9 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
     if !painting(app) || !app.paint.brush {
         return false;
     }
+    if app.texpaint.on {
+        return crate::texture_paint_ui::input(app, ui, resp, view, rect);
+    }
     let Some(id) = target(app) else { return false };
     if resp.clicked_by(egui::PointerButton::Secondary) {
         end_stroke(app, false);
@@ -237,7 +240,7 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, view: usi
 }
 
 /// How many points on screen the brush radius is, at the surface under the pointer.
-fn ring_radius(app: &mut ModelApp, cam: &modelcraft_render::Camera, rect: Rect, id: ObjectId, at: Pos2) -> f32 {
+pub(crate) fn ring_radius(app: &mut ModelApp, cam: &modelcraft_render::Camera, rect: Rect, id: ObjectId, at: Pos2) -> f32 {
     let mesh = app.doc.eval.steps_output(&app.doc.scene, id, usize::MAX).mesh;
     let w = app.doc.scene.world_matrix(id);
     let ray = world_ray(cam, rect, at).transformed(w.inverse());

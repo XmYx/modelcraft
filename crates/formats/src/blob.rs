@@ -11,6 +11,9 @@
 //!                         u32:shapes shapes × points  (shape-layer offsets, in order)
 //!                         points                      (the active shape layer's anchor)
 //!        points = u32:count  count × f32[3]
+//! paint: "MCTX" u32:version=1 u32:side u32:tile=64 u32:tiles
+//!        tiles × (u32:index  tile×tile × u8[4])   (painted tiles of a texture paint layer, RGBA,
+//!                                                  rows from the top; missing tiles are clear)
 //! ```
 //!
 //! Version 1 layer blobs (project schema 1) still read.
@@ -255,6 +258,60 @@ pub fn read_layer(b: &[u8]) -> Result<LayerBlob> {
     Ok(out)
 }
 
+/// The painted tiles of a texture paint layer.
+pub fn write_paint_layer(t: &modelcraft_ops::texpaint::Tiles) -> Vec<u8> {
+    let painted: Vec<usize> = t.painted().collect();
+    let mut out = Vec::with_capacity(20 + painted.len() * (4 + modelcraft_ops::texpaint::TILE_BYTES));
+    out.extend_from_slice(b"MCTX");
+    put(&mut out, 1);
+    put(&mut out, t.side());
+    put(&mut out, modelcraft_ops::texpaint::TILE);
+    put(&mut out, painted.len() as u32);
+    for i in painted {
+        if let Some(bytes) = t.tile(i) {
+            put(&mut out, i as u32);
+            out.extend_from_slice(bytes);
+        }
+    }
+    out
+}
+
+/// Read a texture paint layer of `side` texels square: the side and every tile index are
+/// checked, a tile given twice is refused.
+pub fn read_paint_layer(b: &[u8], side: u32) -> Result<modelcraft_ops::texpaint::Tiles> {
+    use modelcraft_ops::texpaint::{TILE, TILE_BYTES, Tiles};
+    let mut r = Rd { b, at: 0 };
+    if r.take(4)? != b"MCTX" || r.u32()? != 1 {
+        return Err(FormatError::Malformed("not a paint layer blob".into()));
+    }
+    let (s, tile) = (r.u32()?, r.u32()?);
+    if s != side || tile != TILE {
+        return Err(FormatError::Malformed(format!("a paint layer blob is {s} texels in tiles of {tile}, the paint is {side} in tiles of {TILE}")));
+    }
+    let mut t = Tiles::new(side);
+    if t.side() != side {
+        return Err(FormatError::Malformed(format!("a paint layer of {side} texels is out of range")));
+    }
+    let count = r.u32()?;
+    let count = r.fits(count, 4 + TILE_BYTES)?;
+    if count > t.tile_count() {
+        return Err(FormatError::Malformed("a paint layer blob has more tiles than its texture".into()));
+    }
+    let mut seen = vec![false; t.tile_count()];
+    for _ in 0..count {
+        let i = r.u32()? as usize;
+        match seen.get_mut(i) {
+            Some(s) if !*s => *s = true,
+            _ => return Err(FormatError::Malformed("a paint layer blob names a tile twice or past its texture".into())),
+        }
+        let bytes = r.take(TILE_BYTES)?.to_vec();
+        if !t.set_tile(i, bytes) {
+            return Err(FormatError::Malformed("a paint layer tile is malformed".into()));
+        }
+    }
+    Ok(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,11 +367,39 @@ mod tests {
         assert!(read_mesh(&bytes[..bytes.len() - 2]).is_err());
     }
 
+    #[test]
+    fn paint_layers_round_trip_and_bad_ones_are_refused() {
+        use modelcraft_ops::texpaint::{TILE_BYTES, Tiles};
+        let mut t = Tiles::new(200);
+        assert!(t.set_tile(3, vec![7; TILE_BYTES]));
+        assert!(t.set_tile(15, vec![9; TILE_BYTES]));
+        let b = write_paint_layer(&t);
+        assert_eq!(read_paint_layer(&b, 200).unwrap(), t);
+        assert!(read_paint_layer(&b, 256).is_err(), "another size");
+        assert!(read_paint_layer(&b[..b.len() - 1], 200).is_err(), "truncated");
+        // The second tile renamed to the first: named twice.
+        let mut twice = b.clone();
+        let second = 20 + 4 + TILE_BYTES;
+        twice[second..second + 4].copy_from_slice(&3u32.to_le_bytes());
+        assert!(read_paint_layer(&twice, 200).is_err());
+        let mut past = b.clone();
+        past[second..second + 4].copy_from_slice(&9999u32.to_le_bytes());
+        assert!(read_paint_layer(&past, 200).is_err());
+        // A count far past the data, and a huge side.
+        let mut many = b.clone();
+        many[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read_paint_layer(&many, 200).is_err());
+        let mut huge = b;
+        huge[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read_paint_layer(&huge, u32::MAX).is_err());
+    }
+
     proptest! {
         #[test]
         fn garbage_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..400), cut in 0usize..400) {
             let _ = read_mesh(&bytes);
             let _ = read_layer(&bytes);
+            let _ = read_paint_layer(&bytes, 64);
             let good = write_mesh(&Primitive::Cube { size: Vec3::ONE, segments: 2 }.build().unwrap());
             let _ = read_mesh(good.get(..cut.min(good.len())).unwrap_or_default());
             let mut flipped = good.clone();

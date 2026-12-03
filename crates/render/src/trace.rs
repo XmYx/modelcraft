@@ -534,6 +534,8 @@ pub fn renderable(scene: &Scene) -> Vec<ObjectId> {
                         | ObjectKind::Instance { .. }
                 )
             ) || scene.is_particles(*id)
+                // A clone generator moving its source's own pieces makes a mesh, not instances.
+                || matches!(scene.get(*id).map(|o| &o.kind), Some(ObjectKind::Cloner { cloner, .. }) if cloner.moves_pieces())
         })
         .collect()
 }
@@ -683,7 +685,11 @@ pub fn export_builder(scene: &Scene, eval: &mut Evaluator, camera: &Camera, opti
         let world = scene.world_matrix(id);
         // One mesh per surface-material slot painted on it, each with its slot's material.
         for (slot, part) in slot_parts(&mesh, trace_mesh(&mesh)) {
-            let converted = full_slot_material(object, slot, options, &mut b);
+            let mut converted = full_slot_material(object, slot, options, &mut b);
+            // Texture paint layers lie over every region's material.
+            if let Some(paint) = scene.paint(id) {
+                crate::paint_maps::apply(paint, object.slot_material(slot), &mut b, &mut converted);
+            }
             let material = b.add_material(converted)?;
             let added = b.add_mesh(&part, world, material)?;
             if let Some(m) = to_previous(options, id, world) {
