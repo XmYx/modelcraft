@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+craft-abc = { workspace = true }
 modelcraft-anim = { workspace = true }
 modelcraft-sim = { workspace = true }
 modelcraft-mesh = { workspace = true }
