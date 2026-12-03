@@ -50,7 +50,7 @@ pub const MAX_GRID_VALUE: f32 = 1e9;
 pub const MAX_TRACK_STEPS: u32 = 1 << 16;
 
 /// Side of a block of voxels; blocks that hold only zeros are not stored.
-const BLOCK: u32 = 8;
+pub const BLOCK: u32 = 8;
 const BLOCK_VOXELS: usize = (BLOCK * BLOCK * BLOCK) as usize;
 /// Longest side of the coarse grid of majorants.
 const MAJORANT_SIDE: u32 = 64;
@@ -164,6 +164,11 @@ impl Grid {
         self.max
     }
 
+    /// The grid as it is stored, for a copy on another device (the GPU renderer).
+    pub fn parts(&self) -> GridParts<'_> {
+        GridParts { dims: self.dims, block_dims: self.block_dims, top: &self.top, data: &self.data }
+    }
+
     fn block_index(&self, bx: u32, by: u32, bz: u32) -> usize {
         bx as usize + self.block_dims[0] as usize * (by as usize + self.block_dims[1] as usize * bz as usize)
     }
@@ -234,6 +239,17 @@ impl Grid {
         }
         max
     }
+}
+
+/// A grid as it is stored: blocks of [`BLOCK`]³ voxels in x, then y, then z order; `top` holds,
+/// per block, one more than its index into `data` (in blocks of [`BLOCK`]³ values, x fastest),
+/// or zero for an empty block.
+#[derive(Clone, Copy, Debug)]
+pub struct GridParts<'a> {
+    pub dims: [u32; 3],
+    pub block_dims: [u32; 3],
+    pub top: &'a [u32],
+    pub data: &'a [f32],
 }
 
 /// A quantity over the box of a medium: the same everywhere, or a grid.
@@ -343,7 +359,45 @@ pub struct Volume {
     rates: Vec<f32>,
 }
 
+/// A volume as it is prepared for rendering, for a copy on another device (the GPU renderer).
+#[derive(Clone, Copy, Debug)]
+pub struct VolumeParts<'a> {
+    /// From the world to the unit cube the medium fills.
+    pub to_local: Affine3A,
+    pub density: &'a Field,
+    pub absorption: Vec3A,
+    pub scattering: Vec3A,
+    pub anisotropy: f32,
+    pub emission: Vec3A,
+    pub flame: &'a Field,
+    pub temperature: Option<&'a Field>,
+    pub blackbody_reference: f32,
+    /// Whether the medium glows anywhere.
+    pub emissive: bool,
+    pub majorant_dims: [u32; 3],
+    /// Rate of tentative collisions per coarse cell, x fastest.
+    pub rates: &'a [f32],
+}
+
 impl Volume {
+    /// The prepared volume as it is stored (see [`VolumeParts`]).
+    pub fn parts(&self) -> VolumeParts<'_> {
+        VolumeParts {
+            to_local: self.to_local,
+            density: &self.density,
+            absorption: self.absorption,
+            scattering: self.scattering,
+            anisotropy: self.anisotropy,
+            emission: self.emission,
+            flame: &self.flame,
+            temperature: self.temperature.as_ref(),
+            blackbody_reference: self.blackbody_reference,
+            emissive: self.emissive,
+            majorant_dims: self.majorant_dims,
+            rates: &self.rates,
+        }
+    }
+
     pub fn new(medium: &Medium) -> Result<Volume, MediumError> {
         let m = medium.placement;
         let det = m.determinant();

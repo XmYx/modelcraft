@@ -84,7 +84,7 @@ struct Entry {
 }
 
 /// Table entries per factor of two in temperature.
-const STEPS_PER_OCTAVE: f32 = 32.0;
+pub const STEPS_PER_OCTAVE: f32 = 32.0;
 
 fn table() -> &'static [Entry] {
     static TABLE: OnceLock<Vec<Entry>> = OnceLock::new();
@@ -105,6 +105,14 @@ fn table() -> &'static [Entry] {
             })
             .collect()
     })
+}
+
+/// The table behind [`blackbody_color`] and [`blackbody_relative`], for a copy on another device:
+/// one row per step of temperature from [`MIN_KELVIN`] ([`STEPS_PER_OCTAVE`] per factor of two),
+/// holding the colour at unit luminance and the natural logarithm of the luminance (`-inf` for a
+/// body that gives no light).
+pub fn blackbody_table() -> Vec<[f32; 4]> {
+    table().iter().map(|e| [e.color[0], e.color[1], e.color[2], e.ln_luminance]).collect()
 }
 
 fn lookup(kelvin: f32) -> Option<(Rgb, f32)> {

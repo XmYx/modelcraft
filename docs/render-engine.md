@@ -15,11 +15,11 @@ One engine renders ModelCraft's final pictures and its live preview:
 | Asked for | Status | Where |
 |---|---|---|
 | Rendering on the processor | Done: the reference path tracer, all cores, the same picture for the same seed | `craft-render-core` |
-| Rendering on the graphics card | Done for surfaces, lights and textures: one wgpu compute pipeline that agrees with the processor path to a relative error under 0.002. Not yet: hair, smoke and fire (they render on the processor, and the command falls back to it by itself) | `craft-render-gpu` |
+| Rendering on the graphics card | Done for surfaces, lights and textures: one wgpu compute pipeline that agrees with the processor path to a relative error under 0.002. Hair, smoke, fog and fire render there too; path guiding and adaptive splitting stay on the processor, and the command falls back to it by itself | `craft-render-gpu` |
 | Rendering on several machines | Done on the command line: `render --nodes` and `render-node`, processor and graphics-card nodes mixed, the same picture as one machine. Not yet: a window for it in the app, encryption | `craft-render-farm`, `modelcraft-cli` |
-| A live ray-traced preview | Done: the Render View restarts on every change and shows passes as they arrive, filtered while it converges. Not yet: smoke and fire in the graphics-card path | `apps/modelcraft` (Render View), `craft-render-denoise` |
+| A live ray-traced preview | Done: the Render View restarts on every change and shows passes as they arrive, filtered while it converges. Smoke and fire show in the graphics-card path too | `apps/modelcraft` (Render View), `craft-render-denoise` |
 | Light transport of the current state of the art | See the list below | `craft-render-core`, `-guide`, `-bvh` |
-| Smoke, fog, fire | Done on the processor: boxes of participating media, sparse grids, black-body fire. Not yet: volume objects in the app, reading simulation caches and OpenVDB files, lights aimed at flames | `craft-render-core::medium`, `::spectrum` |
+| Smoke, fog, fire | Done on the processor and the graphics card: boxes of participating media, sparse grids, black-body fire. Not yet: volume objects in the app, reading simulation caches and OpenVDB files, lights aimed at flames | `craft-render-core::medium`, `::spectrum` |
 | Glass and layered surfaces | Done: the OpenPBR-style surface (fuzz, coat, metal, dielectric with thin film, rough transmission with absorption by depth). Not yet: dispersion, nested dielectrics | `craft-render-core::bsdf`, `::material` |
 | Light inside objects | Done for subsurface scattering: random walks through the medium a closed mesh bounds, on the processor and the graphics card, set from the app and saved in projects, with presets from measured substances. Not yet: murky liquids (a medium inside a transmissive object), the separable kernel in the viewport | `craft-render-core::subsurface` |
 | Real substances | Done as data: 11 metals, 17 glasses, crystals, liquids and plastics, 11 translucent substances, water, air and fog, each from its published measurement, with the diffusion profile and the two-pass kernel for translucent ones. Not yet: a browser for them in the app | `craft-render-substances` |
@@ -66,8 +66,8 @@ of smoke) and `builtin:mist` (a room of fog with a shaded lamp).
 
 Known limits: flames light the scene only through paths that happen to cross them, so a small
 bright fire is noisy at low sample counts; learned sampling and resampled lighting switch
-themselves off in a scene with media; the graphics-card path reports media as not supported and
-the command falls back to the processor.
+themselves off in a scene with media; the graphics-card path (`media.wgsl`) runs
+the same tracking with the grids and majorants packed into its buffers, and draws the same samples.
 
 ### Light inside objects: subsurface scattering (`craft-render-core::subsurface`)
 
@@ -163,22 +163,20 @@ digit.
 
 In the order that buys the most for the pictures people make:
 
-1. **Media on the graphics card.** Port the tracking loop to WGSL (the grid as a 3D texture, the
-   majorants as a small one), so the live preview shows smoke and fire.
-2. **Lights aimed at flames.** Sample emissive media as lights (a table over the flame grid), so a
+1. **Lights aimed at flames.** Sample emissive media as lights (a table over the flame grid), so a
    fire lights its surroundings without noise.
-3. **Murky liquids.** Let a transmissive closed mesh carry a scattering medium (the subsurface
+2. **Murky liquids.** Let a transmissive closed mesh carry a scattering medium (the subsurface
    walk exists; the medium behind a refracting interface does not yet), and guide long walks in
    bright substances (Křivánek and d'Eon 2014).
-4. **Volume objects in the app**, reading simulation caches and sparse volume files.
-5. **Dispersion.** One wavelength per path through a dispersing surface, with the per-channel
+3. **Volume objects in the app**, reading simulation caches and sparse volume files.
+4. **Dispersion.** One wavelength per path through a dispersing surface, with the per-channel
    indices `dielectrics` already provides; later a spectral mode.
-6. **Caustics through water and glass.** Manifold next-event estimation (Hanika et al. 2015;
+5. **Caustics through water and glass.** Manifold next-event estimation (Hanika et al. 2015;
    Zeltner et al. 2020) for the light a refracting surface focuses.
-7. **A Metropolis mode for hard light paths**, with its large-step probability tuned while it
+6. **A Metropolis mode for hard light paths**, with its large-step probability tuned while it
    runs as in "Automatic Parameter Control for Metropolis Light Transport" (Zsolnai and
    Szirmay-Kalos, Eurographics 2013).
-8. **The separable kernel in the viewport shader**, scaled by depth, for skin and marble in the
+7. **The separable kernel in the viewport shader**, scaled by depth, for skin and marble in the
    rasterized view.
-9. **The farm**: a window in the app, an encrypted connection, smaller films on the wire, linked
+8. **The farm**: a window in the app, an encrypted connection, smaller films on the wire, linked
    files sent with the job.
