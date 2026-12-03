@@ -132,7 +132,7 @@ pub fn search_results(app: &mut ModelApp, ui: &mut egui::Ui) -> bool {
     let found: Vec<(String, f64)> =
         modelcraft_engine::scene::attr::list(obj).into_iter().filter(|(p, _)| p.to_lowercase().contains(&needle)).take(MAX_RESULTS).collect();
     if found.is_empty() {
-        ui.label(RichText::new(tl!("No attribute matches the search.")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No attribute matches the search.")).color(theme::text_dim()));
         return true;
     }
     egui::Grid::new("attr-search").num_columns(2).show(ui, |ui| {

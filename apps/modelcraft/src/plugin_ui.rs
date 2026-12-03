@@ -224,7 +224,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut last = String::new();
     for (id, name, label, tip) in &tools {
         if *id != last {
-            ui.label(RichText::new(name).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(name).color(theme::text_dim()).small());
             last = id.clone();
         }
         let b = ui.button(label);
@@ -256,7 +256,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
 fn permission_list(ui: &mut egui::Ui, perms: &[Permission]) {
     for p in perms {
         let text = tl!(p.describe());
-        let color = if p.is_sensitive() { theme::SELECT } else { theme::TEXT };
+        let color = if p.is_sensitive() { theme::select() } else { theme::text() };
         let l = ui.label(RichText::new(format!("• {text}")).color(color));
         ui.ctx().accesskit_node_builder(l.id, |n| {
             n.set_label(if p.is_sensitive() { crate::tlf!("Needs care: {permission}", permission = text) } else { text.clone() })
@@ -273,11 +273,11 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
             reload(app);
         }
         if let Some(d) = &app.script.plugins.dir {
-            ui.label(RichText::new(crate::tlf!("Plugins folder: {folder}", folder = d.display())).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(crate::tlf!("Plugins folder: {folder}", folder = d.display())).color(theme::text_dim()).small());
         }
     });
     if !app.script.plugins.message.is_empty() {
-        let l = ui.label(RichText::new(app.script.plugins.message.clone()).color(theme::SELECT));
+        let l = ui.label(RichText::new(app.script.plugins.message.clone()).color(theme::select()));
         ui.ctx().accesskit_node_builder(l.id, |n| n.set_live(egui::accesskit::Live::Polite));
     }
     // The permission prompt: one plugin at a time, and nothing it asks for is granted by looking at it.
@@ -288,7 +288,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
             let title = ui.heading(crate::tlf!("{name} {version} wants permission", name = m.name, version = m.version));
             ui.ctx().accesskit_node_builder(title.id, |n| n.set_live(egui::accesskit::Live::Assertive));
             if !m.author.is_empty() {
-                ui.label(RichText::new(crate::tlf!("by {author}", author = m.author)).color(theme::TEXT_DIM));
+                ui.label(RichText::new(crate::tlf!("by {author}", author = m.author)).color(theme::text_dim()));
             }
             if !m.description.is_empty() {
                 ui.label(&m.description);
@@ -301,7 +301,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             ui.label(
                 RichText::new(tl!("A plugin is a script: it cannot run programs, use the network or reach files outside what is listed."))
-                    .color(theme::TEXT_DIM)
+                    .color(theme::text_dim())
                     .small(),
             );
             ui.horizontal(|ui| {
@@ -321,7 +321,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.separator();
     let installed = app.script.plugins.installed.clone();
     if installed.is_empty() && app.script.plugins.broken.is_empty() {
-        ui.label(RichText::new(tl!("No plugins installed")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(tl!("No plugins installed")).color(theme::text_dim()));
     }
     egui::ScrollArea::vertical().show(ui, |ui| {
         for i in &installed {
@@ -329,7 +329,7 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
         for (dir, why) in app.script.plugins.broken.clone() {
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            ui.label(RichText::new(crate::tlf!("{name} could not be read: {why}", name = name, why = why)).color(theme::SELECT));
+            ui.label(RichText::new(crate::tlf!("{name} could not be read: {why}", name = name, why = why)).color(theme::select()));
         }
     });
 }
@@ -344,7 +344,7 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, i: &Installed) {
     let loaded = app.script.plugins.loaded.iter().any(|l| l.manifest.id == m.id);
     ui.group(|ui| {
         ui.label(RichText::new(format!("{} {}", m.name, m.version)).strong());
-        ui.label(RichText::new(&m.id).color(theme::TEXT_DIM).small());
+        ui.label(RichText::new(&m.id).color(theme::text_dim()).small());
         if !m.description.is_empty() {
             ui.label(&m.description);
         }
@@ -354,12 +354,12 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, i: &Installed) {
             (Status::Disabled, _) => tl!("Off"),
             (Status::NeedsApproval(_), _) => tl!("Waiting for your decision"),
         };
-        ui.label(RichText::new(state).color(theme::TEXT_DIM));
+        ui.label(RichText::new(state).color(theme::text_dim()));
         if let Some(e) = app.script.plugins.errors.get(&m.id) {
-            ui.label(RichText::new(crate::tlf!("Its start script failed: {error}", error = e)).color(theme::SELECT));
+            ui.label(RichText::new(crate::tlf!("Its start script failed: {error}", error = e)).color(theme::select()));
         }
         if !m.requested().is_empty() {
-            ui.label(RichText::new(tl!("Permissions")).color(theme::TEXT_DIM).small());
+            ui.label(RichText::new(tl!("Permissions")).color(theme::text_dim()).small());
             permission_list(ui, &m.requested());
         }
         ui.horizontal(|ui| {
@@ -377,7 +377,7 @@ fn card(app: &mut ModelApp, ui: &mut egui::Ui, i: &Installed) {
                 Status::NeedsApproval(_) => {}
             }
             if app.script.plugins.confirm_remove.as_deref() == Some(m.id.as_str()) {
-                ui.label(RichText::new(crate::tlf!("Remove {name} and its files?", name = m.name)).color(theme::SELECT));
+                ui.label(RichText::new(crate::tlf!("Remove {name} and its files?", name = m.name)).color(theme::select()));
                 if ui.button(tl!("Remove")).clicked() {
                     remove(app, &m.id);
                 }

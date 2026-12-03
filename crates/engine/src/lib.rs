@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod abc_tests;
 pub mod anim;
 pub mod attr_graph;
 mod command;
@@ -37,6 +39,7 @@ mod record_tests;
 pub mod retarget;
 pub mod rig;
 pub mod sculpt_deform;
+pub mod shots;
 pub mod sim;
 pub mod sim_bake;
 mod sim_keys;
@@ -143,6 +146,8 @@ mod procedural_tests;
 mod retarget_tests;
 #[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod shots_tests;
 #[cfg(test)]
 mod sim_cloth_tests;
 #[cfg(test)]

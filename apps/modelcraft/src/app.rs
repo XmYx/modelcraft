@@ -181,9 +181,13 @@ pub enum Pending {
 
 pub struct ModelApp {
     pub doc: Document,
+    /// The suite theme selection and ModelCraft's own choice over it (`appearance.rs`).
+    pub look: crate::appearance::Look,
+    /// The theme and appearance applied now (`theme.rs`, `framework.rs`).
+    pub shown: crate::theme::Shown,
     pub keymap: craft_keymap::Keymap,
-    pub dispatcher: craft_keymap::egui::Dispatcher,
-    pub shortcuts_state: Option<craft_keymap::ui::DialogState>,
+    pub dispatcher: crate::keys::Dispatcher,
+    pub shortcuts_state: Option<craft_menu::shortcuts::DialogState>,
     /// Preferences on disk (`None` in tests: nothing is read or written).
     pub prefs: Option<craft_settings::store::SettingsStore<crate::prefs::Prefs>>,
     pub recent: Vec<String>,
@@ -291,6 +295,7 @@ pub struct ModelApp {
     /// The Animation panel: playback, key selection, views.
     pub anim: crate::anim_ui::AnimUi,
     pub poses: crate::pose_ui::State,
+    pub sequencer: crate::sequencer_ui::State,
     pub capture: crate::capture_ui::State,
     pub sound: crate::sound_ui::SoundUi,
     /// The Simulation panel: the bake in progress.
@@ -358,9 +363,20 @@ impl PictureRun {
 
 impl ModelApp {
     pub fn new(cc: &eframe::CreationContext<'_>, cli: Cli) -> Self {
+        if let Err(e) = crate::framework::install(&cc.egui_ctx) {
+            log::warn!("{e}");
+        }
         let mut app = Self::with_context(&cc.egui_ctx, cli);
         // A picture run (`--screenshot`) reads and writes none of the user's files: see `PictureRun`.
         let run = PictureRun::of(&app);
+        if !run.0 {
+            // The suite's theme choice, shared with the other Craft apps and watched for changes.
+            let ctx = cc.egui_ctx.clone();
+            let (app_choice, run_choice) = (app.look.app.clone(), app.look.run.clone());
+            app.look = crate::appearance::Look::open(move || ctx.request_repaint());
+            app.look.app = app_choice;
+            app.look.run = run_choice;
+        }
         let (store, _report) = craft_settings::store::SettingsStore::<crate::prefs::Prefs>::open(run.settings_location());
         app.apply_prefs(store.get().clone());
         app.prefs = Some(store);
@@ -385,7 +401,11 @@ impl ModelApp {
         crate::i18n::install_fonts(ctx);
         crate::text_ui::register_fonts();
         crate::i18n::set_language(None);
-        crate::theme::apply(ctx);
+        crate::framework::install_headless(ctx);
+        let mut look = crate::appearance::Look::memory();
+        look.run = run_choice(&cli);
+        let shown = look.shown();
+        crate::theme::apply(ctx, &shown);
         let views = [
             View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default() },
             View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default() },
@@ -394,8 +414,10 @@ impl ModelApp {
         ];
         let mut app = ModelApp {
             doc: Document::new(),
+            look,
+            shown,
             keymap: crate::keys::keymap(Default::default()),
-            dispatcher: craft_keymap::egui::Dispatcher::new(),
+            dispatcher: crate::keys::Dispatcher::new(),
             shortcuts_state: None,
             prefs: None,
             recent: Vec::new(),
@@ -479,6 +501,7 @@ impl ModelApp {
             recovery_dir: None,
             anim: Default::default(),
             poses: Default::default(),
+            sequencer: Default::default(),
             capture: Default::default(),
             sound: Default::default(),
             sim: Default::default(),
@@ -560,6 +583,9 @@ impl ModelApp {
             _ => NavPreset::AltMouse,
         };
         self.recent = p.recent.clone();
+        if let Some(choice) = p.appearance.clone() {
+            self.look.app = choice;
+        }
         self.snap = p.snap;
         let pos = |v: f32, d: f32| if v.is_finite() && v > 0.0 { v } else { d };
         self.snap_steps = (pos(p.snap_move, 0.25), pos(p.snap_rotate_deg, 15.0), pos(p.snap_scale, 0.1));
@@ -600,9 +626,11 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
+                p.appearance = appearance;
                 p.asset_folders = asset_folders;
                 p.keep_history = keep_history;
                 p.layouts = layouts;
@@ -847,7 +875,7 @@ impl ModelApp {
             New => self.guard(Pending::New),
             Open => self.guard(Pending::Open),
             SaveIncremental => self.save_incremental(),
-            KeyboardShortcuts => self.shortcuts_state = Some(craft_keymap::ui::DialogState::new()),
+            KeyboardShortcuts => self.shortcuts_state = Some(craft_menu::shortcuts::DialogState::new()),
             ToggleSnap => {
                 self.snap = !self.snap;
                 self.status = if self.snap { tl!("Snapping on") } else { tl!("Snapping off") };
@@ -874,6 +902,7 @@ impl ModelApp {
             ExportFbx => self.export_dialog("fbx"),
             Export3mf => self.export_dialog("3mf"),
             ExportUsda => self.export_dialog("usda"),
+            ExportAbc => self.export_dialog("abc"),
             Undo => {
                 self.drag = None;
                 self.run(Command::Undo);
@@ -1119,6 +1148,7 @@ impl ModelApp {
                 self.time_bar.hidden = !self.time_bar.hidden;
                 self.status = if self.time_bar.hidden { tl!("Time bar hidden") } else { tl!("Time bar shown") };
             }
+            ReferenceImage => crate::reference_image::pick(self),
             SaveView => crate::saved_views::save(self, self.active_view.min(3)),
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
@@ -1484,6 +1514,12 @@ impl ModelApp {
     }
 }
 
+/// The theme and mode the command line asks for this run (`--theme`, `--mode`).
+fn run_choice(cli: &Cli) -> craft_theme::AppChoice {
+    let theme = cli.theme.as_deref().and_then(|id| craft_theme::ThemeId::parse(id).ok()).map(craft_theme::ThemePair::same);
+    craft_theme::AppChoice::new(theme, cli.mode, None)
+}
+
 impl eframe::App for ModelApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.gpu.is_none() && !self.gpu_failed {
@@ -1494,25 +1530,21 @@ impl eframe::App for ModelApp {
         }
         self.autosave_tick();
         self.store_prefs();
-        // Closing with unsaved changes asks first (screenshots and benchmarks close on their own).
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.doc.dirty
-            && !self.doc.scene.is_empty()
-            && !self.close_confirmed
-            && self.screenshot.is_none()
-            && self.bench.is_none()
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Pending::Quit);
-        }
         if self.quit_requested {
             self.quit_requested = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
+        // Closing with unsaved changes asks first (the runtime owns the window's close request).
+        self.close_path(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        self.before_input(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        crate::framework::before_ui(ui.ctx(), frame);
         self.draw(ui);
     }
 
@@ -1545,6 +1577,8 @@ impl ModelApp {
         if let Some(s) = self.start_state.take() {
             crate::shot_state::apply(self, &ctx, s);
         }
+        self.refresh_theme(&ctx);
+        crate::framework::return_window_escape(&ctx);
         crate::agents::tick(self);
         // Before the shortcuts, so Escape stops a running bake instead of clearing the selection.
         crate::sim_ui::tick(self, &ctx);
@@ -1563,7 +1597,8 @@ impl ModelApp {
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
         crate::create_menu::palettes(self, ui);
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::PANEL)).show(ui, |ui| crate::dock::show(self, ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));
+        crate::keys::dialog(self, ui);
         crate::panels::dialogs(self, &ctx);
         crate::prefs_ui::show(self, &ctx);
         crate::organize_ui::show(self, &ctx);
@@ -1576,6 +1611,43 @@ impl ModelApp {
         }
     }
 
+    /// Closing with unsaved changes asks first (screenshots and benchmarks close on their own):
+    /// holds the window and opens the Unsaved Changes prompt.
+    pub(crate) fn wants_to_hold_close(&mut self) -> bool {
+        let hold = self.doc.dirty && !self.doc.scene.is_empty() && !self.close_confirmed && self.screenshot.is_none() && self.bench.is_none();
+        if hold {
+            self.pending = Some(Pending::Quit);
+        }
+        hold
+    }
+
+    /// Applies the theme again when the suite selection, ModelCraft's choice or the system's mode
+    /// changed.
+    pub fn refresh_theme(&mut self, ctx: &egui::Context) {
+        let system = ctx.input(|i| i.raw.system_theme).map(|t| match t {
+            egui::Theme::Dark => craft_theme::Mode::Dark,
+            egui::Theme::Light => craft_theme::Mode::Light,
+        });
+        let system_changed = system != self.look.system;
+        self.look.system = system;
+        if self.look.changed() || system_changed {
+            // Applied on the context drawn into, every time the choice changes (the first pass
+            // included: the app may have been made on another context).
+            let shown = self.look.shown();
+            crate::theme::apply(ctx, &shown);
+            self.shown = shown;
+        }
+    }
+
+    /// Resolves and applies what to show now.
+    pub fn set_shown(&mut self, ctx: &egui::Context) {
+        let shown = self.look.shown();
+        if shown != self.shown {
+            crate::theme::apply(ctx, &shown);
+            self.shown = shown;
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if crate::render_view::escape(self, ctx)
             || crate::render_ui::escape(self, ctx)
@@ -1585,6 +1657,7 @@ impl ModelApp {
             || crate::matgraph_ui::escape(self, ctx)
             || crate::picture_viewer::escape(self, ctx)
             || crate::pose_ui::escape(self, ctx)
+            || crate::sequencer_ui::escape(self, ctx)
             || crate::capture_ui::escape(self, ctx)
             || self.radial.is_some()
             || crate::script_ui::escape(self, ctx)

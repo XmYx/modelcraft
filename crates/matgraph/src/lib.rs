@@ -156,7 +156,14 @@ pub struct Node {
     pub kind: NodeKind,
     #[serde(default)]
     pub inputs: Vec<Option<NodeId>>,
+    /// Where the node sits in the node editor, in canvas units (`None` lets the editor place
+    /// it). Layout only: it never changes what the graph makes ([`Graph::same_output`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f32; 2]>,
 }
+
+/// How far from the origin a node may sit on the canvas, in canvas units.
+pub const MAX_POS: f32 = 1.0e6;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "StoredGraph")]
@@ -164,6 +171,11 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     #[serde(default)]
     next_id: NodeId,
+}
+
+/// A canvas position kept in range, or `None` for one that is not a number.
+fn clamp_pos(p: [f32; 2]) -> Option<[f32; 2]> {
+    p.iter().all(|v| v.is_finite()).then(|| [p[0].clamp(-MAX_POS, MAX_POS), p[1].clamp(-MAX_POS, MAX_POS)])
 }
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -291,8 +303,30 @@ impl Graph {
         let mut kind = kind;
         sanitize(&mut kind);
         let inputs = vec![None; kind.inputs().len()];
-        self.nodes.push(Node { id, name: kind.title().to_string(), kind, inputs });
+        self.nodes.push(Node { id, name: kind.title().to_string(), kind, inputs, pos: None });
         Ok(id)
+    }
+
+    /// Put a node at `pos` on the editor's canvas (clamped to [`MAX_POS`]; `None` or a
+    /// non-finite position lets the editor place it).
+    pub fn place(&mut self, id: NodeId, pos: Option<[f32; 2]>) -> Result<(), GraphError> {
+        let i = self.index(id).ok_or(GraphError::NoNode(id))?;
+        self.nodes[i].pos = pos.and_then(clamp_pos);
+        Ok(())
+    }
+
+    /// Whether the two graphs make the same maps: the same nodes, settings and links, wherever
+    /// the nodes sit on the canvas and whatever they are called.
+    pub fn same_output(&self, other: &Graph) -> bool {
+        self.nodes.len() == other.nodes.len() && self.nodes.iter().zip(&other.nodes).all(|(a, b)| a.id == b.id && a.kind == b.kind && a.inputs == b.inputs)
+    }
+
+    /// Feed what decides the graph's output (not the layout or the names) to `h`.
+    pub fn hash_output<H: std::hash::Hasher>(&self, h: &mut H) {
+        use std::hash::Hash;
+        for n in &self.nodes {
+            format!("{}:{:?}:{:?}", n.id, n.kind, n.inputs).hash(h);
+        }
     }
 
     /// Replace a node's settings (the kind must stay the same kind).
@@ -436,6 +470,7 @@ impl Graph {
             if n.name.chars().count() > 64 {
                 n.name = n.name.chars().take(64).collect();
             }
+            n.pos = n.pos.and_then(clamp_pos);
         }
     }
 
@@ -1186,5 +1221,37 @@ mod tests {
         let json = serde_json::to_string(&g).unwrap();
         let back: Graph = serde_json::from_str(&json).unwrap();
         assert_eq!(back, g);
+    }
+
+    #[test]
+    fn a_node_place_is_saved_clamped_and_never_changes_the_output() {
+        let g = noisy_roughness();
+        let mut moved = g.clone();
+        let noise = moved.nodes[1].id;
+        moved.place(noise, Some([120.0, -40.0])).unwrap();
+        assert_eq!(moved.get(noise).and_then(|n| n.pos), Some([120.0, -40.0]));
+        assert!(moved.same_output(&g) && moved != g, "a move is layout only");
+        let key = |g: &Graph| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            g.hash_output(&mut h);
+            std::hash::Hasher::finish(&h)
+        };
+        assert_eq!(key(&moved), key(&g));
+        let json = serde_json::to_string(&moved).unwrap();
+        let back: Graph = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, moved, "the place is saved");
+        // Hostile places from a file are clamped or dropped.
+        let json = json.replace("[120.0,-40.0]", "[1e30,-1e30]");
+        let back: Graph = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.get(noise).and_then(|n| n.pos), Some([MAX_POS, -MAX_POS]));
+        moved.place(noise, Some([f32::NAN, 0.0])).unwrap();
+        assert_eq!(moved.get(noise).and_then(|n| n.pos), None);
+        assert!(moved.place(999, Some([0.0, 0.0])).is_err());
+        // A graph saved before places existed still reads.
+        let old = serde_json::to_string(&g).unwrap();
+        assert!(!old.contains("pos"));
+        let mut edited = g.clone();
+        edited.set(noise, NodeKind::Noise { scale: 2.0, detail: 3, roughness: 0.5, seed: 7 }).unwrap();
+        assert!(!edited.same_output(&g) && key(&edited) != key(&g), "a setting is output");
     }
 }

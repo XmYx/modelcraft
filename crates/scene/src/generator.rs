@@ -6,6 +6,7 @@
 
 use glam::Mat4;
 use modelcraft_ops::boolean::{self, BoolOp};
+use modelcraft_ops::cap_bevel::CapBevel;
 use modelcraft_ops::thicken::{self, Direction};
 use modelcraft_ops::{OpError, OpResult, PolyMesh, connect, decimate, fracture, implicit, wireframe};
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,9 @@ pub enum Generator {
         line_spacing: f32,
         #[serde(default)]
         align: TextAlign,
+        /// A bevel on the letters' faces (start: the back, end: the front); width 0 is none.
+        #[serde(default)]
+        bevel: CapBevel,
     },
     /// Every mesh child is a ball (its bounding size) whose influence adds to its neighbours';
     /// the surface is where the sum reaches `threshold`. `cell` is the grid spacing (0: about
@@ -176,6 +180,7 @@ impl Generator {
                 letter_spacing: 0.0,
                 line_spacing: 1.0,
                 align: TextAlign::Center,
+                bevel: CapBevel::default(),
             },
             "metaballs" => Generator::Metaballs { threshold: 0.3, cell: 0.0 },
             "volume" => Generator::Volume { blend: modelcraft_ops::implicit::Blend::Union, smooth: 0.2, cell: 0.0 },
@@ -247,7 +252,7 @@ impl Generator {
             Generator::Fracture { pieces, seed, gap } => {
                 Generator::Fracture { pieces: (*pieces).clamp(1, fracture::MAX_PIECES), seed: *seed, gap: finite(*gap, 0.0).clamp(0.0, 1_000.0) }
             }
-            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => Generator::Text {
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align, bevel } => Generator::Text {
                 text: text.chars().take(MAX_TEXT).collect(),
                 font: font.chars().take(256).collect(),
                 size: finite(*size, 1.0).abs().clamp(1e-3, 10_000.0),
@@ -255,6 +260,7 @@ impl Generator {
                 letter_spacing: finite(*letter_spacing, 0.0).clamp(-10_000.0, 10_000.0),
                 line_spacing: finite(*line_spacing, 1.0).clamp(0.0, 100.0),
                 align: *align,
+                bevel: bevel.sanitized(),
             },
             Generator::Metaballs { threshold, cell } => {
                 Generator::Metaballs { threshold: finite(*threshold, 0.3).clamp(0.01, 0.99), cell: finite(*cell, 0.0).clamp(0.0, 1e4) }
@@ -317,8 +323,8 @@ impl Generator {
                 }
                 Ok((acc, notes))
             }
-            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align } => {
-                text_mesh(&text, &font, size, depth, letter_spacing, line_spacing, align)
+            Generator::Text { text, font, size, depth, letter_spacing, line_spacing, align, bevel } => {
+                text_mesh(&text, &font, size, modelcraft_text::ExtrudeStyle { depth, bevel, ..Default::default() }, letter_spacing, line_spacing, align)
             }
             Generator::Metaballs { threshold, cell } => {
                 first()?;
@@ -363,7 +369,7 @@ fn text_mesh(
     text: &str,
     font: &str,
     size: f32,
-    depth: f32,
+    extrude: modelcraft_text::ExtrudeStyle,
     letter_spacing: f32,
     line_spacing: f32,
     align: TextAlign,
@@ -379,8 +385,7 @@ fn text_mesh(
     }
     let style = modelcraft_text::TextStyle { size, letter_spacing, line_spacing, align: align.layout() };
     let layout = modelcraft_text::layout(&name, text, &style).map_err(err)?;
-    let mesh = modelcraft_text::extrude(&layout, size, &modelcraft_text::ExtrudeStyle { depth, ..Default::default() }).map_err(err)?;
-    let mut notes = Vec::new();
+    let (mesh, mut notes) = modelcraft_text::extrude_noted(&layout, size, &extrude).map_err(err)?;
     if !layout.missing.is_empty() {
         let shown: String = layout.missing.iter().take(16).collect();
         notes.push(format!("the font {name:?} has no letter for {shown:?}; those are left out"));
