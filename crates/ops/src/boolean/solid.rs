@@ -1,4 +1,4 @@
-//! A closed triangle mesh prepared for a boolean: validated, oriented outward, with its
+//! A triangle mesh prepared for a boolean (closed, or open where the caller allows it): validated, oriented outward, with its
 //! snapped integer copy for the exact predicates, and the generalised winding number.
 
 use std::collections::HashMap;
@@ -34,12 +34,18 @@ pub(crate) struct Solid {
     pub ipts: Vec<Pt>,
     /// Integer bounding box of every triangle.
     pub boxes: Vec<([i64; 3], [i64; 3])>,
+    /// Edges with a triangle on one side only (only an open mesh has them).
+    pub boundary: Vec<bool>,
 }
 
 impl Solid {
     /// Check that `m` is a closed, edge-manifold, consistently wound mesh without degenerate
     /// triangles, and turn it outward if it is inside out.
-    pub fn prepare(m: &TriMesh, limits: &Limits, name: &str) -> Result<Solid, BoolError> {
+    ///
+    /// With `allow_open` it may instead be a surface that may have open edges (each edge
+    /// still on at most two triangles that agree on their winding). An open surface is kept the
+    /// way it faces: its normals say which side is which.
+    pub fn prepare_as(m: &TriMesh, limits: &Limits, name: &str, allow_open: bool) -> Result<Solid, BoolError> {
         if m.tris.is_empty() || m.positions.is_empty() {
             return Err(BoolError::Empty(name.to_string()));
         }
@@ -59,7 +65,7 @@ impl Solid {
         }
         let mut tris = m.tris.clone();
         // Edge table: each undirected edge exactly twice, once in each direction.
-        let build_edges = |tris: &[[u32; 3]]| -> Result<(Vec<[u32; 3]>, Vec<[u32; 2]>), BoolError> {
+        let build_edges = |tris: &[[u32; 3]]| -> Result<(Vec<[u32; 3]>, Vec<[u32; 2]>, Vec<bool>), BoolError> {
             let mut map: HashMap<(u32, u32), (u32, bool, u8)> = HashMap::with_capacity(tris.len() * 3 / 2);
             let mut tri_edges = vec![[0u32; 3]; tris.len()];
             let mut ends: Vec<[u32; 2]> = Vec::with_capacity(tris.len() * 3 / 2);
@@ -87,16 +93,23 @@ impl Solid {
                     tri_edges[t][k] = id;
                 }
             }
-            if map.values().any(|e| e.2 != 2) {
+            if !allow_open && map.values().any(|e| e.2 != 2) {
                 return Err(BoolError::Open(format!("{name} has open edges: fill its holes first")));
             }
-            Ok((tri_edges, ends))
+            let mut boundary = vec![false; ends.len()];
+            for e in map.values() {
+                if e.2 == 1 {
+                    boundary[e.0 as usize] = true;
+                }
+            }
+            Ok((tri_edges, ends, boundary))
         };
-        let (mut tri_edges, mut edge_ends) = build_edges(&tris)?;
+        let (mut tri_edges, mut edge_ends, mut boundary) = build_edges(&tris)?;
+        let open = boundary.iter().any(|b| *b);
         // Outward: a positive signed volume. An inside-out mesh is turned around.
         let volume: f64 = tris.iter().map(|t| pos[t[0] as usize].dot(pos[t[1] as usize].cross(pos[t[2] as usize]))).sum::<f64>() / 6.0;
         let mut uvs = m.uvs.clone();
-        if volume < 0.0 {
+        if volume < 0.0 && !open {
             for t in &mut tris {
                 t.swap(1, 2);
             }
@@ -105,7 +118,7 @@ impl Solid {
                     c.swap(1, 2);
                 }
             }
-            (tri_edges, edge_ends) = build_edges(&tris)?;
+            (tri_edges, edge_ends, boundary) = build_edges(&tris)?;
         }
         let mut normals = Vec::with_capacity(tris.len());
         for t in &tris {
@@ -119,7 +132,7 @@ impl Solid {
             // triangulation) has no normal: it can take part as long as nothing cuts it.
             normals.push(if len > 0.0 { n / len } else { DVec3::ZERO });
         }
-        Ok(Solid { pos, tris, uvs, patches: m.patches.clone(), tri_edges, edge_ends, normals, ipts: Vec::new(), boxes: Vec::new() })
+        Ok(Solid { pos, tris, uvs, patches: m.patches.clone(), tri_edges, edge_ends, normals, ipts: Vec::new(), boxes: Vec::new(), boundary })
     }
 
     /// Fill in the integer copies: positions snapped to the grid with origin `origin` and cell
@@ -149,6 +162,11 @@ impl Solid {
             })
             .collect();
         Ok(())
+    }
+
+    /// Whether the surface has open edges.
+    pub fn is_open(&self) -> bool {
+        self.boundary.iter().any(|b| *b)
     }
 
     pub fn tri_pts(&self, t: usize) -> [&Pt; 3] {

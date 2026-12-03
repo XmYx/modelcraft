@@ -1,0 +1,1 @@
+- Export Point Cache… (Animate menu) and `modelcraft-cli bake … out.abc`: an object's deformed points per frame as an Alembic file.
