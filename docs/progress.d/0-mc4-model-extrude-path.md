@@ -1,0 +1,1 @@
+| 2026-12-02 | Extrude along a spline (a stored path step with parallel-transport frames, twist, taper and a spline picker) and vertex extrusion (each vertex pulled out into a spike); the polygon-modeling extrude row is done |

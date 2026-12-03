@@ -1,0 +1,1 @@
+- Falloff fields over time: a field can lag behind its animation (Delayed), leave a growing trail where it has passed (Trail), or stay as it was at one moment (Frozen), so a moving field can reveal, grow or ripple through a deformer or clone modifier.
