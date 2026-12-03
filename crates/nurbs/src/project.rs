@@ -110,11 +110,18 @@ impl Surface {
 
     /// The parameters (u, v) of the point of the surface nearest to `p`.
     pub fn closest_param(&self, p: DVec3) -> (f64, f64) {
+        let start = self.grid_start(24, |q| q.distance_squared(p));
+        self.closest_param_from(p, start)
+    }
+
+    /// [`Surface::closest_param`] refined from `start` (a nearby answer, as when following a
+    /// curve), without the grid search.
+    pub fn closest_param_from(&self, p: DVec3, start: (f64, f64)) -> (f64, f64) {
         let ((u0, u1), (v0, v1)) = self.domain();
         let clamp = |u: f64, v: f64| (u.clamp(u0, u1), v.clamp(v0, v1));
         let dist = |u: f64, v: f64| self.point(u, v).distance_squared(p);
         let (hu, hv) = ((u1 - u0) * 1e-6, (v1 - v0) * 1e-6);
-        let (mut u, mut v) = self.grid_start(24, |q| q.distance_squared(p));
+        let (mut u, mut v) = clamp(start.0, start.1);
         for _ in 0..60 {
             let (s, su, sv) = self.eval(u, v);
             let r = s - p;
