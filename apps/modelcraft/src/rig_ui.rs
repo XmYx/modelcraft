@@ -50,7 +50,8 @@ pub enum RigAction {
 }
 
 impl RigAction {
-    pub const ALL: [RigAction; 36] = [
+    /// A slice, not an array, so pull requests that each add an action do not have to agree on a count.
+    pub const ALL: &[RigAction] = &[
         RigAction::AddJoint,
         RigAction::OrientJoints,
         RigAction::MirrorJoints,
@@ -356,7 +357,7 @@ pub fn act(app: &mut ModelApp, a: RigAction) {
 
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Rig"), |ui| {
-        for a in RigAction::ALL {
+        for &a in RigAction::ALL {
             if a == RigAction::AddIk || a == RigAction::AddBlendShape {
                 ui.separator();
             }

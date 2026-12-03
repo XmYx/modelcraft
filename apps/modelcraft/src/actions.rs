@@ -298,7 +298,7 @@ pub fn all() -> Vec<Action> {
         About,
     ]);
     v.extend(crate::anim_ui::AnimAction::ALL.map(Anim));
-    v.extend(crate::rig_ui::RigAction::ALL.map(Rig));
+    v.extend(crate::rig_ui::RigAction::ALL.iter().copied().map(Rig));
     v.extend(crate::sim_ui::SimAction::ALL.map(Sim));
     v.extend(crate::nurbs_ui::NurbsAction::ALL.map(Nurbs));
     v.extend(crate::stage_ui::StageAction::ALL.map(Stage));
