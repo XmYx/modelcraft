@@ -193,6 +193,9 @@ mod modifier_time_ui_tests;
 mod modifier_ui;
 #[cfg(test)]
 mod modifier_ui_tests;
+mod motion_path_ui;
+#[cfg(test)]
+mod motion_path_ui_tests;
 #[cfg(test)]
 mod motion_ui_tests;
 #[cfg(test)]

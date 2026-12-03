@@ -510,7 +510,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
             || crate::retopo_ui::input(app, ui, resp, i, rect)
             || crate::paint_ui::input(app, ui, resp, i, rect)
             || crate::cloth_grab_ui::input(app, ui, resp, i, rect)
-            || crate::cloth_pins_ui::input(app, ui, resp, i, rect))
+            || crate::cloth_pins_ui::input(app, ui, resp, i, rect)
+            || crate::motion_path_ui::input(app, ui, resp, i, rect))
     {
         return;
     }
