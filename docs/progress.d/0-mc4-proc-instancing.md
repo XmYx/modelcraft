@@ -1,0 +1,1 @@
+| 2026-12-03 | Viewport instancing: mesh draws read their matrix, colour and flags from a storage buffer by instance index, and consecutive draws of one uploaded mesh and texture (the clones of one source) go out as a single `draw_indexed`; hair keeps its uniform path (`batches`, GPU test `clones_of_one_mesh_go_out_in_one_draw_each_in_its_own_place_and_colour`) |
