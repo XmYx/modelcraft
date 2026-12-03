@@ -1151,6 +1151,7 @@ impl Document {
                 m.metallic = if m.metallic.is_finite() { m.metallic.clamp(0.0, 1.0) } else { 0.0 };
                 m.roughness = if m.roughness.is_finite() { m.roughness.clamp(0.0, 1.0) } else { 0.5 };
                 m.displacement = m.displacement.sanitized();
+                m.maps = m.maps.sanitized();
                 self.scene.edit(*id)?.material = m;
             }
             Command::SetPrimitive { id, primitive } => match &mut self.scene.edit(*id)?.kind {

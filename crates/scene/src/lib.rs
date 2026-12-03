@@ -197,6 +197,73 @@ pub struct Material {
     /// Render-time displacement by the material's height map ([`displacement`]).
     #[serde(default, skip_serializing_if = "displacement::Displacement::is_default")]
     pub displacement: displacement::Displacement,
+    /// How the render places and filters the material's image maps (a linked `.mcmat`'s, the
+    /// graph's and painted ones).
+    #[serde(default, skip_serializing_if = "MapSettings::is_default")]
+    pub maps: MapSettings,
+}
+
+/// How a material's image maps are placed on the surface in renders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapProjection {
+    /// The mesh's texture coordinates.
+    #[default]
+    Uv,
+    /// Three projections along the world axes, blended by the surface's direction; needs no
+    /// texture coordinates.
+    Triplanar,
+}
+
+/// How a material's image maps are filtered where the render shows them smaller than their pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapFilter {
+    /// Smaller copies of the map are read where it is seen small, so fine patterns do not shimmer.
+    #[default]
+    Mipmapped,
+    /// The full-size map only.
+    Bilinear,
+}
+
+/// Smallest and largest triplanar scale and blend sharpness [`MapSettings::sanitized`] keeps.
+pub const MAP_SCALE_RANGE: std::ops::RangeInclusive<f32> = 1e-4..=1e4;
+pub const MAP_SHARPNESS_RANGE: std::ops::RangeInclusive<f32> = 1.0..=64.0;
+
+/// The projection and filtering of a material's image maps. Fields missing from a file take
+/// their defaults, so materials saved before these settings load unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapSettings {
+    pub projection: MapProjection,
+    /// World units one repeat of the map covers (triplanar).
+    pub triplanar_scale: f32,
+    /// How sharply the three projections meet: the exponent on the normal's parts.
+    pub triplanar_sharpness: f32,
+    pub filter: MapFilter,
+}
+
+impl Default for MapSettings {
+    fn default() -> Self {
+        MapSettings { projection: MapProjection::Uv, triplanar_scale: 1.0, triplanar_sharpness: 4.0, filter: MapFilter::Mipmapped }
+    }
+}
+
+impl MapSettings {
+    pub fn is_default(&self) -> bool {
+        *self == MapSettings::default()
+    }
+
+    /// Scale and sharpness clamped to their ranges; values that are not finite become the defaults.
+    pub fn sanitized(self) -> MapSettings {
+        let d = MapSettings::default();
+        let clamp = |v: f32, r: &std::ops::RangeInclusive<f32>, fallback: f32| if v.is_finite() { v.clamp(*r.start(), *r.end()) } else { fallback };
+        MapSettings {
+            triplanar_scale: clamp(self.triplanar_scale, &MAP_SCALE_RANGE, d.triplanar_scale),
+            triplanar_sharpness: clamp(self.triplanar_sharpness, &MAP_SHARPNESS_RANGE, d.triplanar_sharpness),
+            ..self
+        }
+    }
 }
 
 fn white() -> [f32; 3] {
@@ -256,6 +323,7 @@ impl Default for Material {
             subsurface_anisotropy: 0.0,
             graph: None,
             displacement: displacement::Displacement::default(),
+            maps: MapSettings::default(),
         }
     }
 }
