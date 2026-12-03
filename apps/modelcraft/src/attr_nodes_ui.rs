@@ -17,7 +17,7 @@ use modelcraft_engine::scene::{ObjectId, Scene};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, Part};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -176,6 +176,10 @@ impl GraphSource for Source<'_> {
 
     fn can_paste(&self) -> bool {
         self.can_paste
+    }
+
+    fn groups(&self) -> Vec<GroupInfo> {
+        self.graph.groups.iter().map(|g| GroupInfo { id: g.id, title: g.title.clone(), nodes: g.nodes.clone(), collapsed: g.collapsed }).collect()
     }
 
     fn catalog(&self) -> Vec<Entry> {
@@ -410,6 +414,10 @@ fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
         Edit::Move { node, pos } => {
             app.attr_nodes.positions.insert(node, pos);
         }
+        Edit::Group(nodes) => batch.push(Command::AttrGraph(GraphCommand::Group { nodes, title: String::new() })),
+        Edit::Ungroup(id) => batch.push(Command::AttrGraph(GraphCommand::Ungroup { id })),
+        Edit::Collapse { group, collapsed } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: Some(collapsed), title: None })),
+        Edit::RenameGroup { group, title } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: None, title: Some(title) })),
         Edit::Copy(ids) => app.attr_nodes.clip = Some(copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions)),
         Edit::Paste { pos } => {
             if let Some(clip) = app.attr_nodes.clip.clone() {

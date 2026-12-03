@@ -23,7 +23,7 @@ use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
-use crate::node_editor::{Edit as NodeEdit, Entry, GraphSource, Limits, Link, NodeInfo, Part};
+use crate::node_editor::{Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, Part};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -663,6 +663,10 @@ fn node_id(id: u64) -> Option<NodeId> {
     NodeId::try_from(id).ok()
 }
 
+fn group_id(id: u64) -> Result<u32, GraphError> {
+    u32::try_from(id).map_err(|_| GraphError::Invalid(format!("no group {id}")))
+}
+
 impl GraphSource for MatSource<'_> {
     fn nodes(&self) -> Vec<NodeInfo> {
         self.graph
@@ -699,6 +703,14 @@ impl GraphSource for MatSource<'_> {
 
     fn can_paste(&self) -> bool {
         self.can_paste
+    }
+
+    fn groups(&self) -> Vec<GroupInfo> {
+        self.graph
+            .groups
+            .iter()
+            .map(|g| GroupInfo { id: u64::from(g.id), title: g.title.clone(), nodes: g.nodes.iter().map(|n| u64::from(*n)).collect(), collapsed: g.collapsed })
+            .collect()
     }
 
     fn can_copy(&self, node: u64) -> bool {
@@ -751,6 +763,14 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             app.materials.clip = g.copy(&ids);
         }
         NodeEdit::Paste { pos } => select_new(app, g.paste(&app.materials.clip, Some(pos))?),
+        NodeEdit::Group(ids) => {
+            let ids: Vec<NodeId> = ids.into_iter().filter_map(node_id).collect();
+            let title = crate::tlf!("Group {n}", n = g.groups.len() + 1);
+            g.group(&ids, &title)?;
+        }
+        NodeEdit::Ungroup(group) => g.ungroup(group_id(group)?)?,
+        NodeEdit::Collapse { group, collapsed } => g.set_group(group_id(group)?, Some(collapsed), None)?,
+        NodeEdit::RenameGroup { group, title } => g.set_group(group_id(group)?, None, Some(&title))?,
         NodeEdit::Duplicate(ids) => {
             let ids: Vec<NodeId> = ids.into_iter().filter_map(node_id).collect();
             let clip = g.copy(&ids);

@@ -112,11 +112,14 @@ pub fn end_frame(ctx: &egui::Context) {
 }
 
 /// A plain press of a key that controls use themselves.
-/// The chords a focused node editor keeps: Ctrl+C, X, V, D, A and Shift+A.
+/// The chords a focused node editor keeps: Ctrl+C, X, V, D, A, Ctrl+G and Ctrl+Shift+G (group,
+/// ungroup) and Shift+A.
 fn node_editor_key(chord: &craft_keymap::Chord) -> bool {
     use craft_keymap::Key;
     let m = chord.mods;
-    (m.cmd && !m.alt && !m.shift && matches!(chord.key, Key::C | Key::X | Key::V | Key::D | Key::A)) || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
+    (m.cmd && !m.alt && !m.shift && matches!(chord.key, Key::C | Key::X | Key::V | Key::D | Key::A))
+        || (m.cmd && !m.alt && chord.key == Key::G)
+        || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
 }
 
 fn widget_key(chord: &craft_keymap::Chord) -> bool {
