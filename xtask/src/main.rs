@@ -317,6 +317,9 @@ fn version(args: &[String]) -> Result<(), String> {
     match new {
         Some(v) => {
             std::fs::write(&path, out).map_err(|e| e.to_string())?;
+            // The workspace crates' entries in Cargo.lock carry the version too; without this,
+            // builds with --locked (the release packaging) stop at the changed lock file.
+            cargo(&["update", "--workspace", "--offline"])?;
             println!("{current} -> {v}");
         }
         None => println!("{current}"),
