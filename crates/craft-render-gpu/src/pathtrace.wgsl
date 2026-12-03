@@ -595,7 +595,7 @@ fn object_id(o: u32) -> u32 {
 // answer is repeatable).
 fn blocks(slot: u32, u: f32, v: f32) -> bool {
     let at = attrs[slot];
-    if params.visibility.z != 0u && (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_SHADOWS) != 0u {
+    if FEATURE_VISIBILITY && params.visibility.z != 0u && (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_SHADOWS) != 0u {
         return false;
     }
     let m = materials[at.material];
@@ -663,7 +663,7 @@ fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
     // Mode 2 (look at each hit) when cut-outs or objects that cast no shadow are in the scene.
-    let mode = select(1u, 2u, params.has_cutouts != 0u || params.visibility.z != 0u);
+    let mode = select(1u, 2u, params.has_cutouts != 0u || (FEATURE_VISIBILITY && params.visibility.z != 0u));
     if intersect(o, d, tmax, mode).slot != NO_HIT {
         return true;
     }
@@ -2233,7 +2233,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         if in_medium {
             throughput *= exp(-medium * hit.t);
         }
-        if params.visibility.y != 0u {
+        if FEATURE_VISIBILITY && params.visibility.y != 0u {
             let flags = object_flags(bitcast<u32>(at.pad.x));
             // Camera rays (depth 0) and later rays each skip the objects hidden from them.
             if (flags & select(VIS_NO_SECONDARY, VIS_NO_CAMERA, depth == 0u)) != 0u && passes < 256u {

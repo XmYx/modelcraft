@@ -705,6 +705,8 @@ struct KernelFeatures {
     motion: bool,
     toon: bool,
     subsurface: bool,
+    /// Render tags: holdouts, objects hidden from the camera or from reflections, no shadows.
+    visibility: bool,
 }
 
 impl KernelFeatures {
@@ -717,17 +719,18 @@ impl KernelFeatures {
             motion: params.shutter[1] > 0 || params.shutter_info[1] != 0,
             toon: params.toon[0] > 0.0,
             subsurface: materials.iter().any(|m| m.subsurface >= 0),
+            visibility: params.visibility[1] != 0,
         }
     }
 
     /// Every feature on: one kernel for any scene (what tests compare against).
     #[cfg(test)]
-    const ALL: KernelFeatures = KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true };
+    const ALL: KernelFeatures = KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true, visibility: true };
 
     fn constants(self) -> String {
         format!(
-            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\n",
-            self.hair, self.media, self.instances, self.motion, self.toon, self.subsurface
+            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\nconst FEATURE_VISIBILITY: bool = {};\n",
+            self.hair, self.media, self.instances, self.motion, self.toon, self.subsurface, self.visibility
         )
     }
 }
@@ -2052,6 +2055,7 @@ mod kernel_feature_tests {
             motion: bits & 8 != 0,
             toon: bits & 16 != 0,
             subsurface: bits & 32 != 0,
+            visibility: bits & 64 != 0,
         }
     }
 
@@ -2067,6 +2071,7 @@ mod kernel_feature_tests {
         busy.instancing[1] = 5;
         busy.shutter_info[1] = 1;
         busy.toon[0] = 3.0;
+        busy.visibility[1] = 4;
         let mut walker = still;
         walker.subsurface = 40;
         assert_eq!(KernelFeatures::of(&busy, &[still, walker]), KernelFeatures::ALL);
@@ -2076,19 +2081,19 @@ mod kernel_feature_tests {
         assert!(KernelFeatures::of(&moving, &[]).motion);
         // Every constant the shader's guards read is declared, before the shader's own code.
         let source = shader_source(Traversal::Binary, KernelFeatures::ALL);
-        for name in ["HAIR", "MEDIA", "INSTANCES", "MOTION", "TOON", "SUBSURFACE"] {
+        for name in ["HAIR", "MEDIA", "INSTANCES", "MOTION", "TOON", "SUBSURFACE", "VISIBILITY"] {
             let decl = format!("const FEATURE_{name}: bool = true;");
             assert!(source.starts_with("const FEATURE_") && source.contains(&decl), "{decl}");
         }
         assert!(shader_source(Traversal::RayQuery, KernelFeatures::default()).starts_with("enable wgpu_ray_query;\nconst FEATURE_HAIR: bool = false;"));
     }
 
-    /// Every combination of features is a valid shader (a guard that only compiles with its
+    /// Every combination of features (all 128) is a valid shader (a guard that only compiles with its
     /// feature on would otherwise show up only in the scene that leaves it off).
     #[test]
     fn every_combination_of_kernel_features_is_a_valid_shader_when_a_gpu_is_present() {
         let Some(ctx) = tests::gpu() else { return };
-        for bits in 0..64 {
+        for bits in 0..128 {
             for traversal in [Traversal::Binary, Traversal::Wide] {
                 let made = scoped(&ctx, || {
                     ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
