@@ -1,0 +1,1 @@
+| 2026-12-02 | Linux packages name the sound library the app links: the .deb depends on libasound2t64 or libasound2 and the .rpm on libasound.so.2; both Flatpak manifests grant the PulseAudio socket so timeline sound finds a device; the AppImage notes say it needs ALSA on the host |
