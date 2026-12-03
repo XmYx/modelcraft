@@ -39,8 +39,16 @@ mod tests {
         let id = d.execute(Command::Procedural(ProceduralCommand::AddGenerator { kind: "text".into(), inputs: vec![] })).unwrap().created[0];
         // An empty font name is the default face; a named one is found by the app's name.
         for font in ["", "Ubuntu-Light", "Hack"] {
-            let generator =
-                Generator::Text { text: "Ab".into(), font: font.into(), size: 1.0, depth: 0.2, letter_spacing: 0.0, line_spacing: 1.0, align: TextAlign::Left };
+            let generator = Generator::Text {
+                text: "Ab".into(),
+                font: font.into(),
+                size: 1.0,
+                depth: 0.2,
+                letter_spacing: 0.0,
+                line_spacing: 1.0,
+                align: TextAlign::Left,
+                bevel: Default::default(),
+            };
             d.execute(Command::Procedural(ProceduralCommand::SetGenerator { id, generator })).unwrap();
             let e = d.eval.evaluate(&d.scene, id);
             assert!(e.errors.is_empty(), "{font:?}: {:?}", e.errors);

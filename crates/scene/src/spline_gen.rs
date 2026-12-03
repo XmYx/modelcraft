@@ -239,10 +239,14 @@ impl Evaluator {
                 }
             };
         }
+        let mut notes: Vec<String> = Vec::new();
         let result = match generator {
             SplineGen::Extrude(o) => {
                 let curves: Vec<Polyline> = inputs.iter().flat_map(|i| i.lines.iter().cloned()).collect();
-                spline_gen::extrude(&curves, o)
+                spline_gen::extrude_noted(&curves, o).map(|(m, n)| {
+                    notes = n;
+                    m
+                })
             }
             SplineGen::Revolve(o) => {
                 let curves: Vec<Polyline> = inputs.iter().flat_map(|i| i.lines.iter().cloned()).collect();
@@ -262,7 +266,10 @@ impl Evaluator {
             },
         };
         match result {
-            Ok(mesh) => Evaluated { mesh: Arc::new(mesh), errors, ..Evaluated::default() },
+            Ok(mesh) => {
+                let warnings = notes.into_iter().map(|message| StepError { step: usize::MAX, message }).collect();
+                Evaluated { mesh: Arc::new(mesh), errors, warnings, ..Evaluated::default() }
+            }
             Err(e) => {
                 err(e.to_string());
                 Evaluated { errors, ..Evaluated::default() }

@@ -176,6 +176,8 @@ pub fn run(file: &str, out: &str, args: &Args, load: impl Fn(&str) -> Result<Doc
                 patch_tint: false,
                 uv_checker: false,
                 roughness: *rough,
+                // Headless renders draw material colours; textures are the app viewport's.
+                texture: None,
             })
             .collect(),
         lines: &grid,

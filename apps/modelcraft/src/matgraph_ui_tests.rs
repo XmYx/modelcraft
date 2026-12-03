@@ -17,6 +17,8 @@ fn harness() -> Harness<'static, ModelApp> {
     let mut app = ModelApp::with_context(&ctx, Cli::default());
     let cube = app.doc.execute(Command::AddPrimitive { kind: "cube".into(), name: None, parent: None }).unwrap().created[0];
     app.selection = vec![cube];
+    // These tests drive the card view; `matgraph_canvas_ui_tests` drives the canvas.
+    app.materials.view = crate::matgraph_ui::MatView::Cards;
     Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 

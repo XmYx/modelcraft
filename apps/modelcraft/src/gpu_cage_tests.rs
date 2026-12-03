@@ -144,6 +144,7 @@ fn the_app_draws_a_smooth_cage_from_the_gpu_when_there_is_one() {
         patch_tint: false,
         uv_checker: false,
         roughness: 0.5,
+        texture: None,
     };
     let cam = modelcraft_render::Camera::default();
     assert!(g.draw(0, [64, 64], cam.view_proj(1.0), cam.eye(), [0.0, 0.0, 0.0, 1.0], &[spec], &[], &[], &[]).is_some());

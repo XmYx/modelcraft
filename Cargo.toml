@@ -25,6 +25,7 @@ modelcraft-engine = { path = "crates/engine" }
 modelcraft-render = { path = "crates/render" }
 modelcraft-script = { path = "crates/script" }
 craft-render-bvh = { path = "crates/craft-render-bvh" }
+craft-abc = { path = "crates/craft-abc" }
 craft-render-core = { path = "crates/craft-render-core" }
 craft-gltf-anim = { path = "crates/craft-gltf-anim" }
 craft-render-gpu = { path = "crates/craft-render-gpu" }
