@@ -33,10 +33,7 @@ pub fn groups(app: &ModelApp) -> Vec<Group> {
     if app.mode != SelectMode::Object {
         let mut g: Vec<Group> = crate::menus::mesh_groups().into_iter().filter(|g| !g.items.is_empty()).map(|g| (Some(g.name), g.items)).collect();
         g.push((None, vec![Action::SelectAll, Action::SelectNone, Action::SelectLoop, Action::SelectRing, Action::GrowSelection, Action::ShrinkSelection]));
-        let modes = [(SelectMode::Vertex, Action::ModeVertex), (SelectMode::Edge, Action::ModeEdge), (SelectMode::Face, Action::ModeFace)];
-        let mut m = vec![Action::ModeObject];
-        m.extend(modes.into_iter().filter(|(mode, _)| *mode != app.mode).map(|(_, a)| a));
-        g.push((None, m));
+        // The modes are the row at the top of the menu (`mode_row`).
         return g;
     }
     let selected: Vec<_> = app.selection.iter().filter_map(|id| app.doc.scene.get(*id)).collect();
@@ -110,8 +107,41 @@ pub fn fill(app: &mut ModelApp, ui: &mut egui::Ui, groups: Vec<Group>) {
     }
 }
 
-/// The viewport's context menu.
+/// The row of selection modes the view's menu starts with: each mode's command, its name and
+/// whether it is the current one.
+pub fn mode_row_entries(app: &ModelApp) -> Vec<(Action, String, bool)> {
+    crate::tool_rail::MODES.iter().map(|(m, a, _)| (*a, crate::tool_rail::mode_name(*m), app.mode == *m)).collect()
+}
+
+/// Draw the mode row: one radio entry per mode, the current one checked, disabled with the reason
+/// where the workspace cannot use modes.
+fn mode_row(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let reason = crate::tool_rail::mode_reason(app.workspace);
+    let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        for (a, name, on) in mode_row_entries(app) {
+            let r = ui.add_enabled(reason.is_none(), egui::Button::selectable(on, name.clone()));
+            ctx.accesskit_node_builder(r.id, |n| {
+                n.set_role(egui::accesskit::Role::MenuItemRadio);
+                n.set_label(name.clone());
+                n.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+            });
+            let r = match &reason {
+                Some(why) => r.on_disabled_hover_text(why.clone()),
+                None => r.on_hover_text(crate::tool_rail::with_key(app, a.label(), a)),
+            };
+            if r.clicked() {
+                app.act(&ctx, a);
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
+}
+
+/// The viewport's context menu: the mode row, then what applies.
 pub fn items(app: &mut ModelApp, ui: &mut egui::Ui, _view: usize) {
+    mode_row(app, ui);
     let g = groups(app);
     fill(app, ui, g);
 }

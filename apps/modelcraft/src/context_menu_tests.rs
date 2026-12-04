@@ -46,7 +46,9 @@ fn shift_f10_on_the_view_opens_its_menu_on_the_first_entry_and_enter_runs_it() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     h.run();
     h.run();
-    assert!(focused_label(&h).is_some_and(|l| l.starts_with(&Action::Rename.label())), "the first entry takes the focus: {:?}", focused_label(&h));
+    // The menu starts with the row of selection modes; its first entry takes the focus.
+    assert_eq!(focused_label(&h), Some(crate::tool_rail::mode_name(crate::app::SelectMode::Object)), "the first entry takes the focus");
+    down_to(&mut h, &Action::Rename.label());
     down_to(&mut h, &Action::Duplicate.label());
     h.key_press(Key::Enter);
     h.run();
@@ -98,8 +100,11 @@ fn the_view_menu_offers_what_applies() {
     h.run();
     assert_eq!(h.state().mode, SelectMode::Face);
     let faces = names(&h);
-    assert!(faces.contains(&Action::Extrude.label()) && faces.contains(&Action::ModeObject.label()), "{faces:?}");
-    assert!(!faces.contains(&Action::ModeFace.label()), "not the mode it is in: {faces:?}");
+    assert!(faces.contains(&Action::Extrude.label()), "{faces:?}");
+    // The modes are the row at the top: all four, the one it is in checked.
+    let row = crate::view_menu::mode_row_entries(h.state());
+    let row: Vec<(Action, bool)> = row.into_iter().map(|(a, _, on)| (a, on)).collect();
+    assert_eq!(row, vec![(Action::ModeObject, false), (Action::ModeVertex, false), (Action::ModeEdge, false), (Action::ModeFace, true)]);
 }
 
 #[test]
