@@ -489,7 +489,7 @@ fn shift_arrows_across_a_closed_branch_select_only_the_rows_shown() {
 fn attached_data_shows_as_parts_that_open_where_it_is_edited() {
     use crate::properties_pages::Page;
     let (mut h, ids) = three();
-    let expr = Command::Rig(modelcraft_engine::RigCommand::SetExpression { target: ids[0], path: "translation.y".into(), expr: "time".into() });
+    let expr = Command::Rig(modelcraft_engine::RigCommand::SetExpression { target: ids[0], path: "translate.y".into(), expr: "1".into() });
     assert!(h.state_mut().run(expr), "{}", h.state().status);
     settle(&mut h);
     assert!(h.query_by_label("Formulas of Sphere").is_none(), "only what an object carries shows");
