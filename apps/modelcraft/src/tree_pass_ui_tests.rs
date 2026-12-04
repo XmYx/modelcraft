@@ -504,3 +504,19 @@ fn attached_data_shows_as_parts_that_open_where_it_is_edited() {
     assert_eq!(h.state().selection, vec![ids[1]]);
     assert!(h.state().props_pages.shows(Page::Material));
 }
+
+#[test]
+fn the_picture_states_open_the_active_tag_and_a_tag_menu() {
+    use crate::shot_state::{ShotState, apply};
+    use modelcraft_engine::scene::TagKind;
+    let (mut h, ids) = tagged();
+    let ctx = h.ctx.clone();
+    apply(h.state_mut(), &ctx, ShotState::ActiveTag);
+    settle(&mut h);
+    assert_eq!(h.state().objects.active_tag, Some((ids[0], TagKind::Render)));
+    h.get_by_label("Render tag settings");
+    apply(h.state_mut(), &ctx, ShotState::TagMenu);
+    settle(&mut h);
+    assert!(h.state().objects.tag_menu.is_none(), "the menu request is used once");
+    assert!(h.get_all_by_role(Role::Button).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Copy Tag"))), "the tag's menu is open");
+}

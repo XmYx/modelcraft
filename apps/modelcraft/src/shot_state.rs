@@ -197,6 +197,9 @@ mod tests {
                 ShotState::Shortcuts => app.shortcuts_state.is_some(),
                 ShotState::Palette => app.palette.is_some(),
                 ShotState::Layers => app.organize.layers_open,
+                // These act on the first object with tags; the empty scene here has none, so
+                // nothing opens (tree_pass_ui_tests covers them on a tagged scene).
+                ShotState::ActiveTag | ShotState::TagMenu => app.doc.scene.objects().iter().all(|o| o.tags.is_empty()),
                 ShotState::IconPalettes => app.icon_palettes,
                 ShotState::Statistics => app.views.iter().all(|v| v.options.stats),
                 ShotState::SceneNodes => app.scene_nodes.open,
