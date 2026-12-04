@@ -336,9 +336,6 @@ pub fn parts(app: &mut ModelApp, ui: &mut egui::Ui, o: &Object, selected: bool) 
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_description(words.clone()));
         let r = r.on_hover_text(crate::tlf!("{tag}: {state}. Click to edit it in Properties.", tag = label, state = words));
-        if focused {
-            app.objects.focused_tag = Some((o.id, kind, app.frames));
-        }
         if app.objects.tag_focus == Some((o.id, index)) {
             r.request_focus();
             app.objects.tag_focus = None;

@@ -29,13 +29,15 @@ pub enum ShotState {
     Clips,
     MotionPath,
     CameraSequencer,
+    /// Every view zoomed far out (the grid's coarser spacing).
+    ZoomedOut,
     /// The first object with tags selected and its first tag active: Properties on its Tags page.
     ActiveTag,
     /// The menu of the first tag of the first object with tags, open in the Scene panel.
     TagMenu,
 }
 
-pub const ALL: [ShotState; 19] = [
+pub const ALL: [ShotState; 20] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -53,6 +55,7 @@ pub const ALL: [ShotState; 19] = [
     ShotState::Clips,
     ShotState::MotionPath,
     ShotState::CameraSequencer,
+    ShotState::ZoomedOut,
     ShotState::ActiveTag,
     ShotState::TagMenu,
 ];
@@ -77,6 +80,7 @@ impl ShotState {
             ShotState::Clips => "clips",
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
+            ShotState::ZoomedOut => "zoomed-out",
             ShotState::ActiveTag => "active-tag",
             ShotState::TagMenu => "tag-menu",
         }
@@ -89,6 +93,9 @@ impl ShotState {
         })
     }
 }
+
+/// How far `zoomed-out` moves every view out.
+const ZOOMED_OUT: f32 = 40.0;
 
 /// Open the state's window or panel, as its menu item would.
 pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
@@ -144,6 +151,7 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
             }
         }
         ShotState::CameraSequencer => crate::sequencer_ui::toggle(app),
+        ShotState::ZoomedOut => app.views.iter_mut().for_each(|v| v.camera.zoom(ZOOMED_OUT)),
     }
 }
 
@@ -208,6 +216,7 @@ mod tests {
                 ShotState::Clips => app.anim.open && app.anim.view == AnimView::Clips,
                 ShotState::MotionPath => app.path_edit.open,
                 ShotState::CameraSequencer => app.sequencer.open,
+                ShotState::ZoomedOut => app.views.iter().all(|v| v.camera.distance > 100.0),
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");

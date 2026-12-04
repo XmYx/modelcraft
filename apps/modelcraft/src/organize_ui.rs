@@ -524,7 +524,11 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
 /// The Tags section: each stored tag as a block of its own, headed by its picture and the name
 /// the Scene panel gives it. The active tag's block is opened, ringed and scrolled to.
 fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    crate::theme::Section::new(tl!("Tags")).id_salt("tags-section").default_open(true).show(ui, |ui| {
+    // Open when the object has tags, and always when a tag was just made active from the row.
+    let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
+    let section = crate::theme::Section::new(tl!("Object Tags")).id_salt("tags-section").default_open(!obj.tags.is_empty());
+    let section = if wanted { section.open(Some(true)) } else { section };
+    section.show(ui, |ui| {
         if obj.tags.is_empty() {
             ui.label(
                 RichText::new(tl!("No tags. Add one here or with the plus at the end of the object's row in the Scene panel."))
@@ -558,30 +562,31 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
                 ui.painter().rect_stroke(head.expand(1.0), 3.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
             }
         }
-        let r = ui.menu_button(tl!("Add Tag"), |ui| {
-            for kind in TagKind::ALL {
-                if obj.tags.iter().any(|t| t.kind() == kind) {
-                    continue;
-                }
-                let label = crate::tlf!("{tag} Tag", tag = tag_label(kind));
-                if ui.button(label).clicked() {
-                    let tag = match Tag::default_of(kind) {
-                        Some(t) => Some(t),
-                        // Look at: the other selected object is the target.
-                        None => selected(app).into_iter().rev().find(|o| *o != id).map(|target| Tag::LookAt { target, constraint: 0 }),
-                    };
-                    match tag {
-                        Some(tag) => {
-                            org(app, O::SetTag { ids: vec![id], tag });
-                        }
-                        None => app.status = tl!("Select the object to look at as well"),
-                    }
-                    ui.close();
-                }
-            }
-        });
-        set_name(ui, &r.response, tl!("Add Tag"));
     });
+    // Outside the section, so a tag can be added while the section is closed.
+    let r = ui.menu_button(tl!("Add Tag"), |ui| {
+        for kind in TagKind::ALL {
+            if obj.tags.iter().any(|t| t.kind() == kind) {
+                continue;
+            }
+            let label = crate::tlf!("{tag} Tag", tag = tag_label(kind));
+            if ui.button(label).clicked() {
+                let tag = match Tag::default_of(kind) {
+                    Some(t) => Some(t),
+                    // Look at: the other selected object is the target.
+                    None => selected(app).into_iter().rev().find(|o| *o != id).map(|target| Tag::LookAt { target, constraint: 0 }),
+                };
+                match tag {
+                    Some(tag) => {
+                        org(app, O::SetTag { ids: vec![id], tag });
+                    }
+                    None => app.status = tl!("Select the object to look at as well"),
+                }
+                ui.close();
+            }
+        }
+    });
+    set_name(ui, &r.response, tl!("Add Tag"));
 }
 
 fn pivot(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {

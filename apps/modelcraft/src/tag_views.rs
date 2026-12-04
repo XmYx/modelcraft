@@ -77,7 +77,7 @@ pub fn of(app: &ModelApp, o: &Object) -> Vec<View> {
 /// The part's name, as screen readers read it.
 pub fn name(view: View, object: &str) -> String {
     match view {
-        View::Material => crate::tlf!("Material of {name}", name = object),
+        View::Material => crate::tlf!("Material tag of {name}", name = object),
         View::Surfaces(_) => crate::tlf!("Surface materials of {name}", name = object),
         View::Formulas(_) => crate::tlf!("Formulas of {name}", name = object),
         View::Sim(..) => crate::tlf!("Simulation of {name}", name = object),
