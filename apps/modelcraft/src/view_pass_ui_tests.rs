@@ -195,7 +195,12 @@ fn the_add_menu_button_opens_by_keyboard_and_adds() {
     h.run();
     press(&mut h, Role::Button, "Add Object", Key::Enter);
     assert!(egui::Popup::is_any_open(&h.ctx), "Enter opens the Add menu");
-    press(&mut h, Role::Button, &Action::AddPrimitive("sphere").label(), Key::Enter);
+    // A menu row, whatever role the menu gives it.
+    let sphere = Action::AddPrimitive("sphere").label();
+    h.query_all_by_label(&sphere).next().unwrap_or_else(|| panic!("no {sphere} in the menu")).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    settle(&mut h);
     assert_eq!(h.state().doc.scene.len(), 1);
 }
 
