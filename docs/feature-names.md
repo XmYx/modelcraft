@@ -235,3 +235,9 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Snap Nodes to Grid, Node Overview, Tidy Nodes, Find Nodes…, Arrange; Align Left, Right, Top, Bottom, Centres Across, Centres Down; Distribute Across, Down; Node Colour…, Collapse Node, Expand Node; Add Note, Edit Note…, Remove Note; Add Reroute Point, Remove Reroute Point | node editor layout tools: grid snapping, a navigator, automatic layout, search, alignment, node colours, collapsing, sticky notes and wire relay points | Generic words; the reference products' names for frames, sticky notes and relay or "dot" nodes are not used | Use |
 | Mute, Unmute, Mute Nodes | bypassing a node so it passes its input through | Generic words; the reference products' bypass command names are not used | Use |
 | Material object, Material actions | the object whose material a material editor shows, and its menu of material commands | Generic words | Use |
+| UV Editor (pane), UV Inspector; Unwrap solver, Pack Options, Project UVs (toolbar menus) | the reference products' UV editor windows and their option boxes | Generic words | Use |
+| Render View (pane), Render Options (toolbar popover) | the reference products' interactive render windows and their option menus | Generic words | Use |
+| Stroke, Symmetry, Presets, Surface Detail, Detail Levels, Shape Layers (Brushes panel sections) | the reference sculpting app's brush and layer palettes | Generic words | Use |
+| Colour, Brush, Paint and Fill, Materials on Surface, Texture Layers, Projection (Paint panel sections); Recent (colours) | the reference painting apps' colour and brush palettes | Generic words | Use |
+| Reset to Default (field menu) | the reference apps' reset-attribute commands | Generic words | Use |
+| Search preferences; the Preferences categories (Interface, Appearance, Units, Display, Snapping and brushes, Quick Bar, Radial Menus) | the reference apps' preference category trees | Generic words | Use |

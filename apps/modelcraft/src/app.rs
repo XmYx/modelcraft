@@ -99,10 +99,12 @@ pub enum PanelId {
     AttributeNodes,
     MaterialNodes,
     Animation,
+    UvEditor,
+    RenderView,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 13] = [
+    pub const ALL: [PanelId; 15] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -116,6 +118,8 @@ impl PanelId {
         PanelId::AttributeNodes,
         PanelId::MaterialNodes,
         PanelId::Animation,
+        PanelId::UvEditor,
+        PanelId::RenderView,
     ];
     pub fn label(self) -> String {
         match self {
@@ -132,6 +136,8 @@ impl PanelId {
             PanelId::AttributeNodes => tl!("Attribute Nodes"),
             PanelId::MaterialNodes => tl!("Material Nodes"),
             PanelId::Animation => tl!("Animation"),
+            PanelId::UvEditor => tl!("UV Editor"),
+            PanelId::RenderView => tl!("Render View"),
         }
     }
 }
@@ -296,6 +302,8 @@ pub struct ModelApp {
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// What the node panes share: the inspector ([`crate::node_panes`]).
     pub node_panes: crate::node_panes::Shared,
+    /// Where the floating windows were left (saved in the preferences, [`crate::window_places`]).
+    pub window_places: std::collections::BTreeMap<String, crate::window_places::Place>,
     /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
     /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
@@ -538,6 +546,7 @@ impl ModelApp {
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
             node_panes: Default::default(),
+            window_places: Default::default(),
             icon_palettes: false,
             tool_rail: true,
             zoom_to_pointer: true,
@@ -651,7 +660,7 @@ impl ModelApp {
         app
     }
 
-    fn apply_prefs(&mut self, p: crate::prefs::Prefs) {
+    pub(crate) fn apply_prefs(&mut self, p: crate::prefs::Prefs) {
         self.nav = match p.navigation.as_str() {
             "middle" => NavPreset::MiddleMouse,
             "right" => NavPreset::RightMouse,
@@ -674,6 +683,9 @@ impl ModelApp {
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
         self.node_panes.inspector_width = crate::node_panes::clean_width(p.node_inspector_width);
+        self.window_places = crate::window_places::cleaned(&p.window_places);
+        self.uv.inspector = p.uv_inspector;
+        self.uv.inspector_width = crate::uv_ui::clean_width(p.uv_inspector_width);
         self.allow_agents = p.allow_agents;
         self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
@@ -711,6 +723,8 @@ impl ModelApp {
         let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
         let pivot = self.snaps.pivot.key();
         let node_inspector_width = self.node_panes.inspector_width;
+        let (uv_inspector, uv_inspector_width) = (self.uv.inspector, self.uv.inspector_width);
+        let window_places = self.window_places.clone();
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -733,6 +747,9 @@ impl ModelApp {
                 p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
                 p.node_inspector_width = node_inspector_width;
+                p.uv_inspector = uv_inspector;
+                p.uv_inspector_width = uv_inspector_width;
+                p.window_places = window_places;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
@@ -917,7 +934,12 @@ impl ModelApp {
         self.workspace = ws;
         match ws {
             // The workspaces bring their window or panel up with them.
-            Workspace::Uv if !self.uv.open => crate::uv_ui::toggle(self),
+            Workspace::Uv if !self.uv.open => {
+                crate::uv_ui::toggle(self);
+                // A workspace switch shows the pane but takes no focus: only the editor's own
+                // command does.
+                self.uv.focus_pending = false;
+            }
             Workspace::Animate => self.anim.open = true,
             _ => {}
         }
@@ -1750,6 +1772,8 @@ impl ModelApp {
         crate::shelf::bar(self, ui);
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
+        crate::uv_ui::sync_pane(self);
+        crate::render_view::sync_pane(self, ui.ctx());
         crate::create_menu::palettes(self, ui);
         crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));

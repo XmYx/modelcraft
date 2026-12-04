@@ -47,6 +47,9 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     let active = app.doc.scene.variants.active;
     let list: Vec<(u32, String)> = app.doc.scene.variants.list.iter().map(|v| (v.id, v.name.clone())).collect();
     ui.label(RichText::new(tl!("Switch between versions of the scene. The main scene always comes back exactly.")).color(theme::text_dim()).small());
+    if list.is_empty() {
+        crate::panels::empty_state(ui, tl!("No variants yet: Add Variant keeps a version of the scene to come back to."));
+    }
     if ui.radio(active.is_none(), tl!("Main scene")).clicked() && active.is_some() && run(app, VariantCommand::Switch { id: None }) {
         app.status = tl!("Main scene applied");
     }

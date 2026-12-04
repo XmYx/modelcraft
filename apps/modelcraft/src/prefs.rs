@@ -54,6 +54,11 @@ pub struct Prefs {
     pub transport: crate::transport::TransportPrefs,
     /// The width of the node panes' inspector, in points.
     pub node_inspector_width: f32,
+    /// The UV Editor's inspector: whether it shows, and its width in points.
+    pub uv_inspector: bool,
+    pub uv_inspector_width: f32,
+    /// Where each floating window was left: left, top, width, height ([`crate::window_places`]).
+    pub window_places: std::collections::BTreeMap<String, crate::window_places::Place>,
 }
 
 impl Default for Prefs {
@@ -87,6 +92,9 @@ impl Default for Prefs {
             appearance: None,
             transport: Default::default(),
             node_inspector_width: crate::node_panes::INSPECTOR_WIDTH,
+            uv_inspector: true,
+            uv_inspector_width: crate::uv_ui::INSPECTOR_WIDTH,
+            window_places: Default::default(),
         }
     }
 }

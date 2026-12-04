@@ -173,7 +173,8 @@ fn a_mesh_without_a_simulation_offers_to_add_one_and_nothing_selected_says_so() 
     let mut h = harness();
     h.run();
     palette(&mut h, "Simulation Panel");
-    h.get_by_label_contains("No simulation on the selected object");
+    // Nothing selected: one line says what to do.
+    h.get_by_label_contains("Select an object, then add a simulation to it here.");
     h.get_by_label_contains("Select a mesh first");
     palette(&mut h, "Add Cloth");
     assert_eq!(h.state().status, "Select the object that gets the simulation first");

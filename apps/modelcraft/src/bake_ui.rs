@@ -437,7 +437,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Bake Maps")).id(egui::Id::unique("bake-maps")).open(&mut open).collapsible(false).default_size([440.0, 420.0]).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "bake-maps",
+        egui::Window::new(tl!("Bake Maps")).id(egui::Id::unique("bake-maps")).open(&mut open).collapsible(false).default_size([440.0, 420.0]),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "bake-maps", egui::Id::unique("bake-maps"));
         let target = target_of(app);
         let app_busy = app.bake.busy();
         let shown = target.and_then(|t| app.doc.scene.get(t)).map_or_else(|| tl!("none selected"), |o| o.name.clone());

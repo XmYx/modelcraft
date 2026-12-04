@@ -149,160 +149,164 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     }
     let mut open = true;
     let mut save = None;
-    egui::Window::new(tl!("Picture Viewer")).id(egui::Id::unique("picture-viewer")).open(&mut open).collapsible(false).default_size([760.0, 520.0]).show(
+    crate::window_places::place(
+        &app.window_places,
         ctx,
-        |ui| {
-            let v = &mut app.pictures;
-            if v.history.is_empty() {
-                let r = ui.label(RichText::new(tl!("No pictures yet. Finished renders appear here.")).color(theme::text_dim()));
-                ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
-            }
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(210.0);
-                    ui.label(RichText::new(tl!("History")).strong());
-                    egui::ScrollArea::vertical().max_height(220.0).id_salt("picture-history").show(ui, |ui| {
-                        let mut pick = None;
-                        for (i, p) in v.history.iter().enumerate() {
-                            let name = label_of(p);
-                            let r = ui.selectable_label(v.selected == i, &p.label);
-                            set_name(ui, &r, name);
-                            if std::mem::take(&mut v.focus_pending) && v.selected == i {
-                                r.request_focus();
-                            }
-                            if r.clicked() {
-                                pick = Some(i);
-                            }
+        "picture-viewer",
+        egui::Window::new(tl!("Picture Viewer")).id(egui::Id::unique("picture-viewer")).open(&mut open).collapsible(false).default_size([760.0, 520.0]),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "picture-viewer", egui::Id::unique("picture-viewer"));
+        let v = &mut app.pictures;
+        if v.history.is_empty() {
+            let r = ui.label(RichText::new(tl!("No pictures yet. Finished renders appear here.")).color(theme::text_dim()));
+            ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
+        }
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(210.0);
+                ui.label(RichText::new(tl!("History")).strong());
+                egui::ScrollArea::vertical().max_height(220.0).id_salt("picture-history").show(ui, |ui| {
+                    let mut pick = None;
+                    for (i, p) in v.history.iter().enumerate() {
+                        let name = label_of(p);
+                        let r = ui.selectable_label(v.selected == i, &p.label);
+                        set_name(ui, &r, name);
+                        if std::mem::take(&mut v.focus_pending) && v.selected == i {
+                            r.request_focus();
                         }
-                        if let Some(i) = pick {
-                            v.selected = i;
-                            if v.other == Some(i) {
-                                v.other = None;
-                            }
-                            v.revision += 1;
+                        if r.clicked() {
+                            pick = Some(i);
                         }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        let have = v.history.get(v.selected).is_some();
-                        if ui.add_enabled(have, egui::Button::new(tl!("Remove"))).clicked() {
-                            v.history.remove(v.selected);
-                            v.selected = v.selected.min(v.history.len().saturating_sub(1));
-                            v.other = None;
-                            v.revision += 1;
-                        }
-                        if ui.add_enabled(!v.history.is_empty(), egui::Button::new(tl!("Clear History"))).clicked() {
-                            v.history.clear();
-                            v.selected = 0;
-                            v.other = None;
-                            v.revision += 1;
-                        }
-                        if ui.add_enabled(have, egui::Button::new(tl!("Save Picture…"))).clicked() {
-                            save = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("picture.png").save_file();
-                        }
-                    });
-                    ui.label(
-                        RichText::new(crate::tlf!("{count} pictures, {mb} MB kept", count = v.history.len(), mb = v.history.bytes() >> 20))
-                            .color(theme::text_dim())
-                            .small(),
-                    );
-                    // Counted once per picture, not every frame.
-                    let stale = v.histogram.as_ref().is_none_or(|(_, r, s)| *r != v.revision || *s != v.selected);
-                    if stale {
-                        v.histogram = v.history.get(v.selected).map(|p| (Histogram::of(&p.pixels), v.revision, v.selected));
                     }
-                    if let Some((h, _, _)) = &v.histogram {
-                        draw_histogram(ui, h);
+                    if let Some(i) = pick {
+                        v.selected = i;
+                        if v.other == Some(i) {
+                            v.other = None;
+                        }
+                        v.revision += 1;
                     }
                 });
-                ui.separator();
-                ui.vertical(|ui| {
-                    // The comparison: with which picture, and how it is shown.
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(tl!("Compare with"));
-                        let shown_name = v.other.and_then(|o| v.history.get(o)).map_or_else(|| tl!("nothing"), |p| p.label.clone());
-                        let r = egui::ComboBox::from_id_salt("picture-compare").selected_text(shown_name).show_ui(ui, |ui| {
-                            if ui.selectable_label(v.other.is_none(), tl!("nothing")).clicked() {
-                                v.other = None;
-                                v.mode = Mode::Single;
-                                v.revision += 1;
-                            }
-                            for (i, p) in v.history.iter().enumerate() {
-                                if i != v.selected && ui.selectable_label(v.other == Some(i), &p.label).clicked() {
-                                    v.other = Some(i);
-                                    v.mode = if v.mode == Mode::Single { Mode::Split } else { v.mode };
-                                    v.revision += 1;
-                                }
-                            }
-                        });
-                        set_name(ui, &r.response, tl!("Compare with"));
-                        if v.other.is_some() {
-                            for m in [Mode::Single, Mode::Split, Mode::Difference] {
-                                if ui.selectable_label(v.mode == m, m.label()).clicked() {
-                                    v.mode = m;
-                                    v.revision += 1;
-                                }
-                            }
-                        }
-                    });
-                    if v.other.is_some() && v.mode == Mode::Split {
-                        ui.horizontal(|ui| {
-                            ui.label(tl!("Split position"));
-                            let r = ui.add(egui::Slider::new(&mut v.split, 0.0..=1.0).show_value(true));
-                            set_name(ui, &r, tl!("Split position"));
-                            if r.changed() {
-                                v.revision += 1;
-                            }
-                        });
+                ui.horizontal_wrapped(|ui| {
+                    let have = v.history.get(v.selected).is_some();
+                    if ui.add_enabled(have, egui::Button::new(tl!("Remove"))).clicked() {
+                        v.history.remove(v.selected);
+                        v.selected = v.selected.min(v.history.len().saturating_sub(1));
+                        v.other = None;
+                        v.revision += 1;
                     }
-                    if v.other.is_some() && v.mode == Mode::Difference {
-                        ui.horizontal(|ui| {
-                            ui.label(tl!("Difference gain"));
-                            let r = ui.add(egui::DragValue::new(&mut v.gain).range(1.0..=100.0).speed(0.1));
-                            set_name(ui, &r, tl!("Difference gain"));
-                            if r.changed() {
-                                v.revision += 1;
-                            }
-                        });
+                    if ui.add_enabled(!v.history.is_empty(), egui::Button::new(tl!("Clear History"))).clicked() {
+                        v.history.clear();
+                        v.selected = 0;
+                        v.other = None;
+                        v.revision += 1;
                     }
-                    if let (Some(a), Some(b)) = (v.history.get(v.selected), v.other.and_then(|o| v.history.get(o))) {
-                        let text = match output::difference(a, b) {
-                            Some(d) => crate::tlf!(
-                                "Mean difference {mean} percent, largest {max} percent, {changed} percent of pixels differ",
-                                mean = format!("{:.2}", d.mean * 100.0),
-                                max = format!("{:.1}", d.max * 100.0),
-                                changed = format!("{:.1}", d.changed * 100.0)
-                            ),
-                            None => tl!("The pictures differ in size, so they cannot be compared."),
-                        };
-                        let r = ui.label(RichText::new(text).color(theme::text()));
-                        ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
-                    }
-                    // The picture.
-                    {
-                        let stale = v.texture.as_ref().is_none_or(|(_, r)| *r != v.revision);
-                        if stale && let Some((pixels, size)) = shown(v) {
-                            let img = egui::ColorImage::from_rgba_unmultiplied([size[0] as usize, size[1] as usize], &pixels);
-                            v.texture = Some((ui.ctx().load_texture("picture-viewer", img, egui::TextureOptions::LINEAR), v.revision));
-                        }
-                        if let Some((tex, _)) = &v.texture {
-                            let full = tex.size_vec2();
-                            let avail = ui.available_size().max(egui::vec2(64.0, 64.0));
-                            let scale = (avail.x / full.x).min(avail.y / full.y).min(1.0);
-                            let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), full * scale)));
-                            let name =
-                                v.history.get(v.selected).map(|p| crate::tlf!("Picture shown: {description}", description = label_of(p))).unwrap_or_default();
-                            ui.ctx().accesskit_node_builder(r.id, |n| {
-                                n.set_role(egui::accesskit::Role::Image);
-                                n.set_label(name);
-                            });
-                        }
+                    if ui.add_enabled(have, egui::Button::new(tl!("Save Picture…"))).clicked() {
+                        save = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("picture.png").save_file();
                     }
                 });
+                ui.label(
+                    RichText::new(crate::tlf!("{count} pictures, {mb} MB kept", count = v.history.len(), mb = v.history.bytes() >> 20))
+                        .color(theme::text_dim())
+                        .small(),
+                );
+                // Counted once per picture, not every frame.
+                let stale = v.histogram.as_ref().is_none_or(|(_, r, s)| *r != v.revision || *s != v.selected);
+                if stale {
+                    v.histogram = v.history.get(v.selected).map(|p| (Histogram::of(&p.pixels), v.revision, v.selected));
+                }
+                if let Some((h, _, _)) = &v.histogram {
+                    draw_histogram(ui, h);
+                }
             });
-            let layer = ui.layer_id();
-            v.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-        },
-    );
+            ui.separator();
+            ui.vertical(|ui| {
+                // The comparison: with which picture, and how it is shown.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tl!("Compare with"));
+                    let shown_name = v.other.and_then(|o| v.history.get(o)).map_or_else(|| tl!("nothing"), |p| p.label.clone());
+                    let r = egui::ComboBox::from_id_salt("picture-compare").selected_text(shown_name).show_ui(ui, |ui| {
+                        if ui.selectable_label(v.other.is_none(), tl!("nothing")).clicked() {
+                            v.other = None;
+                            v.mode = Mode::Single;
+                            v.revision += 1;
+                        }
+                        for (i, p) in v.history.iter().enumerate() {
+                            if i != v.selected && ui.selectable_label(v.other == Some(i), &p.label).clicked() {
+                                v.other = Some(i);
+                                v.mode = if v.mode == Mode::Single { Mode::Split } else { v.mode };
+                                v.revision += 1;
+                            }
+                        }
+                    });
+                    set_name(ui, &r.response, tl!("Compare with"));
+                    if v.other.is_some() {
+                        for m in [Mode::Single, Mode::Split, Mode::Difference] {
+                            if ui.selectable_label(v.mode == m, m.label()).clicked() {
+                                v.mode = m;
+                                v.revision += 1;
+                            }
+                        }
+                    }
+                });
+                if v.other.is_some() && v.mode == Mode::Split {
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Split position"));
+                        let r = ui.add(egui::Slider::new(&mut v.split, 0.0..=1.0).show_value(true));
+                        set_name(ui, &r, tl!("Split position"));
+                        if r.changed() {
+                            v.revision += 1;
+                        }
+                    });
+                }
+                if v.other.is_some() && v.mode == Mode::Difference {
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Difference gain"));
+                        let r = ui.add(egui::DragValue::new(&mut v.gain).range(1.0..=100.0).speed(0.1));
+                        set_name(ui, &r, tl!("Difference gain"));
+                        if r.changed() {
+                            v.revision += 1;
+                        }
+                    });
+                }
+                if let (Some(a), Some(b)) = (v.history.get(v.selected), v.other.and_then(|o| v.history.get(o))) {
+                    let text = match output::difference(a, b) {
+                        Some(d) => crate::tlf!(
+                            "Mean difference {mean} percent, largest {max} percent, {changed} percent of pixels differ",
+                            mean = format!("{:.2}", d.mean * 100.0),
+                            max = format!("{:.1}", d.max * 100.0),
+                            changed = format!("{:.1}", d.changed * 100.0)
+                        ),
+                        None => tl!("The pictures differ in size, so they cannot be compared."),
+                    };
+                    let r = ui.label(RichText::new(text).color(theme::text()));
+                    ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(egui::accesskit::Live::Polite));
+                }
+                // The picture.
+                {
+                    let stale = v.texture.as_ref().is_none_or(|(_, r)| *r != v.revision);
+                    if stale && let Some((pixels, size)) = shown(v) {
+                        let img = egui::ColorImage::from_rgba_unmultiplied([size[0] as usize, size[1] as usize], &pixels);
+                        v.texture = Some((ui.ctx().load_texture("picture-viewer", img, egui::TextureOptions::LINEAR), v.revision));
+                    }
+                    if let Some((tex, _)) = &v.texture {
+                        let full = tex.size_vec2();
+                        let avail = ui.available_size().max(egui::vec2(64.0, 64.0));
+                        let scale = (avail.x / full.x).min(avail.y / full.y).min(1.0);
+                        let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), full * scale)));
+                        let name =
+                            v.history.get(v.selected).map(|p| crate::tlf!("Picture shown: {description}", description = label_of(p))).unwrap_or_default();
+                        ui.ctx().accesskit_node_builder(r.id, |n| {
+                            n.set_role(egui::accesskit::Role::Image);
+                            n.set_label(name);
+                        });
+                    }
+                }
+            });
+        });
+        let layer = ui.layer_id();
+        v.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
+    });
     if let Some(path) = save
         && let Some(p) = app.pictures.history.get(app.pictures.selected)
     {

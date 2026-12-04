@@ -1,5 +1,6 @@
-//! The Preferences window (Edit ▸ Preferences…, Ctrl+,): interface language, navigation, units,
-//! display, snapping steps, brush size and the shelf. Changes apply at once and are saved with the
+//! The Preferences window (Edit ▸ Preferences…, Ctrl+,): a category list at the left (Interface,
+//! Appearance, Units, Display, Snapping and brushes, Quick Bar, Radial Menus) and the chosen page at
+//! the right, with a search field that filters the categories and their settings. Changes apply at once and are saved with the
 //! other preferences; Esc or Close returns focus to the window behind.
 
 use egui::RichText;
@@ -61,6 +62,9 @@ pub struct PrefsWindow {
     filter: String,
     /// The radial menu ring being edited (index into `crate::radial::Ring::ALL`).
     ring: usize,
+    /// The page shown, and the search over the pages and their settings.
+    pub page: Page,
+    pub search: String,
 }
 
 pub fn open(app: &mut ModelApp) {
@@ -133,15 +137,129 @@ fn appearance(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
 }
 
+/// A page of the Preferences window, picked in the category list at its left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Interface,
+    Appearance,
+    Units,
+    Display,
+    Snapping,
+    QuickBar,
+    Radial,
+}
+
+impl Page {
+    pub const ALL: [Page; 7] = [Page::Interface, Page::Appearance, Page::Units, Page::Display, Page::Snapping, Page::QuickBar, Page::Radial];
+
+    pub fn label(self) -> String {
+        match self {
+            Page::Interface => tl!("Interface"),
+            Page::Appearance => tl!("Appearance"),
+            Page::Units => tl!("Units"),
+            Page::Display => tl!("Display"),
+            Page::Snapping => tl!("Snapping and brushes"),
+            Page::QuickBar => tl!("Quick Bar"),
+            Page::Radial => tl!("Radial Menus"),
+        }
+    }
+
+    /// The names of the page's settings, which the search looks through.
+    fn words(self) -> Vec<String> {
+        match self {
+            Page::Interface => vec![tl!("Language"), tl!("Navigation"), tl!("Zoom towards the pointer")],
+            Page::Appearance => vec![tl!("Theme"), tl!("Mode")],
+            Page::Units => vec![tl!("Lengths in")],
+            Page::Display => vec![
+                tl!("Show the ground grid"),
+                tl!("Show the axis triad"),
+                tl!("Wireframe on Selection"),
+                tl!("Show Patches"),
+                tl!("Subdivide Smooth Cages on the GPU"),
+            ],
+            Page::Snapping => vec![tl!("Move step"), tl!("Rotate step"), tl!("Scale step"), tl!("Brush size")],
+            Page::QuickBar => vec![tl!("Filter commands")],
+            Page::Radial => vec![tl!("Ring")],
+        }
+    }
+
+    /// Whether the page shows for the search `q` (lower case; empty shows every page).
+    fn matches(self, q: &str) -> bool {
+        q.is_empty() || self.label().to_lowercase().contains(q) || self.words().iter().any(|w| w.to_lowercase().contains(q))
+    }
+}
+
+/// Whether a setting named `label` shows for the search `q` within its page.
+fn wanted(q: &str, label: &str) -> bool {
+    q.is_empty() || label.to_lowercase().contains(q)
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.prefs_window.open {
         return;
     }
     let mut open = true;
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Window::new(tl!("Preferences")).id(egui::Id::unique("preferences")).open(&mut open).default_width(460.0).collapsible(false).show(ctx, |ui| {
-        egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-            crate::theme::Section::new(tl!("Interface")).default_open(true).show(ui, |ui| {
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ctx);
+    let w = egui::Window::new(tl!("Preferences")).id(egui::Id::unique("preferences")).open(&mut open).default_size([640.0, 500.0]).collapsible(false);
+    crate::window_places::place(&app.window_places, ctx, "preferences", w).show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "preferences", egui::Id::unique("preferences"));
+        let r = ui.add(egui::TextEdit::singleline(&mut app.prefs_window.search).hint_text(tl!("Search preferences")).desired_width(f32::INFINITY));
+        named(ui, &r, tl!("Search preferences"));
+        let q = app.prefs_window.search.trim().to_lowercase();
+        let pages: Vec<Page> = Page::ALL.into_iter().filter(|p| p.matches(&q)).collect();
+        if !pages.contains(&app.prefs_window.page)
+            && let Some(first) = pages.first()
+        {
+            app.prefs_window.page = *first;
+        }
+        ui.separator();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(150.0);
+                for p in &pages {
+                    let r = ui.add_sized([150.0, 22.0], egui::Button::selectable(app.prefs_window.page == *p, p.label()));
+                    if r.clicked() {
+                        app.prefs_window.page = *p;
+                    }
+                }
+                if pages.is_empty() {
+                    ui.label(RichText::new(tl!("No setting matches the search.")).color(theme::text_dim()).small());
+                }
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                if pages.is_empty() {
+                    return;
+                }
+                let page = app.prefs_window.page;
+                // A search that names the page shows all of it; otherwise only the settings it names.
+                let rows = if page.label().to_lowercase().contains(&q) { String::new() } else { q.clone() };
+                egui::ScrollArea::vertical().id_salt("prefs-page").max_height(400.0).auto_shrink([false, true]).show(ui, |ui| page_body(app, ui, page, &rows));
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            let k = ui.button(Action::KeyboardShortcuts.label());
+            if k.clicked() {
+                app.shortcuts_state = Some(craft_menu::shortcuts::DialogState::new());
+            }
+            if ui.button(tl!("Close")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if !open || close {
+        app.prefs_window.open = false;
+        app.status = tl!("Preferences saved");
+    }
+}
+
+/// The settings of `page`, those named by the search `q` when it is not empty.
+fn page_body(app: &mut ModelApp, ui: &mut egui::Ui, page: Page, q: &str) {
+    match page {
+        Page::Interface => {
+            if wanted(q, &tl!("Language")) {
                 row(ui, &tl!("Language"), |ui| {
                     let i18n = &*crate::i18n::I18N;
                     let current = app.language.clone();
@@ -172,6 +290,8 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                         ui.label(RichText::new(tl!("No translations in this build")).color(theme::text_dim()).small());
                     }
                 });
+            }
+            if wanted(q, &tl!("Navigation")) {
                 row(ui, &tl!("Navigation"), |ui| {
                     let r = egui::ComboBox::from_id_salt("pref-nav").selected_text(app.nav.label()).show_ui(ui, |ui| {
                         for n in [NavPreset::AltMouse, NavPreset::MiddleMouse, NavPreset::RightMouse] {
@@ -180,88 +300,98 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     });
                     named(ui, &r.response, tl!("Navigation"));
                 });
+            }
+            if wanted(q, &tl!("Zoom towards the pointer")) {
                 ui.checkbox(&mut app.zoom_to_pointer, tl!("Zoom towards the pointer"))
                     .on_hover_text(tl!("The mouse wheel zooms towards the point under the pointer; off, it zooms towards the view's centre."));
-            });
-            crate::theme::Section::new(tl!("Appearance")).default_open(true).show(ui, |ui| appearance(app, ui));
-            crate::theme::Section::new(tl!("Units")).default_open(false).show(ui, |ui| {
-                row(ui, &tl!("Lengths in"), |ui| {
-                    let r = egui::ComboBox::from_id_salt("pref-unit").selected_text(app.unit.label()).show_ui(ui, |ui| {
-                        for u in Unit::ALL {
-                            ui.selectable_value(&mut app.unit, u, u.label());
-                        }
-                    });
-                    named(ui, &r.response, tl!("Length unit"));
+            }
+        }
+        Page::Appearance => appearance(app, ui),
+        Page::Units => {
+            row(ui, &tl!("Lengths in"), |ui| {
+                let r = egui::ComboBox::from_id_salt("pref-unit").selected_text(app.unit.label()).show_ui(ui, |ui| {
+                    for u in Unit::ALL {
+                        ui.selectable_value(&mut app.unit, u, u.label());
+                    }
                 });
-                ui.label(RichText::new(tl!("Scenes are stored in metres; the unit changes how lengths read and are typed.")).color(theme::text_dim()).small());
+                named(ui, &r.response, tl!("Length unit"));
             });
-            crate::theme::Section::new(tl!("Display")).default_open(false).show(ui, |ui| {
-                ui.checkbox(&mut app.show_grid, tl!("Show the ground grid"));
-                ui.checkbox(&mut app.show_axes, tl!("Show the axis triad"));
-                ui.checkbox(&mut app.show_wire, tl!("Wireframe on Selection"));
-                ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
-                ui.checkbox(&mut app.gpu_subdivision, tl!("Subdivide Smooth Cages on the GPU"));
-                ui.label(
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tl!("Scenes are stored in metres; the unit changes how lengths read and are typed.")).color(theme::text_dim()).small(),
+                )
+                .wrap(),
+            );
+        }
+        Page::Display => {
+            for (on, label) in [
+                (&mut app.show_grid, tl!("Show the ground grid")),
+                (&mut app.show_axes, tl!("Show the axis triad")),
+                (&mut app.show_wire, tl!("Wireframe on Selection")),
+                (&mut app.show_patches, tl!("Show Patches")),
+                (&mut app.gpu_subdivision, tl!("Subdivide Smooth Cages on the GPU")),
+            ] {
+                if wanted(q, &label) {
+                    ui.checkbox(on, label);
+                }
+            }
+            ui.add(
+                egui::Label::new(
                     RichText::new(tl!(
                         "A moving cage then costs one upload a frame instead of a new subdivision; flat shading and a machine without a GPU use the CPU."
                     ))
                     .color(theme::text_dim())
                     .small(),
-                );
-            });
-            crate::theme::Section::new(tl!("Snapping and brushes")).default_open(false).show(ui, |ui| {
-                let (mut mv, mut rot, mut sc) = app.snap_steps;
-                let u = app.unit;
-                let mut mv_shown = mv * u.per_metre();
+                )
+                .wrap(),
+            );
+        }
+        Page::Snapping => {
+            let (mut mv, mut rot, mut sc) = app.snap_steps;
+            let u = app.unit;
+            let mut mv_shown = mv * u.per_metre();
+            if wanted(q, &tl!("Move step")) {
                 row(ui, &tl!("Move step"), |ui| {
                     let r = ui.add(egui::DragValue::new(&mut mv_shown).range(0.0001..=100_000.0).speed(0.01).suffix(u.suffix()));
                     named(ui, &r, tl!("Move snapping step"));
                 });
-                mv = mv_shown / u.per_metre();
+            }
+            mv = mv_shown / u.per_metre();
+            if wanted(q, &tl!("Rotate step")) {
                 row(ui, &tl!("Rotate step"), |ui| {
                     let r = ui.add(egui::DragValue::new(&mut rot).range(0.1..=180.0).speed(0.5).suffix("°"));
                     named(ui, &r, tl!("Rotate snapping step"));
                 });
+            }
+            if wanted(q, &tl!("Scale step")) {
                 row(ui, &tl!("Scale step"), |ui| {
                     let r = ui.add(egui::DragValue::new(&mut sc).range(0.001..=10.0).speed(0.01));
                     named(ui, &r, tl!("Scale snapping step"));
                 });
-                app.snap_steps = (mv, rot, sc);
+            }
+            app.snap_steps = (mv, rot, sc);
+            if wanted(q, &tl!("Brush size")) {
                 row(ui, &tl!("Brush size"), |ui| {
                     let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
                     named(ui, &r, tl!("Brush size"));
                 });
-            });
-            crate::theme::Section::new(tl!("Quick Bar")).default_open(false).show(ui, |ui| {
-                ui.label(RichText::new(tl!("Tick the commands that get a button on the Quick Bar.")).color(theme::text_dim()).small());
-                let f = ui.add(egui::TextEdit::singleline(&mut app.prefs_window.filter).hint_text(tl!("Filter commands")));
-                named(ui, &f, tl!("Filter commands"));
-                let filter = app.prefs_window.filter.to_lowercase();
-                egui::ScrollArea::vertical().id_salt("shelf-list").max_height(180.0).show(ui, |ui| {
-                    for a in actions::all().into_iter().filter(|a| filter.is_empty() || a.label().to_lowercase().contains(&filter)) {
-                        let mut on = crate::shelf::contains(app, a);
-                        if ui.checkbox(&mut on, a.label()).changed() {
-                            crate::shelf::toggle(app, a);
-                        }
+            }
+        }
+        Page::QuickBar => {
+            ui.label(RichText::new(tl!("Tick the commands that get a button on the Quick Bar.")).color(theme::text_dim()).small());
+            let f = ui.add(egui::TextEdit::singleline(&mut app.prefs_window.filter).hint_text(tl!("Filter commands")));
+            named(ui, &f, tl!("Filter commands"));
+            let filter = app.prefs_window.filter.to_lowercase();
+            egui::ScrollArea::vertical().id_salt("shelf-list").max_height(260.0).show(ui, |ui| {
+                for a in actions::all().into_iter().filter(|a| filter.is_empty() || a.label().to_lowercase().contains(&filter)) {
+                    let mut on = crate::shelf::contains(app, a);
+                    if ui.checkbox(&mut on, a.label()).changed() {
+                        crate::shelf::toggle(app, a);
                     }
-                });
-            });
-            egui::CollapsingHeader::new(tl!("Radial Menus")).default_open(false).show(ui, |ui| radial_section(app, ui));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let k = ui.button(Action::KeyboardShortcuts.label());
-                if k.clicked() {
-                    app.shortcuts_state = Some(craft_menu::shortcuts::DialogState::new());
-                }
-                if ui.button(tl!("Close")).clicked() {
-                    close = true;
                 }
             });
-        });
-    });
-    if !open || close {
-        app.prefs_window.open = false;
-        app.status = tl!("Preferences saved");
+        }
+        Page::Radial => radial_section(app, ui),
     }
 }
 

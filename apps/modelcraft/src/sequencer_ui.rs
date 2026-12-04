@@ -100,7 +100,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Camera Sequencer")).id(egui::Id::unique("camera-sequencer")).open(&mut open).default_width(520.0).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "camera-sequencer",
+        egui::Window::new(tl!("Camera Sequencer")).id(egui::Id::unique("camera-sequencer")).open(&mut open).default_width(520.0),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "camera-sequencer", egui::Id::unique("camera-sequencer"));
         body(app, ui);
         let layer = ui.layer_id();
         app.sequencer.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);

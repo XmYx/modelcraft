@@ -221,7 +221,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Capture Preview")).id(egui::Id::unique("capture-preview")).open(&mut open).default_width(320.0).collapsible(false).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "capture-preview",
+        egui::Window::new(tl!("Capture Preview")).id(egui::Id::unique("capture-preview")).open(&mut open).default_width(320.0).collapsible(false),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "capture-preview", egui::Id::unique("capture-preview"));
         ui.label(
             RichText::new(tl!("Records the active view frame by frame: an MP4 movie, or numbered PNG pictures for any other file name."))
                 .color(theme::text_dim())

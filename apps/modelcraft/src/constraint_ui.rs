@@ -288,7 +288,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         for c in &list {
             let cid = c.id;
             ui.push_id(("constraint", cid), |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let mut on = c.enabled;
                     let r = ui.checkbox(&mut on, crate::tlf!("{name} ({kind})", name = c.name, kind = kind_label(&c.kind)));
                     if r.changed() {
@@ -310,7 +310,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 ui.label(RichText::new(follows(app, c)).color(theme::text_dim()).small());
                 let weighted = !matches!(c.kind, ConstraintKind::Driven { .. } | ConstraintKind::Expression { .. });
                 if weighted {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let mut w = c.weight;
                         let name = if matches!(c.kind, ConstraintKind::Ik { .. }) {
                             crate::tlf!("{name} IK blend", name = c.name)
@@ -343,7 +343,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 if c.kind.sources().len() > 1 {
                     let weights: Vec<f32> = c.kind.sources().iter().map(|s| s.weight).collect();
                     for (i, s) in c.kind.sources().iter().enumerate() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let mut w = s.weight;
                             let r = crate::panels::drag(
                                 ui,
@@ -373,7 +373,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                 }
                 match &c.kind {
                     ConstraintKind::Ik { solver, .. } => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let label = ui.label(tl!("Solver"));
                             let mut pick = *solver;
                             egui::ComboBox::from_id_salt("solver")
@@ -405,7 +405,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
                     ConstraintKind::Driven { .. } => driven_rows(app, ui, c),
                     ConstraintKind::Shake { .. } => shake_rows(app, ui, c),
                     ConstraintKind::Expression { path, expr } => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let key = ui.scope_id().with("formula");
                             let mut text = ui.data_mut(|d| d.get_temp::<String>(key)).unwrap_or_else(|| expr.clone());
                             let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(180.0));
@@ -443,7 +443,7 @@ fn driven_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
     let mut change: Option<Vec<[f64; 2]>> = None;
     for (i, [t, v]) in keys.iter().copied().enumerate() {
         ui.push_id(("driven key", i), |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let (mut tt, mut vv) = (t as f32, v as f32);
                 let a = crate::panels::drag(ui, &mut tt, 0.01, -1e6..=1e6, crate::tlf!("{name} key {n} driver value", name = c.name, n = i + 1));
                 let b = crate::panels::drag(ui, &mut vv, 0.1, -1e6..=1e6, crate::tlf!("{name} key {n} value", name = c.name, n = i + 1));
@@ -561,7 +561,7 @@ fn shake_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
         );
     };
     for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut next = now;
             let r = crate::panels::drag(
                 ui,
@@ -582,7 +582,7 @@ fn shake_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
             field(app, &r, next);
         });
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut next = now;
         let r = crate::panels::drag(ui, &mut next.scale, 0.005, 0.0..=MAX_SHAKE_SCALE, crate::tlf!("{name} size change", name = c.name));
         field(app, &r, next);
@@ -635,7 +635,7 @@ fn ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint) {
                 }
                 let Some(l) = current else { return };
                 for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let (mut lo, mut hi) = (l.min[axis], l.max[axis]);
                         let a =
                             crate::panels::drag(ui, &mut lo, 0.5, -360.0..=360.0, crate::tlf!("{joint} least turn about {axis}", joint = joint, axis = label));
@@ -673,7 +673,7 @@ fn limit_spec(l: JointLimit) -> LimitSpec {
 /// A spline IK constraint's start along the curve, stretch and twist.
 fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: f32, stretch: bool, twist: f32) {
     let cid = c.id;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut v = start;
         let r = crate::panels::drag(ui, &mut v, 0.005, 0.0..=1.0, crate::tlf!("{name} start along the spline", name = c.name));
         commit(
@@ -687,7 +687,7 @@ fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: 
             || set_ik(cid, IkEdit { start: Some(v), ..IkEdit::default() }),
         );
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut v = twist;
         let r = crate::panels::drag(ui, &mut v, 1.0, -3600.0..=3600.0, crate::tlf!("{name} twist", name = c.name));
         commit(
@@ -712,7 +712,7 @@ fn spline_ik_rows(app: &mut ModelApp, ui: &mut egui::Ui, c: &Constraint, start: 
 fn path_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, c: &Constraint, position: f32, follow: bool, loops: bool) {
     let cid = c.id;
     let attr = modelcraft_engine::scene::constraint::position_path(cid);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut p = position;
         let range = if loops { -1000.0..=1000.0 } else { 0.0..=1.0 };
         let r = crate::panels::drag_k(ui, &attr, &mut p, 0.005, range, crate::tlf!("{name} position along the spline", name = c.name));
@@ -729,7 +729,7 @@ fn path_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, c: &Constraint
             app.run(Command::Anim(modelcraft_engine::AnimCommand::SetAttr { id, path: attr.clone(), value: f64::from(p) }));
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut f = follow;
         if ui.checkbox(&mut f, crate::tlf!("{name}: turn along the curve", name = c.name)).changed() {
             app.run(Command::Rig(RigCommand::SetPath { id: cid, follow: Some(f), loops: None, aim: None, up: None, spline: None }));
@@ -759,7 +759,7 @@ fn add_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let key = egui::Id::unique("constraint-draft");
     let mut draft: Draft = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
     let path = TRANSFORM_PATHS.get(draft.path).copied().unwrap_or("translate.x").to_string();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         path_combo(ui, "draft-path", tl!("Attribute"), &mut draft.path);
     });
     // These rows wrap: a row wider than the panel would widen everything under it, and push the

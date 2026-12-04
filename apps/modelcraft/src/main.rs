@@ -41,6 +41,7 @@ mod bool_select_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
+mod brush_tiles;
 #[cfg(test)]
 mod cage_ui_tests;
 #[cfg(test)]
@@ -74,6 +75,7 @@ mod cloth_grab_ui_tests;
 mod cloth_pins_ui;
 #[cfg(test)]
 mod cloth_pins_ui_tests;
+mod color_picker;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;
@@ -244,6 +246,8 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+#[cfg(test)]
+mod panels_pass_ui_tests;
 mod parts_ui;
 #[cfg(test)]
 mod parts_ui_tests;
@@ -284,6 +288,8 @@ mod properties_nav_tests;
 mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
+#[cfg(test)]
+mod properties_pass_ui_tests;
 #[cfg(test)]
 mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
@@ -512,6 +518,7 @@ mod volume_ui;
 mod volume_ui_tests;
 #[cfg(test)]
 mod wind_melt_ui_tests;
+mod window_places;
 #[cfg(test)]
 mod wire_ui_tests;
 #[cfg(test)]
