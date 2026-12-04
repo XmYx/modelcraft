@@ -491,6 +491,8 @@ mod view_pass4_ui_tests;
 #[cfg(test)]
 mod view_pass5_ui_tests;
 #[cfg(test)]
+mod view_pass6_ui_tests;
+#[cfg(test)]
 mod view_pass_ui_tests;
 mod viewport;
 mod volume_ui;

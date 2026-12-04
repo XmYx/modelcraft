@@ -1149,9 +1149,27 @@ fn line(a: Vec3, b: Vec3, c: [f32; 4]) -> [LineVertex; 2] {
 }
 
 /// Grid, wireframes of selected objects and cages, selected edges.
+/// The grid's (minor, major) line colours: between the view's background `bg` and the text
+/// colour, the major lines just strong enough for 3:1 contrast against the background in either
+/// theme, the minor lines a third of the way there.
+pub(crate) fn grid_colours(bg: [f32; 4], text: Color32) -> ([f32; 4], [f32; 4]) {
+    let ink = [text.r(), text.g(), text.b()].map(|c| f32::from(c) / 255.0);
+    let mix = |t: f32| [bg[0] + (ink[0] - bg[0]) * t, bg[1] + (ink[1] - bg[1]) * t, bg[2] + (ink[2] - bg[2]) * t, 1.0];
+    let to32 = |c: [f32; 4]| {
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))
+    };
+    let back = to32(bg);
+    let mut t = 0.2;
+    while t < 1.0 && crate::theme::contrast(to32(mix(t)), back) < 3.0 {
+        t += 0.02;
+    }
+    (mix(t / 3.0), mix(t.min(1.0)))
+}
+
 /// The adaptive grid of view `i` (`rect` on screen): the ground in a perspective view, the plane
-/// facing the view in a flat one, spaced by a power of ten of the user's unit that keeps lines 8
-/// to 80 points apart; the spacing is kept in the view for the statistics.
+/// facing the view in a flat one, spaced by a power of ten of the user's unit that keeps lines 24
+/// to 240 points apart; the spacing is kept in the view for the statistics.
 pub(crate) fn grid_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVertex> {
     use modelcraft_render::buffers::{GridPlane, adaptive_grid, grid_step};
     let v = app.views[i];
@@ -1175,12 +1193,7 @@ pub(crate) fn grid_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVe
     // (and the processor fallback's drawing) small.
     let cap = if perspective { 120.0 } else { modelcraft_render::buffers::GRID_MAX_HALF_LINES as f32 };
     let half = (span / step).ceil().clamp(0.0, cap) as i32 + 1;
-    // Between the view's background and the text colour, so the grid reads in both themes.
-    let bg = crate::theme::viewport_bg();
-    let text = crate::theme::text();
-    let ink = [text.r(), text.g(), text.b()].map(|c| f32::from(c) / 255.0);
-    let mix = |t: f32| [bg[0] + (ink[0] - bg[0]) * t, bg[1] + (ink[1] - bg[1]) * t, bg[2] + (ink[2] - bg[2]) * t, 1.0];
-    let (minor, major) = (mix(0.14), mix(0.3));
+    let (minor, major) = grid_colours(crate::theme::viewport_bg(), crate::theme::text());
     adaptive_grid(plane, cam.target.into(), step, half, perspective, minor, major)
 }
 

@@ -36,7 +36,18 @@ enum Kind<'a> {
     Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool, disabled: Option<String> },
     /// An icon button that opens a menu the caller fills; a popover (fields, boxes) stays open
     /// until a click outside it.
-    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, disabled: Option<String>, draw: Draw<'a> },
+    Menu {
+        key: &'static str,
+        icon: IconSpec<'static>,
+        name: String,
+        tip: String,
+        popover: bool,
+        disabled: Option<String>,
+        /// The current choice, shown as short text beside the icon (the button reads as a combo
+        /// box with this value).
+        value: Option<String>,
+        draw: Draw<'a>,
+    },
     /// A control drawn by the caller (a number field, a slider, a checkbox). `width` is the
     /// room it is expected to take before it has been drawn once.
     Custom { key: &'static str, width: f32, draw: Draw<'a> },
@@ -62,13 +73,13 @@ impl<'a> Item<'a> {
 
     /// An icon button that opens a menu drawn by `draw`.
     pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// An icon button that opens a popover drawn by `draw`: it stays open while its fields and
     /// boxes are used, and closes on a click outside it or Escape.
     pub fn popover(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
@@ -80,6 +91,14 @@ impl<'a> Item<'a> {
     /// Puts the item in `section`: a rule is drawn where the section changes.
     pub fn section(mut self, section: u16) -> Self {
         self.section = section;
+        self
+    }
+
+    /// Shows a menu button's current choice as short text beside its icon.
+    pub fn value(mut self, text: String) -> Self {
+        if let Kind::Menu { value, .. } = &mut self.kind {
+            *value = Some(text);
+        }
         self
     }
 
@@ -112,6 +131,10 @@ impl<'a> Item<'a> {
                 let icon = if crate::action_icons::icon(*a).is_some() { ui.spacing().icon_width + ui.spacing().icon_spacing } else { 0.0 };
                 text + icon + 2.0 * ui.spacing().button_padding.x
             }
+            Kind::Menu { value: Some(v), .. } if !vertical => {
+                let font = egui::TextStyle::Small.resolve(ui.style());
+                ICON_SIDE + ui.spacing().item_spacing.x + ui.painter().layout(v.clone(), font, egui::Color32::WHITE, f32::INFINITY).size().x
+            }
             Kind::Tool { .. } | Kind::Menu { .. } => ICON_SIDE,
             Kind::Custom { width, .. } => *width,
         }
@@ -136,7 +159,9 @@ impl<'a> Item<'a> {
                 }
             }
             Kind::Tool { action, icon, name, tip, selected, disabled } => {
-                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).selected(*selected).id_salt((salt, index));
+                // A tool the workspace cannot use never looks chosen.
+                let on = *selected && disabled.is_none();
+                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).selected(on).id_salt((salt, index));
                 button = match disabled {
                     Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
                     None => button.tooltip(tip.clone()),
@@ -145,8 +170,11 @@ impl<'a> Item<'a> {
                     app.act(&ctx, *action);
                 }
             }
-            Kind::Menu { icon, name, tip, popover, disabled, draw, .. } => {
+            Kind::Menu { icon, name, tip, popover, disabled, value, draw, .. } => {
                 let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone());
+                if let Some(v) = value {
+                    button = button.choice(v.clone());
+                }
                 button = match disabled {
                     Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
                     None => button.tooltip(tip.clone()),
@@ -158,6 +186,10 @@ impl<'a> Item<'a> {
                     popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 }
                 popup.show(|ui| draw(app, ui));
+                if let Some(v) = value {
+                    // The choice beside the glyph; the button itself carries it as its value.
+                    ui.label(egui::RichText::new(v.as_str()).small().color(crate::theme::text_dim()));
+                }
             }
             Kind::Custom { draw, .. } => draw(app, ui),
         }

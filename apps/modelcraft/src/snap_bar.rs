@@ -28,22 +28,43 @@ fn radio(app: &mut ModelApp, ui: &mut egui::Ui, op: Op) {
     }
 }
 
+/// The short name of an axes choice, shown beside the Axes button.
+fn space_short(s: GizmoSpace) -> String {
+    match s {
+        GizmoSpace::World => tl!("World"),
+        GizmoSpace::Local => tl!("Local"),
+        GizmoSpace::Parent => tl!("Parent"),
+        GizmoSpace::Normal => tl!("Normal"),
+    }
+}
+
+/// The short name of a pivot mode, shown beside the Pivot button.
+fn pivot_short(p: PivotMode) -> String {
+    match p {
+        PivotMode::ActiveObject => tl!("Active"),
+        PivotMode::SelectionCentre => tl!("Centre"),
+        PivotMode::EachOwn => tl!("Own"),
+    }
+}
+
 /// The Axes, Pivot and Snap items, in sections 1 and 2 of the toolbar.
 pub fn items<'a>(app: &ModelApp) -> Vec<Item<'a>> {
     let space = app.snaps.space.label();
     let pivot = app.snaps.pivot.label();
-    let axes = Item::menu("axes", svg("compass"), tl!("Axes"), crate::tlf!("Axes: {space}", space = space), |app, ui| {
+    let axes = Item::menu("axes", crate::glyphs::spec(crate::glyphs::Glyph::Axes), tl!("Axes"), crate::tlf!("Axes: {space}", space = space), |app, ui| {
         for s in GizmoSpace::ALL {
             radio(app, ui, Op::Space(s));
         }
     })
+    .value(space_short(app.snaps.space))
     .section(1);
-    let pivots = Item::menu("pivot", svg("target"), tl!("Pivot"), crate::tlf!("Pivot: {mode}", mode = pivot), |app, ui| {
+    let pivots = Item::menu("pivot", crate::glyphs::spec(crate::glyphs::Glyph::Pivot), tl!("Pivot"), crate::tlf!("Pivot: {mode}", mode = pivot), |app, ui| {
         for p in PivotMode::ALL {
             radio(app, ui, Op::Pivot(p));
         }
         ui.label(egui::RichText::new(tl!("What rotate and scale turn around when several objects are selected")).color(crate::theme::text_dim()).small());
     })
+    .value(pivot_short(app.snaps.pivot))
     .section(1)
     .disabled((app.mode != crate::app::SelectMode::Object).then(|| tl!("Components turn around the centre of the selection")));
     let snap_tip = crate::tool_rail::with_key(app, Action::ToggleSnap.label(), Action::ToggleSnap);
