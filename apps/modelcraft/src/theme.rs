@@ -248,6 +248,16 @@ pub struct Shown {
     pub appearance: Appearance,
 }
 
+/// The `i`th data colour of the theme shown now (wrapping round the six).
+pub fn data(i: usize) -> Color32 {
+    palette().data[i % 6]
+}
+
+/// The warning colour of the theme shown now.
+pub fn warn() -> Color32 {
+    palette().warn
+}
+
 #[cfg(test)]
 impl Shown {
     /// The suite default (`craft.artcraft`) in `mode`, Compact, standard contrast.
@@ -555,14 +565,4 @@ mod tests {
             }
         }
     }
-}
-
-/// The `i`th data colour of the theme shown now (wrapping round the six).
-pub fn data(i: usize) -> Color32 {
-    palette().data[i % 6]
-}
-
-/// The warning colour of the theme shown now.
-pub fn warn() -> Color32 {
-    palette().warn
 }
