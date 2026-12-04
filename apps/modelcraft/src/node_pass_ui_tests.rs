@@ -170,7 +170,8 @@ fn the_inspector_shows_the_selection_and_hides_from_its_toggle() {
     run(&mut h);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     run(&mut h);
-    h.get_by_label("2 nodes selected");
+    // The inspector says it (and the announcer, a live region, says it too).
+    assert!(h.query_all_by_label("2 nodes selected").count() >= 1);
     h.get_by_label("All of them: Number");
     // The toggle on the toolbar is a selected button; Space hides the inspector, again shows it.
     let toggle = h.get_by_role_and_label(Role::Button, "Node Inspector");
