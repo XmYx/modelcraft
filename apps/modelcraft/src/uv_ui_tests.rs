@@ -94,11 +94,9 @@ fn the_editor_opens_by_keyboard_and_publishes_its_canvas_and_controls() {
     // The measures are text, not only colour.
     h.get_by_label_contains("Angle error: mean");
     h.get_by_label_contains("Islands: 6");
-    // Export UV Layout is kept in the toolbar's More menu.
-    open_menu(&mut h, "More UV commands");
-    h.get_by_label("Export UV Layout…");
-    h.key_press(Key::Escape);
-    h.run();
+    // Export UV Layout is kept in the toolbar's More menu: the bar always has one.
+    h.get_by_label("More UV commands");
+    assert!(h.query_by_label("Export UV Layout…").is_none(), "Export is in More, not on the bar");
     // Escape with nothing selected gives the keyboard back to the app; the pane stays.
     h.get_by_label_contains("UV canvas").focus();
     h.run();
