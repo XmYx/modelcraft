@@ -481,6 +481,7 @@ mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+mod view_helpers;
 #[cfg(test)]
 mod view_look_tests;
 mod view_menu;
@@ -490,6 +491,8 @@ mod view_pass2_ui_tests;
 mod view_pass3_ui_tests;
 #[cfg(test)]
 mod view_pass4_ui_tests;
+#[cfg(test)]
+mod view_pass5_ui_tests;
 #[cfg(test)]
 mod view_pass_ui_tests;
 mod viewport;
