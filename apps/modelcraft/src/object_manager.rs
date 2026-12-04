@@ -108,6 +108,15 @@ pub struct State {
     pub last_click: Option<(ObjectId, f64)>,
     /// The pass the tree was last drawn in: while it shows, Rename edits in the row, not a window.
     pub tree_pass: u64,
+    /// The active tag: the one Properties shows on its Tags page, ringed in the row.
+    pub active_tag: Option<(ObjectId, modelcraft_engine::scene::TagKind)>,
+    /// Give the active tag's first field in Properties the focus once.
+    pub focus_tag_field: bool,
+    /// Give the focus to the tag part at this index of an object's row (the index past its tags
+    /// is the Add Tag button).
+    pub tag_focus: Option<(ObjectId, usize)>,
+    /// The tag Copy Tag or Cut Tag took.
+    pub tag_clipboard: Option<Tag>,
 }
 
 /// The selected objects that exist, in selection order.
@@ -294,52 +303,9 @@ pub(crate) fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color
 #[derive(Clone, Copy)]
 struct MaterialDrag(ObjectId);
 
-/// The tag column of a row: one small mark per tag, then the material's swatch. The swatch can be
-/// dragged onto another row to copy the material (Copy and Paste Attributes do the same from the
-/// keyboard).
-fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
-    for t in o.tags.iter().take(8) {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(12.0, 14.0), egui::Sense::hover());
-        let label = crate::tlf!("{tag} tag", tag = crate::organize_ui::tag_label(t.kind()));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-        let resp = resp.on_hover_text(label);
-        let col = if resp.hovered() { Color32::WHITE } else { theme::text_dim() };
-        let p = ui.painter();
-        let c = rect.center();
-        let s = egui::Stroke::new(1.0, col);
-        match t {
-            Tag::Display { .. } => {
-                p.rect_stroke(egui::Rect::from_center_size(c - egui::vec2(0.0, 1.0), egui::vec2(9.0, 6.0)), 1.0, s, egui::StrokeKind::Inside);
-                p.line_segment([c + egui::vec2(-2.0, 4.0), c + egui::vec2(2.0, 4.0)], s);
-            }
-            Tag::Render { .. } => render_mark(p, rect, false, col),
-            Tag::Protection { .. } => {
-                let pts =
-                    vec![c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0), c + egui::vec2(3.0, 2.0), c + egui::vec2(0.0, 5.0), c + egui::vec2(-3.0, 2.0)];
-                p.add(egui::Shape::closed_line(pts, s));
-            }
-            Tag::LookAt { .. } => {
-                p.circle_stroke(c, 4.5, s);
-                p.circle_filled(c, 1.5, col);
-            }
-            // Four dots: stored selections.
-            Tag::Selection { .. } => {
-                for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-                    p.circle_filled(c + egui::vec2(dx, dy), 1.3, col);
-                }
-            }
-            // A curve meeting a corner: smooth up to an angle.
-            Tag::Smoothing { .. } => {
-                p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
-                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
-                    [c + egui::vec2(-4.0, 4.0), c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0)],
-                    false,
-                    Color32::TRANSPARENT,
-                    s,
-                ));
-            }
-        }
-    }
+/// The material's swatch after a row's tags. It can be dragged onto another row to copy the
+/// material (Copy and Paste Attributes do the same from the keyboard).
+fn material_swatch(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
     let [r, g, b, _] = o.material.base_color;
     let fill = Color32::from_rgb((r.clamp(0.0, 1.0) * 255.0) as u8, (g.clamp(0.0, 1.0) * 255.0) as u8, (b.clamp(0.0, 1.0) * 255.0) as u8);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::drag());
@@ -454,6 +420,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
     let mut place: Option<Command> = None;
     let mut toggle_constraint: Option<(u32, bool)> = None;
+    let mut tag_act: Option<(ObjectId, Option<modelcraft_engine::scene::TagKind>, crate::tag_column::Act)> = None;
     for (index, row) in rows.iter().enumerate() {
         let id = &row.id;
         let depth = row.depth;
@@ -576,6 +543,18 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             if r.has_focus() {
                 // Take the arrows so egui's own focus navigation does not move focus elsewhere.
                 let key = |i: &mut egui::InputState, m: egui::Modifiers, k: egui::Key| i.consume_key(m, k);
+                // Paste Tag onto the selection from the row too (a row may have no tags yet).
+                let paste = ui.input_mut(|i| {
+                    let clip = i.events.iter().position(|e| matches!(e, egui::Event::Paste(_)));
+                    if let Some(at) = clip {
+                        i.events.remove(at);
+                        return true;
+                    }
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::V)
+                });
+                if paste && app.objects.tag_clipboard.is_some() {
+                    tag_act = Some((*id, None, crate::tag_column::Act::Paste));
+                }
                 let pressed = ui.input_mut(|i| {
                     // egui ignores extra Shift and Alt when matching, so the Alt and Shift keys go
                     // first.
@@ -660,7 +639,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 crate::view_menu::fill(app, ui, more);
             });
             ui.memory_mut(|m| m.data.insert_temp(tree_id.with(index), r.id));
-            tag_column(ui, &o);
+            if let Some((kind, act)) = crate::tag_column::parts(app, ui, &o, selected) {
+                tag_act = Some((*id, kind, act));
+            }
+            material_swatch(ui, &o);
             for (cid, cname, kind, on) in &constraints {
                 let r = toggle(ui, *on, crate::tlf!("{kind} constraint {constraint}: {name}", kind = kind, constraint = cname, name = name), link_mark);
                 let r = r.on_hover_text(crate::tlf!(
@@ -738,12 +720,17 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 crate::tree_rows::set_open(app, row.id, true, false);
                 app.tree_focus = Some(row.id);
             }
+            // Right walks from the name into the row's tags; Down reaches the children.
+            Nav::Right if app.doc.scene.get(row.id).is_some_and(|o| !o.tags.is_empty()) => app.objects.tag_focus = Some((row.id, 0)),
             Nav::Right => {
                 if rows.get(index + 1).is_some_and(|next| next.depth > row.depth) {
                     focus_row(app, ui, index + 1, false);
                 }
             }
         }
+    }
+    if let Some((id, kind, act)) = tag_act {
+        crate::tag_column::apply(app, id, kind, act);
     }
     if let Some((id, on)) = toggle_constraint {
         app.run(Command::Rig(modelcraft_engine::RigCommand::SetConstraint {

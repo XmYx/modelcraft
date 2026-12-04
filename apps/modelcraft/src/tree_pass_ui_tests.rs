@@ -238,3 +238,142 @@ fn a_drop_in_the_gap_between_rows_places_the_row_there() {
     drag_row(&mut h, "Torus", "Cube", 0.5);
     assert_eq!(h.state().doc.scene.get(ids[2]).and_then(|o| o.parent), Some(ids[0]), "dropped onto the cube, under it");
 }
+
+fn tag_kinds(h: &Harness<'static, ModelApp>, id: ObjectId) -> Vec<modelcraft_engine::scene::TagKind> {
+    h.state().doc.scene.get(id).map(|o| o.tags.iter().map(|t| t.kind()).collect()).unwrap_or_default()
+}
+
+/// The three objects, with a matte Render tag and a Smoothing tag on the cube.
+fn tagged() -> (Harness<'static, ModelApp>, Vec<ObjectId>) {
+    use modelcraft_engine::scene::Tag;
+    let (mut h, ids) = three();
+    let render = Tag::Render { visible: true, camera: true, reflections: true, shadows: true, matte: true, object_id: 0 };
+    for tag in [render, Tag::Smoothing { angle: 30.0 }] {
+        h.state_mut().run(Command::Organize(OrganizeCommand::SetTag { ids: vec![ids[0]], tag }));
+    }
+    settle(&mut h);
+    (h, ids)
+}
+
+#[test]
+fn right_walks_into_the_tags_and_enter_edits_the_tag_in_properties() {
+    use modelcraft_engine::scene::TagKind;
+    let (mut h, ids) = tagged();
+    let render = h.get_by_role_and_label(Role::Button, "Render tag");
+    assert!(render.accesskit_node().description().is_some_and(|d| d.contains("matte")), "the part says its state");
+    h.get_by_role_and_label(Role::TreeItem, "Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(focused_label(&h).as_deref(), Some("Render tag"), "Right goes from the name to the first tag");
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(focused_label(&h).as_deref(), Some("Smoothing tag"));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().selection, vec![ids[0]], "the tag's object is selected");
+    assert_eq!(h.state().objects.active_tag, Some((ids[0], TagKind::Smoothing)));
+    assert!(h.state().props_pages.shows(crate::properties_pages::Page::Tags) && !h.state().props_pages.all(), "Properties shows the Tags page");
+    h.get_by_label("Smoothing tag settings");
+    assert_eq!(focused_label(&h).as_deref(), Some("Smoothing angle"), "the tag's first field has the focus");
+    // Back along the row to the name.
+    h.get_by_role_and_label(Role::Button, "Smoothing tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    assert_eq!(focused_label(&h).as_deref(), Some("Cube"));
+}
+
+#[test]
+fn space_delete_and_alt_arrows_on_a_focused_tag() {
+    use modelcraft_engine::scene::{Tag, TagKind};
+    let (mut h, ids) = tagged();
+    h.get_by_role_and_label(Role::Button, "Render tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Space);
+    let render = h.state().doc.scene.tag(ids[0], TagKind::Render).cloned();
+    assert!(matches!(render, Some(Tag::Render { visible: false, matte: true, .. })), "Space takes it out of renders and keeps the matte: {render:?}");
+    let steps = h.state().doc.undo.len();
+    press(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(tag_kinds(&h, ids[0]), [TagKind::Smoothing, TagKind::Render], "Alt+Right moves the tag, not the row");
+    assert_eq!(h.state().doc.undo.len(), steps + 1);
+    assert_eq!(h.state().doc.scene.roots(), ids, "the rows stay in place");
+    assert_eq!(focused_label(&h).as_deref(), Some("Render tag"), "the moved tag keeps the focus");
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    assert_eq!(tag_kinds(&h, ids[0]), [TagKind::Smoothing], "Delete removes the focused tag");
+    assert!(h.state().doc.scene.get(ids[0]).is_some(), "and not the object");
+    assert_eq!(focused_label(&h).as_deref(), Some("Smoothing tag"), "the focus moves to the next tag");
+}
+
+#[test]
+fn copy_tag_and_paste_it_onto_the_selection_as_one_step() {
+    use modelcraft_engine::scene::TagKind;
+    let (mut h, ids) = tagged();
+    h.get_by_role_and_label(Role::Button, "Smoothing tag").focus();
+    h.run();
+    press(&mut h, Modifiers::COMMAND, Key::C);
+    // Sphere and torus selected, by keyboard, then paste from the torus's row.
+    h.get_by_role_and_label(Role::TreeItem, "Sphere").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(h.state().selection, vec![ids[1], ids[2]]);
+    let steps = h.state().doc.undo.len();
+    press(&mut h, Modifiers::COMMAND, Key::V);
+    assert_eq!(tag_kinds(&h, ids[1]), [TagKind::Smoothing]);
+    assert_eq!(tag_kinds(&h, ids[2]), [TagKind::Smoothing]);
+    assert_eq!(h.state().doc.undo.len(), steps + 1, "one undo step for every object");
+}
+
+#[test]
+fn the_tag_menu_switches_one_render_setting_and_the_plus_adds_a_tag() {
+    use modelcraft_engine::scene::{Tag, TagKind};
+    let (mut h, ids) = tagged();
+    h.get_by_role_and_label(Role::Button, "Render tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Menu);
+    for name in ["Edit", "Copy Tag", "Cut Tag", "Remove Tag", "Move Left", "Move Right", "In Renders", "Visible to Camera", "In Reflections", "Casts Shadows"] {
+        assert!(h.get_all_by_role(Role::Button).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(name))), "{name} is in the tag's menu");
+    }
+    if let Some(b) = h.get_all_by_role(Role::Button).find(|n| n.accesskit_node().label().as_deref() == Some("Casts Shadows")) {
+        b.focus();
+    }
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let render = h.state().doc.scene.tag(ids[0], TagKind::Render).cloned();
+    assert!(matches!(render, Some(Tag::Render { shadows: false, matte: true, visible: true, .. })), "{render:?}");
+    // The plus at the end of the selected row opens the kinds the object lacks.
+    h.get_by_role_and_label(Role::TreeItem, "Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    h.get_by_role_and_label(Role::Button, "Add Tag to Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Space);
+    assert!(h.query_by_label("Render Tag").is_none(), "a kind the object has is not offered");
+    h.get_by_label("Display Tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(tag_kinds(&h, ids[0]).contains(&TagKind::Display));
+}
+
+#[test]
+fn the_look_at_tag_has_a_target_picker_and_an_enabled_switch() {
+    use modelcraft_engine::scene::{Tag, TagKind};
+    let (mut h, ids) = three();
+    h.state_mut().run(Command::Organize(OrganizeCommand::SetTag { ids: vec![ids[0]], tag: Tag::LookAt { target: ids[1], constraint: 0 } }));
+    settle(&mut h);
+    h.get_by_role_and_label(Role::Button, "Look At tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert_eq!(focused_label(&h).as_deref(), Some("Look At target: Sphere"));
+    h.get_by_label("Look At enabled").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Space);
+    let c = match h.state().doc.scene.tag(ids[0], TagKind::LookAt) {
+        Some(Tag::LookAt { constraint, .. }) => *constraint,
+        _ => 0,
+    };
+    assert_eq!(h.state().doc.scene.constraints.get(c).map(|c| c.enabled), Some(false));
+    assert!(h.get_by_role_and_label(Role::Button, "Look At tag").accesskit_node().description().is_some_and(|d| d.contains("switched off")));
+}
