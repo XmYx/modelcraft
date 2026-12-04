@@ -357,6 +357,8 @@ const PAN_STEP: f32 = 40.0;
 const NODE_WIDTH: f32 = 170.0;
 const HEADER: f32 = 34.0;
 const ROW: f32 = 20.0;
+/// The full-strength stripe of a node's colour along its header's top edge, in points.
+const STRIPE: f32 = 2.0;
 const PORT_RADIUS: f32 = 5.0;
 /// Room around a group's members, and the height of its title bar, in canvas units.
 const GROUP_PAD: f32 = 12.0;
@@ -649,6 +651,21 @@ pub fn swatch(c: u8) -> Option<Color32> {
     let rgb = crate::properties_pages::SWATCHES.get(i)?;
     let e = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Some(Color32::from_rgb(e(rgb[0]), e(rgb[1]), e(rgb[2])))
+}
+
+/// The colour that marks a node's kind: the one the user gave it, else its category's.
+fn mark(n: &NodeInfo) -> Option<Color32> {
+    swatch(n.colour).or_else(|| n.category.as_ref().map(|c| crate::theme::data(c.colour)))
+}
+
+/// A header (and overview box) fill for `mark`: softened, a third of it on the node surface, its
+/// title and kind text still at 4.5:1.
+fn head_fill(visuals: &egui::Visuals, mark: Color32) -> Color32 {
+    crate::theme::header_fill(
+        visuals.widgets.noninteractive.bg_fill,
+        crate::theme::soften(mark, crate::theme::text_dim()),
+        &[visuals.strong_text_color(), crate::theme::text_dim()],
+    )
 }
 
 /// A number as a node shows it: at most three decimals, no trailing zeros.
@@ -1273,13 +1290,13 @@ impl NodeEditor {
             let fill = if selected { visuals.selection.bg_fill.gamma_multiply(0.35) } else { visuals.widgets.noninteractive.bg_fill };
             let edge = if r.has_focus() || selected { visuals.selection.stroke.color } else { visuals.widgets.noninteractive.bg_stroke.color };
             painter.rect_filled(node_rect, CornerRadius::same(4), fill);
-            // The header in its category's colour: a strip, and a tint the title reads on.
-            if let Some(c) = &n.category {
-                let colour = crate::theme::data(c.colour);
+            // The header in its kind's colour (the user's own colour, else its category's): the node
+            // surface with a third of it, the full colour only as a thin stripe along the top.
+            if let Some(mark) = mark(n) {
                 let head = Rect::from_min_size(node_rect.min, Vec2::new(node_rect.width(), HEADER * view.zoom));
                 let top = CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
-                painter.rect_filled(head, top, colour.gamma_multiply(0.28));
-                painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(head.width(), 3.0 * view.zoom.max(0.5))), top, colour);
+                painter.rect_filled(head, top, head_fill(&visuals, mark));
+                painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(head.width(), STRIPE * view.zoom.max(0.5))), top, mark);
             }
             painter.rect_stroke(node_rect, CornerRadius::same(4), Stroke::new(if r.has_focus() { 2.5 } else { 1.0 }, edge), StrokeKind::Inside);
             // A muted node: its title struck through, the node dimmed below.
@@ -1289,7 +1306,7 @@ impl NodeEditor {
                 painter.line_segment([t.left_center(), t.right_center()], Stroke::new(1.5, title_ink));
                 painter.rect_filled(node_rect, CornerRadius::same(4), visuals.extreme_bg_color.gamma_multiply(0.45));
             }
-            painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), visuals.weak_text_color());
+            painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), crate::theme::text_dim());
             // The warning badge: a triangle at the header's end, its text in the tooltip.
             if let Some(w) = &n.warning {
                 let c = node_rect.right_top() + Vec2::new(-14.0, 12.0) * view.zoom;
@@ -1299,12 +1316,6 @@ impl NodeEditor {
                 painter.text(c + Vec2::new(0.0, s * 0.2), Align2::CENTER_CENTER, "!", FontId::proportional(s * 1.3), visuals.extreme_bg_color);
                 let badge = Rect::from_center_size(c, Vec2::splat(s * 2.2)).intersect(rect);
                 ui.interact(badge, nid.with("warning"), Sense::hover()).on_hover_text(w.clone());
-            }
-            // A colour the user gave the node tints its header over the category's.
-            if let Some(c) = swatch(n.colour) {
-                let head = Rect::from_min_size(node_rect.min, Vec2::new(node_rect.width(), HEADER * view.zoom));
-                painter.rect_filled(head, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, c.gamma_multiply(0.45));
-                painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(4.0 * view.zoom.max(0.5), head.height())), CornerRadius::ZERO, c);
             }
             // The body: a value, then a preview, under the ports.
             let rows = n.inputs.len().max(n.outputs.len()) as f32;
@@ -1401,8 +1412,11 @@ impl NodeEditor {
                 // While a wire is held, inputs that can take it brighten and the others dim.
                 let held = self.pending.filter(|(f, _)| *f != n.id).map(|(f, o)| Link { from: f, output: o, to: n.id, input: k });
                 let refusal = held.and_then(|l| graph.why_not(&l));
-                let base = kind.colour().map_or(visuals.widgets.inactive.bg_fill, crate::theme::data);
-                let mut fill = if source.is_some() { base } else { base.gamma_multiply(0.55) };
+                let base = kind
+                    .colour()
+                    .map_or(visuals.widgets.inactive.bg_fill, |i| crate::theme::socket(crate::theme::data(i), visuals.widgets.noninteractive.bg_fill));
+                // Linked or not, the socket keeps 3:1 on the node; the wire and the value beside it tell which.
+                let mut fill = base;
                 let mut ring = Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color());
                 let mut radius = PORT_RADIUS * view.zoom;
                 match (held, &refusal) {
@@ -1480,7 +1494,12 @@ impl NodeEditor {
                 });
                 let kind = n.output_types.get(k).copied().unwrap_or_default();
                 ui.ctx().accesskit_node_builder(pid, |a| a.set_description(kind.label()));
-                let fill = if pending { visuals.selection.stroke.color } else { kind.colour().map_or(visuals.widgets.inactive.bg_fill, crate::theme::data) };
+                let fill = if pending {
+                    visuals.selection.stroke.color
+                } else {
+                    kind.colour()
+                        .map_or(visuals.widgets.inactive.bg_fill, |i| crate::theme::socket(crate::theme::data(i), visuals.widgets.noninteractive.bg_fill))
+                };
                 socket(&painter, c, PORT_RADIUS * view.zoom, kind, fill, Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color()));
                 if !n.collapsed {
                     painter.text(c - Vec2::new(10.0, 0.0) * view.zoom, Align2::RIGHT_CENTER, output, small.clone(), visuals.text_color());
@@ -1684,8 +1703,9 @@ impl NodeEditor {
             for n in &nodes {
                 let p = place(n.id);
                 let box_ = Rect::from_min_max(to_mini(Pos2::new(p[0], p[1])), to_mini(Pos2::new(p[0] + NODE_WIDTH, p[1] + node_height(n))));
-                let c = swatch(n.colour).or_else(|| n.category.as_ref().map(|c| crate::theme::data(c.colour))).unwrap_or(visuals.weak_text_color());
+                let c = mark(n).map_or(visuals.widgets.noninteractive.bg_fill, |m| head_fill(&visuals, m));
                 painter.rect_filled(box_, CornerRadius::ZERO, c);
+                painter.rect_stroke(box_, CornerRadius::ZERO, Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
             }
             painter.rect_stroke(
                 Rect::from_min_max(to_mini(visible.min), to_mini(visible.max)),
