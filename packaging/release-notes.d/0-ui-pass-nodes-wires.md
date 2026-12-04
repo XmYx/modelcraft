@@ -1,2 +1,3 @@
 - Node editors: click a wire to select it, Delete removes it, and its menu (right click or the Menu key) removes it or puts a new node on it; Tab reaches wires after the ports.
 - Shift+A adds the node where the pointer is; drop a wire on empty canvas to pick a node that takes it; drag a node onto a wire to put it in between; Alt-drag across wires to cut them; F frames the selected nodes.
+- Material Nodes gives the canvas more room: the object, the view (Channels, Canvas, Cards) and the material actions (copy to the selection, remove the graph) share one row above it.
