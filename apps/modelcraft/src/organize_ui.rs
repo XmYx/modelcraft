@@ -481,6 +481,7 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
             }
         }
         Tag::Smoothing { angle } => {
+            ui.label(tl!("Angle"));
             let mut a = *angle;
             let r = ui.add(egui::DragValue::new(&mut a).range(0.0..=modelcraft_engine::scene::organize::MAX_SMOOTHING_ANGLE).suffix("°").speed(0.5));
             set_name(ui, &r, tl!("Smoothing angle"));
@@ -549,7 +550,9 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
         for tag in &obj.tags {
             let kind = tag.kind();
             let active = app.objects.active_tag == Some((id, kind));
-            let mut header = egui::CollapsingHeader::new(crate::tag_column::name(kind)).id_salt(("tag-block", kind.id())).default_open(true);
+            // Room before the title for the tag's picture (an em and an en space, wider than it).
+            let title = format!("\u{2003}\u{2002}{}", crate::tag_column::name(kind));
+            let mut header = egui::CollapsingHeader::new(title).id_salt(("tag-block", kind.id())).default_open(true);
             if active && app.objects.focus_tag_field {
                 header = header.open(Some(true));
             }
@@ -565,8 +568,9 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
             // screen reader cannot tell apart); the name starts with the visible label.
             set_name(ui, &resp.header_response, crate::tlf!("{tag} settings", tag = crate::tag_column::name(kind)));
             let head = resp.header_response.rect;
-            // The tag's picture after the header's text, as the row shows it.
-            let pic = egui::Rect::from_min_size(egui::pos2(head.right() + 4.0, head.center().y - 8.0), egui::vec2(16.0, 16.0));
+            // The tag's picture before the title, after the open arrow, as the row shows it.
+            let at = head.left() + ui.spacing().icon_width + ui.spacing().icon_spacing;
+            let pic = egui::Rect::from_min_size(egui::pos2(at, head.center().y - 8.0), egui::vec2(16.0, 16.0));
             crate::tag_column::glyph(app, ui.painter(), pic, tag, theme::text());
             if active {
                 ui.painter().rect_stroke(head.expand(1.0), 3.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);

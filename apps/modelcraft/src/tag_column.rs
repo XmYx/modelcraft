@@ -363,37 +363,43 @@ pub fn parts(app: &mut ModelApp, ui: &mut egui::Ui, o: &Object, selected: bool) 
     if o.tags.len() > count {
         ui.label(egui::RichText::new(format!("+{}", o.tags.len() - count)).small().color(theme::text_dim()));
     }
-    if selected {
-        let id = egui::Id::unique(("tree-tag-add", o.id.0));
-        let (rect, _) = ui.allocate_exact_size(vec2(SIZE, SIZE), egui::Sense::hover());
-        if ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
-            out = Some((None, if count == 0 { Act::FocusName } else { Act::FocusTag(count - 1) }));
-        }
-        let r = ui.interact(rect, id, egui::Sense::click());
-        let label = crate::tlf!("Add Tag to {name}", name = o.name);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-        if app.objects.tag_focus == Some((o.id, count)) {
-            r.request_focus();
-            app.objects.tag_focus = None;
-        }
-        let col = if r.hovered() || r.has_focus() { theme::text() } else { theme::text_dim() };
-        let c = rect.center();
-        ui.painter().line_segment([c + vec2(-4.0, 0.0), c + vec2(4.0, 0.0)], Stroke::new(1.2, col));
-        ui.painter().line_segment([c + vec2(0.0, -4.0), c + vec2(0.0, 4.0)], Stroke::new(1.2, col));
-        if r.has_focus() {
-            ui.painter().rect_stroke(rect.expand(1.0), 3.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
-        }
-        let r = r.on_hover_text(tl!("Add a tag to this object"));
-        let has: Vec<TagKind> = o.tags.iter().map(|t| t.kind()).collect();
-        egui::Popup::menu(&r).show(|ui| {
-            for kind in TagKind::ALL.into_iter().filter(|k| !has.contains(k)) {
-                if ui.button(crate::tlf!("{tag} Tag", tag = tag_label(kind))).clicked() {
-                    out = Some((None, Act::Add(kind)));
-                    ui.close();
-                }
-            }
-        });
+    out
+}
+
+/// The Add Tag button that ends a selected row, after everything else the row shows. Left goes
+/// back to the last tag (or the name); its menu offers the kinds the object lacks.
+pub fn add_part(app: &mut ModelApp, ui: &mut egui::Ui, o: &Object) -> Option<(Option<TagKind>, Act)> {
+    let mut out = None;
+    let count = o.tags.len().min(MAX_SHOWN);
+    let id = egui::Id::unique(("tree-tag-add", o.id.0));
+    let (rect, _) = ui.allocate_exact_size(vec2(SIZE, SIZE), egui::Sense::hover());
+    if ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+        out = Some((None, if count == 0 { Act::FocusName } else { Act::FocusTag(count - 1) }));
     }
+    let r = ui.interact(rect, id, egui::Sense::click());
+    let label = crate::tlf!("Add Tag to {name}", name = o.name);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    if app.objects.tag_focus == Some((o.id, count)) {
+        r.request_focus();
+        app.objects.tag_focus = None;
+    }
+    let col = if r.hovered() || r.has_focus() { theme::text() } else { theme::text_dim() };
+    let c = rect.center();
+    ui.painter().line_segment([c + vec2(-4.0, 0.0), c + vec2(4.0, 0.0)], Stroke::new(1.2, col));
+    ui.painter().line_segment([c + vec2(0.0, -4.0), c + vec2(0.0, 4.0)], Stroke::new(1.2, col));
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect.expand(1.0), 3.0, Stroke::new(1.0, theme::accent()), egui::StrokeKind::Inside);
+    }
+    let r = r.on_hover_text(tl!("Add a tag to this object"));
+    let has: Vec<TagKind> = o.tags.iter().map(|t| t.kind()).collect();
+    egui::Popup::menu(&r).show(|ui| {
+        for kind in TagKind::ALL.into_iter().filter(|k| !has.contains(k)) {
+            if ui.button(crate::tlf!("{tag} Tag", tag = tag_label(kind))).clicked() {
+                out = Some((None, Act::Add(kind)));
+                ui.close();
+            }
+        }
+    });
     out
 }
 

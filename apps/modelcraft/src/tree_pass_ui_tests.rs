@@ -520,3 +520,20 @@ fn the_picture_states_open_the_active_tag_and_a_tag_menu() {
     assert!(h.state().objects.tag_menu.is_none(), "the menu request is used once");
     assert!(h.get_all_by_role(Role::Button).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Copy Tag"))), "the tag's menu is open");
 }
+
+#[test]
+fn add_tag_ends_the_selected_row_and_the_smoothing_angle_is_labelled() {
+    let (mut h, _) = tagged();
+    h.get_by_role_and_label(Role::TreeItem, "Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    let add = h.get_by_role_and_label(Role::Button, "Add Tag to Cube").rect();
+    let material = h.get_by_role_and_label(Role::Button, "Material tag of Cube").rect();
+    let smoothing = h.get_by_role_and_label(Role::Button, "Smoothing tag").rect();
+    assert!(add.left() > material.right() && add.left() > smoothing.right(), "Add Tag is last on the row");
+    h.get_by_role_and_label(Role::Button, "Smoothing tag").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.get_by_label("Angle");
+}
