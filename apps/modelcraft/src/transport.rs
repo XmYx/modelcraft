@@ -13,6 +13,10 @@
 //! command's shortcut in its tooltip and its on state (playing, looping, recording) as its
 //! selected state. craft-timeline's `TransportBar` draws a similar row, but its buttons carry no
 //! tooltips and name themselves with another app's keys, so the row is laid out here.
+//!
+//! API gap (house rule 16), at craft-libs 092a2c6: `craft_timeline::ui::transport::TransportBar`
+//! gives its buttons no tooltip and no app-supplied name or shortcut text, and a custom button has
+//! no on state; with those, this row could be that bar.
 
 use craft_ui::contract::{Props as _, Show as _};
 use modelcraft_engine::animation::LoopMode;
