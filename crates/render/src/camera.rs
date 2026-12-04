@@ -8,13 +8,17 @@ pub enum Projection {
     Orthographic,
 }
 
-/// Fixed views for the four-view layout and the numeric keypad.
+/// Fixed views for the four-view layout and the numeric keypad: a perspective view and a flat
+/// view from each of the six sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewPreset {
     Perspective,
     Front,
     Right,
     Top,
+    Back,
+    Left,
+    Bottom,
 }
 
 impl ViewPreset {
@@ -24,7 +28,19 @@ impl ViewPreset {
             ViewPreset::Front => "Front",
             ViewPreset::Right => "Right",
             ViewPreset::Top => "Top",
+            ViewPreset::Back => "Back",
+            ViewPreset::Left => "Left",
+            ViewPreset::Bottom => "Bottom",
         }
+    }
+
+    /// The presets in the order a view menu lists them.
+    pub const ALL: [ViewPreset; 7] =
+        [ViewPreset::Perspective, ViewPreset::Front, ViewPreset::Back, ViewPreset::Right, ViewPreset::Left, ViewPreset::Top, ViewPreset::Bottom];
+
+    /// Whether the preset looks straight along an axis (every preset but Perspective).
+    pub fn is_flat(self) -> bool {
+        self != ViewPreset::Perspective
     }
 }
 
@@ -80,6 +96,21 @@ impl Camera {
                 c.pitch = std::f32::consts::FRAC_PI_2 - 1e-3;
                 c.projection = Projection::Orthographic;
             }
+            ViewPreset::Back => {
+                c.yaw = std::f32::consts::PI;
+                c.pitch = 0.0;
+                c.projection = Projection::Orthographic;
+            }
+            ViewPreset::Left => {
+                c.yaw = -std::f32::consts::FRAC_PI_2;
+                c.pitch = 0.0;
+                c.projection = Projection::Orthographic;
+            }
+            ViewPreset::Bottom => {
+                c.yaw = 0.0;
+                c.pitch = -(std::f32::consts::FRAC_PI_2 - 1e-3);
+                c.projection = Projection::Orthographic;
+            }
         }
         c
     }
@@ -132,12 +163,10 @@ impl Camera {
         self.proj(aspect) * self.view()
     }
 
+    /// Turn around the target. The projection stays: an orthographic view orbits orthographic.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx;
         self.pitch = (self.pitch + dy).clamp(-1.55, 1.55);
-        if self.projection == Projection::Orthographic {
-            self.projection = Projection::Perspective;
-        }
     }
     /// Pan by a fraction of the view height.
     pub fn pan(&mut self, dx: f32, dy: f32) {
@@ -152,6 +181,32 @@ impl Camera {
             self.distance = (self.distance * factor).clamp(0.01, 1e5);
         }
     }
+    /// Zoom by `factor` towards (below 1) or away from the world point `at`: `at` stays where it
+    /// is on screen, as the target and the distance scale about it.
+    pub fn zoom_at(&mut self, factor: f32, at: Vec3) {
+        if !(factor.is_finite() && factor > 0.0 && at.is_finite()) {
+            return;
+        }
+        let before = self.distance;
+        self.zoom(factor);
+        let ratio = self.distance / before.max(1e-6);
+        self.target = at + (self.target - at) * ratio;
+    }
+
+    /// The point under normalised device coordinates `ndc` on the plane through the target that
+    /// faces the view: where a zoom to the pointer zooms to. `None` when the ray misses it.
+    pub fn point_at_target_depth(&self, ndc: Vec2, aspect: f32) -> Option<Vec3> {
+        let (origin, dir) = self.ray(ndc, aspect);
+        let n = self.back();
+        let denom = dir.dot(n);
+        if denom.abs() < 1e-6 {
+            return None;
+        }
+        let t = (self.target - origin).dot(n) / denom;
+        let p = origin + dir * t;
+        p.is_finite().then_some(p)
+    }
+
     /// Frame a bounding box.
     pub fn frame(&mut self, lo: Vec3, hi: Vec3) {
         if !(lo.is_finite() && hi.is_finite()) || hi.cmplt(lo).any() {
@@ -237,5 +292,50 @@ mod tests {
         assert!(c.distance > 1.0 && c.target == Vec3::ZERO);
         c.pan(0.1, 0.0);
         assert!(c.target != Vec3::ZERO);
+    }
+
+    #[test]
+    fn each_flat_preset_looks_from_its_side() {
+        for (p, side) in [
+            (ViewPreset::Front, Vec3::Z),
+            (ViewPreset::Back, Vec3::NEG_Z),
+            (ViewPreset::Right, Vec3::X),
+            (ViewPreset::Left, Vec3::NEG_X),
+            (ViewPreset::Top, Vec3::Y),
+            (ViewPreset::Bottom, Vec3::NEG_Y),
+        ] {
+            let c = Camera::preset(p);
+            assert!(c.back().dot(side) > 0.99, "{p:?}: {:?}", c.back());
+            assert_eq!(c.projection, Projection::Orthographic);
+            assert!(p.is_flat());
+        }
+        assert!(!ViewPreset::Perspective.is_flat());
+        assert_eq!(ViewPreset::ALL.len(), 7);
+    }
+
+    #[test]
+    fn orbiting_an_orthographic_view_keeps_it_orthographic() {
+        let mut c = Camera::preset(ViewPreset::Front);
+        c.orbit(0.5, 0.2);
+        assert_eq!(c.projection, Projection::Orthographic);
+    }
+
+    #[test]
+    fn zooming_at_a_point_keeps_it_under_the_pointer() {
+        for preset in [ViewPreset::Perspective, ViewPreset::Front] {
+            let c0 = Camera::preset(preset);
+            let ndc = Vec2::new(0.4, -0.3);
+            let p = c0.point_at_target_depth(ndc, 1.5).expect("a point");
+            let mut c = c0;
+            c.zoom_at(0.5, p);
+            assert!((c.distance - c0.distance * 0.5).abs() < 1e-4);
+            let back = c.project(p, 1.5).expect("in front");
+            assert!((back - ndc).length() < 1e-3, "{preset:?}: the point stays put: {back:?}");
+        }
+        let mut c = Camera::default();
+        let t = c.target;
+        c.zoom_at(f32::NAN, Vec3::ONE);
+        c.zoom_at(0.5, Vec3::splat(f32::INFINITY));
+        assert_eq!(c.target, t, "bad input changes nothing");
     }
 }

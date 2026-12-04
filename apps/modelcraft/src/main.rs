@@ -143,6 +143,7 @@ mod generator_ui;
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
+mod glyphs;
 mod gpu;
 mod gpu_cage;
 #[cfg(test)]
@@ -400,6 +401,7 @@ mod sim_ui_tests;
 mod slide_ui;
 #[cfg(test)]
 mod slide_ui_tests;
+mod snap_bar;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
@@ -445,6 +447,7 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod tool_rail;
 mod toolbar;
 mod transfer_ui;
 #[cfg(test)]
@@ -478,9 +481,20 @@ mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+mod view_helpers;
 #[cfg(test)]
 mod view_look_tests;
 mod view_menu;
+#[cfg(test)]
+mod view_pass2_ui_tests;
+#[cfg(test)]
+mod view_pass3_ui_tests;
+#[cfg(test)]
+mod view_pass4_ui_tests;
+#[cfg(test)]
+mod view_pass5_ui_tests;
+#[cfg(test)]
+mod view_pass_ui_tests;
 mod viewport;
 mod volume_ui;
 #[cfg(test)]
