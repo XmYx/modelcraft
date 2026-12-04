@@ -565,8 +565,8 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
             // screen reader cannot tell apart); the name starts with the visible label.
             set_name(ui, &resp.header_response, crate::tlf!("{tag} settings", tag = crate::tag_column::name(kind)));
             let head = resp.header_response.rect;
-            // The tag's picture at the header's end, as the row shows it.
-            let pic = egui::Rect::from_min_size(egui::pos2(head.right() - 20.0, head.center().y - 8.0), egui::vec2(16.0, 16.0));
+            // The tag's picture after the header's text, as the row shows it.
+            let pic = egui::Rect::from_min_size(egui::pos2(head.right() + 4.0, head.center().y - 8.0), egui::vec2(16.0, 16.0));
             crate::tag_column::glyph(app, ui.painter(), pic, tag, theme::text());
             if active {
                 ui.painter().rect_stroke(head.expand(1.0), 3.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
