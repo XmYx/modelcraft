@@ -21,7 +21,10 @@ pub(crate) fn set_name(ui: &egui::Ui, resp: &egui::Response, name: impl Into<Str
 
 pub(crate) fn action_button(app: &mut ModelApp, ui: &mut egui::Ui, a: Action) {
     let ctx = ui.ctx().clone();
-    let b = egui::Button::new(a.label()).shortcut_text(a.shortcut_text(app));
+    // A command with no key gets no shortcut text: an empty one would end its accessible name
+    // with a space ("Project UVs: Planar ").
+    let keys = a.shortcut_text(app);
+    let b = if keys.is_empty() { egui::Button::new(a.label()) } else { egui::Button::new(a.label()).shortcut_text(keys) };
     if ui.add(b).clicked() {
         app.act(&ctx, a);
         ui.close();
