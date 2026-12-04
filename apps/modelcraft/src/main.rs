@@ -41,6 +41,7 @@ mod bool_select_ui_tests;
 mod bridge_ui;
 #[cfg(test)]
 mod bridge_ui_tests;
+mod brush_tiles;
 #[cfg(test)]
 mod cage_ui_tests;
 #[cfg(test)]
