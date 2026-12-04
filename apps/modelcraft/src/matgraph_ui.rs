@@ -497,47 +497,70 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let area = ui.max_rect();
     let ctx = ui.ctx().clone();
-    strip(app, ui);
-    ui.separator();
+    header(app, ui);
     editor(app, ui, &ctx);
     app.materials.had_focus = crate::node_panes::focus_within(ui, area);
 }
 
-/// The material manager strip.
-fn strip(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(RichText::new(tl!("Materials")).strong());
-    egui::ScrollArea::horizontal().id_salt("material-strip").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            for id in mesh_objects(app) {
-                let Some(o) = app.doc.scene.get(id) else { continue };
-                let c = o.material.base_color;
-                let swatch = egui::Color32::from_rgb(
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[0]) * 255.0) as u8,
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[1]) * 255.0) as u8,
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[2]) * 255.0) as u8,
-                );
-                let graph = o.material.graph.is_some();
-                let name = o.name.clone();
-                let selected = app.active() == Some(id);
-                ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 14.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 2.0, swatch);
-                    let label = if graph { crate::tlf!("{name} (graph)", name = name) } else { name.clone() };
-                    let r = ui.selectable_label(selected, label.clone());
+/// The pane's header, one row: the object picker (its material's swatch and name; the menu lists
+/// every mesh, as the material strip did) and the view tabs.
+fn header(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let swatch_of = |o: &modelcraft_engine::scene::Object| {
+        let c = o.material.base_color;
+        let e = |v: f32| (modelcraft_render::pathtrace::render::linear_to_srgb(v) * 255.0) as u8;
+        egui::Color32::from_rgb(e(c[0]), e(c[1]), e(c[2]))
+    };
+    let label_of =
+        |o: &modelcraft_engine::scene::Object| if o.material.graph.is_some() { crate::tlf!("{name} (graph)", name = o.name) } else { o.name.clone() };
+    ui.horizontal(|ui| {
+        let current = app.active().and_then(|id| app.doc.scene.get(id)).map(|o| (swatch_of(o), label_of(o)));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        if let Some((c, _)) = &current {
+            ui.painter().rect_filled(rect, 2.0, *c);
+        }
+        let shown = current.as_ref().map_or_else(|| tl!("No object"), |(_, l)| l.clone());
+        let objects: Vec<(ObjectId, egui::Color32, String)> =
+            mesh_objects(app).into_iter().filter_map(|id| app.doc.scene.get(id).map(|o| (id, swatch_of(o), label_of(o)))).collect();
+        let active = app.active();
+        let r = ui.menu_button(shown.clone(), |ui| {
+            for (id, c, label) in &objects {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 2.0, *c);
+                    let r = ui.selectable_label(active == Some(*id), label.clone());
                     set_name(ui, &r, crate::tlf!("Material of {name}", name = label));
                     if r.clicked() {
-                        app.select_only(id);
+                        app.select_only(*id);
+                        ui.close();
                     }
                 });
             }
         });
+        set_name(ui, &r.response, crate::tlf!("Material object: {name}", name = shown));
+        r.response.on_hover_text(tl!("The object whose material is shown"));
+        ui.separator();
+        let view = app.materials.view;
+        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
+            let r = ui.selectable_label(view == v, label.clone());
+            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
+            if r.clicked() {
+                app.materials.view = v;
+            }
+        }
+        ui.separator();
+        actions_menu(app, ui);
     });
-    ui.horizontal(|ui| {
-        let r = ui.button(tl!("Copy to Selection"));
-        if r.clicked() {
-            act(app, MatAction::CopyToSelection);
+}
+
+/// The header's Material actions menu: copy the material to the selection, take the graph off
+/// (both also in the Rendering menu and the palette).
+fn actions_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let r = ui.menu_button(tl!("Material actions"), |ui| {
+        for a in [MatAction::CopyToSelection, MatAction::RemoveGraph] {
+            crate::panels::action_button(app, ui, crate::actions::Action::Material(a));
         }
     });
+    set_name(ui, &r.response, tl!("Material actions"));
 }
 
 fn breadcrumb(app: &mut ModelApp, ui: &mut egui::Ui, object: &str, graph: &Graph) {
@@ -567,15 +590,6 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
     let view = app.materials.view;
-    ui.horizontal(|ui| {
-        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
-            let r = ui.selectable_label(view == v, label.clone());
-            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
-            if r.clicked() {
-                app.materials.view = v;
-            }
-        }
-    });
     if view == MatView::Channels {
         crate::material_editor::show(app, ui, ctx, id, &obj);
         return;
@@ -591,12 +605,15 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         return;
     };
-    breadcrumb(app, ui, &obj.name, &graph);
     thumbnails(app, ctx, id, &graph);
     let mut g = (*graph).clone();
     let mut error: Option<GraphError> = None;
-    ui.horizontal(|ui| {
-        if view == MatView::Cards {
+    // The card view keeps its breadcrumb and buttons; the canvas has them on its toolbar.
+    if view == MatView::Cards {
+        breadcrumb(app, ui, &obj.name, &graph);
+    }
+    if view == MatView::Cards {
+        ui.horizontal(|ui| {
             let r = ui.button(tl!("Add Node…"));
             if std::mem::take(&mut app.materials.focus_pending) {
                 r.request_focus();
@@ -606,11 +623,11 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.materials.picker_focus = app.materials.picker;
                 app.materials.query.clear();
             }
-        }
-        if ui.button(tl!("Remove Material Graph")).clicked() {
-            act(app, MatAction::RemoveGraph);
-        }
-    });
+            if ui.button(tl!("Remove Material Graph")).clicked() {
+                act(app, MatAction::RemoveGraph);
+            }
+        });
+    }
     if view == MatView::Cards && app.materials.picker {
         picker(app, ui, &mut g, &mut error);
     }
