@@ -1,5 +1,6 @@
-//! kittest tests of each view's Filter and Panel menus: a filter hides a kind of thing in that
-//! view only (drawing and picking), and the Panel menu switches between one and four views.
+//! kittest tests of what each view shows (the "Show in this view" part of its Overlays popover)
+//! and of switching between one and four views from its header: a filter hides a kind of thing in
+//! that view only (drawing and picking).
 
 use egui::Key;
 use egui::accesskit::Role;
@@ -34,7 +35,7 @@ fn press(h: &mut Harness<'static, ModelApp>, name: &str, key: Key) {
 #[test]
 fn a_filter_hides_a_kind_in_its_own_view_only() {
     let mut h = harness(true);
-    press(&mut h, "Filter menu of the Right view", Key::Enter);
+    press(&mut h, "Overlays, Right view", Key::Enter);
     press(&mut h, "Meshes, generators and clones", Key::Space);
     let app = h.state();
     assert!(!crate::view_header::shows(app, 2, Part::Geometry));
@@ -46,14 +47,19 @@ fn a_filter_hides_a_kind_in_its_own_view_only() {
 }
 
 #[test]
-fn the_panel_menu_switches_between_one_and_four_views() {
+fn the_header_switches_between_one_and_four_views() {
     let mut h = harness(true);
     assert!(h.state().quad);
-    press(&mut h, "Panel menu of the Top view", Key::Enter);
-    press(&mut h, "Show This View Alone", Key::Enter);
+    press(&mut h, "Show This View Alone, Top view", Key::Enter);
     assert!(!h.state().quad);
     assert_eq!(h.state().active_view, 3, "the Top view is the one left");
-    press(&mut h, "Panel menu of the Top view", Key::Enter);
+    // Alone, the same button goes back.
+    press(&mut h, "Back to Four Views, Top view", Key::Enter);
+    assert!(h.state().quad);
+    press(&mut h, "Show This View Alone, Top view", Key::Enter);
+    assert!(!h.state().quad);
+    // More offers Single View and Four Views too.
+    press(&mut h, "More, Top view", Key::Enter);
     h.get_by_role_and_label(Role::RadioButton, "Four Views").focus();
     h.run();
     h.key_press(Key::Enter);

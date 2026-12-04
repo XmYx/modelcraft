@@ -180,6 +180,8 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                     });
                     named(ui, &r.response, tl!("Navigation"));
                 });
+                ui.checkbox(&mut app.zoom_to_pointer, tl!("Zoom towards the pointer"))
+                    .on_hover_text(tl!("The mouse wheel zooms towards the point under the pointer; off, it zooms towards the view's centre."));
             });
             crate::theme::Section::new(tl!("Appearance")).default_open(true).show(ui, |ui| appearance(app, ui));
             crate::theme::Section::new(tl!("Units")).default_open(false).show(ui, |ui| {

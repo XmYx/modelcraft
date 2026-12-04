@@ -1,0 +1,1 @@
+- The Overlays popover shows point and polygon normals of the selected meshes at a length you choose, and Object Origins marks where every object's pivot is (the selected ones are always marked).
