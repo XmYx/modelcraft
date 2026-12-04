@@ -26,6 +26,9 @@ const RULE: f32 = 6.0;
 /// The side of an icon-only button before it has been drawn once.
 const ICON_SIDE: f32 = 28.0;
 
+/// The least side padding counted for a suite button's label in an estimate.
+const BUTTON_PAD: f32 = 12.0;
+
 type Draw<'a> = Box<dyn FnMut(&mut ModelApp, &mut egui::Ui) + 'a>;
 
 enum Kind<'a> {
@@ -37,7 +40,18 @@ enum Kind<'a> {
     Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: Option<bool>, disabled: Option<String> },
     /// An icon button that opens a menu the caller fills; a popover (fields, boxes) stays open
     /// until a click outside it.
-    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, disabled: Option<String>, draw: Draw<'a> },
+    Menu {
+        key: &'static str,
+        icon: IconSpec<'static>,
+        name: String,
+        tip: String,
+        popover: bool,
+        disabled: Option<String>,
+        /// The current choice, shown as short text beside the icon (the button reads as a combo
+        /// box with this value).
+        value: Option<String>,
+        draw: Draw<'a>,
+    },
     /// A control drawn by the caller (a number field, a slider, a checkbox). `width` is the
     /// room it is expected to take before it has been drawn once.
     Custom { key: &'static str, width: f32, draw: Draw<'a> },
@@ -68,13 +82,13 @@ impl<'a> Item<'a> {
 
     /// An icon button that opens a menu drawn by `draw`.
     pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// An icon button that opens a popover drawn by `draw`: it stays open while its fields and
     /// boxes are used, and closes on a click outside it or Escape.
     pub fn popover(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
@@ -86,6 +100,14 @@ impl<'a> Item<'a> {
     /// Puts the item in `section`: a rule is drawn where the section changes.
     pub fn section(mut self, section: u16) -> Self {
         self.section = section;
+        self
+    }
+
+    /// Shows a menu button's current choice as short text beside its icon.
+    pub fn value(mut self, text: String) -> Self {
+        if let Kind::Menu { value, .. } = &mut self.kind {
+            *value = Some(text);
+        }
         self
     }
 
@@ -116,7 +138,13 @@ impl<'a> Item<'a> {
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text = ui.painter().layout(a.label(), font, egui::Color32::WHITE, f32::INFINITY).size().x;
                 let icon = if crate::action_icons::icon(*a).is_some() { ui.spacing().icon_width + ui.spacing().icon_spacing } else { 0.0 };
-                text + icon + 2.0 * ui.spacing().button_padding.x
+                // The suite's button pads more than egui's; err on the wide side, so an item that
+                // does not fit goes to More rather than being drawn shortened.
+                text + icon + 2.0 * ui.spacing().button_padding.x.max(BUTTON_PAD)
+            }
+            Kind::Menu { value: Some(v), .. } if !vertical => {
+                let font = egui::TextStyle::Small.resolve(ui.style());
+                ICON_SIDE + ui.spacing().item_spacing.x + ui.painter().layout(v.clone(), font, egui::Color32::WHITE, f32::INFINITY).size().x
             }
             Kind::Tool { .. } | Kind::Menu { .. } => ICON_SIDE,
             Kind::Custom { width, .. } => *width,
@@ -144,7 +172,8 @@ impl<'a> Item<'a> {
             Kind::Tool { action, icon, name, tip, selected, disabled } => {
                 let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).id_salt((salt, index));
                 if let Some(on) = selected {
-                    button = button.selected(*on);
+                    // A tool the workspace cannot use never looks chosen.
+                    button = button.selected(*on && disabled.is_none());
                 }
                 button = match disabled {
                     Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
@@ -154,8 +183,11 @@ impl<'a> Item<'a> {
                     app.act(&ctx, *action);
                 }
             }
-            Kind::Menu { icon, name, tip, popover, disabled, draw, .. } => {
+            Kind::Menu { icon, name, tip, popover, disabled, value, draw, .. } => {
                 let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone());
+                if let Some(v) = value {
+                    button = button.choice(v.clone());
+                }
                 button = match disabled {
                     Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
                     None => button.tooltip(tip.clone()),
@@ -167,6 +199,10 @@ impl<'a> Item<'a> {
                     popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 }
                 popup.show(|ui| draw(app, ui));
+                if let Some(v) = value {
+                    // The choice beside the glyph; the button itself carries it as its value.
+                    ui.label(egui::RichText::new(v.as_str()).small().color(crate::theme::text_dim()));
+                }
             }
             Kind::Custom { draw, .. } => draw(app, ui),
         }
@@ -269,9 +305,22 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
             ui.separator();
         }
         last = Some(item.section);
-        let rect = ui.scope(|ui| item.show(app, ui, salt, index)).response.rect;
+        let estimate = item.estimate(ui, vertical);
+        let rect = ui
+            .scope(|ui| {
+                // Unlimited room while drawing: a button too long for what is left would shorten
+                // its label to fit, and that shortened width would then be remembered as if it fit.
+                if !vertical {
+                    ui.set_max_width(f32::from(u16::MAX));
+                }
+                item.show(app, ui, salt, index)
+            })
+            .response
+            .rect;
         let length = if vertical { rect.height() } else { rect.width() };
-        ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), length));
+        // Never remember less than the estimate: a shortened drawing must not make an item "fit".
+        let remembered = if matches!(item.kind, Kind::Action(_)) { length.max(estimate) } else { length };
+        ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), remembered));
     }
     if hidden.is_empty() {
         return;

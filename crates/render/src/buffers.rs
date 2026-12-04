@@ -243,13 +243,14 @@ pub fn grid(lines: i32, step: f32, minor: [f32; 4], major: [f32; 4]) -> Vec<Line
     out
 }
 
-/// The closest and the widest an adaptive grid's lines are drawn apart, in pixels.
-pub const GRID_MIN_PX: f32 = 8.0;
-pub const GRID_MAX_PX: f32 = 80.0;
+/// The closest and the widest an adaptive grid's lines are drawn apart, in pixels: a calm grid
+/// (one line every 24 to 240 points) that does not compete with the model.
+pub const GRID_MIN_PX: f32 = 24.0;
+pub const GRID_MAX_PX: f32 = 240.0;
 
-/// Most lines an adaptive grid draws each way from its centre: a measured bound (a 4K view at
-/// the closest spacing has fewer than 3840 / 8 / 2 = 240 lines each way), so the work per frame
-/// is capped whatever the camera does.
+/// Most lines an adaptive grid draws each way from its centre: a bound on the work (a 4K view at
+/// the closest spacing has fewer than 3840 / 24 / 2 = 80 lines each way; perspective views draw
+/// further towards the horizon), so the work per frame is capped whatever the camera does.
 pub const GRID_MAX_HALF_LINES: i32 = 250;
 
 /// Pieces each grid line is cut into, so it can fade towards the horizon.
