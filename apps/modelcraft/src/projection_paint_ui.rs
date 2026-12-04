@@ -456,7 +456,6 @@ pub fn input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, _view: us
 
 /// The projection part of the Paint pane.
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(egui::RichText::new(tl!("Projection image")).strong());
     if ui.button(Op::Load.label()).clicked() {
         run(app, Op::Load);
     }

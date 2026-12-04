@@ -473,7 +473,6 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 
 /// The texture part of the Paint pane: what the brush paints, the channel, the layers.
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(egui::RichText::new(tl!("Texture layers")).strong());
     let Some(id) = target(app) else {
         ui.label(egui::RichText::new(tl!("Select a mesh to paint its textures")).color(theme::text_dim()).small());
         return;

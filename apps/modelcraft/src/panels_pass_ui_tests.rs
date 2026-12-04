@@ -267,3 +267,80 @@ fn detail_levels_and_shape_layers_are_lists_with_the_current_row_marked() {
     let layer = h.get_by_role_and_label(Role::RadioButton, "Shape 1, shape layer");
     assert_eq!(layer.accesskit_node().toggled(), Some(Toggled::True), "the new layer records the strokes");
 }
+
+/// The Paint workspace with a cube selected.
+fn paint_workspace() -> Harness<'static, ModelApp> {
+    let mut h = harness();
+    palette(&mut h, "Add Cube");
+    palette(&mut h, "Paint Workspace");
+    h.run();
+    assert_eq!(h.state().workspace, Workspace::Paint);
+    h
+}
+
+#[test]
+fn the_paint_panel_has_a_visual_picker_driven_by_keyboard_and_remembers_recent_colours() {
+    let mut h = paint_workspace();
+    let before = h.state().paint.rgba;
+    // The picker's square and hue strip from craft-color-ui, the fields still under it.
+    let area = h.get_by_label("Saturation and brightness");
+    area.focus();
+    h.run();
+    h.key_press(Key::ArrowLeft);
+    h.run();
+    h.key_press(Key::ArrowLeft);
+    h.run();
+    h.run();
+    let after = h.state().paint.rgba;
+    assert_ne!(after, before, "the arrow keys move the picker and change the colour");
+    assert_eq!(after[3], before[3], "the picker leaves the alpha alone");
+    h.get_by_role_and_label(Role::SpinButton, "Red");
+    h.get_by_label("Hex colour");
+    // A swatch by keyboard; the colours before it are in the recent row.
+    h.get_by_label("Swatch #588EF0").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(&h.state().paint.rgba[..3], &[0x58, 0x8E, 0xF0]);
+    let recent = format!("Recent colour #{:02X}{:02X}{:02X}", after[0], after[1], after[2]);
+    h.get_by_label(&recent).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(&h.state().paint.rgba[..3], &after[..3], "a recent colour picks it again");
+    assert!(h.state().paint.recent.len() <= crate::paint_ui::RECENT);
+}
+
+#[test]
+fn the_paint_panel_folds_into_sections_and_properties_is_tabbed_behind_it() {
+    let mut h = paint_workspace();
+    let shown = h.state().layouts.shown_panels(Workspace::Paint);
+    assert!(shown.contains(&PanelId::Paint) && shown.contains(&PanelId::Properties), "{shown:?}");
+    for heading in ["Colour", "Brush", "Paint and Fill", "Materials on Surface", "Texture Layers", "Projection"] {
+        assert!(h.get_all_by_label(heading).count() >= 1, "{heading}");
+    }
+    h.get_by_label("Texture Layers").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Paint texture layers").is_none(), "Texture Layers closed");
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Paint texture layers");
+}
+
+#[test]
+fn recent_colours_keep_eight_others_newest_first_without_repeats() {
+    let mut recent = Vec::new();
+    for i in 0..12u8 {
+        crate::paint_ui::remember(&mut recent, [i, 0, 0]);
+    }
+    crate::paint_ui::remember(&mut recent, [5, 0, 0]);
+    assert_eq!(recent.len(), crate::paint_ui::RECENT);
+    assert_eq!(recent[0], [5, 0, 0]);
+    assert_eq!(recent.iter().filter(|c| **c == [5, 0, 0]).count(), 1);
+}

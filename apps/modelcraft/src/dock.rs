@@ -152,7 +152,13 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
             )
         }
         Workspace::Paint => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint])))
+            // Properties tabbed behind Paint.
+            split(
+                h,
+                SplitSize::FixedFirst(250.0),
+                tabs(&[Pane::Tree]),
+                split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint, Pane::Properties])),
+            )
         }
         // UV: the view and the UV Editor side by side, half each, with the scene and Properties
         // tabbed at the far right.

@@ -45,6 +45,8 @@ craft-ui = { workspace = true }
 craft-menu = { workspace = true }
 craft-timeline = { workspace = true }
 craft-theme = { workspace = true }
+# The colour widgets (area and hue strip) of the Paint panel.
+craft-color-ui = { workspace = true, features = ["ui"] }
 craft-theme-store = { workspace = true, features = ["ui"] }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }

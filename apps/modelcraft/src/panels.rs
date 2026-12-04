@@ -1481,13 +1481,13 @@ fn stamp_label(s: Stamp) -> String {
     }
 }
 
+/// The Paint panel in sections: Colour, Brush, Paint and Fill (`paint_ui`), Materials on
+/// Surface, Texture Layers and Projection.
 fn paint(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::paint_ui::pane(app, ui);
-    crate::matpaint_ui::pane(app, ui);
-    ui.separator();
-    crate::texture_paint_ui::pane(app, ui);
-    ui.separator();
-    crate::projection_paint_ui::pane(app, ui);
+    section(ui, "paint-materials", tl!("Materials on Surface"), |ui| crate::matpaint_ui::pane(app, ui));
+    section(ui, "paint-textures", tl!("Texture Layers"), |ui| crate::texture_paint_ui::pane(app, ui));
+    section(ui, "paint-projection", tl!("Projection"), |ui| crate::projection_paint_ui::pane(app, ui));
 }
 
 // ---------------------------------------------------------------- dialogs
