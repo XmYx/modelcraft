@@ -58,6 +58,8 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// Move, rotate and scale handles at once on one pivot.
+    Transform,
 }
 
 /// Mouse navigation presets.
@@ -138,6 +140,10 @@ pub struct View {
     pub preset: ViewPreset,
     /// What the view's header menus changed for this view only.
     pub options: crate::view_header::ViewOptions,
+    /// The adaptive grid's spacing in metres, as last drawn (the statistics show it).
+    pub grid_step: f32,
+    /// How many normals the view drew of how many, when it had to leave some out.
+    pub normals_cut: Option<(usize, usize)>,
 }
 
 /// Parameters of the modeling operations, edited in the tool options bar.
@@ -287,8 +293,16 @@ pub struct ModelApp {
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// What the node panes share: the inspector ([`crate::node_panes`]).
     pub node_panes: crate::node_panes::Shared,
-    /// The icon columns (tools on the left, create on the right) are shown; off by default.
+    /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
+    /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
+    /// the preferences.
+    pub tool_rail: bool,
+    /// The mouse wheel zooms towards the point under the pointer (else the view's centre).
+    pub zoom_to_pointer: bool,
+    /// The component mode used last, where Switch Between Object and Component Mode goes from
+    /// Object.
+    pub last_component: SelectMode,
     /// Isolation of the views.
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
@@ -440,10 +454,10 @@ impl ModelApp {
         let shown = look.shown();
         crate::theme::apply(ctx, &shown);
         let views = [
-            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default() },
+            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default(), grid_step: 1.0, normals_cut: None },
         ];
         let mut app = ModelApp {
             doc: Document::new(),
@@ -522,6 +536,9 @@ impl ModelApp {
             attr_nodes: Default::default(),
             node_panes: Default::default(),
             icon_palettes: false,
+            tool_rail: true,
+            zoom_to_pointer: true,
+            last_component: SelectMode::Face,
             view_extras: Default::default(),
             time_bar: Default::default(),
             props_pages: Default::default(),
@@ -662,6 +679,9 @@ impl ModelApp {
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
+        self.tool_rail = p.tool_rail;
+        self.zoom_to_pointer = p.zoom_to_pointer;
+        self.snaps.pivot = crate::snap_ui::PivotMode::from_key(&p.pivot);
         self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
@@ -683,6 +703,8 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
+        let pivot = self.snaps.pivot.key();
         let node_inspector_width = self.node_panes.inspector_width;
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
@@ -700,6 +722,9 @@ impl ModelApp {
                 p.show_axes = axes;
                 p.show_wire = wire;
                 p.show_patches = patches;
+                p.tool_rail = tool_rail;
+                p.zoom_to_pointer = zoom_to_pointer;
+                p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
                 p.node_inspector_width = node_inspector_width;
                 p.unit = unit;
@@ -1000,6 +1025,7 @@ impl ModelApp {
             Sculpt(a) => crate::sculpt_groups_ui::act(self, ctx, a),
             Uv(a) => crate::uv_ui::act(self, a),
             ViewExtra(a) => crate::view_extras::act(self, a),
+            ViewSetting(c) => crate::view_header::run(self, c),
             Delete => {
                 // Selected spline points go first; with none selected it deletes objects as before.
                 if crate::spline_pen::delete_points(self) {
@@ -1035,14 +1061,16 @@ impl ModelApp {
             Frame => self.frame_selection(),
             ToggleQuad => self.quad = !self.quad,
             Workspace(ws) => self.set_workspace(ws),
-            ModeObject => self.set_mode(SelectMode::Object),
-            ModeVertex => self.set_mode(SelectMode::Vertex),
-            ModeEdge => self.set_mode(SelectMode::Edge),
-            ModeFace => self.set_mode(SelectMode::Face),
+            ModeObject => self.switch_mode(SelectMode::Object),
+            ModeVertex => self.switch_mode(SelectMode::Vertex),
+            ModeEdge => self.switch_mode(SelectMode::Edge),
+            ModeFace => self.switch_mode(SelectMode::Face),
+            ToggleComponentMode => self.toggle_component_mode(),
             ToolSelect => self.tool = Tool::Select,
             ToolMove => self.tool = Tool::Move,
             ToolRotate => self.tool = Tool::Rotate,
             ToolScale => self.tool = Tool::Scale,
+            ToolTransform => self.tool = Tool::Transform,
             AddPrimitive(kind) => {
                 self.run(Command::AddPrimitive { kind: kind.into(), name: None, parent: None });
             }
@@ -1233,6 +1261,10 @@ impl ModelApp {
                 *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
                 self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
             }
+            ToolRail => {
+                self.tool_rail = !self.tool_rail;
+                self.status = if self.tool_rail { tl!("Tool rail shown") } else { tl!("Tool rail hidden") };
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1346,16 +1378,38 @@ impl ModelApp {
         }
     }
 
+    /// Switch the selection mode. The workspaces that edit the scene and Paint (whose fills use
+    /// the face selection) keep their workspace; Sculpt, which works on the whole mesh, goes to
+    /// Model.
     pub fn set_mode(&mut self, m: SelectMode) {
-        if self.workspace != Workspace::Model {
+        if !self.workspace.models() && self.workspace != Workspace::Paint {
             self.set_workspace(Workspace::Model);
         }
         if m != SelectMode::Object && self.edit_target().is_none() {
             self.status = tl!("Select a mesh to edit its components");
             return;
         }
+        if m != SelectMode::Object {
+            self.last_component = m;
+        }
         self.mode = m;
         self.components.clear();
+    }
+
+    /// The mode commands: [`Self::set_mode`], then the new mode in the status line (a live
+    /// region, so it is announced).
+    fn switch_mode(&mut self, m: SelectMode) {
+        self.set_mode(m);
+        if self.mode == m {
+            self.status = crate::tool_rail::mode_status(m);
+        }
+    }
+
+    /// From Object mode to the component mode used last (Face the first time), from a component
+    /// mode back to Object.
+    pub fn toggle_component_mode(&mut self) {
+        let to = if self.mode == SelectMode::Object { self.last_component } else { SelectMode::Object };
+        self.switch_mode(to);
     }
 
     fn set_view(&mut self, p: ViewPreset) {
@@ -1691,6 +1745,7 @@ impl ModelApp {
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
         crate::create_menu::palettes(self, ui);
+        crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));
         crate::keys::dialog(self, ui);
         crate::panels::dialogs(self, &ctx);

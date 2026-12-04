@@ -43,12 +43,47 @@ impl GizmoSpace {
     }
 }
 
+/// What rotate and scale turn around when several objects are selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PivotMode {
+    /// The active object's pivot (the gizmo sits there; the others turn around it).
+    #[default]
+    ActiveObject,
+    /// The centre of the selected objects' pivots: they turn and spread around it.
+    SelectionCentre,
+    /// Each object turns and scales around its own pivot; the gizmo sits on the active one's.
+    EachOwn,
+}
+
+impl PivotMode {
+    pub const ALL: [PivotMode; 3] = [PivotMode::ActiveObject, PivotMode::SelectionCentre, PivotMode::EachOwn];
+    pub fn label(self) -> String {
+        match self {
+            PivotMode::ActiveObject => tl!("Active Object's Pivot"),
+            PivotMode::SelectionCentre => tl!("Selection Centre"),
+            PivotMode::EachOwn => tl!("Each Object's Own Pivot"),
+        }
+    }
+    /// How the preferences store it.
+    pub fn key(self) -> &'static str {
+        match self {
+            PivotMode::ActiveObject => "active",
+            PivotMode::SelectionCentre => "centre",
+            PivotMode::EachOwn => "each",
+        }
+    }
+    pub fn from_key(key: &str) -> PivotMode {
+        PivotMode::ALL.into_iter().find(|p| p.key() == key).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     SnapVertices,
     SnapEdges,
     SnapSurfaces,
     Space(GizmoSpace),
+    Pivot(PivotMode),
     Measure,
     ClearMeasure,
 }
@@ -56,6 +91,7 @@ pub enum Op {
 pub fn all_ops() -> Vec<Op> {
     let mut v = vec![Op::SnapVertices, Op::SnapEdges, Op::SnapSurfaces];
     v.extend(GizmoSpace::ALL.iter().map(|s| Op::Space(*s)));
+    v.extend(PivotMode::ALL.iter().map(|p| Op::Pivot(*p)));
     v.extend([Op::Measure, Op::ClearMeasure]);
     v
 }
@@ -67,6 +103,7 @@ impl Op {
             Op::SnapEdges => tl!("Snap to Edges"),
             Op::SnapSurfaces => tl!("Snap to Surfaces"),
             Op::Space(s) => s.label(),
+            Op::Pivot(p) => crate::tlf!("Pivot: {mode}", mode = p.label()),
             Op::Measure => tl!("Measure"),
             Op::ClearMeasure => tl!("Clear Measurement"),
         }
@@ -80,6 +117,9 @@ impl Op {
             Op::Space(GizmoSpace::Local) => "gizmo.local",
             Op::Space(GizmoSpace::Parent) => "gizmo.parent",
             Op::Space(GizmoSpace::Normal) => "gizmo.normal",
+            Op::Pivot(PivotMode::ActiveObject) => "gizmo.pivot_active",
+            Op::Pivot(PivotMode::SelectionCentre) => "gizmo.pivot_centre",
+            Op::Pivot(PivotMode::EachOwn) => "gizmo.pivot_each",
             Op::Measure => "tools.measure",
             Op::ClearMeasure => "tools.measure_clear",
         }
@@ -97,6 +137,8 @@ pub struct Measurement {
 pub struct State {
     pub targets: SnapTargets,
     pub space: GizmoSpace,
+    /// What rotate and scale turn around (kept in the preferences).
+    pub pivot: PivotMode,
     /// The measure tool takes the viewport clicks.
     pub measuring: bool,
     pub measurement: Measurement,
@@ -117,7 +159,14 @@ pub fn run(app: &mut ModelApp, op: Op) {
         Op::SnapVertices => app.snaps.targets.vertex = !app.snaps.targets.vertex,
         Op::SnapEdges => app.snaps.targets.edge = !app.snaps.targets.edge,
         Op::SnapSurfaces => app.snaps.targets.surface = !app.snaps.targets.surface,
-        Op::Space(s) => app.snaps.space = s,
+        Op::Space(s) => {
+            app.snaps.space = s;
+            app.status = s.label();
+        }
+        Op::Pivot(p) => {
+            app.snaps.pivot = p;
+            app.status = crate::tlf!("Pivot: {mode}", mode = p.label());
+        }
         Op::Measure => {
             app.snaps.measuring = !app.snaps.measuring;
             app.status = if app.snaps.measuring { tl!("Measure: click two points") } else { tl!("Measure off") };
@@ -132,12 +181,13 @@ pub fn run(app: &mut ModelApp, op: Op) {
     }
 }
 
-fn is_on(app: &ModelApp, op: Op) -> bool {
+pub(crate) fn is_on(app: &ModelApp, op: Op) -> bool {
     match op {
         Op::SnapVertices => app.snaps.targets.vertex,
         Op::SnapEdges => app.snaps.targets.edge,
         Op::SnapSurfaces => app.snaps.targets.surface,
         Op::Space(s) => app.snaps.space == s,
+        Op::Pivot(p) => app.snaps.pivot == p,
         Op::Measure => app.snaps.measuring,
         Op::ClearMeasure => false,
     }
@@ -146,7 +196,7 @@ fn is_on(app: &ModelApp, op: Op) -> bool {
 pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.menu_button(tl!("Snapping and Axes"), |ui| {
         for op in all_ops() {
-            if matches!(op, Op::Space(GizmoSpace::World) | Op::Measure) {
+            if matches!(op, Op::Space(GizmoSpace::World) | Op::Pivot(PivotMode::ActiveObject) | Op::Measure) {
                 ui.separator();
             }
             let on = is_on(app, op);

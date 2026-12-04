@@ -203,6 +203,45 @@ pub fn items(app: &ModelApp) -> Vec<Action> {
     ring_items(app, ring)
 }
 
+/// Whether `ring` carries the four selection modes (the view's rings for objects and components).
+pub fn has_modes(ring: Ring) -> bool {
+    matches!(ring, Ring::Objects | Ring::Components)
+}
+
+/// The four modes as small radio buttons in a square around `center`, the current one checked;
+/// the mode picked this frame, if any.
+fn mode_buttons(app: &ModelApp, ui: &mut egui::Ui, center: Pos2) -> Option<Action> {
+    use craft_ui::contract::{Props as _, Show as _};
+    const SIDE: f32 = 26.0;
+    let mut picked = None;
+    for (k, (m, a, icon)) in crate::tool_rail::MODES.iter().enumerate() {
+        let off = Vec2::new(if k % 2 == 0 { -0.5 } else { 0.5 }, if k < 2 { -0.5 } else { 0.5 }) * (SIDE + 4.0);
+        let rect = egui::Rect::from_center_size(center + off, Vec2::splat(SIDE));
+        let on = app.mode == *m;
+        let name = crate::tool_rail::mode_name(*m);
+        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+        let out = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                craft_ui::buttons::IconButton::new(spec)
+                    .label(name.clone())
+                    .tooltip(crate::tool_rail::with_key(app, a.label(), *a))
+                    .selected(on)
+                    .id_salt(("radial-mode", k))
+                    .show(ui)
+            })
+            .inner;
+        ui.ctx().accesskit_node_builder(out.response.id, |n| {
+            n.set_role(egui::accesskit::Role::MenuItemRadio);
+            n.set_label(name.clone());
+            n.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+        });
+        if out.clicked() {
+            picked = Some(*a);
+        }
+    }
+    picked
+}
+
 /// Places other than the view that have their own ring. Each records where it is drawn every
 /// frame ([`note_zone`]); the menu opens with that ring when the pointer (or the keyboard focus)
 /// is there.
@@ -275,7 +314,7 @@ pub fn open(app: &mut ModelApp, ctx: &egui::Context) {
 
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     let Some(r) = &app.radial else { return };
-    let (center, focus_first, origin) = (r.center, r.focus_first, r.origin);
+    let (center, focus_first, origin, ring) = (r.center, r.focus_first, r.origin, r.ring);
     let actions = items(app);
     let n = actions.len();
     let bounds = ctx.content_rect().shrink(RING + 60.0);
@@ -336,6 +375,12 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             if r.clicked() {
                 chosen = Some(*a);
             }
+        }
+        // The Objects and Components rings carry the four selection modes around the centre.
+        if has_modes(ring)
+            && let Some(a) = mode_buttons(app, ui, rect.center())
+        {
+            chosen = Some(a);
         }
         bg
     });
