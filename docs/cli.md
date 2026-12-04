@@ -621,7 +621,7 @@ greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a
 three numbers each; inputs 0–2 are a, 3–5 are b; outputs X, Y, Z) and `vector_measure` (op length,
 dot; a, b). Operations: `add` (kind, node?), `remove` (id), `set` (id,
 node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
-title?: groups only arrange the editor) and `paste` (nodes: a list of
+title?: groups only arrange the editor), `look` (id, colour?: 0 for none or 1–8, collapsed?), `note` (note: id (0 adds one), title, text, colour?, pos, size?; at most 64 notes of 2,000 characters), `remove_note` (id), `reroute` (to, input?, points: the points the wire into that input passes through, at most 16; empty for none) — these four only arrange the editor — and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
 step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,

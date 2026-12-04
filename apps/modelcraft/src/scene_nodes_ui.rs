@@ -273,8 +273,15 @@ fn apply(app: &mut ModelApp, e: Edit) {
             commands.extend(ids.into_iter().map(|id| Command::Reparent { id: ObjectId(id), parent: Some(group) }));
             app.run(Command::Batch { label: Some(tl!("Group objects")), commands });
         }
-        // Scene Nodes shows no frames (`groups` is empty), so these never come.
-        Edit::Ungroup(_) | Edit::Collapse { .. } | Edit::RenameGroup { .. } => {}
+        // Scene Nodes shows no frames (`groups` is empty) and keeps no layout tools
+        // (`layout_tools` is false), so these never come.
+        Edit::Ungroup(_)
+        | Edit::Collapse { .. }
+        | Edit::RenameGroup { .. }
+        | Edit::Look { .. }
+        | Edit::Note(_)
+        | Edit::RemoveNote(_)
+        | Edit::Reroute { .. } => {}
         Edit::Copy(ids) => app.scene_nodes.clip = ids.into_iter().map(ObjectId).collect(),
         Edit::Paste { pos } => {
             let clip = app.scene_nodes.clip.clone();

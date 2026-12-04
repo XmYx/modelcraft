@@ -74,11 +74,15 @@ pub struct Shared {
     pub inspector_width: f32,
     /// Whether material nodes show their pictures.
     pub previews: bool,
+    /// Dragged nodes land on the grid.
+    pub snap: bool,
+    /// The overview shows in the canvas's corner.
+    pub minimap: bool,
 }
 
 impl Default for Shared {
     fn default() -> Self {
-        Shared { inspector: true, inspector_width: INSPECTOR_WIDTH, previews: false }
+        Shared { inspector: true, inspector_width: INSPECTOR_WIDTH, previews: false, snap: false, minimap: true }
     }
 }
 
@@ -142,11 +146,23 @@ pub fn act(app: &mut ModelApp, ctx: &egui::Context, c: NodeCommand) {
     match c {
         NodeCommand::ToggleInspector => toggle_inspector(app),
         NodeCommand::TogglePreviews => toggle_previews(app),
+        NodeCommand::ToggleSnap => toggle_snap(app),
+        NodeCommand::ToggleMinimap => toggle_minimap(app),
         c => match crate::node_editor::active_mut(app, ctx) {
             Some(editor) => editor.command(c),
             None => app.status = tl!("Open a node editor first (Scene, Attribute or Material Nodes)"),
         },
     }
+}
+
+fn toggle_snap(app: &mut ModelApp) {
+    app.node_panes.snap = !app.node_panes.snap;
+    app.status = if app.node_panes.snap { tl!("Nodes snap to the grid") } else { tl!("Nodes move freely") };
+}
+
+fn toggle_minimap(app: &mut ModelApp) {
+    app.node_panes.minimap = !app.node_panes.minimap;
+    app.status = if app.node_panes.minimap { tl!("Node overview shown") } else { tl!("Node overview hidden") };
 }
 
 fn toggle_previews(app: &mut ModelApp) {
@@ -164,6 +180,7 @@ fn shortcut(c: NodeCommand) -> Option<KeyboardShortcut> {
     match c {
         NodeCommand::AddNode => Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::A)),
         NodeCommand::FrameSelection => Some(KeyboardShortcut::new(Modifiers::NONE, Key::F)),
+        NodeCommand::Find => Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::F)),
         _ => None,
     }
 }
@@ -181,6 +198,25 @@ fn icon(c: NodeCommand) -> &'static str {
         NodeCommand::Group => "folder",
         NodeCommand::ToggleInspector => "panel_right",
         NodeCommand::TogglePreviews => "image",
+        NodeCommand::ToggleSnap => "snap",
+        NodeCommand::ToggleMinimap => "navigation",
+        NodeCommand::Tidy => "layout_grid",
+        NodeCommand::Find => "search",
+        NodeCommand::Arrange(a) => arrange_icon(a),
+    }
+}
+
+fn arrange_icon(a: crate::node_editor::Arrange) -> &'static str {
+    use crate::node_editor::Arrange as A;
+    match a {
+        A::Left => "align_edge_left",
+        A::Right => "align_edge_right",
+        A::Top => "align_edge_top",
+        A::Bottom => "align_edge_bottom",
+        A::CentresAcross => "align_edge_vcenter",
+        A::CentresDown => "align_edge_hcenter",
+        A::DistributeAcross => "distribute_horizontal",
+        A::DistributeDown => "distribute_vertical",
     }
 }
 
@@ -210,11 +246,86 @@ fn command<'a>(host: Host, c: NodeCommand) -> crate::toolbar::Item<'a> {
     })
 }
 
+/// A toolbar toggle of the panes' own state, with its selected look.
+fn toggle<'a>(host: Host, c: NodeCommand) -> crate::toolbar::Item<'a> {
+    crate::toolbar::Item::custom(crate::radial::node_id(c), 30.0, move |app, ui| {
+        let on = match c {
+            NodeCommand::ToggleSnap => app.node_panes.snap,
+            NodeCommand::ToggleMinimap => app.node_panes.minimap,
+            _ => false,
+        };
+        if icon_button(ui, host, c, Some(on)) {
+            match c {
+                NodeCommand::ToggleSnap => toggle_snap(app),
+                _ => toggle_minimap(app),
+            }
+        }
+    })
+}
+
+/// The look of one node in the inspector: its header colour (a row of swatch toggles, None
+/// first) and whether it is collapsed. Returns what changed.
+pub fn look_row(ui: &mut egui::Ui, colour: u8, collapsed: bool) -> (Option<u8>, Option<bool>) {
+    ui.add_space(6.0);
+    ui.label(tl!("Node colour"));
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        let none = ui.selectable_label(colour == 0, tl!("None"));
+        crate::panels::set_name(ui, &none, tl!("No colour"));
+        if none.clicked() && colour != 0 {
+            picked = Some(0);
+        }
+        for i in 0..crate::properties_pages::SWATCHES.len() {
+            let c = u8::try_from(i + 1).unwrap_or(0);
+            let fill = crate::node_editor::swatch(c).unwrap_or(egui::Color32::GRAY);
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            ui.painter().rect_filled(rect.shrink(2.0), 2.0, fill);
+            if colour == c || r.has_focus() {
+                ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(2.0, crate::theme::accent()), egui::StrokeKind::Inside);
+            }
+            let name = crate::properties_pages::swatch_name(i);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, colour == c, name.clone()));
+            let r = r.on_hover_text(name);
+            if r.clicked() && colour != c {
+                picked = Some(c);
+            }
+        }
+    });
+    let mut c = collapsed;
+    let flip = ui.checkbox(&mut c, tl!("Collapsed")).changed().then_some(c);
+    (picked, flip)
+}
+
 /// The toolbar above a pane's canvas, and its readout ("5 nodes, 2 links, 100 %").
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, links: usize) {
     use crate::toolbar::Item;
-    let mut items =
-        vec![command(host, NodeCommand::AddNode), command(host, NodeCommand::FrameAll).section(1), command(host, NodeCommand::FrameSelection).section(1)];
+    // The canvas reads the pane's toggles.
+    let (snap, minimap) = (app.node_panes.snap, app.node_panes.minimap);
+    let e = editor(app, host);
+    e.snap = snap;
+    e.minimap = minimap;
+    let mut items = vec![
+        command(host, NodeCommand::AddNode),
+        command(host, NodeCommand::Find),
+        command(host, NodeCommand::FrameAll).section(1),
+        command(host, NodeCommand::FrameSelection).section(1),
+        command(host, NodeCommand::Tidy).section(1),
+        Item::custom("nodes.arrange", 80.0, move |app, ui| {
+            let r = ui.menu_button(tl!("Arrange"), |ui| {
+                for a in crate::node_editor::Arrange::ALL {
+                    let c = NodeCommand::Arrange(a);
+                    if ui.button(crate::radial::node_label(c)).clicked() {
+                        editor(app, host).command(c);
+                        ui.close();
+                    }
+                }
+            });
+            crate::panels::set_name(ui, &r.response, tl!("Arrange"));
+        })
+        .section(1),
+        toggle(host, NodeCommand::ToggleSnap).section(4),
+        toggle(host, NodeCommand::ToggleMinimap).section(4),
+    ];
     items.push(
         Item::custom("node-readout", 150.0, move |app, ui| {
             let zoom = (editor(app, host).zoom * 100.0).round();

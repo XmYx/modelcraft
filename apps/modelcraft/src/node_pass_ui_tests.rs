@@ -350,3 +350,165 @@ fn material_and_scene_nodes_show_their_kinds_and_sockets() {
     assert_eq!(description(&h, Role::Group, "Box, Mesh node"), "Meshes");
     assert_eq!(description(&h, Role::Button, "Parent input of Box, not linked"), "Object");
 }
+
+// ---------------------------------------------------------------- keeping a graph tidy
+
+/// Shift+F10 on `part`, then the menu entry `entry`, by keyboard.
+fn menu_pick(h: &mut Harness<'static, ModelApp>, host: crate::node_panes::Host, part: Part, entry: &str) {
+    crate::node_panes::editor(h.state_mut(), host).focus(part);
+    run(h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    run(h);
+    for _ in 0..30 {
+        let on = h.root().query_all(egui_kittest::kittest::by()).find(|n| n.is_focused()).and_then(|n| n.accesskit_node().label());
+        if on.as_deref() == Some(entry) {
+            break;
+        }
+        press(h, Key::ArrowDown);
+    }
+    press(h, Key::Enter);
+}
+
+#[test]
+fn arrange_tidy_snap_and_find_work_by_keyboard() {
+    use crate::node_panes::Host;
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Attribute Nodes");
+    let a = add_attr_node(&mut h, "Number");
+    let b = add_attr_node(&mut h, "Math");
+    h.state_mut().attr_nodes.positions.insert(a, [13.0, 40.0]);
+    h.state_mut().attr_nodes.positions.insert(b, [300.0, 210.0]);
+    run(&mut h);
+    // Both selected: Align Left from the palette puts them on one edge, in one step.
+    h.state_mut().attr_nodes.editor.focus(Part::Canvas);
+    run(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    run(&mut h);
+    palette(&mut h, "Align Left");
+    let p = &h.state().attr_nodes.positions;
+    assert_eq!(p[&a][0], p[&b][0], "{p:?}");
+    assert_eq!(p[&a][0], 13.0);
+    // Snap to Grid (its toolbar toggle, by keyboard): arrows move by the grid and land on it.
+    press_on(&mut h, Role::Button, "Snap Nodes to Grid", Key::Space);
+    assert!(h.state().node_panes.snap);
+    h.state_mut().attr_nodes.editor.focus(Part::Node(a));
+    run(&mut h);
+    press(&mut h, Key::ArrowRight);
+    let x = h.state().attr_nodes.positions[&a][0];
+    assert_eq!(x % crate::node_editor::GRID, 0.0, "{x} is on the grid");
+    // Tidy lays them out in columns by link depth.
+    palette(&mut h, "Tidy Nodes");
+    h.get_by_label_contains("nodes tidied");
+    // Find: Ctrl+F, type, Enter goes to the match and selects it; Esc gives the focus back.
+    h.state_mut().attr_nodes.editor.focus(Part::Canvas);
+    run(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    run(&mut h);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Find nodes").accesskit_node().is_focused());
+    h.event(egui::Event::Text("math".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().attr_nodes.editor.selected, Some(b));
+    assert_eq!(h.state().attr_nodes.editor.announcement, format!("Math {b}, match 1 of 1"));
+    press(&mut h, Key::Escape);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Find nodes").is_none());
+    assert!(h.get_by_label_contains("Node graph, 2 nodes").accesskit_node().is_focused(), "the focus is back on the canvas");
+    // The overview is in the tree.
+    h.get_by_label_contains("Overview of the graph: 2 nodes");
+    let _ = Host::Attribute;
+}
+
+#[test]
+fn colour_collapse_notes_and_reroutes_are_saved_in_the_attribute_graph() {
+    use crate::node_editor::Link;
+    use crate::node_panes::Host;
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Attribute Nodes");
+    let n = add_attr_node(&mut h, "Number");
+    let m = add_attr_node(&mut h, "Math");
+    // Node Colour… then a colour, from the node's menu.
+    menu_pick(&mut h, Host::Attribute, Part::Node(m), "Node Colour…");
+    for _ in 0..3 {
+        press(&mut h, Key::ArrowDown);
+    }
+    press(&mut h, Key::Enter);
+    let colour = h.state().doc.scene.attr_graph.node(m).unwrap().colour;
+    assert!(colour > 0, "coloured");
+    // Collapse Node from the menu; the tree says it is collapsed.
+    menu_pick(&mut h, Host::Attribute, Part::Node(m), "Collapse Node");
+    assert!(h.state().doc.scene.attr_graph.node(m).unwrap().collapsed);
+    let d = h.get_by_role_and_label(Role::Group, &format!("Math {m}, Math node")).accesskit_node().description().map(|s| s.to_string()).unwrap_or_default();
+    assert!(d.contains("collapsed"), "{d}");
+    // A note from the canvas menu: its title field takes the focus; typing adds to the title and
+    // Enter saves it.
+    menu_pick(&mut h, Host::Attribute, Part::Canvas, "Add Note");
+    assert!(h.get_by_role_and_label(Role::TextInput, "Note title").accesskit_node().is_focused());
+    h.event(egui::Event::Text(" why".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    let notes = &h.state().doc.scene.attr_graph.notes;
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].title.ends_with(" why"), "{:?}", notes[0].title);
+    h.get_by_label_contains(" why, note");
+    // A reroute point from the wire's menu; Delete on it takes it away again.
+    h.state_mut().attr_nodes.editor.focus(Part::Output(n, 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    h.state_mut().attr_nodes.editor.focus(Part::Input(m, 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    let wire = Link { from: n, output: 0, to: m, input: 0 };
+    menu_pick(&mut h, Host::Attribute, Part::Wire(wire), "Add Reroute Point");
+    assert_eq!(h.state().doc.scene.attr_graph.reroute(m, 0).len(), 1);
+    h.get_by_role_and_label(Role::Button, &format!("Reroute point 1 of Link from Number {n}, Value to Math {m}, A"));
+    assert!(
+        h.root().query_all(egui_kittest::kittest::by()).any(|x| x.is_focused() && x.accesskit_node().label().is_some_and(|l| l.starts_with("Reroute point 1")))
+    );
+    press(&mut h, Key::Delete);
+    assert!(h.state().doc.scene.attr_graph.reroute(m, 0).is_empty());
+}
+
+#[test]
+fn material_nodes_keep_colours_and_notes_in_the_graph() {
+    use crate::node_panes::Host;
+    let mut h = harness();
+    run(&mut h);
+    let cube = h.state().selection[0];
+    palette(&mut h, "Add Material Graph");
+    palette(&mut h, "Material Nodes");
+    let graph = |h: &Harness<'static, ModelApp>| h.state().doc.scene.get(cube).and_then(|o| o.material.graph.as_ref().map(|g| (**g).clone())).unwrap();
+    let surface = u64::from(graph(&h).nodes[0].id);
+    menu_pick(&mut h, Host::Material, Part::Node(surface), "Node Colour…");
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Enter);
+    assert_eq!(graph(&h).nodes[0].colour, 1, "the first swatch");
+    menu_pick(&mut h, Host::Material, Part::Canvas, "Add Note");
+    press(&mut h, Key::Enter);
+    assert_eq!(graph(&h).notes.len(), 1);
+    // Scene Nodes keeps no layout: its menus have no colour or note entries.
+    palette(&mut h, "Scene Nodes");
+    crate::node_panes::editor(h.state_mut(), Host::Scene).focus(Part::Canvas);
+    run(&mut h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    run(&mut h);
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Add Note").is_none());
+}
+
+#[test]
+fn arrange_lines_up_and_spreads_boxes() {
+    use crate::node_editor::{Arrange, arrange};
+    let r = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+    let boxes = [(1, r(0.0, 0.0, 10.0, 10.0)), (2, r(50.0, 30.0, 20.0, 10.0)), (3, r(20.0, 100.0, 10.0, 30.0))];
+    let at = |a| arrange(a, &boxes).into_iter().collect::<std::collections::HashMap<u64, [f32; 2]>>();
+    assert_eq!(at(Arrange::Left)[&2], [0.0, 30.0]);
+    assert_eq!(at(Arrange::Right)[&1], [60.0, 0.0]);
+    assert_eq!(at(Arrange::Bottom)[&1], [0.0, 120.0]);
+    // Distribute: the outermost stay, the middle one's centre goes half way.
+    let d = at(Arrange::DistributeAcross);
+    assert_eq!(d[&1], [0.0, 0.0]);
+    assert_eq!(d[&2], [50.0, 30.0]);
+    assert_eq!(d[&3][0] + 5.0, (5.0 + 60.0) / 2.0);
+    assert!(arrange(Arrange::Top, &[]).is_empty());
+}
