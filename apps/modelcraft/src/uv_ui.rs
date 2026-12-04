@@ -44,7 +44,6 @@ pub enum UvSelect {
 }
 
 impl UvSelect {
-    pub const ALL: [UvSelect; 4] = [UvSelect::Vertex, UvSelect::Edge, UvSelect::Face, UvSelect::Island];
     pub fn label(self) -> String {
         match self {
             UvSelect::Vertex => tl!("UV Vertex"),
@@ -64,7 +63,6 @@ pub enum UvTool {
 }
 
 impl UvTool {
-    pub const ALL: [UvTool; 4] = [UvTool::Select, UvTool::Move, UvTool::Rotate, UvTool::Scale];
     pub fn label(self) -> String {
         match self {
             UvTool::Select => tl!("Select"),
