@@ -4,8 +4,8 @@
 //! paste attributes, lock, template). Edits of many objects are one undo step (`Command::Batch`).
 
 use egui::{Color32, RichText};
+use modelcraft_engine::Command;
 use modelcraft_engine::scene::{Material, ObjectId, Tag, Transform};
-use modelcraft_engine::{Command, OrganizeCommand};
 
 use crate::actions::Action;
 use crate::app::ModelApp;
@@ -535,12 +535,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         app.run(Command::SetTemplate { ids: vec![id], template });
     }
     if let Some((id, on)) = toggle_render {
-        let c = if on {
-            OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
-        } else {
-            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }
-        };
-        app.run(Command::Organize(c));
+        crate::organize_ui::set_in_renders(app, id, on);
     }
     if let Some((from, to)) = copy_material
         && let Some(material) = app.doc.scene.get(from).map(|o| o.material.clone())

@@ -762,7 +762,9 @@ fn add_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     ui.horizontal(|ui| {
         path_combo(ui, "draft-path", tl!("Attribute"), &mut draft.path);
     });
-    ui.horizontal(|ui| {
+    // These rows wrap: a row wider than the panel would widen everything under it, and push the
+    // buttons at the right edge of Properties out of sight.
+    ui.horizontal_wrapped(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut draft.expr).hint_text(tl!("sin(time) * 2")).desired_width(150.0));
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(tl!("New formula")));
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -775,7 +777,7 @@ fn add_rows(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     });
     // The driver is the other selected object (selected first).
     let driver = app.selection.iter().copied().find(|d| *d != id && app.doc.scene.get(*d).is_some());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         path_combo(ui, "draft-driver", tl!("Driver attribute"), &mut draft.driver_path);
         let b = ui.add_enabled(driver.is_some(), egui::Button::new(tl!("Set Driven Key")));
         let b = b.on_disabled_hover_text(tl!("Select the driving object first, then this one"));

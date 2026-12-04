@@ -1,0 +1,3 @@
+- The In renders switch in the scene tree and on the Basic page no longer resets a Render tag: a matte, an object ID and the camera, reflection and shadow switches stay as you set them.
+- Every Properties tab is visible on a narrow panel (the row wraps), and the formula and driven-key rows no longer push buttons past the panel's edge.
+- Tool options that do not fit the window are in a More menu at the end of the bar instead of running off the edge, and commands on the bar show their icons.

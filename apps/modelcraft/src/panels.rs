@@ -349,113 +349,132 @@ pub(crate) fn range_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::Rang
     Some(r)
 }
 
-pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
-        ui.horizontal(|ui| match app.workspace {
-            Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
-                crate::create_menu::workspace_strip(app, ui);
-                match app.mode {
-                    SelectMode::Face => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Extrude.label()).clicked() {
-                            app.act(&ctx, Action::Extrude);
-                        }
-                        drag(ui, &mut p.extrude, 0.01, -100.0..=100.0, tl!("Distance"));
-                        ui.separator();
-                        if ui.button(Action::Inset.label()).clicked() {
-                            app.act(&ctx, Action::Inset);
-                        }
-                        drag(ui, &mut p.inset, 0.01, 0.0..=0.99, tl!("Amount"));
-                        ui.separator();
-                        for a in [Action::Bridge, Action::GrowSelection, Action::ShrinkSelection, Action::Flip, Action::Delete] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                        app.ops = p;
-                    }
-                    SelectMode::Edge => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Bevel.label()).clicked() {
-                            app.act(&ctx, Action::Bevel);
-                        }
-                        drag(ui, &mut p.bevel, 0.005, 0.0..=10.0, tl!("Width"));
-                        ui.separator();
-                        if ui.button(Action::LoopCut.label()).clicked() {
-                            app.act(&ctx, Action::LoopCut);
-                        }
-                        ui.label(tl!("Cuts"));
-                        let r = ui.add(egui::DragValue::new(&mut p.cuts).range(1..=64));
-                        set_name(ui, &r, tl!("Cuts"));
-                        ui.separator();
-                        for a in [Action::Extrude, Action::SelectLoop, Action::SelectRing, Action::FillHole, Action::Delete] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                        app.ops = p;
-                    }
-                    SelectMode::Vertex => {
-                        for a in [Action::Merge, Action::Bevel, Action::Delete, Action::TransformDialog] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                    }
-                    SelectMode::Object => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Subdivide.label()).clicked() {
-                            app.act(&ctx, Action::Subdivide);
-                        }
-                        ui.label(tl!("Levels"));
-                        let r = ui.add(egui::DragValue::new(&mut p.subdivide).range(1..=4));
-                        set_name(ui, &r, tl!("Levels"));
-                        app.ops = p;
-                        ui.separator();
-                        for a in [Action::AddCage, Action::Mirror(0), Action::Collapse, Action::TransformDialog] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                    }
+/// The tool options of the workspace and selection mode, as toolbar items: the commands at hand
+/// and the numbers they read. Sections are separated by a rule.
+fn tool_option_items<'a>(workspace: Workspace, mode: SelectMode) -> Vec<crate::toolbar::Item<'a>> {
+    use crate::toolbar::Item;
+    let buttons = |list: &[Action], section: u16| -> Vec<Item<'a>> { list.iter().map(|a| Item::action(*a).section(section)).collect() };
+    let mut items: Vec<Item<'a>> = Vec::new();
+    match workspace {
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
+            items.extend(buttons(&crate::create_menu::workspace_actions(workspace), 0));
+            match mode {
+                SelectMode::Face => {
+                    items.push(Item::action(Action::Extrude).section(1));
+                    items.push(
+                        Item::custom("extrude-distance", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.extrude, 0.01, -100.0..=100.0, tl!("Distance"));
+                        })
+                        .section(1),
+                    );
+                    items.push(Item::action(Action::Inset).section(2));
+                    items.push(
+                        Item::custom("inset-amount", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.inset, 0.01, 0.0..=0.99, tl!("Amount"));
+                        })
+                        .section(2),
+                    );
+                    items.extend(buttons(&[Action::Bridge, Action::GrowSelection, Action::ShrinkSelection, Action::Flip, Action::Delete], 3));
+                }
+                SelectMode::Edge => {
+                    items.push(Item::action(Action::Bevel).section(1));
+                    items.push(
+                        Item::custom("bevel-width", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.bevel, 0.005, 0.0..=10.0, tl!("Width"));
+                        })
+                        .section(1),
+                    );
+                    items.push(Item::action(Action::LoopCut).section(2));
+                    items.push(
+                        Item::custom("loop-cuts", 90.0, |app, ui| {
+                            ui.label(tl!("Cuts"));
+                            let r = ui.add(egui::DragValue::new(&mut app.ops.cuts).range(1..=64));
+                            set_name(ui, &r, tl!("Cuts"));
+                        })
+                        .section(2),
+                    );
+                    items.extend(buttons(&[Action::Extrude, Action::SelectLoop, Action::SelectRing, Action::FillHole, Action::Delete], 3));
+                }
+                SelectMode::Vertex => {
+                    items.extend(buttons(&[Action::Merge, Action::Bevel, Action::Delete, Action::TransformDialog], 1));
+                }
+                SelectMode::Object => {
+                    items.push(Item::action(Action::Subdivide).section(1));
+                    items.push(
+                        Item::custom("subdivide-levels", 90.0, |app, ui| {
+                            ui.label(tl!("Levels"));
+                            let r = ui.add(egui::DragValue::new(&mut app.ops.subdivide).range(1..=4));
+                            set_name(ui, &r, tl!("Levels"));
+                        })
+                        .section(1),
+                    );
+                    items.extend(buttons(&[Action::AddCage, Action::Mirror(0), Action::Collapse, Action::TransformDialog], 2));
                 }
             }
-            Workspace::Sculpt => {
+        }
+        Workspace::Sculpt => {
+            items.push(Item::custom("brush-name", 80.0, |app, ui| {
                 ui.label(RichText::new(actions::brush_label(app.brush.kind)).color(theme::accent()).strong());
-                ui.separator();
-                ui.label(tl!("Radius"));
-                let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
-                set_name(ui, &r, tl!("Brush radius"));
-                ui.label(tl!("Strength"));
-                let r = ui.add(egui::Slider::new(&mut app.brush.strength, 0.0..=1.0));
-                set_name(ui, &r, tl!("Brush strength"));
-                ui.separator();
-                ui.checkbox(&mut app.brush.symmetry.x, tl!("Mirror X"));
-                ui.checkbox(&mut app.brush.invert, tl!("Invert"));
-                ui.checkbox(&mut app.brush.pressure_strength, tl!("Pressure sets strength"));
-                ui.checkbox(&mut app.brush.pressure_radius, tl!("Pressure sets size"));
-            }
-            Workspace::Paint => {
+            }));
+            items.push(
+                Item::custom("brush-radius", 250.0, |app, ui| {
+                    ui.label(tl!("Radius"));
+                    let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
+                    set_name(ui, &r, tl!("Brush radius"));
+                })
+                .section(1),
+            );
+            items.push(
+                Item::custom("brush-strength", 250.0, |app, ui| {
+                    ui.label(tl!("Strength"));
+                    let r = ui.add(egui::Slider::new(&mut app.brush.strength, 0.0..=1.0));
+                    set_name(ui, &r, tl!("Brush strength"));
+                })
+                .section(1),
+            );
+            items.push(
+                Item::custom("brush-mirror-x", 90.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.symmetry.x, tl!("Mirror X"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-invert", 80.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.invert, tl!("Invert"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-pressure-strength", 200.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.pressure_strength, tl!("Pressure sets strength"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-pressure-size", 170.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.pressure_radius, tl!("Pressure sets size"));
+                })
+                .section(2),
+            );
+        }
+        Workspace::Paint => {
+            items.push(Item::custom("show-patches", 130.0, |app, ui| {
                 ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
-                ui.separator();
-                for o in crate::paint_ui::ALL {
-                    if ui.button(Action::Paint(o).label()).clicked() {
-                        app.act(&ctx, Action::Paint(o));
-                    }
-                }
-                ui.separator();
-                for o in crate::matpaint_ui::ALL {
-                    if ui.button(Action::MatPaint(o).label()).clicked() {
-                        app.act(&ctx, Action::MatPaint(o));
-                    }
-                }
-                ui.separator();
-                if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {
-                    app.act(&ctx, Action::ExportGlb);
-                }
-            }
-        });
+            }));
+            items.extend(crate::paint_ui::ALL.into_iter().map(|o| Item::action(Action::Paint(o)).section(1)));
+            items.extend(crate::matpaint_ui::ALL.into_iter().map(|o| Item::action(Action::MatPaint(o)).section(2)));
+            items.push(Item::action(Action::ExportGlb).section(3));
+        }
+    }
+    items
+}
+
+/// The tool options bar. What does not fit the window's width moves into its More menu
+/// ([`crate::toolbar::strip`]), so nothing runs off the edge.
+pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let items = tool_option_items(app.workspace, app.mode);
+    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+        ui.horizontal(|ui| crate::toolbar::strip(app, ui, "tool-options", items));
     });
 }
 
