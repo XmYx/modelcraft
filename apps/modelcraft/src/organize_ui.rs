@@ -335,9 +335,19 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The Organize section of Properties for the active object `id`.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
-    tags(app, ui, id, &obj);
+    // The Object Tags section shows for an object with tags (or a tag just made active); without
+    // tags, Add Tag stays in Organization and the panel keeps its height.
+    let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
+    let tagged = !obj.tags.is_empty() || wanted;
+    if tagged {
+        tags(app, ui, id, &obj);
+        add_tag_menu(app, ui, id, &obj);
+    }
     egui::CollapsingHeader::new(tl!("Organization")).default_open(false).show(ui, |ui| {
         layer_row(app, ui, id, &obj);
+        if !tagged {
+            add_tag_menu(app, ui, id, &obj);
+        }
         pivot(app, ui, id, &obj);
         user_attributes(app, ui, id, &obj);
         presets(app, ui, id);
@@ -524,9 +534,9 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
 /// The Tags section: each stored tag as a block of its own, headed by its picture and the name
 /// the Scene panel gives it. The active tag's block is opened, ringed and scrolled to.
 fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    // Open when the object has tags, and always when a tag was just made active from the row.
+    // Open, and opened again when a tag was just made active from the row.
     let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
-    let section = crate::theme::Section::new(tl!("Object Tags")).id_salt("tags-section").default_open(!obj.tags.is_empty());
+    let section = crate::theme::Section::new(tl!("Object Tags")).id_salt("tags-section").default_open(true);
     let section = if wanted { section.open(Some(true)) } else { section };
     section.show(ui, |ui| {
         if obj.tags.is_empty() {
@@ -563,7 +573,10 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
             }
         }
     });
-    // Outside the section, so a tag can be added while the section is closed.
+}
+
+/// The Add Tag menu of Properties: the kinds the object lacks.
+fn add_tag_menu(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
     let r = ui.menu_button(tl!("Add Tag"), |ui| {
         for kind in TagKind::ALL {
             if obj.tags.iter().any(|t| t.kind() == kind) {
