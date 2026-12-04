@@ -51,7 +51,7 @@ Other start options:
 
 | Option | Does |
 |---|---|
-| `--workspace model\|sculpt\|paint\|uv\|animate\|groom` | Start in this workspace |
+| `--workspace model\|sculpt\|paint\|uv\|animate\|groom\|nodes` | Start in this workspace |
 | `--quad` | Start with four views |
 | `--theme <ID>` | Use this suite theme for this run (for example `craft.graphite`) |
 | `--mode light\|dark\|system` | Use this light or dark mode for this run |

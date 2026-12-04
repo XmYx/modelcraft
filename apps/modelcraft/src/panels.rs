@@ -356,7 +356,7 @@ fn tool_option_items<'a>(workspace: Workspace, mode: SelectMode) -> Vec<crate::t
     let buttons = |list: &[Action], section: u16| -> Vec<Item<'a>> { list.iter().map(|a| Item::action(*a).section(section)).collect() };
     let mut items: Vec<Item<'a>> = Vec::new();
     match workspace {
-        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes => {
             items.extend(buttons(&crate::create_menu::workspace_actions(workspace), 0));
             match mode {
                 SelectMode::Face => {
@@ -589,6 +589,9 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::Coordinates => crate::coord_ui::panel(app, ui),
         PanelId::Variants => crate::variants_ui::panel(app, ui),
         PanelId::Assets => crate::assets_ui::panel(app, ui),
+        PanelId::SceneNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Scene),
+        PanelId::AttributeNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Attribute),
+        PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
     }
 }
 
@@ -1492,9 +1495,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::render_view::show(app, ctx);
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
-    crate::scene_nodes_ui::show(app, ctx);
-    crate::attr_nodes_ui::show(app, ctx);
-    crate::matgraph_ui::show(app, ctx);
+    crate::node_panes::sync(app);
     crate::pose_ui::show(app, ctx);
     crate::character_ui::show(app, ctx);
     crate::motion_path_ui::show(app, ctx);
