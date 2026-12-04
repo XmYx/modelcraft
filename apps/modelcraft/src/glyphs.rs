@@ -316,7 +316,9 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.rect_filled(Rect::from_min_size(egui::pos2(q.right() - w, q.top()), vec2(w, q.height())), 1.0, c);
         }
         Glyph::Stop => {
-            p.rect_filled(r.shrink(r.width().min(r.height()) * 0.26), 1.5, c);
+            // A square as large as the play triangle, with barely rounded corners, so it never
+            // reads as a record dot.
+            p.rect_filled(r.shrink(r.width().min(r.height()) * 0.2), 0.5, c);
         }
         Glyph::PlayBackwards => {
             // Filled, like the set's play glyph, in the middle of the square.
