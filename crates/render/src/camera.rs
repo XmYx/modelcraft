@@ -8,13 +8,17 @@ pub enum Projection {
     Orthographic,
 }
 
-/// Fixed views for the four-view layout and the numeric keypad.
+/// Fixed views for the four-view layout and the numeric keypad: a perspective view and a flat
+/// view from each of the six sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewPreset {
     Perspective,
     Front,
     Right,
     Top,
+    Back,
+    Left,
+    Bottom,
 }
 
 impl ViewPreset {
@@ -24,7 +28,19 @@ impl ViewPreset {
             ViewPreset::Front => "Front",
             ViewPreset::Right => "Right",
             ViewPreset::Top => "Top",
+            ViewPreset::Back => "Back",
+            ViewPreset::Left => "Left",
+            ViewPreset::Bottom => "Bottom",
         }
+    }
+
+    /// The presets in the order a view menu lists them.
+    pub const ALL: [ViewPreset; 7] =
+        [ViewPreset::Perspective, ViewPreset::Front, ViewPreset::Back, ViewPreset::Right, ViewPreset::Left, ViewPreset::Top, ViewPreset::Bottom];
+
+    /// Whether the preset looks straight along an axis (every preset but Perspective).
+    pub fn is_flat(self) -> bool {
+        self != ViewPreset::Perspective
     }
 }
 
@@ -78,6 +94,21 @@ impl Camera {
             ViewPreset::Top => {
                 c.yaw = 0.0;
                 c.pitch = std::f32::consts::FRAC_PI_2 - 1e-3;
+                c.projection = Projection::Orthographic;
+            }
+            ViewPreset::Back => {
+                c.yaw = std::f32::consts::PI;
+                c.pitch = 0.0;
+                c.projection = Projection::Orthographic;
+            }
+            ViewPreset::Left => {
+                c.yaw = -std::f32::consts::FRAC_PI_2;
+                c.pitch = 0.0;
+                c.projection = Projection::Orthographic;
+            }
+            ViewPreset::Bottom => {
+                c.yaw = 0.0;
+                c.pitch = -(std::f32::consts::FRAC_PI_2 - 1e-3);
                 c.projection = Projection::Orthographic;
             }
         }
@@ -237,5 +268,24 @@ mod tests {
         assert!(c.distance > 1.0 && c.target == Vec3::ZERO);
         c.pan(0.1, 0.0);
         assert!(c.target != Vec3::ZERO);
+    }
+
+    #[test]
+    fn each_flat_preset_looks_from_its_side() {
+        for (p, side) in [
+            (ViewPreset::Front, Vec3::Z),
+            (ViewPreset::Back, Vec3::NEG_Z),
+            (ViewPreset::Right, Vec3::X),
+            (ViewPreset::Left, Vec3::NEG_X),
+            (ViewPreset::Top, Vec3::Y),
+            (ViewPreset::Bottom, Vec3::NEG_Y),
+        ] {
+            let c = Camera::preset(p);
+            assert!(c.back().dot(side) > 0.99, "{p:?}: {:?}", c.back());
+            assert_eq!(c.projection, Projection::Orthographic);
+            assert!(p.is_flat());
+        }
+        assert!(!ViewPreset::Perspective.is_flat());
+        assert_eq!(ViewPreset::ALL.len(), 7);
     }
 }

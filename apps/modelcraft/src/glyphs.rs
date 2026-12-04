@@ -18,7 +18,49 @@ pub enum Glyph {
     Torus,
     /// A face pulled out of a surface: Extrude.
     Extrude,
+    /// Shading: a ball lit from the top left.
+    Smooth,
+    /// Shading: a ball cut into flat facets.
+    Flat,
+    /// Shading: a ball as its lines.
+    Wireframe,
+    /// Shading: two overlapping shapes, the one behind seen through the front.
+    SeeThrough,
+    /// Shading: a box drawn as its dashed corners.
+    BoundingBox,
+    /// A view that narrows into the distance.
+    Perspective,
+    /// A view whose sides stay parallel.
+    Orthographic,
+    /// Turning around a point.
+    Orbit,
+    /// Sliding sideways: four arrows from a centre.
+    Pan,
+    /// Moving closer: a magnifier.
+    Zoom,
 }
+
+/// Every glyph (the tests draw each one).
+#[cfg(test)]
+pub const ALL: [Glyph; 17] = [
+    Glyph::Cube,
+    Glyph::Sphere,
+    Glyph::Cylinder,
+    Glyph::Cone,
+    Glyph::Plane,
+    Glyph::Torus,
+    Glyph::Extrude,
+    Glyph::Smooth,
+    Glyph::Flat,
+    Glyph::Wireframe,
+    Glyph::SeeThrough,
+    Glyph::BoundingBox,
+    Glyph::Perspective,
+    Glyph::Orthographic,
+    Glyph::Orbit,
+    Glyph::Pan,
+    Glyph::Zoom,
+];
 
 impl Glyph {
     /// The glyph as a `'static` value, for an icon spec that outlives the frame.
@@ -31,6 +73,16 @@ impl Glyph {
             Glyph::Plane => &Glyph::Plane,
             Glyph::Torus => &Glyph::Torus,
             Glyph::Extrude => &Glyph::Extrude,
+            Glyph::Smooth => &Glyph::Smooth,
+            Glyph::Flat => &Glyph::Flat,
+            Glyph::Wireframe => &Glyph::Wireframe,
+            Glyph::SeeThrough => &Glyph::SeeThrough,
+            Glyph::BoundingBox => &Glyph::BoundingBox,
+            Glyph::Perspective => &Glyph::Perspective,
+            Glyph::Orthographic => &Glyph::Orthographic,
+            Glyph::Orbit => &Glyph::Orbit,
+            Glyph::Pan => &Glyph::Pan,
+            Glyph::Zoom => &Glyph::Zoom,
         }
     }
 }
@@ -116,6 +168,95 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([pt(0.5, 0.0), pt(0.38, 0.12)], s);
             p.line_segment([pt(0.5, 0.0), pt(0.62, 0.12)], s);
         }
+        Glyph::Smooth => {
+            let rad = r.width() * 0.46;
+            p.circle_stroke(ctr, rad, s);
+            // A highlight towards the top left and a soft shadow crescent.
+            p.circle_filled(ctr + vec2(-0.32, -0.32) * rad, rad * 0.22, c);
+            p.add(egui::Shape::line(
+                (0..=10)
+                    .map(|i| {
+                        let a = 0.15 * std::f32::consts::PI + 0.7 * std::f32::consts::PI * i as f32 / 10.0;
+                        ctr + vec2(a.cos(), a.sin()) * rad * 0.72
+                    })
+                    .collect(),
+                s,
+            ));
+        }
+        Glyph::Flat => {
+            // An octagon with facet lines to its centre.
+            let rad = r.width() * 0.48;
+            let pts: Vec<egui::Pos2> = (0..8)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * (i as f32 + 0.5) / 8.0;
+                    ctr + vec2(a.cos(), a.sin()) * rad
+                })
+                .collect();
+            for q in pts.iter().step_by(2) {
+                p.line_segment([ctr, *q], s);
+            }
+            p.add(egui::Shape::closed_line(pts, s));
+        }
+        Glyph::Wireframe => {
+            p.circle_stroke(ctr, r.width() * 0.48, s);
+            ellipse(ctr, r.width() * 0.48, r.height() * 0.16);
+            ellipse(ctr, r.width() * 0.16, r.height() * 0.48);
+        }
+        Glyph::SeeThrough => {
+            p.rect_stroke(Rect::from_min_max(pt(0.0, 0.0), pt(0.62, 0.62)), 1.0, s, egui::StrokeKind::Inside);
+            p.circle_stroke(pt(0.62, 0.62), r.width() * 0.36, Stroke::new(1.0, c.gamma_multiply(0.7)));
+        }
+        Glyph::BoundingBox => {
+            // The eight corners of a box, two short strokes each.
+            let k = 0.28;
+            for (x, y, dx, dy) in [(0.0, 0.0, 1.0, 1.0), (1.0, 0.0, -1.0, 1.0), (0.0, 1.0, 1.0, -1.0), (1.0, 1.0, -1.0, -1.0)] {
+                p.line_segment([pt(x, y), pt(x + k * dx, y)], s);
+                p.line_segment([pt(x, y), pt(x, y + k * dy)], s);
+            }
+        }
+        Glyph::Perspective => {
+            // A frame and a smaller one behind it, joined at the corners.
+            p.rect_stroke(Rect::from_min_max(pt(0.0, 0.0), pt(1.0, 1.0)), 0.0, s, egui::StrokeKind::Inside);
+            p.rect_stroke(Rect::from_min_max(pt(0.33, 0.33), pt(0.67, 0.67)), 0.0, s, egui::StrokeKind::Inside);
+            for (a, b) in [((0.0, 0.0), (0.33, 0.33)), ((1.0, 0.0), (0.67, 0.33)), ((0.0, 1.0), (0.33, 0.67)), ((1.0, 1.0), (0.67, 0.67))] {
+                p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], s);
+            }
+        }
+        Glyph::Orthographic => {
+            // A box seen at an angle with parallel sides.
+            p.rect_stroke(Rect::from_min_max(pt(0.0, 0.3), pt(0.7, 1.0)), 0.0, s, egui::StrokeKind::Inside);
+            p.line_segment([pt(0.0, 0.3), pt(0.3, 0.0)], s);
+            p.line_segment([pt(0.7, 0.3), pt(1.0, 0.0)], s);
+            p.line_segment([pt(0.7, 1.0), pt(1.0, 0.7)], s);
+            p.line_segment([pt(0.3, 0.0), pt(1.0, 0.0)], s);
+            p.line_segment([pt(1.0, 0.0), pt(1.0, 0.7)], s);
+        }
+        Glyph::Orbit => {
+            // A point and a tilted orbit around it with an arrow head.
+            p.circle_filled(ctr, 2.0, c);
+            ellipse(ctr, r.width() * 0.5, r.height() * 0.25);
+            let tip = ctr + vec2(r.width() * 0.5, 0.0);
+            p.line_segment([tip, tip + vec2(-3.0, -3.5)], s);
+            p.line_segment([tip, tip + vec2(3.0, -3.5)], s);
+        }
+        Glyph::Pan => {
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let end = ctr + vec2(dx, dy) * r.width() * 0.5;
+                p.line_segment([ctr, end], s);
+                let side = vec2(-dy, dx) * 3.0;
+                let back = vec2(dx, dy) * -3.0;
+                p.line_segment([end, end + back + side], s);
+                p.line_segment([end, end + back - side], s);
+            }
+        }
+        Glyph::Zoom => {
+            let lens = pt(0.42, 0.42);
+            let rad = r.width() * 0.34;
+            p.circle_stroke(lens, rad, s);
+            p.line_segment([lens + vec2(rad, rad) * 0.72, pt(1.0, 1.0)], Stroke::new(2.0, c));
+            p.line_segment([lens - vec2(rad * 0.5, 0.0), lens + vec2(rad * 0.5, 0.0)], s);
+            p.line_segment([lens - vec2(0.0, rad * 0.5), lens + vec2(0.0, rad * 0.5)], s);
+        }
     }
 }
 
@@ -125,7 +266,7 @@ mod tests {
 
     #[test]
     fn every_glyph_has_a_static_value_of_itself() {
-        for g in [Glyph::Cube, Glyph::Sphere, Glyph::Cylinder, Glyph::Cone, Glyph::Plane, Glyph::Torus, Glyph::Extrude] {
+        for g in ALL {
             assert_eq!(*g.as_static(), g);
         }
     }

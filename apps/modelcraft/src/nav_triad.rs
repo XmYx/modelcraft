@@ -47,41 +47,26 @@ impl Side {
             Side::NegZ => tl!("View from the back (−Z)"),
         }
     }
+}
 
-    /// The flat camera that looks at the same point from this side, as far away.
-    pub fn camera(self, now: &Camera) -> Camera {
-        let (preset, turn, flip) = match self {
-            Side::PosX => (ViewPreset::Right, 0.0, false),
-            Side::NegX => (ViewPreset::Right, std::f32::consts::PI, false),
-            Side::PosY => (ViewPreset::Top, 0.0, false),
-            Side::NegY => (ViewPreset::Top, 0.0, true),
-            Side::PosZ => (ViewPreset::Front, 0.0, false),
-            Side::NegZ => (ViewPreset::Front, std::f32::consts::PI, false),
-        };
-        let mut c = Camera::preset(preset);
-        c.yaw += turn;
-        if flip {
-            c.pitch = -c.pitch;
+impl Side {
+    /// The flat view preset that looks from this side.
+    pub fn preset(self) -> ViewPreset {
+        match self {
+            Side::PosX => ViewPreset::Right,
+            Side::NegX => ViewPreset::Left,
+            Side::PosY => ViewPreset::Top,
+            Side::NegY => ViewPreset::Bottom,
+            Side::PosZ => ViewPreset::Front,
+            Side::NegZ => ViewPreset::Back,
         }
-        c.target = now.target;
-        c.distance = now.distance;
-        c
     }
 }
 
-/// Turn view `i` to look from `side`. The named presets (front, right, top) keep their names in
-/// the view's header.
+/// Turn view `i` to look from `side`; the view's header names the side (Front, Back, ...).
 pub fn look_from(app: &mut ModelApp, i: usize, side: Side) {
     let i = i.min(3);
-    match side {
-        Side::PosX => app.set_view_of(i, ViewPreset::Right),
-        Side::PosY => app.set_view_of(i, ViewPreset::Top),
-        Side::PosZ => app.set_view_of(i, ViewPreset::Front),
-        other => {
-            let cam = other.camera(&app.views[i].camera);
-            app.views[i].camera = cam;
-        }
-    }
+    app.set_view_of(i, side.preset());
     app.status = side.label();
 }
 
@@ -160,11 +145,8 @@ mod tests {
 
     #[test]
     fn each_side_looks_along_its_axis_at_the_same_point() {
-        let now = Camera { target: Vec3::new(1.0, 2.0, 3.0), distance: 7.0, ..Default::default() };
         for s in Side::ALL {
-            let c = s.camera(&now);
-            assert_eq!(c.target, now.target);
-            assert_eq!(c.distance, now.distance);
+            let c = Camera::preset(s.preset());
             let back = c.back();
             assert!(back.dot(s.axis()) > 0.99, "{s:?}: the eye sits on the {s:?} side: {back:?}");
         }

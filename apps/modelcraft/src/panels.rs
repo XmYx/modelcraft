@@ -180,6 +180,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 crate::view_extras::menu(app, ui);
+                crate::view_header::menu(app, ui);
                 ui.separator();
                 crate::snap_ui::menu(app, ui);
                 crate::stage_ui::view_menu(app, ui);

@@ -95,6 +95,8 @@ pub enum Action {
     ToolRail,
     ReferenceImage,
     ViewExtra(crate::view_extras::ViewAction),
+    /// A view setting for the active view: shading, projection, overlays.
+    View(crate::view_header::ViewCmd),
     SaveView,
     TimeBar,
     /// Lay the workspace out with the scene tree over Properties on the right ([`crate::dock::stacked_layout`]).
@@ -334,6 +336,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::sculpt_groups_ui::SculptAction::ALL.map(Sculpt));
     v.extend(crate::uv_ui::UvAction::ALL.map(Uv));
     v.extend(crate::view_extras::ViewAction::ALL.map(ViewExtra));
+    v.extend(crate::view_header::ViewCmd::all().into_iter().map(View));
     v
 }
 
@@ -618,6 +621,7 @@ impl Action {
             Sculpt(a) => a.label(),
             Uv(a) => a.label(),
             ViewExtra(a) => a.label(),
+            View(c) => c.label(),
         }
     }
 
@@ -776,6 +780,7 @@ impl Action {
             Sculpt(a) => a.id(),
             Uv(a) => a.id(),
             ViewExtra(a) => a.id(),
+            View(c) => return c.id(),
             NextPanel => "view.next_panel",
             CoordinatePanel => "view.coordinates",
             VariantsPanel => "view.variants",
@@ -897,6 +902,7 @@ impl Action {
             Sculpt(a) => return a.default_binding(),
             Uv(a) => return a.default_binding(),
             ViewExtra(a) => return a.default_binding(),
+            View(c) => return c.default_binding(),
             Cut(o) => return o.default_binding(),
             Retopo(o) => return o.default_binding(),
             Soft(o) => return o.default_binding(),
