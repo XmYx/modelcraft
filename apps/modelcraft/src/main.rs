@@ -518,7 +518,7 @@ fn main() -> eframe::Result {
     // Either benchmark: the same window size and no vsync.
     let bench_frames = bench_frames.or(*bench_skin);
     let mut size = if screenshot.is_some() || bench_frames.is_some() { [1600.0, 1000.0] } else { [1500.0, 920.0] };
-    // Local picture helper: MODELCRAFT_SHOT_SIZE=WxH.
+    // Pictures at another size: MODELCRAFT_SHOT_SIZE=WxH (docs/cli.md).
     if let Some((w, h)) = std::env::var("MODELCRAFT_SHOT_SIZE").ok().and_then(|v| v.split_once('x').map(|(a, b)| (a.to_string(), b.to_string())))
         && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
     {

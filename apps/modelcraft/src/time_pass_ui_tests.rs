@@ -495,3 +495,29 @@ fn the_key_sheet_toolbar_shapes_snaps_and_frames_keys_by_keyboard() {
     palette(&mut h, "Snap Keys to Whole Frames");
     assert!(h.state().doc.scene.anim.curve(id, "translate.y").unwrap().key_at(3.0).is_some());
 }
+
+#[test]
+fn a_narrow_view_keeps_the_transport_the_time_and_auto_key_inside_it() {
+    // About 900 points of view between the docked panels: the marker buttons, the editor and the
+    // unit word may leave for More, but nothing always shown is cut off at the view's edge.
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    for _ in 0..4 {
+        h.run();
+    }
+    let edge = h.get_by_role_and_label(Role::Button, "Panel options: Properties").rect().left();
+    for name in ["Go to Start", "Play", "Loop Playback", "Auto-Key", "Key Transform", "Animation Panel"] {
+        let r = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(r.right() <= edge + 1.0, "{name} ends at {} past the view's edge {edge}", r.right());
+    }
+    h.get_by_role_and_label(Role::SpinButton, "Current frame");
+    // Whatever left the bar is in More, by keyboard.
+    if h.query_by_label("Add Marker").is_none() {
+        press(&mut h, Role::Button, "More time controls", Key::Enter);
+        h.get_by_label("Add Marker");
+    }
+}

@@ -1,0 +1,2 @@
+- On a narrow window the time bar keeps its playback buttons, the time and Auto-Key in view: the time unit, the button editor and the marker buttons move into its More menu instead.
+- Auto-Key shows a red disc while it is recording.
