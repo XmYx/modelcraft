@@ -127,6 +127,30 @@ pub fn show_pane(app: &mut ModelApp, host: Host) {
     editor(app, host).focus(Part::Canvas);
 }
 
+/// A screenshot state (`--screenshot-state scene-nodes` and its siblings): the Nodes workspace
+/// with the host's pane in front and its first node selected, so the inspector shows settings.
+/// Only the view changes: the document stays as it was.
+pub fn shot(app: &mut ModelApp, host: Host) {
+    app.set_workspace(crate::app::Workspace::Nodes);
+    if host == Host::Material && app.selection.is_empty() {
+        let with_graph = app.doc.scene.objects().iter().find(|o| o.material.graph.is_some()).map(|o| o.id);
+        if let Some(id) = with_graph {
+            app.select_only(id);
+        }
+    }
+    show_pane(app, host);
+    let first = match host {
+        Host::Scene => app.doc.scene.objects().first().map(|o| o.id.0),
+        Host::Attribute => app.doc.scene.attr_graph.nodes.first().map(|n| n.id),
+        Host::Material => {
+            let node = app.active().and_then(|id| app.doc.scene.get(id)).and_then(|o| o.material.graph.as_ref()).and_then(|g| g.nodes.last().map(|n| n.id));
+            app.materials.selected = node;
+            node.map(u64::from)
+        }
+    };
+    editor(app, host).selected = first;
+}
+
 /// Each frame: a node editor is open while its pane is in the workspace's arrangement.
 pub fn sync(app: &mut ModelApp) {
     let ws = app.workspace;
