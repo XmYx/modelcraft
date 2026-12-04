@@ -1146,7 +1146,11 @@ fn toggle_item<'a>(a: AnimAction, icon: &'static str, on: bool) -> crate::toolba
         let action = crate::actions::Action::Anim(a);
         let chord = action.shortcut_text(app);
         let tip = if chord.is_empty() { a.label() } else { format!("{} ({chord})", a.label()) };
-        if crate::panels::icon_tab(ui, on, icon, a.label(), tip) {
+        // The suite's icon button, its id from the command (two commands may share an icon).
+        use craft_ui::contract::{Props as _, Show as _};
+        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+        let b = craft_ui::buttons::IconButton::new(spec).label(a.label()).tooltip(tip).selected(on).id_salt(("anim-pane-bar", a.id()));
+        if b.show(ui).clicked() {
             act(app, a);
         }
     })
