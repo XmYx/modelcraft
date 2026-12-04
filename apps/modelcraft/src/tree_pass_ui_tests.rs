@@ -459,3 +459,28 @@ fn the_model_demo_shows_tags_without_adding_undo_steps() {
     // The tags are part of building the scene: undoing the last step leaves them on.
     assert_eq!(doc.undo.len(), steps);
 }
+
+#[test]
+fn shift_arrows_across_a_closed_branch_select_only_the_rows_shown() {
+    let (mut h, ids) = three();
+    // Sphere under the cube, the cube closed: the rows shown are Cube and Torus.
+    h.state_mut().run(Command::Reparent { id: ids[1], parent: Some(ids[0]) });
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TreeItem, "Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(h.state().selection, vec![ids[0], ids[2]], "the hidden sphere is not in the range");
+    assert_eq!(focused_label(&h).as_deref(), Some("Torus"));
+    // Opened again, the same range takes the sphere.
+    h.get_by_role_and_label(Role::TreeItem, "Cube").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(h.state().selection, vec![ids[0], ids[1], ids[2]]);
+}
