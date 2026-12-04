@@ -1,0 +1,3 @@
+- Nodes are easier to read: headers are coloured by kind, sockets show what they carry by shape and colour, unlinked inputs show their values, and a warning triangle marks a node with a problem.
+- While dragging a wire, the inputs that can take it light up; hovering one that cannot says why.
+- Material Nodes can show each node's picture on the canvas (Node Previews on its toolbar).

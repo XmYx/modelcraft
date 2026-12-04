@@ -2,9 +2,12 @@
 //! columns with their header and the sweep that sets one column over many rows as one undo step,
 //! the disclosure arrow and the layer stripe.
 //!
-//! The rows stay ModelCraft's own (`object_manager::tree`) rather than craft-ui's `List`: a
-//! trailing part of a `ListRow` that drags is a handle with no focus stop and no press of its own,
-//! and the tag column needs tags that are pressed, focused and dragged.
+//! The rows stay ModelCraft's own (`object_manager::tree`) rather than craft-ui's `List`. This is
+//! an API gap in craft-libs (house rule 16), read at ModelCraft's pin 092a2c6: `ListRow::part_drag`
+//! makes a trailing part that drags "a handle on the row: a click on it is a click on the row and
+//! reports no `RowEvent::Trailing`, and it is no focus stop". The tag column needs tags that are
+//! pressed, focused and dragged, so a move to `List` first needs a trailing part that is all
+//! three upstream.
 
 use std::collections::HashSet;
 

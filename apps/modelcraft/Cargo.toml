@@ -43,6 +43,7 @@ craft-keymap = { workspace = true, features = ["egui"] }
 craft-settings = { workspace = true }
 craft-ui = { workspace = true }
 craft-menu = { workspace = true }
+craft-timeline = { workspace = true }
 craft-theme = { workspace = true }
 craft-theme-store = { workspace = true, features = ["ui"] }
 craft-behavior = { workspace = true }

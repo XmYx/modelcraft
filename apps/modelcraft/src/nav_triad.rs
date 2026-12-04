@@ -1,12 +1,12 @@
 //! The axis triad in a view's corner, as a navigation aid: each end of each axis is a small
 //! button that turns the view to look along that axis (from the right, left, top, bottom, front
-//! or back, flat), and the centre button returns to a perspective view. The buttons have names,
-//! take the keyboard focus (Tab) and run with Enter or Space, like any button; the pointer only
-//! has to click the coloured end.
+//! or back, flat), and the centre button returns to a perspective view. A drag that starts on the
+//! triad orbits the view. The buttons have names, take the keyboard focus (Tab) and run with Enter
+//! or Space, like any button; the pointer only has to click the coloured end.
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use glam::Vec3;
-use modelcraft_render::{Camera, ViewPreset};
+use modelcraft_render::ViewPreset;
 
 use crate::app::ModelApp;
 use crate::theme;
@@ -47,47 +47,69 @@ impl Side {
             Side::NegZ => tl!("View from the back (−Z)"),
         }
     }
+}
 
-    /// The flat camera that looks at the same point from this side, as far away.
-    pub fn camera(self, now: &Camera) -> Camera {
-        let (preset, turn, flip) = match self {
-            Side::PosX => (ViewPreset::Right, 0.0, false),
-            Side::NegX => (ViewPreset::Right, std::f32::consts::PI, false),
-            Side::PosY => (ViewPreset::Top, 0.0, false),
-            Side::NegY => (ViewPreset::Top, 0.0, true),
-            Side::PosZ => (ViewPreset::Front, 0.0, false),
-            Side::NegZ => (ViewPreset::Front, std::f32::consts::PI, false),
-        };
-        let mut c = Camera::preset(preset);
-        c.yaw += turn;
-        if flip {
-            c.pitch = -c.pitch;
+impl Side {
+    /// The flat view preset that looks from this side.
+    pub fn preset(self) -> ViewPreset {
+        match self {
+            Side::PosX => ViewPreset::Right,
+            Side::NegX => ViewPreset::Left,
+            Side::PosY => ViewPreset::Top,
+            Side::NegY => ViewPreset::Bottom,
+            Side::PosZ => ViewPreset::Front,
+            Side::NegZ => ViewPreset::Back,
         }
-        c.target = now.target;
-        c.distance = now.distance;
-        c
     }
 }
 
-/// Turn view `i` to look from `side`. The named presets (front, right, top) keep their names in
-/// the view's header.
+/// Turn view `i` to look from `side`; the view's header names the side (Front, Back, ...).
 pub fn look_from(app: &mut ModelApp, i: usize, side: Side) {
     let i = i.min(3);
-    match side {
-        Side::PosX => app.set_view_of(i, ViewPreset::Right),
-        Side::PosY => app.set_view_of(i, ViewPreset::Top),
-        Side::PosZ => app.set_view_of(i, ViewPreset::Front),
-        other => {
-            let cam = other.camera(&app.views[i].camera);
-            app.views[i].camera = cam;
+    app.set_view_of(i, side.preset());
+    app.status = side.label();
+}
+
+/// The side of the square around the triad that a drag can start on.
+pub const TRIAD_SIZE: f32 = 64.0;
+
+/// Where the triad's centre sits in a view `rect`.
+fn origin(rect: Rect) -> Pos2 {
+    rect.left_bottom() + Vec2::new(40.0, -40.0)
+}
+
+/// The square around the triad that a drag can start on.
+fn area(rect: Rect) -> Rect {
+    Rect::from_center_size(origin(rect), Vec2::splat(TRIAD_SIZE))
+}
+
+/// A primary drag on the view `resp` that started on the triad orbits view `i`; returns whether
+/// the drag belongs to the triad (the view's tools then leave it alone). It runs on the view's
+/// own response, so a click or a right click over the triad still reaches the view and its ends.
+pub fn drag_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) -> bool {
+    let id = egui::Id::unique(("nav-triad-dragging", i));
+    let mut on = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        on = resp.interact_pointer_pos().is_some_and(|p| area(rect).contains(p - resp.drag_delta()));
+    }
+    if on && resp.dragged_by(egui::PointerButton::Primary) {
+        let d = resp.drag_delta();
+        if d != Vec2::ZERO {
+            app.active_view = i;
+            crate::viewport::orbit_view(app, i, d.x * 0.008, d.y * 0.008);
         }
     }
-    app.status = side.label();
+    if resp.drag_stopped() || !resp.dragged() {
+        ui.data_mut(|d| d.remove::<bool>(id));
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, on));
+    }
+    on
 }
 
 /// Draw the triad of view `i` in the bottom left of `rect` and answer its buttons.
 pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
-    let o = rect.left_bottom() + Vec2::new(40.0, -40.0);
+    let o = origin(rect);
     let cam = app.views[i].camera;
     let view = cam.view();
     let painter = ui.painter_at(rect);
@@ -105,6 +127,10 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         })
         .collect();
     ends.sort_by(|a, b| a.2.total_cmp(&b.2));
+    // The area a drag can start on (see `drag_input`), lit while the pointer is over it.
+    if ui.input(|inp| inp.pointer.hover_pos()).is_some_and(|p| area(rect).contains(p)) {
+        painter.circle_filled(o, TRIAD_SIZE * 0.5, theme::widget_hover().gamma_multiply(0.5));
+    }
     let mut chosen = None;
     for (side, at, _) in &ends {
         let c = colour(*side);
@@ -157,14 +183,12 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use modelcraft_render::Camera;
 
     #[test]
     fn each_side_looks_along_its_axis_at_the_same_point() {
-        let now = Camera { target: Vec3::new(1.0, 2.0, 3.0), distance: 7.0, ..Default::default() };
         for s in Side::ALL {
-            let c = s.camera(&now);
-            assert_eq!(c.target, now.target);
-            assert_eq!(c.distance, now.distance);
+            let c = Camera::preset(s.preset());
             let back = c.back();
             assert!(back.dot(s.axis()) > 0.99, "{s:?}: the eye sits on the {s:?} side: {back:?}");
         }

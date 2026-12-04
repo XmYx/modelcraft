@@ -1,0 +1,2 @@
+- The grid shows in every view, including Front, Right and the other side views, and adapts to the zoom: its spacing is always a power of ten of your length unit, shown in the view's statistics.
+- Drag on the axis triad to orbit. Orbiting an orthographic view keeps it orthographic. The mouse wheel zooms towards the pointer (Preferences ▸ Navigation turns it back to the view's centre).

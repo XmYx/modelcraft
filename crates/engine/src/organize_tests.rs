@@ -397,6 +397,7 @@ fn every_organize_command_round_trips_through_json_and_is_listed() {
         r#"{"cmd":"organize","op":"pivot_to_center","ids":[1]}"#,
         r#"{"cmd":"organize","op":"instance","ids":[1]}"#,
         r#"{"cmd":"organize","op":"make_unique","ids":[1]}"#,
+        r#"{"cmd":"organize","op":"place_nodes","places":[[1,[16.0,32.0]]]}"#,
     ];
     assert_eq!(cmds.len(), crate::organize::COMMANDS.len());
     for (json, (op, _)) in cmds.iter().zip(crate::organize::COMMANDS) {
