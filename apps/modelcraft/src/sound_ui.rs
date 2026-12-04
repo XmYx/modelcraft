@@ -280,7 +280,8 @@ pub fn tick(app: &mut ModelApp) {
     let (frame, fps) = (app.doc.scene.anim.frame, app.doc.scene.anim.time.fps);
     let at = if fps > 0.0 { (frame - track.start) / fps } else { 0.0 };
     let has = app.sound.decoded.is_some() && !track.mute;
-    let playing = app.anim.playback.playing && has;
+    // Sound plays at normal speed forwards only; faster, slower or backwards playback is silent.
+    let playing = app.anim.playback.playing && app.anim.playback.rate == 1.0 && has;
     let stepped = app.sound.last_frame.is_some_and(|f| f != frame) && !app.anim.playback.playing && has;
     app.sound.last_frame = Some(frame);
     if playing || stepped {

@@ -143,6 +143,7 @@ mod generator_ui;
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
+mod glyphs;
 mod gpu;
 mod gpu_cage;
 #[cfg(test)]
