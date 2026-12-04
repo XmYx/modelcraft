@@ -1,12 +1,20 @@
 //! Built-in demo scenes (written by hand for this project; no reference-app content).
 
 use glam::{Quat, Vec3};
-use modelcraft_engine::scene::{ObjectId, StepOp, Transform};
+use modelcraft_engine::scene::{DisplayMode, ObjectId, StepOp, Tag, Transform};
 use modelcraft_engine::sculpt::{BrushKind, BrushSettings, Dab, Stroke};
 use modelcraft_engine::{Command, Document};
 
 fn add(doc: &mut Document, cmd: Command) -> Option<ObjectId> {
     doc.execute(cmd).ok().and_then(|o| o.created.first().copied())
+}
+
+/// Puts tags on a demo object as part of building the scene (no undo step), so the Scene panel's
+/// tag column shows what tags look like on first sight.
+fn tag(doc: &mut Document, id: ObjectId, tags: &[Tag]) {
+    if let Ok(o) = doc.scene.edit(id) {
+        o.tags.extend(tags.iter().cloned());
+    }
 }
 
 fn place(doc: &mut Document, id: ObjectId, t: Vec3, r: Quat) {
@@ -28,6 +36,7 @@ pub fn model(doc: &mut Document) -> Option<ObjectId> {
     ] {
         let _ = doc.execute(Command::AddStep { id: cube, op });
     }
+    tag(doc, cube, &[Tag::Smoothing { angle: 35.0 }, Tag::Protection { position: false, rotation: true, scale: true }]);
     let cage = add(doc, Command::AddSmoothCage { input: Some(cube), levels: 2 });
     if let Some(c) = cage {
         let _ = doc.execute(Command::Rename { id: c, name: "Smooth cage".into() });
@@ -36,11 +45,14 @@ pub fn model(doc: &mut Document) -> Option<ObjectId> {
     if let Some(t) = add(doc, Command::AddPrimitive { kind: "torus".into(), name: None, parent: None }) {
         place(doc, t, Vec3::new(3.2, 0.5, -0.5), Quat::from_rotation_x(0.5));
         let _ = doc.execute(Command::AddDeformer { kind: "twist".into(), target: t });
+        tag(doc, t, &[Tag::Display { mode: DisplayMode::Wireframe }]);
     }
     if let Some(c) = add(doc, Command::AddPrimitive { kind: "cylinder".into(), name: None, parent: None }) {
         place(doc, c, Vec3::new(-3.0, 1.0, 0.5), Quat::IDENTITY);
         let _ = doc.execute(Command::AddStep { id: c, op: StepOp::Inset { faces: vec![25], amount: 0.3 } });
         let _ = doc.execute(Command::AddStep { id: c, op: StepOp::extrude(vec![25], 0.6) });
+        let matte = Tag::Render { visible: true, camera: true, reflections: true, shadows: true, matte: true, object_id: 0 };
+        tag(doc, c, &[matte]);
     }
     Some(cube)
 }

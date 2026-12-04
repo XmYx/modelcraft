@@ -502,6 +502,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             {
                 copy_material = Some((m.0, *id));
             }
+            // A tag dragged from another row lands on this row's name too.
+            if let Some(act) = crate::tag_column::drop_on(app, ui, &r, *id, 0) {
+                tag_act = Some((*id, None, act));
+            }
             let spot = pointer.map(|p| crate::tree_rows::drop_spot(r.rect, p.y)).unwrap_or(crate::tree_rows::Spot::Under);
             if let Some(dragged) = r.dnd_release_payload::<ObjectId>()
                 && *dragged != *id

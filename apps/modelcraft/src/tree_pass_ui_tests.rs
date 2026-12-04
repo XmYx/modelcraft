@@ -377,3 +377,85 @@ fn the_look_at_tag_has_a_target_picker_and_an_enabled_switch() {
     assert_eq!(h.state().doc.scene.constraints.get(c).map(|c| c.enabled), Some(false));
     assert!(h.get_by_role_and_label(Role::Button, "Look At tag").accesskit_node().description().is_some_and(|d| d.contains("switched off")));
 }
+
+/// Drags from the centre of node `from` to the centre of node `to` (found by role and name),
+/// releasing with `mods` held.
+fn drag_node(h: &mut Harness<'static, ModelApp>, from: (Role, &str), to: (Role, &str), mods: Modifiers) {
+    let start = h.get_by_role_and_label(from.0, from.1).rect().center();
+    let end = h.get_by_role_and_label(to.0, to.1).rect().center();
+    h.event(egui::Event::PointerMoved(start));
+    h.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for k in 1..=8 {
+        h.event(egui::Event::PointerMoved(start + (end - start) * (k as f32 / 8.0)));
+        h.run();
+    }
+    h.input_mut().modifiers = mods;
+    h.event(egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: mods });
+    settle(h);
+    h.input_mut().modifiers = Modifiers::NONE;
+}
+
+#[test]
+fn a_tag_drags_to_another_row_to_move_with_ctrl_to_copy_and_along_its_row_to_reorder() {
+    use modelcraft_engine::scene::TagKind;
+    let (mut h, ids) = tagged();
+    let steps = h.state().doc.undo.len();
+    drag_node(&mut h, (Role::Button, "Smoothing tag"), (Role::TreeItem, "Sphere"), Modifiers::NONE);
+    assert_eq!(tag_kinds(&h, ids[1]), [TagKind::Smoothing], "the tag moved to the sphere");
+    assert_eq!(tag_kinds(&h, ids[0]), [TagKind::Render], "and left the cube");
+    assert_eq!(h.state().doc.undo.len(), steps + 1, "as one undo step");
+    drag_node(&mut h, (Role::Button, "Render tag"), (Role::TreeItem, "Torus"), Modifiers::COMMAND);
+    assert_eq!(tag_kinds(&h, ids[2]), [TagKind::Render], "Ctrl copies");
+    assert_eq!(tag_kinds(&h, ids[0]), [TagKind::Render], "and the cube keeps its tag");
+    // Along its own row: onto the tag before it.
+    h.state_mut().run(Command::Organize(OrganizeCommand::SetTag { ids: vec![ids[0]], tag: modelcraft_engine::scene::Tag::Smoothing { angle: 20.0 } }));
+    settle(&mut h);
+    let cube = h.get_by_role_and_label(Role::TreeItem, "Cube").rect();
+    let on_cube_row = |name: &str| {
+        h.get_all_by_role(Role::Button)
+            .filter(|n| n.accesskit_node().label().as_deref() == Some(name))
+            .map(|n| n.rect())
+            .find(|r| (r.center().y - cube.center().y).abs() < 4.0)
+    };
+    let (smoothing, render) = (on_cube_row("Smoothing tag"), on_cube_row("Render tag"));
+    let (Some(from), Some(to)) = (smoothing, render) else { panic!("the cube's tags are on its row") };
+    h.event(egui::Event::PointerMoved(from.center()));
+    h.event(egui::Event::PointerButton { pos: from.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for k in 1..=8 {
+        h.event(egui::Event::PointerMoved(from.center() + (to.center() - from.center()) * (k as f32 / 8.0)));
+        h.run();
+    }
+    h.event(egui::Event::PointerButton { pos: to.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    settle(&mut h);
+    assert_eq!(tag_kinds(&h, ids[0]), [TagKind::Smoothing, TagKind::Render], "reordered along the row");
+}
+
+#[test]
+fn a_look_at_tag_cannot_land_on_its_own_target_and_says_why() {
+    use modelcraft_engine::scene::{Tag, TagKind};
+    let (mut h, ids) = three();
+    h.state_mut().run(Command::Organize(OrganizeCommand::SetTag { ids: vec![ids[0]], tag: Tag::LookAt { target: ids[1], constraint: 0 } }));
+    settle(&mut h);
+    drag_node(&mut h, (Role::Button, "Look At tag"), (Role::TreeItem, "Sphere"), Modifiers::NONE);
+    assert!(h.state().doc.scene.tag(ids[1], TagKind::LookAt).is_none());
+    assert!(h.state().doc.scene.tag(ids[0], TagKind::LookAt).is_some(), "the tag stays where it was");
+    assert!(h.state().status.contains("look at itself"), "{}", h.state().status);
+}
+
+#[test]
+fn the_model_demo_shows_tags_without_adding_undo_steps() {
+    use modelcraft_engine::scene::TagKind;
+    let mut doc = modelcraft_engine::Document::new();
+    let body = crate::demo::model(&mut doc);
+    let steps = doc.undo.len();
+    let kinds =
+        |name: &str| doc.scene.objects().iter().find(|o| o.name == name).map(|o| o.tags.iter().map(|t| t.kind()).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(kinds("Body"), [TagKind::Smoothing, TagKind::Protection]);
+    assert_eq!(kinds("Torus"), [TagKind::Display]);
+    assert_eq!(kinds("Cylinder"), [TagKind::Render]);
+    assert!(body.is_some());
+    // The tags are part of building the scene: undoing the last step leaves them on.
+    assert_eq!(doc.undo.len(), steps);
+}

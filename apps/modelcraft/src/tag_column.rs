@@ -43,6 +43,54 @@ pub enum Act {
     FocusName,
     /// The Add Tag menu chose a kind.
     Add(TagKind),
+    /// A dragged tag landed: on its own row it moves to `at` among the tags; on another object's
+    /// row it moves there, or with `copy` (Ctrl held) is copied.
+    Dropped {
+        from: ObjectId,
+        kind: TagKind,
+        copy: bool,
+        at: usize,
+    },
+}
+
+/// A stored tag being dragged from a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TagDrag {
+    pub from: ObjectId,
+    pub kind: TagKind,
+}
+
+/// Why `drag` cannot land on object `to`, if it cannot.
+pub fn refusal(app: &ModelApp, drag: TagDrag, to: ObjectId) -> Option<String> {
+    if drag.from == to {
+        return None;
+    }
+    match app.doc.scene.tag(drag.from, drag.kind) {
+        Some(Tag::LookAt { target, .. }) if *target == to => Some(tl!("An object cannot look at itself")),
+        Some(_) if app.doc.scene.is_locked(to) => Some(tl!("That object is locked")),
+        Some(_) => None,
+        None => Some(tl!("The tag is gone")),
+    }
+}
+
+/// Handles a tag drag over or released on a drop target of the row of `to` (its name, or a tag
+/// part at index `at`): shows the "no" cursor where it cannot land, and returns what a release
+/// asks for.
+pub fn drop_on(app: &mut ModelApp, ui: &egui::Ui, r: &egui::Response, to: ObjectId, at: usize) -> Option<Act> {
+    let drag = r.dnd_hover_payload::<TagDrag>()?;
+    let drag = *drag;
+    if let Some(why) = refusal(app, drag, to) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+        if r.dnd_release_payload::<TagDrag>().is_some() {
+            app.status = why;
+        }
+        return None;
+    }
+    let mark = if drag.from == to { r.rect.left() - 1.0 } else { r.rect.right() };
+    ui.painter().line_segment([egui::pos2(mark, r.rect.top()), egui::pos2(mark, r.rect.bottom())], Stroke::new(2.0, theme::accent()));
+    r.dnd_release_payload::<TagDrag>()?;
+    let copy = ui.input(|i| i.modifiers.command);
+    Some(Act::Dropped { from: drag.from, kind: drag.kind, copy, at })
 }
 
 /// The tag's name on the row, as screen readers and the tests read it.
@@ -302,7 +350,11 @@ pub fn parts(app: &mut ModelApp, ui: &mut egui::Ui, o: &Object, selected: bool) 
         let (rect, _) = ui.allocate_exact_size(vec2(SIZE, SIZE), egui::Sense::hover());
         let focused = ui.memory(|m| m.has_focus(id));
         let mut act = if focused { keys(ui, index, last) } else { None };
-        let r = ui.interact(rect, id, egui::Sense::click());
+        let r = ui.interact(rect, id, egui::Sense::click_and_drag());
+        r.dnd_set_drag_payload(TagDrag { from: o.id, kind });
+        if let Some(dropped) = drop_on(app, ui, &r, o.id, index) {
+            act = Some(dropped);
+        }
         let label = name(kind);
         let words = state(app, tag);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
@@ -442,6 +494,21 @@ pub fn apply(app: &mut ModelApp, id: ObjectId, kind: Option<TagKind>, act: Act) 
                     iterations: None,
                     pole: None,
                 }));
+            }
+        }
+        Act::Dropped { from, kind: k, copy, at } => {
+            let Some(t) = app.doc.scene.tag(from, k).cloned() else { return };
+            if from == id {
+                // Along its own row: the place of the tag it was dropped on.
+                if org(app, O::MoveTag { id, kind: k.id().into(), index: at }) {
+                    app.objects.tag_focus = Some((id, at.min(app.doc.scene.get(id).map_or(0, |o| o.tags.len().saturating_sub(1)))));
+                }
+            } else if copy {
+                org(app, O::SetTag { ids: vec![id], tag: t });
+            } else {
+                let commands =
+                    vec![Command::Organize(O::SetTag { ids: vec![id], tag: t }), Command::Organize(O::RemoveTag { ids: vec![from], kind: k.id().into() })];
+                app.run(Command::Batch { label: Some("Move tag".into()), commands });
             }
         }
         Act::FocusTag(i) => app.objects.tag_focus = Some((id, i)),
