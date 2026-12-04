@@ -254,14 +254,7 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, 
         .section(2),
     );
     if host == Host::Material {
-        items.push(
-            Item::custom("nodes.previews", 30.0, move |app, ui| {
-                if icon_button(ui, host, NodeCommand::TogglePreviews, Some(app.node_panes.previews)) {
-                    toggle_previews(app);
-                }
-            })
-            .section(3),
-        );
+        items.push(toggle(ui, NodeCommand::TogglePreviews, app.node_panes.previews).section(3));
     }
     if host.has_inspector() {
         items.push(toggle(ui, NodeCommand::ToggleInspector, app.node_panes.inspector).section(3));
