@@ -1069,12 +1069,27 @@ mod tests {
 
     /// [`open_popover`], then wait (a bounded number of passes) for its control `inside` to show:
     /// a pass or two may go by while a render publishes its passes.
+    ///
+    /// The open is tried again when the control does not show: the Render button may still be
+    /// asking for the focus it takes when the view opens, and so take it back before the Enter.
+    /// The tries are bounded; the caller's query fails if the popover never opens.
     fn open_popover_with(h: &mut Harness<'static, ModelApp>, name: &str, inside: &str) {
-        open_popover(h, name);
-        for _ in 0..20 {
-            if h.query_by_label(inside).is_some() {
-                return;
+        for _ in 0..40 {
+            if !h.state().render_view.focus_pending {
+                break;
             }
+            h.step();
+        }
+        for _ in 0..5 {
+            open_popover(h, name);
+            for _ in 0..10 {
+                if h.query_by_label(inside).is_some() {
+                    return;
+                }
+                h.step();
+            }
+            // Not open: close whatever did open and try again from the button.
+            h.key_press(Key::Escape);
             h.step();
         }
     }
