@@ -256,7 +256,12 @@ fn play_backwards_and_stop_return_to_where_playback_started() {
     assert!(!h.state().anim.playback.backwards(), "Play always plays forwards");
     h.state_mut().doc.set_frame(9.0);
     press(&mut h, Role::Button, "Pause", Key::Enter);
-    assert_eq!(frame(&h), 9.0, "Pause leaves the playhead where it is");
+    // Playback may have moved on a frame or two before the press; Pause keeps it there.
+    let paused = frame(&h);
+    assert!(paused >= 9.0, "Pause does not go back to where playback started: {paused}");
+    h.step();
+    h.step();
+    assert_eq!(frame(&h), paused, "Pause leaves the playhead where it is");
     // The palette reaches the same commands (stepping: a playing timeline never rests).
     for (text, playing) in [("Play Backwards", true), ("Stop", false)] {
         h.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -269,7 +274,7 @@ fn play_backwards_and_stop_return_to_where_playback_started() {
         assert_eq!(h.state().anim.playback.playing, playing, "{text}");
     }
     assert!(h.state().anim.playback.backwards());
-    assert_eq!(frame(&h), 9.0);
+    assert_eq!(frame(&h), paused, "Stop returns to where this playback started");
 }
 
 #[test]
