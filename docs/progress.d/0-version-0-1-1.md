@@ -1,0 +1,1 @@
+| 2026-12-04 | Version 0.1.1: the workspace version, Cargo.lock's workspace entries and the README move to 0.1.1, and `packaging/release-notes/0.1.1.md` joins the 29 release-note fragments added since v0.1.0 (the UI pass) |
