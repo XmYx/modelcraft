@@ -33,7 +33,7 @@ fn instance_normal(l0: vec4<f32>, l1: vec4<f32>, l2: vec4<f32>, n: vec3<f32>) ->
 // material and a pattern of the instance's own). An instance whose object casts no shadow never
 // does.
 fn instance_blocks(s: u32, inst: u32, number: u32, material: u32, object: u32, u: f32, v: f32) -> bool {
-    if params.visibility.z != 0u && (object_flags(object) & VIS_NO_SHADOWS) != 0u {
+    if FEATURE_VISIBILITY && params.visibility.z != 0u && (object_flags(object) & VIS_NO_SHADOWS) != 0u {
         return false;
     }
     let m = materials[material];
@@ -236,7 +236,7 @@ fn intersect_instances(o: vec3<f32>, d: vec3<f32>, mode: u32, best: ptr<function
 
 // The triangle a hit is on, in the world.
 fn hit_tri(h: Hit) -> Tri {
-    if h.inst == NO_HIT {
+    if !FEATURE_INSTANCES || h.inst == NO_HIT {
         return slot_tri(h.slot);
     }
     var tri = tris[h.slot];
@@ -255,7 +255,7 @@ fn hit_tri(h: Hit) -> Tri {
 // The attributes of the triangle a hit is on: world normals, and for an instance its material,
 // its object and a number of its own for cut-out patterns; instanced meshes never glow.
 fn hit_attr(h: Hit) -> Attr {
-    if h.inst == NO_HIT {
+    if !FEATURE_INSTANCES || h.inst == NO_HIT {
         return slot_attr(h.slot);
     }
     var at = attrs[h.slot];
