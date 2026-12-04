@@ -128,6 +128,9 @@ pub struct RenderView {
     pub open: bool,
     /// The workspace and whether the pane was in its layout, as last seen.
     pane_seen: Option<(crate::app::Workspace, bool)>,
+    /// The Render button's id as last drawn, and how many passes the focus has been asked for.
+    render_button: Option<egui::Id>,
+    focus_tries: u8,
     pub width: u32,
     pub height: u32,
     pub samples: u32,
@@ -176,6 +179,8 @@ impl Default for RenderView {
         RenderView {
             open: false,
             pane_seen: None,
+            render_button: None,
+            focus_tries: 0,
             width: 960,
             height: 540,
             samples: 256,
@@ -625,6 +630,22 @@ pub fn update(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.render_view.open {
         return;
     }
+    // Opening the view puts the focus on its Render button. Asked here, after the dock has drawn
+    // (it may move the focus while it brings the pane's tab to the front), until the button has it
+    // or for a few passes at most.
+    let v = &mut app.render_view;
+    if v.focus_pending
+        && let Some(id) = v.render_button
+    {
+        if ctx.memory(|m| m.has_focus(id)) || v.focus_tries >= 8 {
+            v.focus_pending = false;
+            v.focus_tries = 0;
+        } else {
+            ctx.memory_mut(|m| m.request_focus(id));
+            v.focus_tries += 1;
+            ctx.request_repaint();
+        }
+    }
     // Live update: restart when anything the image depends on changed. A sculpt stroke keeps
     // its changes in the sculpt session until it ends; while it runs, the render restarts with
     // the stroke so far at most every `STROKE_RESTART` (start syncs the session into the scene).
@@ -752,19 +773,8 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path
             crate::tlf!("Render the view again ({key} opens and closes the view)", key = open_key.clone())
         };
         let r = icon_button(ui, svg("sparkles"), tl!("Render"), tip, "render", None);
-        // Opening the view puts the focus here; the request stands until the button has it (the
-        // dock may still be moving its tab to the front), for a few passes at most.
-        if app.render_view.focus_pending {
-            r.request_focus();
-            let tries = egui::Id::unique("render-view-focus-tries");
-            let n: u8 = ui.data(|d| d.get_temp(tries)).unwrap_or(0);
-            if r.has_focus() || n >= 8 {
-                app.render_view.focus_pending = false;
-                ui.data_mut(|d| d.remove::<u8>(tries));
-            } else {
-                ui.data_mut(|d| d.insert_temp(tries, n + 1));
-            }
-        }
+        // Opening the view puts the focus here: `update`, after the dock has drawn, asks for it.
+        app.render_view.render_button = Some(r.id);
         if r.clicked() {
             let ctx = ui.ctx().clone();
             start(app, &ctx);
@@ -1062,9 +1072,10 @@ mod tests {
         h.key_press(Key::F9);
         h.step();
         h.step();
-        // The pane docks on the next pass and its Render button takes the focus on the one after.
-        h.step();
-        h.step();
+        // The pane docks on the next pass and its Render button takes the focus after it.
+        for _ in 0..4 {
+            h.step();
+        }
         assert!(h.state().render_view.open);
         // Focus moves into the pane, onto its first control.
         assert!(h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused());
