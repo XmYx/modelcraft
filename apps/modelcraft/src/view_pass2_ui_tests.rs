@@ -42,8 +42,8 @@ fn a_shading_toggle_sets_the_view_and_a_second_press_follows_the_scene_again() {
 fn the_shading_keys_and_commands_work_on_the_active_view() {
     let mut h = harness();
     h.run();
-    assert_eq!(crate::actions::Action::ViewSetting(ViewCmd::Shade(DisplayMode::Wireframe)).shortcut_text(h.state()), "Alt+8");
-    h.key_press_modifiers(Modifiers::ALT, Key::Num8);
+    assert_eq!(crate::actions::Action::ViewSetting(ViewCmd::Shade(DisplayMode::Wireframe)).shortcut_text(h.state()), "Shift+F3");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F3);
     settle(&mut h);
     assert_eq!(h.state().views[0].options.display, Some(DisplayMode::Wireframe));
     palette(&mut h, "Follow the Scene Shading");
@@ -66,8 +66,8 @@ fn the_projection_toggle_keeps_the_framing_and_renames_the_view() {
     assert_eq!(crate::view_header::view_name(h.state(), 0), "Orthographic");
     h.get_by_label_contains("Viewport, Orthographic");
     assert_eq!(h.get_by_label("Orthographic, Orthographic view").accesskit_node().toggled(), Some(Toggled::True));
-    // Alt+5 goes back.
-    h.key_press_modifiers(Modifiers::ALT, Key::Num5);
+    // F5 goes back.
+    h.key_press(Key::F5);
     settle(&mut h);
     assert_eq!(h.state().views[0].camera.projection, Projection::Perspective);
     assert_eq!(crate::view_header::view_name(h.state(), 0), "Perspective");
