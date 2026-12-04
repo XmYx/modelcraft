@@ -1,4 +1,5 @@
-//! Sculpt panel sections that go beyond the brush itself: detail levels and shape layers.
+//! Sculpt panel sections that go beyond the brush itself: the stroke options, radial copies,
+//! presets, surface detail, detail levels and shape layers.
 
 use egui::RichText;
 use modelcraft_engine::sculpt::StrokeMode;
@@ -38,9 +39,9 @@ fn stroke_label(m: StrokeMode) -> String {
     }
 }
 
-/// Brush options beyond falloff and stamp: hard core, stroke mode and spacing, stamp turn, and
-/// the preset list with its save and remove buttons.
-pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
+/// Brush options beyond falloff and stamp, in the Stroke section: hard core, stroke mode and
+/// spacing, topology, stamp turn.
+pub fn stroke_options(app: &mut ModelApp, ui: &mut egui::Ui) {
     egui::Grid::new("brush-more").num_columns(2).show(ui, |ui| {
         ui.label(crate::tl!("Hardness"));
         let r = ui
@@ -87,6 +88,23 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
             name(ui, &r, crate::tl!("Dab spacing"));
             ui.end_row();
         }
+        ui.label(crate::tl!("Topology"));
+        ui.vertical(|ui| crate::sculpt_topo_ui::row(app, ui));
+        ui.end_row();
+        if let Some(turn) = app.brush.stamp.turn_mut() {
+            ui.label(crate::tl!("Stamp turn"));
+            let mut deg = turn.to_degrees();
+            let r = ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"));
+            name(ui, &r, crate::tl!("Stamp turn"));
+            *turn = deg.to_radians();
+            ui.end_row();
+        }
+    });
+}
+
+/// Radial copies of every dab, in the Symmetry section.
+pub fn radial(app: &mut ModelApp, ui: &mut egui::Ui) {
+    egui::Grid::new("brush-radial").num_columns(2).show(ui, |ui| {
         ui.label(crate::tl!("Radial copies"));
         ui.horizontal(|ui| {
             let mut n = u32::from(app.brush.symmetry.radial.max(1));
@@ -105,20 +123,11 @@ pub fn brush_options(app: &mut ModelApp, ui: &mut egui::Ui) {
             name(ui, &r.response, crate::tl!("Radial axis"));
         });
         ui.end_row();
-        ui.label(crate::tl!("Topology"));
-        ui.vertical(|ui| crate::sculpt_topo_ui::row(app, ui));
-        ui.end_row();
-        if let Some(turn) = app.brush.stamp.turn_mut() {
-            ui.label(crate::tl!("Stamp turn"));
-            let mut deg = turn.to_degrees();
-            let r = ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"));
-            name(ui, &r, crate::tl!("Stamp turn"));
-            *turn = deg.to_radians();
-            ui.end_row();
-        }
     });
-    ui.add_space(8.0);
-    ui.label(RichText::new(crate::tl!("Presets")).strong());
+}
+
+/// The built-in and saved brush presets, with the save and remove buttons (the Presets section).
+pub fn presets(app: &mut ModelApp, ui: &mut egui::Ui) {
     let builtin = preset::builtin();
     let mut pick: Option<BrushPreset> = None;
     let mut remove: Option<usize> = None;
@@ -251,16 +260,21 @@ pub fn close_holes(app: &mut ModelApp) {
     }
 }
 
-/// Live detail, detail levels and shape layers of the object being sculpted (nothing outside
-/// a session).
+/// Live detail, detail levels and shape layers of the object being sculpted, each in its own
+/// section (nothing outside a session).
 pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some(id) = app.doc.sculpt.as_ref().map(|s| s.id) else { return };
-    let ctx = ui.ctx().clone();
     // No sync here: the panel reads the layer's level and shape layers, which strokes do not
     // change. Syncing every frame copied the whole mesh into the scene during a stroke and made
     // everything that evaluates the object rebuild it (64 ms a frame at 2 M triangles).
-    ui.add_space(8.0);
-    ui.label(RichText::new(crate::tl!("Surface detail")).strong());
+    crate::panels::section(ui, "sculpt-surface", crate::tl!("Surface Detail"), |ui| surface_detail(app, ui, id));
+    let Some(layer) = app.doc.sculpt_layer(id).cloned() else { return };
+    crate::panels::section(ui, "sculpt-levels", crate::tl!("Detail Levels"), |ui| detail_levels(app, ui, id, &layer));
+    crate::panels::section(ui, "sculpt-shapes", crate::tl!("Shape Layers"), |ui| shape_layers(app, ui, id, &layer));
+}
+
+fn surface_detail(app: &mut ModelApp, ui: &mut egui::Ui, id: modelcraft_engine::scene::ObjectId) {
+    let ctx = ui.ctx().clone();
     let mut on = app.brush.live_detail.is_some();
     let tip = format!("{} ({})", crate::tl!("Strokes split the triangles under the brush down to the detail size"), Action::LiveDetail.shortcut_text(app));
     if ui.checkbox(&mut on, Action::LiveDetail.label()).on_hover_text(tip).changed() {
@@ -297,11 +311,41 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
     if ui.button(Action::CloseHoles.label()).on_hover_text(crate::tl!("Fill every hole so the mesh is closed")).clicked() {
         app.act(&ctx, Action::CloseHoles);
     }
-    let Some(layer) = app.doc.sculpt_layer(id).cloned() else { return };
+}
+
+/// The detail levels as a small list, a row per level with the current one marked (Enter or a
+/// click on another row steps there, one level a step), then the level commands and the morph
+/// target.
+fn detail_levels(app: &mut ModelApp, ui: &mut egui::Ui, id: modelcraft_engine::scene::ObjectId, layer: &modelcraft_engine::scene::SculptLayer) {
+    let ctx = ui.ctx().clone();
     let triangles = app.doc.sculpt.as_ref().map(|s| s.mesh.live_triangle_count()).unwrap_or(0);
-    ui.add_space(8.0);
-    ui.label(RichText::new(crate::tl!("Detail levels")).strong());
-    ui.label(crate::tlf!("Level {level}, {triangles} triangles", level = layer.level, triangles = triangles));
+    let top = layer.level as usize + layer.finer.len();
+    let mut go: Option<usize> = None;
+    crate::panels::list(ui, "sculpt-level-list", top + 1, |ui, row| {
+        let current = row == layer.level as usize;
+        let text = if current {
+            crate::tlf!("Level {level}, {triangles} triangles", level = row, triangles = triangles)
+        } else if row > layer.level as usize {
+            crate::tlf!("Level {level}, kept", level = row)
+        } else {
+            crate::tlf!("Level {level}", level = row)
+        };
+        if crate::panels::list_row(ui, current, text).clicked() && !current {
+            go = Some(row);
+        }
+    });
+    if let Some(target) = go {
+        // One level a step, as the Up and Down commands go; the first refusal stops and says why.
+        let here = layer.level as usize;
+        let a = if target > here { Action::DetailUp } else { Action::DetailDown };
+        for _ in 0..target.abs_diff(here) {
+            let before = app.doc.sculpt_layer(id).map(|l| l.level);
+            app.act(&ctx, a);
+            if app.doc.sculpt_layer(id).map(|l| l.level) == before {
+                break;
+            }
+        }
+    }
     if !layer.finer.is_empty() {
         ui.label(RichText::new(crate::tlf!("{count} finer levels kept", count = layer.finer.len())).color(theme::text_dim()).small());
     }
@@ -313,7 +357,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.add_space(8.0);
+    ui.add_space(6.0);
     ui.label(RichText::new(crate::tl!("Morph target")).strong());
     let stored = layer.morph.len() == layer.positions.len() && !layer.morph.is_empty();
     ui.label(
@@ -330,20 +374,31 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.add_space(8.0);
-    ui.label(RichText::new(crate::tl!("Shape layers")).strong());
+}
+
+/// The shape layers as a small list: a row for the base sculpt and one per layer, its switch
+/// marking the one strokes go into, then its strength, Merge and Remove.
+fn shape_layers(app: &mut ModelApp, ui: &mut egui::Ui, id: modelcraft_engine::scene::ObjectId, layer: &modelcraft_engine::scene::SculptLayer) {
+    let ctx = ui.ctx().clone();
     if ui.button(Action::ShapeAdd.label()).clicked() {
         app.act(&ctx, Action::ShapeAdd);
     }
-    let mut op: Option<ShapeOp> = None;
-    if !layer.shapes.is_empty() {
-        let r = ui.radio(layer.active_shape.is_none(), crate::tl!("Base sculpt")).on_hover_text(crate::tl!("Strokes change the sculpt itself"));
-        if r.clicked() {
-            op = Some(ShapeOp::Select { index: None });
-        }
+    if layer.shapes.is_empty() {
+        ui.label(RichText::new(crate::tl!("No shape layers: Add Shape Layer records strokes into one.")).color(theme::text_dim()).small());
+        return;
     }
-    for (i, sh) in layer.shapes.iter().enumerate() {
-        let i = i as u32;
+    let mut op: Option<ShapeOp> = None;
+    let rows = layer.shapes.len() + 1;
+    crate::panels::list(ui, "sculpt-shape-list", rows, |ui, row| {
+        if row == 0 {
+            let r = ui.radio(layer.active_shape.is_none(), crate::tl!("Base sculpt")).on_hover_text(crate::tl!("Strokes change the sculpt itself"));
+            if r.clicked() {
+                op = Some(ShapeOp::Select { index: None });
+            }
+            return;
+        }
+        let i = (row - 1) as u32;
+        let Some(sh) = layer.shapes.get(row - 1) else { return };
         ui.horizontal(|ui| {
             let r = ui.radio(layer.active_shape == Some(i), &sh.name).on_hover_text(crate::tl!("Record strokes into this shape layer"));
             name(ui, &r, crate::tlf!("{name}, shape layer", name = sh.name));
@@ -374,7 +429,7 @@ pub fn layers(app: &mut ModelApp, ui: &mut egui::Ui) {
                 op = Some(ShapeOp::Remove { index: i });
             }
         });
-    }
+    });
     if let Some(op) = op {
         app.run(Command::SculptShape { id, op });
     }

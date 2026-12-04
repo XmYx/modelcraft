@@ -1,0 +1,2 @@
+- The Render View is now a panel: F9 docks it under the 3D view (or beside the node editors or the Animation panel when they are open), and it can be tabbed, floated or closed like the others. Its controls are one row: Render, Stop, Save Image, the size and samples, Device, Lighting and Render Options menus, exposure and the view, Clear Region; Render Settings and the Picture Viewer are under More. The progress line sits under the picture.
+- Escape in the Render View hands the keyboard back to the app; F9 closes the view.

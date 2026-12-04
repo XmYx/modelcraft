@@ -1,5 +1,5 @@
 //! The Render View: a progressive path-traced image of the scene from the active viewport's
-//! camera, in a window that keeps refining and (with "Update while editing") restarts whenever
+//! camera, in a dock pane that keeps refining and (with "Update while editing") restarts whenever
 //! the scene or the camera changes.
 //!
 //! The render runs on a worker thread through the UI-free engine (`craft-render-core` on the
@@ -36,6 +36,15 @@ pub enum Device {
 }
 
 impl Device {
+    /// The short name the toolbar shows beside the Device button.
+    fn short(self) -> String {
+        match self {
+            Device::Auto => tl!("Auto"),
+            Device::Cpu => tl!("CPU"),
+            Device::Gpu => tl!("GPU"),
+        }
+    }
+
     fn label(self) -> String {
         match self {
             Device::Auto => tl!("Automatic"),
@@ -115,7 +124,10 @@ impl Drop for Job {
 }
 
 pub struct RenderView {
+    /// The Render View pane is shown (kept in step with the workspace's dock layout).
     pub open: bool,
+    /// The workspace and whether the pane was in its layout, as last seen.
+    pane_seen: Option<(crate::app::Workspace, bool)>,
     pub width: u32,
     pub height: u32,
     pub samples: u32,
@@ -163,6 +175,7 @@ impl Default for RenderView {
     fn default() -> Self {
         RenderView {
             open: false,
+            pane_seen: None,
             width: 960,
             height: 540,
             samples: 256,
@@ -502,26 +515,71 @@ pub fn start(app: &mut ModelApp, ctx: &egui::Context) {
     }
 }
 
-/// Open the window (starting a render) or close it.
+/// Open the view (starting a render) or close it.
 pub fn toggle(app: &mut ModelApp, ctx: &egui::Context) {
     app.render_view.open = !app.render_view.open;
     if app.render_view.open {
         app.render_view.focus_pending = true;
         start(app, ctx);
         app.render_view.key = scene_key(app);
+        // Its tab in front, when the pane is already in the layout behind another.
+        let _ = app.layouts.apply(app.workspace, craft_behavior::dock::Action::activate(crate::dock::Pane::RenderView));
+        app.layouts.raise(crate::dock::Pane::RenderView);
     } else {
         app.render_view.stop();
     }
 }
 
-/// Esc closes the window when the keyboard focus is on one of its controls. Called before the
-/// app's own shortcuts, where Esc clears the selection; returns whether it used the key.
+/// Each pass: `open` and the Render View pane in the workspace's dock layout follow each other.
+/// Opening the view docks the pane under the viewport, or tabs it with a node pane or the
+/// Animation pane when one is shown; closing its tab, or Window ▸ Panels, closes the view and
+/// stops the render (showing it there starts one).
+pub fn sync_pane(app: &mut ModelApp, ctx: &egui::Context) {
+    use crate::app::PanelId;
+    let ws = app.workspace;
+    let shown = app.layouts.shown(ws, PanelId::RenderView);
+    if let Some((w, was)) = app.render_view.pane_seen
+        && w == ws
+        && was != shown
+        && shown != app.render_view.open
+    {
+        toggle(app, ctx);
+    }
+    if app.render_view.open != shown {
+        let status = std::mem::take(&mut app.status);
+        let m = if app.render_view.open {
+            let beside =
+                [PanelId::Animation, PanelId::SceneNodes, PanelId::AttributeNodes, PanelId::MaterialNodes].into_iter().find(|p| app.layouts.shown(ws, *p));
+            match beside {
+                Some(p) => crate::dock::Move::TabWith(p),
+                None => crate::dock::Move::Below,
+            }
+        } else {
+            crate::dock::Move::Hide
+        };
+        crate::dock::move_panel(app, PanelId::RenderView, m);
+        app.status = status;
+    }
+    let shown = app.layouts.shown(ws, PanelId::RenderView);
+    if !shown {
+        app.render_view.had_focus = false;
+    }
+    app.render_view.pane_seen = Some((ws, shown));
+}
+
+/// Esc with the keyboard focus on one of the view's controls gives the focus back to the app (the
+/// pane stays, and so does its render). Called before the app's own shortcuts, where Esc clears
+/// the selection; returns whether it used the key.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let v = &mut app.render_view;
-    if v.open && v.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-        v.open = false;
+    // An open popover (Lighting, Render Options) takes Esc itself.
+    if v.open && v.had_focus && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        ctx.memory_mut(|m| {
+            if let Some(f) = m.focused() {
+                m.surrender_focus(f);
+            }
+        });
         v.had_focus = false;
-        v.stop();
         return true;
     }
     false
@@ -561,7 +619,9 @@ fn name(ui: &egui::Ui, r: &egui::Response, label: String) {
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(label));
 }
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
+/// Each pass while the view is open (its pane in front or not): restart a live render when what
+/// it shows changed, take what the worker published, and keep finished pictures.
+pub fn update(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.render_view.open {
         return;
     }
@@ -639,206 +699,296 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         let label = crate::tlf!("Render {number}", number = app.render_view.rendered);
         app.pictures.add(modelcraft_render::output::Picture { label, size, pixels, samples, seconds });
     }
-
-    let mut open = true;
-    let mut save_to = None;
-    egui::Window::new(tl!("Render View")).id(egui::Id::unique("render-view")).open(&mut open).collapsible(false).default_size([720.0, 520.0]).show(ctx, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let render = ui.button(tl!("Render"));
-            if std::mem::take(&mut app.render_view.focus_pending) {
-                render.request_focus();
-            }
-            if render.clicked() {
-                start(app, ui.ctx());
-                app.render_view.key = scene_key(app);
-            }
-            if ui.add_enabled(app.render_view.rendering(), egui::Button::new(tl!("Stop"))).clicked() {
-                app.render_view.stop();
-            }
-            if ui.add_enabled(app.render_view.image().is_some(), egui::Button::new(tl!("Save Image…"))).clicked() {
-                save_to = rfd::FileDialog::new().add_filter("PNG", &["png"]).add_filter("OpenEXR", &["exr"]).set_file_name("render.png").save_file();
-            }
-            if ui.button(tl!("Settings…")).clicked() {
-                let ctx = ui.ctx().clone();
-                app.act(&ctx, crate::actions::Action::Render(crate::render_ui::RenderAction::Settings));
-            }
-            if ui.button(tl!("Pictures…")).clicked() {
-                let ctx = ui.ctx().clone();
-                app.act(&ctx, crate::actions::Action::Render(crate::render_ui::RenderAction::Pictures));
-            }
-            ui.separator();
-            let v = &mut app.render_view;
-            ui.label(tl!("Width"));
-            let r = ui.add(egui::DragValue::new(&mut v.width).range(16..=8192));
-            name(ui, &r, tl!("Width"));
-            ui.label(tl!("Height"));
-            let r = ui.add(egui::DragValue::new(&mut v.height).range(16..=8192));
-            name(ui, &r, tl!("Height"));
-            ui.label(tl!("Samples"));
-            let r = ui.add(egui::DragValue::new(&mut v.samples).range(1..=65_536));
-            name(ui, &r, tl!("Samples"));
-            ui.label(tl!("Device"));
-            let r = egui::ComboBox::from_id_salt("render-device").selected_text(v.device.label()).show_ui(ui, |ui| {
-                for d in [Device::Auto, Device::Cpu, Device::Gpu] {
-                    ui.selectable_value(&mut v.device, d, d.label());
-                }
-            });
-            name(ui, &r.response, tl!("Device"));
-            ui.label(tl!("Lighting"));
-            let r = egui::ComboBox::from_id_salt("render-light").selected_text(v.light.label()).show_ui(ui, |ui| {
-                for l in [Light::Studio, Light::Daylight, Light::Panorama] {
-                    ui.selectable_value(&mut v.light, l, l.label());
-                }
-            });
-            name(ui, &r.response, tl!("Lighting"));
-            if v.light == Light::Daylight {
-                ui.label(tl!("Sun height"));
-                let r = ui.add(egui::DragValue::new(&mut v.sun_elevation).range(-10.0..=90.0).suffix("°"));
-                name(ui, &r, tl!("Sun height"));
-                ui.label(tl!("Sun direction"));
-                let r = ui.add(egui::DragValue::new(&mut v.sun_azimuth).range(-360.0..=360.0).suffix("°"));
-                name(ui, &r, tl!("Sun direction"));
-            }
-            if v.light == Light::Panorama {
-                let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
-                ui.label(RichText::new(shown).color(theme::text_dim()));
-                if ui.button(tl!("Choose Panorama…")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
-                {
-                    let path = path.display().to_string();
-                    match modelcraft_render::trace::load_panorama(&path) {
-                        Ok(image) => v.panorama = Some((path, image)),
-                        Err(e) => v.state = crate::tlf!("Render failed: {error}", error = e),
-                    }
-                }
-                ui.label(tl!("Turn"));
-                let r = ui.add(egui::DragValue::new(&mut v.sun_azimuth).range(-360.0..=360.0).suffix("°"));
-                name(ui, &r, tl!("Turn"));
-            }
-            ui.checkbox(&mut v.live, tl!("Update while editing"));
-            ui.checkbox(&mut v.learn_light, tl!("Learn where light comes from"))
-                .on_hover_text(tl!("Cleaner pictures of rooms lit indirectly, after a noisier start. Renders on the processor."));
-            ui.checkbox(&mut v.denoise, tl!("Denoise"))
-                .on_hover_text(tl!("Smooths the noise away while keeping edges and textures; a finished picture gets the slower, better filter."));
-            ui.checkbox(&mut v.resample_light, tl!("Resample direct light"))
-                .on_hover_text(tl!("Cleaner pictures with many lights, a little darker (a few percent) near shadows. Takes longer per pass."));
-        });
-        picture_row(app, ui);
-        if let Some(problem) = app.render_view.colour_problem.clone() {
-            let line = ui.label(RichText::new(problem).color(theme::text()));
-            ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
-        }
-        let (done, target) = app.render_view.progress();
-        ui.horizontal(|ui| {
-            let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
-            ui.ctx().accesskit_node_builder(state.id, |n| n.set_live(egui::accesskit::Live::Polite));
-            if app.render_view.rendering() {
-                let line = match app.render_view.bucket_progress() {
-                    Some((finished, all)) => crate::tlf!("{done} of {total} buckets", done = finished, total = all),
-                    None => crate::tlf!("{done} of {target} samples", done = done, target = target),
-                };
-                ui.label(RichText::new(line).color(theme::text_dim()));
-            }
-        });
-        match app.render_view.texture.as_ref().map(|(tex, _)| (tex.id(), tex.size_vec2())) {
-            Some((tex, size)) => {
-                let avail = ui.available_size().max(egui::vec2(64.0, 64.0));
-                let scale = (avail.x / size.x).min(avail.y / size.y).min(1.0);
-                let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, size * scale)).sense(egui::Sense::drag()));
-                let label = match app.doc.scene.render.region {
-                    Some(g) => crate::tlf!(
-                        "Rendered image, {width} by {height} pixels, {samples} samples, region {left}, {top} to {right}, {bottom}",
-                        width = size.x as u32,
-                        height = size.y as u32,
-                        samples = done,
-                        left = format!("{:.2}", g[0]),
-                        top = format!("{:.2}", g[1]),
-                        right = format!("{:.2}", g[2]),
-                        bottom = format!("{:.2}", g[3])
-                    ),
-                    None => crate::tlf!(
-                        "Rendered image, {width} by {height} pixels, {samples} samples",
-                        width = size.x as u32,
-                        height = size.y as u32,
-                        samples = done
-                    ),
-                };
-                ui.ctx().accesskit_node_builder(r.id, |n| {
-                    n.set_role(egui::accesskit::Role::Image);
-                    n.set_label(label);
-                });
-                // Drag on the picture to draw the region, or inside it to move it.
-                if let Some(region) = crate::render_region::follow(app, &r, r.rect, None) {
-                    crate::render_region::set_region(app, Some(region));
-                }
-                if let Some(region) = crate::render_region::shown(app, None) {
-                    crate::render_region::paint(ui, r.rect, region, r.rect);
-                }
-            }
-            None => {
-                ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::text_dim()));
-            }
-        }
-        let layer = ui.layer_id();
-        app.render_view.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-    });
-    if let Some(path) = save_to {
-        save_image(app, &path);
-    }
-    if !open {
-        app.render_view.open = false;
-        app.render_view.stop();
-    } else if app.render_view.rendering() {
+    if app.render_view.rendering() {
         // Keep the progress line moving even if a repaint request was missed.
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
 
-/// The second row: how the picture is shown (exposure and view, the project's own settings) and
-/// the region.
-fn picture_row(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        let mut c = app.doc.scene.render.clone();
-        ui.label(tl!("Exposure (stops)"));
-        let r = ui.add(egui::DragValue::new(&mut c.exposure).speed(0.05).range(-16.0..=16.0).max_decimals(2));
-        name(ui, &r, tl!("Exposure (stops)"));
-        crate::render_ui::commit(app, &r, &c);
-        ui.label(tl!("View"));
-        let views: Vec<String> = match crate::render_ui::colour_config(app) {
-            Ok(Some(f)) => f.views.iter().map(|v| v.name.clone()).collect(),
-            _ => Vec::new(),
-        };
-        let shown = if c.config_view.is_empty() { crate::render_ui::view_label(c.view) } else { c.config_view.clone() };
-        let r = egui::ComboBox::from_id_salt("render-view-view").selected_text(shown).show_ui(ui, |ui| {
-            for v in modelcraft_engine::scene::stage::ViewTransform::ALL {
-                if ui.selectable_label(c.config_view.is_empty() && c.view == v, crate::render_ui::view_label(v)).clicked() {
-                    c.view = v;
-                    c.config_view.clear();
-                }
-            }
-            for n in &views {
-                if ui.selectable_label(c.config_view == *n, n.clone()).clicked() {
-                    c.config_view = n.clone();
-                }
-            }
-        });
-        name(ui, &r.response, tl!("View"));
-        if c.view != app.doc.scene.render.view || c.config_view != app.doc.scene.render.config_view {
-            app.run(modelcraft_engine::Command::Stage(modelcraft_engine::StageCommand::SetRenderSettings { config: c.sanitized() }));
-            r.response.request_focus();
-        }
-        ui.separator();
-        let clear = ui.add_enabled(app.doc.scene.render.region.is_some(), egui::Button::new(tl!("Clear Region")));
-        if clear.clicked() {
-            crate::render_region::set_region(app, None);
-        }
-        let hint = if app.doc.scene.render.region.is_some() {
-            tl!("Only the region renders. Drag inside it to move it, outside to draw a new one.")
+fn svg(name: &'static str) -> craft_ui::primitives::IconSpec<'static> {
+    craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(name))
+}
+
+/// An icon button of the view's own (no command of the app's behind it): with a `reason` it is
+/// disabled, the reason in its tooltip and description.
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: craft_ui::primitives::IconSpec<'static>,
+    label: String,
+    tip: String,
+    salt: &'static str,
+    reason: Option<String>,
+) -> egui::Response {
+    use craft_ui::contract::{Props as _, Show as _};
+    let mut b = craft_ui::buttons::IconButton::new(icon).label(label).id_salt(("render-view", salt));
+    b = match reason {
+        Some(r) => b.tooltip(format!("{tip}\n{r}")).description(r).enabled(false),
+        None => b.tooltip(tip),
+    };
+    b.show(ui).response
+}
+
+/// A number field with a short visible label before it; the field's name starts with the label.
+fn small_field(ui: &mut egui::Ui, label: String, name_text: String, field: egui::DragValue<'_>) -> egui::Response {
+    ui.label(egui::RichText::new(label).small());
+    let r = ui.add(field);
+    name(ui, &r, name_text);
+    r
+}
+
+/// The one toolbar: Render, Stop, Save Image; the size and samples; Device and Lighting menus
+/// and the Options popover; exposure and the view transform; Clear Region; Settings and Pictures
+/// in More.
+fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path::PathBuf>) {
+    use crate::toolbar::Item;
+    let rendering = app.render_view.rendering();
+    let has_image = app.render_view.image().is_some();
+    let open_key = crate::keys::shortcut_text(app, crate::actions::Action::RenderView);
+    let mut items: Vec<Item<'_>> = Vec::new();
+    items.push(Item::custom("render.render", 28.0, move |app, ui| {
+        let tip = if open_key.is_empty() {
+            tl!("Render the view again")
         } else {
-            tl!("Drag on the picture to render only a region.")
+            crate::tlf!("Render the view again ({key} opens and closes the view)", key = open_key.clone())
         };
-        ui.label(RichText::new(hint).color(theme::text_dim()).small());
+        let r = icon_button(ui, svg("sparkles"), tl!("Render"), tip, "render", None);
+        // Opening the view puts the focus here; the request stands until the button has it (the
+        // dock may still be moving its tab to the front), for a few passes at most.
+        if app.render_view.focus_pending {
+            r.request_focus();
+            let tries = egui::Id::unique("render-view-focus-tries");
+            let n: u8 = ui.data(|d| d.get_temp(tries)).unwrap_or(0);
+            if r.has_focus() || n >= 8 {
+                app.render_view.focus_pending = false;
+                ui.data_mut(|d| d.remove::<u8>(tries));
+            } else {
+                ui.data_mut(|d| d.insert_temp(tries, n + 1));
+            }
+        }
+        if r.clicked() {
+            let ctx = ui.ctx().clone();
+            start(app, &ctx);
+            app.render_view.key = scene_key(app);
+        }
+    }));
+    items.push(Item::custom("render.stop", 28.0, move |app, ui| {
+        let reason = (!rendering).then(|| tl!("Nothing is rendering"));
+        if icon_button(ui, crate::glyphs::spec(crate::glyphs::Glyph::Stop), tl!("Stop"), tl!("Stop the render where it is"), "stop", reason).clicked() {
+            app.render_view.stop();
+        }
+    }));
+    let save = &mut *save_to;
+    items.push(Item::custom("render.save", 28.0, move |_, ui| {
+        let reason = (!has_image).then(|| tl!("The picture appears after the first pass"));
+        if icon_button(ui, svg("save"), tl!("Save Image…"), tl!("Save the picture as PNG, or as EXR once finished"), "save", reason).clicked() {
+            *save = rfd::FileDialog::new().add_filter("PNG", &["png"]).add_filter("OpenEXR", &["exr"]).set_file_name("render.png").save_file();
+        }
+    }));
+    items.push(
+        Item::custom("render.size", 150.0, |app, ui| {
+            let v = &mut app.render_view;
+            small_field(ui, tl!("Width"), tl!("Width"), egui::DragValue::new(&mut v.width).range(16..=8192));
+            small_field(ui, tl!("Height"), tl!("Height"), egui::DragValue::new(&mut v.height).range(16..=8192));
+        })
+        .section(1),
+    );
+    items.push(
+        Item::custom("render.samples", 90.0, |app, ui| {
+            small_field(ui, tl!("Samples"), tl!("Samples"), egui::DragValue::new(&mut app.render_view.samples).range(1..=65_536));
+        })
+        .section(1),
+    );
+    let device = app.render_view.device;
+    items.push(
+        Item::menu("render.device", svg("monitor"), tl!("Device"), tl!("Where the render runs"), |app, ui| {
+            for d in [Device::Auto, Device::Cpu, Device::Gpu] {
+                if ui.radio(app.render_view.device == d, d.label()).clicked() {
+                    app.render_view.device = d;
+                    ui.close();
+                }
+            }
+        })
+        .value(device.short())
+        .section(1),
+    );
+    let light = app.render_view.light;
+    items.push(Item::popover("render.light", svg("sun"), tl!("Lighting"), tl!("What lights the render"), lighting).value(light.label()).section(1));
+    items.push(
+        Item::popover("render.options", svg("settings"), tl!("Render Options"), tl!("Update while editing, light learning, denoising, resampling"), options)
+            .section(1),
+    );
+    items.push(Item::custom("render.exposure", 130.0, exposure).section(2));
+    items.push(Item::custom("render.view", 150.0, view_transform).section(2));
+    let reason = app.doc.scene.render.region.is_none().then(|| tl!("There is no region: drag on the picture to draw one"));
+    let clear = crate::actions::Action::Render(crate::render_ui::RenderAction::ClearRegion);
+    items.push(Item::icon(clear, svg("x_circle"), tl!("Clear Region"), tl!("Render the whole picture again")).disabled(reason).section(3));
+    items.push(Item::action(crate::actions::Action::Render(crate::render_ui::RenderAction::Settings)).section(4).in_more());
+    items.push(Item::action(crate::actions::Action::Render(crate::render_ui::RenderAction::Pictures)).section(4).in_more());
+    crate::toolbar::strip_named(app, ui, "render-view-toolbar", tl!("More Render View commands"), items);
+}
+
+/// The Lighting popover: the light and its own settings.
+fn lighting(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let v = &mut app.render_view;
+    for l in [Light::Studio, Light::Daylight, Light::Panorama] {
+        if ui.radio(v.light == l, l.label()).clicked() {
+            v.light = l;
+        }
+    }
+    if v.light == Light::Daylight {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Sun height"));
+            let r = ui.add(egui::DragValue::new(&mut v.sun_elevation).range(-10.0..=90.0).suffix("°"));
+            name(ui, &r, tl!("Sun height"));
+        });
+        ui.horizontal(|ui| {
+            ui.label(tl!("Sun direction"));
+            let r = ui.add(egui::DragValue::new(&mut v.sun_azimuth).range(-360.0..=360.0).suffix("°"));
+            name(ui, &r, tl!("Sun direction"));
+        });
+    }
+    if v.light == Light::Panorama {
+        let shown = v.panorama.as_ref().map_or_else(|| tl!("none"), |(path, _)| path.clone());
+        ui.add(egui::Label::new(RichText::new(shown).color(theme::text_dim())).truncate());
+        if ui.button(tl!("Choose Panorama…")).clicked()
+            && let Some(path) = rfd::FileDialog::new().add_filter(tl!("HDR picture"), &["hdr", "exr"]).pick_file()
+        {
+            let path = path.display().to_string();
+            match modelcraft_render::trace::load_panorama(&path) {
+                Ok(image) => v.panorama = Some((path, image)),
+                Err(e) => v.state = crate::tlf!("Render failed: {error}", error = e),
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(tl!("Turn"));
+            let r = ui.add(egui::DragValue::new(&mut v.sun_azimuth).range(-360.0..=360.0).suffix("°"));
+            name(ui, &r, tl!("Turn"));
+        });
+    }
+}
+
+/// The Options popover: how the view renders.
+fn options(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let v = &mut app.render_view;
+    ui.checkbox(&mut v.live, tl!("Update while editing"));
+    ui.checkbox(&mut v.learn_light, tl!("Learn where light comes from"))
+        .on_hover_text(tl!("Cleaner pictures of rooms lit indirectly, after a noisier start. Renders on the processor."));
+    ui.checkbox(&mut v.denoise, tl!("Denoise"))
+        .on_hover_text(tl!("Smooths the noise away while keeping edges and textures; a finished picture gets the slower, better filter."));
+    ui.checkbox(&mut v.resample_light, tl!("Resample direct light"))
+        .on_hover_text(tl!("Cleaner pictures with many lights, a little darker (a few percent) near shadows. Takes longer per pass."));
+}
+
+/// Exposure: how the picture is shown (the project's own setting, one undo step a change).
+fn exposure(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let mut c = app.doc.scene.render.clone();
+    let r = small_field(ui, tl!("Exposure"), tl!("Exposure (stops)"), egui::DragValue::new(&mut c.exposure).speed(0.05).range(-16.0..=16.0).max_decimals(2));
+    crate::render_ui::commit(app, &r, &c);
+}
+
+/// The view transform (or a view of the colour config) the picture is shown with.
+fn view_transform(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let mut c = app.doc.scene.render.clone();
+    let views: Vec<String> = match crate::render_ui::colour_config(app) {
+        Ok(Some(f)) => f.views.iter().map(|v| v.name.clone()).collect(),
+        _ => Vec::new(),
+    };
+    let shown = if c.config_view.is_empty() { crate::render_ui::view_label(c.view) } else { c.config_view.clone() };
+    ui.label(egui::RichText::new(tl!("View")).small());
+    let r = egui::ComboBox::from_id_salt("render-view-view").width(110.0).selected_text(shown).show_ui(ui, |ui| {
+        for v in modelcraft_engine::scene::stage::ViewTransform::ALL {
+            if ui.selectable_label(c.config_view.is_empty() && c.view == v, crate::render_ui::view_label(v)).clicked() {
+                c.view = v;
+                c.config_view.clear();
+            }
+        }
+        for n in &views {
+            if ui.selectable_label(c.config_view == *n, n.clone()).clicked() {
+                c.config_view = n.clone();
+            }
+        }
     });
+    name(ui, &r.response, tl!("View"));
+    if c.view != app.doc.scene.render.view || c.config_view != app.doc.scene.render.config_view {
+        app.run(modelcraft_engine::Command::Stage(modelcraft_engine::StageCommand::SetRenderSettings { config: c.sanitized() }));
+        r.response.request_focus();
+    }
+}
+
+/// The status strip under the picture: the state line (a live region), the progress, the colour
+/// problem when there is one, and how the region works.
+fn status_strip(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let (done, target) = app.render_view.progress();
+    ui.horizontal_wrapped(|ui| {
+        let state = ui.label(RichText::new(&app.render_view.state).color(theme::text()));
+        ui.ctx().accesskit_node_builder(state.id, |n| n.set_live(egui::accesskit::Live::Polite));
+        if app.render_view.rendering() {
+            let line = match app.render_view.bucket_progress() {
+                Some((finished, all)) => crate::tlf!("{done} of {total} buckets", done = finished, total = all),
+                None => crate::tlf!("{done} of {target} samples", done = done, target = target),
+            };
+            ui.label(RichText::new(line).color(theme::text_dim()));
+        }
+    });
+    if let Some(problem) = app.render_view.colour_problem.clone() {
+        let line = ui.add(egui::Label::new(RichText::new(problem).color(theme::text())).wrap());
+        ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
+    }
+    let hint = if app.doc.scene.render.region.is_some() {
+        tl!("Only the region renders. Drag inside it to move it, outside to draw a new one.")
+    } else {
+        tl!("Drag on the picture to render only a region.")
+    };
+    ui.add(egui::Label::new(RichText::new(hint).color(theme::text_dim()).small()).wrap());
+}
+
+/// The Render View pane: one toolbar, the picture, and the status strip under it.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
+    let mut save_to = None;
+    ui.horizontal(|ui| toolbar(app, ui, &mut save_to));
+    egui::Panel::bottom("render-view-status").resizable(false).show(ui, |ui| status_strip(app, ui));
+    let done = app.render_view.progress().0;
+    match app.render_view.texture.as_ref().map(|(tex, _)| (tex.id(), tex.size_vec2())) {
+        Some((tex, size)) => {
+            let avail = ui.available_size().max(egui::vec2(64.0, 64.0));
+            let scale = (avail.x / size.x).min(avail.y / size.y).min(1.0);
+            let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, size * scale)).sense(egui::Sense::drag()));
+            let label = match app.doc.scene.render.region {
+                Some(g) => crate::tlf!(
+                    "Rendered image, {width} by {height} pixels, {samples} samples, region {left}, {top} to {right}, {bottom}",
+                    width = size.x as u32,
+                    height = size.y as u32,
+                    samples = done,
+                    left = format!("{:.2}", g[0]),
+                    top = format!("{:.2}", g[1]),
+                    right = format!("{:.2}", g[2]),
+                    bottom = format!("{:.2}", g[3])
+                ),
+                None => {
+                    crate::tlf!("Rendered image, {width} by {height} pixels, {samples} samples", width = size.x as u32, height = size.y as u32, samples = done)
+                }
+            };
+            ui.ctx().accesskit_node_builder(r.id, |n| {
+                n.set_role(egui::accesskit::Role::Image);
+                n.set_label(label);
+            });
+            // Drag on the picture to draw the region, or inside it to move it.
+            if let Some(region) = crate::render_region::follow(app, &r, r.rect, None) {
+                crate::render_region::set_region(app, Some(region));
+            }
+            if let Some(region) = crate::render_region::shown(app, None) {
+                crate::render_region::paint(ui, r.rect, region, r.rect);
+            }
+        }
+        None => {
+            ui.label(RichText::new(tl!("The image appears after the first pass.")).color(theme::text_dim()));
+        }
+    }
+    app.render_view.had_focus = crate::node_panes::focus_within(ui, area);
+    if let Some(path) = save_to {
+        save_image(app, &path);
+    }
 }
 
 #[cfg(test)]
@@ -882,6 +1032,15 @@ mod tests {
         assert_eq!(view.progress(), (1, 8), "the picture is the one shown when Stop was pressed");
     }
 
+    /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
+    fn open_popover(h: &mut Harness<'static, ModelApp>, name: &str) {
+        h.get_by_label(name).focus();
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        h.step();
+    }
+
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {
         // `step`, not `run`: a running render asks for repaints, which `run` would wait out.
         for _ in 0..1500 {
@@ -903,15 +1062,24 @@ mod tests {
         h.key_press(Key::F9);
         h.step();
         h.step();
+        // The pane docks on the next pass and its Render button takes the focus on the one after.
+        h.step();
+        h.step();
         assert!(h.state().render_view.open);
-        // Focus moves into the window, onto its first control.
+        // Focus moves into the pane, onto its first control.
         assert!(h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused());
         for label in ["Width", "Height", "Samples", "Device"] {
             assert!(h.get_all_by_label(label).count() >= 1, "{label} has an accessible name");
         }
+        // The view docks under the viewport.
+        assert!(h.state().layouts.shown(h.state().workspace, crate::app::PanelId::RenderView));
+        // The render's switches are in the Render Options popover.
+        open_popover(&mut h, "Render Options");
         h.get_by_role_and_label(Role::CheckBox, "Update while editing");
         assert!(!h.state().render_view.learn_light);
         h.get_by_role_and_label(Role::CheckBox, "Learn where light comes from");
+        h.key_press(Key::Escape);
+        h.step();
         wait_until_done(&mut h);
         let state = h.state().render_view.state.clone();
         assert!(state.starts_with("Render finished: 4 samples"), "{state}");
@@ -925,10 +1093,20 @@ mod tests {
         assert_eq!((pixels.len(), size), (64 * 48 * 4, [64, 48]));
         // The cube is lit: the picture is not one flat colour.
         assert!(pixels.chunks(4).any(|p| p[0] > 120) && pixels.chunks(4).any(|p| p[0] < 100));
-        // Esc, with the focus still on the Render button, closes the window.
+        // Esc with the focus in the pane gives the keyboard back; the pane stays. F9 closes it.
+        h.get_by_role_and_label(Role::Button, "Render").focus();
+        h.step();
+        h.step();
+        assert!(h.state().render_view.had_focus);
         h.key_press(Key::Escape);
         h.step();
+        h.step();
+        assert!(h.state().render_view.open && !h.state().render_view.had_focus);
+        h.key_press(Key::F9);
+        h.step();
+        h.step();
         assert!(!h.state().render_view.open);
+        assert!(!h.state().layouts.shown(h.state().workspace, crate::app::PanelId::RenderView), "closing the view closes its pane");
     }
 
     #[test]
@@ -939,6 +1117,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         // Reach the checkbox with the keyboard and switch it on with Space.
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Learn where light comes from");
         checkbox.focus();
         h.step();
@@ -962,6 +1141,7 @@ mod tests {
         h.key_press(Key::F9);
         wait_until_done(&mut h);
         assert!(!h.state().render_view.resample_light);
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Resample direct light");
         checkbox.focus();
         h.step();
@@ -984,6 +1164,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         assert!(!h.state().render_view.denoise);
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Denoise");
         checkbox.focus();
         h.step();
@@ -1044,7 +1225,10 @@ mod tests {
         assert!(h.query_by_label("Sun height").is_none());
         h.state_mut().render_view.light = Light::Daylight;
         h.step();
+        open_popover(&mut h, "Lighting");
         assert!(h.get_all_by_label("Sun height").count() >= 1 && h.get_all_by_label("Sun direction").count() >= 1);
+        h.key_press(Key::Escape);
+        h.step();
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);
@@ -1055,8 +1239,11 @@ mod tests {
         h.state_mut().render_view.panorama = Some(("blue.hdr".into(), image));
         h.state_mut().render_view.light = Light::Panorama;
         h.step();
+        open_popover(&mut h, "Lighting");
         h.get_by_role_and_label(Role::Button, "Choose Panorama…");
         assert!(h.get_all_by_label("Turn").count() >= 1);
+        h.key_press(Key::Escape);
+        h.step();
         h.get_by_role_and_label(Role::Button, "Render").click();
         h.step();
         wait_until_done(&mut h);

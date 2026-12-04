@@ -1,0 +1,1 @@
+- Sculpt: the brushes are picture tiles, three to a row; each picture shows a cut through the surface before (dashed) and after (solid) a stroke. The brush settings fold into sections, detail levels and shape layers are small lists with the current one marked (pick a level row to step to it), and the Scene panel sits in a tab behind Brushes.

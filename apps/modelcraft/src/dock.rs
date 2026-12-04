@@ -33,6 +33,8 @@ pub enum Pane {
     AttributeNodes,
     MaterialNodes,
     Animation,
+    UvEditor,
+    RenderView,
 }
 
 impl Pane {
@@ -52,6 +54,8 @@ impl Pane {
             Pane::AttributeNodes => PanelId::AttributeNodes,
             Pane::MaterialNodes => PanelId::MaterialNodes,
             Pane::Animation => PanelId::Animation,
+            Pane::UvEditor => PanelId::UvEditor,
+            Pane::RenderView => PanelId::RenderView,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -69,6 +73,8 @@ impl Pane {
             PanelId::AttributeNodes => Pane::AttributeNodes,
             PanelId::MaterialNodes => Pane::MaterialNodes,
             PanelId::Animation => Pane::Animation,
+            PanelId::UvEditor => Pane::UvEditor,
+            PanelId::RenderView => Pane::RenderView,
         }
     }
     pub fn label(self) -> String {
@@ -84,7 +90,7 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 14] = [
+    pub const ALL: [Pane; 16] = [
         Pane::Viewport,
         Pane::Tree,
         Pane::Properties,
@@ -99,6 +105,8 @@ impl Pane {
         Pane::AttributeNodes,
         Pane::MaterialNodes,
         Pane::Animation,
+        Pane::UvEditor,
+        Pane::RenderView,
     ];
 }
 
@@ -135,15 +143,28 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
             split(h, SplitSize::FixedFirst(250.0), left, split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
         }
         Workspace::Sculpt => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Brushes]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
+            // The scene tabbed behind Brushes, so objects can be picked without leaving Sculpt.
+            split(
+                h,
+                SplitSize::FixedFirst(250.0),
+                tabs(&[Pane::Brushes, Pane::Tree]),
+                split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])),
+            )
         }
         Workspace::Paint => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint])))
+            // Properties tabbed behind Paint.
+            split(
+                h,
+                SplitSize::FixedFirst(250.0),
+                tabs(&[Pane::Tree]),
+                split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint, Pane::Properties])),
+            )
         }
-        // UV: the scene and Properties around the viewport; the UV Editor window opens with the
-        // workspace (it is not a dockable pane yet).
+        // UV: the view and the UV Editor side by side, half each, with the scene and Properties
+        // tabbed at the far right.
         Workspace::Uv => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
+            let middle = split(h, SplitSize::Ratio(0.5), viewport, tabs(&[Pane::UvEditor]));
+            split(h, SplitSize::FixedSecond(300.0), middle, tabs(&[Pane::Tree, Pane::Properties]))
         }
         // Animate: Properties (with the key markers) beside the viewport, the scene tabbed with the
         // undo history, and the Animation pane docked under the view.
@@ -373,8 +394,9 @@ struct Panes<'a> {
 impl DockPanels<Pane> for Panes<'_> {
     fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let Some(p) = panel.panel() else { return };
-        // A node editor fills its pane: the canvas pans and zooms itself, so no scroll area.
-        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes) {
+        // A node editor, the UV Editor or the Render View fills its pane: the canvas or the picture
+        // fits itself, so no scroll area.
+        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes | PanelId::UvEditor | PanelId::RenderView) {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 crate::panels::panel_body(self.app, ui, p);

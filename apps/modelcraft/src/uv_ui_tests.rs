@@ -1,5 +1,8 @@
 //! Keyboard and accessibility-tree tests of the UV Editor (egui_kittest). Every pointer action has
 //! a keyboard or numeric route, and these tests take only those routes.
+//!
+//! The editor is a dock pane beside the view. The window here is wide enough for its whole toolbar;
+//! `panels_pass_ui_tests` covers the narrow bar, where the last commands move into More.
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
@@ -17,7 +20,7 @@ fn harness() -> Harness<'static, ModelApp> {
     let app = ModelApp::with_context(&ctx, Cli::default());
     Harness::builder()
         .with_context_setup(crate::framework::install_headless)
-        .with_size(egui::vec2(1500.0, 950.0))
+        .with_size(egui::vec2(3000.0, 950.0))
         .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
@@ -51,6 +54,15 @@ fn uv0(h: &mut Harness<'static, ModelApp>, id: modelcraft_engine::scene::ObjectI
     app.doc.eval.steps_output(&scene, id, usize::MAX).mesh.uv(0)
 }
 
+/// Opens a toolbar menu or popover by keyboard: focus its button, press Enter.
+fn open_menu(h: &mut Harness<'static, ModelApp>, name: &str) {
+    h.get_by_label(name).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
 fn steps(h: &Harness<'static, ModelApp>) -> Vec<StepOp> {
     let id = h.state().selection[0];
     h.state().doc.scene.get(id).unwrap().steps().iter().map(|s| s.op.clone()).collect()
@@ -82,12 +94,24 @@ fn the_editor_opens_by_keyboard_and_publishes_its_canvas_and_controls() {
     // The measures are text, not only colour.
     h.get_by_label_contains("Angle error: mean");
     h.get_by_label_contains("Islands: 6");
-    // Escape closes the editor when nothing is selected.
+    // Export UV Layout is kept in the toolbar's More menu: the bar always has one.
+    h.get_by_label("More UV commands");
+    assert!(h.query_by_label("Export UV Layout…").is_none(), "Export is in More, not on the bar");
+    // Escape with nothing selected gives the keyboard back to the app; the pane stays.
     h.get_by_label_contains("UV canvas").focus();
     h.run();
+    assert!(h.state().uv.had_focus);
     h.key_press(Key::Escape);
     h.run();
-    assert!(!h.state().uv.open);
+    h.run();
+    assert!(h.state().uv.open, "the pane stays");
+    assert!(h.state().layouts.shown(h.state().workspace, crate::app::PanelId::UvEditor));
+    assert!(!h.state().uv.had_focus, "the canvas let the focus go");
+    // Now the app's own keys work: 2 is the app's vertex mode, not the UV editor's edge mode.
+    h.key_press(Key::Num2);
+    h.run();
+    assert_eq!(h.state().mode, SelectMode::Vertex);
+    assert_eq!(h.state().uv.mode, UvSelect::Vertex);
 }
 
 #[test]
@@ -445,7 +469,10 @@ fn seams_show_in_the_viewport_overlay() {
 #[test]
 fn projecting_packing_and_exporting_are_buttons_keys_and_menu_entries() {
     let mut h = editor("Plane");
-    for name in ["Pack UV Islands", "Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Export UV Layout…"] {
+    h.get_by_label("Pack UV Islands");
+    // The projections are the toolbar's Project UVs menu.
+    open_menu(&mut h, "Project UVs");
+    for name in ["Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Project UVs: From View"] {
         h.get_by_label(name);
     }
     h.get_by_label("Project UVs: Box").click();
@@ -490,7 +517,11 @@ fn a_mesh_without_uvs_gets_them_from_a_projection() {
 #[test]
 fn the_angle_based_solver_is_a_menu_entry_and_a_choice_in_the_toolbar() {
     let mut h = editor("Sphere");
-    h.get_by_role_and_label(Role::ComboBox, "Unwrap solver");
+    // The solver is the menu beside Unwrap UVs, its choice shown beside its icon.
+    open_menu(&mut h, "Unwrap solver");
+    h.get_by_role_and_label(Role::RadioButton, "Angle-based (ABF)");
+    h.key_press(Key::Escape);
+    h.run();
     palette(&mut h, "Unwrap UVs (Angle-Based)");
     let s = steps(&h);
     assert!(matches!(s.last(), Some(StepOp::Unwrap { method: modelcraft_engine::scene::UnwrapMethod::Abf, .. })), "{s:?}");
@@ -547,7 +578,11 @@ fn relax_straighten_and_stitch_are_buttons_and_menu_entries_that_make_history_st
 #[test]
 fn udim_tiles_polygon_group_unwrap_and_tile_numbers_are_controls_that_make_steps() {
     let mut h = editor("Cube");
+    // The tile count is in the Pack Options popover.
+    open_menu(&mut h, "Pack Options…");
     h.get_by_role_and_label(Role::SpinButton, "UDIM tiles");
+    h.key_press(Key::Escape);
+    h.run();
     // Two tiles: K packs the six islands of the cube over 1001 and 1002.
     h.state_mut().uv.pack_tiles = 2;
     h.get_by_label_contains("UV canvas").focus();
@@ -599,18 +634,21 @@ fn transfer_uvs_copies_the_first_selected_meshes_layout_onto_the_second() {
 fn pack_options_projection_from_the_view_and_warnings_are_reachable() {
     let mut h = editor("Cube");
     // Visible labels are the accessible names (so the name starts with what is on the button).
-    for name in ["Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Project UVs: From View", "Pack Options…"] {
+    h.get_by_label("Pack Options…");
+    open_menu(&mut h, "Project UVs");
+    for name in ["Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Project UVs: From View"] {
         assert!(h.get_all_by_label(name).count() >= 1, "{name}");
     }
-    // The popover holds the pack options and a Pack Now button.
-    h.get_by_label("Pack Options…").click();
+    h.key_press(Key::Escape);
     h.run();
+    // The popover holds the pack options and a Pack Now button.
+    open_menu(&mut h, "Pack Options…");
     h.get_by_role_and_label(Role::SpinButton, "Pack margin").set_value_accesskit(0.03);
     h.run();
     h.get_by_role_and_label(Role::ComboBox, "Pack rotation");
     h.get_by_role_and_label(Role::ComboBox, "Pack island sizes");
     h.get_by_role_and_label(Role::CheckBox, "Fixed texel density");
-    h.get_by_role_and_label(Role::SpinButton, "Pack tiles");
+    h.get_by_role_and_label(Role::SpinButton, "UDIM tiles");
     h.get_by_label("Pack Now").click();
     h.run();
     let s = steps(&h);
