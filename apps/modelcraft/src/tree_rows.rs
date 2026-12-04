@@ -226,8 +226,12 @@ pub fn drop_mark(ui: &egui::Ui, rect: egui::Rect, spot: Spot) {
     let stroke = egui::Stroke::new(2.0, theme::accent());
     let line = |y: f32| ui.painter().line_segment([egui::pos2(rect.left() - 4.0, y), egui::pos2(ui.max_rect().right(), y)], stroke);
     match spot {
-        Spot::Before => line(rect.top() - 1.0),
-        Spot::After => line(rect.bottom() + 1.0),
+        Spot::Before => {
+            line(rect.top() - 1.0);
+        }
+        Spot::After => {
+            line(rect.bottom() + 1.0);
+        }
         Spot::Under => {
             ui.painter().rect_stroke(rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
         }
