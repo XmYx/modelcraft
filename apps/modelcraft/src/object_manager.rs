@@ -651,14 +651,21 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 let next = (index as i32 + dir).clamp(0, rows.len() as i32 - 1) as usize;
                 focus_row(app, ui, next, extend);
             }
-            Nav::Left if row.parent && row.open => crate::tree_rows::set_open(app, row.id, false, false),
+            // egui moves the focus on an arrow key too; the row takes it back.
+            Nav::Left if row.parent && row.open => {
+                crate::tree_rows::set_open(app, row.id, false, false);
+                app.tree_focus = Some(row.id);
+            }
             Nav::Left => {
                 let parent = app.doc.scene.get(row.id).and_then(|o| o.parent);
                 if let Some(at) = parent.and_then(|p| rows.iter().position(|r| r.id == p)) {
                     focus_row(app, ui, at, false);
                 }
             }
-            Nav::Right if row.parent && !row.open => crate::tree_rows::set_open(app, row.id, true, false),
+            Nav::Right if row.parent && !row.open => {
+                crate::tree_rows::set_open(app, row.id, true, false);
+                app.tree_focus = Some(row.id);
+            }
             Nav::Right => {
                 if rows.get(index + 1).is_some_and(|next| next.depth > row.depth) {
                     focus_row(app, ui, index + 1, false);

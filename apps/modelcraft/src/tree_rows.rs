@@ -46,6 +46,12 @@ impl Column {
         }
     }
 
+    /// The header's accessible name: the column's name, told apart from the controls of the same
+    /// name elsewhere (the Basic page's "In renders" switch).
+    pub fn header_name(self) -> String {
+        crate::tlf!("{column} column", column = self.label())
+    }
+
     /// What the column switches, for the header's and the cells' tooltips.
     pub fn tip(self) -> String {
         match self {
@@ -216,7 +222,7 @@ pub fn header(ui: &mut egui::Ui) {
         stripe(ui, None);
         for column in COLUMNS {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(CELL, CELL), egui::Sense::hover());
-            let label = column.label();
+            let label = column.header_name();
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, &label));
             let resp = resp.on_hover_text(column.tip());
             let col = if resp.hovered() { theme::text() } else { theme::text_dim() };
