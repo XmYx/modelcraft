@@ -136,13 +136,13 @@ fn org(app: &mut ModelApp, c: OrganizeCommand) {
     app.run(Command::Organize(c));
 }
 
-/// The Basic page of object `id`. It shows when its tab is chosen, not under All: everything on
-/// it is also in the tree, the header and Organization, and All keeps the long scroll short.
+/// The Basic page of object `id`: open when its tab is chosen; under All the first section,
+/// closed at first (everything on it is also in the tree, the header and Organization, so the
+/// long scroll stays short until it is opened).
 pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    if app.props_pages.all() {
-        return;
-    }
-    crate::theme::Section::new(tl!("Basic")).open(Some(true)).show(ui, |ui| {
+    let section = crate::theme::Section::new(tl!("Basic")).id_salt("basic-page");
+    let section = if app.props_pages.all() { section.default_open(false) } else { section.open(Some(true)) };
+    section.show(ui, |ui| {
         // Name: typed into a draft, renamed when the field is left.
         ui.horizontal(|ui| {
             ui.label(tl!("Name"));

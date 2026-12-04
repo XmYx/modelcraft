@@ -289,6 +289,8 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 #[cfg(test)]
+mod properties_pass_ui_tests;
+#[cfg(test)]
 mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
 #[cfg(test)]
