@@ -1,0 +1,5 @@
+- The Scene panel's tree opens and closes: click the arrow before a parent, or press Left and Right; Shift-click an arrow for the whole branch.
+- Shift-click or Shift+Up and Down select a range of rows.
+- Rename an object in its row: press F2, double-click the name, or click the selected name again.
+- The Visible, Locked, Reference only and In renders columns have a header, and dragging down a column sets every row you cross, as one undo step.
+- A layer's colour shows as a stripe on its objects' rows; pick the colour in the Layers window.

@@ -460,7 +460,10 @@ mod tree_menu;
 #[cfg(test)]
 mod tree_menu_tests;
 #[cfg(test)]
+mod tree_pass_ui_tests;
+#[cfg(test)]
 mod tree_row_tests;
+mod tree_rows;
 #[cfg(test)]
 mod ui_pass_tests;
 #[cfg(test)]
