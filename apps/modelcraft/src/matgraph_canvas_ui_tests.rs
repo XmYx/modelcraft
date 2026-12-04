@@ -167,7 +167,7 @@ fn the_surface_node_cannot_be_removed_but_others_can() {
 }
 
 #[test]
-fn esc_cancels_a_link_first_and_then_closes_the_window() {
+fn esc_cancels_a_link_first_and_then_leaves_the_pane() {
     let (mut h, _cube) = open_canvas();
     add_from_browser(&mut h, "Number");
     focus(&mut h, Role::Button, "Out output of Number, 0 links");
@@ -175,9 +175,11 @@ fn esc_cancels_a_link_first_and_then_closes_the_window() {
     assert!(h.state().materials.canvas.pending.is_some());
     key(&mut h, Key::Escape);
     assert!(h.state().materials.canvas.pending.is_none(), "Esc cancelled the link");
-    assert!(h.state().materials.open, "and left the window open");
+    assert!(h.state().materials.open, "and left the pane open");
+    assert!(h.ctx.memory(|m| m.focused()).is_some(), "the focus stayed on the port");
     key(&mut h, Key::Escape);
-    assert!(!h.state().materials.open, "a second Esc closes it");
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "a second Esc takes the focus off the pane");
+    assert!(h.state().materials.open, "and the pane stays in the workspace");
 }
 
 #[test]
