@@ -163,11 +163,11 @@ fn the_inspector_shows_the_selection_and_hides_from_its_toggle() {
     h.get_by_label("All of them: Number");
     // The toggle on the toolbar is a selected button; Space hides the inspector, again shows it.
     let toggle = h.get_by_role_and_label(Role::Button, "Node Inspector");
-    assert_eq!(toggle.accesskit_node().is_selected(), Some(true));
+    assert_eq!(toggle.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     press_on(&mut h, Role::Button, "Node Inspector", Key::Space);
     assert!(!h.state().node_panes.inspector);
     assert!(h.query_by_role_and_label(Role::Heading, "Inspector").is_none(), "hidden");
-    assert_eq!(h.get_by_role_and_label(Role::Button, "Node Inspector").accesskit_node().is_selected(), Some(false));
+    assert_eq!(h.get_by_role_and_label(Role::Button, "Node Inspector").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
     palette(&mut h, "Node Inspector");
     assert!(h.state().node_panes.inspector, "the palette shows it again");
     h.get_by_role_and_label(Role::Heading, "Inspector");
