@@ -122,6 +122,12 @@ pub struct Animation {
     /// Motion clips and the strips that place them on the timeline ([`crate::clips`]).
     #[serde(default, skip_serializing_if = "crate::clips::Clips::is_empty")]
     pub clips: crate::clips::Clips,
+    /// Named frames on the timeline ([`crate::markers`]).
+    #[serde(default, skip_serializing_if = "crate::markers::Markers::is_empty")]
+    pub markers: crate::markers::Markers,
+    /// The In and Out frames playback keeps to while set ([`crate::markers::PreviewRange`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::markers::PreviewRange>,
 }
 
 impl Animation {
@@ -358,6 +364,8 @@ impl Animation {
         }
         self.time = self.time.sanitized();
         self.frame = clamp_frame(self.frame);
+        self.markers.repair();
+        self.preview = self.preview.and_then(|p| p.repaired());
         self.layers.truncate(MAX_LAYERS);
         let mut ids = std::collections::HashSet::new();
         self.layers.retain(|l| l.id != BASE_LAYER && ids.insert(l.id));

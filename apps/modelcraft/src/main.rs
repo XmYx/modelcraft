@@ -182,6 +182,7 @@ mod links_ui;
 mod links_ui_tests;
 #[cfg(test)]
 mod live_detail_ui_tests;
+mod markers_ui;
 mod material_editor;
 #[cfg(test)]
 mod material_editor_tests;

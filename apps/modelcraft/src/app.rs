@@ -1682,6 +1682,7 @@ impl ModelApp {
         crate::keys::dialog(self, ui);
         crate::panels::dialogs(self, &ctx);
         crate::prefs_ui::show(self, &ctx);
+        crate::markers_ui::dialog(self, &ctx);
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);

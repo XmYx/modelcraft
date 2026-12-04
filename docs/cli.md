@@ -317,6 +317,10 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `set_auto_key` | `on` |
 | `set_sound` | `path?` (a sound file to link; needed when there is none), `start?` (the scene frame its first sample plays at), `gain?` (0–2), `mute?` |
 | `remove_sound` | — |
+| `set_preview_range` | `start?`, `end?` (the In and Out frames playback keeps to; the other end stays or is the scene's range; neither clears it) |
+| `add_marker` | `frame?` (the current frame when left out), `name?` (at most 200 characters), `color?` (0–7); a scene holds at most 4,096 markers |
+| `edit_marker` | `id`, `frame?`, `name?`, `color?` |
+| `remove_marker` | `id` |
 
 ```
 $ printf '%s\n' '{"cmd":"add_primitive","kind":"cube"}' \

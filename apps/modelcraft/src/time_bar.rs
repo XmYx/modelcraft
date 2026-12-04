@@ -24,6 +24,8 @@ pub struct TimeBar {
     pub collected: u64,
     /// The transport's saved choices (the buttons it shows).
     pub prefs: crate::transport::TransportPrefs,
+    /// The marker open in the Edit Marker dialog.
+    pub marker_edit: Option<crate::markers_ui::MarkerEdit>,
 }
 
 struct KeyCache {
