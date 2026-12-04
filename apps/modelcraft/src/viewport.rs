@@ -209,21 +209,12 @@ fn bench_tick(app: &mut ModelApp) {
 }
 
 fn view_label(app: &ModelApp, i: usize) -> String {
-    let v = &app.views[i];
+    let view = crate::view_header::view_name(app, i);
     let objects = app.doc.scene.len();
     let sel = app.active().and_then(|id| app.doc.scene.get(id)).map(|o| o.name.clone());
     match sel {
-        Some(name) => crate::tlf!("Viewport, {view}: {count} objects, {name} selected", view = preset_label(v.preset), count = objects, name = name),
-        None => crate::tlf!("Viewport, {view}: {count} objects, nothing selected", view = preset_label(v.preset), count = objects),
-    }
-}
-
-fn preset_label(p: ViewPreset) -> String {
-    match p {
-        ViewPreset::Perspective => tl!("Perspective"),
-        ViewPreset::Front => tl!("Front"),
-        ViewPreset::Right => tl!("Right"),
-        ViewPreset::Top => tl!("Top"),
+        Some(name) => crate::tlf!("Viewport, {view}: {count} objects, {name} selected", view = view, count = objects, name = name),
+        None => crate::tlf!("Viewport, {view}: {count} objects, nothing selected", view = view, count = objects),
     }
 }
 

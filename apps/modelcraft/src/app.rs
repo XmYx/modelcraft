@@ -1011,6 +1011,7 @@ impl ModelApp {
             Sculpt(a) => crate::sculpt_groups_ui::act(self, ctx, a),
             Uv(a) => crate::uv_ui::act(self, a),
             ViewExtra(a) => crate::view_extras::act(self, a),
+            ViewSetting(c) => crate::view_header::run(self, c),
             Delete => {
                 // Selected spline points go first; with none selected it deletes objects as before.
                 if crate::spline_pen::delete_points(self) {

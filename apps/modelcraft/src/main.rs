@@ -484,6 +484,8 @@ mod view_header_tests;
 mod view_look_tests;
 mod view_menu;
 #[cfg(test)]
+mod view_pass2_ui_tests;
+#[cfg(test)]
 mod view_pass_ui_tests;
 mod viewport;
 mod volume_ui;

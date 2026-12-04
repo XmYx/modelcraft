@@ -28,10 +28,10 @@ fn a_saved_view_is_kept_and_gone_back_to_by_keyboard() {
     assert_eq!(h.state().doc.scene.views.len(), 1);
     assert_eq!(h.state().doc.scene.views[0].name, "View 1");
     assert_eq!(h.state().doc.undo.len(), steps + 1, "saving is one undo step");
-    // Move away, then go back from the view's own View menu.
+    // Move away, then go back from the menu under the view's name.
     h.state_mut().views[0].camera.yaw += 1.0;
     h.state_mut().views[0].camera.distance *= 2.0;
-    press(&mut h, "View menu of the Perspective view", Key::Enter);
+    press(&mut h, "Perspective view menu", Key::Enter);
     h.get_by_role_and_label(Role::Button, "Go to saved view View 1").focus();
     h.run();
     h.key_press(Key::Enter);
@@ -50,7 +50,7 @@ fn a_saved_view_is_removed_and_the_removal_undone() {
     palette(&mut h, "Save View");
     let names: Vec<_> = h.state().doc.scene.views.iter().map(|v| v.name.clone()).collect();
     assert_eq!(names, ["View 1", "View 2"]);
-    h.get_by_label("View menu of the Perspective view").click();
+    h.get_by_label("Perspective view menu").click();
     h.run();
     h.run();
     h.get_by_label("Remove Saved View").click();
