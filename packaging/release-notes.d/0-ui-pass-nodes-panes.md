@@ -1,0 +1,4 @@
+- Scene Nodes, Attribute Nodes and Material Nodes are now panels: dock them beside or under the view, tab them together, or float them; they keep their place in each workspace.
+- A new Nodes workspace (Ctrl+7) puts the three node editors under the view, with the scene on the left and Properties on the right.
+- Each node editor has a toolbar and an inspector beside the canvas: the selected node's settings live there instead of above the canvas, and the inspector can be hidden or widened (its width is remembered).
+- Esc in a node editor now leaves the editor instead of closing it.

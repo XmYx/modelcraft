@@ -30,6 +30,7 @@ pub mod generator;
 pub mod hair;
 pub mod links;
 pub mod liquid_surface;
+pub mod markers;
 pub mod muscle;
 pub mod nurbs_object;
 pub mod nurbs_stitch;
@@ -1481,6 +1482,10 @@ pub struct Object {
     /// [`generator::boolean_parts`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bool_role: Option<modelcraft_ops::boolean::BoolOp>,
+    /// Where the object's node sits in Scene Nodes, in canvas units (layout only; `None` lets the
+    /// editor place it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_pos: Option<[f32; 2]>,
     /// Bumped on every change; the evaluator's cache key. Not saved.
     #[serde(skip)]
     pub rev: u64,
@@ -1793,6 +1798,14 @@ impl Scene {
         id
     }
 
+    /// Put the object's node in Scene Nodes. Layout only: the object's revision stays, so no
+    /// cached mesh is made again.
+    pub fn set_node_pos(&mut self, id: ObjectId, pos: Option<[f32; 2]>) -> Result<(), SceneError> {
+        let o = self.object_mut(id).ok_or(SceneError::NoObject(id))?;
+        o.node_pos = pos;
+        Ok(())
+    }
+
     /// Mutable access; bumps the object's revision (and so invalidates its cached meshes).
     pub fn edit(&mut self, id: ObjectId) -> Result<&mut Object, SceneError> {
         let rev = next_rev();
@@ -1828,6 +1841,7 @@ impl Scene {
             link: None,
             surface_materials: Vec::new(),
             bool_role: None,
+            node_pos: None,
             rev: next_rev(),
         });
         // Adding at the end keeps a complete index complete.

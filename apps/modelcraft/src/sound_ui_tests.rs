@@ -76,6 +76,15 @@ fn harness(path: &std::path::Path) -> Harness<'static, ModelApp> {
     h
 }
 
+/// Open the Animation pane's options menu by keyboard.
+fn options_menu(h: &mut Harness<'static, ModelApp>) {
+    h.get_by_role_and_label(Role::Button, "Panel options: Animation").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
 fn temp_wav(name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("mc-sound-ui-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -98,20 +107,29 @@ fn a_linked_sound_shows_its_waveform_and_is_muted_and_removed_by_keyboard() {
         assert!(p.playing && p.stop_at.is_some(), "a stepped frame plays");
         assert!((p.pos - 5.0 / 24.0).abs() < 1e-9);
     }
-    h.get_by_role_and_label(Role::CheckBox, "Mute Sound").focus();
+    // Mute is the speaker toggle on the Animation pane's toolbar, and in its options menu.
+    h.get_by_role_and_label(Role::Button, "Sound").focus();
     h.run();
-    h.key_press(Key::Space);
+    h.key_press(Key::Enter);
     h.run();
     h.run();
     assert!(h.state().doc.scene.anim.sound.as_ref().unwrap().mute);
     h.get_by_label("Sound tone.wav from frame 0, muted");
+    options_menu(&mut h);
+    h.get_by_role_and_label(Role::CheckBox, "Mute Sound");
+    h.get_by_role_and_label(Role::SpinButton, "Sound gain").set_value_accesskit(0.5);
+    h.run();
+    assert_eq!(h.state().doc.scene.anim.sound.as_ref().map(|s| s.gain), Some(0.5));
     h.get_by_role_and_label(Role::Button, "Remove Sound").focus();
     h.run();
     h.key_press(Key::Enter);
     h.run();
     h.run();
     assert!(h.state().doc.scene.anim.sound.is_none());
+    options_menu(&mut h);
     h.get_by_role_and_label(Role::Button, "Add Sound…");
+    h.key_press(Key::Escape);
+    h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();

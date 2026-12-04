@@ -57,6 +57,17 @@ impl TimeSettings {
     }
 }
 
+/// The entry of [`SPEEDS`] nearest to `s` (on a log scale).
+fn nearest_speed(s: f64) -> f64 {
+    let mut best: f64 = 1.0;
+    for c in SPEEDS {
+        if (c.ln() - s.ln()).abs() < (best.ln() - s.ln()).abs() {
+            best = c;
+        }
+    }
+    best
+}
+
 /// A finite frame within ±[`MAX_FRAME`] (0 for a non-finite input).
 pub fn clamp_frame(frame: f64) -> f64 {
     if frame.is_finite() { frame.clamp(-MAX_FRAME, MAX_FRAME) } else { 0.0 }
@@ -75,7 +86,11 @@ pub enum LoopMode {
     PingPong,
 }
 
-/// Playback state. [`Playback::advance`] moves a frame by elapsed wall-clock time.
+/// The playback speeds offered, as multiples of the scene's frame rate.
+pub const SPEEDS: [f64; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
+
+/// Playback state. [`Playback::advance`] moves a frame by elapsed wall-clock time, or by one
+/// frame a pass in [`Playback::every_frame`] mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Playback {
     pub playing: bool,
@@ -84,30 +99,69 @@ pub struct Playback {
     pub mode: LoopMode,
     /// Show whole frames only (the usual way to play keyed animation).
     pub whole_frames: bool,
+    /// Every pass shows the next frame (or the previous one backwards), never skipping, however
+    /// long a frame took to draw; off, playback keeps to the clock and skips frames to keep up.
+    pub every_frame: bool,
     /// Time not yet turned into a whole frame.
     carry: f64,
+    /// The frame playback started from, which Stop returns to.
+    started_at: Option<f64>,
 }
 
 impl Default for Playback {
     fn default() -> Self {
-        Playback { playing: false, rate: 1.0, mode: LoopMode::Loop, whole_frames: true, carry: 0.0 }
+        Playback { playing: false, rate: 1.0, mode: LoopMode::Loop, whole_frames: true, every_frame: false, carry: 0.0, started_at: None }
     }
 }
 
 impl Playback {
+    /// Play forwards at the current speed.
     pub fn play(&mut self) {
         self.playing = true;
         self.carry = 0.0;
-        if self.rate == 0.0 || !self.rate.is_finite() {
-            self.rate = 1.0;
-        }
+        self.rate = self.speed();
     }
+    /// Play backwards at the current speed.
+    pub fn play_backwards(&mut self) {
+        self.play();
+        self.rate = -self.rate;
+    }
+    /// Pause: the playhead stays where it is.
     pub fn stop(&mut self) {
         self.playing = false;
         self.carry = 0.0;
     }
     pub fn toggle(&mut self) {
         if self.playing { self.stop() } else { self.play() }
+    }
+    /// Remember `frame` as where playback started, for [`Playback::stop_and_return`].
+    pub fn start_from(&mut self, frame: f64) {
+        self.started_at = Some(clamp_frame(frame));
+    }
+    /// Stop, and give the frame playback started from (if it was recorded) to go back to.
+    pub fn stop_and_return(&mut self) -> Option<f64> {
+        self.stop();
+        self.started_at.take()
+    }
+    /// Playing backwards.
+    pub fn backwards(&self) -> bool {
+        self.rate < 0.0
+    }
+    /// The speed: the magnitude of the rate, one of [`SPEEDS`] (1 for a broken rate).
+    pub fn speed(&self) -> f64 {
+        let m = self.rate.abs();
+        if m.is_finite() && m > 0.0 { nearest_speed(m) } else { 1.0 }
+    }
+    /// Set the speed (snapped to [`SPEEDS`]), keeping the direction.
+    pub fn set_speed(&mut self, speed: f64) {
+        let s = if speed.is_finite() && speed > 0.0 { nearest_speed(speed) } else { 1.0 };
+        self.rate = if self.backwards() { -s } else { s };
+    }
+    /// The next speed up or down the list (`steps` places, clamped at its ends).
+    pub fn step_speed(&mut self, steps: i32) {
+        let i = SPEEDS.iter().position(|s| *s == self.speed()).unwrap_or(2) as i64 + i64::from(steps);
+        let i = i.clamp(0, SPEEDS.len() as i64 - 1) as usize;
+        self.set_speed(SPEEDS.get(i).copied().unwrap_or(1.0));
     }
 
     /// The frame after `dt` seconds of playback from `frame`. Stops itself at the end of the
@@ -124,7 +178,10 @@ impl Playback {
             return time.start;
         }
         let mut step = dt * time.fps * self.rate + self.carry;
-        if self.whole_frames {
+        if self.every_frame {
+            self.carry = 0.0;
+            step = if self.rate < 0.0 { -1.0 } else { 1.0 };
+        } else if self.whole_frames {
             let whole = step.trunc();
             self.carry = step - whole;
             step = whole;
@@ -204,6 +261,64 @@ mod tests {
         assert!((f - 24.0).abs() <= 1.0, "{f}");
         p.whole_frames = false;
         assert!((p.advance(10.0, 0.01, &time) - 10.24).abs() < 1e-9);
+    }
+
+    #[test]
+    fn every_frame_steps_one_frame_a_pass_whatever_the_time() {
+        let time = TimeSettings { fps: 24.0, start: 0.0, end: 100.0 };
+        let mut p = Playback { every_frame: true, ..Playback::default() };
+        p.play();
+        // A slow pass (half a second) and a fast one each show exactly the next frame.
+        assert_eq!(p.advance(10.0, 0.5, &time), 11.0);
+        assert_eq!(p.advance(11.0, 0.001, &time), 12.0);
+        // Backwards one frame a pass; a zero or broken time step shows nothing new.
+        p.play_backwards();
+        assert_eq!(p.advance(12.0, 3.0, &time), 11.0);
+        assert_eq!(p.advance(11.0, 0.0, &time), 11.0);
+        assert_eq!(p.advance(11.0, f64::NAN, &time), 11.0);
+        // Loop modes still apply at the ends.
+        assert_eq!(p.advance(0.0, 0.1, &time), 100.0);
+        p.mode = LoopMode::Once;
+        assert_eq!(p.advance(0.0, 0.1, &time), 0.0);
+        assert!(!p.playing, "stops at the start when playing backwards once");
+    }
+
+    #[test]
+    fn play_backwards_speed_and_stop_return() {
+        let time = TimeSettings { fps: 10.0, start: 0.0, end: 100.0 };
+        let mut p = Playback::default();
+        p.play_backwards();
+        assert!(p.backwards() && p.playing);
+        assert_eq!(p.advance(50.0, 1.0, &time), 40.0);
+        // Play always plays forwards, at the same speed.
+        p.set_speed(2.0);
+        assert_eq!(p.rate, -2.0);
+        p.play();
+        assert_eq!(p.rate, 2.0);
+        assert_eq!(p.advance(50.0, 1.0, &time), 70.0);
+        // Speeds snap to the list and stop at its ends.
+        p.set_speed(3.1);
+        assert_eq!(p.speed(), 4.0);
+        p.step_speed(1);
+        assert_eq!(p.speed(), 4.0);
+        for _ in 0..10 {
+            p.step_speed(-1);
+        }
+        assert_eq!(p.speed(), 0.25);
+        p.set_speed(f64::NAN);
+        assert_eq!(p.speed(), 1.0);
+        p.rate = f64::INFINITY;
+        assert_eq!(p.speed(), 1.0);
+        // Stop returns to where playback started; Pause does not forget it, a second Stop has
+        // nothing to return to.
+        p.start_from(12.0);
+        p.play();
+        p.stop();
+        assert_eq!(p.stop_and_return(), Some(12.0));
+        assert!(!p.playing);
+        assert_eq!(p.stop_and_return(), None);
+        p.start_from(f64::NAN);
+        assert_eq!(p.stop_and_return(), Some(0.0));
     }
 
     #[test]

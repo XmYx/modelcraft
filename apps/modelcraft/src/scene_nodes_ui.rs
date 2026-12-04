@@ -4,30 +4,31 @@
 //! object's Children to another's Parent puts the second under the first. Linking, unlinking,
 //! adding (primitives and groups, from the node browser) and removing are the scene's own
 //! commands (`reparent`, `add_primitive`, `add_group`, `delete`), so each is one undo step and is
-//! journaled. Where a node sits on the canvas is the window's view only, like the pan and zoom.
+//! journaled. Where a node sits on the canvas is the pane's view only, like the pan and zoom.
 
 use std::collections::{HashMap, HashSet};
 
-use modelcraft_engine::Command;
 use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
+use modelcraft_engine::{Command, OrganizeCommand};
 
 use crate::actions::{Action, PRIMITIVES};
 use crate::app::ModelApp;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Category, Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, PortType};
 
 /// Most objects the window shows as nodes.
 pub const MAX_SCENE_NODES: usize = 256;
 const SALT: &str = "scene-nodes";
 
-/// The window's state.
+/// The pane's state.
 #[derive(Default)]
 pub struct SceneNodesUi {
+    /// Whether the pane is in the workspace's arrangement (kept by `crate::node_panes::sync`).
     pub open: bool,
     pub editor: NodeEditor,
     /// Where each object's node sits (view only).
     pub positions: HashMap<ObjectId, [f32; 2]>,
-    /// Whether the keyboard focus was in the window last frame (egui drops it on Esc before
-    /// the app sees the key).
+    /// Whether the keyboard focus was in the pane last frame (egui drops it on Esc before the
+    /// app sees the key).
     had_focus: bool,
     /// Objects copied on the canvas; a paste duplicates the ones that still exist.
     pub clip: Vec<ObjectId>,
@@ -71,13 +72,22 @@ impl GraphSource for SceneGraph<'_> {
             .objects()
             .iter()
             .take(MAX_SCENE_NODES)
-            .map(|o| NodeInfo {
-                id: o.id.0,
-                title: o.name.clone(),
-                kind: kind_text(&o.kind),
-                inputs: vec![tl!("Parent")],
-                outputs: vec![tl!("Children")],
-                pos: self.positions.get(&o.id).copied(),
+            .map(|o| {
+                // The header colour groups the kinds as the Scene panel's View filter does.
+                let group = crate::tree_menu::kind_of(&o.kind);
+                NodeInfo {
+                    id: o.id.0,
+                    title: o.name.clone(),
+                    kind: kind_text(&o.kind),
+                    inputs: vec![tl!("Parent")],
+                    outputs: vec![tl!("Children")],
+                    // Its saved place, or where the pane first put it.
+                    pos: o.node_pos.or_else(|| self.positions.get(&o.id).copied()),
+                    category: (group != crate::tree_menu::Kind::Other).then(|| Category { name: group.label(), colour: group as usize }),
+                    input_types: vec![PortType::Object],
+                    output_types: vec![PortType::Object],
+                    ..Default::default()
+                }
             })
             .collect()
     }
@@ -102,6 +112,14 @@ impl GraphSource for SceneGraph<'_> {
         self.clip.iter().any(|id| self.scene.get(*id).is_some())
     }
 
+    fn why_not(&self, l: &Link) -> Option<String> {
+        if self.can_link(l) {
+            return None;
+        }
+        let name = |id: u64| self.scene.get(ObjectId(id)).map(|o| o.name.clone()).unwrap_or_default();
+        Some(crate::tlf!("{child} cannot go under {parent}: {parent} is inside it", child = name(l.to), parent = name(l.from)))
+    }
+
     /// A paste duplicates objects that exist, so a cut one could not come back.
     fn can_cut(&self) -> bool {
         false
@@ -115,41 +133,23 @@ impl GraphSource for SceneGraph<'_> {
     }
 }
 
-/// Open or close the window; opening puts the focus on its canvas.
+/// Show the Scene Nodes pane and put the focus on its canvas.
 pub fn toggle(app: &mut ModelApp) {
-    let s = &mut app.scene_nodes;
-    s.open = !s.open;
-    if s.open {
-        s.editor.focus(Part::Canvas);
-    }
+    crate::node_panes::show_pane(app, crate::node_panes::Host::Scene);
 }
 
-/// Esc closes the window when its canvas or a node has the focus and the editor does not want
-/// the key itself (a link being made, the browser open).
+/// Esc in the pane, when the canvas does not want the key itself (a link being made, the browser
+/// open), stops there; the pane stays.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let s = &mut app.scene_nodes;
-    if !s.open || s.editor.wants_escape() {
-        return false;
-    }
-    if s.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        s.open = false;
-        s.had_focus = false;
-        return true;
-    }
-    false
+    s.open && crate::node_panes::escape(&mut s.had_focus, s.editor.wants_escape(), ctx)
 }
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
-    if !app.scene_nodes.open {
-        return;
-    }
-    let mut open = true;
-    let mut edits = Vec::new();
-    egui::Window::new(tl!("Scene Nodes")).id(egui::Id::unique("scene-nodes")).open(&mut open).default_size([760.0, 480.0]).show(ctx, |ui| {
-        let count = app.doc.scene.objects().len();
-        if count > MAX_SCENE_NODES {
-            ui.label(crate::tlf!("Showing the first {n} of {count} objects.", n = MAX_SCENE_NODES, count = count));
-        }
+/// The pane's body: the toolbar and the canvas.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
+    let count = app.doc.scene.objects().len();
+    {
         let s = &mut app.scene_nodes;
         // Forget the places of objects that are gone (deleted, or undone away).
         if s.positions.len() > count.min(MAX_SCENE_NODES) || s.positions.keys().any(|id| app.doc.scene.get(*id).is_none()) {
@@ -164,24 +164,54 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 s.positions.entry(ObjectId(id)).or_insert(p);
             }
         }
-        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
-        edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
-        let layer = ui.layer_id();
-        s.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-    });
-    if !open {
-        app.scene_nodes.open = false;
     }
-    // One action of the editor (removing a selection) is one undo step.
+    let (nodes, links) = {
+        let s = &app.scene_nodes;
+        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
+        (graph.nodes().len(), graph.links().len())
+    };
+    crate::node_panes::toolbar(app, ui, crate::node_panes::Host::Scene, nodes, links);
+    if count > MAX_SCENE_NODES {
+        ui.label(crate::tlf!("Showing the first {n} of {count} objects.", n = MAX_SCENE_NODES, count = count));
+    }
+    let s = &mut app.scene_nodes;
+    let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
+    let edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
+    s.had_focus = crate::node_panes::focus_within(ui, area);
+    // One action of the editor (removing a selection, cutting wires, putting a node on a wire)
+    // is one undo step.
     let mut removed = Vec::new();
+    let mut parents = Vec::new();
+    let mut places = Vec::new();
     for e in edits {
         match e {
             Edit::Remove(id) => removed.push(ObjectId(id)),
+            Edit::Link(l) => parents.push(Command::Reparent { id: ObjectId(l.to), parent: Some(ObjectId(l.from)) }),
+            Edit::Unlink { to, .. } => parents.push(Command::Reparent { id: ObjectId(to), parent: None }),
+            // Moves are saved on the objects: one organize command for the whole action.
+            Edit::Move { node, pos } => {
+                app.scene_nodes.positions.insert(ObjectId(node), pos);
+                places.push((ObjectId(node), pos));
+            }
             e => apply(app, e),
         }
     }
+    if !places.is_empty() {
+        app.run(Command::Organize(OrganizeCommand::PlaceNodes { places }));
+    }
     if !removed.is_empty() {
         app.run(Command::Delete { ids: removed });
+    }
+    match parents.len() {
+        0 => {}
+        1 => {
+            if let Some(c) = parents.pop() {
+                app.run(c);
+            }
+        }
+        _ => {
+            app.run(Command::Batch { label: Some(tl!("Change parents")), commands: parents });
+        }
     }
 }
 
@@ -218,12 +248,32 @@ fn duplicate(app: &mut ModelApp, ids: &[ObjectId], at: Option<[f32; 2]>) {
 /// Apply one editor edit as a scene command.
 fn apply(app: &mut ModelApp, e: Edit) {
     match e {
+        // The object and its node's place in one step.
         Edit::Add { kind, pos } => {
+            let new = ObjectId(app.doc.scene.fresh_id_peek());
             let cmd = if kind == "group" { Command::AddGroup { name: None } } else { Command::AddPrimitive { kind, name: None, parent: None } };
-            let before: HashSet<ObjectId> = app.doc.scene.objects().iter().map(|o| o.id).collect();
-            app.run(cmd);
-            if let Some(new) = app.doc.scene.objects().iter().map(|o| o.id).find(|id| !before.contains(id)) {
+            let place = Command::Organize(OrganizeCommand::PlaceNodes { places: vec![(new, pos)] });
+            app.run(Command::Batch { label: Some(tl!("Add object")), commands: vec![cmd, place] });
+            if app.doc.scene.get(new).is_some() {
                 app.scene_nodes.positions.insert(new, pos);
+            }
+        }
+        // A new object under the wire's object, and over the object the wire went to, in one step.
+        Edit::AddLinked { kind, pos, from, into } => {
+            let new = ObjectId(app.doc.scene.fresh_id_peek());
+            let add = if kind == "group" { Command::AddGroup { name: None } } else { Command::AddPrimitive { kind, name: None, parent: None } };
+            let mut commands = vec![add];
+            if let Some((f, _)) = from {
+                commands.push(Command::Reparent { id: new, parent: Some(ObjectId(f)) });
+            }
+            if let Some((t, _)) = into {
+                commands.push(Command::Reparent { id: ObjectId(t), parent: Some(new) });
+            }
+            commands.push(Command::Organize(OrganizeCommand::PlaceNodes { places: vec![(new, pos)] }));
+            app.run(Command::Batch { label: Some(tl!("Add linked object")), commands });
+            if app.doc.scene.get(new).is_some() {
+                app.scene_nodes.positions.insert(new, pos);
+                app.scene_nodes.editor.selected = Some(new.0);
             }
         }
         Edit::Remove(id) => {
@@ -236,8 +286,16 @@ fn apply(app: &mut ModelApp, e: Edit) {
             commands.extend(ids.into_iter().map(|id| Command::Reparent { id: ObjectId(id), parent: Some(group) }));
             app.run(Command::Batch { label: Some(tl!("Group objects")), commands });
         }
-        // Scene Nodes shows no frames (`groups` is empty), so these never come.
-        Edit::Ungroup(_) | Edit::Collapse { .. } | Edit::RenameGroup { .. } => {}
+        // Scene Nodes shows no frames (`groups` is empty) and keeps no layout tools
+        // (`layout_tools` is false), so these never come.
+        Edit::Ungroup(_)
+        | Edit::Collapse { .. }
+        | Edit::RenameGroup { .. }
+        | Edit::Look { .. }
+        | Edit::Note(_)
+        | Edit::RemoveNote(_)
+        | Edit::Reroute { .. }
+        | Edit::Mute { .. } => {}
         Edit::Copy(ids) => app.scene_nodes.clip = ids.into_iter().map(ObjectId).collect(),
         Edit::Paste { pos } => {
             let clip = app.scene_nodes.clip.clone();

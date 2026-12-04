@@ -33,6 +33,12 @@ pub struct Prefs {
     pub show_axes: bool,
     pub show_wire: bool,
     pub show_patches: bool,
+    /// The tool rail at the window's left edge.
+    pub tool_rail: bool,
+    /// The mouse wheel zooms towards the pointer.
+    pub zoom_to_pointer: bool,
+    /// What rotate and scale turn around: "active", "centre" or "each".
+    pub pivot: String,
     /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
     pub gpu_subdivision: bool,
     pub unit: crate::prefs_ui::Unit,
@@ -44,6 +50,10 @@ pub struct Prefs {
     pub asset_folders: Vec<String>,
     /// ModelCraft's own theme or mode over the suite's; `None` follows the suite.
     pub appearance: Option<craft_theme::AppChoice>,
+    /// The transport under the view: the buttons it shows.
+    pub transport: crate::transport::TransportPrefs,
+    /// The width of the node panes' inspector, in points.
+    pub node_inspector_width: f32,
 }
 
 impl Default for Prefs {
@@ -66,12 +76,17 @@ impl Default for Prefs {
             show_axes: true,
             show_wire: true,
             show_patches: false,
+            tool_rail: true,
+            zoom_to_pointer: true,
+            pivot: "active".into(),
             gpu_subdivision: true,
             unit: Default::default(),
             language: None,
             shortcuts: Default::default(),
             asset_folders: Vec::new(),
             appearance: None,
+            transport: Default::default(),
+            node_inspector_width: crate::node_panes::INSPECTOR_WIDTH,
         }
     }
 }

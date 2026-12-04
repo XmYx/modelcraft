@@ -39,6 +39,10 @@ pub fn tool_hint(app: &ModelApp, tool: Tool) -> String {
         Tool::Rotate => {
             crate::tlf!("Rotate: drag a handle to turn around its axis; Ctrl switches snapping; {numbers} types the angles", numbers = numbers)
         }
+        Tool::Transform => crate::tlf!(
+            "Transform: drag an arrow to move, a ring to rotate, a square end to scale, the centre to move freely; Ctrl switches snapping; {numbers} types the numbers",
+            numbers = numbers
+        ),
         Tool::Scale => crate::tlf!(
             "Scale: drag a handle to scale along its axis or the centre to scale evenly; Ctrl switches snapping; {numbers} types the sizes",
             numbers = numbers
