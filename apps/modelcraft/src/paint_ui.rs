@@ -405,10 +405,9 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
             }
         }
     });
-    // The last colours chosen (once the pointer is up and no number is being typed, so a drag
-    // across the square or a typed value counts once).
+    // The last colours chosen (once the pointer is up, so a drag across the square counts once).
     let now = [p.rgba[0], p.rgba[1], p.rgba[2]];
-    if !ui.input(|i| i.pointer.any_down()) && !ui.ctx().egui_wants_keyboard_input() {
+    if !ui.input(|i| i.pointer.any_down()) {
         remember(&mut p.recent, now);
     }
     let recent: Vec<[u8; 3]> = p.recent.iter().skip(1).copied().collect();
