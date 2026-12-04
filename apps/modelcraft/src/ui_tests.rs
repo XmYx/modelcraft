@@ -357,7 +357,10 @@ fn brush_presets_stroke_modes_and_new_brushes_by_keyboard() {
     assert_eq!(h.state().brush.kind, BrushKind::SurfaceGrab);
     // A built-in preset sets the brush, its curve and its stroke mode; the radius stays.
     let radius = h.state().brush.radius;
-    h.get_by_label("Hard edge, brush preset").click();
+    // By keyboard: the presets sit below the brush tiles, out of the pane's view.
+    h.get_by_label("Hard edge, brush preset").focus();
+    h.run();
+    h.key_press(Key::Enter);
     h.run();
     let b = h.state().brush.clone();
     assert_eq!((b.kind, b.radius), (BrushKind::Gouge, radius));
@@ -394,7 +397,9 @@ fn brush_presets_stroke_modes_and_new_brushes_by_keyboard() {
     assert_eq!(h.state().user_presets[0].brush.stroke, StrokeMode::Drag);
     h.key_press(Key::D);
     h.run();
-    h.get_by_label("Rock chips, your brush preset").click();
+    h.get_by_label("Rock chips, your brush preset").focus();
+    h.run();
+    h.key_press(Key::Enter);
     h.run();
     assert_eq!(h.state().brush.kind, BrushKind::Gouge);
     h.get_by_label("Rock chips, your brush preset").focus();
