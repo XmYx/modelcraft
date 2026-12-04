@@ -162,6 +162,8 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Layer colour; Collapse, Expand (scene tree rows) | display-layer colour chips and outliner disclosure | Generic words | Use |
 | Move Up, Move Down, Move Out, Move Under Previous (scene tree) | reordering and re-parenting outliner items from the keyboard | Generic words | Use |
 | Copy Tag, Cut Tag, Paste Tag, Add Tag, Move Left, Move Right; Visible to Camera, In Reflections, Casts Shadows, Matte (Render tag menu) | tag clipboard and tag switches in an object manager | Generic words | Use |
+| Object Tags (Properties section) | the tag list of an attribute manager | Generic words | Use |
+| Surface materials, Formulas, Simulation, Hair, Deformer weights, UVs, Vertex colours, File reference, Instance link (scene tree parts) | attached-data badges in an object manager | Generic words | Use |
 | Copy Attributes, Paste Attributes | attribute copy tools | Generic | Use |
 | Search objects | outliner filters | Generic | Use |
 | Tool Options (window), Slide, Spacing curve, Rows, Variation, Caps, Lift, Segments, Profile (Flat, Round, Custom), Bevel Vertices, Extrude Edges | per-tool settings pages and bevel/extrude/loop-cut parameters in the reference products | Plain modeling words; the reference products' option names avoided | Use |
