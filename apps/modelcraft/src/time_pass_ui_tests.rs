@@ -344,12 +344,7 @@ fn markers_are_added_moved_edited_and_removed_by_keyboard() {
     press(&mut h, Role::Button, &name, Key::Enter);
     assert!(h.state().time_bar.marker_edit.is_some(), "Enter opened Edit Marker");
     h.run();
-    press(&mut h, Role::ComboBox, "Marker colour", Key::Enter);
-    h.get_by_label("Green").focus();
-    h.run();
-    h.key_press(Key::Enter);
-    h.run();
-    h.run();
+    press(&mut h, Role::RadioButton, "Green", Key::Space);
     h.get_by_role_and_label(Role::TextInput, "Marker name").focus();
     h.run();
     h.event(egui::Event::Text("Hit".into()));

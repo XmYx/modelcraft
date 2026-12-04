@@ -226,12 +226,13 @@ pub fn dialog(app: &mut ModelApp, ctx: &egui::Context) {
             }
             ui.end_row();
             ui.label(tl!("Colour"));
-            let combo = egui::ComboBox::from_id_salt("edit-marker-colour").selected_text(color_name(edit.color)).show_ui(ui, |ui| {
+            // A radio button per colour, each named, so the choice reads without the colour.
+            ui.horizontal_wrapped(|ui| {
                 for c in 0..COLORS {
-                    ui.selectable_value(&mut edit.color, c, color_name(c));
+                    let r = ui.radio_value(&mut edit.color, c, color_name(c));
+                    ui.painter().circle_filled(r.rect.left_center() + egui::vec2(6.0, 0.0), 3.0, color(c));
                 }
             });
-            set_name(ui, &combo.response, tl!("Marker colour"));
             ui.end_row();
             ui.label(tl!("Frame"));
             let r = ui.add(egui::DragValue::new(&mut edit.frame).speed(0.25).max_decimals(2));
