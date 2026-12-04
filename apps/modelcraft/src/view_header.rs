@@ -48,6 +48,14 @@ pub struct ViewOptions {
     pub look: modelcraft_render::gpu::Look,
     /// What the Filter menu leaves out of this view (bits of [`Part`]).
     pub hidden: u8,
+    /// Draw the selected meshes' point normals.
+    pub point_normals: bool,
+    /// Draw the selected meshes' polygon normals.
+    pub polygon_normals: bool,
+    /// The normals' length in metres; `None` is [`crate::view_helpers::DEFAULT_NORMAL_LENGTH`].
+    pub normal_length: Option<f32>,
+    /// Mark every object's origin, not only the selected ones'.
+    pub origins: bool,
 }
 
 pub fn look_label(l: modelcraft_render::gpu::Look) -> String {
@@ -284,10 +292,23 @@ pub enum Overlay {
     /// App-wide: the wireframe drawn over selected objects.
     WireOnSelection,
     Patches,
+    PointNormals,
+    PolygonNormals,
+    Origins,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 6] = [Overlay::Grid, Overlay::AxisTriad, Overlay::Statistics, Overlay::SafeFrames, Overlay::WireOnSelection, Overlay::Patches];
+    pub const ALL: [Overlay; 9] = [
+        Overlay::Grid,
+        Overlay::AxisTriad,
+        Overlay::Statistics,
+        Overlay::SafeFrames,
+        Overlay::WireOnSelection,
+        Overlay::PointNormals,
+        Overlay::PolygonNormals,
+        Overlay::Origins,
+        Overlay::Patches,
+    ];
 
     pub fn label(self) -> String {
         match self {
@@ -297,6 +318,9 @@ impl Overlay {
             Overlay::SafeFrames => tl!("Safe Frames"),
             Overlay::WireOnSelection => tl!("Wireframe on Selection"),
             Overlay::Patches => tl!("Patches"),
+            Overlay::PointNormals => tl!("Point Normals"),
+            Overlay::PolygonNormals => tl!("Polygon Normals"),
+            Overlay::Origins => tl!("Object Origins"),
         }
     }
 
@@ -308,6 +332,9 @@ impl Overlay {
             Overlay::SafeFrames => "safe_frames",
             Overlay::WireOnSelection => "wire_on_selection",
             Overlay::Patches => "patches",
+            Overlay::PointNormals => "point_normals",
+            Overlay::PolygonNormals => "polygon_normals",
+            Overlay::Origins => "origins",
         }
     }
 
@@ -320,6 +347,9 @@ impl Overlay {
             Overlay::SafeFrames => crate::view_extras::safe_frames_of(app, i),
             Overlay::WireOnSelection => app.show_wire,
             Overlay::Patches => patches_of(app, i),
+            Overlay::PointNormals => app.views.get(i).is_some_and(|v| v.options.point_normals),
+            Overlay::PolygonNormals => app.views.get(i).is_some_and(|v| v.options.polygon_normals),
+            Overlay::Origins => app.views.get(i).is_some_and(|v| v.options.origins),
         }
     }
 
@@ -336,6 +366,9 @@ impl Overlay {
             Overlay::SafeFrames => o.safe_frames = Some(on),
             Overlay::WireOnSelection => app.show_wire = on,
             Overlay::Patches => o.patches = Some(on),
+            Overlay::PointNormals => o.point_normals = on,
+            Overlay::PolygonNormals => o.polygon_normals = on,
+            Overlay::Origins => o.origins = on,
         }
     }
 }
@@ -687,6 +720,9 @@ fn overlays_popover(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         if ui.checkbox(&mut on, o.label()).changed() {
             o.set(app, i, on);
         }
+        if o == Overlay::PolygonNormals {
+            normal_length_field(ui, app, i);
+        }
     }
     ui.separator();
     ui.label(egui::RichText::new(tl!("Show in this view")).color(theme::text_dim()).small());
@@ -704,6 +740,21 @@ fn overlays_popover(ui: &mut Ui, app: &mut ModelApp, i: usize) {
         app.views[i].options = ViewOptions::default();
         ui.close();
     }
+}
+
+/// The one length field of both kinds of normals, in the preference's unit.
+fn normal_length_field(ui: &mut Ui, app: &mut ModelApp, i: usize) {
+    let u = app.unit;
+    let mut shown = app.views[i].options.normal_length.unwrap_or(crate::view_helpers::DEFAULT_NORMAL_LENGTH) * u.per_metre();
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        ui.label(tl!("Normal length"));
+        let r = ui.add(egui::DragValue::new(&mut shown).range(0.0001..=100_000.0).speed(0.01).suffix(u.suffix()));
+        crate::panels::set_name(ui, &r, tl!("Normal length"));
+        if r.changed() && shown.is_finite() && shown > 0.0 {
+            app.views[i].options.normal_length = Some(shown / u.per_metre());
+        }
+    });
 }
 
 /// More: one or four views, following the scene's shading, and resetting the camera.

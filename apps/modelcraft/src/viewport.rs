@@ -256,6 +256,7 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     render(app, ui, i, rect);
     overlays(app, ui, &resp, i, rect);
     crate::view_extras::overlay(app, ui, i, rect);
+    crate::view_helpers::origins(app, ui, i, rect);
     crate::render_region::viewport_overlay(app, ui, i, rect);
     crate::view_header::stats_overlay(app, ui, i, rect);
     crate::view_header::header(app, ui, i, rect);
@@ -1180,6 +1181,7 @@ pub(crate) fn grid_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVe
 
 fn scene_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVertex> {
     let mut out = grid_lines(app, i, rect);
+    out.extend(crate::view_helpers::normals_of(app, i));
     if crate::view_header::shows(app, i, crate::view_header::Part::Bones) {
         for (a, b, color) in crate::rig_ui::bone_lines(app) {
             out.extend(line(a.into(), b.into(), color));

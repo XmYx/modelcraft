@@ -130,6 +130,8 @@ pub struct View {
     pub options: crate::view_header::ViewOptions,
     /// The adaptive grid's spacing in metres, as last drawn (the statistics show it).
     pub grid_step: f32,
+    /// How many normals the view drew of how many, when it had to leave some out.
+    pub normals_cut: Option<(usize, usize)>,
 }
 
 /// Parameters of the modeling operations, edited in the tool options bar.
@@ -438,10 +440,10 @@ impl ModelApp {
         let shown = look.shown();
         crate::theme::apply(ctx, &shown);
         let views = [
-            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default(), grid_step: 1.0 },
-            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default(), grid_step: 1.0 },
-            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default(), grid_step: 1.0 },
-            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default(), grid_step: 1.0 },
+            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default(), grid_step: 1.0, normals_cut: None },
         ];
         let mut app = ModelApp {
             doc: Document::new(),

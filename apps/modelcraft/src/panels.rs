@@ -497,6 +497,9 @@ pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 if app.workspace != Workspace::Sculpt {
                     items.push(crate::tool_rail::mode_status(app.mode));
                 }
+                if let Some((drawn, total)) = app.views.get(app.active_view).and_then(|v| v.normals_cut) {
+                    items.push(crate::tlf!("{drawn} of {total} normals drawn", drawn = group_digits(drawn), total = group_digits(total)));
+                }
                 items.push(crate::tlf!("{count} triangles", count = group_digits(tris)));
                 // Right to left: the first item sits at the far right.
                 for (i, item) in items.into_iter().enumerate() {
