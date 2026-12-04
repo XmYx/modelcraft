@@ -25,13 +25,19 @@ pub const MODES: [(SelectMode, Action, &str); 4] = [
     (SelectMode::Face, Action::ModeFace, "triangle"),
 ];
 
-/// The transform tools, in order, with their commands and suite icons.
-pub const TOOLS: [(Tool, Action, &str); 4] = [
+/// The transform tools, in order, with their commands and suite icons (`""` draws the
+/// Transform tool's own glyph).
+pub const TOOLS: [(Tool, Action, &str); 5] = [
     (Tool::Select, Action::ToolSelect, "mouse_pointer_2"),
     (Tool::Move, Action::ToolMove, "move"),
     (Tool::Rotate, Action::ToolRotate, "rotate_cw"),
     (Tool::Scale, Action::ToolScale, "scaling"),
+    (Tool::Transform, Action::ToolTransform, ""),
 ];
+
+fn tool_icon(icon: &'static str) -> IconSpec<'static> {
+    if icon.is_empty() { crate::glyphs::spec(crate::glyphs::Glyph::Transform) } else { svg(icon) }
+}
 
 fn svg(name: &'static str) -> IconSpec<'static> {
     IconSpec::svg(craft_behavior::IconId::new(name))
@@ -96,7 +102,7 @@ pub fn tool_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>
         .map(|(t, a, icon)| {
             let name = if short { a.label() } else { rail_name(*a) };
             let tip = format!("{}\n{}", with_key(app, a.label(), *a), crate::tool_hints::tool_hint(app, *t));
-            Item::tool(*a, svg(icon), name, tip, app.tool == *t).section(section).disabled(reason.clone())
+            Item::tool(*a, tool_icon(icon), name, tip, app.tool == *t).section(section).disabled(reason.clone())
         })
         .collect()
 }

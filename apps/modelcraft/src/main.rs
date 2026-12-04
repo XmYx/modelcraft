@@ -401,6 +401,7 @@ mod sim_ui_tests;
 mod slide_ui;
 #[cfg(test)]
 mod slide_ui_tests;
+mod snap_bar;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
@@ -487,6 +488,8 @@ mod view_menu;
 mod view_pass2_ui_tests;
 #[cfg(test)]
 mod view_pass3_ui_tests;
+#[cfg(test)]
+mod view_pass4_ui_tests;
 #[cfg(test)]
 mod view_pass_ui_tests;
 mod viewport;

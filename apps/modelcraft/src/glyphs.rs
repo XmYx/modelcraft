@@ -38,11 +38,13 @@ pub enum Glyph {
     Pan,
     /// Moving closer: a magnifier.
     Zoom,
+    /// The combined tool: move arrows inside a rotate ring, with scale ends.
+    Transform,
 }
 
 /// Every glyph (the tests draw each one).
 #[cfg(test)]
-pub const ALL: [Glyph; 17] = [
+pub const ALL: [Glyph; 18] = [
     Glyph::Cube,
     Glyph::Sphere,
     Glyph::Cylinder,
@@ -60,6 +62,7 @@ pub const ALL: [Glyph; 17] = [
     Glyph::Orbit,
     Glyph::Pan,
     Glyph::Zoom,
+    Glyph::Transform,
 ];
 
 impl Glyph {
@@ -83,6 +86,7 @@ impl Glyph {
             Glyph::Orbit => &Glyph::Orbit,
             Glyph::Pan => &Glyph::Pan,
             Glyph::Zoom => &Glyph::Zoom,
+            Glyph::Transform => &Glyph::Transform,
         }
     }
 }
@@ -256,6 +260,19 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([lens + vec2(rad, rad) * 0.72, pt(1.0, 1.0)], Stroke::new(2.0, c));
             p.line_segment([lens - vec2(rad * 0.5, 0.0), lens + vec2(rad * 0.5, 0.0)], s);
             p.line_segment([lens - vec2(0.0, rad * 0.5), lens + vec2(0.0, rad * 0.5)], s);
+        }
+        Glyph::Transform => {
+            p.circle_stroke(ctr, r.width() * 0.5, Stroke::new(1.0, c));
+            for (dx, dy) in [(1.0, 0.0), (0.0, -1.0)] {
+                let end = ctr + vec2(dx, dy) * r.width() * 0.36;
+                p.line_segment([ctr, end], s);
+                let side = vec2(-dy, dx) * 2.5;
+                p.line_segment([end, end - vec2(dx, dy) * 3.0 + side], s);
+                p.line_segment([end, end - vec2(dx, dy) * 3.0 - side], s);
+            }
+            let corner = ctr + vec2(-1.0, 1.0) * r.width() * 0.3;
+            p.line_segment([ctr, corner], s);
+            p.rect_filled(Rect::from_center_size(corner, vec2(3.5, 3.5)), 0.0, c);
         }
     }
 }
