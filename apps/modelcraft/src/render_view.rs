@@ -128,8 +128,7 @@ pub struct RenderView {
     pub open: bool,
     /// The workspace and whether the pane was in its layout, as last seen.
     pane_seen: Option<(crate::app::Workspace, bool)>,
-    /// The Render button's id as last drawn, and how many passes the focus has been asked for.
-    render_button: Option<egui::Id>,
+    /// How many passes the Render button's focus has been asked for.
     focus_tries: u8,
     pub width: u32,
     pub height: u32,
@@ -179,7 +178,6 @@ impl Default for RenderView {
         RenderView {
             open: false,
             pane_seen: None,
-            render_button: None,
             focus_tries: 0,
             width: 960,
             height: 540,
@@ -630,21 +628,19 @@ pub fn update(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.render_view.open {
         return;
     }
-    // Opening the view puts the focus on its Render button. Asked here, after the dock has drawn
-    // (it may move the focus while it brings the pane's tab to the front), until the button has it
-    // or for a few passes at most.
+    // Opening the view puts the focus on its Render button (the pane asks for it while this is
+    // pending); after a few passes without it, stop asking.
     let v = &mut app.render_view;
-    if v.focus_pending
-        && let Some(id) = v.render_button
-    {
-        if ctx.memory(|m| m.has_focus(id)) || v.focus_tries >= 8 {
+    if v.focus_pending {
+        if v.focus_tries >= 8 {
             v.focus_pending = false;
             v.focus_tries = 0;
         } else {
-            ctx.memory_mut(|m| m.request_focus(id));
             v.focus_tries += 1;
             ctx.request_repaint();
         }
+    } else {
+        v.focus_tries = 0;
     }
     // Live update: restart when anything the image depends on changed. A sculpt stroke keeps
     // its changes in the sculpt session until it ends; while it runs, the render restarts with
@@ -740,8 +736,25 @@ fn icon_button(
     salt: &'static str,
     reason: Option<String>,
 ) -> egui::Response {
+    icon_button_focus(ui, icon, label, tip, salt, reason, false)
+}
+
+/// [`icon_button`] that takes the keyboard focus this pass when `take_focus` (through the suite's
+/// focus runtime, which owns the focus of its controls).
+fn icon_button_focus(
+    ui: &mut egui::Ui,
+    icon: craft_ui::primitives::IconSpec<'static>,
+    label: String,
+    tip: String,
+    salt: &'static str,
+    reason: Option<String>,
+    take_focus: bool,
+) -> egui::Response {
     use craft_ui::contract::{Props as _, Show as _};
     let mut b = craft_ui::buttons::IconButton::new(icon).label(label).id_salt(("render-view", salt));
+    if take_focus {
+        b = b.request_focus(craft_ui::runtime::focus::FocusRequest::Take);
+    }
     b = match reason {
         Some(r) => b.tooltip(format!("{tip}\n{r}")).description(r).enabled(false),
         None => b.tooltip(tip),
@@ -772,9 +785,12 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path
         } else {
             crate::tlf!("Render the view again ({key} opens and closes the view)", key = open_key.clone())
         };
-        let r = icon_button(ui, svg("sparkles"), tl!("Render"), tip, "render", None);
-        // Opening the view puts the focus here: `update`, after the dock has drawn, asks for it.
-        app.render_view.render_button = Some(r.id);
+        // Opening the view puts the focus here, until the button has it (`update` stops asking
+        // after a few passes).
+        let r = icon_button_focus(ui, svg("sparkles"), tl!("Render"), tip, "render", None, app.render_view.focus_pending);
+        if r.has_focus() {
+            app.render_view.focus_pending = false;
+        }
         if r.clicked() {
             let ctx = ui.ctx().clone();
             start(app, &ctx);
