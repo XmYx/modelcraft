@@ -77,6 +77,7 @@ fn the_uv_workspace_docks_the_editor_beside_the_view_with_scene_and_properties_a
     let shown = app.layouts.shown_panels(Workspace::Uv);
     assert_eq!(shown, vec![PanelId::Tree, PanelId::Properties, PanelId::UvEditor]);
     // View and editor side by side, about half each; the scene's tab group to their right.
+    assert!(!h.get_by_label_contains("UV canvas").accesskit_node().is_focused(), "a workspace switch takes no focus");
     let canvas = h.get_by_label_contains("UV canvas").rect();
     assert!(canvas.left() > 500.0, "the editor is right of the view: {canvas:?}");
     assert!(canvas.right() < 1500.0 - 250.0, "the scene and Properties are at the far right: {canvas:?}");
