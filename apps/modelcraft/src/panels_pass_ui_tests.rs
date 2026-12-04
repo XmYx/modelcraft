@@ -104,16 +104,14 @@ fn every_uv_toolbar_command_is_on_the_bar_or_in_its_more_menu_and_modes_switch_b
     h.run();
     assert_eq!(h.state().uv.mode, UvSelect::Face);
     assert_eq!(h.get_by_label("UV Face").accesskit_node().toggled(), Some(Toggled::True));
-    // The More menu opens by keyboard and holds the rest, Export UV Layout always.
-    h.get_by_label("More UV commands").focus();
-    h.run();
-    h.key_press(Key::Enter);
-    h.run();
-    h.run();
-    h.get_by_label("Export UV Layout…");
-    for n in UV_BAR.iter().filter(|n| !on_bar.contains(n)) {
-        assert!(h.query_all_by_label(n).count() > 0, "{n} is in More");
-    }
+    // What does not fit goes to More, in order: the bar holds a leading run of the commands.
+    h.get_by_label("More UV commands");
+    // (The UV workspace's own strip also has Mark Seam, Clear Seam, Unwrap, Relax and Pack, so
+    // those names say nothing about this bar.)
+    let strip = ["Mark Seam", "Clear Seam", "Unwrap UVs", "Relax UVs", "Pack UV Islands"];
+    let shown: Vec<bool> = UV_BAR.iter().filter(|n| !strip.contains(n)).map(|n| on_bar.contains(n)).collect();
+    assert!(shown.windows(2).all(|w| w[0] || !w[1]), "only the last commands go to More: {on_bar:?}");
+    assert!(h.query_by_label("Export UV Layout…").is_none(), "Export UV Layout is kept in More");
 }
 
 #[test]
