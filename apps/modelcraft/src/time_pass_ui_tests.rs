@@ -324,3 +324,92 @@ fn the_time_reads_as_frames_seconds_or_timecode_and_keeps_its_name() {
     h.run();
     assert_eq!(h.state().time_bar.prefs.time_display, TimeDisplay::Frames);
 }
+
+/// The marker flag on the slider whose name starts with `prefix`.
+fn flag_named(h: &Harness<'static, ModelApp>, prefix: &str) -> String {
+    let n = h.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with(prefix)));
+    n.accesskit_node().label().unwrap_or_default()
+}
+
+#[test]
+fn markers_are_added_moved_edited_and_removed_by_keyboard() {
+    let mut h = keyed_cube();
+    press(&mut h, Role::Button, "Add Marker", Key::Enter);
+    let m = h.state().doc.scene.anim.markers.all()[0].clone();
+    assert_eq!(m.frame, 5.0, "at the playhead");
+    // The flag is a named node, moved by the arrow keys one undo step at a time.
+    let name = flag_named(&h, "Marker Marker 1 at 5 F");
+    assert!(name.ends_with("Red"), "its colour is said, not only shown: {name}");
+    let undo = h.state().doc.undo.len();
+    press(&mut h, Role::Button, &name, Key::ArrowRight);
+    assert_eq!(h.state().doc.scene.anim.markers.get(m.id).map(|x| x.frame), Some(6.0));
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // Enter edits it: name and colour by keyboard, Enter in the name applies.
+    let name = flag_named(&h, "Marker Marker 1 at 6 F");
+    press(&mut h, Role::Button, &name, Key::Enter);
+    assert!(h.state().time_bar.marker_edit.is_some(), "Enter opened Edit Marker");
+    h.run();
+    press(&mut h, Role::RadioButton, "Green", Key::Space);
+    h.get_by_role_and_label(Role::TextInput, "Marker name").focus();
+    h.run();
+    h.event(egui::Event::Text("Hit".into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    let edited = h.state().doc.scene.anim.markers.get(m.id).cloned().unwrap();
+    assert!(edited.name.contains("Hit"), "{}", edited.name);
+    assert_eq!(edited.color, 3, "Green");
+    assert!(h.state().time_bar.marker_edit.is_none());
+    // Next and Previous Marker move the playhead; Delete on the flag removes it.
+    h.state_mut().doc.set_frame(0.0);
+    h.run();
+    palette(&mut h, "Next Marker");
+    assert_eq!(frame(&h), 6.0);
+    palette(&mut h, "Previous Marker");
+    assert_eq!(frame(&h), 6.0, "no marker before frame 6");
+    let name = flag_named(&h, "Marker ");
+    press(&mut h, Role::Button, &name, Key::Delete);
+    assert!(h.state().doc.scene.anim.markers.is_empty());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().doc.scene.anim.markers.len(), 1, "one undo brings it back");
+}
+
+#[test]
+fn the_preview_range_keeps_playback_and_the_ends_within_in_and_out() {
+    let mut h = keyed_cube();
+    h.state_mut().doc.set_frame(10.0);
+    h.run();
+    press(&mut h, Role::Button, "Set Range Start Here", Key::Enter);
+    h.state_mut().doc.set_frame(30.0);
+    h.run();
+    press(&mut h, Role::Button, "Set Range End Here", Key::Enter);
+    assert_eq!(h.state().doc.scene.anim.preview.map(|p| (p.start, p.end)), Some((10.0, 30.0)));
+    let time = h.state().doc.scene.anim.time;
+    assert_eq!((time.start, time.end), (0.0, 120.0), "the scene's range is unchanged");
+    press(&mut h, Role::Button, "Go to Start", Key::Enter);
+    assert_eq!(frame(&h), 10.0);
+    press(&mut h, Role::Button, "Go to End", Key::Enter);
+    assert_eq!(frame(&h), 30.0);
+    // Playback wraps inside the range.
+    h.state_mut().anim.playback.play();
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        h.step();
+    }
+    assert!((10.0..=30.0).contains(&frame(&h)), "{}", frame(&h));
+    h.state_mut().anim.playback.stop();
+    // The band's ends are handles that move by keyboard.
+    press(&mut h, Role::Button, "Preview range start, frame 10", Key::ArrowRight);
+    assert_eq!(h.state().doc.scene.anim.preview.map(|p| p.start), Some(11.0));
+    // The switch reads on and turns the range off.
+    let opened = reveal(&mut h, "Preview Range");
+    assert!(opened || on(&h, "Preview Range"));
+    press(&mut h, Role::Button, "Preview Range", Key::Enter);
+    assert!(h.state().doc.scene.anim.preview.is_none());
+    h.key_press(Key::Escape);
+    h.run();
+    palette(&mut h, "Go to End");
+    assert_eq!(frame(&h), 120.0);
+}

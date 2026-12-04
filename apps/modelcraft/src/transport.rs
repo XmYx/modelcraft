@@ -1,9 +1,11 @@
 //! The transport: the one row of playback controls, drawn by the time bar under the view.
 //!
 //! Left to right: the transport buttons (Go to Start, Previous Key, Previous Frame, Play
-//! Backwards, Play / Pause, Stop, Next Frame, Next Key, Go to End, Loop) with a button editor that
+//! Backwards, Play / Pause, Stop, Next Frame, Next Key, Go to End, Loop, Add Marker, Set Range
+//! Start Here, Set Range End Here) with a button editor that
 //! hides the ones a user does not want, the current time (as frames, seconds or timecode), the
-//! frame slider with a tick per key, the playback range, the frame rate, then the playback mode,
+//! frame slider with a tick per key, the markers and the preview range (`markers_ui.rs`), the
+//! playback range with the Preview Range switch, the frame rate, then the playback mode,
 //! the speed and Every Frame, a More menu (cached playback, and whatever did not fit), then
 //! Auto-Key (a record toggle: a ring while off, a red disc while on), Key Transform and the
 //! Animation panel's toggle. When the bar is too narrow, the playback group, then the frame rate,
@@ -178,6 +180,9 @@ pub enum Button {
     NextKey,
     GoToEnd,
     Loop,
+    AddMarker,
+    MarkIn,
+    MarkOut,
 }
 
 impl Button {
@@ -193,6 +198,9 @@ impl Button {
         Button::NextKey,
         Button::GoToEnd,
         Button::Loop,
+        Button::AddMarker,
+        Button::MarkIn,
+        Button::MarkOut,
     ];
 
     /// The command the button runs.
@@ -208,6 +216,9 @@ impl Button {
             Button::NextKey => AnimAction::NextKey,
             Button::GoToEnd => AnimAction::LastFrame,
             Button::Loop => AnimAction::LoopPlayback,
+            Button::AddMarker => AnimAction::AddMarker,
+            Button::MarkIn => AnimAction::SetRangeStart,
+            Button::MarkOut => AnimAction::SetRangeEnd,
         }
     }
 
@@ -306,7 +317,7 @@ impl Extra {
 
     fn guess(self) -> f32 {
         match self {
-            Extra::Range => 150.0,
+            Extra::Range => 260.0,
             Extra::Rate => 70.0,
             Extra::Mode => 240.0,
         }
@@ -508,6 +519,7 @@ fn slider(app: &mut ModelApp, ui: &mut egui::Ui, width: f32) {
     for x in ticks {
         p.line_segment([egui::pos2(x, rect.top() + 1.0), egui::pos2(x, rect.top() + 6.0)], egui::Stroke::new(2.0, KEY_TICK));
     }
+    crate::markers_ui::overlay(app, ui, rect, start, end);
 }
 
 /// Key ticks: a warm yellow, like the key sheet's diamonds, readable on the panel colour.
@@ -523,6 +535,17 @@ fn range_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.label(tl!("End"));
     if let Some(e) = crate::anim_ui::number(ui, tl!("End"), time.end, 0.25, None, 0) {
         app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(time.start.min(e)), end: Some(e), fps: None }));
+    }
+    let a = AnimAction::TogglePreviewRange;
+    let on = app.doc.scene.anim.preview.is_some();
+    let r = ui.add(egui::Button::selectable(on, a.label()));
+    let r = r.on_hover_text(tip(
+        app,
+        a,
+        &tl!("Play, go to the start and go to the end within the In and Out frames set by Set Range Start Here and Set Range End Here"),
+    ));
+    if r.clicked() {
+        crate::anim_ui::act(app, a);
     }
 }
 

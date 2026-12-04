@@ -148,6 +148,15 @@ pub enum AnimAction {
     Slower,
     EveryFrame,
     SwitchTimeDisplay,
+    AddMarker,
+    NextMarker,
+    PrevMarker,
+    EditMarker,
+    RemoveMarker,
+    SetRangeStart,
+    SetRangeEnd,
+    ClearPreviewRange,
+    TogglePreviewRange,
 }
 
 impl AnimAction {
@@ -187,6 +196,15 @@ impl AnimAction {
         AnimAction::Slower,
         AnimAction::EveryFrame,
         AnimAction::SwitchTimeDisplay,
+        AnimAction::AddMarker,
+        AnimAction::NextMarker,
+        AnimAction::PrevMarker,
+        AnimAction::EditMarker,
+        AnimAction::RemoveMarker,
+        AnimAction::SetRangeStart,
+        AnimAction::SetRangeEnd,
+        AnimAction::ClearPreviewRange,
+        AnimAction::TogglePreviewRange,
     ];
 
     pub fn label(self) -> String {
@@ -225,6 +243,15 @@ impl AnimAction {
             AnimAction::Slower => tl!("Play Slower"),
             AnimAction::EveryFrame => tl!("Play Every Frame"),
             AnimAction::SwitchTimeDisplay => tl!("Switch Time Display"),
+            AnimAction::AddMarker => tl!("Add Marker"),
+            AnimAction::NextMarker => tl!("Next Marker"),
+            AnimAction::PrevMarker => tl!("Previous Marker"),
+            AnimAction::EditMarker => tl!("Edit Marker…"),
+            AnimAction::RemoveMarker => tl!("Remove Marker"),
+            AnimAction::SetRangeStart => tl!("Set Range Start Here"),
+            AnimAction::SetRangeEnd => tl!("Set Range End Here"),
+            AnimAction::ClearPreviewRange => tl!("Clear Preview Range"),
+            AnimAction::TogglePreviewRange => tl!("Preview Range"),
         }
     }
 
@@ -264,6 +291,15 @@ impl AnimAction {
             AnimAction::Slower => "anim.slower",
             AnimAction::EveryFrame => "anim.every_frame",
             AnimAction::SwitchTimeDisplay => "anim.switch_time_display",
+            AnimAction::AddMarker => "anim.add_marker",
+            AnimAction::NextMarker => "anim.next_marker",
+            AnimAction::PrevMarker => "anim.prev_marker",
+            AnimAction::EditMarker => "anim.edit_marker",
+            AnimAction::RemoveMarker => "anim.remove_marker",
+            AnimAction::SetRangeStart => "anim.set_range_start",
+            AnimAction::SetRangeEnd => "anim.set_range_end",
+            AnimAction::ClearPreviewRange => "anim.clear_preview_range",
+            AnimAction::TogglePreviewRange => "anim.preview_range",
         }
     }
 
@@ -284,6 +320,12 @@ impl AnimAction {
             AnimAction::Faster => "Model: Alt+Shift+Period",
             AnimAction::Slower => "Model: Alt+Shift+Comma",
             AnimAction::SwitchTimeDisplay => "Model: Alt+Shift+T",
+            AnimAction::AddMarker => "Model: Alt+Shift+A",
+            AnimAction::NextMarker => "Model: Alt+Shift+N",
+            AnimAction::PrevMarker => "Model: Alt+Shift+B",
+            AnimAction::SetRangeStart => "Model: Alt+Shift+I",
+            AnimAction::SetRangeEnd => "Model: Alt+Shift+O",
+            AnimAction::ClearPreviewRange => "Model: Alt+Shift+X",
             AnimAction::DeleteKeys
             | AnimAction::MotionPaths
             | AnimAction::EulerFilter
@@ -302,7 +344,10 @@ impl AnimAction {
             | AnimAction::CameraSequencer
             | AnimAction::LoopPlayback
             | AnimAction::CycleLoopMode
-            | AnimAction::EveryFrame => return None,
+            | AnimAction::EveryFrame
+            | AnimAction::EditMarker
+            | AnimAction::RemoveMarker
+            | AnimAction::TogglePreviewRange => return None,
         })
     }
 }
@@ -339,9 +384,18 @@ fn go_to(app: &mut ModelApp, frame: f64) {
     app.status = crate::tlf!("Frame {frame}", frame = frame_text(app.doc.scene.anim.frame));
 }
 
-pub fn act(app: &mut ModelApp, a: AnimAction) {
+/// The frames playback runs over: the preview range while one is set, else the scene's range.
+pub fn play_range(app: &ModelApp) -> modelcraft_engine::animation::TimeSettings {
     let anim = &app.doc.scene.anim;
-    let (frame, time) = (anim.frame, anim.time);
+    match anim.preview {
+        Some(p) => modelcraft_engine::animation::TimeSettings { start: p.start, end: p.end, ..anim.time },
+        None => anim.time,
+    }
+}
+
+pub fn act(app: &mut ModelApp, a: AnimAction) {
+    let frame = app.doc.scene.anim.frame;
+    let time = play_range(app);
     match a {
         AnimAction::TogglePanel => {
             app.anim.open = !app.anim.open;
@@ -393,6 +447,59 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             p.every_frame = !p.every_frame;
             app.status =
                 if p.every_frame { tl!("Playing every frame, however long each takes") } else { tl!("Playing in real time, skipping frames to keep up") };
+        }
+        AnimAction::AddMarker => {
+            let n = app.doc.scene.anim.markers.len() + 1;
+            let name = crate::tlf!("Marker {number}", number = n);
+            if app.run(Command::Anim(AnimCommand::AddMarker { frame: None, name, color: 0 })) {
+                app.status = crate::tlf!("Marker added at frame {frame}", frame = frame_text(frame));
+            }
+        }
+        AnimAction::NextMarker | AnimAction::PrevMarker => {
+            let markers = &app.doc.scene.anim.markers;
+            let m = if a == AnimAction::NextMarker { markers.next_after(frame) } else { markers.prev_before(frame) };
+            match m.map(|m| m.frame) {
+                Some(t) => go_to(app, t),
+                None => app.status = tl!("No more markers in that direction"),
+            }
+        }
+        AnimAction::EditMarker | AnimAction::RemoveMarker => match crate::markers_ui::at_playhead(app) {
+            Some(m) if a == AnimAction::EditMarker => crate::markers_ui::open_editor(app, m.id),
+            Some(m) => {
+                if app.run(Command::Anim(AnimCommand::RemoveMarker { id: m.id })) {
+                    app.status = tl!("Marker removed");
+                }
+            }
+            None => app.status = tl!("No marker at the current frame; go to one with Next Marker or Previous Marker"),
+        },
+        AnimAction::SetRangeStart | AnimAction::SetRangeEnd => {
+            let cmd = if a == AnimAction::SetRangeStart {
+                AnimCommand::SetPreviewRange { start: Some(frame), end: None }
+            } else {
+                AnimCommand::SetPreviewRange { start: None, end: Some(frame) }
+            };
+            if app.run(Command::Anim(cmd))
+                && let Some(p) = app.doc.scene.anim.preview
+            {
+                app.status = crate::tlf!("Preview range {start} to {end}", start = frame_text(p.start), end = frame_text(p.end));
+            }
+        }
+        AnimAction::ClearPreviewRange => {
+            if app.doc.scene.anim.preview.is_none() {
+                app.status = tl!("There is no preview range");
+            } else if app.run(Command::Anim(AnimCommand::SetPreviewRange { start: None, end: None })) {
+                app.status = tl!("Preview range cleared: playback uses the whole range");
+            }
+        }
+        AnimAction::TogglePreviewRange => {
+            if app.doc.scene.anim.preview.is_some() {
+                act(app, AnimAction::ClearPreviewRange);
+            } else {
+                let t = app.doc.scene.anim.time;
+                if app.run(Command::Anim(AnimCommand::SetPreviewRange { start: Some(t.start), end: Some(t.end) })) {
+                    app.status = tl!("Preview range on: set its ends with Set Range Start Here and Set Range End Here");
+                }
+            }
         }
         AnimAction::SwitchTimeDisplay => {
             let next = app.time_bar.prefs.time_display.next();
@@ -637,7 +744,7 @@ pub fn tick(app: &mut ModelApp, ctx: &egui::Context) {
     let now = std::time::Instant::now();
     let dt = app.anim.last_tick.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
     app.anim.last_tick = Some(now);
-    let (frame, time) = (app.doc.scene.anim.frame, app.doc.scene.anim.time);
+    let (frame, time) = (app.doc.scene.anim.frame, play_range(app));
     let next = app.anim.playback.advance(frame, dt, &time);
     if next != frame {
         app.doc.set_frame(next);
@@ -1231,6 +1338,16 @@ fn ruler(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
     for t in marks.iter().take(4000) {
         let x = axis.x(*t);
         p.line_segment([Pos2::new(x, strip.bottom() - 11.0), Pos2::new(x, strip.bottom() - 1.0)], Stroke::new(2.0, theme::accent()));
+    }
+    // The preview range and the markers (their keyboard path is on the time bar's slider).
+    if let Some(pr) = app.doc.scene.anim.preview {
+        let band = Rect::from_min_max(Pos2::new(axis.x(pr.start).max(strip.left()), strip.top()), Pos2::new(axis.x(pr.end).min(strip.right()), strip.bottom()));
+        if band.width() > 0.0 {
+            p.rect_filled(band, 0.0, theme::accent().gamma_multiply(0.18));
+        }
+    }
+    for m in app.doc.scene.anim.markers.all().iter().filter(|m| axis.shows(m.frame)).take(512) {
+        crate::markers_ui::paint_flag(&p, Pos2::new(axis.x(m.frame) - 4.5, strip.top()), m.color, false);
     }
     // The current frame.
     let x = axis.x(frame);

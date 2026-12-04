@@ -345,6 +345,36 @@ pub enum AnimCommand {
     },
     /// Unlink the soundtrack.
     RemoveSound,
+    /// Set the preview range playback keeps to: `start` and/or `end` (the other end stays, or
+    /// is the scene's range when there was none). Neither clears it.
+    SetPreviewRange {
+        #[serde(default)]
+        start: Option<f64>,
+        #[serde(default)]
+        end: Option<f64>,
+    },
+    /// Add a marker at `frame` (the current frame when left out).
+    AddMarker {
+        #[serde(default)]
+        frame: Option<f64>,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        color: u8,
+    },
+    /// Move, rename or recolour a marker.
+    EditMarker {
+        id: u32,
+        #[serde(default)]
+        frame: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<u8>,
+    },
+    RemoveMarker {
+        id: u32,
+    },
 }
 
 /// The `op` names of the `anim` command with one-line descriptions.
@@ -434,6 +464,12 @@ impl AnimCommand {
             AnimCommand::SetSound { path: Some(_), .. } => "Set sound",
             AnimCommand::SetSound { .. } => "Sound settings",
             AnimCommand::RemoveSound => "Remove sound",
+            AnimCommand::SetPreviewRange { start: None, end: None } => "Clear preview range",
+            AnimCommand::SetPreviewRange { .. } => "Preview range",
+            AnimCommand::AddMarker { .. } => "Add marker",
+            AnimCommand::EditMarker { frame: Some(_), name: None, color: None, .. } => "Move marker",
+            AnimCommand::EditMarker { .. } => "Edit marker",
+            AnimCommand::RemoveMarker { .. } => "Remove marker",
         }
         .into()
     }
@@ -857,6 +893,36 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
             if scene.anim.sound.take().is_none() {
                 return invalid("there is no sound to remove");
             }
+        }
+        AnimCommand::SetPreviewRange { start, end } => {
+            if start.is_some_and(|s| !s.is_finite()) || end.is_some_and(|e| !e.is_finite()) {
+                return invalid("the preview range needs frame numbers");
+            }
+            scene.anim.preview = match (start, end) {
+                (None, None) => None,
+                _ => {
+                    let (time, old) = (scene.anim.time, scene.anim.preview);
+                    let s = start.or(old.map(|p| p.start)).unwrap_or(time.start);
+                    let e = end.or(old.map(|p| p.end)).unwrap_or(time.end);
+                    // Setting one end past the other moves the other end with it.
+                    let (s, e) = match (*start, *end) {
+                        (Some(s), None) => (s, e.max(s)),
+                        (None, Some(e)) => (s.min(e), e),
+                        _ => (s, e),
+                    };
+                    modelcraft_scene::markers::PreviewRange::new(s, e)
+                }
+            };
+        }
+        AnimCommand::AddMarker { frame, name, color } => {
+            let at = frame.unwrap_or(scene.anim.frame);
+            scene.anim.markers.add(at, name, *color).map_err(|e| EngineError::Invalid(e.to_string()))?;
+        }
+        AnimCommand::EditMarker { id, frame, name, color } => {
+            scene.anim.markers.edit(*id, *frame, name.as_deref(), *color).map_err(|e| EngineError::Invalid(e.to_string()))?;
+        }
+        AnimCommand::RemoveMarker { id } => {
+            scene.anim.markers.remove(*id).map_err(|e| EngineError::Invalid(e.to_string()))?;
         }
         AnimCommand::SetTime { .. } => return invalid("not a scene command"),
     }
