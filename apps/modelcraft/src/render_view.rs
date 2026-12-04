@@ -725,7 +725,7 @@ fn icon_button(
         Some(r) => b.tooltip(format!("{tip}\n{r}")).description(r).enabled(false),
         None => b.tooltip(tip),
     };
-    b.show(ui)
+    b.show(ui).response
 }
 
 /// A number field with a short visible label before it; the field's name starts with the label.
