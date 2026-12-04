@@ -55,8 +55,8 @@ impl<'a> Item<'a> {
     /// Where the item's last drawn width is kept between passes.
     fn width_id(&self, salt: &'static str) -> egui::Id {
         match &self.kind {
-            Kind::Action(a) => egui::Id::new(("toolbar-width", salt, a.id())),
-            Kind::Custom { key, .. } => egui::Id::new(("toolbar-width", salt, *key)),
+            Kind::Action(a) => egui::Id::unique(("toolbar-width", salt, a.id())),
+            Kind::Custom { key, .. } => egui::Id::unique(("toolbar-width", salt, *key)),
         }
     }
 
