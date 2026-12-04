@@ -9,7 +9,9 @@
 //! the speed and Every Frame, a More menu (cached playback, and whatever did not fit), then
 //! Auto-Key (a record toggle: a ring while off, a red disc while on), Key Transform and the
 //! Animation panel's toggle. When the bar is too narrow, the playback group, then the frame rate,
-//! then the range move into More; the buttons, the current time and Auto-Key never do.
+//! the button editor and the marker buttons move into More, and the scene range last (the slider
+//! keeps at least 240 points beside it); the playback buttons, the current time and Auto-Key
+//! never do.
 //!
 //! Every button is the suite's icon button (craft-ui `IconButton`) named by its command, with the
 //! command's shortcut in its tooltip and its on state (playing, looping, recording) as its
@@ -35,7 +37,7 @@ use crate::app::ModelApp;
 use crate::panels::set_name;
 
 /// The narrowest the frame slider gets before the range and rate fields leave the bar.
-const SLIDER_MIN: f32 = 100.0;
+const SLIDER_MIN: f32 = 240.0;
 
 /// What the transport remembers in the preferences.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -203,6 +205,11 @@ impl Button {
         Button::MarkOut,
     ];
 
+    /// The marker and range-mark buttons, which leave a narrow bar before the others.
+    pub fn is_mark(self) -> bool {
+        matches!(self, Button::AddMarker | Button::MarkIn | Button::MarkOut)
+    }
+
     /// The command the button runs.
     pub fn action(self) -> AnimAction {
         match self {
@@ -248,12 +255,28 @@ impl Button {
         }
     }
 
-    fn icon(self, app: &ModelApp) -> IconSpec<'static> {
-        let p = &app.anim.playback;
+    /// Which cluster of the row the button sits in: the backward steps, play and stop, the
+    /// forward steps, loop, and the marker and range marks.
+    fn cluster(self) -> u8 {
         match self {
-            Button::PlayBackwards if p.playing && p.backwards() => svg("pause"),
-            Button::PlayBackwards => crate::glyphs::spec(crate::glyphs::Glyph::PlayBackwards),
-            Button::PlayPause if p.playing && !p.backwards() => svg("pause"),
+            Button::GoToStart | Button::PrevKey | Button::PrevFrame => 0,
+            Button::PlayBackwards | Button::PlayPause | Button::Stop => 1,
+            Button::NextFrame | Button::NextKey | Button::GoToEnd => 2,
+            Button::Loop => 3,
+            Button::AddMarker | Button::MarkIn | Button::MarkOut => 4,
+        }
+    }
+
+    fn icon(self, app: &ModelApp) -> IconSpec<'static> {
+        use crate::glyphs::{Glyph, spec};
+        let p = &app.anim.playback;
+        // Play, Play Backwards and Stop are filled, so they stand out from the outlined steps.
+        match self {
+            Button::PlayBackwards if p.playing && p.backwards() => spec(Glyph::Pause),
+            Button::PlayBackwards => spec(Glyph::PlayBackwards),
+            Button::PlayPause if p.playing && !p.backwards() => spec(Glyph::Pause),
+            Button::PlayPause => spec(Glyph::Play),
+            Button::Stop => spec(Glyph::Stop),
             b => svg(crate::action_icons::icon(Action::Anim(b.action())).unwrap_or("square")),
         }
     }
@@ -271,13 +294,9 @@ fn svg(name: &'static str) -> IconSpec<'static> {
 }
 
 /// The suite's icon button: `name` is its accessible name, `tip` its tooltip, `on` its selected
-/// look; `danger` draws it in the theme's danger colour.
-fn icon_button(ui: &mut egui::Ui, salt: &'static str, icon: IconSpec<'static>, name: String, tip: String, on: bool, danger: bool) -> bool {
-    let mut b = craft_ui::buttons::IconButton::new(icon).label(name).tooltip(tip).selected(on).id_salt(("transport", salt));
-    if danger {
-        b = b.variant(craft_theme::Variant::look(craft_theme::Emphasis::Ghost, craft_theme::variant::Tone::Bad));
-    }
-    b.show(ui).clicked()
+/// look.
+fn icon_button(ui: &mut egui::Ui, salt: &'static str, icon: IconSpec<'static>, name: String, tip: String, on: bool) -> bool {
+    craft_ui::buttons::IconButton::new(icon).label(name).tooltip(tip).selected(on).id_salt(("transport", salt)).show(ui).clicked()
 }
 
 /// Where a group's width is kept between passes.
@@ -317,7 +336,7 @@ impl Extra {
 
     fn guess(self) -> f32 {
         match self {
-            Extra::Range => 260.0,
+            Extra::Range => 180.0,
             Extra::Rate => 70.0,
             Extra::Mode => 240.0,
         }
@@ -332,44 +351,72 @@ impl Extra {
     }
 }
 
-/// Which of the optional groups fit beside the fixed ones in `room`. `fixed` is the width of
-/// everything that always shows (the More button among it), `widths` the optional groups'
-/// widths in [`Extra::ALL`] order and `gap` the space between two groups: the leading ones
-/// that fit.
-pub(crate) fn fit_extras(fixed: f32, widths: [f32; 3], gap: f32, room: f32) -> [bool; 3] {
+/// How many of the leading `widths` fit beside `fixed` in `room`, `gap` apart: the parts that
+/// stay on the bar, in the order they stay.
+pub(crate) fn keep_leading(fixed: f32, widths: &[f32], gap: f32, room: f32) -> usize {
     let mut left = room - fixed;
-    let mut shown = [false; 3];
-    for (i, w) in widths.iter().enumerate() {
+    let mut kept = 0;
+    for w in widths {
         if *w + gap > left {
             break;
         }
         left -= *w + gap;
-        shown[i] = true;
+        kept += 1;
     }
-    shown
+    kept
 }
 
 /// The transport row, laid out along the rest of the current row of `ui`.
 pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width();
-    // The always-shown parts: buttons and their editor, the current frame, the slider at its
-    // narrowest, the record group, and the rules between them.
+    // The core never leaves the bar: the playback buttons, the current time, the slider at its
+    // narrowest, More and the record group. The unit word beside the time goes only when even the
+    // core does not fit (its context menu and Switch Time Display stay).
     let record_w = known_width(ui, "record", 100.0);
     let more_w = known_width(ui, "more", 60.0);
-    let fixed = known_width(ui, "buttons", 330.0) + known_width(ui, "time", 130.0) + SLIDER_MIN + more_w + record_w + 5.0 * gap + 12.0;
+    let (unit_w, editor_w, marks_w) = (known_width(ui, "unit", 60.0), known_width(ui, "editor", 28.0), known_width(ui, "marks", 110.0));
     let widths = Extra::ALL.map(|e| known_width(ui, e.key(), e.guess()));
-    let shown = fit_extras(fixed, widths, gap, room);
+    let core = known_width(ui, "buttons", 330.0) + known_width(ui, "time", 80.0) + SLIDER_MIN + more_w + record_w + 6.0 * gap + 12.0;
+    let show_unit = core + unit_w + gap <= room;
+    let core = if show_unit { core + unit_w + gap } else { core };
+    // Then, in the order they stay on the bar: the scene range at the slider's ends (the scene's
+    // range is always in sight), the marker buttons (with their rule), the button editor, the frame
+    // rate and the playback group. What does not fit is in More.
+    let optional = [widths[0], marks_w + 6.0 + gap, editor_w, widths[1], widths[2]];
+    let kept = keep_leading(core, &optional, gap, room);
+    let shown = [kept > 0, kept > 3, kept > 4];
+    let (show_marks, show_editor) = (kept > 1, kept > 2);
 
-    group(app, ui, "buttons", buttons);
+    group(app, ui, "buttons", |app, ui| buttons(app, ui, false));
+    if show_marks {
+        ui.separator();
+        group(app, ui, "marks", |app, ui| buttons(app, ui, true));
+    }
+    if show_editor {
+        group(app, ui, "editor", |app, ui| editor(app, ui, false));
+    }
     ui.separator();
-    group(app, ui, "time", frame_field);
-    // The slider takes what the groups right of it leave.
+    group(app, ui, "time", time_field);
+    if show_unit {
+        group(app, ui, "unit", unit_button);
+    }
+    // The scene range sits at the slider's two ends; the slider takes what is left.
+    let range_on_bar = shown[0];
+    if range_on_bar {
+        group(app, ui, "range-start", range_start);
+    }
     let extras: f32 = widths.iter().zip(shown).filter(|(_, s)| *s).map(|(w, _)| w + gap).sum();
-    let right = extras + more_w + gap + record_w + 2.0 * gap + 6.0;
+    let start_w = if range_on_bar { known_width(ui, "range-start", 50.0) + gap } else { 0.0 };
+    let right = extras - start_w + more_w + gap + record_w + 2.0 * gap + 6.0;
     let slider_w = (ui.available_width() - right).max(60.0);
     slider(app, ui, slider_w);
-    for (e, s) in Extra::ALL.iter().zip(shown) {
+    if range_on_bar {
+        group(app, ui, "range-end", range_end);
+        let w = known_width(ui, "range-start", 50.0) + gap + known_width(ui, "range-end", 80.0);
+        ui.data_mut(|d| d.insert_temp(width_id("range"), w));
+    }
+    for (e, s) in Extra::ALL.iter().zip(shown).skip(1) {
         if s {
             group(app, ui, e.key(), |app, ui| e.draw(app, ui));
         }
@@ -382,8 +429,22 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     ui.separator();
                 }
             }
+            if !show_marks {
+                let marks: Vec<Button> = Button::ALL.iter().copied().filter(|b| b.is_mark() && app.time_bar.prefs.shows(*b)).collect();
+                for b in marks {
+                    crate::panels::action_button(app, ui, Action::Anim(b.action()));
+                }
+                ui.separator();
+            }
+            if !show_editor {
+                editor(app, ui, true);
+                ui.separator();
+            }
             cache_entries(app, ui);
         });
+        if app.time_bar.open_more {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&r.response));
+        }
         set_name(ui, &r.response, tl!("More time controls"));
         r.response.on_hover_text(tl!("Cached playback, and the time controls that do not fit on the bar"));
     });
@@ -391,45 +452,59 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     group(app, ui, "record", record);
 }
 
-/// The transport buttons the user keeps, then the button editor.
-fn buttons(app: &mut ModelApp, ui: &mut egui::Ui) {
+/// The transport buttons the user keeps: the playback ones, or (`marks`) the marker and range
+/// ones.
+fn buttons(app: &mut ModelApp, ui: &mut egui::Ui, marks: bool) {
+    let mut last: Option<u8> = None;
     for &b in Button::ALL {
-        if !app.time_bar.prefs.shows(b) {
+        if !app.time_bar.prefs.shows(b) || b.is_mark() != marks {
             continue;
         }
+        // A small gap between the clusters: back | play | forward | loop.
+        if last.is_some_and(|c| c != b.cluster()) {
+            ui.add_space(6.0);
+        }
+        last = Some(b.cluster());
         let a = b.action();
         let name = b.name(app);
         let tooltip = tip(app, a, &name);
         let on = b.on(app);
-        if icon_button(ui, b.id(), b.icon(app), name, tooltip, on, false) {
+        if icon_button(ui, b.id(), b.icon(app), name, tooltip, on) {
             crate::anim_ui::act(app, a);
         }
     }
-    let editor = ui.menu_button("+", |ui| {
-        ui.label(egui::RichText::new(tl!("Buttons on the transport")).strong());
-        let mut changed = false;
-        for &b in Button::ALL {
-            let mut on = app.time_bar.prefs.shows(b);
-            if ui.checkbox(&mut on, b.action().label()).changed() {
-                app.time_bar.prefs.set_shown(b, on);
-                changed = true;
-            }
-        }
-        ui.separator();
-        if ui.button(tl!("Show All Buttons")).clicked() {
-            app.time_bar.prefs.hidden.clear();
-            changed = true;
-        }
-        if changed {
-            app.store_prefs();
-        }
-    });
+}
+
+/// The button editor: a "+" menu on the bar, or a submenu of More on a narrow bar.
+fn editor(app: &mut ModelApp, ui: &mut egui::Ui, in_more: bool) {
+    let label = if in_more { tl!("Transport Buttons") } else { "+".to_string() };
+    let editor = ui.menu_button(label, |ui| editor_entries(app, ui));
     set_name(ui, &editor.response, tl!("Transport buttons"));
     editor.response.on_hover_text(tl!("Choose which buttons the transport shows"));
 }
 
-/// The current time, in the chosen display, and the button that switches the display.
-fn frame_field(app: &mut ModelApp, ui: &mut egui::Ui) {
+fn editor_entries(app: &mut ModelApp, ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new(tl!("Buttons on the transport")).strong());
+    let mut changed = false;
+    for &b in Button::ALL {
+        let mut on = app.time_bar.prefs.shows(b);
+        if ui.checkbox(&mut on, b.action().label()).changed() {
+            app.time_bar.prefs.set_shown(b, on);
+            changed = true;
+        }
+    }
+    ui.separator();
+    if ui.button(tl!("Show All Buttons")).clicked() {
+        app.time_bar.prefs.hidden.clear();
+        changed = true;
+    }
+    if changed {
+        app.store_prefs();
+    }
+}
+
+/// The current time.
+fn time_field(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut f = app.doc.scene.anim.frame;
     let (d, fps, current) = (app.time_bar.prefs.time_display, app.doc.scene.anim.time.fps, f);
     let field =
@@ -446,6 +521,12 @@ fn frame_field(app: &mut ModelApp, ui: &mut egui::Ui) {
         ui.separator();
         crate::time_bar::menu(app, ui);
     });
+}
+
+/// The unit word beside the time, which switches the display; it leaves a narrow bar first (the
+/// field's context menu and Switch Time Display stay).
+fn unit_button(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let d = app.time_bar.prefs.time_display;
     let unit = ui.add(egui::Button::new(egui::RichText::new(d.label()).small()).frame(false));
     set_name(ui, &unit, crate::tlf!("{display}, time display", display = d.label()));
     let a = AnimAction::SwitchTimeDisplay;
@@ -525,28 +606,43 @@ fn slider(app: &mut ModelApp, ui: &mut egui::Ui, width: f32) {
 /// Key ticks: a warm yellow, like the key sheet's diamonds, readable on the panel colour.
 const KEY_TICK: egui::Color32 = egui::Color32::from_rgb(0xE8, 0xC0, 0x4A);
 
-/// The scene's playback range: one undo step per change.
-fn range_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
+/// The range's start, at the slider's left end: an unlabelled number field named "Range start".
+/// One undo step per change.
+fn range_start(app: &mut ModelApp, ui: &mut egui::Ui) {
     let time = app.doc.scene.anim.time;
-    ui.label(tl!("Start"));
-    if let Some(s) = crate::anim_ui::number(ui, tl!("Start"), time.start, 0.25, None, 0) {
+    let r = ui.scope(|ui| crate::anim_ui::number(ui, tl!("Range start"), time.start, 0.25, None, 0));
+    r.response.on_hover_text(tl!("Range start"));
+    if let Some(s) = r.inner {
         app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(s), end: Some(time.end.max(s)), fps: None }));
     }
-    ui.label(tl!("End"));
-    if let Some(e) = crate::anim_ui::number(ui, tl!("End"), time.end, 0.25, None, 0) {
+}
+
+/// The range's end, at the slider's right end, and the Preview Range switch as an icon toggle.
+fn range_end(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let time = app.doc.scene.anim.time;
+    let r = ui.scope(|ui| crate::anim_ui::number(ui, tl!("Range end"), time.end, 0.25, None, 0));
+    r.response.on_hover_text(tl!("Range end"));
+    if let Some(e) = r.inner {
         app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(time.start.min(e)), end: Some(e), fps: None }));
     }
     let a = AnimAction::TogglePreviewRange;
     let on = app.doc.scene.anim.preview.is_some();
-    let r = ui.add(egui::Button::selectable(on, a.label()));
-    let r = r.on_hover_text(tip(
+    let tooltip = tip(
         app,
         a,
-        &tl!("Play, go to the start and go to the end within the In and Out frames set by Set Range Start Here and Set Range End Here"),
-    ));
-    if r.clicked() {
+        &tl!("Preview Range: play, go to the start and go to the end within the In and Out frames set by Set Range Start Here and Set Range End Here"),
+    );
+    if icon_button(ui, "preview-range", svg("crop_overlay_grid"), a.label(), tooltip, on) {
         crate::anim_ui::act(app, a);
     }
+}
+
+/// The scene's range in the More menu of a narrow bar, with labels.
+fn range_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
+    ui.label(tl!("Range start"));
+    range_start(app, ui);
+    ui.label(tl!("Range end"));
+    range_end(app, ui);
 }
 
 /// The scene's frame rate.
@@ -611,21 +707,29 @@ fn mode_button(app: &mut ModelApp, ui: &mut egui::Ui) {
 fn record(app: &mut ModelApp, ui: &mut egui::Ui) {
     let auto = app.doc.scene.anim.auto_key;
     let a = AnimAction::AutoKey;
-    // Never colour alone: the glyph changes shape too (a ring while off, a disc while on).
-    let (icon, state) = if auto { ("circle_filled", tl!("Auto-Key is on: edits set keys")) } else { ("circle", tl!("Auto-Key is off")) };
+    // Never colour alone: the glyph changes shape too (a ring while off, a disc in the theme's
+    // danger colour while on), and the on state is the button's selected state in the tree. The
+    // disc is painted over the button, since its selected look recolours the icon.
+    let state = if auto { tl!("Auto-Key is on: edits set keys") } else { tl!("Auto-Key is off") };
     let tooltip = tip(app, a, &state);
-    if icon_button(ui, "auto-key", svg(icon), tl!("Auto-Key"), tooltip, auto, auto) {
+    let b = craft_ui::buttons::IconButton::new(svg("circle")).label(tl!("Auto-Key")).tooltip(tooltip).selected(auto).id_salt(("transport", "auto-key"));
+    let r = b.show(ui);
+    if auto {
+        let rect = r.response.rect;
+        ui.painter().circle_filled(rect.center(), rect.width().min(rect.height()) * 0.24, crate::theme::palette().bad);
+    }
+    if r.clicked() {
         crate::anim_ui::act(app, a);
     }
     let a = AnimAction::KeyTransform;
     let name = a.label();
     let tooltip = tip(app, a, &name);
-    if icon_button(ui, "key", svg("key_linear"), name, tooltip, false, false) {
+    if icon_button(ui, "key", svg("key_linear"), name, tooltip, false) {
         crate::anim_ui::act(app, a);
     }
     let a = AnimAction::TogglePanel;
     let tooltip = tip(app, a, &tl!("Show the key sheet and the curve editor"));
-    if icon_button(ui, "panel", svg("panels_top_left"), a.label(), tooltip, app.anim.open, false) {
+    if icon_button(ui, "panel", svg("panels_top_left"), a.label(), tooltip, app.anim.open) {
         crate::anim_ui::act(app, a);
     }
 }
@@ -635,14 +739,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_playback_group_leaves_first_then_the_rate_then_the_range() {
+    fn the_leading_parts_stay_in_order() {
         // fixed 400; (100 + 4) + (50 + 4) + (80 + 4) = 242.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 642.0), [true; 3]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 641.0), [true, true, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 557.0), [true, false, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 503.0), [false, false, false]);
-        // A bar narrower than the fixed parts shows none.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 10.0), [false, false, false]);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 642.0), 3);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 641.0), 2);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 557.0), 1);
+        // A later, smaller part never jumps ahead of an earlier one that did not fit.
+        assert_eq!(keep_leading(400.0, &[100.0, 5.0], 4.0, 450.0), 0);
+        // A bar narrower than the fixed parts keeps none.
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 10.0), 0);
     }
 
     #[test]

@@ -30,6 +30,13 @@ pub enum OrganizeCommand {
         ids: Vec<ObjectId>,
         kind: String,
     },
+    /// Move an object's tag of `kind` to `index` among its tags (past the end: last). The tags'
+    /// order is the order the Scene panel shows them in.
+    MoveTag {
+        id: ObjectId,
+        kind: String,
+        index: usize,
+    },
     /// Add a display layer, and put `ids` on it.
     AddLayer {
         name: String,
@@ -126,6 +133,7 @@ impl OrganizeCommand {
         match self {
             OrganizeCommand::SetTag { .. } => "Set tag",
             OrganizeCommand::RemoveTag { .. } => "Remove tag",
+            OrganizeCommand::MoveTag { .. } => "Move tag",
             OrganizeCommand::AddLayer { .. } => "Add layer",
             OrganizeCommand::EditLayer { .. } => "Edit layer",
             OrganizeCommand::RemoveLayer { .. } => "Remove layer",
@@ -158,6 +166,7 @@ impl OrganizeCommand {
             | OrganizeCommand::SetPivot { ids, .. }
             | OrganizeCommand::PivotToCenter { ids }
             | OrganizeCommand::MakeUnique { ids } => ids,
+            OrganizeCommand::MoveTag { id, .. } => std::slice::from_ref(id),
             _ => &[],
         }
     }
@@ -229,6 +238,16 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
             for id in ids {
                 set_tag(doc, *id, tag.clone())?;
             }
+        }
+        OrganizeCommand::MoveTag { id, kind, index } => {
+            let kind = TagKind::from_id(kind).ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}")))?;
+            let o = doc.scene.edit(*id)?;
+            let Some(from) = o.tags.iter().position(|t| t.kind() == kind) else {
+                return invalid(format!("{} has no {} tag", o.name, kind.id()));
+            };
+            let tag = o.tags.remove(from);
+            let at = (*index).min(o.tags.len());
+            o.tags.insert(at, tag);
         }
         OrganizeCommand::RemoveTag { ids, kind } => {
             check_ids(doc, ids)?;

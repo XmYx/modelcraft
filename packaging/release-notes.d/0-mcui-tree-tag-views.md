@@ -1,0 +1,3 @@
+- Drag a tag onto another object's row to move it there, hold Ctrl to copy it, or drag it along its own row to change the order.
+- A row also shows what the object carries besides tags, such as its material, constraints and simulation role; click one to open where it is edited.
+- The model demo scene has tags on its objects.

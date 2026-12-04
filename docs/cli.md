@@ -71,6 +71,7 @@ Object ids are numbers (`info` prints them).
 | `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed) |
 | `rename` | `id`, `name` |
 | `reparent` | `id`, `parent` (null for top level) |
+| `place_in_tree` | `id`, `parent` (null for top level), `index` among the parent's children without the object (past the end: last) |
 | `set_transform` | `id`, `transform` {translation, rotation [x,y,z,w], scale} |
 | `set_visible` | `id`, `visible` |
 | `set_material` | `id`, `material` {base_color, metallic, roughness, linked?, emission?, emission_strength?, coat?, coat_roughness?, sheen?, transmission?, ior?, displacement? {on, scale, midlevel, max_level, edge_pixels}} |
@@ -571,6 +572,7 @@ One command, `organize`, with the operation in `op`: `{"cmd":"organize","op":"se
 | `op` | Fields |
 |---|---|
 | `set_tag`, `remove_tag` | `ids`, `tag` (`display` + `mode`: auto, smooth, flat, wireframe, see_through, bounding_box; `render` + `visible`; `protection` + `position`, `rotation`, `scale`; `look_at` + `target`) or `kind` |
+| `move_tag` | `id`, `kind`, `index` among the object's tags (past the end: last); the Scene panel shows tags in this order |
 | `add_layer`, `edit_layer`, `remove_layer`, `assign_layer` | `name`, `ids`, `id`, `color`, `visible`, `render`, `locked`, `layer` |
 | `set_display_color` | `ids`, `color` ([r,g,b] from 0 to 1; none: the material's colour): the viewport only, renders keep the material |
 | `set_user_attr`, `remove_user_attr` | `ids`, `name`, `value` (`{"type":"number","value":2.5}`; types number, switch, text, colour, vector) |

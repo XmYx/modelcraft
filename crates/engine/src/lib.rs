@@ -280,6 +280,8 @@ mod topo_sym_tests;
 #[cfg(test)]
 mod trace_tests;
 #[cfg(test)]
+mod tree_place_tests;
+#[cfg(test)]
 mod uv_udim_tests;
 #[cfg(test)]
 mod variants_tests;

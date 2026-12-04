@@ -20,7 +20,10 @@ Options:
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics,
                              icon-palettes, scene-nodes, attribute-nodes, material-nodes,
-                             clips, motion-path, camera-sequencer or zoomed-out
+                             clips, motion-path, camera-sequencer, zoomed-out, transport-more
+                             (the time bar's More menu open), play-backwards (Auto-Key on,
+                             playing backwards), active-tag or tag-menu; MODELCRAFT_SHOT_SIZE=WxH
+                             sets the picture's window
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit

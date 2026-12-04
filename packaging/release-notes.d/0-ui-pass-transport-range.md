@@ -1,0 +1,1 @@
+- The scene's Start and End stay on the time bar at common window sizes; the marker buttons move into More first. Stop is drawn as a square.

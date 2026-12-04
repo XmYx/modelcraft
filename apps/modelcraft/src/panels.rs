@@ -1666,6 +1666,11 @@ fn numeric(app: &mut ModelApp, ctx: &egui::Context) {
 }
 
 fn rename(app: &mut ModelApp, ctx: &egui::Context) {
+    // While the Scene panel shows, the name is edited in the object's row (`object_manager`);
+    // this window is for workspaces without one.
+    if app.objects.tree_pass + 1 >= ctx.cumulative_pass_nr() {
+        return;
+    }
     let Some((id, mut name)) = app.rename.take() else { return };
     let mut open = true;
     let mut done = false;
