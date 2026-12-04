@@ -71,6 +71,7 @@ Object ids are numbers (`info` prints them).
 | `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed) |
 | `rename` | `id`, `name` |
 | `reparent` | `id`, `parent` (null for top level) |
+| `place_in_tree` | `id`, `parent` (null for top level), `index` among the parent's children without the object (past the end: last) |
 | `set_transform` | `id`, `transform` {translation, rotation [x,y,z,w], scale} |
 | `set_visible` | `id`, `visible` |
 | `set_material` | `id`, `material` {base_color, metallic, roughness, linked?, emission?, emission_strength?, coat?, coat_roughness?, sheen?, transmission?, ior?, displacement? {on, scale, midlevel, max_level, edge_pixels}} |
@@ -317,6 +318,11 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `set_auto_key` | `on` |
 | `set_sound` | `path?` (a sound file to link; needed when there is none), `start?` (the scene frame its first sample plays at), `gain?` (0–2), `mute?` |
 | `remove_sound` | — |
+| `set_preview_range` | `start?`, `end?` (the In and Out frames playback keeps to; the other end stays or is the scene's range; neither clears it) |
+| `add_marker` | `frame?` (the current frame when left out), `name?` (at most 200 characters), `color?` (0–7); a scene holds at most 4,096 markers |
+| `edit_marker` | `id`, `frame?`, `name?`, `color?` |
+| `remove_marker` | `id` |
+| `snap_keys` | `keys` (as `move_keys`): each to the nearest whole frame |
 
 ```
 $ printf '%s\n' '{"cmd":"add_primitive","kind":"cube"}' \
@@ -566,12 +572,14 @@ One command, `organize`, with the operation in `op`: `{"cmd":"organize","op":"se
 | `op` | Fields |
 |---|---|
 | `set_tag`, `remove_tag` | `ids`, `tag` (`display` + `mode`: auto, smooth, flat, wireframe, see_through, bounding_box; `render` + `visible`; `protection` + `position`, `rotation`, `scale`; `look_at` + `target`) or `kind` |
+| `move_tag` | `id`, `kind`, `index` among the object's tags (past the end: last); the Scene panel shows tags in this order |
 | `add_layer`, `edit_layer`, `remove_layer`, `assign_layer` | `name`, `ids`, `id`, `color`, `visible`, `render`, `locked`, `layer` |
 | `set_display_color` | `ids`, `color` ([r,g,b] from 0 to 1; none: the material's colour): the viewport only, renders keep the material |
 | `set_user_attr`, `remove_user_attr` | `ids`, `name`, `value` (`{"type":"number","value":2.5}`; types number, switch, text, colour, vector) |
 | `save_preset`, `apply_preset`, `remove_preset` | `from`, `name`, `parts`, `index`, `ids` |
 | `set_pivot`, `pivot_to_center` | `ids`, `pivot` (object space), `keep_in_place` (default true) |
 | `instance`, `make_unique` | `ids` |
+| `place_nodes` | `places`: `[id, [x, y]]` each: where objects' nodes sit in Scene Nodes (layout only, saved with the project) |
 
 A look-at tag is an aim constraint (+Z at the target) that the tag keeps in step. A protection tag
 makes `set_transform` refuse a change of the channels it names. Hidden layers hide their objects
@@ -621,7 +629,7 @@ greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a
 three numbers each; inputs 0–2 are a, 3–5 are b; outputs X, Y, Z) and `vector_measure` (op length,
 dot; a, b). Operations: `add` (kind, node?), `remove` (id), `set` (id,
 node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
-title?: groups only arrange the editor) and `paste` (nodes: a list of
+title?: groups only arrange the editor), `look` (id, colour?: 0 for none or 1–8, collapsed?), `mute` (id, muted: a muted node passes the input of the same number as each output through, its own number for it when nothing is linked, 0 when it has none; a muted driven node drives nothing), `place` (places: `[id, [x, y]]` each, where nodes sit in the editor), `note` (note: id (0 adds one), title, text, colour?, pos, size?; at most 64 notes of 2,000 characters), `remove_note` (id), `reroute` (to, input?, points: the points the wire into that input passes through, at most 16; empty for none) — these four only arrange the editor — and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
 step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,

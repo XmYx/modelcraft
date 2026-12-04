@@ -9,7 +9,7 @@ FILE                       a .modelcraft project, or a .glb/.gltf/.obj/.stl/.ply
 Options:
   --demo model|sculpt|boolean-parts
                              open a built-in demo scene
-  --workspace model|sculpt|paint|uv|animate|groom
+  --workspace model|sculpt|paint|uv|animate|groom|nodes
                              start in this workspace
   --quad                     start with four views
   --uv-editor none|angle|area|stretch
@@ -20,7 +20,10 @@ Options:
   --screenshot-state <NAME>  open one window first: timeline, curve-editor, render-view,
                              scripts, plugins, preferences, shortcuts, palette, layers, statistics,
                              icon-palettes, scene-nodes, attribute-nodes, material-nodes,
-                             clips, motion-path or camera-sequencer
+                             clips, motion-path, camera-sequencer, zoomed-out, transport-more
+                             (the time bar's More menu open), play-backwards (Auto-Key on,
+                             playing backwards), active-tag or tag-menu; MODELCRAFT_SHOT_SIZE=WxH
+                             sets the picture's window
   --asset-folder <DIR>       show this folder in the Asset Library for this session (not saved)
   --bench-viewport <FRAMES>  orbit around a 1M-polygon sculpt for FRAMES frames, print frame
                              times and quit
@@ -53,6 +56,7 @@ pub enum StartWorkspace {
     Uv,
     Animate,
     Groom,
+    Nodes,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -125,6 +129,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Launch, String> {
                     "uv" => StartWorkspace::Uv,
                     "animate" => StartWorkspace::Animate,
                     "groom" => StartWorkspace::Groom,
+                    "nodes" => StartWorkspace::Nodes,
                     other => return Err(format!("unknown workspace {other:?}")),
                 })
             }

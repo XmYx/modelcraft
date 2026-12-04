@@ -10,7 +10,7 @@ use modelcraft_engine::scene::{Object, ObjectId, ObjectKind, Source, StepOp};
 use modelcraft_engine::sculpt::{BrushKind, Falloff, Stamp};
 
 use crate::actions::{self, Action, CLONERS, DEFORMERS, PRIMITIVES};
-use crate::app::{ModelApp, NavPreset, PanelId, SelectMode, Tool, Workspace};
+use crate::app::{ModelApp, NavPreset, PanelId, SelectMode, Workspace};
 use crate::dock::Move;
 use crate::theme;
 
@@ -99,6 +99,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 ui.separator();
+                for a in [Action::ModeObject, Action::ModeVertex, Action::ModeEdge, Action::ModeFace, Action::ToggleComponentMode] {
+                    action_button(app, ui, a);
+                }
+                ui.separator();
                 for o in crate::soft_ui::ALL {
                     action_button(app, ui, Action::Soft(o));
                 }
@@ -166,6 +170,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::VariantsPanel,
                     Action::SceneNodes,
                     Action::AttributeNodes,
+                    Action::ToolRail,
                     Action::IconPalettes,
                     Action::TimeBar,
                     Action::RadialMenu,
@@ -175,6 +180,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 crate::view_extras::menu(app, ui);
+                crate::view_header::menu(app, ui);
                 ui.separator();
                 crate::snap_ui::menu(app, ui);
                 crate::stage_ui::view_menu(app, ui);
@@ -232,7 +238,12 @@ pub(crate) fn icon_tab(ui: &mut egui::Ui, on: bool, icon: &'static str, label: S
     craft_ui::buttons::IconButton::new(spec).label(label).tooltip(tip).selected(on).id_salt(("modelcraft-toolbar", icon)).show(ui).clicked()
 }
 
+/// The main toolbar, the same in every workspace: the workspaces, the selection modes (always
+/// drawn; disabled with the reason where a workspace cannot use them), the transform tools, Snap
+/// and Add, and Four Views at the right end. The modes never move into More; the items after
+/// them do when the window is narrow.
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use crate::toolbar::Item;
     let ctx = ui.ctx().clone();
     egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -243,68 +254,41 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             }
             ui.separator();
-            if app.workspace.models() {
-                for (m, a, l, icon) in [
-                    (SelectMode::Object, Action::ModeObject, tl!("Object"), "square"),
-                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex"), "circle_filled"),
-                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge"), "slash"),
-                    (SelectMode::Face, Action::ModeFace, tl!("Face"), "triangle"),
-                ] {
-                    if icon_tab(ui, app.mode == m, icon, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
-                        app.act(&ctx, a);
-                    }
-                }
-                ui.separator();
-                for (t, a, l, icon) in [
-                    (Tool::Select, Action::ToolSelect, tl!("Select"), "mouse_pointer_2"),
-                    (Tool::Move, Action::ToolMove, tl!("Move"), "move"),
-                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate"), "rotate_cw"),
-                    (Tool::Scale, Action::ToolScale, tl!("Scale"), "scaling"),
-                ] {
-                    let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
-                    if icon_tab(ui, app.tool == t, icon, l, tip) {
-                        app.act(&ctx, a);
-                    }
-                }
-                ui.separator();
-                ui.menu_button(tl!("Add"), |ui| {
-                    for p in PRIMITIVES {
-                        action_button(app, ui, Action::AddPrimitive(p));
-                    }
-                    ui.separator();
-                    action_button(app, ui, Action::AddCage);
-                    for d in DEFORMERS {
-                        action_button(app, ui, Action::AddDeformer(d));
-                    }
-                    ui.separator();
-                    for c in CLONERS {
-                        action_button(app, ui, Action::AddCloner(c));
-                    }
-                });
-            }
-            if app.workspace.models() {
-                let tip = format!("{} ({})", Action::ToggleSnap.label(), Action::ToggleSnap.shortcut_text(app));
-                if icon_tab(ui, app.snap, "snap", tl!("Snap"), tip) {
-                    app.act(&ctx, Action::ToggleSnap);
-                }
-            }
+            let modes = crate::tool_rail::mode_items(app, 0, true);
+            crate::toolbar::strip(app, ui, "toolbar-modes", modes);
+            ui.separator();
+            let quad_w = ui.spacing().interact_size.y + 8.0;
+            let mut items = crate::tool_rail::tool_items(app, 0, true);
+            items.extend(crate::snap_bar::items(app));
+            let add = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("plus"));
+            items.push(Item::menu("add", add, tl!("Add Object"), tl!("Add an object"), add_menu).section(3));
+            let room = (ui.available_width() - quad_w).max(0.0);
+            ui.allocate_ui_with_layout(egui::vec2(room, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                crate::toolbar::strip(app, ui, "toolbar", items);
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), Action::ToggleQuad.label()) {
-                    app.quad = !app.quad;
+                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), crate::tool_rail::with_key(app, Action::ToggleQuad.label(), Action::ToggleQuad)) {
+                    app.act(&ctx, Action::ToggleQuad);
                 }
-                let nav = egui::ComboBox::from_id_salt("nav")
-                    .selected_text(app.nav.label())
-                    .show_ui(ui, |ui| {
-                        for n in [NavPreset::AltMouse, NavPreset::MiddleMouse, NavPreset::RightMouse] {
-                            ui.selectable_value(&mut app.nav, n, n.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text(tl!("Navigation"));
-                set_name(ui, &nav, tl!("Navigation"));
             });
         });
     });
+}
+
+/// The toolbar's Add menu: primitives, the Smooth Cage, deformers and cloners.
+fn add_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    for p in PRIMITIVES {
+        action_button(app, ui, Action::AddPrimitive(p));
+    }
+    ui.separator();
+    action_button(app, ui, Action::AddCage);
+    for d in DEFORMERS {
+        action_button(app, ui, Action::AddDeformer(d));
+    }
+    ui.separator();
+    for c in CLONERS {
+        action_button(app, ui, Action::AddCloner(c));
+    }
 }
 
 pub(crate) fn drag(ui: &mut egui::Ui, v: &mut f32, speed: f32, range: std::ops::RangeInclusive<f32>, name: String) -> egui::Response {
@@ -349,113 +333,132 @@ pub(crate) fn range_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::Rang
     Some(r)
 }
 
-pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
-        ui.horizontal(|ui| match app.workspace {
-            Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
-                crate::create_menu::workspace_strip(app, ui);
-                match app.mode {
-                    SelectMode::Face => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Extrude.label()).clicked() {
-                            app.act(&ctx, Action::Extrude);
-                        }
-                        drag(ui, &mut p.extrude, 0.01, -100.0..=100.0, tl!("Distance"));
-                        ui.separator();
-                        if ui.button(Action::Inset.label()).clicked() {
-                            app.act(&ctx, Action::Inset);
-                        }
-                        drag(ui, &mut p.inset, 0.01, 0.0..=0.99, tl!("Amount"));
-                        ui.separator();
-                        for a in [Action::Bridge, Action::GrowSelection, Action::ShrinkSelection, Action::Flip, Action::Delete] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                        app.ops = p;
-                    }
-                    SelectMode::Edge => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Bevel.label()).clicked() {
-                            app.act(&ctx, Action::Bevel);
-                        }
-                        drag(ui, &mut p.bevel, 0.005, 0.0..=10.0, tl!("Width"));
-                        ui.separator();
-                        if ui.button(Action::LoopCut.label()).clicked() {
-                            app.act(&ctx, Action::LoopCut);
-                        }
-                        ui.label(tl!("Cuts"));
-                        let r = ui.add(egui::DragValue::new(&mut p.cuts).range(1..=64));
-                        set_name(ui, &r, tl!("Cuts"));
-                        ui.separator();
-                        for a in [Action::Extrude, Action::SelectLoop, Action::SelectRing, Action::FillHole, Action::Delete] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                        app.ops = p;
-                    }
-                    SelectMode::Vertex => {
-                        for a in [Action::Merge, Action::Bevel, Action::Delete, Action::TransformDialog] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                    }
-                    SelectMode::Object => {
-                        let mut p = app.ops;
-                        if ui.button(Action::Subdivide.label()).clicked() {
-                            app.act(&ctx, Action::Subdivide);
-                        }
-                        ui.label(tl!("Levels"));
-                        let r = ui.add(egui::DragValue::new(&mut p.subdivide).range(1..=4));
-                        set_name(ui, &r, tl!("Levels"));
-                        app.ops = p;
-                        ui.separator();
-                        for a in [Action::AddCage, Action::Mirror(0), Action::Collapse, Action::TransformDialog] {
-                            if ui.button(a.label()).clicked() {
-                                app.act(&ctx, a);
-                            }
-                        }
-                    }
+/// The tool options of the workspace and selection mode, as toolbar items: the commands at hand
+/// and the numbers they read. Sections are separated by a rule.
+fn tool_option_items<'a>(workspace: Workspace, mode: SelectMode) -> Vec<crate::toolbar::Item<'a>> {
+    use crate::toolbar::Item;
+    let buttons = |list: &[Action], section: u16| -> Vec<Item<'a>> { list.iter().map(|a| Item::action(*a).section(section)).collect() };
+    let mut items: Vec<Item<'a>> = Vec::new();
+    match workspace {
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes => {
+            items.extend(buttons(&crate::create_menu::workspace_actions(workspace), 0));
+            match mode {
+                SelectMode::Face => {
+                    items.push(Item::action(Action::Extrude).section(1));
+                    items.push(
+                        Item::custom("extrude-distance", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.extrude, 0.01, -100.0..=100.0, tl!("Distance"));
+                        })
+                        .section(1),
+                    );
+                    items.push(Item::action(Action::Inset).section(2));
+                    items.push(
+                        Item::custom("inset-amount", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.inset, 0.01, 0.0..=0.99, tl!("Amount"));
+                        })
+                        .section(2),
+                    );
+                    items.extend(buttons(&[Action::Bridge, Action::GrowSelection, Action::ShrinkSelection, Action::Flip, Action::Delete], 3));
+                }
+                SelectMode::Edge => {
+                    items.push(Item::action(Action::Bevel).section(1));
+                    items.push(
+                        Item::custom("bevel-width", 110.0, |app, ui| {
+                            drag(ui, &mut app.ops.bevel, 0.005, 0.0..=10.0, tl!("Width"));
+                        })
+                        .section(1),
+                    );
+                    items.push(Item::action(Action::LoopCut).section(2));
+                    items.push(
+                        Item::custom("loop-cuts", 90.0, |app, ui| {
+                            ui.label(tl!("Cuts"));
+                            let r = ui.add(egui::DragValue::new(&mut app.ops.cuts).range(1..=64));
+                            set_name(ui, &r, tl!("Cuts"));
+                        })
+                        .section(2),
+                    );
+                    items.extend(buttons(&[Action::Extrude, Action::SelectLoop, Action::SelectRing, Action::FillHole, Action::Delete], 3));
+                }
+                SelectMode::Vertex => {
+                    items.extend(buttons(&[Action::Merge, Action::Bevel, Action::Delete, Action::TransformDialog], 1));
+                }
+                SelectMode::Object => {
+                    items.push(Item::action(Action::Subdivide).section(1));
+                    items.push(
+                        Item::custom("subdivide-levels", 90.0, |app, ui| {
+                            ui.label(tl!("Levels"));
+                            let r = ui.add(egui::DragValue::new(&mut app.ops.subdivide).range(1..=4));
+                            set_name(ui, &r, tl!("Levels"));
+                        })
+                        .section(1),
+                    );
+                    items.extend(buttons(&[Action::AddCage, Action::Mirror(0), Action::Collapse, Action::TransformDialog], 2));
                 }
             }
-            Workspace::Sculpt => {
+        }
+        Workspace::Sculpt => {
+            items.push(Item::custom("brush-name", 80.0, |app, ui| {
                 ui.label(RichText::new(actions::brush_label(app.brush.kind)).color(theme::accent()).strong());
-                ui.separator();
-                ui.label(tl!("Radius"));
-                let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
-                set_name(ui, &r, tl!("Brush radius"));
-                ui.label(tl!("Strength"));
-                let r = ui.add(egui::Slider::new(&mut app.brush.strength, 0.0..=1.0));
-                set_name(ui, &r, tl!("Brush strength"));
-                ui.separator();
-                ui.checkbox(&mut app.brush.symmetry.x, tl!("Mirror X"));
-                ui.checkbox(&mut app.brush.invert, tl!("Invert"));
-                ui.checkbox(&mut app.brush.pressure_strength, tl!("Pressure sets strength"));
-                ui.checkbox(&mut app.brush.pressure_radius, tl!("Pressure sets size"));
-            }
-            Workspace::Paint => {
+            }));
+            items.push(
+                Item::custom("brush-radius", 250.0, |app, ui| {
+                    ui.label(tl!("Radius"));
+                    let r = ui.add(egui::Slider::new(&mut app.brush_px, 4.0..=400.0).suffix(" px"));
+                    set_name(ui, &r, tl!("Brush radius"));
+                })
+                .section(1),
+            );
+            items.push(
+                Item::custom("brush-strength", 250.0, |app, ui| {
+                    ui.label(tl!("Strength"));
+                    let r = ui.add(egui::Slider::new(&mut app.brush.strength, 0.0..=1.0));
+                    set_name(ui, &r, tl!("Brush strength"));
+                })
+                .section(1),
+            );
+            items.push(
+                Item::custom("brush-mirror-x", 90.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.symmetry.x, tl!("Mirror X"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-invert", 80.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.invert, tl!("Invert"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-pressure-strength", 200.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.pressure_strength, tl!("Pressure sets strength"));
+                })
+                .section(2),
+            );
+            items.push(
+                Item::custom("brush-pressure-size", 170.0, |app, ui| {
+                    ui.checkbox(&mut app.brush.pressure_radius, tl!("Pressure sets size"));
+                })
+                .section(2),
+            );
+        }
+        Workspace::Paint => {
+            items.push(Item::custom("show-patches", 130.0, |app, ui| {
                 ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
-                ui.separator();
-                for o in crate::paint_ui::ALL {
-                    if ui.button(Action::Paint(o).label()).clicked() {
-                        app.act(&ctx, Action::Paint(o));
-                    }
-                }
-                ui.separator();
-                for o in crate::matpaint_ui::ALL {
-                    if ui.button(Action::MatPaint(o).label()).clicked() {
-                        app.act(&ctx, Action::MatPaint(o));
-                    }
-                }
-                ui.separator();
-                if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {
-                    app.act(&ctx, Action::ExportGlb);
-                }
-            }
-        });
+            }));
+            items.extend(crate::paint_ui::ALL.into_iter().map(|o| Item::action(Action::Paint(o)).section(1)));
+            items.extend(crate::matpaint_ui::ALL.into_iter().map(|o| Item::action(Action::MatPaint(o)).section(2)));
+            items.push(Item::action(Action::ExportGlb).section(3));
+        }
+    }
+    items
+}
+
+/// The tool options bar. What does not fit the window's width moves into its More menu
+/// ([`crate::toolbar::strip`]), so nothing runs off the edge.
+pub fn tool_options(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let items = tool_option_items(app.workspace, app.mode);
+    egui::Panel::top("tool-options").frame(egui::Frame::NONE.fill(theme::panel()).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+        ui.horizontal(|ui| crate::toolbar::strip(app, ui, "tool-options", items));
     });
 }
 
@@ -490,6 +493,12 @@ pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 items.push(crate::tlf!("{count} history steps", count = app.doc.undo.len()));
                 if app.mode != SelectMode::Object && app.workspace.models() {
                     items.push(crate::tlf!("{count} components selected", count = app.components.len()));
+                }
+                if app.workspace != Workspace::Sculpt {
+                    items.push(crate::tool_rail::mode_status(app.mode));
+                }
+                if let Some((drawn, total)) = app.views.get(app.active_view).and_then(|v| v.normals_cut) {
+                    items.push(crate::tlf!("{drawn} of {total} normals drawn", drawn = group_digits(drawn), total = group_digits(total)));
                 }
                 items.push(crate::tlf!("{count} triangles", count = group_digits(tris)));
                 // Right to left: the first item sits at the far right.
@@ -550,6 +559,10 @@ pub fn panel_header(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
                 ui.close();
             }
         }
+        if p == PanelId::Animation {
+            ui.separator();
+            crate::sound_ui::menu_entries(app, ui);
+        }
     });
     set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
     // F6 lands on the focus target; its ring goes round the options button, so the focus shows.
@@ -570,6 +583,10 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::Coordinates => crate::coord_ui::panel(app, ui),
         PanelId::Variants => crate::variants_ui::panel(app, ui),
         PanelId::Assets => crate::assets_ui::panel(app, ui),
+        PanelId::SceneNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Scene),
+        PanelId::AttributeNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Attribute),
+        PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
+        PanelId::Animation => crate::anim_ui::pane(app, ui),
     }
 }
 
@@ -1473,9 +1490,7 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::render_view::show(app, ctx);
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
-    crate::scene_nodes_ui::show(app, ctx);
-    crate::attr_nodes_ui::show(app, ctx);
-    crate::matgraph_ui::show(app, ctx);
+    crate::node_panes::sync(app);
     crate::pose_ui::show(app, ctx);
     crate::character_ui::show(app, ctx);
     crate::motion_path_ui::show(app, ctx);
@@ -1651,6 +1666,11 @@ fn numeric(app: &mut ModelApp, ctx: &egui::Context) {
 }
 
 fn rename(app: &mut ModelApp, ctx: &egui::Context) {
+    // While the Scene panel shows, the name is edited in the object's row (`object_manager`);
+    // this window is for workspaces without one.
+    if app.objects.tree_pass + 1 >= ctx.cumulative_pass_nr() {
+        return;
+    }
     let Some((id, mut name)) = app.rename.take() else { return };
     let mut open = true;
     let mut done = false;

@@ -29,9 +29,17 @@ pub enum ShotState {
     Clips,
     MotionPath,
     CameraSequencer,
+    /// Every view zoomed far out (the grid's coarser spacing).
+    ZoomedOut,
+    TransportMore,
+    PlayBackwards,
+    /// The first object with tags selected and its first tag active: Properties on its Tags page.
+    ActiveTag,
+    /// The menu of the first tag of the first object with tags, open in the Scene panel.
+    TagMenu,
 }
 
-pub const ALL: [ShotState; 17] = [
+pub const ALL: [ShotState; 22] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -49,6 +57,11 @@ pub const ALL: [ShotState; 17] = [
     ShotState::Clips,
     ShotState::MotionPath,
     ShotState::CameraSequencer,
+    ShotState::ZoomedOut,
+    ShotState::TransportMore,
+    ShotState::PlayBackwards,
+    ShotState::ActiveTag,
+    ShotState::TagMenu,
 ];
 
 impl ShotState {
@@ -71,6 +84,11 @@ impl ShotState {
             ShotState::Clips => "clips",
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
+            ShotState::ZoomedOut => "zoomed-out",
+            ShotState::TransportMore => "transport-more",
+            ShotState::PlayBackwards => "play-backwards",
+            ShotState::ActiveTag => "active-tag",
+            ShotState::TagMenu => "tag-menu",
         }
     }
 
@@ -82,9 +100,19 @@ impl ShotState {
     }
 }
 
+/// How far `zoomed-out` moves every view out.
+const ZOOMED_OUT: f32 = 40.0;
+
 /// Open the state's window or panel, as its menu item would.
 pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
     match s {
+        ShotState::TransportMore => app.time_bar.open_more = true,
+        ShotState::PlayBackwards => {
+            // Shown, not an edit: the picture leaves the document unchanged.
+            app.doc.scene.anim.auto_key = true;
+            app.doc.set_frame(60.0);
+            crate::anim_ui::act(app, crate::anim_ui::AnimAction::PlayBackwards);
+        }
         ShotState::Timeline => {
             app.anim.open = true;
             app.anim.view = AnimView::Sheet;
@@ -115,16 +143,28 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         // The overlay is a per-view option, not part of the saved layout.
         ShotState::IconPalettes => app.icon_palettes = true,
         ShotState::Statistics => app.views.iter_mut().for_each(|v| v.options.stats = true),
-        ShotState::SceneNodes => crate::scene_nodes_ui::toggle(app),
-        ShotState::AttributeNodes => crate::attr_nodes_ui::toggle(app),
-        // The window shows the selected object's material graph.
-        ShotState::MaterialNodes => app.act(ctx, Action::Material(crate::matgraph_ui::MatAction::Window)),
+        // The node editors are shown in the Nodes workspace, each with a node selected.
+        ShotState::SceneNodes => crate::node_panes::shot(app, crate::node_panes::Host::Scene),
+        ShotState::AttributeNodes => crate::node_panes::shot(app, crate::node_panes::Host::Attribute),
+        ShotState::MaterialNodes => crate::node_panes::shot(app, crate::node_panes::Host::Material),
         ShotState::Clips => {
             app.anim.open = true;
             app.anim.view = AnimView::Clips;
         }
         ShotState::MotionPath => crate::motion_path_ui::toggle(app),
+        ShotState::ActiveTag | ShotState::TagMenu => {
+            let first = app.doc.scene.objects().iter().find_map(|o| o.tags.first().map(|t| (o.id, t.kind())));
+            if let Some((id, kind)) = first {
+                if s == ShotState::ActiveTag {
+                    crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Edit);
+                } else {
+                    app.select_only(id);
+                    app.objects.tag_menu = Some(id);
+                }
+            }
+        }
         ShotState::CameraSequencer => crate::sequencer_ui::toggle(app),
+        ShotState::ZoomedOut => app.views.iter_mut().for_each(|v| v.camera.zoom(ZOOMED_OUT)),
     }
 }
 
@@ -178,6 +218,9 @@ mod tests {
                 ShotState::Shortcuts => app.shortcuts_state.is_some(),
                 ShotState::Palette => app.palette.is_some(),
                 ShotState::Layers => app.organize.layers_open,
+                // These act on the first object with tags; the empty scene here has none, so
+                // nothing opens (tree_pass_ui_tests covers them on a tagged scene).
+                ShotState::ActiveTag | ShotState::TagMenu => app.doc.scene.objects().iter().all(|o| o.tags.is_empty()),
                 ShotState::IconPalettes => app.icon_palettes,
                 ShotState::Statistics => app.views.iter().all(|v| v.options.stats),
                 ShotState::SceneNodes => app.scene_nodes.open,
@@ -186,11 +229,29 @@ mod tests {
                 ShotState::Clips => app.anim.open && app.anim.view == AnimView::Clips,
                 ShotState::MotionPath => app.path_edit.open,
                 ShotState::CameraSequencer => app.sequencer.open,
+                ShotState::ZoomedOut => app.views.iter().all(|v| v.camera.distance > 100.0),
+                ShotState::TransportMore => app.time_bar.open_more,
+                ShotState::PlayBackwards => app.anim.playback.playing && app.anim.playback.backwards() && app.doc.scene.anim.auto_key,
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");
-            let default = crate::dock::Layouts::default();
-            assert_eq!(app.layouts.to_saved(), default.to_saved(), "{s:?} leaves the saved layout alone");
+            // A node editor's state brings its tab to the front of the Nodes workspace; every other
+            // arrangement stays as it was.
+            let mut default = crate::dock::Layouts::default().to_saved();
+            let mut saved = app.layouts.to_saved();
+            if matches!(s, ShotState::SceneNodes | ShotState::AttributeNodes | ShotState::MaterialNodes) {
+                default.remove("nodes");
+                saved.remove("nodes");
+            }
+            // The Animation pane's states dock the pane in the workspace that is shown (opening
+            // the Animation panel is showing that pane); the other workspaces stay as they were.
+            if matches!(s, ShotState::Timeline | ShotState::CurveEditor | ShotState::Clips) {
+                let ws = crate::dock::key(app.workspace);
+                assert!(app.layouts.shown(app.workspace, crate::app::PanelId::Animation), "{s:?} docks the Animation pane");
+                default.remove(ws);
+                saved.remove(ws);
+            }
+            assert_eq!(saved, default, "{s:?} leaves the saved layout alone");
             // Let a started render end before the harness goes away.
             for _ in 0..1500 {
                 if !h.state().render_view.rendering() {

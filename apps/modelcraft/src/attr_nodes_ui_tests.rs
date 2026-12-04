@@ -92,7 +92,9 @@ fn a_chain_built_by_keyboard_drives_an_attribute() {
     h.run();
     palette(&mut h, "Attribute Nodes");
     assert!(h.state().attr_nodes.open);
-    h.get_by_label("Select a node to change its settings. Shift+A adds a node.");
+    // With no node selected the inspector shows the graph's facts and how to start.
+    h.get_by_label("Select a node to change its settings.");
+    h.get_by_label("0 nodes, 0 links, 0 groups");
     // Read Lever.translate.x.
     let read = add_node(&mut h, "Read Attribute");
     choose(&mut h, "Object", "Lever");
@@ -132,10 +134,11 @@ fn a_chain_built_by_keyboard_drives_an_attribute() {
     // A link that would make a loop is refused.
     link(&mut h, neg, neg, 0);
     assert_eq!(h.state().doc.scene.attr_graph.links.len(), 2);
-    // Esc on the canvas closes the window.
+    // Esc on the canvas takes the focus off it; the pane stays.
     focus(&mut h, Part::Canvas);
     press(&mut h, Key::Escape);
-    assert!(!h.state().attr_nodes.open);
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "the focus left the canvas");
+    assert!(h.state().attr_nodes.open, "the pane stays");
 }
 
 #[test]

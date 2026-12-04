@@ -1,0 +1,2 @@
+- The Transform tool (T) shows move arrows, rotate rings and scale handles at once. The toolbar's Axes and Pivot buttons choose the gizmo's axes and what several selected objects turn around: the active object's pivot, the selection's centre, or each object's own pivot.
+- The small arrow next to Snap opens its options: the snapping steps, snapping to vertices, edges and surfaces, and Measure.

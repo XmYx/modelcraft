@@ -143,6 +143,7 @@ mod generator_ui;
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
+mod glyphs;
 mod gpu;
 mod gpu_cage;
 #[cfg(test)]
@@ -181,6 +182,7 @@ mod links_ui;
 mod links_ui_tests;
 #[cfg(test)]
 mod live_detail_ui_tests;
+mod markers_ui;
 mod material_editor;
 #[cfg(test)]
 mod material_editor_tests;
@@ -227,6 +229,9 @@ mod nav_triad_tests;
 mod node_editor;
 #[cfg(test)]
 mod node_editor_tests;
+mod node_panes;
+#[cfg(test)]
+mod node_pass_ui_tests;
 mod normals_ui;
 #[cfg(test)]
 mod normals_ui_tests;
@@ -397,6 +402,7 @@ mod sim_ui_tests;
 mod slide_ui;
 #[cfg(test)]
 mod slide_ui_tests;
+mod snap_bar;
 mod snap_ui;
 mod soft_ui;
 #[cfg(test)]
@@ -425,6 +431,8 @@ mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+mod tag_column;
+mod tag_views;
 #[cfg(test)]
 mod tags_ui_tests;
 #[cfg(test)]
@@ -441,15 +449,25 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+#[cfg(test)]
+mod time_pass_ui_tests;
 mod tool_hints;
+mod tool_rail;
+mod toolbar;
 mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
+mod transport;
 mod tree_menu;
 #[cfg(test)]
 mod tree_menu_tests;
 #[cfg(test)]
+mod tree_pass_ui_tests;
+#[cfg(test)]
 mod tree_row_tests;
+mod tree_rows;
+#[cfg(test)]
+mod ui_pass_tests;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
@@ -472,9 +490,22 @@ mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
 mod view_header_tests;
+mod view_helpers;
 #[cfg(test)]
 mod view_look_tests;
 mod view_menu;
+#[cfg(test)]
+mod view_pass2_ui_tests;
+#[cfg(test)]
+mod view_pass3_ui_tests;
+#[cfg(test)]
+mod view_pass4_ui_tests;
+#[cfg(test)]
+mod view_pass5_ui_tests;
+#[cfg(test)]
+mod view_pass6_ui_tests;
+#[cfg(test)]
+mod view_pass_ui_tests;
 mod viewport;
 mod volume_ui;
 #[cfg(test)]
@@ -506,7 +537,13 @@ fn main() -> eframe::Result {
     let Cli { screenshot, bench_frames, bench_skin, .. } = &cli;
     // Either benchmark: the same window size and no vsync.
     let bench_frames = bench_frames.or(*bench_skin);
-    let size = if screenshot.is_some() || bench_frames.is_some() { [1600.0, 1000.0] } else { [1500.0, 920.0] };
+    let mut size = if screenshot.is_some() || bench_frames.is_some() { [1600.0, 1000.0] } else { [1500.0, 920.0] };
+    // Pictures at another size: MODELCRAFT_SHOT_SIZE=WxH (docs/cli.md).
+    if let Some((w, h)) = std::env::var("MODELCRAFT_SHOT_SIZE").ok().and_then(|v| v.split_once('x').map(|(a, b)| (a.to_string(), b.to_string())))
+        && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+    {
+        size = [w.clamp(900.0, 4000.0), h.clamp(600.0, 3000.0)];
+    }
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.modelcraft.png")).unwrap_or_default();
     let mut options = eframe::NativeOptions {

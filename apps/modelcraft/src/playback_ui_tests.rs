@@ -27,6 +27,15 @@ fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {
     h.run();
 }
 
+/// Open the transport's More menu by keyboard.
+fn more(h: &mut Harness<'static, ModelApp>) {
+    h.get_by_role_and_label(Role::Button, "More time controls").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
 fn step(h: &mut Harness<'static, ModelApp>, frames: usize) {
     for _ in 0..frames {
         palette(h, "Next Frame");
@@ -48,17 +57,22 @@ fn cached_playback_reads_frames_back_and_is_switched_by_keyboard() {
     palette(&mut h, "Cached Playback");
     assert!(h.state().status.contains("Cached playback on"), "{}", h.state().status);
     assert!(h.state().doc.eval.playback_cache().is_some());
-    let switch = h.get_by_role_and_label(Role::CheckBox, "Cached Playback");
-    assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True));
-    // Stepping through frames fills it; the panel says how much it holds. (Reading frames back
-    // during playback is covered by the engine tests.)
+    // Stepping through frames fills it. (Reading frames back during playback is covered by the
+    // engine tests.)
     step(&mut h, 4);
     let filled = h.state().doc.eval.playback_cache().map_or(0, |c| c.len());
     assert!(filled >= 4, "{filled}");
+    // The switch is in the transport's More menu, which says how much the cache holds.
+    more(&mut h);
+    let switch = h.get_by_role_and_label(Role::CheckBox, "Cached Playback");
+    assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True));
     h.get_by_label_contains("cached,");
+    h.key_press(Key::Escape);
+    h.run();
     // Clear it, then switch it off with Space: its memory goes.
     palette(&mut h, "Clear Playback Cache");
     assert!(h.state().doc.eval.playback_cache().is_some_and(|c| c.is_empty()));
+    more(&mut h);
     h.get_by_role_and_label(Role::CheckBox, "Cached Playback").focus();
     h.run();
     h.key_press(Key::Space);

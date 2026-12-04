@@ -4,8 +4,8 @@
 //! paste attributes, lock, template). Edits of many objects are one undo step (`Command::Batch`).
 
 use egui::{Color32, RichText};
+use modelcraft_engine::Command;
 use modelcraft_engine::scene::{Material, ObjectId, Tag, Transform};
-use modelcraft_engine::{Command, OrganizeCommand};
 
 use crate::actions::Action;
 use crate::app::ModelApp;
@@ -18,9 +18,26 @@ pub enum Op {
     ToggleLock,
     ToggleTemplate,
     SaveSelectionSet,
+    MoveUp,
+    MoveDown,
+    MoveOut,
+    MoveUnderPrevious,
 }
 
-pub const ALL: &[Op] = &[Op::CopyAttributes, Op::PasteAttributes, Op::ToggleLock, Op::ToggleTemplate, Op::SaveSelectionSet];
+pub const ALL: &[Op] = &[
+    Op::CopyAttributes,
+    Op::PasteAttributes,
+    Op::ToggleLock,
+    Op::ToggleTemplate,
+    Op::SaveSelectionSet,
+    Op::MoveUp,
+    Op::MoveDown,
+    Op::MoveOut,
+    Op::MoveUnderPrevious,
+];
+
+/// The scene tree's keyboard moves, in the row menu's order.
+pub const MOVES: [Op; 4] = [Op::MoveUp, Op::MoveDown, Op::MoveOut, Op::MoveUnderPrevious];
 
 impl Op {
     pub fn label(self) -> String {
@@ -30,6 +47,10 @@ impl Op {
             Op::ToggleLock => tl!("Lock or Unlock"),
             Op::ToggleTemplate => tl!("Reference Only On or Off"),
             Op::SaveSelectionSet => tl!("Save Selection as Set"),
+            Op::MoveUp => tl!("Move Up"),
+            Op::MoveDown => tl!("Move Down"),
+            Op::MoveOut => tl!("Move Out"),
+            Op::MoveUnderPrevious => tl!("Move Under Previous"),
         }
     }
     pub fn id(self) -> &'static str {
@@ -39,7 +60,22 @@ impl Op {
             Op::ToggleLock => "edit.lock",
             Op::ToggleTemplate => "edit.template",
             Op::SaveSelectionSet => "select.save_set",
+            Op::MoveUp => "edit.tree_move_up",
+            Op::MoveDown => "edit.tree_move_down",
+            Op::MoveOut => "edit.tree_move_out",
+            Op::MoveUnderPrevious => "edit.tree_move_under_previous",
         }
+    }
+    /// The tree moves' keys, taken only while a row of the Scene panel has the focus (Alt with
+    /// the arrows also nudges keys in the Key Sheet and Curve Editor, so it is not bound app-wide).
+    pub fn tree_key(self) -> Option<(egui::Key, &'static str)> {
+        Some(match self {
+            Op::MoveUp => (egui::Key::ArrowUp, "Alt+Up"),
+            Op::MoveDown => (egui::Key::ArrowDown, "Alt+Down"),
+            Op::MoveOut => (egui::Key::ArrowLeft, "Alt+Left"),
+            Op::MoveUnderPrevious => (egui::Key::ArrowRight, "Alt+Right"),
+            _ => return None,
+        })
     }
 }
 
@@ -60,6 +96,29 @@ pub struct State {
     pub set_name: String,
     /// The kinds of object the tree leaves out (bits of [`crate::tree_menu::Kind`]).
     pub hidden_kinds: u16,
+    /// The parents whose children the tree hides (everything starts open; kept for the session).
+    pub closed: std::collections::HashSet<ObjectId>,
+    /// Where a Shift range starts: the row last clicked or moved to without Shift.
+    pub anchor: Option<ObjectId>,
+    /// A drag down a toggle column in progress.
+    pub sweep: Option<crate::tree_rows::Sweep>,
+    /// The row whose name field has had its focus given (the rename runs in the row).
+    pub editing: Option<ObjectId>,
+    /// The last plain click on a name: a second, slower click on the same row starts the rename.
+    pub last_click: Option<(ObjectId, f64)>,
+    /// The pass the tree was last drawn in: while it shows, Rename edits in the row, not a window.
+    pub tree_pass: u64,
+    /// The active tag: the one Properties shows on its Tags page, ringed in the row.
+    pub active_tag: Option<(ObjectId, modelcraft_engine::scene::TagKind)>,
+    /// Give the active tag's first field in Properties the focus once.
+    pub focus_tag_field: bool,
+    /// Give the focus to the tag part at this index of an object's row (the index past its tags
+    /// is the Add Tag button).
+    pub tag_focus: Option<(ObjectId, usize)>,
+    /// The tag Copy Tag or Cut Tag took.
+    pub tag_clipboard: Option<Tag>,
+    /// Open the menu of this object's first tag once (a `--screenshot-state` picture).
+    pub tag_menu: Option<ObjectId>,
 }
 
 /// The selected objects that exist, in selection order.
@@ -110,6 +169,21 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 app.run(Command::SetTemplate { ids: sel, template });
             }
         }
+        Op::MoveUp | Op::MoveDown | Op::MoveOut | Op::MoveUnderPrevious => {
+            let Some(id) = app.active() else {
+                app.status = tl!("Select an object to move");
+                return;
+            };
+            match crate::tree_rows::move_command(app, id, op) {
+                Ok(c) => {
+                    if app.run(c) {
+                        crate::tree_rows::reveal(app, id);
+                        app.tree_focus = Some(id);
+                    }
+                }
+                Err(why) => app.status = why,
+            }
+        }
         Op::SaveSelectionSet => {
             let name = if app.objects.set_name.trim().is_empty() {
                 crate::tlf!("Set {n}", n = app.doc.scene.sets.len() + 1)
@@ -158,15 +232,16 @@ pub fn material_batch(app: &ModelApp, active: ObjectId, material: Material) -> C
     Command::Batch { label: Some(format!("Material on {} objects", commands.len())), commands }
 }
 
+/// A small switch drawn by `draw`. It also senses a drag, so a drag down a column sweeps it.
 fn toggle(ui: &mut egui::Ui, on: bool, name: String, draw: impl FnOnce(&egui::Painter, egui::Rect, bool, Color32)) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(crate::tree_rows::CELL, crate::tree_rows::CELL), egui::Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name));
     let col = if resp.hovered() || resp.has_focus() { Color32::WHITE } else { theme::text_dim() };
     draw(ui.painter(), rect, on, col);
     resp
 }
 
-fn eye(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+pub(crate) fn eye(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     if on {
         p.circle_filled(r.center(), 3.5, col);
     } else {
@@ -188,7 +263,7 @@ fn link_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 }
 
 /// A small padlock: a shackle over a body, filled when locked.
-fn padlock(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+pub(crate) fn padlock(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     let c = r.center();
     let body = egui::Rect::from_center_size(c + egui::vec2(0.0, 2.0), egui::vec2(8.0, 6.0));
     if on {
@@ -202,7 +277,7 @@ fn padlock(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 }
 
 /// A dashed square: drawn for reference only.
-fn template_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+pub(crate) fn template_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     let s = r.shrink(3.0);
     if on {
         for (a, b) in [(s.left_top(), s.right_top()), (s.right_top(), s.right_bottom()), (s.right_bottom(), s.left_bottom()), (s.left_bottom(), s.left_top())] {
@@ -214,7 +289,7 @@ fn template_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
 }
 
 /// A small camera: drawn filled when the object goes into renders.
-fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
+pub(crate) fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     let body = egui::Rect::from_center_size(r.center() + egui::vec2(-1.0, 0.0), egui::vec2(8.0, 6.0));
     let lens = vec![egui::pos2(body.right(), body.center().y - 1.0), egui::pos2(body.right() + 3.0, body.top()), egui::pos2(body.right() + 3.0, body.bottom())];
     if on {
@@ -226,71 +301,9 @@ fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color32) {
     }
 }
 
-/// Whether the object goes into renders (no Render tag that keeps it out).
-fn rendered(o: &modelcraft_engine::scene::Object) -> bool {
-    !o.tags.iter().any(|t| t.hides_from_renders())
-}
-
 /// A material being dragged from one row's swatch onto another row.
 #[derive(Clone, Copy)]
-struct MaterialDrag(ObjectId);
-
-/// The tag column of a row: one small mark per tag, then the material's swatch. The swatch can be
-/// dragged onto another row to copy the material (Copy and Paste Attributes do the same from the
-/// keyboard).
-fn tag_column(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
-    for t in o.tags.iter().take(8) {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(12.0, 14.0), egui::Sense::hover());
-        let label = crate::tlf!("{tag} tag", tag = crate::organize_ui::tag_label(t.kind()));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-        let resp = resp.on_hover_text(label);
-        let col = if resp.hovered() { Color32::WHITE } else { theme::text_dim() };
-        let p = ui.painter();
-        let c = rect.center();
-        let s = egui::Stroke::new(1.0, col);
-        match t {
-            Tag::Display { .. } => {
-                p.rect_stroke(egui::Rect::from_center_size(c - egui::vec2(0.0, 1.0), egui::vec2(9.0, 6.0)), 1.0, s, egui::StrokeKind::Inside);
-                p.line_segment([c + egui::vec2(-2.0, 4.0), c + egui::vec2(2.0, 4.0)], s);
-            }
-            Tag::Render { .. } => render_mark(p, rect, false, col),
-            Tag::Protection { .. } => {
-                let pts =
-                    vec![c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0), c + egui::vec2(3.0, 2.0), c + egui::vec2(0.0, 5.0), c + egui::vec2(-3.0, 2.0)];
-                p.add(egui::Shape::closed_line(pts, s));
-            }
-            Tag::LookAt { .. } => {
-                p.circle_stroke(c, 4.5, s);
-                p.circle_filled(c, 1.5, col);
-            }
-            // Four dots: stored selections.
-            Tag::Selection { .. } => {
-                for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-                    p.circle_filled(c + egui::vec2(dx, dy), 1.3, col);
-                }
-            }
-            // A curve meeting a corner: smooth up to an angle.
-            Tag::Smoothing { .. } => {
-                p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
-                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
-                    [c + egui::vec2(-4.0, 4.0), c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, -4.0)],
-                    false,
-                    Color32::TRANSPARENT,
-                    s,
-                ));
-            }
-        }
-    }
-    let [r, g, b, _] = o.material.base_color;
-    let fill = Color32::from_rgb((r.clamp(0.0, 1.0) * 255.0) as u8, (g.clamp(0.0, 1.0) * 255.0) as u8, (b.clamp(0.0, 1.0) * 255.0) as u8);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::drag());
-    let label = crate::tlf!("Material of {name}", name = o.name);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-    let resp = resp.on_hover_text(tl!("Drag onto another object to give it this material"));
-    resp.dnd_set_drag_payload(MaterialDrag(o.id));
-    ui.painter().circle_filled(rect.center(), 5.0, fill);
-    ui.painter().circle_stroke(rect.center(), 5.0, egui::Stroke::new(1.0, theme::text_dim()));
-}
+pub(crate) struct MaterialDrag(pub ObjectId);
 
 /// Rows shown for a search: matches and their ancestors (so a match keeps its place).
 fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::HashSet<ObjectId> {
@@ -315,9 +328,45 @@ fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::
     keep
 }
 
+/// A key pressed on a focused row.
+#[derive(Clone, Copy)]
+enum Nav {
+    /// Up or Down, with Shift to extend the range.
+    Step(i32, bool),
+    /// Left: close the row, or go to its parent.
+    Left,
+    /// Right: open the row, or go to its first child.
+    Right,
+    /// Alt with an arrow: a tree move of the row.
+    Move(Op),
+}
+
+/// The name field of a row being renamed. Enter or a click elsewhere keeps the name, Escape drops
+/// it; either way the row takes the focus back.
+fn rename_field(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
+    let Some((_, text)) = app.rename.as_mut() else { return };
+    let r = ui.add(egui::TextEdit::singleline(text).desired_width((ui.available_width() - 8.0).clamp(60.0, 180.0)));
+    crate::panels::set_name(ui, &r, tl!("New name"));
+    if app.objects.editing != Some(id) {
+        app.objects.editing = Some(id);
+        r.request_focus();
+    }
+    if r.lost_focus() {
+        let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let name = app.rename.take().map(|(_, n)| n.trim().to_string()).unwrap_or_default();
+        app.objects.editing = None;
+        app.tree_focus = Some(id);
+        let old = app.doc.scene.get(id).map(|o| o.name.clone()).unwrap_or_default();
+        if !cancel && !name.is_empty() && name != old {
+            app.run(Command::Rename { id, name });
+        }
+    }
+}
+
 pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::tree_menu::menu_row(app, ui);
     let ctx = ui.ctx().clone();
+    app.objects.tree_pass = ctx.cumulative_pass_nr();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
         ui.label(RichText::new(tl!("The scene is empty. Add a shape from the Create menu or the command palette.")).color(theme::text_dim()));
@@ -330,43 +379,86 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             app.objects.filter.clear();
         }
     });
+    // A rename edits in its row, so the row must show.
+    match app.rename.as_ref().map(|(id, _)| *id) {
+        Some(id) => crate::tree_rows::reveal(app, id),
+        None => app.objects.editing = None,
+    }
     let keep = shown_rows(app, &order);
     if keep.is_empty() {
         ui.label(RichText::new(tl!("No object matches the search.")).color(theme::text_dim()));
     }
+    crate::tree_rows::header(ui);
     let tree_id = ui.make_persistent_id("scene-tree");
-    let visible_rows: Vec<(ObjectId, usize)> = order.iter().copied().filter(|(id, _)| keep.contains(id)).collect();
-    let mut move_to: Option<(usize, i32)> = None;
-    let mut toggle_vis: Option<(ObjectId, bool)> = None;
-    let mut toggle_lock: Option<(ObjectId, bool)> = None;
-    let mut toggle_template: Option<(ObjectId, bool)> = None;
-    let mut toggle_render: Option<(ObjectId, bool)> = None;
+    let searching = !app.objects.filter.trim().is_empty();
+    let rows = crate::tree_rows::shown(&order, &keep, &app.objects.closed, searching);
+    if let Some((id, _)) = &app.rename
+        && !rows.iter().any(|r| r.id == *id)
+    {
+        // Hidden by the search: clear it so the row (and its name field) shows next pass.
+        app.objects.filter.clear();
+    }
+    let row_ids: Vec<ObjectId> = rows.iter().map(|r| r.id).collect();
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    let mut nav: Option<(usize, Nav)> = None;
+    let mut press: Option<crate::tree_rows::Sweep> = None;
+    let mut sweep_start: Option<crate::tree_rows::Sweep> = None;
+    let mut open_row: Option<(ObjectId, bool, bool)> = None;
     let mut copy_material: Option<(ObjectId, ObjectId)> = None;
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
+    let mut place: Option<Command> = None;
     let mut toggle_constraint: Option<(u32, bool)> = None;
-    for (row, (id, depth)) in visible_rows.iter().enumerate() {
+    let mut open_view: Option<(ObjectId, crate::tag_views::View)> = None;
+    let mut tag_act: Option<(ObjectId, Option<modelcraft_engine::scene::TagKind>, crate::tag_column::Act)> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let id = &row.id;
+        let depth = row.depth;
         let Some(o) = app.doc.scene.get(*id).cloned() else { continue };
         // The object's constraints, shown as tags after its other marks.
-        let constraints: Vec<(u32, String, String, bool)> =
-            app.doc.scene.constraints.of(*id).take(8).map(|c| (c.id, c.name.clone(), crate::constraint_ui::kind_label(&c.kind), c.enabled)).collect();
+        let constraints: Vec<(u32, String, String, bool)> = app
+            .doc
+            .scene
+            .constraints
+            .of(*id)
+            .filter(|c| !crate::tag_views::is_formula(&c.kind))
+            .take(8)
+            .map(|c| (c.id, c.name.clone(), crate::constraint_ui::kind_label(&c.kind), c.enabled))
+            .collect();
+        let layer = app.doc.scene.layer_of(*id).map(|l| (l.name.clone(), l.color));
         let selected = app.selection.contains(id);
         let name = o.name.clone();
         ui.horizontal(|ui| {
-            ui.add_space(*depth as f32 * 14.0);
-            if toggle(ui, o.visible, crate::tlf!("Visible: {name}", name = name), eye).clicked() {
-                toggle_vis = Some((*id, !o.visible));
+            crate::tree_rows::stripe(ui, layer.as_ref().map(|(_, c)| *c));
+            for column in crate::tree_rows::COLUMNS {
+                let current = column.value(&o);
+                let shown = match &app.objects.sweep {
+                    Some(s) if s.column == column && s.ids.contains(id) => s.value,
+                    _ => current,
+                };
+                let r = toggle(ui, shown, column.cell_name(&name), |p, r, on, c| column.draw(p, r, on, c)).on_hover_text(column.tip());
+                if r.drag_started() {
+                    sweep_start = Some(crate::tree_rows::Sweep { column, value: !current, ids: vec![*id] });
+                } else if r.clicked() {
+                    press = Some(crate::tree_rows::Sweep { column, value: !current, ids: vec![*id] });
+                }
+                // A sweep in this column takes every row the pointer crosses.
+                if let Some(s) = app.objects.sweep.as_mut()
+                    && s.column == column
+                    && pointer.is_some_and(|p| r.rect.y_range().contains(p.y))
+                    && !s.ids.contains(id)
+                {
+                    s.ids.push(*id);
+                }
             }
-            if toggle(ui, o.locked, crate::tlf!("Locked: {name}", name = name), padlock).clicked() {
-                toggle_lock = Some((*id, !o.locked));
-            }
-            if toggle(ui, o.template, crate::tlf!("Reference only: {name}", name = name), template_mark).clicked() {
-                toggle_template = Some((*id, !o.template));
-            }
-            let in_renders = rendered(&o);
-            if toggle(ui, in_renders, crate::tlf!("In renders: {name}", name = name), render_mark).clicked() {
-                toggle_render = Some((*id, !in_renders));
+            ui.add_space(depth as f32 * 12.0);
+            if let Some(branch) = crate::tree_rows::disclosure(ui, row, &name) {
+                open_row = Some((*id, !row.open, branch));
             }
             crate::panels::kind_badge(ui, &o);
+            if matches!(&app.rename, Some((rid, _)) if rid == id) {
+                rename_field(app, ui, *id);
+                return;
+            }
             let mut text = RichText::new(&name);
             if !o.visible || o.template {
                 text = text.color(theme::text_dim());
@@ -380,6 +472,12 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 n.set_label(name.clone());
                 n.set_level(depth + 1);
                 n.set_selected(selected);
+                if row.parent {
+                    n.set_expanded(row.open);
+                }
+                if let Some((layer, _)) = &layer {
+                    n.set_description(crate::tlf!("Layer {name}", name = layer));
+                }
             });
             // Drag a row onto another to put it under that one.
             r.dnd_set_drag_payload(*id);
@@ -391,31 +489,52 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             {
                 copy_material = Some((m.0, *id));
             }
+            // A tag dragged from another row lands on this row's name too.
+            if let Some(act) = crate::tag_column::drop_on(app, ui, &r, *id, 0) {
+                tag_act = Some((*id, None, act));
+            }
+            let spot = pointer.map(|p| crate::tree_rows::drop_spot(r.rect, p.y)).unwrap_or(crate::tree_rows::Spot::Under);
             if let Some(dragged) = r.dnd_release_payload::<ObjectId>()
                 && *dragged != *id
             {
-                reparent = Some((*dragged, Some(*id)));
+                place = Some(crate::tree_rows::place_command(app, *dragged, *id, spot));
             }
             if r.dnd_hover_payload::<MaterialDrag>().is_some_and(|m| m.0 != *id) {
                 ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
             }
             if r.dnd_hover_payload::<ObjectId>().is_some_and(|d| *d != *id) {
-                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
+                crate::tree_rows::drop_mark(ui, r.rect, spot);
             }
             if r.clicked() {
-                let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-                if add {
+                let mods = ui.input(|i| i.modifiers);
+                let now = ui.input(|i| i.time);
+                if mods.shift {
+                    let anchor = app.objects.anchor.unwrap_or(*id);
+                    app.selection = crate::tree_rows::range(&row_ids, anchor, *id);
+                    app.components.clear();
+                } else if mods.command {
                     if let Some(p) = app.selection.iter().position(|s| s == id) {
                         app.selection.remove(p);
                     } else {
                         app.selection.push(*id);
                     }
+                    app.objects.anchor = Some(*id);
                 } else {
-                    app.select_only(*id);
+                    // A second, slower click on the one selected row names it in place.
+                    let slow = app.objects.last_click.is_some_and(|(at, t)| at == *id && (0.6..3.0).contains(&(now - t)));
+                    if slow && app.selection == [*id] {
+                        app.rename = Some((*id, name.clone()));
+                        app.objects.last_click = None;
+                    } else {
+                        app.select_only(*id);
+                        app.objects.last_click = Some((*id, now));
+                    }
+                    app.objects.anchor = Some(*id);
                 }
             }
             if r.double_clicked() {
                 app.rename = Some((*id, name.clone()));
+                app.objects.last_click = None;
             }
             if app.tree_focus == Some(*id) {
                 r.request_focus();
@@ -423,12 +542,42 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             if r.has_focus() {
                 // Take the arrows so egui's own focus navigation does not move focus elsewhere.
-                let (up, down) =
-                    ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
-                if up {
-                    move_to = Some((row, -1));
-                } else if down {
-                    move_to = Some((row, 1));
+                let key = |i: &mut egui::InputState, m: egui::Modifiers, k: egui::Key| i.consume_key(m, k);
+                // Paste Tag onto the selection from the row too (a row may have no tags yet).
+                let paste = ui.input_mut(|i| {
+                    let clip = i.events.iter().position(|e| matches!(e, egui::Event::Paste(_)));
+                    if let Some(at) = clip {
+                        i.events.remove(at);
+                        return true;
+                    }
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::V)
+                });
+                if paste && app.objects.tag_clipboard.is_some() {
+                    tag_act = Some((*id, None, crate::tag_column::Act::Paste));
+                }
+                let pressed = ui.input_mut(|i| {
+                    // egui ignores extra Shift and Alt when matching, so the Alt and Shift keys go
+                    // first.
+                    if let Some(op) = MOVES.into_iter().find(|op| op.tree_key().is_some_and(|(k, _)| key(i, egui::Modifiers::ALT, k))) {
+                        Some(Nav::Move(op))
+                    } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
+                        Some(Nav::Step(-1, true))
+                    } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowDown) {
+                        Some(Nav::Step(1, true))
+                    } else if key(i, egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                        Some(Nav::Step(-1, false))
+                    } else if key(i, egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                        Some(Nav::Step(1, false))
+                    } else if key(i, egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                        Some(Nav::Left)
+                    } else if key(i, egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                        Some(Nav::Right)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(k) = pressed {
+                    nav = Some((index, k));
                 }
             }
             // A right click or the Menu key on a row that is not selected selects it first, so the
@@ -458,12 +607,20 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                         }
                     }
                 });
+                for op in MOVES {
+                    let chord = op.tree_key().map(|(_, text)| text).unwrap_or_default();
+                    if ui.add(egui::Button::new(op.label()).shortcut_text(chord)).clicked() {
+                        app.select_only(*id);
+                        run(app, op);
+                        ui.close();
+                    }
+                }
                 if ui.button(if o.locked { tl!("Unlock") } else { tl!("Lock") }).clicked() {
-                    toggle_lock = Some((*id, !o.locked));
+                    press = Some(crate::tree_rows::Sweep { column: crate::tree_rows::Column::Locked, value: !o.locked, ids: vec![*id] });
                     ui.close();
                 }
                 if ui.button(if o.template { tl!("Reference Only Off") } else { tl!("Reference Only On") }).clicked() {
-                    toggle_template = Some((*id, !o.template));
+                    press = Some(crate::tree_rows::Sweep { column: crate::tree_rows::Column::Template, value: !o.template, ids: vec![*id] });
                     ui.close();
                 }
                 if ui.button(Action::Duplicate.label()).clicked() {
@@ -481,8 +638,14 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 let more: Vec<_> = crate::view_menu::object_groups(app).into_iter().skip(1).collect();
                 crate::view_menu::fill(app, ui, more);
             });
-            ui.memory_mut(|m| m.data.insert_temp(tree_id.with(row), r.id));
-            tag_column(ui, &o);
+            ui.memory_mut(|m| m.data.insert_temp(tree_id.with(index), r.id));
+            if let Some((kind, act)) = crate::tag_column::parts(app, ui, &o, selected) {
+                tag_act = Some((*id, kind, act));
+            }
+            let room = crate::tag_column::MAX_SHOWN.saturating_sub(o.tags.len());
+            if let Some(view) = crate::tag_views::parts(app, ui, &o, room) {
+                open_view = Some((*id, view));
+            }
             for (cid, cname, kind, on) in &constraints {
                 let r = toggle(ui, *on, crate::tlf!("{kind} constraint {constraint}: {name}", kind = kind, constraint = cname, name = name), link_mark);
                 let r = r.on_hover_text(crate::tlf!(
@@ -494,6 +657,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     toggle_constraint = Some((*cid, !*on));
                 }
             }
+            // Add Tag goes last on a selected row, after everything the row shows.
+            if selected && let Some((kind, act)) = crate::tag_column::add_part(app, ui, &o) {
+                tag_act = Some((*id, kind, act));
+            }
         });
     }
     // Dropping below the rows puts the object at the top level.
@@ -503,15 +670,77 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     } else if drop.dnd_hover_payload::<ObjectId>().is_some() {
         ui.painter().text(rest.left_center(), egui::Align2::LEFT_CENTER, tl!("Drop here for the top level"), egui::FontId::proportional(11.0), theme::accent());
     }
-    if let Some((row, dir)) = move_to {
-        let next = (row as i32 + dir).clamp(0, visible_rows.len() as i32 - 1) as usize;
-        if let Some((id, _)) = visible_rows.get(next) {
-            app.select_only(*id);
-            app.tree_focus = Some(*id);
-            if let Some(wid) = ui.memory(|m| m.data.get_temp::<egui::Id>(tree_id.with(next))) {
+    // A column sweep starts on a drag and lands, as one undo step, when the button comes up.
+    if let Some(s) = sweep_start {
+        app.objects.sweep = Some(s);
+    } else if !ui.input(|i| i.pointer.primary_down())
+        && let Some(s) = app.objects.sweep.take()
+    {
+        crate::tree_rows::apply_sweep(app, &s);
+    }
+    if let Some(s) = press {
+        crate::tree_rows::apply_sweep(app, &s);
+    }
+    if let Some((id, open, branch)) = open_row {
+        crate::tree_rows::set_open(app, id, open, branch);
+    }
+    if let Some((index, key)) = nav {
+        let focus_row = |app: &mut ModelApp, ui: &egui::Ui, at: usize, extend: bool| {
+            let Some(row) = rows.get(at) else { return };
+            if extend {
+                let anchor = app.objects.anchor.unwrap_or(rows[index].id);
+                app.selection = crate::tree_rows::range(&row_ids, anchor, row.id);
+                app.components.clear();
+            } else {
+                app.select_only(row.id);
+                app.objects.anchor = Some(row.id);
+            }
+            app.tree_focus = Some(row.id);
+            if let Some(wid) = ui.memory(|m| m.data.get_temp::<egui::Id>(tree_id.with(at))) {
                 ui.memory_mut(|m| m.request_focus(wid));
             }
+        };
+        let row = rows[index];
+        match key {
+            Nav::Move(op) => {
+                if !app.selection.contains(&row.id) {
+                    app.select_only(row.id);
+                }
+                run(app, op);
+            }
+            Nav::Step(dir, extend) => {
+                let next = (index as i32 + dir).clamp(0, rows.len() as i32 - 1) as usize;
+                focus_row(app, ui, next, extend);
+            }
+            // egui moves the focus on an arrow key too; the row takes it back.
+            Nav::Left if row.parent && row.open => {
+                crate::tree_rows::set_open(app, row.id, false, false);
+                app.tree_focus = Some(row.id);
+            }
+            Nav::Left => {
+                let parent = app.doc.scene.get(row.id).and_then(|o| o.parent);
+                if let Some(at) = parent.and_then(|p| rows.iter().position(|r| r.id == p)) {
+                    focus_row(app, ui, at, false);
+                }
+            }
+            Nav::Right if row.parent && !row.open => {
+                crate::tree_rows::set_open(app, row.id, true, false);
+                app.tree_focus = Some(row.id);
+            }
+            // Right walks from the name into the row's tags; Down reaches the children.
+            Nav::Right if app.doc.scene.get(row.id).is_some_and(|o| !o.tags.is_empty()) => app.objects.tag_focus = Some((row.id, 0)),
+            Nav::Right => {
+                if rows.get(index + 1).is_some_and(|next| next.depth > row.depth) {
+                    focus_row(app, ui, index + 1, false);
+                }
+            }
         }
+    }
+    if let Some((id, view)) = open_view {
+        crate::tag_views::open(app, id, view);
+    }
+    if let Some((id, kind, act)) = tag_act {
+        crate::tag_column::apply(app, id, kind, act);
     }
     if let Some((id, on)) = toggle_constraint {
         app.run(Command::Rig(modelcraft_engine::RigCommand::SetConstraint {
@@ -525,23 +754,6 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             pole: None,
         }));
     }
-    if let Some((id, visible)) = toggle_vis {
-        app.run(Command::SetVisible { id, visible });
-    }
-    if let Some((id, locked)) = toggle_lock {
-        app.run(Command::SetLocked { ids: vec![id], locked });
-    }
-    if let Some((id, template)) = toggle_template {
-        app.run(Command::SetTemplate { ids: vec![id], template });
-    }
-    if let Some((id, on)) = toggle_render {
-        let c = if on {
-            OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() }
-        } else {
-            OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() }
-        };
-        app.run(Command::Organize(c));
-    }
     if let Some((from, to)) = copy_material
         && let Some(material) = app.doc.scene.get(from).map(|o| o.material.clone())
     {
@@ -549,6 +761,9 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     if let Some((id, parent)) = reparent {
         app.run(Command::Reparent { id, parent });
+    }
+    if let Some(c) = place {
+        app.run(c);
     }
     selection_sets(app, ui);
 }

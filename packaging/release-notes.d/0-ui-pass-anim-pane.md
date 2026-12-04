@@ -1,0 +1,3 @@
+- The Animation panel is a dock pane: tab it, split it, float it or hide it like Scene and Properties; the Animate workspace docks it under the view.
+- Each of its tabs has one icon toolbar: frame all or the selected keys, snap keys to whole frames, copy, paste and delete keys, and set the selected keys' interpolation (and, in the Curve Editor, their tangents) with one press. Animation layers are in a strip at the left that folds away.
+- Sound moved to the pane's options menu, with a new gain field, and a speaker button on the toolbar mutes it.

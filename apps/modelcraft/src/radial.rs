@@ -122,9 +122,35 @@ impl Ring {
 }
 
 /// The node-editor edits that are actions (palette, radial slices, shortcuts).
-pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 9] = {
-    use crate::node_editor::NodeCommand as N;
-    [N::AddNode, N::Delete, N::Duplicate, N::Copy, N::Cut, N::Paste, N::SelectAll, N::FrameAll, N::Group]
+pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 25] = {
+    use crate::node_editor::{Arrange as A, NodeCommand as N};
+    [
+        N::AddNode,
+        N::Delete,
+        N::Duplicate,
+        N::Copy,
+        N::Cut,
+        N::Paste,
+        N::SelectAll,
+        N::FrameAll,
+        N::FrameSelection,
+        N::Group,
+        N::ToggleInspector,
+        N::TogglePreviews,
+        N::ToggleSnap,
+        N::ToggleMinimap,
+        N::Tidy,
+        N::Find,
+        N::Arrange(A::Left),
+        N::Arrange(A::Right),
+        N::Arrange(A::Top),
+        N::Arrange(A::Bottom),
+        N::Arrange(A::CentresAcross),
+        N::Arrange(A::CentresDown),
+        N::Arrange(A::DistributeAcross),
+        N::Arrange(A::DistributeDown),
+        N::Mute,
+    ]
 };
 
 /// The name of a node-editor edit as an action.
@@ -139,7 +165,28 @@ pub fn node_label(c: crate::node_editor::NodeCommand) -> String {
         N::Paste => tl!("Paste Nodes"),
         N::SelectAll => tl!("Select All Nodes"),
         N::FrameAll => tl!("Frame All Nodes"),
+        N::FrameSelection => tl!("Frame Selection"),
         N::Group => tl!("Group Nodes"),
+        N::ToggleInspector => tl!("Node Inspector"),
+        N::TogglePreviews => tl!("Node Previews"),
+        N::ToggleSnap => tl!("Snap Nodes to Grid"),
+        N::ToggleMinimap => tl!("Node Overview"),
+        N::Tidy => tl!("Tidy Nodes"),
+        N::Find => tl!("Find Nodes…"),
+        N::Mute => tl!("Mute Nodes"),
+        N::Arrange(a) => {
+            use crate::node_editor::Arrange as A;
+            match a {
+                A::Left => tl!("Align Left"),
+                A::Right => tl!("Align Right"),
+                A::Top => tl!("Align Top"),
+                A::Bottom => tl!("Align Bottom"),
+                A::CentresAcross => tl!("Align Centres Across"),
+                A::CentresDown => tl!("Align Centres Down"),
+                A::DistributeAcross => tl!("Distribute Across"),
+                A::DistributeDown => tl!("Distribute Down"),
+            }
+        }
     }
 }
 
@@ -155,7 +202,28 @@ pub fn node_id(c: crate::node_editor::NodeCommand) -> &'static str {
         N::Paste => "nodes.paste",
         N::SelectAll => "nodes.select_all",
         N::FrameAll => "nodes.frame_all",
+        N::FrameSelection => "nodes.frame_selection",
         N::Group => "nodes.group",
+        N::ToggleInspector => "nodes.inspector",
+        N::TogglePreviews => "nodes.previews",
+        N::ToggleSnap => "nodes.snap",
+        N::ToggleMinimap => "nodes.overview",
+        N::Tidy => "nodes.tidy",
+        N::Find => "nodes.find",
+        N::Mute => "nodes.mute",
+        N::Arrange(a) => {
+            use crate::node_editor::Arrange as A;
+            match a {
+                A::Left => "nodes.align_left",
+                A::Right => "nodes.align_right",
+                A::Top => "nodes.align_top",
+                A::Bottom => "nodes.align_bottom",
+                A::CentresAcross => "nodes.align_centres_across",
+                A::CentresDown => "nodes.align_centres_down",
+                A::DistributeAcross => "nodes.distribute_across",
+                A::DistributeDown => "nodes.distribute_down",
+            }
+        }
     }
 }
 
@@ -197,6 +265,45 @@ pub fn view_ring(app: &ModelApp) -> Ring {
 pub fn items(app: &ModelApp) -> Vec<Action> {
     let ring = app.radial.as_ref().map(|r| r.ring).unwrap_or_else(|| view_ring(app));
     ring_items(app, ring)
+}
+
+/// Whether `ring` carries the four selection modes (the view's rings for objects and components).
+pub fn has_modes(ring: Ring) -> bool {
+    matches!(ring, Ring::Objects | Ring::Components)
+}
+
+/// The four modes as small radio buttons in a square around `center`, the current one checked;
+/// the mode picked this frame, if any.
+fn mode_buttons(app: &ModelApp, ui: &mut egui::Ui, center: Pos2) -> Option<Action> {
+    use craft_ui::contract::{Props as _, Show as _};
+    const SIDE: f32 = 26.0;
+    let mut picked = None;
+    for (k, (m, a, icon)) in crate::tool_rail::MODES.iter().enumerate() {
+        let off = Vec2::new(if k % 2 == 0 { -0.5 } else { 0.5 }, if k < 2 { -0.5 } else { 0.5 }) * (SIDE + 4.0);
+        let rect = egui::Rect::from_center_size(center + off, Vec2::splat(SIDE));
+        let on = app.mode == *m;
+        let name = crate::tool_rail::mode_name(*m);
+        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+        let out = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                craft_ui::buttons::IconButton::new(spec)
+                    .label(name.clone())
+                    .tooltip(crate::tool_rail::with_key(app, a.label(), *a))
+                    .selected(on)
+                    .id_salt(("radial-mode", k))
+                    .show(ui)
+            })
+            .inner;
+        ui.ctx().accesskit_node_builder(out.response.id, |n| {
+            n.set_role(egui::accesskit::Role::MenuItemRadio);
+            n.set_label(name.clone());
+            n.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+        });
+        if out.clicked() {
+            picked = Some(*a);
+        }
+    }
+    picked
 }
 
 /// Places other than the view that have their own ring. Each records where it is drawn every
@@ -271,7 +378,7 @@ pub fn open(app: &mut ModelApp, ctx: &egui::Context) {
 
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     let Some(r) = &app.radial else { return };
-    let (center, focus_first, origin) = (r.center, r.focus_first, r.origin);
+    let (center, focus_first, origin, ring) = (r.center, r.focus_first, r.origin, r.ring);
     let actions = items(app);
     let n = actions.len();
     let bounds = ctx.content_rect().shrink(RING + 60.0);
@@ -332,6 +439,12 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             if r.clicked() {
                 chosen = Some(*a);
             }
+        }
+        // The Objects and Components rings carry the four selection modes around the centre.
+        if has_modes(ring)
+            && let Some(a) = mode_buttons(app, ui, rect.center())
+        {
+            chosen = Some(a);
         }
         bg
     });

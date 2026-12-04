@@ -80,16 +80,14 @@ pub fn shows(app: &ModelApp, p: Page) -> bool {
 
 /// The tab row.
 pub fn tabs(app: &mut ModelApp, ui: &mut egui::Ui) {
-    // One line that scrolls sideways when the panel is narrow (a focused tab scrolls into view).
-    egui::ScrollArea::horizontal()
-        .id_salt("properties-pages")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| tab_row(app, ui));
+    // The tabs wrap onto a second line when the panel is narrow, so every page stays in sight
+    // (a row that scrolled sideways with no scroll bar hid Rig, Tags and History).
+    tab_row(app, ui);
     ui.separator();
 }
 
 fn tab_row(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let all = app.props_pages.all();
         let r = ui.add(egui::Button::selectable(all, tl!("All"))).on_hover_text(tl!("Show every section"));
@@ -110,7 +108,7 @@ fn tab_row(app: &mut ModelApp, ui: &mut egui::Ui) {
 }
 
 /// Colours offered for drawing an object in the viewport.
-const SWATCHES: [[f32; 3]; 8] = [
+pub(crate) const SWATCHES: [[f32; 3]; 8] = [
     [0.85, 0.30, 0.25],
     [0.90, 0.60, 0.20],
     [0.90, 0.85, 0.30],
@@ -121,7 +119,7 @@ const SWATCHES: [[f32; 3]; 8] = [
     [0.60, 0.60, 0.62],
 ];
 
-fn swatch_name(i: usize) -> String {
+pub(crate) fn swatch_name(i: usize) -> String {
     match i {
         0 => tl!("Red"),
         1 => tl!("Orange"),
@@ -170,11 +168,7 @@ pub fn basic(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) 
         }
         let mut rendered = !obj.tags.iter().any(|t| t.hides_from_renders());
         if ui.checkbox(&mut rendered, tl!("In renders")).changed() {
-            if rendered {
-                org(app, OrganizeCommand::RemoveTag { ids: vec![id], kind: "render".into() });
-            } else {
-                org(app, OrganizeCommand::SetTag { ids: vec![id], tag: Tag::hidden_from_renders() });
-            }
+            crate::organize_ui::set_in_renders(app, id, rendered);
         }
         let see = obj.tags.iter().any(|t| matches!(t, Tag::Display { mode: DisplayMode::SeeThrough }));
         let mut see_now = see;

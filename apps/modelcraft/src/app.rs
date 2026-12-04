@@ -20,6 +20,8 @@ pub enum Workspace {
     Uv,
     Animate,
     Groom,
+    /// The view over the three node editors, with the scene and Properties beside them.
+    Nodes,
 }
 
 impl Workspace {
@@ -31,13 +33,14 @@ impl Workspace {
             Workspace::Uv => tl!("UV"),
             Workspace::Animate => tl!("Animate"),
             Workspace::Groom => tl!("Groom"),
+            Workspace::Nodes => tl!("Nodes"),
         }
     }
 
     /// Whether the workspace edits the scene as Model does (modes, gizmos, the Properties
     /// panel), as against Sculpt and Paint, which have their own input.
     pub fn models(self) -> bool {
-        matches!(self, Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom)
+        matches!(self, Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes)
     }
 }
 
@@ -55,6 +58,8 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// Move, rotate and scale handles at once on one pivot.
+    Transform,
 }
 
 /// Mouse navigation presets.
@@ -90,10 +95,14 @@ pub enum PanelId {
     Coordinates,
     Variants,
     Assets,
+    SceneNodes,
+    AttributeNodes,
+    MaterialNodes,
+    Animation,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 9] = [
+    pub const ALL: [PanelId; 13] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -103,6 +112,10 @@ impl PanelId {
         PanelId::Coordinates,
         PanelId::Variants,
         PanelId::Assets,
+        PanelId::SceneNodes,
+        PanelId::AttributeNodes,
+        PanelId::MaterialNodes,
+        PanelId::Animation,
     ];
     pub fn label(self) -> String {
         match self {
@@ -115,6 +128,10 @@ impl PanelId {
             PanelId::Coordinates => tl!("Coordinates"),
             PanelId::Variants => tl!("Variants"),
             PanelId::Assets => tl!("Asset Library"),
+            PanelId::SceneNodes => tl!("Scene Nodes"),
+            PanelId::AttributeNodes => tl!("Attribute Nodes"),
+            PanelId::MaterialNodes => tl!("Material Nodes"),
+            PanelId::Animation => tl!("Animation"),
         }
     }
 }
@@ -126,6 +143,10 @@ pub struct View {
     pub preset: ViewPreset,
     /// What the view's header menus changed for this view only.
     pub options: crate::view_header::ViewOptions,
+    /// The adaptive grid's spacing in metres, as last drawn (the statistics show it).
+    pub grid_step: f32,
+    /// How many normals the view drew of how many, when it had to leave some out.
+    pub normals_cut: Option<(usize, usize)>,
 }
 
 /// Parameters of the modeling operations, edited in the tool options bar.
@@ -269,12 +290,22 @@ pub struct ModelApp {
     pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
-    /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
+    /// The Scene Nodes pane ([`crate::scene_nodes_ui`]).
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
-    /// The Attribute Nodes window ([`crate::attr_nodes_ui`]).
+    /// The Attribute Nodes pane ([`crate::attr_nodes_ui`]).
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
-    /// The icon columns (tools on the left, create on the right) are shown; off by default.
+    /// What the node panes share: the inspector ([`crate::node_panes`]).
+    pub node_panes: crate::node_panes::Shared,
+    /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
+    /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
+    /// the preferences.
+    pub tool_rail: bool,
+    /// The mouse wheel zooms towards the point under the pointer (else the view's centre).
+    pub zoom_to_pointer: bool,
+    /// The component mode used last, where Switch Between Object and Component Mode goes from
+    /// Object.
+    pub last_component: SelectMode,
     /// Isolation of the views.
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
@@ -426,10 +457,10 @@ impl ModelApp {
         let shown = look.shown();
         crate::theme::apply(ctx, &shown);
         let views = [
-            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default() },
+            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default(), grid_step: 1.0, normals_cut: None },
+            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default(), grid_step: 1.0, normals_cut: None },
         ];
         let mut app = ModelApp {
             doc: Document::new(),
@@ -506,7 +537,11 @@ impl ModelApp {
             variants: Default::default(),
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
+            node_panes: Default::default(),
             icon_palettes: false,
+            tool_rail: true,
+            zoom_to_pointer: true,
+            last_component: SelectMode::Face,
             view_extras: Default::default(),
             time_bar: Default::default(),
             props_pages: Default::default(),
@@ -608,6 +643,7 @@ impl ModelApp {
                 StartWorkspace::Uv => Workspace::Uv,
                 StartWorkspace::Animate => Workspace::Animate,
                 StartWorkspace::Groom => Workspace::Groom,
+                StartWorkspace::Nodes => Workspace::Nodes,
             };
             app.set_workspace(ws);
         }
@@ -637,6 +673,7 @@ impl ModelApp {
             .collect();
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
+        self.node_panes.inspector_width = crate::node_panes::clean_width(p.node_inspector_width);
         self.allow_agents = p.allow_agents;
         self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
@@ -645,11 +682,15 @@ impl ModelApp {
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
+        self.tool_rail = p.tool_rail;
+        self.zoom_to_pointer = p.zoom_to_pointer;
+        self.snaps.pivot = crate::snap_ui::PivotMode::from_key(&p.pivot);
         self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
         crate::i18n::set_language(self.language.as_deref());
         self.keymap = crate::keys::keymap(p.shortcuts);
+        self.time_bar.prefs = p.transport.cleaned();
     }
 
     /// Write changed preferences (debounced by craft-settings).
@@ -666,12 +707,17 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let transport = self.time_bar.prefs.clone();
+        let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
+        let pivot = self.snaps.pivot.key();
+        let node_inspector_width = self.node_panes.inspector_width;
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
                 p.appearance = appearance;
+                p.transport = transport;
                 p.asset_folders = asset_folders;
                 p.keep_history = keep_history;
                 p.layouts = layouts;
@@ -682,7 +728,11 @@ impl ModelApp {
                 p.show_axes = axes;
                 p.show_wire = wire;
                 p.show_patches = patches;
+                p.tool_rail = tool_rail;
+                p.zoom_to_pointer = zoom_to_pointer;
+                p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
+                p.node_inspector_width = node_inspector_width;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
@@ -968,10 +1018,7 @@ impl ModelApp {
                 self.status = tl!("Redo");
             }
             Anim(a) => crate::anim_ui::act(self, a),
-            NodeEdit(c) => match crate::node_editor::active_mut(self, ctx) {
-                Some(editor) => editor.command(c),
-                None => self.status = tl!("Open a node editor first (Scene, Attribute or Material Nodes)"),
-            },
+            NodeEdit(c) => crate::node_panes::act(self, ctx, c),
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
             Nurbs(a) => crate::nurbs_ui::act(self, a),
@@ -984,6 +1031,7 @@ impl ModelApp {
             Sculpt(a) => crate::sculpt_groups_ui::act(self, ctx, a),
             Uv(a) => crate::uv_ui::act(self, a),
             ViewExtra(a) => crate::view_extras::act(self, a),
+            ViewSetting(c) => crate::view_header::run(self, c),
             Delete => {
                 // Selected spline points go first; with none selected it deletes objects as before.
                 if crate::spline_pen::delete_points(self) {
@@ -1019,14 +1067,16 @@ impl ModelApp {
             Frame => self.frame_selection(),
             ToggleQuad => self.quad = !self.quad,
             Workspace(ws) => self.set_workspace(ws),
-            ModeObject => self.set_mode(SelectMode::Object),
-            ModeVertex => self.set_mode(SelectMode::Vertex),
-            ModeEdge => self.set_mode(SelectMode::Edge),
-            ModeFace => self.set_mode(SelectMode::Face),
+            ModeObject => self.switch_mode(SelectMode::Object),
+            ModeVertex => self.switch_mode(SelectMode::Vertex),
+            ModeEdge => self.switch_mode(SelectMode::Edge),
+            ModeFace => self.switch_mode(SelectMode::Face),
+            ToggleComponentMode => self.toggle_component_mode(),
             ToolSelect => self.tool = Tool::Select,
             ToolMove => self.tool = Tool::Move,
             ToolRotate => self.tool = Tool::Rotate,
             ToolScale => self.tool = Tool::Scale,
+            ToolTransform => self.tool = Tool::Transform,
             AddPrimitive(kind) => {
                 self.run(Command::AddPrimitive { kind: kind.into(), name: None, parent: None });
             }
@@ -1217,6 +1267,10 @@ impl ModelApp {
                 *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
                 self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
             }
+            ToolRail => {
+                self.tool_rail = !self.tool_rail;
+                self.status = if self.tool_rail { tl!("Tool rail shown") } else { tl!("Tool rail hidden") };
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1330,16 +1384,38 @@ impl ModelApp {
         }
     }
 
+    /// Switch the selection mode. The workspaces that edit the scene and Paint (whose fills use
+    /// the face selection) keep their workspace; Sculpt, which works on the whole mesh, goes to
+    /// Model.
     pub fn set_mode(&mut self, m: SelectMode) {
-        if self.workspace != Workspace::Model {
+        if !self.workspace.models() && self.workspace != Workspace::Paint {
             self.set_workspace(Workspace::Model);
         }
         if m != SelectMode::Object && self.edit_target().is_none() {
             self.status = tl!("Select a mesh to edit its components");
             return;
         }
+        if m != SelectMode::Object {
+            self.last_component = m;
+        }
         self.mode = m;
         self.components.clear();
+    }
+
+    /// The mode commands: [`Self::set_mode`], then the new mode in the status line (a live
+    /// region, so it is announced).
+    fn switch_mode(&mut self, m: SelectMode) {
+        self.set_mode(m);
+        if self.mode == m {
+            self.status = crate::tool_rail::mode_status(m);
+        }
+    }
+
+    /// From Object mode to the component mode used last (Face the first time), from a component
+    /// mode back to Object.
+    pub fn toggle_component_mode(&mut self) {
+        let to = if self.mode == SelectMode::Object { self.last_component } else { SelectMode::Object };
+        self.switch_mode(to);
     }
 
     fn set_view(&mut self, p: ViewPreset) {
@@ -1675,10 +1751,12 @@ impl ModelApp {
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
         crate::create_menu::palettes(self, ui);
+        crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));
         crate::keys::dialog(self, ui);
         crate::panels::dialogs(self, &ctx);
         crate::prefs_ui::show(self, &ctx);
+        crate::markers_ui::dialog(self, &ctx);
         crate::organize_ui::show(self, &ctx);
         crate::radial::show(self, &ctx);
         self.screenshot_tick(&ctx);
@@ -1769,7 +1847,10 @@ impl ModelApp {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.palette = None;
                 self.numeric = None;
-                self.rename = None;
+                // A rename in the Scene panel's row gives the focus back to the row.
+                if let Some((id, _)) = self.rename.take() {
+                    self.tree_focus = Some(id);
+                }
                 self.pending = None;
             }
             return;

@@ -30,6 +30,13 @@ pub enum OrganizeCommand {
         ids: Vec<ObjectId>,
         kind: String,
     },
+    /// Move an object's tag of `kind` to `index` among its tags (past the end: last). The tags'
+    /// order is the order the Scene panel shows them in.
+    MoveTag {
+        id: ObjectId,
+        kind: String,
+        index: usize,
+    },
     /// Add a display layer, and put `ids` on it.
     AddLayer {
         name: String,
@@ -111,6 +118,10 @@ pub enum OrganizeCommand {
     MakeUnique {
         ids: Vec<ObjectId>,
     },
+    /// Put objects' nodes where they sit in Scene Nodes (layout only).
+    PlaceNodes {
+        places: Vec<(ObjectId, [f32; 2])>,
+    },
 }
 
 fn yes() -> bool {
@@ -122,6 +133,7 @@ impl OrganizeCommand {
         match self {
             OrganizeCommand::SetTag { .. } => "Set tag",
             OrganizeCommand::RemoveTag { .. } => "Remove tag",
+            OrganizeCommand::MoveTag { .. } => "Move tag",
             OrganizeCommand::AddLayer { .. } => "Add layer",
             OrganizeCommand::EditLayer { .. } => "Edit layer",
             OrganizeCommand::RemoveLayer { .. } => "Remove layer",
@@ -136,6 +148,7 @@ impl OrganizeCommand {
             OrganizeCommand::PivotToCenter { .. } => "Pivot to center",
             OrganizeCommand::Instance { .. } => "Instance",
             OrganizeCommand::MakeUnique { .. } => "Make unique",
+            OrganizeCommand::PlaceNodes { .. } => "Move scene nodes",
         }
         .into()
     }
@@ -153,6 +166,7 @@ impl OrganizeCommand {
             | OrganizeCommand::SetPivot { ids, .. }
             | OrganizeCommand::PivotToCenter { ids }
             | OrganizeCommand::MakeUnique { ids } => ids,
+            OrganizeCommand::MoveTag { id, .. } => std::slice::from_ref(id),
             _ => &[],
         }
     }
@@ -224,6 +238,16 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
             for id in ids {
                 set_tag(doc, *id, tag.clone())?;
             }
+        }
+        OrganizeCommand::MoveTag { id, kind, index } => {
+            let kind = TagKind::from_id(kind).ok_or_else(|| EngineError::Invalid(format!("no tag kind {kind:?}")))?;
+            let o = doc.scene.edit(*id)?;
+            let Some(from) = o.tags.iter().position(|t| t.kind() == kind) else {
+                return invalid(format!("{} has no {} tag", o.name, kind.id()));
+            };
+            let tag = o.tags.remove(from);
+            let at = (*index).min(o.tags.len());
+            o.tags.insert(at, tag);
         }
         OrganizeCommand::RemoveTag { ids, kind } => {
             check_ids(doc, ids)?;
@@ -390,6 +414,19 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
                 make_unique(doc, *id)?;
             }
         }
+        OrganizeCommand::PlaceNodes { places } => {
+            if places.is_empty() || places.len() > MAX_IDS {
+                return invalid("give 1 to the most objects' places");
+            }
+            for (id, _) in places {
+                need(doc, *id)?;
+            }
+            let m = modelcraft_scene::matgraph::MAX_POS;
+            for (id, p) in places {
+                let p = if p.iter().all(|v| v.is_finite()) { Some([p[0].clamp(-m, m), p[1].clamp(-m, m)]) } else { None };
+                doc.scene.set_node_pos(*id, p)?;
+            }
+        }
     }
     Ok(())
 }
@@ -496,4 +533,5 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("pivot_to_center", "Move pivots to the centre of the bounding boxes: ids"),
     ("instance", "Add instances that share the object's mesh: ids"),
     ("make_unique", "Turn instances into independent meshes: ids"),
+    ("place_nodes", "Put objects' nodes in Scene Nodes (layout only): places [[id, [x, y]]…]"),
 ];
