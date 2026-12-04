@@ -120,6 +120,9 @@ pub fn show_pane(app: &mut ModelApp, host: Host) {
             return;
         }
     }
+    // The pane's tab in front, in the arrangement itself (a raise alone waits for the dock's
+    // next pass and is lost when the pane is shown before the first one).
+    let _ = app.layouts.apply(ws, DockAction::activate(Pane::of(p)));
     app.layouts.raise(Pane::of(p));
     *open_flag(app, host) = true;
     editor(app, host).focus(Part::Canvas);
