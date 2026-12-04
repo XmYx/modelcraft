@@ -84,7 +84,25 @@ pub(crate) struct Scope {
     states: Arc<BTreeMap<String, KeyState>>,
     /// The formulas on the object's attributes, by path.
     pub(crate) formulas: Arc<BTreeMap<String, FieldFormula>>,
+    /// The value each attribute has on a new object, where the kind gives one (Reset to Default).
+    defaults: Arc<BTreeMap<String, f64>>,
     pressed: Arc<Mutex<Vec<Press>>>,
+}
+
+/// What attribute `path` of `o` is on a new object: the identity transform, no pivot offset,
+/// visible, the default material. `None` for what the kind decides (shapes, generators,
+/// deformers), which has no default here.
+pub(crate) fn default_of(o: &modelcraft_engine::scene::Object, path: &str) -> Option<f64> {
+    let head = path.split('.').next().unwrap_or_default();
+    if !matches!(head, "translate" | "rotate" | "scale" | "pivot" | "visible" | "material") {
+        return None;
+    }
+    let mut fresh = o.clone();
+    fresh.transform = modelcraft_engine::scene::Transform::default();
+    fresh.pivot = glam::Vec3::ZERO;
+    fresh.visible = true;
+    fresh.material = modelcraft_engine::scene::Material::default();
+    modelcraft_engine::scene::attr::get(&fresh, path).filter(|v| v.is_finite())
 }
 
 impl Scope {
@@ -121,7 +139,10 @@ pub fn begin(app: &ModelApp, ui: &Ui, id: ObjectId) {
             _ => None,
         })
         .collect();
-    let scope = Scope { id, valid: Arc::new(valid), states: Arc::new(states), formulas: Arc::new(formulas), pressed: Arc::default() };
+    let defaults: BTreeMap<String, f64> =
+        scene.get(id).map(|o| valid.iter().filter_map(|p| default_of(o, p).map(|v| (p.clone(), v))).collect()).unwrap_or_default();
+    let scope =
+        Scope { id, valid: Arc::new(valid), states: Arc::new(states), formulas: Arc::new(formulas), defaults: Arc::new(defaults), pressed: Arc::default() };
     ui.ctx().data_mut(|d| d.insert_temp(scope_id(), scope));
 }
 
@@ -197,14 +218,19 @@ pub fn marker(ui: &mut Ui, path: &str, label: &str) {
         ..egui::WidgetInfo::selected(egui::Role::Button, true, state == KeyState::Keyed, &name)
     });
     let resp = resp.on_hover_text(match state {
-        KeyState::Keyed => tl!("Remove the key on this frame (Shift: show the curve)"),
-        _ => tl!("Key this value on this frame (Shift: show the curve)"),
+        KeyState::Keyed => tl!("Remove the key on this frame (Shift: show the curve; Ctrl: reset to default)"),
+        _ => tl!("Key this value on this frame (Shift: show the curve; Ctrl: reset to default)"),
     });
     if resp.clicked()
         && let Ok(mut q) = scope.pressed.lock()
     {
-        let shift = ui.input(|i| i.modifiers.shift);
-        q.push(if shift { Press::ShowCurve(path.to_string()) } else { Press::Toggle(path.to_string()) });
+        let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        let default = scope.defaults.get(path).copied();
+        q.push(match (ctrl, default) {
+            (true, Some(v)) => Press::Value(path.to_string(), v),
+            _ if shift => Press::ShowCurve(path.to_string()),
+            _ => Press::Toggle(path.to_string()),
+        });
     }
     draw(ui, rect.center(), state, resp.hovered() || resp.has_focus());
     if resp.has_focus() {
@@ -266,6 +292,18 @@ pub(crate) fn field_menu(ui: &Ui, r: &egui::Response, path: &str, value: f32) {
         {
             scope.press(Press::Value(path.to_string(), f64::from(v)));
             ui.close();
+        }
+        match scope.defaults.get(path).copied() {
+            Some(v) => {
+                if ui.button(crate::tlf!("Reset to Default ({value})", value = format!("{v:.3}"))).clicked() {
+                    scope.press(Press::Value(path.to_string(), v));
+                    ui.close();
+                }
+            }
+            None => {
+                ui.add_enabled(false, egui::Button::new(tl!("Reset to Default")))
+                    .on_disabled_hover_text(tl!("This kind of object has no default for this field"));
+            }
         }
         if has_formula && ui.button(tl!("Remove Formula")).clicked() {
             scope.press(Press::Formula(path.to_string(), String::new()));
