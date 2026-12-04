@@ -137,6 +137,7 @@ impl GraphSource for Toy {
                 inputs: vec!["Left".into(), "Right".into()],
                 outputs: vec!["Out".into()],
                 pos: *pos,
+                ..Default::default()
             })
             .collect()
     }
@@ -847,4 +848,34 @@ fn wire_geometry_measures_distance_and_crossings() {
     assert!(!segments_cross(egui::pos2(2.0, -1.0), egui::pos2(2.0, 1.0), egui::pos2(-1.0, 0.0), egui::pos2(1.0, 0.0)));
     assert!(crosses(&p, egui::pos2(30.0, -10.0), egui::pos2(30.0, 10.0)));
     assert!(!crosses(&p, egui::pos2(130.0, -10.0), egui::pos2(130.0, 10.0)));
+}
+
+// ---------------------------------------------------------------- UI pass: how nodes look
+
+#[test]
+fn a_held_wire_says_why_an_input_refuses_it() {
+    let mut h = harness(three());
+    h.run();
+    // Beta's output held: Alpha's Left would close a loop (Alpha feeds Beta).
+    focus(&mut h, Part::Output(1, 0));
+    press(&mut h, Key::Enter);
+    focus(&mut h, Part::Input(0, 0));
+    assert_eq!(h.state().editor.announcement, "This input cannot take that wire: it would make a loop");
+    // An input that takes it: Enter there links.
+    focus(&mut h, Part::Input(2, 0));
+    press(&mut h, Key::Enter);
+    assert!(h.state().graph.links.contains(&Link { from: 1, output: 0, to: 2, input: 0 }));
+    // Ports name what they carry.
+    let port = h.get_by_role_and_label(Role::Button, "Out output of Alpha, 1 links");
+    assert_eq!(port.accesskit_node().description().as_deref(), Some("Any value"));
+}
+
+#[test]
+fn numbers_on_nodes_read_short() {
+    use crate::node_editor::number_text;
+    assert_eq!(number_text(1.0), "1");
+    assert_eq!(number_text(0.5), "0.5");
+    assert_eq!(number_text(-0.0001), "0");
+    assert_eq!(number_text(2.12345), "2.123");
+    assert_eq!(number_text(f64::NAN), "NaN");
 }

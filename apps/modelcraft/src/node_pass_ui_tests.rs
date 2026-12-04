@@ -298,3 +298,62 @@ fn an_object_goes_between_a_parent_and_its_child_in_one_step() {
     assert_eq!(scene.get(group).and_then(|o| o.parent), Some(parent), "the group sits under the box");
     assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
 }
+
+// ---------------------------------------------------------------- how nodes look, in each editor
+
+fn description(h: &Harness<'static, ModelApp>, role: Role, name: &str) -> String {
+    h.get_by_role_and_label(role, name).accesskit_node().description().map(|d| d.to_string()).unwrap_or_default()
+}
+
+#[test]
+fn attribute_nodes_show_their_category_values_and_problems() {
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Attribute Nodes");
+    let m = add_attr_node(&mut h, "Math");
+    let math = format!("Math {m}, Math node");
+    assert!(description(&h, Role::Group, &math).contains("Utilities"), "the category is in the description");
+    // An unlinked input shows the value it takes, and says it carries a number.
+    let a_name = format!("A input of Math {m}, not linked");
+    let a = h.get_by_role_and_label(Role::Button, &a_name);
+    assert_eq!(a.accesskit_node().value().as_deref(), Some("0"));
+    assert_eq!(a.accesskit_node().description().as_deref(), Some("Number"));
+    // A number node shows its number in its body.
+    let n = add_attr_node(&mut h, "Number");
+    let value = match h.state().doc.scene.attr_graph.node(n).map(|x| x.kind.clone()) {
+        Some(modelcraft_engine::scene::attr_graph::NodeKind::Number { value }) => value,
+        other => panic!("a number node: {other:?}"),
+    };
+    let d = description(&h, Role::Group, &format!("Number {n}, Number node"));
+    assert!(d.contains(&format!("Values; {}", crate::node_editor::number_text(value))), "{d}");
+    // A node with a problem carries a warning badge, its text in the description.
+    let d = add_attr_node(&mut h, "Drive Attribute");
+    let drive = h
+        .root()
+        .query_all(egui_kittest::kittest::by())
+        .find(|x| x.accesskit_node().label().is_some_and(|l| l.starts_with(&format!("Drive Attribute {d},"))))
+        .and_then(|x| x.accesskit_node().description().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(drive.contains("Warning: "), "{drive}");
+}
+
+#[test]
+fn material_and_scene_nodes_show_their_kinds_and_sockets() {
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Add Material Graph");
+    palette(&mut h, "Material Nodes");
+    assert!(description(&h, Role::Group, "Surface, Surface node").starts_with("Surface"));
+    let rough = h.get_by_role_and_label(Role::Button, "Roughness input of Surface, not linked");
+    assert!(rough.accesskit_node().value().is_some(), "the roughness shows on the node");
+    assert_eq!(rough.accesskit_node().description().as_deref(), Some("Number"));
+    assert_eq!(description(&h, Role::Button, "Base colour input of Surface, not linked"), "Colour");
+    // Previews: a toggle on the Material toolbar.
+    press_on(&mut h, Role::Button, "Node Previews", Key::Space);
+    assert!(h.state().node_panes.previews);
+    assert_eq!(h.get_by_role_and_label(Role::Button, "Node Previews").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    // Scene Nodes: the kind group, and object sockets.
+    palette(&mut h, "Scene Nodes");
+    assert_eq!(description(&h, Role::Group, "Box, Mesh node"), "Meshes");
+    assert_eq!(description(&h, Role::Button, "Parent input of Box, not linked"), "Object");
+}

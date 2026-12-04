@@ -18,7 +18,7 @@ use modelcraft_engine::scene::{ObjectId, Scene};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::node_editor::{Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo};
+use crate::node_editor::{Category, Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, PortType};
 use crate::panels::set_name;
 
 const SALT: &str = "attr-nodes";
@@ -132,6 +132,36 @@ fn func_label(f: Func) -> String {
     }
 }
 
+/// A node kind's category and the theme data colour of its header.
+fn category(kind: &str) -> (String, usize) {
+    match kind {
+        "driver" | "driven" => (tl!("Attributes"), 4),
+        "number" | "time" | "distance" => (tl!("Values"), 1),
+        "read_vector" | "vector_math" | "vector_measure" => (tl!("Vectors"), 5),
+        _ => (tl!("Utilities"), 3),
+    }
+}
+
+/// The value each input takes while nothing is linked into it.
+fn values(kind: &NodeKind) -> Vec<Option<String>> {
+    let t = |v: f64| Some(crate::node_editor::number_text(v));
+    match kind {
+        NodeKind::Math { a, b, .. } => vec![t(*a), t(*b)],
+        NodeKind::Condition { a, b, then_value, else_value, .. } => vec![t(*a), t(*b), t(*then_value), t(*else_value)],
+        NodeKind::VectorMath { a, b, .. } | NodeKind::VectorMeasure { a, b, .. } => a.iter().chain(b.iter()).map(|v| t(*v)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The value shown in a node's body: a number node's number, a time node's unit.
+fn body(kind: &NodeKind) -> Option<String> {
+    match kind {
+        NodeKind::Number { value } => Some(crate::node_editor::number_text(*value)),
+        NodeKind::Time { frame } => Some(if *frame { tl!("In frames") } else { tl!("In seconds") }),
+        _ => None,
+    }
+}
+
 /// The names of a node's inputs and outputs.
 fn ports(kind: &NodeKind) -> (Vec<String>, Vec<String>) {
     let value = || vec![tl!("Value")];
@@ -181,6 +211,9 @@ impl GraphSource for Source<'_> {
             .iter()
             .map(|n| {
                 let (inputs, outputs) = ports(&n.kind);
+                let (category, colour) = category(n.kind.id());
+                // Every socket carries one number (a vector is three).
+                let (ni, no) = (inputs.len(), outputs.len());
                 NodeInfo {
                     id: n.id,
                     title: format!("{} {}", kind_label(n.kind.id()), n.id),
@@ -188,6 +221,13 @@ impl GraphSource for Source<'_> {
                     inputs,
                     outputs,
                     pos: self.positions.get(&n.id).copied(),
+                    category: Some(Category { name: category, colour }),
+                    input_types: vec![PortType::Number; ni],
+                    output_types: vec![PortType::Number; no],
+                    values: values(&n.kind),
+                    body: body(&n.kind),
+                    warning: self.problems.get(&n.id).cloned(),
+                    preview: None,
                 }
             })
             .collect()
@@ -199,6 +239,10 @@ impl GraphSource for Source<'_> {
 
     fn can_link(&self, l: &Link) -> bool {
         self.graph.check_link(&GraphLink { from: l.from, output: l.output, to: l.to, input: l.input }).is_ok()
+    }
+
+    fn why_not(&self, l: &Link) -> Option<String> {
+        self.graph.check_link(&GraphLink { from: l.from, output: l.output, to: l.to, input: l.input }).err().map(|e| e.0)
     }
 
     fn can_paste(&self) -> bool {
@@ -217,18 +261,7 @@ impl GraphSource for Source<'_> {
     }
 
     fn catalog(&self) -> Vec<Entry> {
-        KINDS
-            .iter()
-            .map(|k| {
-                let category = match *k {
-                    "driver" | "driven" => tl!("Attributes"),
-                    "number" | "time" | "distance" => tl!("Values"),
-                    "read_vector" | "vector_math" | "vector_measure" => tl!("Vectors"),
-                    _ => tl!("Utilities"),
-                };
-                Entry { id: (*k).to_string(), title: kind_label(k), category }
-            })
-            .collect()
+        KINDS.iter().map(|k| Entry { id: (*k).to_string(), title: kind_label(k), category: category(k).0 }).collect()
     }
 }
 

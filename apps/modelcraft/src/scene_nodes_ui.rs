@@ -13,7 +13,7 @@ use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 
 use crate::actions::{Action, PRIMITIVES};
 use crate::app::ModelApp;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo};
+use crate::node_editor::{Category, Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, PortType};
 
 /// Most objects the window shows as nodes.
 pub const MAX_SCENE_NODES: usize = 256;
@@ -72,13 +72,21 @@ impl GraphSource for SceneGraph<'_> {
             .objects()
             .iter()
             .take(MAX_SCENE_NODES)
-            .map(|o| NodeInfo {
-                id: o.id.0,
-                title: o.name.clone(),
-                kind: kind_text(&o.kind),
-                inputs: vec![tl!("Parent")],
-                outputs: vec![tl!("Children")],
-                pos: self.positions.get(&o.id).copied(),
+            .map(|o| {
+                // The header colour groups the kinds as the Scene panel's View filter does.
+                let group = crate::tree_menu::kind_of(&o.kind);
+                NodeInfo {
+                    id: o.id.0,
+                    title: o.name.clone(),
+                    kind: kind_text(&o.kind),
+                    inputs: vec![tl!("Parent")],
+                    outputs: vec![tl!("Children")],
+                    pos: self.positions.get(&o.id).copied(),
+                    category: (group != crate::tree_menu::Kind::Other).then(|| Category { name: group.label(), colour: group as usize }),
+                    input_types: vec![PortType::Object],
+                    output_types: vec![PortType::Object],
+                    ..Default::default()
+                }
             })
             .collect()
     }
@@ -101,6 +109,14 @@ impl GraphSource for SceneGraph<'_> {
 
     fn can_paste(&self) -> bool {
         self.clip.iter().any(|id| self.scene.get(*id).is_some())
+    }
+
+    fn why_not(&self, l: &Link) -> Option<String> {
+        if self.can_link(l) {
+            return None;
+        }
+        let name = |id: u64| self.scene.get(ObjectId(id)).map(|o| o.name.clone()).unwrap_or_default();
+        Some(crate::tlf!("{child} cannot go under {parent}: {parent} is inside it", child = name(l.to), parent = name(l.from)))
     }
 
     /// A paste duplicates objects that exist, so a cut one could not come back.

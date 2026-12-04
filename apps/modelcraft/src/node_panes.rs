@@ -73,11 +73,13 @@ pub struct Shared {
     pub inspector: bool,
     /// Its width in points (saved in the preferences).
     pub inspector_width: f32,
+    /// Whether material nodes show their pictures.
+    pub previews: bool,
 }
 
 impl Default for Shared {
     fn default() -> Self {
-        Shared { inspector: true, inspector_width: INSPECTOR_WIDTH }
+        Shared { inspector: true, inspector_width: INSPECTOR_WIDTH, previews: false }
     }
 }
 
@@ -167,11 +169,17 @@ pub fn sync(app: &mut ModelApp) {
 pub fn act(app: &mut ModelApp, ctx: &egui::Context, c: NodeCommand) {
     match c {
         NodeCommand::ToggleInspector => toggle_inspector(app),
+        NodeCommand::TogglePreviews => toggle_previews(app),
         c => match crate::node_editor::active_mut(app, ctx) {
             Some(editor) => editor.command(c),
             None => app.status = tl!("Open a node editor first (Scene, Attribute or Material Nodes)"),
         },
     }
+}
+
+fn toggle_previews(app: &mut ModelApp) {
+    app.node_panes.previews = !app.node_panes.previews;
+    app.status = if app.node_panes.previews { tl!("Node previews shown") } else { tl!("Node previews hidden") };
 }
 
 fn toggle_inspector(app: &mut ModelApp) {
@@ -200,6 +208,7 @@ fn icon(c: NodeCommand) -> &'static str {
         NodeCommand::FrameSelection => "zoom_in",
         NodeCommand::Group => "folder",
         NodeCommand::ToggleInspector => "panel_right",
+        NodeCommand::TogglePreviews => "image",
     }
 }
 
@@ -244,6 +253,9 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, 
         })
         .section(2),
     );
+    if host == Host::Material {
+        items.push(toggle(ui, NodeCommand::TogglePreviews, app.node_panes.previews).section(3));
+    }
     if host.has_inspector() {
         items.push(toggle(ui, NodeCommand::ToggleInspector, app.node_panes.inspector).section(3));
     }
