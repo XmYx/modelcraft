@@ -1,0 +1,1 @@
+- Paint: a colour picker (a square for saturation and brightness and a hue strip, both usable with the arrow keys) above the colour fields, and a row of the last eight colours you chose. The panel folds into sections, and Properties sits in a tab behind Paint.

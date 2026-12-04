@@ -1,5 +1,5 @@
-//! Vertex colour painting in the Paint workspace: a colour (red, green, blue and alpha fields, a
-//! hex field and swatches), a brush (radius, strength, falloff, paint or erase) and fills.
+//! Vertex colour painting in the Paint workspace: a colour (a picker, red, green, blue and alpha
+//! fields, a hex field, swatches and the recent colours), a brush (radius, strength, falloff, paint or erase) and fills.
 //!
 //! A brush stroke is one history step (`PaintStroke`) holding the points it touched, so it
 //! replays exactly and undoes as one step. While the pointer is down the stroke is previewed
@@ -94,6 +94,24 @@ pub struct State {
     pub stroke: Option<Active>,
     /// The hex field's text while it is being edited.
     pub hex: String,
+    /// The picker's hue, saturation and brightness, kept so a grey keeps its hue.
+    pub picker: Option<craft_theme::ModelValues>,
+    /// The colours chosen, newest first: the current one and the eight before it (at most
+    /// [`RECENT`]); the panel shows the eight.
+    pub recent: Vec<[u8; 3]>,
+}
+
+/// How many recent colours the panel keeps.
+pub const RECENT: usize = 9;
+
+/// Puts `rgb` first in `recent`, once, keeping at most [`RECENT`].
+pub fn remember(recent: &mut Vec<[u8; 3]>, rgb: [u8; 3]) {
+    if recent.first() == Some(&rgb) {
+        return;
+    }
+    recent.retain(|c| *c != rgb);
+    recent.insert(0, rgb);
+    recent.truncate(RECENT);
 }
 
 impl Default for State {
@@ -108,6 +126,8 @@ impl Default for State {
             brush: false,
             stroke: None,
             hex: String::new(),
+            picker: None,
+            recent: Vec::new(),
         }
     }
 }
@@ -311,7 +331,42 @@ pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut p = std::mem::take(&mut app.paint);
-    ui.label(egui::RichText::new(tl!("Vertex colour")).strong());
+    crate::panels::section(ui, "paint-colour", tl!("Colour"), |ui| colour(ui, &mut p));
+    crate::panels::section(ui, "paint-brush", tl!("Brush"), |ui| brush(ui, &mut p));
+    p.radius = if p.radius.is_finite() { p.radius.clamp(MIN_RADIUS, MAX_RADIUS) } else { 0.4 };
+    let mut on = p.brush;
+    app.paint = p;
+    crate::panels::section(ui, "paint-actions", tl!("Paint and Fill"), |ui| {
+        let r = ui.checkbox(&mut on, tl!("Paint with the brush"));
+        set_name(ui, &r, tl!("Paint with the brush"));
+        if on != app.paint.brush {
+            run(app, Op::Brush);
+        }
+        ui.horizontal_wrapped(|ui| {
+            for op in [Op::FillSelection, Op::FillAll] {
+                if ui.button(op.label()).clicked() {
+                    run(app, op);
+                }
+            }
+        });
+        ui.add(egui::Label::new(egui::RichText::new(tl!("Drag over the mesh with the brush, or fill from the keyboard. Each stroke is one undo step; the colours go into glTF exports and show tinted in the viewport.")).color(theme::text_dim()).small()).wrap());
+        ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
+        if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {
+            app.act(&ctx, crate::actions::Action::ExportGlb);
+        }
+    });
+}
+
+/// The Colour section: the picker (a saturation and brightness square and a hue strip, from
+/// craft-color-ui), the red, green, blue and alpha fields, the hex field, the swatches and the
+/// recent colours.
+fn colour(ui: &mut egui::Ui, p: &mut State) {
+    let mut rgb = [p.rgba[0], p.rgba[1], p.rgba[2]];
+    crate::color_picker::show(ui, "paint-picker", &mut rgb, &mut p.picker);
+    if rgb != [p.rgba[0], p.rgba[1], p.rgba[2]] {
+        (p.rgba[0], p.rgba[1], p.rgba[2]) = (rgb[0], rgb[1], rgb[2]);
+        p.hex = p.hex_text();
+    }
     let preview_color = Color32::from_rgba_unmultiplied(p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3]);
     let (swatch, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(220.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(swatch, 3.0, preview_color);
@@ -350,7 +405,31 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.separator();
+    // The last colours chosen (once the pointer is up and no number is being typed, so a drag
+    // across the square or a typed value counts once).
+    let now = [p.rgba[0], p.rgba[1], p.rgba[2]];
+    if !ui.input(|i| i.pointer.any_down()) && !ui.ctx().egui_wants_keyboard_input() {
+        remember(&mut p.recent, now);
+    }
+    let recent: Vec<[u8; 3]> = p.recent.iter().skip(1).copied().collect();
+    if !recent.is_empty() {
+        ui.label(egui::RichText::new(tl!("Recent")).small().color(theme::text_dim()));
+        ui.horizontal_wrapped(|ui| {
+            for [r8, g8, b8] in recent {
+                let text = format!("#{r8:02X}{g8:02X}{b8:02X}");
+                let b = ui.add(egui::Button::new("      ").fill(Color32::from_rgb(r8, g8, b8)).min_size(egui::vec2(22.0, 20.0)));
+                set_name(ui, &b, crate::tlf!("Recent colour {hex}", hex = text));
+                if b.clicked() {
+                    (p.rgba[0], p.rgba[1], p.rgba[2]) = (r8, g8, b8);
+                    p.hex = text;
+                }
+            }
+        });
+    }
+}
+
+/// The Brush section: radius, strength, falloff, paint or erase, pressure.
+fn brush(ui: &mut egui::Ui, p: &mut State) {
     ui.horizontal(|ui| {
         drag(ui, &mut p.radius, 0.01, MIN_RADIUS..=MAX_RADIUS, tl!("Paint radius"));
     });
@@ -373,25 +452,4 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         set_name(ui, &r, tl!("Paint mode: Erase"));
     });
     ui.checkbox(&mut p.pressure, tl!("Pressure sets strength")).on_hover_text(tl!("A light pen touch paints less"));
-    p.radius = if p.radius.is_finite() { p.radius.clamp(MIN_RADIUS, MAX_RADIUS) } else { 0.4 };
-    let mut brush = p.brush;
-    let r = ui.checkbox(&mut brush, tl!("Paint with the brush"));
-    set_name(ui, &r, tl!("Paint with the brush"));
-    app.paint = p;
-    if brush != app.paint.brush {
-        run(app, Op::Brush);
-    }
-    ui.horizontal_wrapped(|ui| {
-        for op in [Op::FillSelection, Op::FillAll] {
-            if ui.button(op.label()).clicked() {
-                run(app, op);
-            }
-        }
-    });
-    ui.label(egui::RichText::new(tl!("Drag over the mesh with the brush, or fill from the keyboard. Each stroke is one undo step; the colours go into glTF exports and show tinted in the viewport.")).color(theme::text_dim()).small());
-    ui.separator();
-    ui.checkbox(&mut app.show_patches, tl!("Show Patches"));
-    if ui.button(tl!("Export GLB for TextureCraft…")).clicked() {
-        app.act(&ctx, crate::actions::Action::ExportGlb);
-    }
 }

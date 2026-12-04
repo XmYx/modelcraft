@@ -75,6 +75,7 @@ mod cloth_grab_ui_tests;
 mod cloth_pins_ui;
 #[cfg(test)]
 mod cloth_pins_ui_tests;
+mod color_picker;
 mod constraint_ui;
 #[cfg(test)]
 mod constraint_ui_tests;

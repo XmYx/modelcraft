@@ -430,8 +430,6 @@ pub fn retain_shown(state: &mut State, scene: &Scene) {
 /// The Materials on Surface part of the Paint pane.
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.separator();
-    ui.label(RichText::new(tl!("Materials on surface")).strong());
     let Some(id) = target(app) else {
         ui.label(RichText::new(tl!("Select a mesh to paint materials on it.")).color(theme::text_dim()).small());
         return;
