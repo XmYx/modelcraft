@@ -224,6 +224,9 @@ pub enum NodeCommand {
     FrameAll,
     /// Put the selection in a new group.
     Group,
+    /// Show or hide the inspector beside the canvas (the pane's, not the canvas's: the host runs
+    /// it, `crate::node_panes::act`).
+    ToggleInspector,
 }
 
 /// What a context-menu entry does.
@@ -501,27 +504,10 @@ impl NodeEditor {
         let titles: HashMap<u64, String> = nodes.iter().map(|n| (n.id, n.title.clone())).collect();
         let id = |part: Part| NodeEditor::part_id(salt, part);
 
-        let mut open_browser = false;
-        ui.horizontal(|ui| {
-            let r = ui.button(tl!("Add Node…"));
-            crate::panels::set_name(ui, &r, tl!("Add Node…"));
-            open_browser |= r.clicked();
-            if ui.button(tl!("Frame All")).clicked() {
-                self.command(NodeCommand::FrameAll);
-            }
-            if ui.button(tl!("Reset View")).clicked() {
-                (self.pan, self.zoom) = (Vec2::ZERO, 1.0);
-            }
-            ui.label(
-                egui::RichText::new(crate::tlf!("{n} nodes, {l} links, zoom {z} %", n = nodes.len(), l = links.len(), z = (self.zoom * 100.0).round())).small(),
-            );
-        });
-
+        // The host draws the toolbar above (`crate::node_panes::toolbar`); its buttons reach the
+        // editor through `command`.
         let size = ui.available_size();
         let (rect, canvas) = ui.allocate_exact_size(Vec2::new(size.x.max(200.0), (size.y - 24.0).max(140.0)), Sense::click_and_drag());
-        if open_browser {
-            self.open_browser(rect);
-        }
         let canvas_id = canvas.id;
         name(ui, canvas_id, Role::Canvas, crate::tlf!("Node graph, {n} nodes and {l} links", n = nodes.len(), l = links.len()), |_| {});
         let painter = ui.painter_at(rect);
@@ -995,6 +981,8 @@ impl NodeEditor {
                 NodeCommand::SelectAll => MenuAct::SelectAll,
                 NodeCommand::FrameAll => MenuAct::FrameAll,
                 NodeCommand::Group => MenuAct::Group,
+                // The pane's own: never queued on a canvas.
+                NodeCommand::ToggleInspector => continue,
             };
             self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }
@@ -1521,6 +1509,12 @@ pub fn active_mut<'a>(app: &'a mut crate::app::ModelApp, ctx: &egui::Context) ->
         "material-canvas" if app.materials.open => Some(&mut app.materials.canvas),
         _ => None,
     }
+}
+
+/// Make the editor shown with `salt` the one outside callers act on (a pane whose toolbar or
+/// inspector is under the pointer).
+pub fn set_active(ctx: &egui::Context, salt: &str) {
+    ctx.data_mut(|d| d.insert_temp(active_key(), format!("{salt:?}")));
 }
 
 fn focus_key() -> Id {
