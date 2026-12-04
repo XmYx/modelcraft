@@ -9,7 +9,9 @@
 //! the speed and Every Frame, a More menu (cached playback, and whatever did not fit), then
 //! Auto-Key (a record toggle: a ring while off, a red disc while on), Key Transform and the
 //! Animation panel's toggle. When the bar is too narrow, the playback group, then the frame rate,
-//! then the range move into More; the buttons, the current time and Auto-Key never do.
+//! the button editor and the marker buttons move into More, and the scene range last (the slider
+//! keeps at least 240 points beside it); the playback buttons, the current time and Auto-Key
+//! never do.
 //!
 //! Every button is the suite's icon button (craft-ui `IconButton`) named by its command, with the
 //! command's shortcut in its tooltip and its on state (playing, looping, recording) as its
@@ -35,7 +37,7 @@ use crate::app::ModelApp;
 use crate::panels::set_name;
 
 /// The narrowest the frame slider gets before the range and rate fields leave the bar.
-const SLIDER_MIN: f32 = 320.0;
+const SLIDER_MIN: f32 = 240.0;
 
 /// What the transport remembers in the preferences.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -349,55 +351,42 @@ impl Extra {
     }
 }
 
-/// Which of the optional groups fit beside the fixed ones in `room`. `fixed` is the width of
-/// everything that always shows (the More button among it), `widths` the optional groups'
-/// widths in [`Extra::ALL`] order and `gap` the space between two groups: the leading ones
-/// that fit.
-pub(crate) fn fit_extras(fixed: f32, widths: [f32; 3], gap: f32, room: f32) -> [bool; 3] {
+/// How many of the leading `widths` fit beside `fixed` in `room`, `gap` apart: the parts that
+/// stay on the bar, in the order they stay.
+pub(crate) fn keep_leading(fixed: f32, widths: &[f32], gap: f32, room: f32) -> usize {
     let mut left = room - fixed;
-    let mut shown = [false; 3];
-    for (i, w) in widths.iter().enumerate() {
+    let mut kept = 0;
+    for w in widths {
         if *w + gap > left {
             break;
         }
         left -= *w + gap;
-        shown[i] = true;
+        kept += 1;
     }
-    shown
-}
-
-/// How many of the squeezable parts (the unit word, the button editor, the marker buttons, in
-/// that order) must leave a bar of `room` for the always-shown parts, `fixed` wide, to fit;
-/// `savings` are their widths.
-pub(crate) fn squeeze_level(fixed: f32, savings: [f32; 3], room: f32) -> usize {
-    let mut need = fixed;
-    for (i, s) in savings.iter().enumerate() {
-        if need <= room {
-            return i;
-        }
-        need -= s;
-    }
-    3
+    kept
 }
 
 /// The transport row, laid out along the rest of the current row of `ui`.
 pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width();
-    // The always-shown parts: buttons and their editor, the current frame, the slider at its
-    // narrowest, the record group, and the rules between them.
+    // The core never leaves the bar: the playback buttons, the current time, the slider at its
+    // narrowest, More and the record group. The unit word beside the time goes only when even the
+    // core does not fit (its context menu and Switch Time Display stay).
     let record_w = known_width(ui, "record", 100.0);
     let more_w = known_width(ui, "more", 60.0);
     let (unit_w, editor_w, marks_w) = (known_width(ui, "unit", 60.0), known_width(ui, "editor", 28.0), known_width(ui, "marks", 110.0));
-    let fixed =
-        known_width(ui, "buttons", 330.0) + marks_w + editor_w + known_width(ui, "time", 80.0) + unit_w + SLIDER_MIN + more_w + record_w + 8.0 * gap + 12.0;
-    // Too narrow for even these: the unit word goes, then the button editor and then the marker
-    // buttons move into More; the playback buttons, the time and Auto-Key stay.
-    let squeeze = squeeze_level(fixed, [unit_w + gap, editor_w + gap, marks_w + gap], room);
-    let (show_unit, show_editor, show_marks) = (squeeze < 1, squeeze < 2, squeeze < 3);
-    let saved: f32 = [unit_w + gap, editor_w + gap, marks_w + gap].iter().take(squeeze).sum();
     let widths = Extra::ALL.map(|e| known_width(ui, e.key(), e.guess()));
-    let shown = fit_extras(fixed - saved, widths, gap, room);
+    let core = known_width(ui, "buttons", 330.0) + known_width(ui, "time", 80.0) + SLIDER_MIN + more_w + record_w + 6.0 * gap + 12.0;
+    let show_unit = core + unit_w + gap <= room;
+    let core = if show_unit { core + unit_w + gap } else { core };
+    // Then, in the order they stay on the bar: the scene range at the slider's ends (the scene's
+    // range is always in sight), the marker buttons (with their rule), the button editor, the frame
+    // rate and the playback group. What does not fit is in More.
+    let optional = [widths[0], marks_w + 6.0 + gap, editor_w, widths[1], widths[2]];
+    let kept = keep_leading(core, &optional, gap, room);
+    let shown = [kept > 0, kept > 3, kept > 4];
+    let (show_marks, show_editor) = (kept > 1, kept > 2);
 
     group(app, ui, "buttons", |app, ui| buttons(app, ui, false));
     if show_marks {
@@ -750,23 +739,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_unit_then_the_editor_then_the_marks_leave_a_narrow_bar() {
-        assert_eq!(squeeze_level(500.0, [60.0, 30.0, 110.0], 500.0), 0);
-        assert_eq!(squeeze_level(500.0, [60.0, 30.0, 110.0], 440.0), 1);
-        assert_eq!(squeeze_level(500.0, [60.0, 30.0, 110.0], 410.0), 2);
-        assert_eq!(squeeze_level(500.0, [60.0, 30.0, 110.0], 300.0), 3);
-        assert_eq!(squeeze_level(500.0, [60.0, 30.0, 110.0], 10.0), 3);
-    }
-
-    #[test]
-    fn the_playback_group_leaves_first_then_the_rate_then_the_range() {
+    fn the_leading_parts_stay_in_order() {
         // fixed 400; (100 + 4) + (50 + 4) + (80 + 4) = 242.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 642.0), [true; 3]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 641.0), [true, true, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 557.0), [true, false, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 503.0), [false, false, false]);
-        // A bar narrower than the fixed parts shows none.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 10.0), [false, false, false]);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 642.0), 3);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 641.0), 2);
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 557.0), 1);
+        // A later, smaller part never jumps ahead of an earlier one that did not fit.
+        assert_eq!(keep_leading(400.0, &[100.0, 5.0], 4.0, 450.0), 0);
+        // A bar narrower than the fixed parts keeps none.
+        assert_eq!(keep_leading(400.0, &[100.0, 50.0, 80.0], 4.0, 10.0), 0);
     }
 
     #[test]

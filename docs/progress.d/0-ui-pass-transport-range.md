@@ -1,0 +1,1 @@
+| 2026-12-04 | UI pass, transport: the scene range stays on the time bar at the frame slider's ends while the slider can keep 240 points, moving into More only after the marker buttons and the button editor; Stop drawn as a square the size of the play triangle so it never reads as a record dot |
