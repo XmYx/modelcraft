@@ -6,7 +6,7 @@
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use glam::Vec3;
-use modelcraft_render::{Camera, ViewPreset};
+use modelcraft_render::ViewPreset;
 
 use crate::app::ModelApp;
 use crate::theme;
@@ -142,6 +142,7 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use modelcraft_render::Camera;
 
     #[test]
     fn each_side_looks_along_its_axis_at_the_same_point() {
