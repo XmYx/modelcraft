@@ -47,3 +47,26 @@ fn place_in_tree_refuses_a_cycle_and_reads_from_json() {
     let old: Command = serde_json::from_str(r#"{"cmd":"reparent","id":2,"parent":1}"#).unwrap();
     assert_eq!(old, Command::Reparent { id: ObjectId(2), parent: Some(ObjectId(1)) });
 }
+
+#[test]
+fn move_tag_reorders_an_objects_tags_as_one_undo_step() {
+    use crate::organize::OrganizeCommand;
+    use modelcraft_scene::organize::{DisplayMode, Tag, TagKind};
+    let mut d = Document::new();
+    let a = add(&mut d, "cube");
+    let set = |tag: Tag| Command::Organize(OrganizeCommand::SetTag { ids: vec![a], tag });
+    d.execute(set(Tag::Display { mode: DisplayMode::Wireframe })).unwrap();
+    d.execute(set(Tag::Smoothing { angle: 30.0 })).unwrap();
+    d.execute(set(Tag::Protection { position: true, rotation: false, scale: false })).unwrap();
+    let kinds = |d: &Document| d.scene.get(a).map(|o| o.tags.iter().map(|t| t.kind()).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(kinds(&d), [TagKind::Display, TagKind::Smoothing, TagKind::Protection]);
+    let c: Command = serde_json::from_str(&format!(r#"{{"cmd":"organize","op":"move_tag","id":{},"kind":"protection","index":0}}"#, a.0)).unwrap();
+    d.execute(c).unwrap();
+    assert_eq!(kinds(&d), [TagKind::Protection, TagKind::Display, TagKind::Smoothing]);
+    d.execute(Command::Organize(OrganizeCommand::MoveTag { id: a, kind: "protection".into(), index: 99 })).unwrap();
+    assert_eq!(kinds(&d), [TagKind::Display, TagKind::Smoothing, TagKind::Protection], "past the end goes last");
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(kinds(&d), [TagKind::Protection, TagKind::Display, TagKind::Smoothing]);
+    assert!(d.execute(Command::Organize(OrganizeCommand::MoveTag { id: a, kind: "render".into(), index: 0 })).is_err(), "no render tag to move");
+    assert!(d.execute(Command::Organize(OrganizeCommand::MoveTag { id: a, kind: "nonsense".into(), index: 0 })).is_err());
+}

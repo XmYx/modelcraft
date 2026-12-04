@@ -425,6 +425,7 @@ mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+mod tag_column;
 #[cfg(test)]
 mod tags_ui_tests;
 #[cfg(test)]
