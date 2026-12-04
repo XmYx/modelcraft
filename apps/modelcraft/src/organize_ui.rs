@@ -525,7 +525,9 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
             // Pick the target in the view. A Look At always has a target, so Clear removes the tag.
             let choices: Vec<ObjectId> = others.iter().map(|(o, _)| *o).collect();
             match crate::link_field::actions(app, ui, &format!("look-at-{}", id.0), &tl!("Look At target"), Some(*target), &choices) {
-                Some(Some(other)) => org(app, O::SetTag { ids: vec![id], tag: Tag::LookAt { target: other, constraint: 0 } }),
+                Some(Some(other)) => {
+                    org(app, O::SetTag { ids: vec![id], tag: Tag::LookAt { target: other, constraint: 0 } });
+                }
                 Some(None) => crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Remove),
                 None => {}
             }
