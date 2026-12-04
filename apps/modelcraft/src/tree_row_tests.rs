@@ -56,8 +56,8 @@ fn every_tag_shows_in_the_row_by_name() {
     h.run();
     h.get_by_label("Display tag");
     h.get_by_label("Protection tag");
-    h.get_by_label("Material of Cube");
-    h.get_by_label("Material of Sphere");
+    h.get_by_label("Material tag of Cube");
+    h.get_by_label("Material tag of Sphere");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn dragging_a_swatch_onto_a_row_copies_the_material() {
     m.base_color = [0.9, 0.1, 0.1, 1.0];
     h.state_mut().run(Command::SetMaterial { id: ids[0], material: m.clone() });
     h.run();
-    let from = h.get_by_label("Material of Cube").rect().center();
+    let from = h.get_by_label("Material tag of Cube").rect().center();
     let to = h.get_by_role_and_label(Role::TreeItem, "Sphere").rect().center();
     h.event(egui::Event::PointerMoved(from));
     h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });

@@ -1,0 +1,4 @@
+- Tags in the Scene panel are buttons that show their state: click one (or press Right from the name, then Enter) to edit it on the Properties Tags page.
+- On a tag: Delete removes it, Space flips its main switch, Alt+Left and Alt+Right reorder it, Ctrl+C and Ctrl+V copy it onto other objects, and its right-click menu has the Render tag's switches.
+- The plus at the end of a selected object's row adds a tag.
+- A Look At tag can change its target and be switched off in Properties.
