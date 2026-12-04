@@ -1224,7 +1224,7 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
     };
     items.push(command_item(ui, UvAction::Unwrap, crate::glyphs::spec(crate::glyphs::Glyph::Unwrap), tl!("Unwrap UVs")).section(2));
     items.push(
-        Item::menu("uv.solver", svg("chevron_down"), tl!("Unwrap solver"), tl!("The solver Unwrap UVs uses, and the other unwraps"), |app, ui| {
+        Item::popover("uv.solver", svg("chevron_down"), tl!("Unwrap solver"), tl!("The solver Unwrap UVs uses, and the other unwraps"), |app, ui| {
             let methods = [(UnwrapMethod::Lscm, tl!("Conformal (LSCM)")), (UnwrapMethod::Abf, tl!("Angle-based (ABF)"))];
             for (m, l) in methods {
                 if ui.radio(app.uv.unwrap_method == m, l).clicked() {
@@ -1263,7 +1263,7 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
             .section(4),
     );
     items.push(
-        Item::menu("uv.project", crate::glyphs::spec(crate::glyphs::Glyph::Cube), tl!("Project UVs"), tl!("Project UVs onto the mesh"), |app, ui| {
+        Item::popover("uv.project", crate::glyphs::spec(crate::glyphs::Glyph::Cube), tl!("Project UVs"), tl!("Project UVs onto the mesh"), |app, ui| {
             for a in [UvAction::ProjectPlanar, UvAction::ProjectBox, UvAction::ProjectCylindrical, UvAction::ProjectSpherical, UvAction::ProjectCamera] {
                 crate::panels::action_button(app, ui, crate::actions::Action::Uv(a));
             }
