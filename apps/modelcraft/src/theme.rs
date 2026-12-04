@@ -258,6 +258,57 @@ pub fn warn() -> Color32 {
     palette().warn
 }
 
+/// `a` moved toward `b` by `t` (0 keeps `a`, 1 gives `b`), opaque, mixed per sRGB channel.
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// How much of its kind's colour a node header takes over the node surface.
+pub const HEADER_SHARE: f32 = 1.0 / 3.0;
+
+/// How far a kind's data colour is moved toward the dim text before a node uses it: the theme's
+/// data colours are saturated for charts, and a third of a raw one still shouts on a header.
+pub const SOFTEN: f32 = 0.4;
+
+/// `mark` softened toward the theme's `dim` text, as the scene tree's kind badges are softer than
+/// the raw data colours.
+pub fn soften(mark: Color32, dim: Color32) -> Color32 {
+    mix(mark, dim, SOFTEN)
+}
+
+/// A node header's fill: the node `surface` with [`HEADER_SHARE`] of `mark` (its category's or
+/// its own colour, [`soften`]ed) mixed in, so kinds stay told apart without shouting next to the
+/// flat chrome.
+/// Where text in any of `inks` would fall under 4.5:1 on it, less of `mark` is taken.
+pub fn header_fill(surface: Color32, mark: Color32, inks: &[Color32]) -> Color32 {
+    let mut t = HEADER_SHARE;
+    for _ in 0..12 {
+        let fill = mix(surface, mark, t);
+        if inks.iter().all(|i| contrast(*i, fill) >= 4.5) {
+            return fill;
+        }
+        t *= 0.75;
+    }
+    surface
+}
+
+/// A socket's colour on a node: `mark` [`soften`]ed, then kept at 3:1 against the `node` it sits on.
+/// The socket's shape tells the type too, so nothing rests on colour alone.
+pub fn socket_colour(mark: Color32, dim: Color32, node: Color32) -> Color32 {
+    let rgba = |c: Color32| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        Rgba([r, g, b, a])
+    };
+    color(craft_theme::ensure_contrast(rgba(soften(mark, dim)), rgba(node), 3.0))
+}
+
+/// [`socket_colour`] for the theme shown now.
+pub fn socket(mark: Color32, node: Color32) -> Color32 {
+    socket_colour(mark, palette().text_dim, node)
+}
+
 #[cfg(test)]
 impl Shown {
     /// The suite default (`craft.artcraft`) in `mode`, Compact, standard contrast.
@@ -552,6 +603,40 @@ mod tests {
             let (tokens, d) = resolve(&Shown::suite_default(mode)).expect("built in");
             apply_style(&ctx, &tokens, d);
             assert_eq!(ctx.global_style().visuals.dark_mode, dark);
+        }
+    }
+
+    #[test]
+    fn node_colours_are_muted_and_keep_their_contrast_in_both_modes() {
+        for mode in [Mode::Dark, Mode::Light] {
+            let (p, v) = resolved(mode);
+            // What the node editor draws on: the node surface, its title and its kind line.
+            let node = v.widgets.noninteractive.bg_fill;
+            let inks = [v.strong_text_color(), p.text_dim];
+            let own = (1..=8).filter_map(crate::node_editor::swatch);
+            let mut heads = Vec::new();
+            for (k, raw) in p.data.iter().copied().chain(own).enumerate() {
+                let mark = soften(raw, p.text_dim);
+                let head = header_fill(node, mark, &inks);
+                for ink in inks {
+                    assert!(contrast(ink, head) >= 4.5, "{mode:?} mark {k}: text {ink:?} on header {head:?}: {}", contrast(ink, head));
+                }
+                // Muted: each channel at most a third of the way from the surface to the mark.
+                for (h, s, m) in [(head.r(), node.r(), mark.r()), (head.g(), node.g(), mark.g()), (head.b(), node.b(), mark.b())] {
+                    let (h, s, m) = (f32::from(h), f32::from(s), f32::from(m));
+                    assert!((h - s).abs() <= (m - s).abs() * HEADER_SHARE + 1.0, "{mode:?} mark {k}: header {head:?} is louder than a third of {mark:?}");
+                }
+                let socket = socket_colour(raw, p.text_dim, node);
+                assert!(contrast(socket, node) >= 2.95, "{mode:?} mark {k}: socket {socket:?} on the node: {}", contrast(socket, node));
+                if k < 6 {
+                    heads.push(head);
+                }
+            }
+            // The coding is kept: the six categories' headers differ from the surface and each other.
+            for (i, a) in heads.iter().enumerate() {
+                assert_ne!(*a, node, "{mode:?} category {i} header lost its colour");
+                assert!(heads[..i].iter().all(|b| b != a), "{mode:?} category {i} header repeats another");
+            }
         }
     }
 
