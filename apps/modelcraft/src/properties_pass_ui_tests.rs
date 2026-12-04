@@ -38,13 +38,15 @@ fn nothing_past_the_panel(h: &Harness<'static, ModelApp>, left: f32, what: &str)
     let roles = [Role::Button, Role::CheckBox, Role::SpinButton, Role::TextInput, Role::ComboBox, Role::RadioButton, Role::Slider, Role::Label];
     let mut seen = 0;
     for n in h.root().query_all(by()) {
-        let r = n.rect();
-        if r.left() < left || r.width() <= 0.0 || !roles.contains(&n.accesskit_node().role()) {
+        let node = n.accesskit_node();
+        // Containers and nodes with no place of their own are skipped.
+        let Some(r) = node.bounding_box().filter(|_| roles.contains(&node.role())) else { continue };
+        if r.x0 < f64::from(left) || r.x1 <= r.x0 {
             continue;
         }
         seen += 1;
-        let name = n.accesskit_node().label().unwrap_or_default();
-        assert!(r.right() <= WINDOW_W + 0.5, "{what}: {:?} {name:?} ends at {} past the panel's edge {WINDOW_W}", n.accesskit_node().role(), r.right());
+        let name = node.label().unwrap_or_default();
+        assert!(r.x1 <= f64::from(WINDOW_W) + 0.5, "{what}: {:?} {name:?} ends at {} past the panel's edge {WINDOW_W}", node.role(), r.x1);
     }
     assert!(seen > 10, "{what}: the panel's controls were found ({seen})");
 }
