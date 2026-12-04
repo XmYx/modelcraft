@@ -88,7 +88,7 @@ fn every_uv_toolbar_command_is_on_the_bar_or_in_its_more_menu_and_modes_switch_b
     let mut h = uv_workspace();
     // At 1500 points the bar does not hold everything: what does not fit is in More. (The
     // workspace's own strip has a Mark Seam too, so look for at least one of each name.)
-    let on_bar: Vec<&str> = UV_BAR.iter().copied().filter(|n| h.get_all_by_label(n).count() > 0).collect();
+    let on_bar: Vec<&str> = UV_BAR.iter().copied().filter(|n| h.query_all_by_label(n).count() > 0).collect();
     for n in ["UV Vertex", "UV Edge", "UV Face", "UV Island", "Select tool", "Move tool", "Rotate tool", "Scale tool"] {
         assert!(on_bar.contains(&n), "{n} is always on the bar");
     }
@@ -112,7 +112,7 @@ fn every_uv_toolbar_command_is_on_the_bar_or_in_its_more_menu_and_modes_switch_b
     h.run();
     h.get_by_label("Export UV Layout…");
     for n in UV_BAR.iter().filter(|n| !on_bar.contains(n)) {
-        assert!(h.get_all_by_label(n).count() > 0, "{n} is in More");
+        assert!(h.query_all_by_label(n).count() > 0, "{n} is in More");
     }
 }
 

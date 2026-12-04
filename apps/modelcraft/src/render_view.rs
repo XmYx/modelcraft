@@ -1053,8 +1053,11 @@ mod tests {
         h.key_press(Key::F9);
         h.step();
         h.step();
+        // The pane docks on the next pass and its Render button takes the focus on the one after.
+        h.step();
+        h.step();
         assert!(h.state().render_view.open);
-        // Focus moves into the window, onto its first control.
+        // Focus moves into the pane, onto its first control.
         assert!(h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused());
         for label in ["Width", "Height", "Samples", "Device"] {
             assert!(h.get_all_by_label(label).count() >= 1, "{label} has an accessible name");
