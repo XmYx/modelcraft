@@ -559,6 +559,10 @@ pub fn panel_header(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
                 ui.close();
             }
         }
+        if p == PanelId::Animation {
+            ui.separator();
+            crate::sound_ui::menu_entries(app, ui);
+        }
     });
     set_name(ui, &menu.response, crate::tlf!("Panel options: {panel}", panel = p.label()));
     // F6 lands on the focus target; its ring goes round the options button, so the focus shows.
@@ -582,6 +586,7 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::SceneNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Scene),
         PanelId::AttributeNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Attribute),
         PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
+        PanelId::Animation => crate::anim_ui::pane(app, ui),
     }
 }
 

@@ -78,6 +78,10 @@ pub struct AnimUi {
     pub box_from: Option<Pos2>,
     /// The value range the Curve Editor showed last (what the zoom buttons start from).
     pub fitted_values: (f64, f64),
+    /// The Animation Layers strip at the pane's left is open.
+    pub layers_open: bool,
+    /// The workspace and whether the Animation pane was in its layout, last pass.
+    pub pane_seen: Option<(crate::app::Workspace, bool)>,
 }
 
 impl Default for AnimUi {
@@ -106,6 +110,8 @@ impl Default for AnimUi {
             cached: false,
             box_from: None,
             fitted_values: (-1.0, 1.0),
+            layers_open: true,
+            pane_seen: None,
         }
     }
 }
@@ -157,6 +163,26 @@ pub enum AnimAction {
     SetRangeEnd,
     ClearPreviewRange,
     TogglePreviewRange,
+    FrameAllKeys,
+    FrameSelectedKeys,
+    SnapKeys,
+    KeysStepped,
+    KeysLinear,
+    KeysCurved,
+    TangentAuto,
+    TangentFlat,
+    TangentFree,
+    TangentSplit,
+    ZoomValuesIn,
+    ZoomValuesOut,
+    FitValues,
+    ZoomTimeIn,
+    ZoomTimeOut,
+    AddStrip,
+    RemoveClip,
+    AllObjects,
+    AnimLayers,
+    SoundOn,
 }
 
 impl AnimAction {
@@ -205,6 +231,26 @@ impl AnimAction {
         AnimAction::SetRangeEnd,
         AnimAction::ClearPreviewRange,
         AnimAction::TogglePreviewRange,
+        AnimAction::FrameAllKeys,
+        AnimAction::FrameSelectedKeys,
+        AnimAction::SnapKeys,
+        AnimAction::KeysStepped,
+        AnimAction::KeysLinear,
+        AnimAction::KeysCurved,
+        AnimAction::TangentAuto,
+        AnimAction::TangentFlat,
+        AnimAction::TangentFree,
+        AnimAction::TangentSplit,
+        AnimAction::ZoomValuesIn,
+        AnimAction::ZoomValuesOut,
+        AnimAction::FitValues,
+        AnimAction::ZoomTimeIn,
+        AnimAction::ZoomTimeOut,
+        AnimAction::AddStrip,
+        AnimAction::RemoveClip,
+        AnimAction::AllObjects,
+        AnimAction::AnimLayers,
+        AnimAction::SoundOn,
     ];
 
     pub fn label(self) -> String {
@@ -252,6 +298,26 @@ impl AnimAction {
             AnimAction::SetRangeEnd => tl!("Set Range End Here"),
             AnimAction::ClearPreviewRange => tl!("Clear Preview Range"),
             AnimAction::TogglePreviewRange => tl!("Preview Range"),
+            AnimAction::FrameAllKeys => tl!("Frame All Keys"),
+            AnimAction::FrameSelectedKeys => tl!("Frame Selected Keys"),
+            AnimAction::SnapKeys => tl!("Snap Keys to Whole Frames"),
+            AnimAction::KeysStepped => tl!("Stepped Keys"),
+            AnimAction::KeysLinear => tl!("Linear Keys"),
+            AnimAction::KeysCurved => tl!("Curved Keys"),
+            AnimAction::TangentAuto => tl!("Automatic Tangents"),
+            AnimAction::TangentFlat => tl!("Flat Tangents"),
+            AnimAction::TangentFree => tl!("Free Tangents"),
+            AnimAction::TangentSplit => tl!("Split Tangents"),
+            AnimAction::ZoomValuesIn => tl!("Zoom Values In"),
+            AnimAction::ZoomValuesOut => tl!("Zoom Values Out"),
+            AnimAction::FitValues => tl!("Fit Values"),
+            AnimAction::ZoomTimeIn => tl!("Zoom Time In"),
+            AnimAction::ZoomTimeOut => tl!("Zoom Time Out"),
+            AnimAction::AddStrip => tl!("Add Strip at Current Frame"),
+            AnimAction::RemoveClip => tl!("Remove Clip"),
+            AnimAction::AllObjects => tl!("All Objects"),
+            AnimAction::AnimLayers => tl!("Animation Layers"),
+            AnimAction::SoundOn => tl!("Sound"),
         }
     }
 
@@ -300,6 +366,26 @@ impl AnimAction {
             AnimAction::SetRangeEnd => "anim.set_range_end",
             AnimAction::ClearPreviewRange => "anim.clear_preview_range",
             AnimAction::TogglePreviewRange => "anim.preview_range",
+            AnimAction::FrameAllKeys => "anim.frame_all_keys",
+            AnimAction::FrameSelectedKeys => "anim.frame_selected_keys",
+            AnimAction::SnapKeys => "anim.snap_keys",
+            AnimAction::KeysStepped => "anim.keys_stepped",
+            AnimAction::KeysLinear => "anim.keys_linear",
+            AnimAction::KeysCurved => "anim.keys_curved",
+            AnimAction::TangentAuto => "anim.tangent_auto",
+            AnimAction::TangentFlat => "anim.tangent_flat",
+            AnimAction::TangentFree => "anim.tangent_free",
+            AnimAction::TangentSplit => "anim.tangent_split",
+            AnimAction::ZoomValuesIn => "anim.zoom_values_in",
+            AnimAction::ZoomValuesOut => "anim.zoom_values_out",
+            AnimAction::FitValues => "anim.fit_values",
+            AnimAction::ZoomTimeIn => "anim.zoom_time_in",
+            AnimAction::ZoomTimeOut => "anim.zoom_time_out",
+            AnimAction::AddStrip => "anim.add_strip",
+            AnimAction::RemoveClip => "anim.remove_clip",
+            AnimAction::AllObjects => "anim.all_objects",
+            AnimAction::AnimLayers => "anim.layers",
+            AnimAction::SoundOn => "anim.sound",
         }
     }
 
@@ -347,7 +433,27 @@ impl AnimAction {
             | AnimAction::EveryFrame
             | AnimAction::EditMarker
             | AnimAction::RemoveMarker
-            | AnimAction::TogglePreviewRange => return None,
+            | AnimAction::TogglePreviewRange
+            | AnimAction::FrameAllKeys
+            | AnimAction::FrameSelectedKeys
+            | AnimAction::SnapKeys
+            | AnimAction::KeysStepped
+            | AnimAction::KeysLinear
+            | AnimAction::KeysCurved
+            | AnimAction::TangentAuto
+            | AnimAction::TangentFlat
+            | AnimAction::TangentFree
+            | AnimAction::TangentSplit
+            | AnimAction::ZoomValuesIn
+            | AnimAction::ZoomValuesOut
+            | AnimAction::FitValues
+            | AnimAction::ZoomTimeIn
+            | AnimAction::ZoomTimeOut
+            | AnimAction::AddStrip
+            | AnimAction::RemoveClip
+            | AnimAction::AllObjects
+            | AnimAction::AnimLayers
+            | AnimAction::SoundOn => return None,
         })
     }
 }
@@ -501,6 +607,65 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
                 }
             }
         }
+        AnimAction::FrameAllKeys => {
+            let times: Vec<f64> = rows(app).iter().flat_map(|r| r.curve.keys.iter().map(|k| k.t).collect::<Vec<_>>()).collect();
+            frame_times(app, &times);
+            app.anim.value_range = None;
+        }
+        AnimAction::FrameSelectedKeys => {
+            let times: Vec<f64> = app.anim.selected.iter().map(|k| k.frame).collect();
+            if times.is_empty() {
+                app.status = tl!("No keys selected");
+            } else {
+                frame_times(app, &times);
+            }
+        }
+        AnimAction::SnapKeys => {
+            if app.anim.selected.is_empty() {
+                app.status = tl!("No keys selected");
+                return;
+            }
+            let keys = app.anim.selected.clone();
+            if app.run(Command::Anim(AnimCommand::SnapKeys { keys: keys.clone() })) {
+                app.anim.selected = keys.into_iter().map(|k| KeyRef { frame: k.frame.round(), ..k }).collect();
+                app.status = tl!("Keys snapped to whole frames");
+            }
+        }
+        AnimAction::KeysStepped | AnimAction::KeysLinear | AnimAction::KeysCurved => {
+            let interp = match a {
+                AnimAction::KeysStepped => Interp::Stepped,
+                AnimAction::KeysLinear => Interp::Linear,
+                _ => Interp::Bezier,
+            };
+            shape_selected(app, Some(interp), None);
+        }
+        AnimAction::TangentAuto | AnimAction::TangentFlat | AnimAction::TangentFree | AnimAction::TangentSplit => {
+            let tangent = match a {
+                AnimAction::TangentAuto => Tangent::Auto,
+                AnimAction::TangentFlat => Tangent::Flat,
+                AnimAction::TangentFree => Tangent::Free,
+                _ => Tangent::Broken,
+            };
+            shape_selected(app, None, Some(tangent));
+        }
+        AnimAction::ZoomValuesIn | AnimAction::ZoomValuesOut => {
+            let (lo, hi) = app.anim.value_range.unwrap_or(app.anim.fitted_values);
+            let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+            let k = if a == AnimAction::ZoomValuesIn { 0.5 } else { 2.0 };
+            let half = (half * k).clamp(1e-6, 1e9);
+            app.anim.value_range = Some((mid - half, mid + half));
+        }
+        AnimAction::FitValues => app.anim.value_range = None,
+        AnimAction::ZoomTimeIn => zoom_by(app, 0.5),
+        AnimAction::ZoomTimeOut => zoom_by(app, 2.0),
+        AnimAction::AddStrip => crate::clips_ui::add_strip(app),
+        AnimAction::RemoveClip => crate::clips_ui::remove_clip(app),
+        AnimAction::AllObjects => {
+            app.anim.all_objects = !app.anim.all_objects;
+            app.status = if app.anim.all_objects { tl!("Keys of every object shown") } else { tl!("Keys of the selected objects shown") };
+        }
+        AnimAction::AnimLayers => app.anim.layers_open = !app.anim.layers_open,
+        AnimAction::SoundOn => crate::sound_ui::toggle(app),
         AnimAction::SwitchTimeDisplay => {
             let next = app.time_bar.prefs.time_display.next();
             crate::transport::set_display(app, next);
@@ -615,6 +780,36 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             }
         }
     }
+}
+
+/// Show the frames `times` span in the key sheet and the curve editor, with a little room.
+fn frame_times(app: &mut ModelApp, times: &[f64]) {
+    let lo = times.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !lo.is_finite() || !hi.is_finite() {
+        app.anim.zoom = None;
+        return;
+    }
+    let pad = ((hi - lo) * 0.05).max(2.0);
+    app.anim.zoom = Some((lo - pad, hi + pad));
+}
+
+/// Set the interpolation or the tangents of the selected keys (one undo step).
+fn shape_selected(app: &mut ModelApp, interp: Option<Interp>, tangent: Option<Tangent>) {
+    if app.anim.selected.is_empty() {
+        app.status = tl!("No keys selected");
+        return;
+    }
+    let keys = app.anim.selected.clone();
+    app.run(Command::Anim(AnimCommand::SetKeyShape { keys, interp, tangent }));
+}
+
+/// The interpolation and the tangent of the key the fields edit, if one is selected.
+fn primary_shape(app: &ModelApp) -> Option<(Interp, Tangent)> {
+    let k = app.anim.selected.last()?;
+    let curve = &app.doc.scene.anim.track(k.id, &k.path)?.curve;
+    let key = curve.keys.get(curve.key_at(k.frame)?)?;
+    Some((key.interp, key.tangent))
 }
 
 /// Set the playback mode and say so.
@@ -878,56 +1073,150 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
+/// Each pass: playback, and the Animation pane kept in step with `open`.
 pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     tick(app, ui.ctx());
-    if !app.anim.open {
-        return;
-    }
-    egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
-        crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
-        options(app, ui);
-        key_fields(app, ui);
-        ui.separator();
-        let rows = rows(app);
-        let axis = Axis::new(app, ui.max_rect());
-        ruler(app, ui, &axis, &rows);
-        crate::sound_ui::waveform(app, ui, axis.x0, axis.x1, axis.t0, axis.t1);
-        match app.anim.view {
-            AnimView::Sheet => sheet(app, ui, &axis, &rows),
-            AnimView::Curves => curves(app, ui, &axis, &rows),
-            AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
-        }
-    });
+    sync_pane(app);
 }
 
-/// The panel's own row: keying by attribute, animation layers, the views and their zoom, and
-/// sound. Playback, the frame, the range, the rate and Auto-Key are the
-/// transport's, under the view (`transport.rs`).
-fn options(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        attribute_keying(app, ui);
-        ui.separator();
-        layer_controls(app, ui);
-        ui.separator();
+/// `open` and the Animation pane in the workspace's dock layout follow each other: a command
+/// that opens or closes the panel docks it under the view or closes its tab; closing the tab, or
+/// Window ▸ Animation, sets `open`. A workspace switch takes `open` into the new layout.
+fn sync_pane(app: &mut ModelApp) {
+    use crate::app::PanelId;
+    let ws = app.workspace;
+    let shown = app.layouts.shown(ws, PanelId::Animation);
+    if let Some((w, was)) = app.anim.pane_seen
+        && w == ws
+        && was != shown
+    {
+        app.anim.open = shown;
+    }
+    if app.anim.open != shown {
+        let status = std::mem::take(&mut app.status);
+        let m = if app.anim.open { crate::dock::Move::Below } else { crate::dock::Move::Hide };
+        crate::dock::move_panel(app, PanelId::Animation, m);
+        app.status = status;
+    }
+    app.anim.pane_seen = Some((ws, app.layouts.shown(ws, PanelId::Animation)));
+}
+
+/// The Animation pane: the view tabs and one toolbar for the shown view, the selected keys'
+/// fields, then the ruler and the view; the Animation Layers strip at the left.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
+    if app.anim.layers_open {
+        egui::Panel::left("anim-layers").resizable(true).default_size(170.0).min_size(140.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("anim-layers-scroll").show(ui, |ui| {
+                ui.label(RichText::new(tl!("Animation Layers")).strong());
+                layer_controls(app, ui);
+            });
+        });
+    }
+    ui.horizontal(|ui| {
         for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }
         }
-        ui.checkbox(&mut app.anim.all_objects, tl!("All Objects"));
-        ui.checkbox(&mut app.anim.show_paths, tl!("Motion Paths"))
-            .on_hover_text(tl!("Draw the path of selected moving objects in the viewport, with a tick per frame"));
-        if ui.button(tl!("Zoom In")).clicked() {
-            zoom_by(app, 0.5);
+        if app.anim.view != AnimView::Clips {
+            ui.separator();
+            attribute_keying(app, ui);
         }
-        if ui.button(tl!("Zoom Out")).clicked() {
-            zoom_by(app, 2.0);
-        }
-        if ui.button(tl!("Fit Range")).clicked() {
-            app.anim.zoom = None;
-        }
-        crate::sound_ui::controls(app, ui);
     });
+    ui.horizontal(|ui| toolbar(app, ui));
+    if app.anim.view != AnimView::Clips {
+        key_fields(app, ui);
+    }
+    ui.separator();
+    let rows = rows(app);
+    let axis = Axis::new(app, ui.max_rect());
+    ruler(app, ui, &axis, &rows);
+    crate::sound_ui::waveform(app, ui, axis.x0, axis.x1, axis.t0, axis.t1);
+    match app.anim.view {
+        AnimView::Sheet => sheet(app, ui, &axis, &rows),
+        AnimView::Curves => curves(app, ui, &axis, &rows),
+        AnimView::Clips => crate::clips_ui::view(app, ui, axis.x0, axis.x1, axis.t0, axis.t1),
+    }
+}
+
+/// An icon toggle on a pane toolbar for `a`, on while `on`.
+fn toggle_item<'a>(a: AnimAction, icon: &'static str, on: bool) -> crate::toolbar::Item<'a> {
+    crate::toolbar::Item::custom(a.id(), 30.0, move |app, ui| {
+        let action = crate::actions::Action::Anim(a);
+        let chord = action.shortcut_text(app);
+        let tip = if chord.is_empty() { a.label() } else { format!("{} ({chord})", a.label()) };
+        // The suite's icon button, its id from the command (two commands may share an icon).
+        use craft_ui::contract::{Props as _, Show as _};
+        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
+        let b = craft_ui::buttons::IconButton::new(spec).label(a.label()).tooltip(tip).selected(on).id_salt(("anim-pane-bar", a.id()));
+        if b.show(ui).clicked() {
+            act(app, a);
+        }
+    })
+}
+
+/// The toolbar of the shown view (`toolbar::strip`, with a More menu when the pane is narrow).
+fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use crate::actions::Action;
+    use crate::toolbar::Item;
+    // Icon-first: a command with an icon is an icon button named by the command, the rest a
+    // labelled button.
+    let act_item = |a: AnimAction| match crate::action_icons::icon(Action::Anim(a)) {
+        Some(icon) => toggle_item(a, icon, false),
+        None => Item::action(Action::Anim(a)),
+    };
+    let sound = app.doc.scene.anim.sound.as_ref().is_some_and(|s| !s.mute);
+    let mut items = vec![
+        toggle_item(AnimAction::AnimLayers, "layers", app.anim.layers_open),
+        toggle_item(AnimAction::AllObjects, "list", app.anim.all_objects),
+        toggle_item(AnimAction::SoundOn, "volume", sound),
+    ];
+    if app.anim.view == AnimView::Clips {
+        items.push(act_item(AnimAction::MakeClip).section(1));
+        items.push(act_item(AnimAction::AddStrip).section(1));
+        items.push(act_item(AnimAction::RemoveClip).section(1));
+        crate::toolbar::strip(app, ui, "anim-clips-bar", items);
+        return;
+    }
+    for a in [AnimAction::FrameAllKeys, AnimAction::FrameSelectedKeys, AnimAction::ZoomTimeIn, AnimAction::ZoomTimeOut] {
+        items.push(act_item(a).section(1));
+    }
+    for a in [AnimAction::SnapKeys, AnimAction::CopyKeys, AnimAction::PasteKeys, AnimAction::DeleteKeys] {
+        items.push(act_item(a).section(2));
+    }
+    let shape = primary_shape(app);
+    for (a, icon, i) in [
+        (AnimAction::KeysStepped, "key_hold", Interp::Stepped),
+        (AnimAction::KeysLinear, "key_linear", Interp::Linear),
+        (AnimAction::KeysCurved, "key_bezier", Interp::Bezier),
+    ] {
+        items.push(toggle_item(a, icon, shape.is_some_and(|(x, _)| x == i)).section(3));
+    }
+    if app.anim.view == AnimView::Curves {
+        for (a, icon, t) in [
+            (AnimAction::TangentAuto, "key_auto_bezier", Tangent::Auto),
+            (AnimAction::TangentFlat, "minus", Tangent::Flat),
+            (AnimAction::TangentFree, "key_continuous_bezier", Tangent::Free),
+            (AnimAction::TangentSplit, "scissors", Tangent::Broken),
+        ] {
+            items.push(toggle_item(a, icon, shape.is_some_and(|(_, x)| x == t)).section(4));
+        }
+        for a in [AnimAction::ZoomValuesIn, AnimAction::ZoomValuesOut] {
+            items.push(act_item(a).section(5));
+        }
+        items.push(
+            Item::custom("fit-values", 80.0, |app, ui| {
+                if ui.add_enabled(app.anim.value_range.is_some(), egui::Button::new(AnimAction::FitValues.label())).clicked() {
+                    act(app, AnimAction::FitValues);
+                }
+            })
+            .section(5),
+        );
+        items.push(Item::custom("value-range", 190.0, value_fields).section(5));
+    }
+    let salt = if app.anim.view == AnimView::Curves { "anim-curves-bar" } else { "anim-sheet-bar" };
+    crate::toolbar::strip(app, ui, salt, items);
 }
 
 /// Key any numeric attribute of the active object: pick it from the list, press the button.
@@ -1041,7 +1330,7 @@ fn key_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
     };
     let Some(curve) = app.doc.scene.anim.track(primary.id, &primary.path).map(|t| t.curve.clone()) else { return };
     let Some(key) = curve.key_at(primary.frame).and_then(|i| curve.keys.get(i)).copied() else { return };
-    let all = app.anim.selected.clone();
+    let count = app.anim.selected.len();
     let edit = |key: &KeyRef| AnimCommand::EditKey {
         key: key.clone(),
         value: None,
@@ -1053,7 +1342,7 @@ fn key_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
         out_weight: None,
     };
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(crate::tlf!("{count} keys selected", count = all.len())).strong());
+        ui.label(RichText::new(crate::tlf!("{count} keys selected", count = count)).strong());
         ui.label(tl!("Key frame"));
         if let Some(f) = number(ui, tl!("Key frame"), key.t, 0.25, None, 2) {
             let moved = KeyRef { frame: f, ..primary.clone() };
@@ -1069,37 +1358,6 @@ fn key_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
                 *value = Some(v);
             }
             app.run(Command::Anim(c));
-        }
-        let interp_label = |i: Interp| match i {
-            Interp::Stepped => tl!("Stepped"),
-            Interp::Linear => tl!("Linear"),
-            Interp::Bezier => tl!("Curved"),
-        };
-        let mut interp = key.interp;
-        let combo = egui::ComboBox::from_id_salt("anim-interp").selected_text(interp_label(interp)).show_ui(ui, |ui| {
-            for i in Interp::ALL {
-                ui.selectable_value(&mut interp, i, interp_label(i));
-            }
-        });
-        set_name(ui, &combo.response, tl!("Interpolation to the next key"));
-        if interp != key.interp {
-            app.run(Command::Anim(AnimCommand::SetKeyShape { keys: all.clone(), interp: Some(interp), tangent: None }));
-        }
-        let tangent_label = |t: Tangent| match t {
-            Tangent::Auto => tl!("Automatic"),
-            Tangent::Flat => tl!("Flat"),
-            Tangent::Free => tl!("Free"),
-            Tangent::Broken => tl!("Split"),
-        };
-        let mut tangent = key.tangent;
-        let combo = egui::ComboBox::from_id_salt("anim-tangent").selected_text(tangent_label(tangent)).show_ui(ui, |ui| {
-            for t in Tangent::ALL {
-                ui.selectable_value(&mut tangent, t, tangent_label(t));
-            }
-        });
-        set_name(ui, &combo.response, tl!("Tangent"));
-        if tangent != key.tangent {
-            app.run(Command::Anim(AnimCommand::SetKeyShape { keys: all.clone(), interp: None, tangent: Some(tangent) }));
         }
         for (name, current, which) in [
             (tl!("Slope in"), key.in_slope, 0),
@@ -1738,7 +1996,6 @@ fn curves(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
     let list = Rect::from_min_max(area.min, Pos2::new(axis.x0 - 6.0, plot.bottom()));
     ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
         egui::ScrollArea::vertical().id_salt("anim-curve-list").auto_shrink([false, false]).show(ui, |ui| {
-            value_zoom(app, ui);
             for (i, row) in rows.iter().enumerate() {
                 let key = (row.id, row.path.clone());
                 let mut shown = !app.anim.hidden.contains(&key);
@@ -1852,30 +2109,19 @@ fn curves(app: &mut ModelApp, ui: &mut egui::Ui, axis: &Axis, rows: &[Row]) {
 
 /// The Curve Editor's value axis by hand: the two ends as numbers, zoom in and out about the
 /// middle, and back to fitting the shown curves.
-fn value_zoom(app: &mut ModelApp, ui: &mut egui::Ui) {
+/// The Curve Editor's lowest and highest values shown, on its toolbar.
+fn value_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
     let (lo, hi) = app.anim.value_range.unwrap_or(app.anim.fitted_values);
-    ui.horizontal_wrapped(|ui| {
-        if let Some(v) = number(ui, tl!("Lowest value shown"), lo, 0.1, None, 3)
-            && v < hi
-        {
-            app.anim.value_range = Some((v, hi));
-        }
-        if let Some(v) = number(ui, tl!("Highest value shown"), hi, 0.1, None, 3)
-            && v > lo
-        {
-            app.anim.value_range = Some((lo, v));
-        }
-        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-        if ui.button(tl!("Zoom Values In")).clicked() {
-            app.anim.value_range = Some((mid - half * 0.5, mid + half * 0.5));
-        }
-        if ui.button(tl!("Zoom Values Out")).clicked() {
-            app.anim.value_range = Some((mid - half * 2.0, mid + half * 2.0));
-        }
-        if ui.add_enabled(app.anim.value_range.is_some(), egui::Button::new(tl!("Fit Values"))).clicked() {
-            app.anim.value_range = None;
-        }
-    });
+    if let Some(v) = number(ui, tl!("Lowest value shown"), lo, 0.1, None, 3)
+        && v < hi
+    {
+        app.anim.value_range = Some((v, hi));
+    }
+    if let Some(v) = number(ui, tl!("Highest value shown"), hi, 0.1, None, 3)
+        && v > lo
+    {
+        app.anim.value_range = Some((lo, v));
+    }
 }
 
 /// The tangent handles of the key the fields edit. Dragging one sets its slope and length; the

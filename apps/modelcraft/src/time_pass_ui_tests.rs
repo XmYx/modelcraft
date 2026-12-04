@@ -413,3 +413,85 @@ fn the_preview_range_keeps_playback_and_the_ends_within_in_and_out() {
     palette(&mut h, "Go to End");
     assert_eq!(frame(&h), 120.0);
 }
+
+#[test]
+fn the_animation_panel_is_a_dock_pane_that_follows_its_toggle() {
+    use crate::app::PanelId;
+    let mut h = keyed_cube();
+    let ws = h.state().workspace;
+    assert!(!h.state().layouts.shown(ws, PanelId::Animation));
+    press(&mut h, Role::Button, "Animation Panel", Key::Enter);
+    h.run();
+    assert!(h.state().layouts.shown(ws, PanelId::Animation), "docked under the view");
+    h.get_by_role_and_label(Role::Button, "Panel options: Animation");
+    // Hiding the pane from its options menu turns the toggle off.
+    press(&mut h, Role::Button, "Panel options: Animation", Key::Enter);
+    press(&mut h, Role::Button, "Hide", Key::Enter);
+    h.run();
+    assert!(!h.state().layouts.shown(ws, PanelId::Animation));
+    assert!(!h.state().anim.open);
+    assert!(!on(&h, "Animation Panel"));
+    // The Animate workspace docks it under the view by default.
+    palette(&mut h, "Animate Workspace");
+    h.run();
+    assert!(h.state().layouts.shown(Workspace::Animate, PanelId::Animation));
+    assert!(h.state().anim.open);
+}
+
+#[test]
+fn the_key_sheet_toolbar_shapes_snaps_and_frames_keys_by_keyboard() {
+    use modelcraft_engine::KeyRef;
+    use modelcraft_engine::animation::{Interp, Tangent};
+    // A window wide enough for the Curve Editor's whole toolbar (narrower, the rest is in More).
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(2400.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    h.run();
+    palette(&mut h, "Add Cube");
+    let id = h.state().selection[0];
+    for frame in [0.0, 10.0] {
+        assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(frame), value: Some(frame) })));
+    }
+    h.run();
+    h.state_mut().anim.open = true;
+    h.run();
+    h.run();
+    // Select the key at frame 10 and make it stepped from the toolbar.
+    h.state_mut().anim.selected = vec![KeyRef { id, path: "translate.x".into(), frame: 10.0 }];
+    h.run();
+    let interp = |h: &Harness<'static, ModelApp>| {
+        let c = h.state().doc.scene.anim.curve(id, "translate.x").unwrap();
+        c.keys.get(c.key_at(10.0).unwrap()).unwrap().interp
+    };
+    assert!(!on(&h, "Stepped Keys"));
+    press(&mut h, Role::Button, "Stepped Keys", Key::Enter);
+    assert_eq!(interp(&h), Interp::Stepped);
+    assert!(on(&h, "Stepped Keys"), "the selected key's interpolation reads as on");
+    press(&mut h, Role::Button, "Linear Keys", Key::Space);
+    assert_eq!(interp(&h), Interp::Linear);
+    // Frame All Keys fits the view to the keys; the layers strip and All Objects are toggles.
+    press(&mut h, Role::Button, "Frame All Keys", Key::Enter);
+    let (a, b) = h.state().anim.zoom.unwrap();
+    assert!(a <= 0.0 && (10.0..30.0).contains(&b), "{a} {b}");
+    assert!(on(&h, "Animation Layers"));
+    press(&mut h, Role::Button, "Animation Layers", Key::Enter);
+    assert!(!h.state().anim.layers_open);
+    assert!(h.query_by_label("Add Layer").is_none(), "the strip folded away");
+    press(&mut h, Role::Button, "Animation Layers", Key::Enter);
+    h.get_by_role_and_label(Role::Button, "Add Layer");
+    // In the Curve Editor the tangents are toggles too.
+    palette(&mut h, "Flat Tangents");
+    let c = h.state().doc.scene.anim.curve(id, "translate.x").unwrap().clone();
+    assert_eq!(c.keys.get(c.key_at(10.0).unwrap()).unwrap().tangent, Tangent::Flat);
+    press(&mut h, Role::Button, "Curve Editor", Key::Enter);
+    assert!(on(&h, "Flat Tangents"));
+    // Snap Keys to Whole Frames moves an in-between key.
+    assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.y".into(), frame: Some(3.4), value: Some(1.0) })));
+    h.state_mut().anim.selected = vec![KeyRef { id, path: "translate.y".into(), frame: 3.4 }];
+    h.run();
+    palette(&mut h, "Snap Keys to Whole Frames");
+    assert!(h.state().doc.scene.anim.curve(id, "translate.y").unwrap().key_at(3.0).is_some());
+}

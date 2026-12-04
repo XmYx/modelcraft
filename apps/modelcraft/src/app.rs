@@ -98,10 +98,11 @@ pub enum PanelId {
     SceneNodes,
     AttributeNodes,
     MaterialNodes,
+    Animation,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 12] = [
+    pub const ALL: [PanelId; 13] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -114,6 +115,7 @@ impl PanelId {
         PanelId::SceneNodes,
         PanelId::AttributeNodes,
         PanelId::MaterialNodes,
+        PanelId::Animation,
     ];
     pub fn label(self) -> String {
         match self {
@@ -129,6 +131,7 @@ impl PanelId {
             PanelId::SceneNodes => tl!("Scene Nodes"),
             PanelId::AttributeNodes => tl!("Attribute Nodes"),
             PanelId::MaterialNodes => tl!("Material Nodes"),
+            PanelId::Animation => tl!("Animation"),
         }
     }
 }

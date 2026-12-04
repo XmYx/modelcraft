@@ -370,11 +370,26 @@ pub fn waveform(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64
 }
 
 /// The sound controls at the end of the Animation panel's transport row.
-pub fn controls(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.separator();
+/// The speaker toggle on the Animation pane's toolbar: with a sound linked it mutes and unmutes
+/// it (one undo step); without one it asks for a file.
+pub fn toggle(app: &mut ModelApp) {
+    match app.doc.scene.anim.sound.as_ref().map(|s| s.mute) {
+        Some(mute) => {
+            if app.run(Command::Anim(AnimCommand::SetSound { path: None, start: None, gain: None, mute: Some(!mute) })) {
+                app.status = if mute { tl!("Sound on") } else { tl!("Sound muted") };
+            }
+        }
+        None => pick_and_link(app),
+    }
+}
+
+/// The sound's entries in the Animation pane's options menu: Add Sound…, or Mute, the start
+/// frame, the gain and Remove.
+pub fn menu_entries(app: &mut ModelApp, ui: &mut egui::Ui) {
     let Some(track) = app.doc.scene.anim.sound.clone() else {
         if ui.button(tl!("Add Sound…")).clicked() {
             pick_and_link(app);
+            ui.close();
         }
         return;
     };
@@ -382,15 +397,27 @@ pub fn controls(app: &mut ModelApp, ui: &mut egui::Ui) {
     if ui.checkbox(&mut mute, tl!("Mute Sound")).changed() {
         app.run(Command::Anim(AnimCommand::SetSound { path: None, start: None, gain: None, mute: Some(mute) }));
     }
-    ui.label(tl!("Sound starts at frame"));
-    let mut start = track.start;
-    let r = ui.add(egui::DragValue::new(&mut start).speed(1.0).max_decimals(2));
-    crate::panels::set_name(ui, &r, tl!("Sound starts at frame"));
-    if (r.drag_stopped() || (r.changed() && !r.dragged())) && start != track.start {
-        app.run(Command::Anim(AnimCommand::SetSound { path: None, start: Some(start), gain: None, mute: None }));
-    }
+    ui.horizontal(|ui| {
+        ui.label(tl!("Sound starts at frame"));
+        let mut start = track.start;
+        let r = ui.add(egui::DragValue::new(&mut start).speed(1.0).max_decimals(2));
+        crate::panels::set_name(ui, &r, tl!("Sound starts at frame"));
+        if (r.drag_stopped() || (r.changed() && !r.dragged())) && start != track.start {
+            app.run(Command::Anim(AnimCommand::SetSound { path: None, start: Some(start), gain: None, mute: None }));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tl!("Sound gain"));
+        let mut gain = track.gain;
+        let r = ui.add(egui::DragValue::new(&mut gain).speed(0.01).range(0.0..=2.0).max_decimals(2));
+        crate::panels::set_name(ui, &r, tl!("Sound gain"));
+        if (r.drag_stopped() || (r.changed() && !r.dragged())) && gain != track.gain {
+            app.run(Command::Anim(AnimCommand::SetSound { path: None, start: None, gain: Some(gain), mute: None }));
+        }
+    });
     if ui.button(tl!("Remove Sound")).clicked() {
         app.run(Command::Anim(AnimCommand::RemoveSound));
+        ui.close();
     }
     if let Some(e) = &app.sound.stream_error {
         ui.label(RichText::new(crate::tlf!("No sound output: {error}", error = e.clone())).color(theme::text_dim()).small());
