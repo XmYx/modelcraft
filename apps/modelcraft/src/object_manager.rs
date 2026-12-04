@@ -66,13 +66,14 @@ impl Op {
             Op::MoveUnderPrevious => "edit.tree_move_under_previous",
         }
     }
-    /// Default key binding: the tree moves take Alt with the arrows.
-    pub fn default_binding(self) -> Option<&'static str> {
+    /// The tree moves' keys, taken only while a row of the Scene panel has the focus (Alt with
+    /// the arrows also nudges keys in the Key Sheet and Curve Editor, so it is not bound app-wide).
+    pub fn tree_key(self) -> Option<(egui::Key, &'static str)> {
         Some(match self {
-            Op::MoveUp => "Alt+ArrowUp",
-            Op::MoveDown => "Alt+ArrowDown",
-            Op::MoveOut => "Alt+ArrowLeft",
-            Op::MoveUnderPrevious => "Alt+ArrowRight",
+            Op::MoveUp => (egui::Key::ArrowUp, "Alt+Up"),
+            Op::MoveDown => (egui::Key::ArrowDown, "Alt+Down"),
+            Op::MoveOut => (egui::Key::ArrowLeft, "Alt+Left"),
+            Op::MoveUnderPrevious => (egui::Key::ArrowRight, "Alt+Right"),
             _ => return None,
         })
     }
@@ -382,6 +383,8 @@ enum Nav {
     Left,
     /// Right: open the row, or go to its first child.
     Right,
+    /// Alt with an arrow: a tree move of the row.
+    Move(Op),
 }
 
 /// The name field of a row being renamed. Enter or a click elsewhere keeps the name, Escape drops
@@ -574,8 +577,11 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 // Take the arrows so egui's own focus navigation does not move focus elsewhere.
                 let key = |i: &mut egui::InputState, m: egui::Modifiers, k: egui::Key| i.consume_key(m, k);
                 let pressed = ui.input_mut(|i| {
-                    // egui ignores extra Shift and Alt when matching, so the Shift keys go first.
-                    if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
+                    // egui ignores extra Shift and Alt when matching, so the Alt and Shift keys go
+                    // first.
+                    if let Some(op) = MOVES.into_iter().find(|op| op.tree_key().is_some_and(|(k, _)| key(i, egui::Modifiers::ALT, k))) {
+                        Some(Nav::Move(op))
+                    } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
                         Some(Nav::Step(-1, true))
                     } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowDown) {
                         Some(Nav::Step(1, true))
@@ -623,7 +629,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     }
                 });
                 for op in MOVES {
-                    let chord = Action::Objects(op).shortcut_text(app);
+                    let chord = op.tree_key().map(|(_, text)| text).unwrap_or_default();
                     if ui.add(egui::Button::new(op.label()).shortcut_text(chord)).clicked() {
                         app.select_only(*id);
                         run(app, op);
@@ -707,6 +713,12 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         };
         let row = rows[index];
         match key {
+            Nav::Move(op) => {
+                if !app.selection.contains(&row.id) {
+                    app.select_only(row.id);
+                }
+                run(app, op);
+            }
             Nav::Step(dir, extend) => {
                 let next = (index as i32 + dir).clamp(0, rows.len() as i32 - 1) as usize;
                 focus_row(app, ui, next, extend);
