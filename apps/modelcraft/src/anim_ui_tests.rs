@@ -207,7 +207,7 @@ fn playback_and_transport_from_the_keyboard_and_the_palette() {
     assert_eq!(h.state().doc.scene.anim.frame, 1.0);
     // The range and rate are typed fields; one undo step each.
     let undo = h.state().doc.undo.len();
-    spin(&mut h, "End", 48.0);
+    spin(&mut h, "Range end", 48.0);
     spin(&mut h, "Frames per second", 30.0);
     let t = h.state().doc.scene.anim.time;
     assert_eq!((t.end, t.fps), (48.0, 30.0));
