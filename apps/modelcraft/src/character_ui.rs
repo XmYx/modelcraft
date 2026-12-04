@@ -128,7 +128,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Character Sets")).id(egui::Id::unique("character-sets")).open(&mut open).default_width(340.0).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "character-sets",
+        egui::Window::new(tl!("Character Sets")).id(egui::Id::unique("character-sets")).open(&mut open).default_width(340.0),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "character-sets", egui::Id::unique("character-sets"));
         body(app, ui);
         let layer = ui.layer_id();
         app.characters.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);

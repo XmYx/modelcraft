@@ -144,7 +144,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Pose Library")).id(egui::Id::unique("pose-library")).open(&mut open).default_width(340.0).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "pose-library",
+        egui::Window::new(tl!("Pose Library")).id(egui::Id::unique("pose-library")).open(&mut open).default_width(340.0),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "pose-library", egui::Id::unique("pose-library"));
         body(app, ui);
         let layer = ui.layer_id();
         app.poses.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);

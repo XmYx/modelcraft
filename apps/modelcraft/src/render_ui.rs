@@ -1022,36 +1022,40 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Render Settings")).id(egui::Id::unique("render-settings")).open(&mut open).collapsible(false).default_size([520.0, 360.0]).show(
+    crate::window_places::place(
+        &app.window_places,
         ctx,
-        |ui| {
-            let mut config = app.doc.scene.render.clone();
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(120.0);
-                    for (n, cat) in Category::ALL.into_iter().enumerate() {
-                        let r = ui.selectable_label(app.render_ui.category == cat, cat.label());
-                        if n == 0 && std::mem::take(&mut app.render_ui.focus_pending) && app.render_ui.category != Category::Frames {
-                            r.request_focus();
-                        }
-                        if r.clicked() {
-                            app.render_ui.category = cat;
-                        }
+        "render-settings",
+        egui::Window::new(tl!("Render Settings")).id(egui::Id::unique("render-settings")).open(&mut open).collapsible(false).default_size([520.0, 360.0]),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "render-settings", egui::Id::unique("render-settings"));
+        let mut config = app.doc.scene.render.clone();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(120.0);
+                for (n, cat) in Category::ALL.into_iter().enumerate() {
+                    let r = ui.selectable_label(app.render_ui.category == cat, cat.label());
+                    if n == 0 && std::mem::take(&mut app.render_ui.focus_pending) && app.render_ui.category != Category::Frames {
+                        r.request_focus();
                     }
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    let category = app.render_ui.category;
-                    page(app, ui, category, &mut config);
-                });
+                    if r.clicked() {
+                        app.render_ui.category = cat;
+                    }
+                }
             });
             ui.separator();
-            let line = ui.label(RichText::new(&app.render_ui.state).color(theme::text()));
-            ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
-            let layer = ui.layer_id();
-            app.render_ui.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-        },
-    );
+            ui.vertical(|ui| {
+                let category = app.render_ui.category;
+                page(app, ui, category, &mut config);
+            });
+        });
+        ui.separator();
+        let line = ui.label(RichText::new(&app.render_ui.state).color(theme::text()));
+        ui.ctx().accesskit_node_builder(line.id, |n| n.set_live(egui::accesskit::Live::Polite));
+        let layer = ui.layer_id();
+        app.render_ui.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
+    });
     if !open {
         app.render_ui.open = false;
     }

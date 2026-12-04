@@ -511,6 +511,7 @@ mod volume_ui;
 mod volume_ui_tests;
 #[cfg(test)]
 mod wind_melt_ui_tests;
+mod window_places;
 #[cfg(test)]
 mod wire_ui_tests;
 #[cfg(test)]

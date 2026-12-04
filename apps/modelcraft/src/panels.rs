@@ -857,7 +857,7 @@ fn properties(app: &mut ModelApp, ui: &mut egui::Ui) {
 fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let Some(id) = app.active() else {
-        ui.label(RichText::new(tl!("Nothing selected.")).color(theme::text_dim()));
+        crate::panels::empty_state(ui, tl!("Nothing selected: pick an object in the view or the Scene panel to see its properties."));
         return;
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
@@ -1296,7 +1296,7 @@ fn undo_history(app: &mut ModelApp, ui: &mut egui::Ui) {
     let done = app.doc.undo.labels();
     let undone = app.doc.undo.redo_labels();
     if done.is_empty() && undone.is_empty() {
-        ui.label(RichText::new(tl!("Nothing to undo yet.")).color(theme::text_dim()));
+        empty_state(ui, tl!("Nothing to undo yet: each change you make is listed here as a step."));
         return;
     }
     let mut target: Option<isize> = None;
@@ -1358,6 +1358,11 @@ pub(crate) fn action_menu(app: &mut ModelApp, ui: &egui::Ui, r: &egui::Response,
 }
 
 // ---------------------------------------------------------------- brushes and paint
+
+/// What an empty panel says: one line on what to do next, wrapped to the panel.
+pub(crate) fn empty_state(ui: &mut egui::Ui, text: String) -> egui::Response {
+    ui.add(egui::Label::new(RichText::new(text).color(theme::text_dim())).wrap())
+}
 
 /// A collapsible section of a panel: a heading that opens and closes (open at first, and kept
 /// as the user left it).

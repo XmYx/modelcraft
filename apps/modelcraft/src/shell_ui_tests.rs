@@ -47,6 +47,12 @@ fn appearance_switches_to_light_and_another_theme_by_keyboard_and_back_to_the_su
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run();
     assert!(h.state().prefs_window.open, "Preferences opened from its shortcut");
+    // Appearance is a page of its own: pick it in the category list by keyboard.
+    h.get_by_label("Appearance").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
     h.get_by_role_and_label(Role::ComboBox, "Theme");
     h.get_by_role_and_label(Role::ComboBox, "Mode");
 

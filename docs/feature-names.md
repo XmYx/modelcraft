@@ -234,3 +234,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Render View (pane), Render Options (toolbar popover) | the reference products' interactive render windows and their option menus | Generic words | Use |
 | Stroke, Symmetry, Presets, Surface Detail, Detail Levels, Shape Layers (Brushes panel sections) | the reference sculpting app's brush and layer palettes | Generic words | Use |
 | Colour, Brush, Paint and Fill, Materials on Surface, Texture Layers, Projection (Paint panel sections); Recent (colours) | the reference painting apps' colour and brush palettes | Generic words | Use |
+| Search preferences; the Preferences categories (Interface, Appearance, Units, Display, Snapping and brushes, Quick Bar, Radial Menus) | the reference apps' preference category trees | Generic words | Use |

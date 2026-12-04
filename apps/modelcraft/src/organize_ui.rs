@@ -706,7 +706,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Layers")).id(egui::Id::unique("layers-window")).open(&mut open).default_width(340.0).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "layers",
+        egui::Window::new(tl!("Layers")).id(egui::Id::unique("layers-window")).open(&mut open).default_width(340.0),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "layers", egui::Id::unique("layers-window"));
         let layers = app.doc.scene.layers.clone();
         if layers.is_empty() {
             ui.label(RichText::new(tl!("No layers yet. Select objects and add one.")).color(theme::text_dim()));

@@ -244,12 +244,16 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Plugins"))
-        .id(egui::Id::unique("plugins-window"))
-        .open(&mut open)
-        .collapsible(false)
-        .default_size([560.0, 480.0])
-        .show(ctx, |ui| body(app, ui));
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "plugins",
+        egui::Window::new(tl!("Plugins")).id(egui::Id::unique("plugins-window")).open(&mut open).collapsible(false).default_size([560.0, 480.0]),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "plugins", egui::Id::unique("plugins-window"));
+        body(app, ui)
+    });
     app.script.plugins.open = open;
 }
 

@@ -863,7 +863,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("Scripts")).id(egui::Id::unique("script-window")).open(&mut open).collapsible(false).default_size([760.0, 560.0]).show(ctx, |ui| {
+    crate::window_places::place(
+        &app.window_places,
+        ctx,
+        "scripts",
+        egui::Window::new(tl!("Scripts")).id(egui::Id::unique("script-window")).open(&mut open).collapsible(false).default_size([760.0, 560.0]),
+    )
+    .show(ctx, |ui| {
+        crate::window_places::seen(&mut app.window_places, ui.ctx(), "scripts", egui::Id::unique("script-window"));
         let layer = ui.layer_id();
         body(app, ui);
         app.script.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
