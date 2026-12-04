@@ -87,7 +87,7 @@ pub fn mode_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>
         .iter()
         .map(|(m, a, icon)| {
             let name = if short { mode_name(*m) } else { a.label() };
-            Item::tool(*a, svg(icon), name, with_key(app, a.label(), *a), app.mode == *m).section(section).disabled(reason.clone())
+            Item::tool(*a, svg(*icon), name, with_key(app, a.label(), *a), app.mode == *m).section(section).disabled(reason.clone())
         })
         .collect()
 }
@@ -100,7 +100,7 @@ pub fn tool_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>
         .map(|(t, a, icon)| {
             let name = if short { short_tool_name(*t) } else { a.label() };
             let tip = format!("{}\n{}", with_key(app, a.label(), *a), crate::tool_hints::tool_hint(app, *t));
-            Item::tool(*a, tool_icon(icon), name, tip, app.tool == *t).section(section).disabled(reason.clone())
+            Item::tool(*a, tool_icon(*icon), name, tip, app.tool == *t).section(section).disabled(reason.clone())
         })
         .collect()
 }

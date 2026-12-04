@@ -93,7 +93,7 @@ impl Glyph {
 
 impl craft_ui::contract::MemoProps for Glyph {
     fn key(&self, key: &mut craft_ui::contract::MemoKey) {
-        (*self as u8).key(key);
+        craft_ui::contract::MemoProps::key(&(*self as u8), key);
     }
 }
 
