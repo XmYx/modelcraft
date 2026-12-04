@@ -18,17 +18,24 @@
 //!   there. Esc cancels a link being made.
 //! - On an input port: Delete removes its link.
 //! - Shift+A (on the canvas or a node) or the Add Node button opens the node browser: type to
-//!   search, Up and Down to choose, Enter to add, Esc to close.
+//!   search, Up and Down to choose, Enter to add, Esc to close. The node goes at the pointer, or
+//!   with a node focused to its right; with a link being made it takes that wire, and with a wire
+//!   selected it goes on the wire.
+//! - Tab reaches the wires after the ports: a focused wire is selected, Delete removes it, the
+//!   Menu key opens its menu (Remove Link, Insert Node…, Frame Selection).
+//! - F frames the selection (or the selected wire's two nodes).
 //! - Shift+Enter on a node adds it to the selection or takes it out; Ctrl+A selects every node.
 //!   Delete, the arrow keys, Ctrl+C (copy), Ctrl+X (cut), Ctrl+D (duplicate) act on the whole
 //!   selection when the focused node is in it; Ctrl+V pastes at the pointer or the view's middle.
 //! - Shift+F10 or the Menu key opens the context menu of the focused node, port or canvas: Up
 //!   and Down choose, Enter runs, Esc closes and gives the focus back.
 //!
-//! **Mouse:** drag a node to move it (with the rest of the selection), Ctrl- or Shift-click to add
-//! to the selection, Shift-drag the background to select by a box, drag from an output port to
-//! an input port to link them, drag the background (or scroll) to pan, Ctrl+scroll to zoom,
-//! right-click a node, port or the background for its context menu.
+//! **Mouse:** drag a node to move it (with the rest of the selection; let go over a wire to put
+//! it in between), Ctrl- or Shift-click to add to the selection, Shift-drag the background to
+//! select by a box, Alt-drag it to cut the wires the line crosses, drag from an output port to an
+//! input port to link them (let go on empty canvas to choose a node that takes the wire), click
+//! within 5 points of a wire to select it, drag the background (or scroll) to pan, Ctrl+scroll to
+//! zoom, right-click a node, port, wire or the background for its context menu.
 //!
 //! **One action, one step.** The edits one call of [`NodeEditor::show`] returns are one user
 //! action (deleting a selection gives a `Remove` per node); a host applies them as one undo step.
@@ -114,6 +121,11 @@ pub trait GraphSource {
     fn groups(&self) -> Vec<GroupInfo> {
         Vec::new()
     }
+    /// How many inputs and outputs a node of the catalogue entry `kind` has, so the browser
+    /// offers only nodes that can take a dropped wire or sit on a wire.
+    fn ports_of(&self, _kind: &str) -> (usize, usize) {
+        (1, 1)
+    }
 }
 
 /// An edit the user asked for; the host applies it as one undoable step.
@@ -123,6 +135,15 @@ pub enum Edit {
     Add {
         kind: String,
         pos: [f32; 2],
+    },
+    /// Add a node of `kind` at `pos` and, in the same step, link the output `from` (node, output)
+    /// into its first input and its first output into the input `into` (node, input). A wire
+    /// dropped on the canvas gives `from` only; a node put on a wire gives both.
+    AddLinked {
+        kind: String,
+        pos: [f32; 2],
+        from: Option<(u64, usize)>,
+        into: Option<(u64, usize)>,
     },
     Remove(u64),
     /// Make the link; it replaces any link into the same input.
@@ -203,6 +224,8 @@ pub enum Part {
     Group(u64),
     /// The box where a group's new title is typed.
     Rename,
+    /// A wire (a link): selected, removed and given a menu like a node.
+    Wire(Link),
 }
 
 /// A node-editor action asked for from outside the editor (a radial menu, a menu bar), run by
@@ -222,6 +245,8 @@ pub enum NodeCommand {
     SelectAll,
     /// Pan and zoom so every node is in view.
     FrameAll,
+    /// Pan and zoom so the selected nodes (or the selected wire) are in view.
+    FrameSelection,
     /// Put the selection in a new group.
     Group,
     /// Show or hide the inspector beside the canvas (the pane's, not the canvas's: the host runs
@@ -241,6 +266,11 @@ enum MenuAct {
     AddNode,
     ResetView,
     FrameAll,
+    FrameSelection,
+    /// Take away this wire.
+    RemoveWire(Link),
+    /// Open the node browser to put a new node on this wire.
+    InsertOnWire(Link),
     /// Take away the link into this input.
     Unlink(u64, usize),
     /// Start a link from this output.
@@ -276,6 +306,11 @@ struct Browser {
     cursor: usize,
     /// Where an added node goes, in canvas units.
     at: [f32; 2],
+    /// An output whose wire the new node takes (a wire dropped on the canvas, or a node put on a
+    /// wire).
+    from: Option<(u64, usize)>,
+    /// An input the new node feeds (a node put on a wire).
+    into: Option<(u64, usize)>,
 }
 
 /// The editor's view state; the graph itself stays with the host.
@@ -299,6 +334,10 @@ pub struct NodeEditor {
     focus: Option<Part>,
     /// Where a box selection started (screen), while Shift-dragging the background.
     boxing: Option<Pos2>,
+    /// Where a cut started (screen), while Alt-dragging the background: wires it crosses go.
+    cutting: Option<Pos2>,
+    /// The selected wire: drawn in the accent colour, removed by Delete.
+    pub wire: Option<Link>,
     menu: Option<Menu>,
     /// Actions asked for from outside, run on the next frame.
     queued: Vec<NodeCommand>,
@@ -319,6 +358,8 @@ impl Default for NodeEditor {
             moving: None,
             focus: None,
             boxing: None,
+            cutting: None,
+            wire: None,
             menu: None,
             queued: Vec::new(),
             announcement: String::new(),
@@ -439,6 +480,7 @@ impl NodeEditor {
     fn select_only(&mut self, n: u64) {
         self.selected = Some(n);
         self.selection.clear();
+        self.wire = None;
     }
 
     /// Add `n` to the selection, or take it out.
@@ -478,10 +520,27 @@ impl NodeEditor {
         View { rect, pan: self.pan, zoom: self.zoom }
     }
 
-    fn open_browser(&mut self, rect: Rect) {
-        let c = self.view(rect).canvas(rect.center());
-        self.browser = Some(Browser { query: String::new(), cursor: 0, at: [c.x - NODE_WIDTH * 0.5, c.y - HEADER] });
+    /// Open the node browser; the chosen node goes at `at` (canvas units, its top left) and takes
+    /// the wire `from` and feeds `into`, when given.
+    fn open_browser_at(&mut self, at: [f32; 2], from: Option<(u64, usize)>, into: Option<(u64, usize)>) {
+        self.browser = Some(Browser { query: String::new(), cursor: 0, at, from, into });
         self.focus = Some(Part::Search);
+    }
+
+    /// Pan and zoom so `nodes` (with their places) fill the view.
+    fn frame(&mut self, rect: Rect, nodes: &[&NodeInfo], placed: &HashMap<u64, [f32; 2]>) -> bool {
+        let mut b: Option<Rect> = None;
+        for n in nodes {
+            let p = placed.get(&n.id).copied().unwrap_or([0.0, 0.0]);
+            let r = Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::new(NODE_WIDTH, node_height(n)));
+            b = Some(b.map_or(r, |b| b.union(r)));
+        }
+        let Some(b) = b.filter(|b| b.is_finite()) else { return false };
+        let b = b.expand(30.0);
+        self.zoom = (rect.width() / b.width()).min(rect.height() / b.height()).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+        // The middle of the nodes at the middle of the view.
+        self.pan = b.center().to_vec2() - rect.size() / (2.0 * self.zoom);
+        true
     }
 
     fn say(&mut self, text: String) {
@@ -521,22 +580,22 @@ impl NodeEditor {
         if self.selected.is_some_and(|n| !live.contains(&n)) {
             self.selected = None;
         }
-        // The canvas: drag or scroll to pan, Shift-drag to select by a box, Ctrl+scroll to zoom,
-        // keys while it has the focus.
-        if canvas.drag_started() && ui.input(|i| i.modifiers.shift) {
-            self.boxing = canvas.interact_pointer_pos();
+        if self.wire.is_some_and(|w| !links.contains(&w)) {
+            self.wire = None;
         }
-        if canvas.dragged() && self.moving.is_none() && self.boxing.is_none() {
+        // The canvas: drag or scroll to pan, Shift-drag to select by a box, Alt-drag to cut wires,
+        // Ctrl+scroll to zoom, keys while it has the focus. Clicks are read below, once the wires
+        // are known (a click near one selects it).
+        if canvas.drag_started() {
+            let m = ui.input(|i| i.modifiers);
+            if m.shift {
+                self.boxing = canvas.interact_pointer_pos();
+            } else if m.alt {
+                self.cutting = canvas.interact_pointer_pos();
+            }
+        }
+        if canvas.dragged() && self.moving.is_none() && self.boxing.is_none() && self.cutting.is_none() {
             self.pan -= canvas.drag_delta() / self.zoom;
-        }
-        if canvas.clicked() {
-            self.selected = None;
-            self.selection.clear();
-            canvas.request_focus();
-        }
-        if canvas.secondary_clicked() {
-            canvas.request_focus();
-            self.open_menu(Part::Canvas, canvas.interact_pointer_pos().unwrap_or(rect.center()), false);
         }
         if ui.rect_contains_pointer(rect) {
             let (scroll, zoom, pointer) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
@@ -613,6 +672,8 @@ impl NodeEditor {
                 painter.rect_stroke(*r, CornerRadius::same(6), Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
             }
         }
+        // Each wire as the four points of its curve (screen).
+        let mut paths: Vec<(Link, [Pos2; 4])> = Vec::new();
         for l in &links {
             if by_id.contains_key(&l.from) && by_id.contains_key(&l.to) {
                 let a = box_of(l.from).map_or_else(|| view.output(place(l.from), l.output), |r| r.right_center());
@@ -621,7 +682,70 @@ impl NodeEditor {
                 if box_of(l.from).is_some() && box_of(l.from) == box_of(l.to) {
                     continue;
                 }
-                curve(a, b, wire);
+                let dx = ((b.x - a.x).abs() * 0.5).max(30.0 * view.zoom);
+                paths.push((*l, [a, a + Vec2::new(dx, 0.0), b - Vec2::new(dx, 0.0), b]));
+            }
+        }
+        // One node dragged over a wire that is not its own lights the wire: let go, and the node
+        // goes in there.
+        let drop_on: Option<Link> = moving.filter(|(m, d)| *d != Vec2::ZERO && !(chosen_now.len() > 1 && chosen_now.contains(m))).and_then(|(m, _)| {
+            let n = by_id.get(&m)?;
+            if n.inputs.is_empty() || n.outputs.is_empty() || hidden.contains(&m) {
+                return None;
+            }
+            let r = node_rect_at(n);
+            paths.iter().find(|(l, pts)| l.from != m && l.to != m && samples(pts).any(|p| r.contains(p))).map(|(l, _)| *l)
+        });
+        let accent = visuals.selection.stroke.color;
+        for (l, pts) in &paths {
+            let hot = self.wire == Some(*l) || drop_on == Some(*l);
+            let stroke = if hot { Stroke::new(3.5 * view.zoom.max(0.5), accent) } else { wire };
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(*pts, false, Color32::TRANSPARENT, stroke));
+        }
+        let wire_name = |l: &Link| -> String {
+            let port = |n: u64, k: usize, outputs: bool| {
+                by_id.get(&n).and_then(|x| if outputs { x.outputs.get(k) } else { x.inputs.get(k) }).cloned().unwrap_or_default()
+            };
+            crate::tlf!(
+                "Link from {from}, {output} to {to}, {input}",
+                from = titles.get(&l.from).cloned().unwrap_or_default(),
+                output = port(l.from, l.output, true),
+                to = titles.get(&l.to).cloned().unwrap_or_default(),
+                input = port(l.to, l.input, false)
+            )
+        };
+        // A click near a wire selects it; elsewhere on the background it clears the selection.
+        let hit_wire =
+            |at: Pos2| paths.iter().map(|(l, p)| (*l, wire_distance(p, at))).filter(|(_, d)| *d <= WIRE_HIT).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(l, _)| l);
+        if canvas.clicked() {
+            match canvas.interact_pointer_pos().and_then(hit_wire) {
+                Some(l) => {
+                    self.selected = None;
+                    self.selection.clear();
+                    self.wire = Some(l);
+                    self.focus = Some(Part::Wire(l));
+                    self.say(crate::tlf!("{link} selected", link = wire_name(&l)));
+                }
+                None => {
+                    self.selected = None;
+                    self.selection.clear();
+                    self.wire = None;
+                    canvas.request_focus();
+                }
+            }
+        }
+        if canvas.secondary_clicked() {
+            let at = canvas.interact_pointer_pos().unwrap_or(rect.center());
+            match hit_wire(at) {
+                Some(l) => {
+                    self.wire = Some(l);
+                    self.focus = Some(Part::Wire(l));
+                    self.open_menu(Part::Wire(l), at, false);
+                }
+                None => {
+                    canvas.request_focus();
+                    self.open_menu(Part::Canvas, at, false);
+                }
             }
         }
         let font_g = FontId::proportional(13.0 * view.zoom.clamp(0.6, 1.6));
@@ -771,6 +895,10 @@ impl NodeEditor {
                     let b = positions.get(&t).copied().unwrap_or([0.0, 0.0]);
                     edits.push(Edit::Move { node: t, pos: [b[0] + d.x, b[1] + d.y] });
                 }
+                // Let go over a wire: the node goes in between, in the same step.
+                if let Some(l) = drop_on {
+                    self.splice(l, n, graph, &links, limits, &mut edits);
+                }
             }
             if r.has_focus() {
                 ui.memory_mut(|m| m.set_focus_lock_filter(nid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
@@ -879,14 +1007,64 @@ impl NodeEditor {
                 }
             }
         }
-        // A drag from an output let go over an input links them.
+        // The wires, after the ports in the Tab order: each a node of the tree with its own menu.
+        for (l, pts) in &paths {
+            let wid = id(Part::Wire(*l));
+            let mid = bezier(pts, 0.5);
+            let r = ui.interact(Rect::from_center_size(mid, Vec2::splat(8.0)).intersect(rect), wid, Sense::focusable_noninteractive());
+            let selected = self.wire == Some(*l);
+            name(ui, wid, Role::Button, wire_name(l), |a| a.set_selected(selected));
+            // A wire with the keyboard focus is the selected one.
+            if r.has_focus() && self.wire != Some(*l) {
+                self.wire = Some(*l);
+                self.selected = None;
+                self.selection.clear();
+            }
+            if r.has_focus() {
+                painter.circle_stroke(mid, 6.0, Stroke::new(2.5, accent));
+                if key(ui, Key::Delete) || key(ui, Key::Backspace) {
+                    edits.push(Edit::Unlink { to: l.to, input: l.input });
+                    self.wire = None;
+                    self.focus = Some(Part::Canvas);
+                    self.say(crate::tlf!("{link} removed", link = wire_name(l)));
+                }
+            }
+        }
+        // A drag from an output let go over an input links them; let go on empty canvas, it
+        // opens the node browser with only the nodes that can take the wire.
         if let Some((f, o)) = released_drag {
             match hovered_input {
                 Some((t, k)) => {
                     let input = by_id.get(&t).and_then(|n| n.inputs.get(k)).cloned().unwrap_or_default();
                     self.finish_link(Link { from: f, output: o, to: t, input: k }, graph, &links, limits, &titles, &input, &mut edits);
                 }
-                None => self.pending = None,
+                None => {
+                    self.pending = None;
+                    if let Some(at) = pointer.filter(|p| rect.contains(*p))
+                        && !nodes.iter().any(|n| !hidden.contains(&n.id) && node_rect_at(n).contains(at))
+                    {
+                        let c = view.canvas(at);
+                        self.open_browser_at([c.x, c.y - HEADER], Some((f, o)), None);
+                    }
+                }
+            }
+        }
+        // An Alt-drag across the background: every wire its line crosses goes, in one step.
+        if let Some(start) = self.cutting {
+            let end = pointer.unwrap_or(start);
+            painter.line_segment([start, end], Stroke::new(1.5, accent));
+            if canvas.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+                self.cutting = None;
+                let cut: Vec<Link> = paths.iter().filter(|(_, p)| crosses(p, start, end)).map(|(l, _)| *l).collect();
+                for l in &cut {
+                    edits.push(Edit::Unlink { to: l.to, input: l.input });
+                }
+                if self.wire.is_some_and(|w| cut.contains(&w)) {
+                    self.wire = None;
+                }
+                if !cut.is_empty() {
+                    self.say(crate::tlf!("{n} links cut", n = cut.len()));
+                }
             }
         }
         if self.pending.is_some() && self.browser.is_none() && key(ui, Key::Escape) {
@@ -925,6 +1103,9 @@ impl NodeEditor {
             if let Some(g) = groups.iter().find(|g| f == id(Part::Group(g.id))) {
                 return Some(Part::Group(g.id));
             }
+            if let Some((l, _)) = paths.iter().find(|(l, _)| f == id(Part::Wire(*l))) {
+                return Some(Part::Wire(*l));
+            }
             nodes.iter().find_map(|n| {
                 if f == id(Part::Node(n.id)) {
                     return Some(Part::Node(n.id));
@@ -936,10 +1117,38 @@ impl NodeEditor {
             Some(Part::Node(n)) => Some(n),
             _ => None,
         };
-        if matches!(focused_part, Some(Part::Canvas | Part::Node(_))) {
-            if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::A)) {
-                self.open_browser(rect);
+        // Shift+A adds a node: at the pointer, or with a node focused to its right; with a link
+        // being made it takes that wire, and with a wire selected the new node goes on it.
+        let pending_out = matches!(focused_part, Some(Part::Output(..))) && self.pending.is_some();
+        if (pending_out || matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))))
+            && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::A))
+        {
+            let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+            let mut at = hover.map_or_else(|| view.canvas(rect.center()), |p| view.canvas(p));
+            if let Some(Part::Node(n)) = focused_part {
+                let p = place(n);
+                at = Vec2::new(p[0] + NODE_WIDTH + 40.0, p[1]);
             }
+            let wire = match focused_part {
+                Some(Part::Wire(l)) => Some(l),
+                Some(Part::Canvas) => self.wire,
+                _ => None,
+            };
+            let taken = if pending_out { self.pending.take() } else { None };
+            if let Some((f, o)) = taken {
+                let p = place(f);
+                self.open_browser_at([p[0] + NODE_WIDTH + 60.0, p[1]], Some((f, o)), None);
+            } else if let Some(l) = wire {
+                self.run(MenuAct::InsertOnWire(l), None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
+            } else {
+                self.open_browser_at([at.x, at.y], None, None);
+            }
+        }
+        // F frames the selection (or the selected wire's two nodes).
+        if matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))) && key(ui, Key::F) {
+            self.run(MenuAct::FrameSelection, None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
+        }
+        if matches!(focused_part, Some(Part::Canvas | Part::Node(_))) {
             let pointer_at = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p)).unwrap_or(rect.center());
             for (k, act) in
                 [(Key::C, MenuAct::Copy), (Key::X, MenuAct::Cut), (Key::V, MenuAct::Paste), (Key::D, MenuAct::Duplicate), (Key::A, MenuAct::SelectAll)]
@@ -965,6 +1174,7 @@ impl NodeEditor {
                 Part::Input(n, k) => view.input(place(n), k),
                 Part::Output(n, k) => view.output(place(n), k),
                 Part::Group(g) => group_rects.get(&g).map_or(rect.center(), |r| r.left_top() + Vec2::new(20.0, GROUP_BAR) * view.zoom),
+                Part::Wire(l) => paths.iter().find(|(x, _)| *x == l).map_or(rect.center(), |(_, p)| bezier(p, 0.5)),
                 _ => rect.center(),
             };
             self.open_menu(part, at, true);
@@ -980,6 +1190,7 @@ impl NodeEditor {
                 NodeCommand::Paste => MenuAct::Paste,
                 NodeCommand::SelectAll => MenuAct::SelectAll,
                 NodeCommand::FrameAll => MenuAct::FrameAll,
+                NodeCommand::FrameSelection => MenuAct::FrameSelection,
                 NodeCommand::Group => MenuAct::Group,
                 // The pane's own: never queued on a canvas.
                 NodeCommand::ToggleInspector => continue,
@@ -1003,6 +1214,7 @@ impl NodeEditor {
                 Part::Canvas => canvas_id,
                 Part::MenuItem(_) | Part::Rename => id(part),
                 Part::Group(g) if !group_rects.contains_key(&g) => canvas_id,
+                Part::Wire(l) if !paths.iter().any(|(x, _)| *x == l) => canvas_id,
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if hidden.contains(&n) => group_of.get(&n).map_or(canvas_id, |g| id(Part::Group(*g))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if !by_id.contains_key(&n) => canvas_id,
                 p => id(p),
@@ -1051,6 +1263,26 @@ impl NodeEditor {
         } else {
             edits.push(Edit::Link(link));
             self.say(crate::tlf!("{input} of {to} linked from {from}", input = input, to = to, from = from));
+        }
+    }
+
+    /// Put the node `n` on the wire `l`: the wire's source into the first input of `n` that takes
+    /// it, and the first output of `n` that fits into the wire's input (which replaces the wire).
+    fn splice(&mut self, l: Link, n: &NodeInfo, graph: &dyn GraphSource, links: &[Link], limits: Limits, edits: &mut Vec<Edit>) {
+        let into = (0..n.inputs.len()).map(|k| Link { from: l.from, output: l.output, to: n.id, input: k }).find(|x| graph.can_link(x));
+        let out = (0..n.outputs.len()).map(|k| Link { from: n.id, output: k, to: l.to, input: l.input }).find(|x| graph.can_link(x));
+        let replaces = into.is_some_and(|a| links.iter().any(|x| x.to == a.to && x.input == a.input));
+        match (into, out) {
+            _ if !replaces && links.len() >= limits.max_links => {
+                self.say(crate::tlf!("Not linked: a graph holds at most {n} links", n = limits.max_links));
+            }
+            (Some(a), Some(b)) => {
+                edits.push(Edit::Link(a));
+                edits.push(Edit::Link(b));
+                self.wire = None;
+                self.say(crate::tlf!("{title} put on the link", title = n.title));
+            }
+            _ => self.say(crate::tlf!("{title} does not fit on that link", title = n.title)),
         }
     }
 
@@ -1137,6 +1369,7 @@ impl NodeEditor {
                     out.push((tl!("Ungroup"), Some(K::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)), MenuAct::Ungroup(g.id)));
                 }
                 out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
+                out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
             }
             Part::Canvas => {
                 out.push((tl!("Add Node…"), Some(K::new(Modifiers::SHIFT, Key::A)), MenuAct::AddNode));
@@ -1148,6 +1381,9 @@ impl NodeEditor {
                 }
                 if !nodes.is_empty() {
                     out.push((tl!("Frame All"), None, MenuAct::FrameAll));
+                }
+                if self.selected.is_some() || self.wire.is_some() {
+                    out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
                 }
                 out.push((tl!("Reset View"), Some(K::new(Modifiers::NONE, Key::Num0)), MenuAct::ResetView));
             }
@@ -1174,6 +1410,11 @@ impl NodeEditor {
                     out.push((tl!("Rename Group…"), Some(K::new(Modifiers::NONE, Key::F2)), MenuAct::Rename(g)));
                     out.push((tl!("Ungroup"), Some(K::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G)), MenuAct::Ungroup(g)));
                 }
+            }
+            Part::Wire(l) => {
+                out.push((tl!("Remove Link"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::RemoveWire(l)));
+                out.push((tl!("Insert Node…"), Some(K::new(Modifiers::SHIFT, Key::A)), MenuAct::InsertOnWire(l)));
+                out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
             }
             Part::Search | Part::MenuItem(_) | Part::Rename => {}
         }
@@ -1246,23 +1487,44 @@ impl NodeEditor {
                 self.selection = nodes.iter().skip(1).map(|n| n.id).collect();
                 self.say(crate::tlf!("{n} nodes selected", n = nodes.len()));
             }
-            MenuAct::AddNode => self.open_browser(rect),
+            // The new node goes where the menu was opened (the pointer), or the view's middle.
+            MenuAct::AddNode => {
+                let c = self.view(rect).canvas(at);
+                self.open_browser_at([c.x, c.y], None, None);
+            }
             MenuAct::ResetView => (self.pan, self.zoom) = (Vec2::ZERO, 1.0),
             MenuAct::FrameAll => {
                 let placed = layout(nodes, links);
-                let mut b: Option<Rect> = None;
-                for n in nodes {
-                    let p = placed.get(&n.id).copied().unwrap_or([0.0, 0.0]);
-                    let r = Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::new(NODE_WIDTH, node_height(n)));
-                    b = Some(b.map_or(r, |b| b.union(r)));
-                }
-                if let Some(b) = b.filter(|b| b.is_finite()) {
-                    let b = b.expand(30.0);
-                    self.zoom = (rect.width() / b.width()).min(rect.height() / b.height()).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
-                    // The middle of the nodes at the middle of the view.
-                    self.pan = b.center().to_vec2() - rect.size() / (2.0 * self.zoom);
-                }
+                let all: Vec<&NodeInfo> = nodes.iter().collect();
+                self.frame(rect, &all, &placed);
                 self.say(tl!("Every node in view"));
+            }
+            MenuAct::FrameSelection => {
+                let placed = layout(nodes, links);
+                let mut ids = self.chosen();
+                if ids.is_empty()
+                    && let Some(w) = self.wire
+                {
+                    ids = vec![w.from, w.to];
+                }
+                let picked: Vec<&NodeInfo> = nodes.iter().filter(|n| ids.contains(&n.id)).collect();
+                if self.frame(rect, &picked, &placed) {
+                    self.say(crate::tlf!("{n} selected nodes in view", n = picked.len()));
+                } else {
+                    self.say(tl!("Nothing selected to frame"));
+                }
+            }
+            MenuAct::RemoveWire(l) => {
+                edits.push(Edit::Unlink { to: l.to, input: l.input });
+                self.wire = None;
+                self.focus = Some(Part::Canvas);
+                self.say(tl!("Link removed"));
+            }
+            MenuAct::InsertOnWire(l) => {
+                let placed = layout(nodes, links);
+                let (a, b) = (placed.get(&l.from).copied().unwrap_or([0.0, 0.0]), placed.get(&l.to).copied().unwrap_or([0.0, 0.0]));
+                let mid = [(a[0] + NODE_WIDTH + b[0]) * 0.5 - NODE_WIDTH * 0.5, (a[1] + b[1]) * 0.5];
+                self.open_browser_at(mid, Some((l.from, l.output)), Some((l.to, l.input)));
             }
             MenuAct::Unlink(to, input) => {
                 edits.push(Edit::Unlink { to, input });
@@ -1422,8 +1684,14 @@ impl NodeEditor {
         let Some(mut b) = self.browser.take() else { return };
         let catalog = graph.catalog();
         let q = b.query.trim().to_lowercase();
+        // A browser that carries a wire offers only nodes that can take it (an input), and, on a
+        // wire, feed it on (an output too).
+        let fits = |e: &Entry| {
+            let (ins, outs) = graph.ports_of(&e.id);
+            (b.from.is_none() || ins > 0) && (b.into.is_none() || outs > 0)
+        };
         let matches: Vec<&Entry> =
-            catalog.iter().filter(|e| q.is_empty() || e.title.to_lowercase().contains(&q) || e.category.to_lowercase().contains(&q)).collect();
+            catalog.iter().filter(|e| fits(e) && (q.is_empty() || e.title.to_lowercase().contains(&q) || e.category.to_lowercase().contains(&q))).collect();
         b.cursor = b.cursor.min(matches.len().saturating_sub(1));
         let mut close = false;
         let mut add: Option<String> = None;
@@ -1432,7 +1700,12 @@ impl NodeEditor {
         egui::Area::new(Id::unique((salt, "node-browser"))).order(egui::Order::Foreground).fixed_pos(rect.min + Vec2::new(12.0, 12.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(250.0);
-                ui.label(egui::RichText::new(tl!("Add a node")).strong());
+                let heading = match (b.from, b.into) {
+                    (Some(_), Some(_)) => tl!("Add a node on the link"),
+                    (Some(_), None) => tl!("Add a node to the wire"),
+                    _ => tl!("Add a node"),
+                };
+                ui.label(egui::RichText::new(heading).strong());
                 let r = ui.add(egui::TextEdit::singleline(&mut b.query).id(search_id).hint_text(tl!("Search")).desired_width(230.0));
                 crate::panels::set_name(ui, &r, tl!("Search nodes"));
                 if r.has_focus() {
@@ -1475,17 +1748,27 @@ impl NodeEditor {
         if let Some(s) = said {
             self.say(s);
         }
+        let added = add.is_some();
         if let Some(kind) = add {
             if count >= limits.max_nodes {
                 self.say(crate::tlf!("Not added: a graph holds at most {n} nodes", n = limits.max_nodes));
             } else {
                 let title = catalog.iter().find(|e| e.id == kind).map(|e| e.title.clone()).unwrap_or_default();
-                edits.push(Edit::Add { kind, pos: b.at });
-                self.say(crate::tlf!("{title} added", title = title));
+                if b.from.is_some() || b.into.is_some() {
+                    edits.push(Edit::AddLinked { kind, pos: b.at, from: b.from, into: b.into });
+                    self.wire = None;
+                    self.say(crate::tlf!("{title} added and linked", title = title));
+                } else {
+                    edits.push(Edit::Add { kind, pos: b.at });
+                    self.say(crate::tlf!("{title} added", title = title));
+                }
             }
             close = true;
         }
         if close {
+            if b.from.is_some() && !added {
+                self.say(tl!("Wire dropped"));
+            }
             self.focus = Some(Part::Canvas);
         } else {
             self.browser = Some(b);
@@ -1545,4 +1828,47 @@ fn arrows(ui: &egui::Ui) -> Vec2 {
         d.y += 1.0;
     }
     d
+}
+
+/// How near (screen points) a click must be to a wire to pick it.
+const WIRE_HIT: f32 = 5.0;
+/// Straight pieces a wire is measured in.
+const WIRE_STEPS: usize = 24;
+
+/// The point of the cubic curve `p` at `t` in 0..=1.
+fn bezier(p: &[Pos2; 4], t: f32) -> Pos2 {
+    let u = 1.0 - t;
+    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    Pos2::new(p.iter().zip(w).map(|(q, k)| q.x * k).sum(), p.iter().zip(w).map(|(q, k)| q.y * k).sum())
+}
+
+/// Points along a wire, its two ends included.
+fn samples(p: &[Pos2; 4]) -> impl Iterator<Item = Pos2> + '_ {
+    (0..=WIRE_STEPS).map(move |i| bezier(p, i as f32 / WIRE_STEPS as f32))
+}
+
+/// How far `at` is from the wire `p` (screen points).
+pub(crate) fn wire_distance(p: &[Pos2; 4], at: Pos2) -> f32 {
+    let pts: Vec<Pos2> = samples(p).collect();
+    pts.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let t = if ab.length_sq() > 0.0 { ((at - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+            (a + ab * t).distance(at)
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Whether the segments `a`–`b` and `c`–`d` cross.
+pub(crate) fn segments_cross(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
+    let side = |p: Pos2, q: Pos2, r: Pos2| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    let (d1, d2, d3, d4) = (side(c, d, a), side(c, d, b), side(a, b, c), side(a, b, d));
+    (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
+}
+
+/// Whether the wire `p` crosses the cut from `a` to `b`.
+pub(crate) fn crosses(p: &[Pos2; 4], a: Pos2, b: Pos2) -> bool {
+    let pts: Vec<Pos2> = samples(p).collect();
+    pts.windows(2).any(|w| segments_cross(w[0], w[1], a, b))
 }

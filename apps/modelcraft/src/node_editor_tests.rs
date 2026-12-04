@@ -50,6 +50,18 @@ impl Toy {
                     n.2 = Some(*pos);
                 }
             }
+            Edit::AddLinked { kind, pos, from, into } => {
+                let id = self.add(kind);
+                if let Some(n) = self.nodes.iter_mut().find(|n| n.0 == id) {
+                    n.2 = Some(*pos);
+                }
+                if let Some((f, o)) = from {
+                    self.apply(&Edit::Link(Link { from: *f, output: *o, to: id, input: 0 }));
+                }
+                if let Some((t, i)) = into {
+                    self.apply(&Edit::Link(Link { from: id, output: 0, to: *t, input: *i }));
+                }
+            }
             Edit::Remove(id) => {
                 self.nodes.retain(|n| n.0 != *id);
                 self.links.retain(|l| l.from != *id && l.to != *id);
@@ -639,4 +651,200 @@ fn the_group_menu_renames_selects_and_ungroups_from_the_keyboard() {
     h.run();
     h.run();
     assert_eq!(h.state().graph.groups.len(), 1);
+}
+
+// ---------------------------------------------------------------- UI pass: wires as things
+
+/// Alpha's Out feeds Beta's Left.
+const AB: Link = Link { from: 0, output: 0, to: 1, input: 0 };
+
+fn drag(h: &mut Harness<'static, State>, from: egui::Pos2, to: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for k in 1..=10 {
+        h.event(egui::Event::PointerMoved(from.lerp(to, k as f32 / 10.0)));
+        h.run();
+    }
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+}
+
+#[test]
+fn a_wire_is_in_the_tree_after_the_ports_and_delete_removes_it() {
+    let mut h = harness(three());
+    h.run();
+    let name = "Link from Alpha, Out to Beta, Left";
+    h.get_by_role_and_label(Role::Button, name);
+    // Tab from the last port reaches the wire, which takes the selection.
+    focus(&mut h, Part::Output(2, 0));
+    press(&mut h, Key::Tab);
+    assert_eq!(focused_label(&h), name);
+    assert_eq!(h.state().editor.wire, Some(AB));
+    assert_eq!(h.get_by_role_and_label(Role::Button, name).accesskit_node().is_selected(), Some(true));
+    let undo = h.state().undo.len();
+    press(&mut h, Key::Delete);
+    assert!(h.state().graph.links.is_empty());
+    assert_eq!(h.state().undo.len(), undo + 1, "one step");
+    assert_eq!(h.state().editor.announcement, format!("{name} removed"));
+    assert!(focused_label(&h).starts_with("Node graph"), "the focus goes back to the canvas");
+}
+
+#[test]
+fn a_click_near_a_wire_selects_it_and_its_menu_inserts_a_node_in_one_step() {
+    let mut h = harness(three());
+    h.run();
+    // The wire's tree node sits on its middle: a click there picks the wire.
+    let mid = h.get_by_role_and_label(Role::Button, "Link from Alpha, Out to Beta, Left").rect().center();
+    let near = mid + egui::vec2(0.0, 3.0);
+    h.event(egui::Event::PointerMoved(near));
+    h.event(egui::Event::PointerButton { pos: near, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.event(egui::Event::PointerButton { pos: near, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+    assert_eq!(h.state().editor.wire, Some(AB));
+    assert_eq!(h.state().editor.selected, None, "a wire, not a node");
+    // Its menu from the keyboard: Remove Link, Insert Node…, Frame Selection.
+    press(&mut h, Key::Menu);
+    assert_eq!(focused_label(&h), "Remove Link");
+    h.get_by_role_and_label(Role::MenuItem, "Frame Selection");
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(focused_label(&h), "Insert Node…");
+    press(&mut h, Key::Enter);
+    h.get_by_label("Add a node on the link");
+    h.event(egui::Event::Text("clamp".into()));
+    h.run();
+    let undo = h.state().undo.len();
+    press(&mut h, Key::Enter);
+    let g = &h.state().graph;
+    let clamp = g.nodes.iter().find(|n| n.1 == "Clamp").map(|n| n.0).expect("added");
+    assert!(g.links.contains(&Link { from: 0, output: 0, to: clamp, input: 0 }), "{:?}", g.links);
+    assert!(g.links.contains(&Link { from: clamp, output: 0, to: 1, input: 0 }), "{:?}", g.links);
+    assert!(!g.links.contains(&AB), "the wire now runs through the new node");
+    assert_eq!(h.state().undo.len(), undo + 1, "one step");
+}
+
+#[test]
+fn shift_a_on_a_link_being_made_adds_a_node_that_takes_it() {
+    let mut h = harness(three());
+    h.run();
+    focus(&mut h, Part::Output(2, 0));
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().editor.pending, Some((2, 0)));
+    chord(&mut h, Modifiers::SHIFT, Key::A);
+    h.get_by_label("Add a node to the wire");
+    assert_eq!(h.state().editor.pending, None, "the browser holds the wire now");
+    h.event(egui::Event::Text("noise".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    let g = &h.state().graph;
+    let noise = g.nodes.iter().find(|n| n.1 == "Noise").map(|n| n.0).expect("added");
+    assert!(g.links.contains(&Link { from: 2, output: 0, to: noise, input: 0 }));
+    // Its place is to the right of Gamma.
+    let gamma = crate::node_editor::layout(&g.nodes(), &g.links())[&2];
+    let at = g.nodes.iter().find(|n| n.0 == noise).and_then(|n| n.2).unwrap();
+    assert!(at[0] > gamma[0], "{at:?} right of {gamma:?}");
+}
+
+#[test]
+fn a_wire_dropped_on_empty_canvas_opens_the_browser_and_esc_drops_it() {
+    let mut h = harness(three());
+    h.run();
+    let port = h.get_by_role_and_label(Role::Button, "Out output of Gamma, 0 links").rect().center();
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    let empty = egui::pos2(canvas.max.x - 60.0, canvas.max.y - 60.0);
+    drag(&mut h, port, empty);
+    h.get_by_label("Add a node to the wire");
+    assert!(h.state().editor.wants_escape());
+    press(&mut h, Key::Escape);
+    assert!(!h.state().editor.wants_escape());
+    assert_eq!(h.state().editor.announcement, "Wire dropped");
+    assert_eq!(h.state().graph.links.len(), 1, "nothing was linked");
+    assert_eq!(h.state().graph.nodes.len(), 3, "nothing was added");
+}
+
+#[test]
+fn an_alt_drag_across_wires_cuts_them_in_one_step() {
+    let mut g = three();
+    g.links.push(Link { from: 2, output: 0, to: 1, input: 1 });
+    let mut h = harness(g);
+    h.run();
+    // Both wires end on Beta's left edge: a line just before it crosses both.
+    let beta = h.get_by_role_and_label(Role::Group, "Beta, Toy node").rect();
+    let x = beta.min.x - 12.0;
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    let undo = h.state().undo.len();
+    h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+    drag(&mut h, egui::pos2(x, canvas.min.y + 4.0), egui::pos2(x, canvas.max.y - 4.0));
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run();
+    assert!(h.state().graph.links.is_empty(), "{:?}", h.state().graph.links);
+    assert_eq!(h.state().undo.len(), undo + 1, "one step");
+    assert_eq!(h.state().editor.announcement, "2 links cut");
+    assert_eq!(h.state().editor.pan, egui::Vec2::ZERO, "the cut did not pan");
+}
+
+#[test]
+fn a_node_let_go_on_a_wire_goes_in_between() {
+    let mut h = harness(three());
+    h.run();
+    let mid = h.get_by_role_and_label(Role::Button, "Link from Alpha, Out to Beta, Left").rect().center();
+    let gamma = h.get_by_role_and_label(Role::Group, "Gamma, Toy node").rect();
+    // Grab Gamma by its title and let go with its body over the wire's middle.
+    let grab = gamma.left_top() + egui::vec2(60.0, 8.0);
+    drag(&mut h, grab, mid - egui::vec2(0.0, 20.0) + (grab - gamma.center()));
+    let g = &h.state().graph;
+    assert!(g.links.contains(&Link { from: 0, output: 0, to: 2, input: 0 }), "{:?}", g.links);
+    assert!(g.links.contains(&Link { from: 2, output: 0, to: 1, input: 0 }), "{:?}", g.links);
+    assert_eq!(h.state().editor.announcement, "Gamma put on the link");
+}
+
+#[test]
+fn f_frames_the_selection_only() {
+    let mut g = three();
+    g.nodes[2].2 = Some([3000.0, 2000.0]);
+    let mut h = harness(g);
+    h.run();
+    focus(&mut h, Part::Node(2));
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::F);
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    assert!(canvas.contains(h.get_by_role_and_label(Role::Group, "Gamma, Toy node").rect().center()), "Gamma is in view");
+    assert!(!canvas.contains(h.get_by_role_and_label(Role::Group, "Alpha, Toy node").rect().center()), "Alpha is not framed");
+    assert_eq!(h.state().editor.announcement, "1 selected nodes in view");
+    // With nothing selected there is nothing to frame.
+    focus(&mut h, Part::Canvas);
+    h.state_mut().editor.selected = None;
+    press(&mut h, Key::F);
+    assert_eq!(h.state().editor.announcement, "Nothing selected to frame");
+}
+
+#[test]
+fn shift_a_puts_the_new_node_at_the_pointer() {
+    let mut h = harness(two());
+    h.run();
+    let canvas = h.get_by_role(Role::Canvas).rect();
+    let at = canvas.center() + egui::vec2(120.0, 80.0);
+    focus(&mut h, Part::Canvas);
+    h.event(egui::Event::PointerMoved(at));
+    h.run();
+    chord(&mut h, Modifiers::SHIFT, Key::A);
+    press(&mut h, Key::Enter);
+    let added = h.state().graph.nodes.iter().find(|n| n.0 == 2).and_then(|n| n.2).expect("added with a place");
+    // No pan or zoom yet: canvas units are screen points from the canvas's corner.
+    let want = at - canvas.min;
+    assert!((added[0] - want.x).abs() < 1.0 && (added[1] - want.y).abs() < 1.0, "{added:?} at {want:?}");
+}
+
+#[test]
+fn wire_geometry_measures_distance_and_crossings() {
+    use crate::node_editor::{crosses, segments_cross, wire_distance};
+    let p = [egui::pos2(0.0, 0.0), egui::pos2(50.0, 0.0), egui::pos2(50.0, 0.0), egui::pos2(100.0, 0.0)];
+    assert!(wire_distance(&p, egui::pos2(50.0, 4.0)) <= 4.01);
+    assert!(wire_distance(&p, egui::pos2(50.0, 6.0)) > 5.0);
+    assert!(segments_cross(egui::pos2(0.0, -1.0), egui::pos2(0.0, 1.0), egui::pos2(-1.0, 0.0), egui::pos2(1.0, 0.0)));
+    assert!(!segments_cross(egui::pos2(2.0, -1.0), egui::pos2(2.0, 1.0), egui::pos2(-1.0, 0.0), egui::pos2(1.0, 0.0)));
+    assert!(crosses(&p, egui::pos2(30.0, -10.0), egui::pos2(30.0, 10.0)));
+    assert!(!crosses(&p, egui::pos2(130.0, -10.0), egui::pos2(130.0, 10.0)));
 }

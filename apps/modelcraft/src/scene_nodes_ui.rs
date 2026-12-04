@@ -161,16 +161,31 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
     let edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
     s.had_focus = crate::node_panes::focus_within(ui, area);
-    // One action of the editor (removing a selection) is one undo step.
+    // One action of the editor (removing a selection, cutting wires, putting a node on a wire)
+    // is one undo step.
     let mut removed = Vec::new();
+    let mut parents = Vec::new();
     for e in edits {
         match e {
             Edit::Remove(id) => removed.push(ObjectId(id)),
+            Edit::Link(l) => parents.push(Command::Reparent { id: ObjectId(l.to), parent: Some(ObjectId(l.from)) }),
+            Edit::Unlink { to, .. } => parents.push(Command::Reparent { id: ObjectId(to), parent: None }),
             e => apply(app, e),
         }
     }
     if !removed.is_empty() {
         app.run(Command::Delete { ids: removed });
+    }
+    match parents.len() {
+        0 => {}
+        1 => {
+            if let Some(c) = parents.pop() {
+                app.run(c);
+            }
+        }
+        _ => {
+            app.run(Command::Batch { label: Some(tl!("Change parents")), commands: parents });
+        }
     }
 }
 
@@ -213,6 +228,23 @@ fn apply(app: &mut ModelApp, e: Edit) {
             app.run(cmd);
             if let Some(new) = app.doc.scene.objects().iter().map(|o| o.id).find(|id| !before.contains(id)) {
                 app.scene_nodes.positions.insert(new, pos);
+            }
+        }
+        // A new object under the wire's object, and over the object the wire went to, in one step.
+        Edit::AddLinked { kind, pos, from, into } => {
+            let new = ObjectId(app.doc.scene.fresh_id_peek());
+            let add = if kind == "group" { Command::AddGroup { name: None } } else { Command::AddPrimitive { kind, name: None, parent: None } };
+            let mut commands = vec![add];
+            if let Some((f, _)) = from {
+                commands.push(Command::Reparent { id: new, parent: Some(ObjectId(f)) });
+            }
+            if let Some((t, _)) = into {
+                commands.push(Command::Reparent { id: ObjectId(t), parent: Some(new) });
+            }
+            app.run(Command::Batch { label: Some(tl!("Add linked object")), commands });
+            if app.doc.scene.get(new).is_some() {
+                app.scene_nodes.positions.insert(new, pos);
+                app.scene_nodes.editor.selected = Some(new.0);
             }
         }
         Edit::Remove(id) => {

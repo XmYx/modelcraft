@@ -474,6 +474,11 @@ impl AttrGraph {
         self.nodes.iter().find(|n| n.id == id)
     }
 
+    /// The id the next [`AttrGraph::add`] gives, so one step can add a node and link it.
+    pub fn next_node_id(&self) -> u64 {
+        self.next_id.max(self.nodes.iter().map(|n| n.id).max().unwrap_or(0)).saturating_add(1)
+    }
+
     /// Add a node; its id is assigned here.
     pub fn add(&mut self, mut kind: NodeKind) -> Result<u64, GraphError> {
         if self.nodes.len() >= MAX_NODES {

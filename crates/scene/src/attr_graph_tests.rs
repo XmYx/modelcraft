@@ -274,3 +274,17 @@ fn utility_nodes_compute_what_they_say() {
         assert_eq!(NodeKind::default_of(k).unwrap().id(), *k);
     }
 }
+
+#[test]
+fn next_node_id_is_the_id_add_gives() {
+    let mut g = AttrGraph::default();
+    assert_eq!(g.next_node_id(), 1);
+    let a = g.add(NodeKind::Number { value: 1.0 }).unwrap();
+    assert_eq!(a, 1);
+    let peek = g.next_node_id();
+    assert_eq!(g.add(NodeKind::Number { value: 2.0 }).unwrap(), peek);
+    // Removing the newest node does not hand its id out again.
+    g.remove(peek).unwrap();
+    let peek = g.next_node_id();
+    assert_eq!(g.add(NodeKind::Number { value: 3.0 }).unwrap(), peek);
+}

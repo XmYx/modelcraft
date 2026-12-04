@@ -122,9 +122,9 @@ impl Ring {
 }
 
 /// The node-editor edits that are actions (palette, radial slices, shortcuts).
-pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 10] = {
+pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 11] = {
     use crate::node_editor::NodeCommand as N;
-    [N::AddNode, N::Delete, N::Duplicate, N::Copy, N::Cut, N::Paste, N::SelectAll, N::FrameAll, N::Group, N::ToggleInspector]
+    [N::AddNode, N::Delete, N::Duplicate, N::Copy, N::Cut, N::Paste, N::SelectAll, N::FrameAll, N::FrameSelection, N::Group, N::ToggleInspector]
 };
 
 /// The name of a node-editor edit as an action.
@@ -139,6 +139,7 @@ pub fn node_label(c: crate::node_editor::NodeCommand) -> String {
         N::Paste => tl!("Paste Nodes"),
         N::SelectAll => tl!("Select All Nodes"),
         N::FrameAll => tl!("Frame All Nodes"),
+        N::FrameSelection => tl!("Frame Selection"),
         N::Group => tl!("Group Nodes"),
         N::ToggleInspector => tl!("Node Inspector"),
     }
@@ -156,6 +157,7 @@ pub fn node_id(c: crate::node_editor::NodeCommand) -> &'static str {
         N::Paste => "nodes.paste",
         N::SelectAll => "nodes.select_all",
         N::FrameAll => "nodes.frame_all",
+        N::FrameSelection => "nodes.frame_selection",
         N::Group => "nodes.group",
         N::ToggleInspector => "nodes.inspector",
     }
