@@ -28,7 +28,7 @@ fn settle(h: &mut Harness<'static, ModelApp>) {
 }
 
 /// The first node with `role` and `name` (a name another panel may also use, such as "Add").
-fn first<'h>(h: &'h Harness<'static, ModelApp>, role: Role, name: &str) -> Node<'h> {
+fn first<'h>(h: &'h Harness<'static, ModelApp>, role: Role, name: &'h str) -> Node<'h> {
     h.query_all_by_role_and_label(role, name).next().unwrap_or_else(|| panic!("no {role:?} named {name:?}"))
 }
 
