@@ -257,7 +257,7 @@ impl Button {
         let p = &app.anim.playback;
         match self {
             Button::PlayBackwards if p.playing && p.backwards() => svg("pause"),
-            Button::PlayBackwards => crate::glyphs::play_backwards(),
+            Button::PlayBackwards => crate::glyphs::spec(crate::glyphs::Glyph::PlayBackwards),
             Button::PlayPause if p.playing && !p.backwards() => svg("pause"),
             b => svg(crate::action_icons::icon(Action::Anim(b.action())).unwrap_or("square")),
         }
