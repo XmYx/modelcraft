@@ -203,7 +203,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
             ui.label(RichText::new(h).color(theme::text_dim()));
         }
         ui.end_row();
-        for (i, (axis, c)) in [("X", theme::axis_x()), ("Y", theme::axis_y()), ("Z", theme::axis_z())].into_iter().enumerate() {
+        for (i, (axis, c)) in [("X", theme::axis_letters()[0]), ("Y", theme::axis_letters()[1]), ("Z", theme::axis_letters()[2])].into_iter().enumerate() {
             ui.label(RichText::new(axis).color(c));
             let columns: [(String, &mut f32, f32); 3] = [
                 (tl!("Coordinate position"), &mut shown.position[i], 0.01),

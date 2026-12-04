@@ -219,6 +219,42 @@ pub fn axis_z() -> Color32 {
     palette().axis_z
 }
 
+/// The X, Y and Z letters' colours for text beside number fields (Position, Rotation, Scale,
+/// Size, Coordinates): the three axis colours made lighter on a dark panel or darker on a light
+/// one until they read at 4.5:1 on the panel and its sunken surface. Every such letter takes its colour
+/// from here; the raw axis colours stay for lines and strokes.
+pub fn axis_letters() -> [Color32; 3] {
+    axis_letters_on(&palette())
+}
+
+/// [`axis_letters`] for the palette `p`.
+pub fn axis_letters_on(p: &Palette) -> [Color32; 3] {
+    [p.axis_x, p.axis_y, p.axis_z].map(|c| axis_text_on(c, &[p.panel, p.panel_deep]))
+}
+
+/// An axis colour `c` as text on the fills `bgs`, keeping its hue: mixed step by step toward white (dark fills) or black
+/// (light fills) until every fill gives 4.5:1, which white or black always reaches.
+pub fn axis_text_on(c: Color32, bgs: &[Color32]) -> Color32 {
+    let worst = |x: Color32| bgs.iter().map(|b| contrast(x, *b)).fold(f32::INFINITY, f32::min);
+    if worst(c) >= 4.5 {
+        return c;
+    }
+    let dark_fills = bgs.iter().map(|b| contrast(Color32::WHITE, *b)).fold(f32::INFINITY, f32::min)
+        >= bgs.iter().map(|b| contrast(Color32::BLACK, *b)).fold(f32::INFINITY, f32::min);
+    let to = if dark_fills { Color32::WHITE } else { Color32::BLACK };
+    let mix = |t: f32| {
+        let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round().clamp(0.0, 255.0) as u8;
+        Color32::from_rgb(m(c.r(), to.r()), m(c.g(), to.g()), m(c.b(), to.b()))
+    };
+    for k in 1..=40 {
+        let x = mix(k as f32 / 40.0);
+        if worst(x) >= 4.5 {
+            return x;
+        }
+    }
+    to
+}
+
 /// One theme colour as egui's.
 pub fn color(c: Rgba) -> Color32 {
     let [r, g, b, a] = c.0;
@@ -603,6 +639,41 @@ mod tests {
             let (tokens, d) = resolve(&Shown::suite_default(mode)).expect("built in");
             apply_style(&ctx, &tokens, d);
             assert_eq!(ctx.global_style().visuals.dark_mode, dark);
+        }
+    }
+
+    /// The X, Y and Z letters beside the transform and size fields read at 4.5:1 on the panel and
+    /// its sunken surface in both themes, keeping their hue.
+    /// The rows that draw X, Y and Z letters take their colours from `axis_letters`, never the raw
+    /// axis colours (those are for lines and strokes).
+    #[test]
+    fn number_rows_draw_their_axis_letters_in_the_readable_colours() {
+        for (file, text) in [("panels.rs", include_str!("panels.rs")), ("coord_ui.rs", include_str!("coord_ui.rs"))] {
+            for raw in ["(\"X\", theme::axis_x()", "(\"Y\", theme::axis_y()", "(\"Z\", theme::axis_z()"] {
+                assert!(!text.contains(raw), "{file} draws a letter in a raw axis colour: {raw}");
+            }
+            assert!(text.contains("theme::axis_letters()"), "{file} uses axis_letters");
+        }
+    }
+
+    #[test]
+    fn axis_letters_read_at_four_and_a_half_to_one_in_both_modes() {
+        for mode in [Mode::Dark, Mode::Light] {
+            let (p, _) = resolved(mode);
+            let letters = axis_letters_on(&p);
+            for (k, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let shown = letters[k];
+                for bg in [p.panel, p.panel_deep] {
+                    assert!(contrast(shown, bg) >= 4.5, "{mode:?} {name}: {shown:?} on {bg:?}: {}", contrast(shown, bg));
+                }
+                // The hue stays: the axis's own channel still leads.
+                let lead = |c: Color32| match name {
+                    "X" => c.r() >= c.g() && c.r() >= c.b(),
+                    "Y" => c.g() >= c.r() && c.g() >= c.b(),
+                    _ => c.b() >= c.r() && c.b() >= c.g(),
+                };
+                assert!(lead(shown), "{mode:?} {name}: {shown:?} keeps the axis's hue");
+            }
         }
     }
 

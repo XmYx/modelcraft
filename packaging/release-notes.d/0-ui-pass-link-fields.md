@@ -1,0 +1,3 @@
+- Fields that name another object (a cloner's or clone modifier's target, a Look At tag's target) have Pick and Clear buttons: Pick, then click an object in the view (Escape cancels).
+- An empty Scene panel says what to do and has an Add Object button.
+- Shape sizes show the length unit; Paint's swatches sit on one row; floating windows open inside the 3D view the first time.

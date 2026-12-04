@@ -343,7 +343,7 @@ pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
         tags(app, ui, id, &obj);
         add_tag_menu(app, ui, id, &obj);
     }
-    egui::CollapsingHeader::new(tl!("Organization")).default_open(false).show(ui, |ui| {
+    crate::theme::Section::new(tl!("Organization")).id_salt("organization-section").default_open(false).show(ui, |ui| {
         layer_row(app, ui, id, &obj);
         if !tagged {
             add_tag_menu(app, ui, id, &obj);
@@ -522,6 +522,15 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
             });
             set_name(ui, &r.response, crate::tlf!("Look At target: {name}", name = shown));
             first_field(app, id, kind, &r.response);
+            // Pick the target in the view. A Look At always has a target, so Clear removes the tag.
+            let choices: Vec<ObjectId> = others.iter().map(|(o, _)| *o).collect();
+            match crate::link_field::actions(app, ui, &format!("look-at-{}", id.0), &tl!("Look At target"), Some(*target), &choices) {
+                Some(Some(other)) => {
+                    org(app, O::SetTag { ids: vec![id], tag: Tag::LookAt { target: other, constraint: 0 } });
+                }
+                Some(None) => crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Remove),
+                None => {}
+            }
             let mut on = app.doc.scene.constraints.get(*constraint).is_none_or(|c| c.enabled);
             let r = ui.checkbox(&mut on, tl!("Enabled"));
             set_name(ui, &r, tl!("Look At enabled"));
@@ -550,8 +559,8 @@ fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
         for tag in &obj.tags {
             let kind = tag.kind();
             let active = app.objects.active_tag == Some((id, kind));
-            // Room before the title for the tag's picture (an em and an en space, wider than it).
-            let title = format!("\u{2003}\u{2002}{}", crate::tag_column::name(kind));
+            // Room before the title for the tag's picture and the normal icon gap after it.
+            let title = format!("\u{2003}\u{2003}\u{2002}{}", crate::tag_column::name(kind));
             let mut header = egui::CollapsingHeader::new(title).id_salt(("tag-block", kind.id())).default_open(true);
             if active && app.objects.focus_tag_field {
                 header = header.open(Some(true));

@@ -371,15 +371,22 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
     let (swatch, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(220.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(swatch, 3.0, preview_color);
     ui.painter().rect_stroke(swatch, 3.0, Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Inside);
-    ui.horizontal_wrapped(|ui| {
-        for (i, name) in [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")].into_iter().enumerate() {
-            ui.label(name.clone());
-            let mut v = u32::from(p.rgba[i]);
-            let r = ui.add(egui::DragValue::new(&mut v).range(0..=255));
-            set_name(ui, &r, name);
-            p.rgba[i] = v.min(255) as u8;
-        }
-    });
+    // Two pairs a line (Red and Green, Blue and Alpha): each label stays with its field and the
+    // lines fit the panel's default width.
+    let names = [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")];
+    for line in [[0usize, 1], [2, 3]] {
+        ui.horizontal(|ui| {
+            for i in line {
+                let name = names[i].clone();
+                ui.label(name.clone());
+                let mut v = u32::from(p.rgba[i]);
+                let r = ui.add(egui::DragValue::new(&mut v).range(0..=255));
+                set_name(ui, &r, name);
+                p.rgba[i] = v.min(255) as u8;
+                ui.add_space(6.0);
+            }
+        });
+    }
     ui.horizontal(|ui| {
         ui.label(tl!("Hex"));
         if p.hex.is_empty() {
@@ -394,10 +401,11 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
             p.hex = p.hex_text();
         }
     });
+    let sw = swatch_width(ui);
     ui.horizontal_wrapped(|ui| {
         for [r8, g8, b8] in SWATCHES {
             let text = format!("#{r8:02X}{g8:02X}{b8:02X}");
-            let b = ui.add(egui::Button::new("      ").fill(Color32::from_rgb(r8, g8, b8)).min_size(egui::vec2(22.0, 20.0)));
+            let b = ui.add(egui::Button::new("").fill(Color32::from_rgb(r8, g8, b8)).min_size(egui::vec2(sw, 20.0)));
             set_name(ui, &b, crate::tlf!("Swatch {hex}", hex = text));
             if b.clicked() {
                 (p.rgba[0], p.rgba[1], p.rgba[2]) = (r8, g8, b8);
@@ -416,7 +424,7 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
         ui.horizontal_wrapped(|ui| {
             for [r8, g8, b8] in recent {
                 let text = format!("#{r8:02X}{g8:02X}{b8:02X}");
-                let b = ui.add(egui::Button::new("      ").fill(Color32::from_rgb(r8, g8, b8)).min_size(egui::vec2(22.0, 20.0)));
+                let b = ui.add(egui::Button::new("").fill(Color32::from_rgb(r8, g8, b8)).min_size(egui::vec2(sw, 20.0)));
                 set_name(ui, &b, crate::tlf!("Recent colour {hex}", hex = text));
                 if b.clicked() {
                     (p.rgba[0], p.rgba[1], p.rgba[2]) = (r8, g8, b8);
@@ -425,6 +433,12 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
             }
         });
     }
+}
+
+/// The width that puts eight swatches on one row of the panel (at least 14 points).
+fn swatch_width(ui: &egui::Ui) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    ((ui.available_width() - 7.0 * gap) / 8.0 - 2.0 * ui.spacing().button_padding.x).floor().clamp(14.0, 40.0)
 }
 
 /// The Brush section: radius, strength, falloff, paint or erase, pressure.

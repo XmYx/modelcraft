@@ -1,0 +1,1 @@
+| 2026-12-04 | 0.1.1 release notes: the panels 7 fragment (object link fields, the empty Scene panel and the review fixes, #446) joins `packaging/release-notes/0.1.1.md`, so the notes cover all 30 fragments since v0.1.0 |

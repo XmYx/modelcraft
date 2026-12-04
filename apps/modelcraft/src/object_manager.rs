@@ -369,7 +369,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     app.objects.tree_pass = ctx.cumulative_pass_nr();
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
-        ui.label(RichText::new(tl!("The scene is empty. Add a shape from the Create menu or the command palette.")).color(theme::text_dim()));
+        // One line on what to do, and the command that does it (the toolbar's Add Object menu).
+        crate::panels::empty_state(ui, tl!("The scene is empty: add an object to start."));
+        let r = ui.menu_button(tl!("Add Object…"), |ui| crate::panels::add_menu(app, ui));
+        crate::panels::set_name(ui, &r.response, tl!("Add Object…"));
         return;
     }
     ui.horizontal(|ui| {
