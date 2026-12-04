@@ -367,6 +367,34 @@ pub struct GraphNode {
     pub id: u64,
     #[serde(flatten)]
     pub kind: NodeKind,
+    /// Its header's colour in the editor: 0 for none, 1 to 8 for a swatch. Layout only.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub colour: u8,
+    /// Shrunk to its header in the editor. Layout only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+/// The points the wire into input `input` of `to` passes through in the editor (layout only).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reroute {
+    pub to: u64,
+    pub input: usize,
+    pub points: Vec<[f32; 2]>,
+}
+
+/// A text box on the editor's canvas, as material graphs keep them.
+pub use modelcraft_matgraph::layout::Note;
+use modelcraft_matgraph::layout::{MAX_NOTES, MAX_REROUTE_POINTS, SWATCHES};
+
+/// A canvas point that is a number, held to the canvas's range.
+fn canvas_point(p: [f32; 2]) -> Option<[f32; 2]> {
+    let m = modelcraft_matgraph::MAX_POS;
+    p.iter().all(|v| v.is_finite()).then(|| [p[0].clamp(-m, m), p[1].clamp(-m, m)])
 }
 
 /// A link from output `output` of `from` to input `input` of `to`.
@@ -400,6 +428,12 @@ pub struct AttrGraph {
     /// Groups of nodes in the editor (layout only): each node in at most one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<NodeGroup>,
+    /// Text boxes on the editor's canvas (layout only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+    /// Points wires pass through in the editor, per linked input (layout only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reroutes: Vec<Reroute>,
 }
 
 /// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
@@ -487,7 +521,7 @@ impl AttrGraph {
         kind.sanitize();
         self.next_id = self.next_id.max(self.nodes.iter().map(|n| n.id).max().unwrap_or(0)).saturating_add(1);
         let id = self.next_id;
-        self.nodes.push(GraphNode { id, kind });
+        self.nodes.push(GraphNode { id, kind, colour: 0, collapsed: false });
         Ok(id)
     }
 
@@ -497,6 +531,7 @@ impl AttrGraph {
         self.nodes.remove(i);
         self.links.retain(|l| l.from != id && l.to != id);
         self.tidy_groups();
+        self.tidy_layout();
         Ok(())
     }
 
@@ -526,11 +561,16 @@ impl AttrGraph {
     /// Link `l`, replacing any link into the same input.
     pub fn link(&mut self, l: GraphLink) -> Result<(), GraphError> {
         self.check_link(&l)?;
+        let before = self.links.iter().find(|x| x.to == l.to && x.input == l.input).copied();
         self.links.retain(|x| !(x.to == l.to && x.input == l.input));
         if self.links.len() >= MAX_LINKS {
             return refuse(format!("a graph holds at most {MAX_LINKS} links"));
         }
         self.links.push(l);
+        // A wire that now comes from elsewhere loses its reroute points.
+        if before.is_some_and(|b| b != l) {
+            self.reroutes.retain(|r| !(r.to == l.to && r.input == l.input));
+        }
         Ok(())
     }
 
@@ -560,7 +600,88 @@ impl AttrGraph {
     pub fn unlink(&mut self, to: u64, input: usize) -> Result<(), GraphError> {
         let before = self.links.len();
         self.links.retain(|x| !(x.to == to && x.input == input));
-        if self.links.len() == before { refuse("that input has no link") } else { Ok(()) }
+        if self.links.len() == before {
+            return refuse("that input has no link");
+        }
+        self.tidy_layout();
+        Ok(())
+    }
+
+    /// Give a node a header colour (0 for none) and collapse or open it.
+    pub fn set_look(&mut self, id: u64, colour: Option<u8>, collapsed: Option<bool>) -> Result<(), GraphError> {
+        let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return refuse(format!("no node {id}")) };
+        if let Some(c) = colour {
+            n.colour = c.min(SWATCHES);
+        }
+        if let Some(c) = collapsed {
+            n.collapsed = c;
+        }
+        Ok(())
+    }
+
+    /// Add a note (`id` 0) or replace the one with its id. Returns its id.
+    pub fn set_note(&mut self, mut note: Note) -> Result<u32, GraphError> {
+        if let Some(old) = self.notes.iter_mut().find(|n| n.id == note.id && note.id != 0) {
+            *old = note.sanitized();
+            return Ok(old.id);
+        }
+        if self.notes.len() >= MAX_NOTES {
+            return refuse(format!("a graph holds at most {MAX_NOTES} notes"));
+        }
+        note.id = self.notes.iter().map(|n| n.id).max().map_or(1, |m| m.saturating_add(1));
+        let id = note.id;
+        self.notes.push(note.sanitized());
+        Ok(id)
+    }
+
+    pub fn remove_note(&mut self, id: u32) -> Result<(), GraphError> {
+        let before = self.notes.len();
+        self.notes.retain(|n| n.id != id);
+        if self.notes.len() == before { refuse(format!("no note {id}")) } else { Ok(()) }
+    }
+
+    /// The reroute points of the wire into `input` of `to`.
+    pub fn reroute(&self, to: u64, input: usize) -> &[[f32; 2]] {
+        self.reroutes.iter().find(|r| r.to == to && r.input == input).map_or(&[], |r| r.points.as_slice())
+    }
+
+    /// Set the points the wire into `input` of `to` passes through; empty takes them away.
+    pub fn set_reroute(&mut self, to: u64, input: usize, points: Vec<[f32; 2]>) -> Result<(), GraphError> {
+        if !self.links.iter().any(|l| l.to == to && l.input == input) {
+            return refuse("that input has no link");
+        }
+        if points.len() > MAX_REROUTE_POINTS {
+            return refuse(format!("a wire passes through at most {MAX_REROUTE_POINTS} points"));
+        }
+        self.reroutes.retain(|r| !(r.to == to && r.input == input));
+        let points: Vec<[f32; 2]> = points.into_iter().filter_map(canvas_point).collect();
+        if !points.is_empty() {
+            self.reroutes.push(Reroute { to, input, points });
+        }
+        Ok(())
+    }
+
+    /// Notes and reroutes held to the limits (as material graphs hold theirs).
+    fn tidy_layout(&mut self) {
+        self.notes.truncate(MAX_NOTES);
+        let mut seen = BTreeSet::new();
+        self.notes = std::mem::take(&mut self.notes).into_iter().filter(|n| n.id != 0 && seen.insert(n.id)).map(Note::sanitized).collect();
+        let all = std::mem::take(&mut self.reroutes);
+        let mut kept: Vec<Reroute> = Vec::new();
+        for mut r in all {
+            if !self.links.iter().any(|l| l.to == r.to && l.input == r.input) || kept.iter().any(|k| k.to == r.to && k.input == r.input) {
+                continue;
+            }
+            r.points.truncate(MAX_REROUTE_POINTS);
+            r.points = r.points.into_iter().filter_map(canvas_point).collect();
+            if !r.points.is_empty() {
+                kept.push(r);
+            }
+        }
+        self.reroutes = kept;
+        for n in &mut self.nodes {
+            n.colour = n.colour.min(SWATCHES);
+        }
     }
 
     /// Whether `to` can be reached from `from` along links (visits each node once).
@@ -606,6 +727,7 @@ impl AttrGraph {
             let _ = self.link(l);
         }
         self.tidy_groups();
+        self.tidy_layout();
     }
 
     /// Forget an object that left the scene.

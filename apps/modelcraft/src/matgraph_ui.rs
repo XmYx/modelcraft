@@ -23,7 +23,7 @@ use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
-use crate::node_editor::{Category, Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, Part, PortType};
+use crate::node_editor::{Category, Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, NoteInfo, Part, PortType};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -683,6 +683,10 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                             &node,
                             &mut Pending { discrete: &mut discrete, error: &mut error, drags: &mut drags, remove: &mut remove },
                         );
+                        let (colour, collapsed) = crate::node_panes::look_row(ui, node.colour, node.collapsed);
+                        if (colour.is_some() || collapsed.is_some()) && g.set_look(node.id, colour, collapsed).is_ok() {
+                            discrete = true;
+                        }
                     }
                     None => crate::node_panes::graph_facts(ui, g.nodes.len(), shown_links, g.groups.len()),
                 }
@@ -812,6 +816,8 @@ impl GraphSource for MatSource<'_> {
                     body,
                     warning: None,
                     preview: self.previews.iter().find(|(id, _)| *id == n.id).map(|(_, t)| *t),
+                    colour: n.colour,
+                    collapsed: n.collapsed,
                 }
             })
             .collect()
@@ -844,6 +850,22 @@ impl GraphSource for MatSource<'_> {
             .iter()
             .map(|g| GroupInfo { id: u64::from(g.id), title: g.title.clone(), nodes: g.nodes.iter().map(|n| u64::from(*n)).collect(), collapsed: g.collapsed })
             .collect()
+    }
+
+    fn layout_tools(&self) -> bool {
+        true
+    }
+
+    fn notes(&self) -> Vec<NoteInfo> {
+        self.graph
+            .notes
+            .iter()
+            .map(|n| NoteInfo { id: n.id, title: n.title.clone(), text: n.text.clone(), colour: n.colour, pos: n.pos, size: n.size })
+            .collect()
+    }
+
+    fn reroute(&self, l: &Link) -> Vec<[f32; 2]> {
+        node_id(l.to).map(|t| self.graph.reroute(t, l.input).to_vec()).unwrap_or_default()
     }
 
     fn ports_of(&self, kind: &str) -> (usize, usize) {
@@ -915,6 +937,19 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             g.group(&ids, &title)?;
         }
         NodeEdit::Ungroup(group) => g.ungroup(group_id(group)?)?,
+        NodeEdit::Look { node, colour, collapsed } => g.set_look(id(node)?, colour, collapsed)?,
+        NodeEdit::Note(n) => {
+            g.set_note(modelcraft_engine::scene::matgraph::layout::Note {
+                id: n.id,
+                title: n.title,
+                text: n.text,
+                colour: n.colour,
+                pos: n.pos,
+                size: n.size,
+            })?;
+        }
+        NodeEdit::RemoveNote(n) => g.remove_note(n)?,
+        NodeEdit::Reroute { link, points } => g.set_reroute(id(link.to)?, link.input, points)?,
         NodeEdit::Collapse { group, collapsed } => g.set_group(group_id(group)?, Some(collapsed), None)?,
         NodeEdit::RenameGroup { group, title } => g.set_group(group_id(group)?, None, Some(&title))?,
         NodeEdit::Duplicate(ids) => {

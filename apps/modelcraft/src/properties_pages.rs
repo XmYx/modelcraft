@@ -108,7 +108,7 @@ fn tab_row(app: &mut ModelApp, ui: &mut egui::Ui) {
 }
 
 /// Colours offered for drawing an object in the viewport.
-const SWATCHES: [[f32; 3]; 8] = [
+pub(crate) const SWATCHES: [[f32; 3]; 8] = [
     [0.85, 0.30, 0.25],
     [0.90, 0.60, 0.20],
     [0.90, 0.85, 0.30],
@@ -119,7 +119,7 @@ const SWATCHES: [[f32; 3]; 8] = [
     [0.60, 0.60, 0.62],
 ];
 
-fn swatch_name(i: usize) -> String {
+pub(crate) fn swatch_name(i: usize) -> String {
     match i {
         0 => tl!("Red"),
         1 => tl!("Orange"),

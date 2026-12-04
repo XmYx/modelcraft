@@ -252,3 +252,44 @@ fn a_graph_drives_a_clone_generator_and_a_deformer_and_their_results_follow() {
     assert!(d.scene.attr(bend, &angle).is_some_and(|a| (a - 90.0).abs() < 1e-4), "{angle} is stored as f32");
     assert!((shape(&mut d) - flat).abs() > 1e-3, "the cube bends when the lever turns");
 }
+
+#[test]
+fn layout_commands_change_the_editor_only_and_undo() {
+    let mut d = Document::new();
+    let (lever, door, drv, remap, _) = door_rig(&mut d);
+    set_x(&mut d, lever, 45.0);
+    let before = d.scene.attr(door, "translate.y");
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"look","id":{remap},"colour":3,"collapsed":true}}"#));
+    let out = run(&mut d, r#"{"cmd":"attr_graph","op":"note","note":{"id":0,"title":"Door","text":"Opens with the lever","pos":[10,20]}}"#);
+    assert!(out.warnings.iter().any(|w| w == "note 1"), "{:?}", out.warnings);
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"reroute","to":{remap},"input":0,"points":[[100,40],[120,60]]}}"#));
+    let g = &d.scene.attr_graph;
+    let node = g.node(remap).unwrap();
+    assert_eq!((node.colour, node.collapsed), (3, true));
+    assert_eq!(g.notes.len(), 1);
+    assert_eq!(g.reroute(remap, 0).len(), 2);
+    assert_eq!(d.scene.attr(door, "translate.y"), before, "layout changes nothing computed");
+    // A reroute on an input with no link is refused.
+    assert!(d.execute(serde_json::from_str(&format!(r#"{{"cmd":"attr_graph","op":"reroute","to":{drv},"input":0,"points":[[1,1]]}}"#)).unwrap()).is_err());
+    // Each is one step: three undos take them all back.
+    for _ in 0..3 {
+        d.execute(Command::Undo).unwrap();
+    }
+    let g = &d.scene.attr_graph;
+    assert!(g.notes.is_empty() && g.reroutes.is_empty());
+    assert_eq!(g.node(remap).unwrap().colour, 0);
+    run(&mut d, r#"{"cmd":"attr_graph","op":"note","note":{"id":0,"text":"x","pos":[0,0]}}"#);
+    run(&mut d, r#"{"cmd":"attr_graph","op":"remove_note","id":1}"#);
+    assert!(d.scene.attr_graph.notes.is_empty());
+}
+
+#[test]
+fn a_graph_saved_without_layout_fields_loads() {
+    let mut d = Document::new();
+    let _ = door_rig(&mut d);
+    let text = serde_json::to_string(&d.scene.attr_graph).unwrap();
+    assert!(!text.contains("colour") && !text.contains("collapsed") && !text.contains("notes") && !text.contains("reroutes"), "{text}");
+    let back: modelcraft_scene::attr_graph::AttrGraph = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.nodes.len(), 3);
+    assert!(back.nodes.iter().all(|n| n.colour == 0 && !n.collapsed));
+}

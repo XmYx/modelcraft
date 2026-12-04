@@ -123,6 +123,60 @@ pub struct NodeInfo {
     pub warning: Option<String>,
     /// A picture of what the node makes (a material node's thumbnail, with Previews on).
     pub preview: Option<egui::TextureId>,
+    /// The header colour the user gave it: 0 for none, 1 to 8 for a swatch.
+    pub colour: u8,
+    /// Shrunk to its header, its ports along the sides.
+    pub collapsed: bool,
+}
+
+/// A note on the canvas: a text box that changes nothing the graph computes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteInfo {
+    /// The host's key for it; 0 for a new note.
+    pub id: u32,
+    pub title: String,
+    pub text: String,
+    /// 0 for none, 1 to 8 for a swatch.
+    pub colour: u8,
+    /// Its top left and size, in canvas units.
+    pub pos: [f32; 2],
+    pub size: [f32; 2],
+}
+
+/// Most notes on a canvas, and characters in one; the hosts' graphs hold the same caps.
+pub const MAX_NOTES: usize = 64;
+pub const MAX_NOTE_TEXT: usize = 2000;
+/// Most reroute points on one wire.
+pub const MAX_REROUTE_POINTS: usize = 16;
+/// The grid nodes land on with Snap to Grid, in canvas units.
+pub const GRID: f32 = 16.0;
+
+/// How Arrange lines the selected nodes up or spaces them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    /// Their middles on one row.
+    CentresAcross,
+    /// Their middles in one column.
+    CentresDown,
+    DistributeAcross,
+    DistributeDown,
+}
+
+impl Arrange {
+    pub const ALL: [Arrange; 8] = [
+        Arrange::Left,
+        Arrange::Right,
+        Arrange::Top,
+        Arrange::Bottom,
+        Arrange::CentresAcross,
+        Arrange::CentresDown,
+        Arrange::DistributeAcross,
+        Arrange::DistributeDown,
+    ];
 }
 
 /// A link from an output port to an input port.
@@ -183,6 +237,19 @@ pub trait GraphSource {
     fn why_not(&self, link: &Link) -> Option<String> {
         (!self.can_link(link)).then(|| tl!("This input cannot take that wire: it would make a loop"))
     }
+    /// Whether the host keeps layout in its graph: node colours, collapsed nodes, notes and
+    /// reroute points (Scene Nodes does not).
+    fn layout_tools(&self) -> bool {
+        false
+    }
+    /// The notes on the canvas.
+    fn notes(&self) -> Vec<NoteInfo> {
+        Vec::new()
+    }
+    /// The points the wire `link` passes through, in canvas units.
+    fn reroute(&self, _link: &Link) -> Vec<[f32; 2]> {
+        Vec::new()
+    }
     /// How many inputs and outputs a node of the catalogue entry `kind` has, so the browser
     /// offers only nodes that can take a dropped wire or sit on a wire.
     fn ports_of(&self, _kind: &str) -> (usize, usize) {
@@ -242,6 +309,20 @@ pub enum Edit {
         group: u64,
         title: String,
     },
+    /// A node's header colour (0 for none) or collapsed state.
+    Look {
+        node: u64,
+        colour: Option<u8>,
+        collapsed: Option<bool>,
+    },
+    /// Add a note (`id` 0) or change one.
+    Note(NoteInfo),
+    RemoveNote(u32),
+    /// The points the wire passes through (empty for none).
+    Reroute {
+        link: Link,
+        points: Vec<[f32; 2]>,
+    },
 }
 
 /// The most a host lets the graph hold.
@@ -288,6 +369,14 @@ pub enum Part {
     Rename,
     /// A wire (a link): selected, removed and given a menu like a node.
     Wire(Link),
+    /// A note on the canvas.
+    Note(u32),
+    /// The box where a note's title and text are typed.
+    NoteText,
+    /// The `k`th point a wire passes through.
+    Reroute(Link, usize),
+    /// The Find field.
+    Find,
 }
 
 /// A node-editor action asked for from outside the editor (a radial menu, a menu bar), run by
@@ -316,6 +405,16 @@ pub enum NodeCommand {
     ToggleInspector,
     /// Show or hide the pictures on material nodes (the pane's, like the inspector).
     TogglePreviews,
+    /// Snap dragged nodes to the grid (the pane's).
+    ToggleSnap,
+    /// Show or hide the overview in the canvas's corner (the pane's).
+    ToggleMinimap,
+    /// Lay the selection (or every node) out in columns by link depth.
+    Tidy,
+    /// Open the Find field.
+    Find,
+    /// Line the selected nodes up or space them.
+    Arrange(Arrange),
 }
 
 /// What a context-menu entry does.
@@ -335,6 +434,22 @@ enum MenuAct {
     RemoveWire(Link),
     /// Open the node browser to put a new node on this wire.
     InsertOnWire(Link),
+    Tidy,
+    Find,
+    Arrange(Arrange),
+    /// Show the colour entries in the menu.
+    ColourMenu,
+    /// Give the menu's node (and the selection with it) or note this colour.
+    SetColour(u8),
+    /// Collapse the menu's node (and the selection with it), or open it.
+    CollapseNode(bool),
+    /// A note at the menu's place.
+    AddNote,
+    EditNote(u32),
+    RemoveNote(u32),
+    /// A reroute point on the wire, at the menu's place.
+    AddReroute(Link),
+    RemoveReroute(Link, usize),
     /// Take away the link into this input.
     Unlink(u64, usize),
     /// Start a link from this output.
@@ -361,6 +476,8 @@ struct Menu {
     focus_first: bool,
     /// Shown for the first time this frame (the press that opened it does not close it).
     new: bool,
+    /// Showing the colour entries.
+    colours: bool,
 }
 
 /// The node browser while it is open.
@@ -404,6 +521,20 @@ pub struct NodeEditor {
     pub wire: Option<Link>,
     /// The input a held wire was last refused at (said once, not every frame).
     refused: Option<(u64, usize)>,
+    /// Dragged nodes land on the grid (set by the host from its toggle).
+    pub snap: bool,
+    /// The overview in the canvas's corner shows (set by the host).
+    pub minimap: bool,
+    /// The Find field while it is open: what is typed, and the last match gone to.
+    find: Option<(String, usize)>,
+    /// A note whose title and text are being typed.
+    note_edit: Option<NoteInfo>,
+    /// A note being dragged (moved, or resized from its corner), and how far.
+    note_drag: Option<(u32, Vec2, bool)>,
+    /// A reroute point being dragged, and how far.
+    reroute_drag: Option<(Link, usize, Vec2)>,
+    /// Frames a focus waits for its part to appear (a reroute point the host adds this frame).
+    focus_wait: u8,
     menu: Option<Menu>,
     /// Actions asked for from outside, run on the next frame.
     queued: Vec<NodeCommand>,
@@ -427,6 +558,13 @@ impl Default for NodeEditor {
             cutting: None,
             wire: None,
             refused: None,
+            snap: false,
+            minimap: true,
+            find: None,
+            note_edit: None,
+            note_drag: None,
+            reroute_drag: None,
+            focus_wait: 0,
             menu: None,
             queued: Vec::new(),
             announcement: String::new(),
@@ -471,9 +609,31 @@ pub fn layout(nodes: &[NodeInfo], links: &[Link]) -> HashMap<u64, [f32; 2]> {
 }
 
 fn node_height(n: &NodeInfo) -> f32 {
+    if n.collapsed {
+        return HEADER;
+    }
     let body = if n.body.is_some() { ROW } else { 0.0 };
     let preview = if n.preview.is_some() { PREVIEW + 6.0 } else { 0.0 };
     HEADER + ROW * n.inputs.len().max(n.outputs.len()) as f32 + 6.0 + body + preview
+}
+
+/// How far down its node the `k`th of `count` ports sits: one row each, or spread along the
+/// header's height when the node is collapsed.
+fn port_y(n: &NodeInfo, k: usize, count: usize) -> f32 {
+    if n.collapsed { HEADER * (k as f32 + 1.0) / (count as f32 + 1.0) } else { HEADER + ROW * (k as f32 + 0.5) }
+}
+
+/// `p` on the grid.
+pub fn snap_point(p: [f32; 2]) -> [f32; 2] {
+    [(p[0] / GRID).round() * GRID, (p[1] / GRID).round() * GRID]
+}
+
+/// The display colour of swatch `c` (1 to 8; 0 is none).
+pub fn swatch(c: u8) -> Option<Color32> {
+    let i = usize::from(c).checked_sub(1)?;
+    let rgb = crate::properties_pages::SWATCHES.get(i)?;
+    let e = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Some(Color32::from_rgb(e(rgb[0]), e(rgb[1]), e(rgb[2])))
 }
 
 /// A number as a node shows it: at most three decimals, no trailing zeros.
@@ -534,12 +694,12 @@ impl View {
         (p - self.rect.min) / self.zoom + self.pan
     }
 
-    fn input(self, pos: [f32; 2], k: usize) -> Pos2 {
-        self.screen([pos[0], pos[1] + HEADER + ROW * (k as f32 + 0.5)])
+    fn input(self, n: &NodeInfo, pos: [f32; 2], k: usize) -> Pos2 {
+        self.screen([pos[0], pos[1] + port_y(n, k, n.inputs.len())])
     }
 
-    fn output(self, pos: [f32; 2], k: usize) -> Pos2 {
-        self.screen([pos[0] + NODE_WIDTH, pos[1] + HEADER + ROW * (k as f32 + 0.5)])
+    fn output(self, n: &NodeInfo, pos: [f32; 2], k: usize) -> Pos2 {
+        self.screen([pos[0] + NODE_WIDTH, pos[1] + port_y(n, k, n.outputs.len())])
     }
 }
 
@@ -556,7 +716,7 @@ impl NodeEditor {
 
     /// Whether Esc belongs to the editor (a link being made, the browser or a menu open).
     pub fn wants_escape(&self) -> bool {
-        self.pending.is_some() || self.browser.is_some() || self.menu.is_some() || self.renaming.is_some()
+        self.pending.is_some() || self.browser.is_some() || self.menu.is_some() || self.renaming.is_some() || self.find.is_some() || self.note_edit.is_some()
     }
 
     /// Run `c` on the next frame, as its shortcut would (the selection, the view's middle for
@@ -774,18 +934,119 @@ impl NodeEditor {
                 painter.rect_stroke(*r, CornerRadius::same(6), Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
             }
         }
-        // Each wire as the four points of its curve (screen).
-        let mut paths: Vec<(Link, [Pos2; 4])> = Vec::new();
+        // Notes: text boxes behind the wires and nodes; a title bar to drag, a corner to resize.
+        let notes = if graph.layout_tools() { graph.notes() } else { Vec::new() };
+        let note_drag = self.note_drag;
+        let note_rect = |n: &NoteInfo| {
+            let (mut pos, mut size) = (Vec2::from(n.pos), Vec2::from(n.size));
+            if let Some((id, d, resize)) = note_drag
+                && id == n.id
+            {
+                if resize {
+                    size += d;
+                } else {
+                    pos += d;
+                }
+            }
+            Rect::from_min_size(view.screen([pos.x, pos.y]), size.max(Vec2::new(80.0, 40.0)) * view.zoom)
+        };
+        let note_font = FontId::proportional(12.0 * view.zoom.clamp(0.6, 1.6));
+        for note in &notes {
+            let r = note_rect(note);
+            let nid = id(Part::Note(note.id));
+            let tint = swatch(note.colour).unwrap_or(visuals.widgets.noninteractive.bg_fill);
+            painter.rect_filled(r, CornerRadius::same(4), tint.gamma_multiply(0.3));
+            let bar = Rect::from_min_size(r.min, Vec2::new(r.width(), 20.0 * view.zoom));
+            let resp = ui.interact(bar.intersect(rect), nid, Sense::click_and_drag());
+            let edge = if resp.has_focus() { Stroke::new(2.5, visuals.selection.stroke.color) } else { Stroke::new(1.0, visuals.weak_text_color()) };
+            painter.rect_stroke(r, CornerRadius::same(4), edge, StrokeKind::Inside);
+            let title = if note.title.trim().is_empty() { tl!("Note") } else { note.title.clone() };
+            painter.text(bar.left_center() + Vec2::new(6.0, 0.0) * view.zoom, Align2::LEFT_CENTER, &title, note_font.clone(), visuals.strong_text_color());
+            let galley = painter.layout(note.text.clone(), note_font.clone(), visuals.text_color(), (r.width() - 12.0 * view.zoom).max(10.0));
+            painter.with_clip_rect(r.intersect(rect)).galley(r.min + Vec2::new(6.0, 24.0) * view.zoom, galley, visuals.text_color());
+            let corner = Rect::from_center_size(r.max - Vec2::splat(6.0 * view.zoom), Vec2::splat(12.0 * view.zoom));
+            painter.line_segment([corner.left_bottom(), corner.right_top()], Stroke::new(1.0, visuals.weak_text_color()));
+            let grip = ui.interact(corner.intersect(rect), nid.with("size"), Sense::drag());
+            name(ui, nid, Role::Group, crate::tlf!("{title}, note", title = title), |a| a.set_description(note.text.clone()));
+            if resp.drag_started() {
+                self.note_drag = Some((note.id, Vec2::ZERO, false));
+            }
+            if grip.drag_started() {
+                self.note_drag = Some((note.id, Vec2::ZERO, true));
+            }
+            if (resp.dragged() || grip.dragged())
+                && let Some((i, d, _)) = &mut self.note_drag
+                && *i == note.id
+            {
+                *d += (resp.drag_delta() + grip.drag_delta()) / view.zoom;
+            }
+            if (resp.drag_stopped() || grip.drag_stopped())
+                && let Some((i, d, resize)) = self.note_drag.take()
+                && i == note.id
+                && d != Vec2::ZERO
+            {
+                let mut moved = note.clone();
+                if resize {
+                    moved.size = [note.size[0] + d.x, note.size[1] + d.y];
+                } else {
+                    moved.pos = self.landing([note.pos[0] + d.x, note.pos[1] + d.y]);
+                }
+                edits.push(Edit::Note(moved));
+            }
+            if resp.clicked() && ui.input(|i| i.pointer.any_click()) {
+                resp.request_focus();
+            }
+            if resp.double_clicked() {
+                self.note_edit = Some(note.clone());
+                self.focus = Some(Part::NoteText);
+            }
+            if resp.secondary_clicked() {
+                resp.request_focus();
+                self.open_menu(Part::Note(note.id), resp.interact_pointer_pos().unwrap_or(bar.center()), false);
+            }
+            if resp.has_focus() {
+                ui.memory_mut(|m| m.set_focus_lock_filter(nid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+                let d = arrows(ui) * if self.snap { GRID } else { NUDGE };
+                if d != Vec2::ZERO {
+                    let mut moved = note.clone();
+                    moved.pos = [note.pos[0] + d.x, note.pos[1] + d.y];
+                    edits.push(Edit::Note(moved));
+                }
+                if key(ui, Key::Enter) || key(ui, Key::F2) {
+                    self.note_edit = Some(note.clone());
+                    self.focus = Some(Part::NoteText);
+                }
+                if key(ui, Key::Delete) || key(ui, Key::Backspace) {
+                    edits.push(Edit::RemoveNote(note.id));
+                    self.focus = Some(Part::Canvas);
+                    self.say(crate::tlf!("{title} removed", title = title));
+                }
+            }
+        }
+        // Each wire as curves (four points each, screen) through its reroute points.
+        let reroute_drag = self.reroute_drag;
+        let via = |l: &Link| -> Vec<[f32; 2]> {
+            let mut pts = graph.reroute(l);
+            if let Some((dl, k, d)) = reroute_drag
+                && dl == *l
+                && let Some(p) = pts.get_mut(k)
+            {
+                *p = [p[0] + d.x, p[1] + d.y];
+            }
+            pts
+        };
+        let mut paths: Vec<(Link, Vec<[Pos2; 4]>)> = Vec::new();
         for l in &links {
             if by_id.contains_key(&l.from) && by_id.contains_key(&l.to) {
-                let a = box_of(l.from).map_or_else(|| view.output(place(l.from), l.output), |r| r.right_center());
-                let b = box_of(l.to).map_or_else(|| view.input(place(l.to), l.input), |r| r.left_center());
+                let (Some(fnode), Some(tnode)) = (by_id.get(&l.from), by_id.get(&l.to)) else { continue };
+                let a = box_of(l.from).map_or_else(|| view.output(fnode, place(l.from), l.output), |r| r.right_center());
+                let b = box_of(l.to).map_or_else(|| view.input(tnode, place(l.to), l.input), |r| r.left_center());
                 // A link inside one collapsed group is not drawn.
                 if box_of(l.from).is_some() && box_of(l.from) == box_of(l.to) {
                     continue;
                 }
-                let dx = ((b.x - a.x).abs() * 0.5).max(30.0 * view.zoom);
-                paths.push((*l, [a, a + Vec2::new(dx, 0.0), b - Vec2::new(dx, 0.0), b]));
+                let through: Vec<Pos2> = via(l).iter().map(|p| view.screen(*p)).collect();
+                paths.push((*l, wire_segments(a, b, &through, view.zoom)));
             }
         }
         // One node dragged over a wire that is not its own lights the wire: let go, and the node
@@ -796,7 +1057,7 @@ impl NodeEditor {
                 return None;
             }
             let r = node_rect_at(n);
-            paths.iter().find(|(l, pts)| l.from != m && l.to != m && samples(pts).any(|p| r.contains(p))).map(|(l, _)| *l)
+            paths.iter().find(|(l, segs)| l.from != m && l.to != m && segs.iter().any(|s| samples(s).any(|p| r.contains(p)))).map(|(l, _)| *l)
         });
         let accent = visuals.selection.stroke.color;
         // The selection's wires in the accent colour and thicker; the rest dim a little.
@@ -813,7 +1074,9 @@ impl NodeEditor {
             } else {
                 wire
             };
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(*pts, false, Color32::TRANSPARENT, stroke));
+            for seg in pts {
+                painter.add(egui::epaint::CubicBezierShape::from_points_stroke(*seg, false, Color32::TRANSPARENT, stroke));
+            }
         }
         let wire_name = |l: &Link| -> String {
             let port = |n: u64, k: usize, outputs: bool| {
@@ -828,8 +1091,14 @@ impl NodeEditor {
             )
         };
         // A click near a wire selects it; elsewhere on the background it clears the selection.
-        let hit_wire =
-            |at: Pos2| paths.iter().map(|(l, p)| (*l, wire_distance(p, at))).filter(|(_, d)| *d <= WIRE_HIT).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(l, _)| l);
+        let hit_wire = |at: Pos2| {
+            paths
+                .iter()
+                .map(|(l, segs)| (*l, segs.iter().map(|s| wire_distance(s, at)).fold(f32::INFINITY, f32::min)))
+                .filter(|(_, d)| *d <= WIRE_HIT)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(l, _)| l)
+        };
         if canvas.clicked() {
             match canvas.interact_pointer_pos().and_then(hit_wire) {
                 Some(l) => {
@@ -924,16 +1193,16 @@ impl NodeEditor {
             {
                 for t in &members {
                     let b = positions.get(t).copied().unwrap_or([0.0, 0.0]);
-                    edits.push(Edit::Move { node: *t, pos: [b[0] + d.x, b[1] + d.y] });
+                    edits.push(Edit::Move { node: *t, pos: self.landing([b[0] + d.x, b[1] + d.y]) });
                 }
             }
             if r.has_focus() {
                 ui.memory_mut(|m| m.set_focus_lock_filter(gid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
-                let d = arrows(ui) * NUDGE;
+                let d = arrows(ui) * if self.snap { GRID } else { NUDGE };
                 if d != Vec2::ZERO {
                     for t in &members {
                         let b = positions.get(t).copied().unwrap_or([0.0, 0.0]);
-                        edits.push(Edit::Move { node: *t, pos: [b[0] + d.x, b[1] + d.y] });
+                        edits.push(Edit::Move { node: *t, pos: self.landing([b[0] + d.x, b[1] + d.y]) });
                     }
                 }
                 if key(ui, Key::Enter) {
@@ -971,6 +1240,9 @@ impl NodeEditor {
             if let Some(b) = &n.body {
                 about.push(b.clone());
             }
+            if n.collapsed {
+                about.push(tl!("collapsed"));
+            }
             if let Some(w) = &n.warning {
                 about.push(crate::tlf!("Warning: {problem}", problem = w));
             }
@@ -1004,14 +1276,20 @@ impl NodeEditor {
                 let badge = Rect::from_center_size(c, Vec2::splat(s * 2.2)).intersect(rect);
                 ui.interact(badge, nid.with("warning"), Sense::hover()).on_hover_text(w.clone());
             }
+            // A colour the user gave the node tints its header over the category's.
+            if let Some(c) = swatch(n.colour) {
+                let head = Rect::from_min_size(node_rect.min, Vec2::new(node_rect.width(), HEADER * view.zoom));
+                painter.rect_filled(head, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, c.gamma_multiply(0.45));
+                painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(4.0 * view.zoom.max(0.5), head.height())), CornerRadius::ZERO, c);
+            }
             // The body: a value, then a preview, under the ports.
             let rows = n.inputs.len().max(n.outputs.len()) as f32;
             let mut below = HEADER + ROW * rows + 3.0;
-            if let Some(b) = &n.body {
+            if let Some(b) = n.body.as_ref().filter(|_| !n.collapsed) {
                 painter.text(node_rect.min + Vec2::new(8.0, below + ROW * 0.5) * view.zoom, Align2::LEFT_CENTER, b, font.clone(), visuals.strong_text_color());
                 below += ROW;
             }
-            if let Some(tex) = n.preview {
+            if let Some(tex) = n.preview.filter(|_| !n.collapsed) {
                 let pic = Rect::from_min_size(node_rect.min + Vec2::new(8.0, below + 3.0) * view.zoom, Vec2::splat(PREVIEW * view.zoom));
                 painter.image(tex, pic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
@@ -1048,7 +1326,7 @@ impl NodeEditor {
             {
                 for t in nodes.iter().map(|x| x.id).filter(|x| moves_with(m, *x)) {
                     let b = positions.get(&t).copied().unwrap_or([0.0, 0.0]);
-                    edits.push(Edit::Move { node: t, pos: [b[0] + d.x, b[1] + d.y] });
+                    edits.push(Edit::Move { node: t, pos: self.landing([b[0] + d.x, b[1] + d.y]) });
                 }
                 // Let go over a wire: the node goes in between, in the same step.
                 if let Some(l) = drop_on {
@@ -1057,11 +1335,11 @@ impl NodeEditor {
             }
             if r.has_focus() {
                 ui.memory_mut(|m| m.set_focus_lock_filter(nid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
-                let d = arrows(ui) * NUDGE;
+                let d = arrows(ui) * if self.snap { GRID } else { NUDGE };
                 if d != Vec2::ZERO {
                     for t in self.targets(Some(n.id)) {
                         let b = positions.get(&t).copied().unwrap_or([0.0, 0.0]);
-                        edits.push(Edit::Move { node: t, pos: [b[0] + d.x, b[1] + d.y] });
+                        edits.push(Edit::Move { node: t, pos: self.landing([b[0] + d.x, b[1] + d.y]) });
                     }
                 }
                 if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
@@ -1077,7 +1355,7 @@ impl NodeEditor {
             }
             // Inputs on the left edge, outputs on the right.
             for (k, input) in n.inputs.iter().enumerate() {
-                let c = view.input(p, k);
+                let c = view.input(n, p, k);
                 let pid = id(Part::Input(n.id, k));
                 let hit = Rect::from_min_size(c - Vec2::new(PORT_RADIUS * 2.0, ROW * 0.5) * view.zoom, Vec2::new(NODE_WIDTH * 0.5, ROW) * view.zoom);
                 let pr = ui.interact(hit.intersect(rect), pid, Sense::click());
@@ -1121,7 +1399,9 @@ impl NodeEditor {
                     None => input.clone(),
                 };
                 let ink = if refusal.is_some() { visuals.weak_text_color() } else { visuals.text_color() };
-                painter.text(c + Vec2::new(10.0, 0.0) * view.zoom, Align2::LEFT_CENTER, text, small.clone(), ink);
+                if !n.collapsed {
+                    painter.text(c + Vec2::new(10.0, 0.0) * view.zoom, Align2::LEFT_CENTER, text, small.clone(), ink);
+                }
                 if pointer.is_some_and(|h| hit.contains(h)) {
                     hovered_input = Some((n.id, k));
                 }
@@ -1162,7 +1442,7 @@ impl NodeEditor {
                 }
             }
             for (k, output) in n.outputs.iter().enumerate() {
-                let c = view.output(p, k);
+                let c = view.output(n, p, k);
                 let pid = id(Part::Output(n.id, k));
                 let hit = Rect::from_min_size(
                     c - Vec2::new(NODE_WIDTH * 0.5 - PORT_RADIUS * 2.0, ROW * 0.5) * view.zoom,
@@ -1178,7 +1458,9 @@ impl NodeEditor {
                 ui.ctx().accesskit_node_builder(pid, |a| a.set_description(kind.label()));
                 let fill = if pending { visuals.selection.stroke.color } else { kind.colour().map_or(visuals.widgets.inactive.bg_fill, crate::theme::data) };
                 socket(&painter, c, PORT_RADIUS * view.zoom, kind, fill, Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color()));
-                painter.text(c - Vec2::new(10.0, 0.0) * view.zoom, Align2::RIGHT_CENTER, output, small.clone(), visuals.text_color());
+                if !n.collapsed {
+                    painter.text(c - Vec2::new(10.0, 0.0) * view.zoom, Align2::RIGHT_CENTER, output, small.clone(), visuals.text_color());
+                }
                 if pr.clicked() || (pr.has_focus() && (key(ui, Key::Enter) || key(ui, Key::Space))) {
                     pr.request_focus();
                     self.pending = Some((n.id, k));
@@ -1211,7 +1493,7 @@ impl NodeEditor {
         // The wires, after the ports in the Tab order: each a node of the tree with its own menu.
         for (l, pts) in &paths {
             let wid = id(Part::Wire(*l));
-            let mid = bezier(pts, 0.5);
+            let mid = path_mid(pts);
             let r = ui.interact(Rect::from_center_size(mid, Vec2::splat(8.0)).intersect(rect), wid, Sense::focusable_noninteractive());
             let selected = self.wire == Some(*l);
             name(ui, wid, Role::Button, wire_name(l), |a| a.set_selected(selected));
@@ -1256,7 +1538,7 @@ impl NodeEditor {
             painter.line_segment([start, end], Stroke::new(1.5, accent));
             if canvas.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
                 self.cutting = None;
-                let cut: Vec<Link> = paths.iter().filter(|(_, p)| crosses(p, start, end)).map(|(l, _)| *l).collect();
+                let cut: Vec<Link> = paths.iter().filter(|(_, segs)| segs.iter().any(|p| crosses(p, start, end))).map(|(l, _)| *l).collect();
                 for l in &cut {
                     edits.push(Edit::Unlink { to: l.to, input: l.input });
                 }
@@ -1298,6 +1580,110 @@ impl NodeEditor {
                 self.say(crate::tlf!("{n} nodes selected", n = hit.len()));
             }
         }
+        // Reroute points: handles on their wires, dragged, nudged with the arrows, or deleted.
+        let mut reroute_parts: Vec<(Link, usize)> = Vec::new();
+        for (l, _) in &paths {
+            let pts = via(l);
+            for (k, p) in pts.iter().enumerate() {
+                reroute_parts.push((*l, k));
+                let c = view.screen(*p);
+                let rid = id(Part::Reroute(*l, k));
+                let r = ui.interact(Rect::from_center_size(c, Vec2::splat(12.0)).intersect(rect), rid, Sense::click_and_drag());
+                name(ui, rid, Role::Button, crate::tlf!("Reroute point {k} of {link}", k = k + 1, link = wire_name(l)), |_| {});
+                let fill = if r.has_focus() || self.wire == Some(*l) { accent } else { wire.color };
+                painter.circle(c, 4.5 * view.zoom.max(0.6), fill, Stroke::new(if r.has_focus() { 2.0 } else { 1.0 }, visuals.text_color()));
+                let original = graph.reroute(l);
+                let moved = |d: Vec2| -> Vec<[f32; 2]> {
+                    let mut out = original.clone();
+                    if let Some(q) = out.get_mut(k) {
+                        *q = [q[0] + d.x, q[1] + d.y];
+                    }
+                    out
+                };
+                if r.drag_started() {
+                    self.reroute_drag = Some((*l, k, Vec2::ZERO));
+                }
+                if r.dragged()
+                    && let Some((dl, dk, d)) = &mut self.reroute_drag
+                    && *dl == *l
+                    && *dk == k
+                {
+                    *d += r.drag_delta() / view.zoom;
+                }
+                if r.drag_stopped()
+                    && let Some((dl, dk, d)) = self.reroute_drag.take()
+                    && dl == *l
+                    && dk == k
+                    && d != Vec2::ZERO
+                {
+                    edits.push(Edit::Reroute { link: *l, points: moved(d) });
+                }
+                if r.clicked() {
+                    r.request_focus();
+                    self.wire = Some(*l);
+                }
+                if r.secondary_clicked() {
+                    r.request_focus();
+                    self.open_menu(Part::Reroute(*l, k), r.interact_pointer_pos().unwrap_or(c), false);
+                }
+                if r.has_focus() {
+                    ui.memory_mut(|m| m.set_focus_lock_filter(rid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+                    let d = arrows(ui) * if self.snap { GRID } else { NUDGE };
+                    if d != Vec2::ZERO {
+                        edits.push(Edit::Reroute { link: *l, points: moved(d) });
+                    }
+                    if key(ui, Key::Delete) || key(ui, Key::Backspace) {
+                        let mut rest = original.clone();
+                        if k < rest.len() {
+                            rest.remove(k);
+                        }
+                        edits.push(Edit::Reroute { link: *l, points: rest });
+                        self.focus = Some(Part::Wire(*l));
+                        self.say(tl!("Reroute point removed"));
+                    }
+                }
+            }
+        }
+        // The overview in the corner: every node as a box, the part in view as a frame; a click
+        // or a drag there moves the view. With the focus on it, the arrows pan.
+        if self.minimap && !nodes.is_empty() && rect.width() > 360.0 && rect.height() > 240.0 {
+            let mini = Rect::from_min_size(rect.right_bottom() - Vec2::new(170.0, 110.0), Vec2::new(160.0, 100.0));
+            let visible = Rect::from_min_max(view.canvas(rect.min).to_pos2(), view.canvas(rect.max).to_pos2());
+            let mut b = visible;
+            for n in &nodes {
+                let p = place(n.id);
+                b = b.union(Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::new(NODE_WIDTH, node_height(n))));
+            }
+            let scale = (mini.width() / b.width().max(1.0)).min(mini.height() / b.height().max(1.0));
+            let to_mini = |p: Pos2| mini.min + (p - b.min) * scale;
+            painter.rect_filled(mini, CornerRadius::same(4), visuals.extreme_bg_color);
+            for n in &nodes {
+                let p = place(n.id);
+                let box_ = Rect::from_min_max(to_mini(Pos2::new(p[0], p[1])), to_mini(Pos2::new(p[0] + NODE_WIDTH, p[1] + node_height(n))));
+                let c = swatch(n.colour).or_else(|| n.category.as_ref().map(|c| crate::theme::data(c.colour))).unwrap_or(visuals.weak_text_color());
+                painter.rect_filled(box_, CornerRadius::ZERO, c);
+            }
+            painter.rect_stroke(
+                Rect::from_min_max(to_mini(visible.min), to_mini(visible.max)),
+                CornerRadius::ZERO,
+                Stroke::new(1.5, accent),
+                StrokeKind::Middle,
+            );
+            painter.rect_stroke(mini, CornerRadius::same(4), Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
+            let mid = Id::unique((salt, "node-minimap"));
+            let r = ui.interact(mini, mid, Sense::click_and_drag());
+            name(ui, mid, Role::Image, crate::tlf!("Overview of the graph: {n} nodes; the frame is the part in view", n = nodes.len()), |_| {});
+            if (r.clicked() || r.dragged())
+                && let Some(p) = r.interact_pointer_pos()
+            {
+                let c = b.min + (p - mini.min) / scale;
+                self.pan = c.to_vec2() - rect.size() / (2.0 * self.zoom);
+            }
+            if r.has_focus() {
+                ui.memory_mut(|m| m.set_focus_lock_filter(mid, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+                self.pan += arrows(ui) * PAN_STEP / self.zoom;
+            }
+        }
         // Which part has the focus, for the keys below.
         let focused = ui.memory(|m| m.focused());
         let focused_part = focused.and_then(|f| {
@@ -1309,6 +1695,12 @@ impl NodeEditor {
             }
             if let Some((l, _)) = paths.iter().find(|(l, _)| f == id(Part::Wire(*l))) {
                 return Some(Part::Wire(*l));
+            }
+            if let Some(n) = notes.iter().find(|n| f == id(Part::Note(n.id))) {
+                return Some(Part::Note(n.id));
+            }
+            if let Some((l, k)) = reroute_parts.iter().find(|(l, k)| f == id(Part::Reroute(*l, *k))) {
+                return Some(Part::Reroute(*l, *k));
             }
             nodes.iter().find_map(|n| {
                 if f == id(Part::Node(n.id)) {
@@ -1348,6 +1740,10 @@ impl NodeEditor {
                 self.open_browser_at([at.x, at.y], None, None);
             }
         }
+        // Ctrl+F finds nodes by title.
+        if matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.run(MenuAct::Find, None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
+        }
         // F frames the selection (or the selected wire's two nodes).
         if matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))) && key(ui, Key::F) {
             self.run(MenuAct::FrameSelection, None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
@@ -1375,10 +1771,12 @@ impl NodeEditor {
         {
             let at = match part {
                 Part::Node(n) => view.screen(place(n)) + Vec2::new(20.0, HEADER) * view.zoom,
-                Part::Input(n, k) => view.input(place(n), k),
-                Part::Output(n, k) => view.output(place(n), k),
+                Part::Input(n, k) => by_id.get(&n).map_or(rect.center(), |x| view.input(x, place(n), k)),
+                Part::Output(n, k) => by_id.get(&n).map_or(rect.center(), |x| view.output(x, place(n), k)),
                 Part::Group(g) => group_rects.get(&g).map_or(rect.center(), |r| r.left_top() + Vec2::new(20.0, GROUP_BAR) * view.zoom),
-                Part::Wire(l) => paths.iter().find(|(x, _)| *x == l).map_or(rect.center(), |(_, p)| bezier(p, 0.5)),
+                Part::Wire(l) => paths.iter().find(|(x, _)| *x == l).map_or(rect.center(), |(_, p)| path_mid(p)),
+                Part::Note(n) => notes.iter().find(|x| x.id == n).map_or(rect.center(), |x| note_rect(x).left_top() + Vec2::new(20.0, 20.0)),
+                Part::Reroute(l, k) => graph.reroute(&l).get(k).map_or(rect.center(), |p| view.screen(*p)),
                 _ => rect.center(),
             };
             self.open_menu(part, at, true);
@@ -1397,7 +1795,10 @@ impl NodeEditor {
                 NodeCommand::FrameSelection => MenuAct::FrameSelection,
                 NodeCommand::Group => MenuAct::Group,
                 // The pane's own: never queued on a canvas.
-                NodeCommand::ToggleInspector | NodeCommand::TogglePreviews => continue,
+                NodeCommand::ToggleInspector | NodeCommand::TogglePreviews | NodeCommand::ToggleSnap | NodeCommand::ToggleMinimap => continue,
+                NodeCommand::Tidy => MenuAct::Tidy,
+                NodeCommand::Find => MenuAct::Find,
+                NodeCommand::Arrange(a) => MenuAct::Arrange(a),
             };
             self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }
@@ -1408,30 +1809,52 @@ impl NodeEditor {
         self.menu_ui(ui, salt, rect, graph, &nodes, &links, &titles, limits, &mut edits);
         self.browser_ui(ui, salt, rect, graph, nodes.len(), limits, &mut edits);
         self.rename_ui(ui, salt, &group_rects, &mut edits);
+        self.find_ui(ui, salt, rect, &nodes, &positions);
+        self.note_ui(ui, salt, rect, &mut edits);
         // Tell the app's shortcuts which widget is ours, so its chords stay with the editor.
         if let Some(f) = focused.filter(|_| focused_part.is_some()) {
             ui.ctx().data_mut(|d| d.insert_temp(focus_key(), f));
         }
 
         if let Some(part) = self.focus.take() {
+            let mut continue_focus = true;
             let fid = match part {
                 Part::Canvas => canvas_id,
                 Part::MenuItem(_) | Part::Rename => id(part),
                 Part::Group(g) if !group_rects.contains_key(&g) => canvas_id,
                 Part::Wire(l) if !paths.iter().any(|(x, _)| *x == l) => canvas_id,
+                Part::Note(n) if !notes.iter().any(|x| x.id == n) => canvas_id,
+                // A point the host adds with this frame's edits appears next frame: wait for it.
+                Part::Reroute(l, k) if !reroute_parts.contains(&(l, k)) && self.focus_wait < 3 => {
+                    self.focus_wait += 1;
+                    self.focus = Some(part);
+                    continue_focus = false;
+                    ui.ctx().request_repaint();
+                    canvas_id
+                }
+                Part::Reroute(l, k) if !reroute_parts.contains(&(l, k)) => paths.iter().find(|(x, _)| *x == l).map_or(canvas_id, |_| id(Part::Wire(l))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if hidden.contains(&n) => group_of.get(&n).map_or(canvas_id, |g| id(Part::Group(*g))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if !by_id.contains_key(&n) => canvas_id,
                 p => id(p),
             };
-            ui.memory_mut(|m| m.request_focus(fid));
+            if continue_focus {
+                self.focus_wait = 0;
+                ui.memory_mut(|m| m.request_focus(fid));
+            }
         }
         let r = ui.label(egui::RichText::new(self.announcement.clone()).small());
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(Live::Polite));
         edits
     }
 
+    /// Where a moved node lands: on the grid with Snap to Grid.
+    fn landing(&self, p: [f32; 2]) -> [f32; 2] {
+        if self.snap { snap_point(p) } else { p }
+    }
+
     fn grid(&self, painter: &egui::Painter, rect: Rect, dot: Color32) {
-        let step = 40.0 * self.zoom;
+        // With Snap to Grid the dots show the grid nodes land on.
+        let step = if self.snap { GRID * 2.0 } else { 40.0 } * self.zoom;
         if step < 8.0 {
             return;
         }
@@ -1490,6 +1913,105 @@ impl NodeEditor {
         }
     }
 
+    /// The Find field over the canvas: typing narrows the match, Enter goes to the next match
+    /// (selects and frames it), Esc closes and gives the focus back to the canvas.
+    fn find_ui(&mut self, ui: &mut egui::Ui, salt: impl Hash + std::fmt::Debug + Copy, rect: Rect, nodes: &[NodeInfo], placed: &HashMap<u64, [f32; 2]>) {
+        let Some((mut query, mut at)) = self.find.take() else { return };
+        let fid = NodeEditor::part_id(salt, Part::Find);
+        let q = query.trim().to_lowercase();
+        let matches: Vec<&NodeInfo> = if q.is_empty() { Vec::new() } else { nodes.iter().filter(|n| n.title.to_lowercase().contains(&q)).collect() };
+        let (mut close, mut go) = (false, false);
+        egui::Area::new(Id::unique((salt, "node-find"))).order(egui::Order::Foreground).fixed_pos(rect.min + Vec2::new(12.0, 12.0)).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut query).id(fid).hint_text(tl!("Find a node")).desired_width(200.0).char_limit(64));
+                    crate::panels::set_name(ui, &r, tl!("Find nodes"));
+                    if r.has_focus() {
+                        ui.memory_mut(|m| m.set_focus_lock_filter(fid, EventFilter { escape: true, ..Default::default() }));
+                        close |= key(ui, Key::Escape);
+                    }
+                    go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    let count = match (matches.len(), at) {
+                        (0, _) if !q.is_empty() => tl!("No node matches"),
+                        (0, _) => String::new(),
+                        (n, k) if k < n => crate::tlf!("{k} of {n}", k = k + 1, n = n),
+                        (n, _) => crate::tlf!("{n} matches", n = n),
+                    };
+                    ui.label(egui::RichText::new(count).small());
+                });
+            });
+        });
+        if go {
+            if let Some(len) = Some(matches.len()).filter(|l| *l > 0) {
+                at = at.wrapping_add(1) % len;
+                if let Some(m) = matches.get(at) {
+                    let (id, title) = (m.id, m.title.clone());
+                    self.select_only(id);
+                    self.frame(rect, &[*m], placed);
+                    self.say(crate::tlf!("{title}, match {k} of {n}", title = title, k = at + 1, n = len));
+                }
+            } else {
+                self.say(tl!("No node matches"));
+            }
+            self.focus = Some(Part::Find);
+        }
+        if close {
+            self.focus = Some(Part::Canvas);
+        } else {
+            self.find = Some((query, at));
+        }
+    }
+
+    /// The box where a note's title and text are typed: Enter in the title or Save Note keeps
+    /// them, Esc leaves the note as it was.
+    fn note_ui(&mut self, ui: &mut egui::Ui, salt: impl Hash + std::fmt::Debug + Copy, rect: Rect, edits: &mut Vec<Edit>) {
+        let Some(mut note) = self.note_edit.take() else { return };
+        let tid = NodeEditor::part_id(salt, Part::NoteText);
+        let mut done: Option<bool> = None;
+        let at = self.view(rect).screen(note.pos).clamp(rect.min, rect.max - Vec2::new(260.0, 160.0).min(rect.size()));
+        egui::Area::new(Id::unique((salt, "node-note-edit"))).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(260.0);
+                let r = ui.add(egui::TextEdit::singleline(&mut note.title).id(tid).desired_width(240.0).char_limit(64));
+                crate::panels::set_name(ui, &r, tl!("Note title"));
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    done = Some(true);
+                }
+                let t = ui.add(egui::TextEdit::multiline(&mut note.text).desired_width(240.0).desired_rows(4).char_limit(MAX_NOTE_TEXT));
+                crate::panels::set_name(ui, &t, tl!("Note text"));
+                for w in [&r, &t] {
+                    if w.has_focus() {
+                        ui.memory_mut(|m| m.set_focus_lock_filter(w.id, EventFilter { escape: true, tab: true, ..Default::default() }));
+                        if key(ui, Key::Escape) {
+                            done = Some(false);
+                        }
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(tl!("Save Note")).clicked() {
+                        done = Some(true);
+                    }
+                    if ui.button(tl!("Cancel")).clicked() {
+                        done = Some(false);
+                    }
+                });
+            });
+        });
+        match done {
+            Some(keep) => {
+                if keep {
+                    let id = note.id;
+                    edits.push(Edit::Note(note));
+                    self.say(tl!("Note saved"));
+                    self.focus = Some(if id == 0 { Part::Canvas } else { Part::Note(id) });
+                } else {
+                    self.focus = Some(if note.id == 0 { Part::Canvas } else { Part::Note(note.id) });
+                }
+            }
+            None => self.note_edit = Some(note),
+        }
+    }
+
     /// The box where a group's new title is typed: Enter keeps it, Esc leaves the old one.
     fn rename_ui(&mut self, ui: &mut egui::Ui, salt: impl Hash + std::fmt::Debug + Copy, group_rects: &HashMap<u64, Rect>, edits: &mut Vec<Edit>) {
         let Some((g, mut text)) = self.renaming.take() else { return };
@@ -1525,7 +2047,7 @@ impl NodeEditor {
     }
 
     fn open_menu(&mut self, target: Part, at: Pos2, from_keyboard: bool) {
-        self.menu = Some(Menu { target, at, cursor: 0, focus_first: from_keyboard, new: true });
+        self.menu = Some(Menu { target, at, cursor: 0, focus_first: from_keyboard, new: true, colours: false });
         self.browser = None;
     }
 
@@ -1547,6 +2069,7 @@ impl NodeEditor {
     fn menu_entries(
         &self,
         target: Part,
+        colours: bool,
         graph: &dyn GraphSource,
         nodes: &[NodeInfo],
         links: &[Link],
@@ -1554,6 +2077,15 @@ impl NodeEditor {
         use egui::KeyboardShortcut as K;
         let cmd = |k: Key| Some(K::new(Modifiers::COMMAND, k));
         let mut out = Vec::new();
+        // The colour entries, in place of the menu's own.
+        if colours {
+            out.push((tl!("No Colour"), None, MenuAct::SetColour(0)));
+            for i in 0..crate::properties_pages::SWATCHES.len() {
+                out.push((crate::properties_pages::swatch_name(i), None, MenuAct::SetColour(u8::try_from(i + 1).unwrap_or(0))));
+            }
+            return out;
+        }
+        let layout = graph.layout_tools();
         match target {
             Part::Node(n) => {
                 let copyable = self.targets(Some(n)).into_iter().any(|t| graph.can_copy(t));
@@ -1574,6 +2106,17 @@ impl NodeEditor {
                 }
                 out.push((tl!("Select All"), cmd(Key::A), MenuAct::SelectAll));
                 out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
+                if layout {
+                    out.push((tl!("Node Colour…"), None, MenuAct::ColourMenu));
+                    if nodes.iter().any(|x| x.id == n && x.collapsed) {
+                        out.push((tl!("Expand Node"), None, MenuAct::CollapseNode(false)));
+                    } else {
+                        out.push((tl!("Collapse Node"), None, MenuAct::CollapseNode(true)));
+                    }
+                }
+                if self.chosen().len() > 1 {
+                    out.push((tl!("Tidy"), None, MenuAct::Tidy));
+                }
             }
             Part::Canvas => {
                 out.push((tl!("Add Node…"), Some(K::new(Modifiers::SHIFT, Key::A)), MenuAct::AddNode));
@@ -1590,6 +2133,13 @@ impl NodeEditor {
                     out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
                 }
                 out.push((tl!("Reset View"), Some(K::new(Modifiers::NONE, Key::Num0)), MenuAct::ResetView));
+                if !nodes.is_empty() {
+                    out.push((tl!("Find…"), cmd(Key::F), MenuAct::Find));
+                    out.push((tl!("Tidy"), None, MenuAct::Tidy));
+                }
+                if layout {
+                    out.push((tl!("Add Note"), None, MenuAct::AddNote));
+                }
             }
             Part::Input(n, k) => {
                 if links.iter().any(|l| l.to == n && l.input == k) {
@@ -1618,9 +2168,20 @@ impl NodeEditor {
             Part::Wire(l) => {
                 out.push((tl!("Remove Link"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::RemoveWire(l)));
                 out.push((tl!("Insert Node…"), Some(K::new(Modifiers::SHIFT, Key::A)), MenuAct::InsertOnWire(l)));
+                if layout {
+                    out.push((tl!("Add Reroute Point"), None, MenuAct::AddReroute(l)));
+                }
                 out.push((tl!("Frame Selection"), Some(K::new(Modifiers::NONE, Key::F)), MenuAct::FrameSelection));
             }
-            Part::Search | Part::MenuItem(_) | Part::Rename => {}
+            Part::Note(id) => {
+                out.push((tl!("Edit Note…"), Some(K::new(Modifiers::NONE, Key::Enter)), MenuAct::EditNote(id)));
+                out.push((tl!("Note Colour…"), None, MenuAct::ColourMenu));
+                out.push((tl!("Remove Note"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::RemoveNote(id)));
+            }
+            Part::Reroute(l, k) => {
+                out.push((tl!("Remove Reroute Point"), Some(K::new(Modifiers::NONE, Key::Delete)), MenuAct::RemoveReroute(l, k)));
+            }
+            Part::Search | Part::MenuItem(_) | Part::Rename | Part::NoteText | Part::Find => {}
         }
         out
     }
@@ -1724,6 +2285,105 @@ impl NodeEditor {
                 self.focus = Some(Part::Canvas);
                 self.say(tl!("Link removed"));
             }
+            MenuAct::Tidy => {
+                let mut ids = self.chosen();
+                if ids.len() < 2 {
+                    ids = nodes.iter().map(|n| n.id).collect();
+                }
+                let placed = layout(nodes, links);
+                // The chosen nodes laid out afresh in columns by link depth, their block's top
+                // left where it was.
+                let fresh: Vec<NodeInfo> = nodes
+                    .iter()
+                    .map(|n| NodeInfo { pos: if ids.contains(&n.id) { None } else { n.pos.or(placed.get(&n.id).copied()) }, ..n.clone() })
+                    .collect();
+                let tidy = layout(&fresh, links);
+                let corner = |m: &HashMap<u64, [f32; 2]>| {
+                    ids.iter().filter_map(|i| m.get(i)).fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(*p, |c| [c[0].min(p[0]), c[1].min(p[1])])))
+                };
+                if let (Some(was), Some(now)) = (corner(&placed), corner(&tidy)) {
+                    for i in &ids {
+                        if let Some(p) = tidy.get(i) {
+                            edits.push(Edit::Move { node: *i, pos: self.landing([p[0] - now[0] + was[0], p[1] - now[1] + was[1]]) });
+                        }
+                    }
+                    self.say(crate::tlf!("{n} nodes tidied", n = ids.len()));
+                }
+            }
+            MenuAct::Find => {
+                self.find = Some((String::new(), usize::MAX));
+                self.focus = Some(Part::Find);
+            }
+            MenuAct::Arrange(a) => {
+                let ids = self.chosen();
+                if ids.len() < 2 {
+                    self.say(tl!("Select two or more nodes to arrange"));
+                    return;
+                }
+                let placed = layout(nodes, links);
+                let boxes: Vec<(u64, Rect)> = ids
+                    .iter()
+                    .filter_map(|i| {
+                        let n = nodes.iter().find(|n| n.id == *i)?;
+                        let p = placed.get(i)?;
+                        Some((*i, Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::new(NODE_WIDTH, node_height(n)))))
+                    })
+                    .collect();
+                for (i, p) in arrange(a, &boxes) {
+                    edits.push(Edit::Move { node: i, pos: p });
+                }
+                self.say(crate::tlf!("{n} nodes arranged", n = boxes.len()));
+            }
+            MenuAct::ColourMenu | MenuAct::SetColour(_) => {}
+            MenuAct::CollapseNode(c) => {
+                for t in self.targets(on_node) {
+                    edits.push(Edit::Look { node: t, colour: None, collapsed: Some(c) });
+                }
+                self.say(if c { tl!("Collapsed") } else { tl!("Expanded") });
+            }
+            MenuAct::AddNote => {
+                if graph.notes().len() >= MAX_NOTES {
+                    self.say(crate::tlf!("Not added: a graph holds at most {n} notes", n = MAX_NOTES));
+                } else {
+                    let c = self.view(rect).canvas(at);
+                    self.note_edit = Some(NoteInfo { id: 0, title: tl!("Note"), text: String::new(), colour: 0, pos: [c.x, c.y], size: [220.0, 120.0] });
+                    self.focus = Some(Part::NoteText);
+                }
+            }
+            MenuAct::EditNote(id) => {
+                if let Some(n) = graph.notes().into_iter().find(|n| n.id == id) {
+                    self.note_edit = Some(n);
+                    self.focus = Some(Part::NoteText);
+                }
+            }
+            MenuAct::RemoveNote(id) => {
+                edits.push(Edit::RemoveNote(id));
+                self.focus = Some(Part::Canvas);
+                self.say(tl!("Note removed"));
+            }
+            MenuAct::AddReroute(l) => {
+                let mut pts = graph.reroute(&l);
+                if pts.len() >= MAX_REROUTE_POINTS {
+                    self.say(crate::tlf!("A wire passes through at most {n} points", n = MAX_REROUTE_POINTS));
+                } else {
+                    let c = self.view(rect).canvas(at);
+                    // In order along the wire, which runs left to right.
+                    let k = pts.iter().position(|p| p[0] > c.x).unwrap_or(pts.len());
+                    pts.insert(k, [c.x, c.y]);
+                    edits.push(Edit::Reroute { link: l, points: pts });
+                    self.focus = Some(Part::Reroute(l, k));
+                    self.say(tl!("Reroute point added: drag it, or move it with the arrow keys"));
+                }
+            }
+            MenuAct::RemoveReroute(l, k) => {
+                let mut pts = graph.reroute(&l);
+                if k < pts.len() {
+                    pts.remove(k);
+                }
+                edits.push(Edit::Reroute { link: l, points: pts });
+                self.focus = Some(Part::Wire(l));
+                self.say(tl!("Reroute point removed"));
+            }
             MenuAct::InsertOnWire(l) => {
                 let placed = layout(nodes, links);
                 let (a, b) = (placed.get(&l.from).copied().unwrap_or([0.0, 0.0]), placed.get(&l.to).copied().unwrap_or([0.0, 0.0]));
@@ -1793,7 +2453,7 @@ impl NodeEditor {
         edits: &mut Vec<Edit>,
     ) {
         let Some(mut m) = self.menu.take() else { return };
-        let entries = self.menu_entries(m.target, graph, nodes, links);
+        let entries = self.menu_entries(m.target, m.colours, graph, nodes, links);
         if entries.is_empty() {
             self.say(tl!("No actions here"));
             self.focus = Some(m.target);
@@ -1859,6 +2519,38 @@ impl NodeEditor {
         // A press anywhere else closes the menu.
         if !new && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p))) {
             close = true;
+        }
+        // Node Colour… shows the colours in the same menu, the first one focused.
+        if chosen == Some(MenuAct::ColourMenu) {
+            m.colours = true;
+            m.focus_first = true;
+            m.new = true;
+            m.cursor = 0;
+            self.menu = Some(m);
+            return;
+        }
+        if let Some(MenuAct::SetColour(c)) = chosen {
+            match m.target {
+                Part::Note(id) => {
+                    if let Some(mut note) = graph.notes().into_iter().find(|n| n.id == id) {
+                        note.colour = c;
+                        edits.push(Edit::Note(note));
+                    }
+                }
+                Part::Node(n) => {
+                    for t in self.targets(Some(n)) {
+                        edits.push(Edit::Look { node: t, colour: Some(c), collapsed: None });
+                    }
+                }
+                _ => {}
+            }
+            self.say(if c == 0 {
+                tl!("Colour taken off")
+            } else {
+                crate::tlf!("Coloured {name}", name = crate::properties_pages::swatch_name(usize::from(c) - 1))
+            });
+            self.focus = Some(m.target);
+            return;
         }
         if let Some(act) = chosen {
             close = true;
@@ -2075,4 +2767,63 @@ pub(crate) fn segments_cross(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
 pub(crate) fn crosses(p: &[Pos2; 4], a: Pos2, b: Pos2) -> bool {
     let pts: Vec<Pos2> = samples(p).collect();
     pts.windows(2).any(|w| segments_cross(w[0], w[1], a, b))
+}
+
+/// A wire from `a` to `b` through `via` (screen), as one curve per stretch, each leaving and
+/// arriving level.
+fn wire_segments(a: Pos2, b: Pos2, via: &[Pos2], zoom: f32) -> Vec<[Pos2; 4]> {
+    let mut pts = Vec::with_capacity(via.len() + 2);
+    pts.push(a);
+    pts.extend_from_slice(via);
+    pts.push(b);
+    pts.windows(2)
+        .map(|w| {
+            let (p, q) = (w[0], w[1]);
+            let dx = ((q.x - p.x).abs() * 0.5).max(30.0 * zoom);
+            [p, p + Vec2::new(dx, 0.0), q - Vec2::new(dx, 0.0), q]
+        })
+        .collect()
+}
+
+/// The middle of a wire's middle stretch.
+fn path_mid(segs: &[[Pos2; 4]]) -> Pos2 {
+    segs.get(segs.len() / 2).map_or(Pos2::ZERO, |s| bezier(s, 0.5))
+}
+
+/// Where Arrange puts each of `boxes` (id and canvas rectangle): lined up on the edge or middle
+/// the selection shares, or spread so the gaps between middles are even (the two outermost stay).
+pub(crate) fn arrange(a: Arrange, boxes: &[(u64, Rect)]) -> Vec<(u64, [f32; 2])> {
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    let n = boxes.len() as f32;
+    let left = boxes.iter().map(|b| b.1.min.x).fold(f32::INFINITY, f32::min);
+    let right = boxes.iter().map(|b| b.1.max.x).fold(f32::NEG_INFINITY, f32::max);
+    let top = boxes.iter().map(|b| b.1.min.y).fold(f32::INFINITY, f32::min);
+    let bottom = boxes.iter().map(|b| b.1.max.y).fold(f32::NEG_INFINITY, f32::max);
+    let mid_x = boxes.iter().map(|b| b.1.center().x).sum::<f32>() / n;
+    let mid_y = boxes.iter().map(|b| b.1.center().y).sum::<f32>() / n;
+    let spread = |key: fn(&Rect) -> f32| -> Vec<(u64, f32)> {
+        let mut sorted: Vec<&(u64, Rect)> = boxes.iter().collect();
+        sorted.sort_by(|a, b| key(&a.1).total_cmp(&key(&b.1)));
+        let (first, last) = (sorted.first().map_or(0.0, |b| key(&b.1)), sorted.last().map_or(0.0, |b| key(&b.1)));
+        let step = if sorted.len() > 1 { (last - first) / (sorted.len() - 1) as f32 } else { 0.0 };
+        sorted.iter().enumerate().map(|(i, b)| (b.0, first + step * i as f32)).collect()
+    };
+    match a {
+        Arrange::Left => boxes.iter().map(|(i, r)| (*i, [left, r.min.y])).collect(),
+        Arrange::Right => boxes.iter().map(|(i, r)| (*i, [right - r.width(), r.min.y])).collect(),
+        Arrange::Top => boxes.iter().map(|(i, r)| (*i, [r.min.x, top])).collect(),
+        Arrange::Bottom => boxes.iter().map(|(i, r)| (*i, [r.min.x, bottom - r.height()])).collect(),
+        Arrange::CentresAcross => boxes.iter().map(|(i, r)| (*i, [r.min.x, mid_y - r.height() * 0.5])).collect(),
+        Arrange::CentresDown => boxes.iter().map(|(i, r)| (*i, [mid_x - r.width() * 0.5, r.min.y])).collect(),
+        Arrange::DistributeAcross => spread(|r| r.center().x)
+            .into_iter()
+            .filter_map(|(i, c)| boxes.iter().find(|b| b.0 == i).map(|(_, r)| (i, [c - r.width() * 0.5, r.min.y])))
+            .collect(),
+        Arrange::DistributeDown => spread(|r| r.center().y)
+            .into_iter()
+            .filter_map(|(i, c)| boxes.iter().find(|b| b.0 == i).map(|(_, r)| (i, [r.min.x, c - r.height() * 0.5])))
+            .collect(),
+    }
 }

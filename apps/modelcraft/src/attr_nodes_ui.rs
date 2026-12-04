@@ -18,7 +18,7 @@ use modelcraft_engine::scene::{ObjectId, Scene};
 
 use crate::app::ModelApp;
 use crate::generator_ui::pick;
-use crate::node_editor::{Category, Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, PortType};
+use crate::node_editor::{Category, Edit, Entry, GraphSource, GroupInfo, Limits, Link, NodeEditor, NodeInfo, NoteInfo, PortType};
 use crate::panels::set_name;
 
 const SALT: &str = "attr-nodes";
@@ -132,6 +132,15 @@ fn func_label(f: Func) -> String {
     }
 }
 
+/// A stored note as the canvas shows it, and back.
+pub(crate) fn note_info(n: &modelcraft_engine::scene::attr_graph::Note) -> NoteInfo {
+    NoteInfo { id: n.id, title: n.title.clone(), text: n.text.clone(), colour: n.colour, pos: n.pos, size: n.size }
+}
+
+pub(crate) fn stored_note(n: NoteInfo) -> modelcraft_engine::scene::attr_graph::Note {
+    modelcraft_engine::scene::attr_graph::Note { id: n.id, title: n.title, text: n.text, colour: n.colour, pos: n.pos, size: n.size }
+}
+
 /// A node kind's category and the theme data colour of its header.
 fn category(kind: &str) -> (String, usize) {
     match kind {
@@ -228,6 +237,8 @@ impl GraphSource for Source<'_> {
                     body: body(&n.kind),
                     warning: self.problems.get(&n.id).cloned(),
                     preview: None,
+                    colour: n.colour,
+                    collapsed: n.collapsed,
                 }
             })
             .collect()
@@ -251,6 +262,18 @@ impl GraphSource for Source<'_> {
 
     fn groups(&self) -> Vec<GroupInfo> {
         self.graph.groups.iter().map(|g| GroupInfo { id: g.id, title: g.title.clone(), nodes: g.nodes.clone(), collapsed: g.collapsed }).collect()
+    }
+
+    fn layout_tools(&self) -> bool {
+        true
+    }
+
+    fn notes(&self) -> Vec<NoteInfo> {
+        self.graph.notes.iter().map(note_info).collect()
+    }
+
+    fn reroute(&self, l: &Link) -> Vec<[f32; 2]> {
+        self.graph.reroute(l.to, l.input).to_vec()
     }
 
     fn ports_of(&self, kind: &str) -> (usize, usize) {
@@ -302,8 +325,14 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
         let chosen = app.attr_nodes.editor.chosen();
         if chosen.len() > 1 {
             crate::node_panes::shared_facts(ui, &nodes, &chosen);
-        } else if app.attr_nodes.editor.selected.is_some() {
-            settings = node_settings(&app.doc.scene, ui, app.attr_nodes.editor.selected);
+        } else if let Some(id) = app.attr_nodes.editor.selected {
+            settings = node_settings(&app.doc.scene, ui, Some(id));
+            if let Some(n) = app.doc.scene.attr_graph.node(id) {
+                let (colour, collapsed) = crate::node_panes::look_row(ui, n.colour, n.collapsed);
+                if colour.is_some() || collapsed.is_some() {
+                    settings = Some(Command::AttrGraph(GraphCommand::Look { id, colour, collapsed }));
+                }
+            }
         } else {
             let g = &app.doc.scene.attr_graph;
             crate::node_panes::graph_facts(ui, g.nodes.len(), g.links.len(), g.groups.len());
@@ -529,6 +558,10 @@ fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
         }
         Edit::Group(nodes) => batch.push(Command::AttrGraph(GraphCommand::Group { nodes, title: String::new() })),
         Edit::Ungroup(id) => batch.push(Command::AttrGraph(GraphCommand::Ungroup { id })),
+        Edit::Look { node, colour, collapsed } => batch.push(Command::AttrGraph(GraphCommand::Look { id: node, colour, collapsed })),
+        Edit::Note(n) => batch.push(Command::AttrGraph(GraphCommand::Note { note: stored_note(n) })),
+        Edit::RemoveNote(id) => batch.push(Command::AttrGraph(GraphCommand::RemoveNote { id })),
+        Edit::Reroute { link, points } => batch.push(Command::AttrGraph(GraphCommand::Reroute { to: link.to, input: link.input, points })),
         Edit::Collapse { group, collapsed } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: Some(collapsed), title: None })),
         Edit::RenameGroup { group, title } => batch.push(Command::AttrGraph(GraphCommand::SetGroup { id: group, collapsed: None, title: Some(title) })),
         Edit::Copy(ids) => app.attr_nodes.clip = Some(copy(&app.doc.scene.attr_graph, &ids, &app.attr_nodes.positions)),
