@@ -350,7 +350,7 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         }
     });
     if app.assets.folders.is_empty() && app.assets.session.is_none() {
-        ui.label(RichText::new(tl!("Add a folder to see the models, scenes, materials and panoramas in it.")).color(theme::text_dim()));
+        crate::panels::empty_state(ui, tl!("No folders yet: Add Folder shows the models, scenes, materials and panoramas in one."));
         return;
     }
     let mut remove = None;

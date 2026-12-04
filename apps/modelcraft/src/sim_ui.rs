@@ -1040,7 +1040,11 @@ pub fn panel(app: &mut ModelApp, ui: &mut egui::Ui) {
         None => None,
     });
     let Some(sim_id) = current(app) else {
-        ui.label(RichText::new(tl!("No simulation on the selected object.")).color(theme::text_dim()));
+        let line = match owner.and_then(|o| app.doc.scene.get(o)) {
+            Some(o) => crate::tlf!("No simulation on {name} yet: add one below.", name = o.name),
+            None => tl!("Select an object, then add a simulation to it here."),
+        };
+        crate::panels::empty_state(ui, line);
         ui.add_enabled_ui(owner.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for a in [

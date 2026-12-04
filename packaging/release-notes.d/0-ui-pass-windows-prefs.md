@@ -1,0 +1,3 @@
+- Floating windows such as Layers, Scripts, Preferences, the Picture Viewer and Render Settings open where you last left them, at the size you left them (moved back onto the screen if that place is gone).
+- Preferences lists its categories at the left and shows one page at a time; the search field narrows both the categories and the settings.
+- Empty panels (Properties, Undo History, Simulation, Variants, Asset Library) say in one line what to do next.

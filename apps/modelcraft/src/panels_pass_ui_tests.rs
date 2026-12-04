@@ -344,3 +344,76 @@ fn recent_colours_keep_eight_others_newest_first_without_repeats() {
     assert_eq!(recent[0], [5, 0, 0]);
     assert_eq!(recent.iter().filter(|c| **c == [5, 0, 0]).count(), 1);
 }
+
+#[test]
+fn preferences_are_a_category_list_with_pages_and_the_search_filters_both() {
+    let mut h = harness();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    h.run();
+    h.run();
+    assert!(h.state().prefs_window.open);
+    // Every category is listed; the first page is shown and holds the focus.
+    for p in crate::prefs_ui::Page::ALL {
+        h.get_by_label(&p.label());
+    }
+    assert!(h.get_by_role_and_label(Role::ComboBox, "Language").is_focused());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Show the ground grid").is_none(), "one page at a time");
+    // A category by keyboard.
+    h.get_by_label("Display").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().prefs_window.page, crate::prefs_ui::Page::Display);
+    assert_eq!(h.get_by_label("Display").accesskit_node().toggled(), Some(Toggled::True));
+    h.get_by_role_and_label(Role::CheckBox, "Show the ground grid");
+    // The search narrows the list to the pages that hold a match, and the page to its settings.
+    h.get_by_label("Search preferences").focus();
+    h.run();
+    h.event(egui::Event::Text("triad".into()));
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Interface").is_none() && h.query_by_label("Quick Bar").is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Show the axis triad");
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Show the ground grid").is_none());
+    h.state_mut().prefs_window.search = "zzzz".into();
+    h.run();
+    h.get_by_label_contains("No setting matches");
+}
+
+#[test]
+fn windows_remember_their_place_and_an_older_preferences_file_still_loads() {
+    let ctx = egui::Context::default();
+    let mut app = ModelApp::with_context(&ctx, Cli::default());
+    // Written before windows kept their places: nothing remembered, every window opens as before.
+    let old: crate::prefs::Prefs = serde_json::from_str(r#"{"navigation":"alt","show_grid":false}"#).unwrap_or_default();
+    assert!(old.window_places.is_empty() && !old.show_grid);
+    app.apply_prefs(old);
+    assert!(app.window_places.is_empty());
+    // A saved place comes back; an unknown window or a damaged place is dropped.
+    let mut p = crate::prefs::Prefs::default();
+    p.window_places.insert("layers".into(), [200.0, 150.0, 360.0, 300.0]);
+    p.window_places.insert("gone".into(), [0.0, 0.0, 300.0, 300.0]);
+    p.window_places.insert("scripts".into(), [f32::NAN, 0.0, 300.0, 300.0]);
+    app.apply_prefs(p);
+    assert_eq!(app.window_places.len(), 1);
+    // The window opens there, held to the screen.
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    h.run();
+    h.state_mut().organize.layers_open = true;
+    h.run();
+    h.run();
+    let at = h.state().window_places.get("layers").copied().unwrap_or_default();
+    assert!((at[0] - 200.0).abs() < 1.0 && (at[1] - 150.0).abs() < 1.0, "the Layers window opened where it was left: {at:?}");
+}
+
+#[test]
+fn empty_panels_say_in_one_line_what_to_do() {
+    let h = harness();
+    // A new document in Model: nothing selected, nothing done.
+    h.get_by_label_contains("Nothing selected: pick an object");
+    h.get_by_label_contains("Nothing to undo yet: each change");
+}

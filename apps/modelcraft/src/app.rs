@@ -302,6 +302,8 @@ pub struct ModelApp {
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// What the node panes share: the inspector ([`crate::node_panes`]).
     pub node_panes: crate::node_panes::Shared,
+    /// Where the floating windows were left (saved in the preferences, [`crate::window_places`]).
+    pub window_places: std::collections::BTreeMap<String, crate::window_places::Place>,
     /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
     /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
@@ -544,6 +546,7 @@ impl ModelApp {
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
             node_panes: Default::default(),
+            window_places: Default::default(),
             icon_palettes: false,
             tool_rail: true,
             zoom_to_pointer: true,
@@ -680,6 +683,7 @@ impl ModelApp {
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
         self.node_panes.inspector_width = crate::node_panes::clean_width(p.node_inspector_width);
+        self.window_places = crate::window_places::cleaned(&p.window_places);
         self.uv.inspector = p.uv_inspector;
         self.uv.inspector_width = crate::uv_ui::clean_width(p.uv_inspector_width);
         self.allow_agents = p.allow_agents;
@@ -720,6 +724,7 @@ impl ModelApp {
         let pivot = self.snaps.pivot.key();
         let node_inspector_width = self.node_panes.inspector_width;
         let (uv_inspector, uv_inspector_width) = (self.uv.inspector, self.uv.inspector_width);
+        let window_places = self.window_places.clone();
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -744,6 +749,7 @@ impl ModelApp {
                 p.node_inspector_width = node_inspector_width;
                 p.uv_inspector = uv_inspector;
                 p.uv_inspector_width = uv_inspector_width;
+                p.window_places = window_places;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
