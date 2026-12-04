@@ -385,12 +385,13 @@ impl ViewCmd {
 
     pub fn default_binding(self) -> Option<&'static str> {
         Some(match self {
-            ViewCmd::ToggleProjection => "Alt+5",
-            ViewCmd::Shade(DisplayMode::Smooth) => "Alt+6",
-            ViewCmd::Shade(DisplayMode::Flat) => "Alt+7",
-            ViewCmd::Shade(DisplayMode::Wireframe) => "Alt+8",
-            ViewCmd::Shade(DisplayMode::SeeThrough) => "Alt+9",
-            ViewCmd::Shade(DisplayMode::BoundingBox) => "Alt+0",
+            // Function keys: Alt with a digit is taken by the suite's menu-bar keys.
+            ViewCmd::ToggleProjection => "F5",
+            ViewCmd::Shade(DisplayMode::Smooth) => "Shift+F1",
+            ViewCmd::Shade(DisplayMode::Flat) => "Shift+F2",
+            ViewCmd::Shade(DisplayMode::Wireframe) => "Shift+F3",
+            ViewCmd::Shade(DisplayMode::SeeThrough) => "Shift+F4",
+            ViewCmd::Shade(DisplayMode::BoundingBox) => "Shift+F5",
             _ => return None,
         })
     }

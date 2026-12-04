@@ -32,11 +32,23 @@ fn open_menu(h: &mut Harness<'static, ModelApp>, name: &str) {
     h.run();
 }
 
+/// Open a header's icon menu button from the keyboard (the suite's icon buttons take a click over
+/// two frames; kittest's click is one).
+fn open_by_keyboard(h: &mut Harness<'static, ModelApp>, name: &str) {
+    h.get_by_label(name).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
 #[test]
 fn each_header_changes_only_its_own_view() {
     let mut h = harness(true);
     let before: Vec<_> = h.state().views.iter().map(|v| (v.preset, v.options)).collect();
-    h.get_by_label("Wireframe, Right view").click();
+    h.get_by_label("Wireframe, Right view").focus();
+    h.run();
+    h.key_press(Key::Space);
     h.run();
     h.run();
     let app = h.state();
@@ -163,12 +175,12 @@ fn camera_reset_and_display_default_work() {
     let mut h = harness(false);
     h.state_mut().views[0].camera.orbit(1.0, 0.3);
     let moved = h.state().views[0].camera;
-    open_menu(&mut h, "More, Perspective view");
+    open_by_keyboard(&mut h, "More, Perspective view");
     h.get_by_label("Reset Camera").click();
     h.run();
     assert_ne!(h.state().views[0].camera.view(), moved.view());
     h.state_mut().views[0].options.display = Some(DisplayMode::Flat);
-    open_menu(&mut h, "More, Perspective view");
+    open_by_keyboard(&mut h, "More, Perspective view");
     h.get_by_label("Follow the Scene Shading").click();
     h.run();
     assert_eq!(h.state().views[0].options.display, None);
