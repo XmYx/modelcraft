@@ -52,11 +52,13 @@ pub enum Glyph {
     Pause,
     /// Stop: a filled square.
     Stop,
+    /// Unwrap: a box opened out flat, six squares in a cross.
+    Unwrap,
 }
 
 /// Every glyph (the tests draw each one).
 #[cfg(test)]
-pub const ALL: [Glyph; 24] = [
+pub const ALL: [Glyph; 25] = [
     Glyph::Cube,
     Glyph::Sphere,
     Glyph::Cylinder,
@@ -81,6 +83,7 @@ pub const ALL: [Glyph; 24] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::Stop,
+    Glyph::Unwrap,
 ];
 
 impl Glyph {
@@ -111,6 +114,7 @@ impl Glyph {
             Glyph::Play => &Glyph::Play,
             Glyph::Pause => &Glyph::Pause,
             Glyph::Stop => &Glyph::Stop,
+            Glyph::Unwrap => &Glyph::Unwrap,
         }
     }
 }
@@ -350,6 +354,15 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
         Glyph::Pivot => {
             p.circle_stroke(ctr, r.width() * 0.42, s);
             p.circle_filled(ctr, r.width() * 0.16, c);
+        }
+        Glyph::Unwrap => {
+            // Four squares in a row, one above and one below the second: a box's net.
+            let cell = r.width() / 4.0;
+            let top = ctr.y - 1.5 * cell;
+            let sq = |col: f32, row: f32| Rect::from_min_size(egui::pos2(l + col * cell, top + row * cell), vec2(cell, cell));
+            for (col, row) in [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (1.0, 0.0), (1.0, 2.0)] {
+                p.rect_stroke(sq(col, row), 0.0, Stroke::new(1.2, c), egui::StrokeKind::Inside);
+            }
         }
     }
 }

@@ -33,6 +33,7 @@ pub enum Pane {
     AttributeNodes,
     MaterialNodes,
     Animation,
+    UvEditor,
 }
 
 impl Pane {
@@ -52,6 +53,7 @@ impl Pane {
             Pane::AttributeNodes => PanelId::AttributeNodes,
             Pane::MaterialNodes => PanelId::MaterialNodes,
             Pane::Animation => PanelId::Animation,
+            Pane::UvEditor => PanelId::UvEditor,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -69,6 +71,7 @@ impl Pane {
             PanelId::AttributeNodes => Pane::AttributeNodes,
             PanelId::MaterialNodes => Pane::MaterialNodes,
             PanelId::Animation => Pane::Animation,
+            PanelId::UvEditor => Pane::UvEditor,
         }
     }
     pub fn label(self) -> String {
@@ -84,7 +87,7 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 14] = [
+    pub const ALL: [Pane; 15] = [
         Pane::Viewport,
         Pane::Tree,
         Pane::Properties,
@@ -99,6 +102,7 @@ impl Pane {
         Pane::AttributeNodes,
         Pane::MaterialNodes,
         Pane::Animation,
+        Pane::UvEditor,
     ];
 }
 
@@ -140,10 +144,11 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
         Workspace::Paint => {
             split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint])))
         }
-        // UV: the scene and Properties around the viewport; the UV Editor window opens with the
-        // workspace (it is not a dockable pane yet).
+        // UV: the view and the UV Editor side by side, half each, with the scene and Properties
+        // tabbed at the far right.
         Workspace::Uv => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
+            let middle = split(h, SplitSize::Ratio(0.5), viewport, tabs(&[Pane::UvEditor]));
+            split(h, SplitSize::FixedSecond(300.0), middle, tabs(&[Pane::Tree, Pane::Properties]))
         }
         // Animate: Properties (with the key markers) beside the viewport, the scene tabbed with the
         // undo history, and the Animation pane docked under the view.
@@ -373,8 +378,9 @@ struct Panes<'a> {
 impl DockPanels<Pane> for Panes<'_> {
     fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let Some(p) = panel.panel() else { return };
-        // A node editor fills its pane: the canvas pans and zooms itself, so no scroll area.
-        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes) {
+        // A node editor or the UV Editor fills its pane: the canvas pans and zooms itself, so no
+        // scroll area.
+        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes | PanelId::UvEditor) {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 crate::panels::panel_body(self.app, ui, p);

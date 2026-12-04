@@ -338,6 +338,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::hair_ui::HairAction::all().into_iter().map(Hair));
     v.extend(crate::sculpt_groups_ui::SculptAction::ALL.map(Sculpt));
     v.extend(crate::uv_ui::UvAction::ALL.map(Uv));
+    v.extend(crate::uv_ui::UvAction::EDITOR.map(Uv));
     v.extend(crate::view_extras::ViewAction::ALL.map(ViewExtra));
     v.extend(crate::view_header::ViewCmd::all().into_iter().map(ViewSetting));
     v

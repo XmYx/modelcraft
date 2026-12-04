@@ -21,7 +21,10 @@ pub(crate) fn set_name(ui: &egui::Ui, resp: &egui::Response, name: impl Into<Str
 
 pub(crate) fn action_button(app: &mut ModelApp, ui: &mut egui::Ui, a: Action) {
     let ctx = ui.ctx().clone();
-    let b = egui::Button::new(a.label()).shortcut_text(a.shortcut_text(app));
+    // A command with no key gets no shortcut text: an empty one would end its accessible name
+    // with a space ("Project UVs: Planar ").
+    let keys = a.shortcut_text(app);
+    let b = if keys.is_empty() { egui::Button::new(a.label()) } else { egui::Button::new(a.label()).shortcut_text(keys) };
     if ui.add(b).clicked() {
         app.act(&ctx, a);
         ui.close();
@@ -587,6 +590,7 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::AttributeNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Attribute),
         PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
         PanelId::Animation => crate::anim_ui::pane(app, ui),
+        PanelId::UvEditor => crate::uv_ui::pane(app, ui),
     }
 }
 
@@ -1499,7 +1503,6 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::picture_viewer::show(app, ctx);
     crate::script_ui::show(app, ctx);
     crate::plugin_ui::show(app, ctx);
-    crate::uv_ui::show(app, ctx);
     save_prompt(app, ctx);
     palette(app, ctx);
     numeric(app, ctx);
