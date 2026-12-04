@@ -44,7 +44,8 @@ pub fn items<'a>(app: &ModelApp) -> Vec<Item<'a>> {
         }
         ui.label(egui::RichText::new(tl!("What rotate and scale turn around when several objects are selected")).color(crate::theme::text_dim()).small());
     })
-    .section(1);
+    .section(1)
+    .disabled((app.mode != crate::app::SelectMode::Object).then(|| tl!("Components turn around the centre of the selection")));
     let snap_tip = crate::tool_rail::with_key(app, Action::ToggleSnap.label(), Action::ToggleSnap);
     let snap_off = (app.workspace == Workspace::Sculpt).then(|| tl!("Snapping applies to the transform tools"));
     let snap = crate::action_icons::spec(Action::ToggleSnap).unwrap_or_else(|| svg("snap"));
