@@ -29,13 +29,15 @@ shortcut can be changed (see [Preferences, shortcuts and accessibility](#prefere
 
 ### Running the app
 
-ModelCraft is built from source with Rust. From the repository folder:
+Install a build from the project's Releases page (see the [README](../README.md#getting-started)),
+or build from source with Rust. From the repository folder:
 
 ```
 cargo run --release -p modelcraft
 ```
 
-A file name after the command opens it: a `.modelcraft` project, or a `.glb`, `.gltf`, `.obj`,
+An installed build starts with `modelcraft` and takes the same options. A file name after the
+command opens it: a `.modelcraft` project, or a `.glb`, `.gltf`, `.obj`,
 `.stl` or `.ply` model, which is imported into a new scene.
 
 Two built-in demo scenes show what the app does without any files:
@@ -67,7 +69,8 @@ From top to bottom:
   Simulate, Rendering, Spline, Organize, Hair, Window and Help. Every menu entry shows its
   shortcut beside it.
 - **The toolbar**: the six workspace tabs, then (in the workspaces that model) the selection modes
-  Object, Vertex, Edge and Face, the tools Select, Move, Rotate and Scale, an Add menu, the Snap
+  Object, Vertex, Edge and Face and the tools Select, Move, Rotate and Scale as the suite's icons,
+  an Add menu, the Snap
   switch, and on the right the Four Views switch and the Navigation preset.
 - **The tool options bar**: settings for the current mode and tool (for example the extrude
   distance in face mode), and in the UV, Animate and Groom workspaces a strip of that workspace's
@@ -102,11 +105,13 @@ floating window, not a docked pane.
 
 - **Scene** (the scene tree) lists every object, nested under its parent. Each row has switches
   for visibility, lock, reference-only and "in renders", a type badge and the name, a mark for
-  each tag, and a material swatch. Click to select, Shift+click to add. Drag a row onto another to
-  put it under it (or below the rows to put it at the top level). The search box filters by name
-  or type, and keeps the parents of matches visible. Right-click a row for Rename, Move Under,
-  Lock or Unlock, Reference Only On or Off, Duplicate and Delete; Move Under is also the keyboard
-  path for reparenting.
+  each tag and each constraint, and a material swatch. Click a constraint mark (or press Space on
+  it) to switch that constraint on or off. Click to select, Shift+click to add. Drag a row onto
+  another to put it under it (or below the rows to put it at the top level). The search box
+  filters by name or type, and keeps the parents of matches visible. The panel has its own Edit,
+  View, Objects and Sets menus; View filters the rows by kind of object. Right-click a row for its
+  actions (see [Context menus](#context-menus)); Move Under is also the keyboard path for
+  reparenting.
 - **Properties** shows the selected object. A tab row at the top picks a page: All (every section
   in one scroll, the default), Basic, Coordinates, Object, Material, Rig, Tags and History. Click a
   tab to show one page; Shift+click adds or removes a page. A row above it has Back and Forward
@@ -121,8 +126,10 @@ floating window, not a docked pane.
 - **Simulation**, **Variants** and **Asset Library** are described in their sections.
 
 Panels dock like tabs: drag a tab to another group or split, float it, or use the tab's menu, the
-panel's options menu or View ▸ Panels. View ▸ Panels ▸ Reset Panels puts the current workspace
-back to its default layout.
+panel's options menu or View ▸ Panels. Panel options sit beside the panel tabs.
+**View ▸ Panels ▸ Tree over Properties Layout** stacks the Scene tree over Properties on the right
+of the view, with the Coordinates panel under them. View ▸ Panels ▸ Reset Panels puts the current
+workspace back to its default layout.
 
 ### The time bar
 
@@ -142,14 +149,49 @@ shortcut, so the palette is also a way to learn them.
 ### The radial menu
 
 Shift+Q opens the radial menu at the pointer: up to eight actions for what you are doing (adding
-objects, editing components, sculpting brushes, switching workspace). Click a slice, press its
-number 1–8, move with Tab and press Enter, or flick the pointer towards a slice and click. Esc
-closes it.
+objects, editing components, sculpting brushes, switching workspace). Two ways to use it:
+
+- **Hold and release**: hold Shift+Q, flick the pointer towards a slice and let go of the keys.
+- **Tap and click**: tap Shift+Q, then click a slice, press its number 1–8, or move with Tab and
+  press Enter.
+
+Esc closes it. The ring depends on where the pointer is:
+
+- Over the **time bar** it offers playback and keys.
+- In the **Scene Nodes**, **Attribute Nodes** and **Material Nodes** editors it offers node edits:
+  add, duplicate, copy, paste, delete, group, select all and frame. These are in the command
+  palette too.
+
+**Preferences ▸ Radial Menus** chooses the slices of each ring.
 
 ### Context menus
 
-- Scene tree rows: Rename, Move Under, Lock or Unlock, Reference Only On or Off, Duplicate, Delete.
-- Quick Bar buttons: Remove from the Quick Bar.
+Right-click almost anything for the actions that fit it. Every context menu also opens from the
+keyboard, on what has focus, with the Menu key or Shift+F10.
+
+- **In the view**: the selection's actions, and in vertex, edge and face mode the edits for that
+  mode. A right click on empty space keeps the selection.
+- **Objects** (in the view or the Scene tree) get entries for their kind:
+  - a mesh: Subdivide, Triangulate, UV and bake entries, and the Sculpt and Paint workspaces;
+  - a spline: Make Spline Editable, Reverse and the spline generators;
+  - procedural entries: add a deformer or clones to a mesh, bind a wrap or wire, edit a lattice's
+    points, split a fracture into pieces, and add clone modifiers, trace clone paths or simulate a
+    clone generator;
+  - simulation entries: bake, play or clear the object's simulation, add one, or add, groom and
+    bake its hair;
+  - rig and animation entries: the rig tools for joints and skinned meshes, keying, motion paths
+    and ghosts, corrective shapes, muscles, motion clips, point cache export, controls, character
+    sets, the face rig, blend-shape sliders and the Camera Sequencer, where they apply;
+  - **Add Tag** lists only the tags the selection does not have yet, **Remove Tag** the ones it
+    has.
+- **Scene tree rows** add Rename, Move Under, Lock or Unlock, Reference Only On or Off, Duplicate
+  and Delete.
+- **Properties fields**: set or remove a key, show the curve, copy and paste the value.
+- **The time bar**: Cached Playback and the Camera Sequencer.
+- **Layers** and **selection sets** have their own menus.
+- **Undo History rows**: go back to that step.
+- **Brush buttons**: put the brush on the Quick Bar. **Quick Bar buttons**: Remove from the Quick
+  Bar.
 - Each view's header has its own menus (see [Navigating the viewport](#navigating-the-viewport)).
 
 ### Undo and the history
@@ -212,6 +254,10 @@ orbit, Shift + arrow keys pan, and + and - zoom.
 Isolate Selection shows only the selection (and what is under it) in every view, without
 changing the scene. Hide Selected, Hide Unselected and Unhide All are each one undo step.
 
+The **axis triad** in the corner of each view navigates too: click an axis end (or Tab to it and
+press Enter) to look from that side (front, back, left, right, top or bottom). The centre returns
+to the perspective view.
+
 ### The view header
 
 Each view has its own header menus. They change only that view:
@@ -262,9 +308,10 @@ its shading, and View ▸ Show Patches colours polygon groups.
 - **Render Through Selected Camera** (View menu) makes it the camera that renders use.
 - While a view looks through a camera, Options ▸ Safe Frames draws the render frame at the render
   size's shape, with 90 % and 80 % inner frames, and dims what falls outside.
-
-Known limits: the near and far clipping planes are stored and drawn but the viewport and renders
-choose their own, and there is no roll while looking through a camera.
+- Looking through a camera shows it rolled as it is and clipped at its own near and far
+  distances; moving the view keeps the roll.
+- **Pick Focus** (the camera's Properties, or the command palette): click a surface in the view and
+  the camera focuses there. Scripts use the `set_focus` command with a point or an object.
 
 ### Reference images
 
@@ -319,6 +366,26 @@ Notes:
 - Generators nest: a generator can be the input of another.
 - **Bake to Mesh** (Mesh ▸ Merge and Remove) turns any generator into an ordinary editable mesh in
   one undo step.
+
+### Volumes
+
+A volume object is a grid of voxels holding either a **Signed distance** (a solid with a surface)
+or a **Fog** density. Its commands are in **Create ▸ Volumes** and the command palette; each is one
+undo step:
+
+- **Mesh to Volume** makes a volume of the selected closed mesh.
+- **Volume Boolean: Union**, **Subtract** and **Intersect** combine two selected volumes: the first
+  is kept, and the second joins, cuts or overlaps it.
+- **Smooth Volume**, **Dilate Volume**, **Erode Volume** and **Volume Noise** change the grid.
+- **Volume to Mesh** turns it back into a mesh you can edit.
+
+In Properties, the Volume block sets the **Kind**, **Voxel size**, **Iso value** (where the surface
+lies), **Density**, **Colour** and **Adaptivity** (how far the mesh is reduced). Fog volumes
+render like smoke, on the CPU and the GPU, with the colour as their albedo; signed-distance volumes
+render as their surface.
+
+Limits: a volume holds at most 16.7 million voxels; above that, the command asks for a larger
+voxel size. OpenVDB files cannot be read or written yet.
 
 ### The build history
 
@@ -422,8 +489,17 @@ live; Apply or Enter makes one undo step, Esc cancels.
 | Grid Fill… | | Closes a hole whose border is even with a grid of quads |
 | Fill Hole | Shift+F | Closes one hole by one of its edges |
 | Subdivide | Shift+D | A destructive subdivision step |
+| Extrude Along Spline | | Sends the selected faces along a spline, with segments, a twist and a scale at the end |
 
-Extrude on the border edges of an open mesh extrudes them outwards and up.
+Extrude on the border edges of an open mesh extrudes them outwards and up. In vertex mode, Extrude
+pulls each selected vertex out into a spike, with its width and height in the tool options.
+**Extrude Along Spline** keeps the path in its history step, so you can change or delete the spline
+afterwards. Its walls unfold from the cap edge at the mesh's texel density, row by row along the
+path, so a checker keeps square cells on straight and curved paths (a taper narrows the wall but
+not its UVs, so cells stretch there).
+
+New faces from extrude, bridge, thicken, fill hole, trim, bevel and booleans get UVs at the mesh's
+texel density, so a checker keeps square cells.
 
 **Cut**
 
@@ -438,7 +514,9 @@ Extrude on the border edges of an open mesh extrudes them outwards and up.
 | Polygon by Numbers… | Alt+Shift+P | Type the points of a new polygon |
 
 The knife's "visible faces only" option skips faces turned away from you; it does not test
-whether faces are hidden behind others. The Polygon Pen makes one polygon at a time.
+whether faces are hidden behind others. The Polygon Pen makes one polygon at a time and also snaps
+to other objects. The **Quad Strip Pen** adds quads in a strip: click pairs of points, and each pair
+adds a quad joined to the one before, as one undo step.
 
 **Slide and Smooth**: Slide… (edges across their faces, vertices along an edge, staying on the
 surface), Smooth Vertices… and Relax Vertices… (relax moves only along the surface).
@@ -499,9 +577,29 @@ with no area.
 
 ### Mesh booleans
 
-Booleans are done with the Boolean generator (Create ▸ Generators ▸ Add Boolean), then Bake to
-Mesh if you want an editable result. Booleans need closed meshes; there are no booleans on
-selected faces or open meshes.
+Two ways to combine meshes:
+
+- **The Boolean generator** (Create ▸ Generators ▸ Add Boolean) keeps its inputs live; Bake to Mesh
+  gives an editable result. It needs closed meshes.
+- **Mesh ▸ Booleans** works on the selected faces: union, difference, intersect or slice them with
+  the rest of the mesh, or with another object. A plane or any open sheet can cut a mesh:
+  Difference removes the side its normals point to, and Slice keeps both sides as separate parts,
+  closed or left open (Close Boolean Cuts). The new edges along the cut stay selected.
+
+For booleans between sculpted parts, see [Boolean parts](#boolean-parts).
+
+### Retopology
+
+**Retopology Mode** (Mesh ▸ Retopology, Alt+Shift+R) draws a new low-poly mesh over another object
+or a sculpt:
+
+- Click points on the surface; four make a quad.
+- Shift+click beyond a border edge to extend it; Ctrl+click deletes a face.
+- Without the pointer: type a face's corners (**Retopology Face by Numbers…**), extend selected
+  border edges into strips, and relax or snap the points back onto the surface.
+- **Retopology Symmetry X** mirrors every face across X.
+
+Each step is one undo step. For an automatic result, use [Quad Remesh](#quad-remesh).
 
 ## Deformers, fields, cloners and effectors
 
@@ -524,6 +622,12 @@ A deformer sits under the mesh it bends. **Create ▸ Deformers**:
 | Along Spline | Lays the mesh along a spline, with a start, a roll and an option to fit the curve's length |
 | Explode | Breaks the mesh into faces that fly away from the deformer, with spin and a fall |
 | Formula | Moves points by a formula of their place, index and the time |
+| Wind | Waves the mesh like a flag or grass as the timeline plays |
+| Melt | Sinks the mesh onto the floor and spreads it out; key its amount to melt over time |
+| Inflate | Swells or thins the mesh along its normals |
+| Wire | Binds the mesh to a spline (**Bind Wire**); the surface near it follows as you move or edit the spline |
+| Wrinkle | Folds the surface into parallel creases |
+| Push Sphere | Presses round dents or bulges into the mesh as it moves |
 
 Bend, Twist and Taper (and the others with a box) work limited (held past the box), unlimited
 (carry on) or within the box only, over a box fitted to the mesh or one of their own size.
@@ -547,12 +651,30 @@ Formula and Picture.
 - Several fields in one deformer or modifier form a list of **falloff layers**: each has an
   on/off switch, a blend (multiply, add, subtract, smallest or largest) and an opacity, and the
   list can be reordered by keyboard.
+- **Fields over time**: a field can lag behind its animation (**Delayed**), leave a growing trail
+  where it has passed (**Trail**), or stay as it was at one moment (**Frozen**). A moving field can
+  so reveal, grow or ripple through a deformer or clone modifier.
 
 ### Clones
 
 **Create ▸ Clones** adds a Clones object that copies the objects inside it. Layouts: Linear,
-Radial, Grid, Honeycomb, Scatter, Surface and Vertices. Layouts are seeded and capped at 10,000
-clones. Clones share one mesh, so they are cheap to draw.
+Radial, Grid, Honeycomb, Scatter, Surface, Vertices, Along a Spline and Pieces. Layouts are seeded
+and make up to a million clones. All the clones of one object are drawn in a single GPU call, so
+the viewport keeps drawing them all, and the path tracer renders them as instances of one shared
+mesh instead of a copy each.
+
+- **Anything that makes geometry** can be cloned: put a revolve, extrude, array or other generator
+  inside, and it is cloned as it is, without baking it to a mesh first.
+- **Along a Spline**: select a spline and add Along a Spline Clones to spread copies evenly along
+  it, over a range you set, turned to follow the curve. Move or edit the spline and the clones
+  follow.
+- **Pieces** clones the parts of the object inside: put a Text in it and its letters, words or
+  lines become clones that clone modifiers move, turn, grow or delay one after another. It works on
+  a fracture's pieces too.
+- **Fracture pieces**: a Fracture can seed its pieces at the points of another object (put it
+  inside the fracture and switch on "Seed at the points of the second object inside").
+  **Split into Piece Objects** turns the pieces into objects of their own, ready to clone, animate
+  or simulate.
 
 ### Clone modifiers
 
@@ -562,6 +684,9 @@ Target, Formula (from the clone's index, count, place and the time) and Time (a 
 second from a start time).
 
 - Fields inside a modifier weigh each clone.
+- **Dynamics**: add a Dynamics clone modifier and choose **Simulate Clones** to let every clone
+  fall, tumble and pile up on the floor. Play the timeline to watch; fields blend it with the
+  clones' layout.
 - **Pick Clones** (Create ▸ Clones) lets you click clones in the view to give them a weight of 1 or
   0; Properties also takes weights for typed ranges such as `0-4, 7, 10-20:2`.
 
@@ -592,8 +717,10 @@ Spline, Add Empty Spline, Add NURBS Circle Spline and Add NURBS Curve Spline.
   point, press Delete to remove points.
 - Properties lists every point with number fields and the handle mode, and switches a curve
   between polyline, Bézier and B-spline.
-
-The pen does not snap, and points cannot be box-selected.
+- While Snap is on, the pen snaps new and dragged points to other splines' points, to other
+  objects' vertices, edges and surfaces, and to the grid.
+- Drag a box across empty space to select spline points (Shift adds, Ctrl takes away), or use
+  Select All, No or Invert Points and Move Points by Numbers.
 
 ### Spline operations
 
@@ -648,8 +775,11 @@ object along one (see [Rigging and animation](#rigging-and-animation)).
 - **Stitch Selected Surfaces** (Properties) joins NURBS surfaces into one mesh without cracks.
 - **Rebuild Surface** (Properties) remakes a NURBS object as a plain surface of a chosen degree and
   point count; its trims move with it.
-
-There is no surface fillet yet.
+- **Blend NURBS Surfaces**: select two NURBS objects for a smooth surface that joins their nearest
+  edges, tangent to both. Properties picks the edges and the tension.
+- **Fillet NURBS Surfaces** (command palette, or the NURBS object's Properties) rounds the corner
+  where two NURBS surfaces cross with a rolling ball of the radius you choose, on the side you
+  choose, and trims both surfaces back to the fillet.
 
 ## Sculpting
 
@@ -705,6 +835,24 @@ In the Brushes panel:
 - **Toggle X Symmetry** (X) mirrors strokes across X; Y and Z are in the Brushes panel.
 - **Radial copies** repeat every dab 2 to 64 times around an object axis, together with the
   mirrors.
+- **Topological symmetry** mirrors by the mesh's connections instead of by position, so strokes
+  still mirror after one side has been posed or bent. Select an edge on the mirror line (or let
+  ModelCraft find one on the X plane) and choose **Find Pairs from the Selected Edge** (Shift+X in
+  the Sculpt workspace). **Toggle Topological Symmetry** (Alt+X) turns it off and on.
+
+### Inserting parts and tubes
+
+- The **Insert Part** tool stands a sphere, cube, cylinder, torus, ring or a copy of any mesh on the
+  surface: click, or drag to size it.
+- The **Tube** tool lays a tube along a stroke.
+- Both follow symmetry. **Insert Part by Numbers…** and **Tube along Selected Spline** do the same
+  from the keyboard.
+
+### Boolean parts
+
+Select two or more closed objects and choose **Sculpt ▸ Boolean Parts**. Give each part a role
+(Union, Subtract or Intersect) and sculpt any part: the boolean follows when the stroke ends.
+**Make Boolean Real** turns the result into one mesh and keeps the parts, hidden.
 
 ### Masks
 
@@ -757,6 +905,10 @@ Hidden faces are skipped by picking and brushes and saved with the sculpt.
 - **Detail Level Up** (Page Up) subdivides and moves to the finer level.
 - **Detail Level Down** (Page Down) returns to a coarser level; detail you sculpted stays and
   follows coarse edits.
+- **Reconstruct Lower Levels** (Sculpt menu, the Detail levels control or the command palette)
+  gives a dense quad mesh that came from subdividing, such as an imported sculpt, its lower levels
+  back, so you can step down and make broad changes while the fine detail follows. A mesh that is
+  not a subdivision is refused, with the number of quads that do not fit.
 
 ### Shape layers
 
@@ -790,11 +942,35 @@ the others (one undo step).
 
 | Command | Where | Does |
 |---|---|---|
-| Even Remesh | Ctrl+R | Rebuilds a closed mesh as even quads, keeping its volume within 0.05 %; drops UVs and patches |
+| Even Remesh | Ctrl+R | Rebuilds a closed mesh as even quads, keeping its volume within 0.05 %; new faces get UVs at the mesh's texel density, patches are dropped |
+| Quad Remesh… | Mesh and Sculpt menus | A new object of clean quads whose edge loops follow the shape (see below) |
 | Decimate | Sculpt ▸ Patches and Visibility | Keeps a share of the triangles, holding open edges, UV seams, patch lines and vertex colours; "Keep detail where masked" keeps more where you masked |
 | Project Detail | Sculpt ▸ Patches and Visibility | Moves the sculpted mesh onto another object's surface, within a reach; the mask protects |
 | Extract Shell from Mask | Sculpt ▸ Patches and Visibility | A new thickened object from the fully masked faces |
 | Close Holes | Palette, Brushes panel | Fills every hole, or those up to a number of edges |
+
+### Quad Remesh
+
+**Quad Remesh…** (Mesh and Sculpt menus) rebuilds a mesh or a sculpt as a new object of quads.
+Its edge loops follow the shape, its sharp creases and any edges you select; the original stays as
+it was.
+
+1. Select the mesh (and, in edge mode, any edges the loops should follow).
+2. Choose Quad Remesh…. In the window, set the density: **Aim for a face count** with **Target
+   faces** (up to 50,000; a larger number is taken as 50,000), or an **Edge length**.
+3. Set the **Crease angle** above which edges count as sharp, and tick **Mirror-symmetric across
+   X** for a symmetric result.
+4. For smaller faces in some places, tick **Face size by region** and choose **Density from the
+   sculpt mask** or **Density from vertex colours**: masked or light regions get smaller faces.
+   **Density strength** and **Density range** (the largest size change either way) set how much;
+   **Invert density** swaps it.
+5. Under **Follow splines**, tick the spline objects the edge loops should follow; they are
+   projected onto the surface.
+6. Choose **Remesh** (Enter). The remesh runs while the window shows its progress, and **Stop** or
+   Esc stops it without making anything. Esc closes the window otherwise. The result is one undo
+   step.
+
+Target faces always makes a mesh: a dense surface is sampled more coarsely instead of refused.
 
 ### Performance
 
@@ -807,8 +983,9 @@ second. Sculpt strokes are journaled, so a crash loses none of them.
 
 ### UVs
 
-Every primitive starts with UVs, and most edits carry them along. Some edits make simple UVs
-(extrude walls, bridges) or none (Even Remesh, live detail); unwrap again after those.
+Every primitive starts with UVs, and edits carry them along. Extrude, bridge, thicken, fill hole,
+trim, bevel, booleans, Even Remesh and live detail give their new faces UVs at the mesh's texel
+density. Unwrap again when you want clean islands.
 
 The **UV** menu (and the UV workspace, Ctrl+4) has:
 
@@ -860,7 +1037,39 @@ The Paint workspace (Ctrl+3) paints a colour per face corner:
 The Paint panel has colour fields (red, green, blue, alpha), a hex field, swatches, Paint or Erase,
 radius, strength, falloff, and "Pressure sets strength". Each stroke is one undo step. Colours show
 tinted in the viewport and go into glTF exports. **Export GLB for TextureCraft…** writes a GLB for
-texture painting in that app. ModelCraft itself does not paint image textures.
+TextureCraft.
+
+### Texture painting
+
+In the Paint workspace, **Set Up Texture Paint** gives a mesh with UVs texture layers of base
+colour, roughness, metallic, height and emission, and T switches the brush to paint them.
+
+- Layers have opacity, blend modes and visibility.
+- Strokes reach across UV seams and undo one at a time.
+- The paint shows in the viewport and in renders, and goes into GLB exports as texture maps.
+
+### Projection painting
+
+Projection painting puts a picture onto the texture as the view sees it:
+
+1. In the Paint workspace, **Load Projection Image…** lays a picture over the view.
+2. Place it by numbers (Image X, Image Y, Image scale, Image turn, Image opacity), with **Fit
+   Projection Image to View**, or with **Adjust Projection Image**: drag to move it, Shift+drag
+   turns it, Ctrl+drag scales it.
+3. Then **Project Image** onto the texture in one step, **Paint with Projection Image** to brush it
+   on, or **Paint through Stencil** to use it as a stencil (**Invert Stencil** swaps what it
+   protects).
+
+### Painting materials
+
+To give parts of one mesh their own materials:
+
+1. In the Paint panel, **Add Surface Material** for each material you need.
+2. Paint with the **Material Brush** (M), or fill: **Fill Selected Faces with Material**, **Fill
+   Region with Material** (a connected region), **Fill Patch with Material** or **Fill All with
+   Material**.
+
+Each region renders with its own material and exports as its own material to GLB and OBJ.
 
 ### Baking maps
 
@@ -905,10 +1114,21 @@ renders show it; the viewport and exported files show the base colour.
   measured in metres (scale **Subsurface distance** with your model if it is not), and **Jade
   wax**, a green translucent chosen by eye.
 - A MaterialCraft `.mcmat` file can be linked on a material; the path tracer reads its base colour,
-  roughness, metallic, normal, height and opacity maps. The viewport shows the flat colour.
+  roughness, metallic, normal, height and opacity maps. `assets/materials/tile-floor.mcmat` is a
+  sample to try.
+- **Import MaterialX…** (Properties or the Asset Library) reads a `.mtlx` material: colours, metal,
+  roughness, emission, coat, sheen, transmission and picture maps. What cannot be used yet is
+  listed in the status line.
+- **Save Material to Library** keeps a material, with its node graph, in your Asset Library for
+  every project. The library shows each material on a rendered ball and applies it to the
+  selection.
+- **Image maps** are filtered by how small they appear, so fine textures do not shimmer from far
+  away (Filtering: Bilinear switches this off). **Projection: Triplanar** projects a map from the
+  three axes, with a scale and a blend sharpness, so a linked material covers a model without UVs.
 
-The viewport shows base colours (and the base colour of a material graph through the UVs), with
-studio lighting; the full material shows in the Render View.
+The viewport's Studio look shows a material's base colour, roughness, metallic, normal and emission
+maps, from painted channels, material graphs and linked materials, with studio lighting. The full
+material (subsurface, transmission and the rest) shows in the Render View.
 
 ### Material Nodes
 
@@ -920,10 +1140,17 @@ studio lighting; the full material shows in the Render View.
   (base colour, metallic, roughness, emission, normal). Image nodes read PNG, EXR and HDR files.
 - The **Canvas** view (the default) draws wires; link by dragging, or port to port from the
   keyboard. Shift+A opens a searchable node browser. The **Cards** view shows a card per node with
-  a thumbnail and a list for each input that chooses what feeds it.
+  a thumbnail and a list for each input that chooses what feeds it. The **Channels** view lists
+  the material's channels (colour, reflectance, coat, sheen, transmission, emission, nodes) beside
+  a rendered preview ball.
 - Every edit is one undo step. Graphs with loops or too many nodes are refused.
 
-There are no node groups or copy and paste.
+In every node editor (Material, Scene and Attribute Nodes):
+
+- **Groups**: Ctrl+G puts the selected nodes in a named frame. It collapses to one box (Enter),
+  renames (F2) and moves as one. Ctrl+Shift+G takes the focused node's group apart.
+- **Copy, cut, paste and duplicate** with Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D; the radial menu
+  (Shift+Q) has the node edits too.
 
 ### Scene Nodes and Attribute Nodes
 
@@ -932,26 +1159,36 @@ There are no node groups or copy and paste.
   browser (Shift+A), remove objects, and make or cut parent links by dragging or from the keyboard.
 - **Attribute Nodes…** wires any keyable number of any object into any other: Read Attribute and
   Drive Attribute nodes, with Math, Function, Clamp, Remap, Condition, Distance, Number and Time
-  nodes between them. Each link is one undo step; loops are refused. A socket carries one number,
-  so vectors and colours connect channel by channel.
+  nodes between them. Each link is one undo step; loops are refused. Vector nodes read an
+  attribute's X, Y and Z, add, subtract, cross, scale or normalize vectors, and measure a length or
+  a dot product. The attribute graph can also drive clone generators and deformers.
 
 ### Formulas in fields
 
 Type `=` into any keyable number field in Properties to drive it with a formula, for example
 `=@Lever.rotate.z * 2`. Formulas read the frame, the time and any attribute of any object, with
-arithmetic, comparisons and 24 functions. Errors and cycles show in the field. Driven keys (a
-value driven through a curve by another attribute) work the same way.
+arithmetic, comparisons and 24 functions. Errors and cycles show in the field.
+
+**Driven keys** drive a value through a curve by another attribute. Properties ▸ Constraints shows
+the curve: change, remove or add keys there, including a key at the current pose.
 
 ### Tags
 
 Tags give an object a behaviour. **Create ▸ Tags** or Properties (Tags page, Add Tag):
 
 - **Display**: the object's own display mode.
-- **Render**: keeps the object out of renders (also the "in renders" switch in the scene tree).
+- **Render**: how the path tracer sees the object. Switches: **Renders** (in renders at all, also
+  the "in renders" switch in the scene tree), **Seen by the Camera**, **Seen in Reflections**,
+  **Casts Shadows** and **Matte** (a holdout that cuts the object out of the picture), and an
+  **Object ID** for the EXR's Object ID layer.
+- **Smoothing**: the angle up to which the object's shading is smooth.
 - **Protection**: refuses changes to chosen channels (**Protect or Unprotect** in Organize).
 - **Look At**: keeps the object aimed at another (select the objects, then the one to look at).
+- **Selection**: **Store Selection in Tag** keeps a point, edge or face selection under a name, to
+  select it again later from Properties.
 
-Each tag shows as a mark in the scene tree row.
+Each tag shows as a mark in the scene tree row. The object context menu adds tags (Add Tag) and
+removes them (Remove Tag), and Properties has Remove actions too.
 
 ## Rigging and animation
 
@@ -987,15 +1224,37 @@ The **Rig** menu:
   and keys it from start to end over the playback range.
 - **Bake Constraints to Keys** turns solved motion into keys and switches the constraints off;
   **Remove Constraints** removes them.
+- **Shake** (Rig menu) makes an object jitter smoothly in position, rotation and size by amounts
+  you set. The same seed gives the same motion every time.
+
+### Rig templates, controls and character sets
+
+- **Add Biped Rig** and **Add Quadruped Rig** (Rig menu, Create ▸ Rig) add a ready skeleton of 26
+  or 29 named joints, mirrored left and right, in one undo step: IK on every limb with a goal and
+  a pole, controls for the hips, spine, chest, neck, head and tail, and a character set of every
+  handle.
+- **Add Control to Joint** (Rig menu) adds a curve control that the joint follows, so you animate
+  the controls instead of the joints.
+- **Character sets** (Rig menu, Character Sets window) key the attributes of several objects in one
+  step.
 
 ### Blend shapes, lattices and clusters
 
 - **Add Blend Shape from Mesh** makes a target from another mesh with the same points; **Add
   In-Between Shape from Mesh** adds an in-between at a chosen weight. Weights are keyable.
 - **Add Lattice** puts a lattice of up to 8 cells per axis around a mesh; its control points are
-  moved by number in Properties and can be keyed. The cage is drawn, but its points cannot be
-  picked in the viewport.
+  moved by number in Properties and can be keyed. **Edit Lattice Points** lets you click control
+  points in the view (Shift adds more) and drag them.
 - **Add Cluster from Vertices** makes weighted points follow an object.
+
+### Face rig, corrective shapes and muscles
+
+- **Add Face Rig to Head Joint** (Rig menu) adds a jaw and eyes that look at a target.
+  **Add Sliders for Blend Shapes** puts on-screen sliders for the face shapes in the view.
+- **Corrective shapes** (Rig menu) fix a skinned mesh in one pose: copy the mesh as posed, sculpt
+  the fix, and add it back as a blend shape that turns on as a joint reaches that pose.
+- **Add Muscle Between Selected** (Rig menu) adds a muscle that bulges the skin as a joint bends,
+  keeping its volume, with the skin sliding over it.
 
 ### Motion capture and retargeting
 
@@ -1062,14 +1321,28 @@ In the Animation panel:
   Layer**, **Solo Layer** and **Lock Layer**, and **Move Layer Up** / **Move Layer Down**.
 - Keys go to the active layer. **Flatten Layers** bakes every layer into the base curves.
 
+### Motion clips
+
+Clips (Animation panel ▸ Clips) make motion reusable:
+
+1. Turn an object's keys into a named clip.
+2. Place the clip on the timeline, as often as you like.
+3. Loop it, speed it up, and blend it with the clips around it.
+
+### Cached playback
+
+**Cached Playback** (Animation panel, or the time bar's context menu): after one pass, playback
+reads the evaluated frames back from memory until something changes, so heavy scenes play at full
+speed.
+
 ### Motion paths and ghosts
 
 - **Show Motion Paths** draws the path of selected moving objects in the viewport, with a tick per
   frame and a mark per key.
-- **Show Ghosts** draws three steps before and after the current frame (joints as bones, other
-  objects as axis crosses).
-
-Paths cannot be edited in the viewport.
+- **Edit Motion Path** (Animate menu): drag a key mark on the path in the viewport, or type a path
+  point's position in the Motion Path window.
+- **Show Ghosts** draws three steps before and after the current frame: joints as bones, meshes
+  with their edges, other objects as axis crosses.
 
 ### More animation tools (Animate menu)
 
@@ -1082,7 +1355,10 @@ Paths cannot be edited in the viewport.
   There is no sound track.
 - **Camera Sequencer**: shots name a camera over a range of frames (Add Shot). While the frame is
   in a shot, renders look through that shot's camera; **View Follows Shots** makes the active view
-  do the same, so playback and Capture Preview cut too.
+  do the same, so playback and Capture Preview cut too. A camera's context menu and the time
+  bar's open the sequencer.
+- **Export Point Cache…**: an object's deformed points per frame as an Alembic (`.abc`) file; on the
+  command line, `modelcraft-cli bake … out.abc`.
 - **Sound**: the Animation panel's Add Sound… links one sound file (WAV, AIFF, MP3, AAC, Opus or
   Ogg Vorbis) to the scene, with a start frame, Mute Sound and Remove Sound. It is drawn as a
   waveform under the ruler and played in step with playback. The sound is linked, not stored in
@@ -1113,6 +1389,8 @@ The **Simulate** menu adds a simulation to the selected mesh, and the **Simulati
   the first frame; **Clear Simulation Cache** throws it away. A cache is marked out of date when its
   settings change, and is saved with the project.
 - Simulations are deterministic: the same scene and seed give the same result.
+- The object's context menu (right-click or Shift+F10) bakes, plays or clears its simulation, or
+  adds one.
 
 Cloth tools:
 
@@ -1126,8 +1404,12 @@ Cloth tools:
   baked again afterwards.
 - With "Pushes rigid bodies" on, a cloth's weight and knocks move the rigid bodies it touches.
 
-Limits: smoke and fire are shown as small tinted cubes, not as a rendered volume, and there are no
-colliders inside the gas. Liquids have no foam or spray. Cloths do not push one another.
+Smoke and fire render as volumes in the path tracer, on the CPU and the GPU. In the viewport they
+are drawn as small tinted cubes. Water and other liquids render with the Water, Sea water or Clear
+glass material presets (see [Materials](#materials)).
+
+Limits: there are no colliders inside the gas. Liquids have no foam or spray. Cloths do not push
+one another.
 
 ### Forces
 
@@ -1142,7 +1424,13 @@ A particle system emits from a point, a surface or a volume: rate, burst, lifeti
 (each with a variation), inherited emitter speed, colour by age or speed, size over life, collisions
 with bounce and friction against any mesh, and force objects. Particles are drawn as instances of
 a sphere, or of a mesh you put inside the system, in the viewport, exports and renders. Up to a
-million particles per system.
+million particles per system. In the Simulation panel:
+
+- **Particles hit each other** makes them bounce off one another instead of passing through.
+- **Draw as cards facing the camera** draws flat cards that turn towards each view and towards the
+  render camera.
+- **Trail length (frames)** makes each particle draw its recent path behind it, in the viewport
+  and in renders; **Trail width** sets how thick.
 
 ### Hair
 
@@ -1155,6 +1443,8 @@ The **Hair** menu (and the Groom workspace, Ctrl+6):
   Brush** change the size, **Hair Symmetry X / Y / Z** mirrors, and **Hair Mask All**, **Hair Mask
   Invert** and **Hair Mask Clear** protect guides. **Apply Hair Brush to All Guides** (Alt+Enter)
   applies the current brush without dragging. Each stroke is one undo step.
+- **Single guides**: click near a guide while grooming, or choose it by number, then bend,
+  lengthen, shorten or straighten that guide alone.
 - **Show Hair Strands** and **Show Hair Guides** switch the drawing. Render hairs are interpolated
   from the guides (density, clump, frizz, width taper) and drawn on the GPU.
 - **Bake Hair Dynamics** simulates the guides with gravity, wind, force objects and collision with
@@ -1167,6 +1457,7 @@ The **Hair** menu (and the Groom workspace, Ctrl+6):
   optionally only where the sculpt mask is.
 - **Import Hair Curves…** reads the curves of a USD groom as guides on the selected mesh.
 - **Export Hair as glTF…** and **Export Hair Point Cache…** write the hair out.
+- Hair renders in the path tracer on the CPU and the GPU, with the same picture.
 
 On the test machine (RTX 4090), the viewport drew 1,000,000 hair strands at 821 frames per second.
 
@@ -1185,6 +1476,12 @@ with every pass.
   Panorama… for an HDR picture, with a turn). A scene with light objects is lit by them alone.
 - **Device**: Automatic, Processor (CPU) or Graphics card (GPU).
 - **Samples**, **Width** and **Height**.
+- **Exposure (stops)** and **View** change the finished picture at once, without rendering again.
+- **Render region:** drag on the picture to render only that part; drag inside the region to move
+  it, outside to draw a new one, and **Clear Region** to render the whole picture again. In a
+  viewport, **Draw Render Region** (Rendering menu) draws it in the render frame (Esc cancels).
+  Only the region's pixels are rendered, on the CPU and the GPU.
+- While you sculpt with the Render View open, the render restarts as the stroke goes.
 - **Denoise** smooths the noise away while keeping edges and textures.
 - **Learn where light comes from** gives cleaner pictures of rooms lit indirectly (on the CPU).
 - **Resample direct light** gives cleaner pictures with many lights.
@@ -1198,37 +1495,112 @@ softness), **Add Area Light** (rectangle, disk or sphere), **Add Sun Light** (ap
 **Add Dome Light** (a colour or a panorama, turning with the object). Lights have colour,
 intensity and keys, and are drawn in the viewport. Any object with emission lights the scene too.
 
+**Add Physical Sky** (Create menu, command palette) adds the sky as a light object: turn it, or key
+its rotation, to move the sun through the day. Haze and strength can be keyed too.
+
+**Light linking**: a light can light only some objects, or all but some. Set it in the light's
+Properties, or select the objects, then the light, and choose **Rendering ▸ Light Only the Selected
+Objects** or **Keep the Light Off the Selected Objects**.
+
+**Light groups**: give lights a **Light group** name in Properties. With Render Settings ▸ Passes ▸
+Light groups on, an EXR render keeps each group's light as a layer of its own (`light_<group>`), so
+you can rebalance the lights after the render.
+
 ### The path tracer
 
 - It renders on the processor (all cores) or the graphics card (Vulkan, Metal or DirectX 12),
   with the same results on both. On the test machine the GPU was 30–50 times faster than the
   24-thread CPU.
 - Materials: the full layered surface (coat, sheen, metal, glass with thin film, rough
-  transmission with absorption, emission, opacity), image textures, normal maps and bump.
-- Hair renders on the CPU path tracer (the GPU hands hair scenes to the CPU).
+  transmission with absorption, subsurface scattering, emission, opacity), image textures, normal
+  maps and bump.
+- Hair, smoke, fog and fire render on both devices, with the same picture.
+- Clones and particles render with their source's material, node graph or linked MaterialCraft
+  material, and clone tints colour them as in the viewport.
 - Camera objects give depth of field (f-stop, focus distance, aperture blades), white balance and
   lens distortion.
 - Render Settings (Quality page) caps the light bounces in total and by kind (diffuse, glossy,
   transmission) and the brightest indirect sample.
+- Denoised renders no longer show bright squares around single very bright samples, such as
+  caustics seen through glass.
 
-Not available yet: adaptive sampling, motion blur, render-time displacement, light linking and
-per-light outputs.
+**Motion blur**: set a **Shutter** in Render Settings ▸ Sampling (in frames; 0 is no motion blur)
+and where it opens. Objects that move or deform, and a moving camera, blur; hair, smoke and lights
+stay where they are at the frame.
+
+**Adaptive sampling, time limits and buckets** (Render Settings ▸ Sampling):
+
+- **Adaptive sampling**: a pixel stops taking samples once its noise is below the **Noise
+  threshold**, so quiet areas finish early and the time goes where the noise is.
+- **Time limit (seconds)**: the Render View and the frame queue stop at the end of the pass running
+  when the time is up, and say so.
+- **Buckets**: the picture is rendered square by square (**Bucket size**), outward from the centre
+  or row by row (**Bucket order**). The Render View shows each bucket as it finishes; the result is
+  the same picture.
+
+**Toon and contours** (the Render Settings page of that name, or the command palette's **Toon
+Shading for Renders** and **Contour Lines for Renders**):
+
+- **Toon shading** draws surfaces in flat bands of light over their base colour: **Tone bands**,
+  **Tone softness**, **Shadow tone** and an optional **Rim light**. There are no reflections or
+  bounced light.
+- **Contour lines** outline objects and creases over the finished picture: **Line width
+  (pixels)**, the line colour, a **Depth step** and a **Crease angle**. An EXR can keep the lines as
+  a layer of their own.
+- Both work with either style, in the Render View, frames written to files and the command line.
+
+### Displacement at render time
+
+A material can move its surface when the scene goes to the path tracer, so the CPU and the GPU
+render the same detail. Select the object and open the **Displacement** block under its material
+rows in Properties:
+
+- Tick **Displace at render time**. The height comes from a linked material's height map or from
+  the painted height channel; its bump is then left out, so it does not count twice.
+- **Displacement height** is how far the surface moves at full height, and **Neutral height** is
+  the height that does not move it.
+- **Edge length in pixels** sets how finely the surface is split, measured from the render camera,
+  so near parts get more triangles than far ones. **Subdivision limit** caps the splitting.
+
+The splitting is crack-free: neighbouring triangles always agree. Each object gets at most 4
+million triangles and each render 24 million; past that the detail is coarsened, and the Render
+View's status bar (or the command line's JSON report) says so. Clones are displaced once per
+shared mesh.
+
+Limits: a material node graph cannot be the height source, there is no vector displacement, hard
+edges are smoothed, and the viewport does not preview the displaced surface.
+
+### Instancing
+
+Clones, particles, fur copies and instances render as copies of one shared mesh, on the CPU and
+the GPU, so a scene of a million clones does not hold a million meshes. A render holds up to about
+4.2 million instances; above that, the render stops with a warning naming the cloner.
 
 ### Render Settings and the frame queue
 
-**Render Settings…** (Ctrl+Shift+F9) has six pages; each change is one undo step saved with the
+**Render Settings…** (Ctrl+Shift+F9) has nine pages; each change is one undo step saved with the
 project:
 
-- **Output**: width, height, the camera, exposure in stops, and the view transform: Standard, or
-  Film curve (highlights roll off into white).
+- **Output**: width, height, the camera, exposure in stops, and the view (see Colour below).
 - **Save**: the format (PNG 8-bit, or EXR float, with half floats and one part per layer as
   options) and where frames are written (a name such as `shot_####.png`).
 - **Passes**: the layers an EXR holds beside the picture: albedo, normal, depth, motion, variance,
-  and the diffuse, specular and emission light passes, which add up to the picture.
-- **Region**: keep only a region of the picture. The whole picture is still rendered and the saved
-  picture is cut to it.
+  and the diffuse, specular and emission light passes, which add up to the picture; light groups.
+  Every EXR also holds an alpha channel and an Object ID layer (the ID of the object each pixel
+  shows) for compositing masks.
+- **Region**: render only a region of the picture, set by numbers or with **Draw in Viewport**.
+  PNG pictures are cut to it; EXR files keep its place in the whole picture.
+- **Colour**: the **Working colour space** (Linear Rec. 709, or ACEScg) that EXR files are
+  written in and labelled with; the **View** that turns light into screen colours: Standard (sRGB),
+  Rec. 709 display, Display P3, Film curve (highlights roll off into white) or ACES-style filmic;
+  a **Look file** (a `.cube` 3D LUT applied after the view, **Choose Look File…**); and a **Colour
+  config** of your own working spaces and views (**Choose Colour Config…**,
+  [colour-config.md](colour-config.md)). Light is traced with Rec. 709 primaries and converted
+  afterwards; other programs' colour config files are not read.
 - **Quality**: samples per pixel, light bounces by kind, the brightest indirect sample, and
   Denoise finished pictures.
+- **Sampling**: motion blur, adaptive sampling, the time limit and buckets (see above).
+- **Toon and contours**: toon shading and contour lines (see above).
 - **Frame Queue**: first frame, last frame and frame step.
 
 **Render Frames to Files** renders the range on a worker thread, with progress; **Cancel Frame
@@ -1244,7 +1616,9 @@ two pictures side by side (Split), by difference, or by numbers.
 `modelcraft-cli render scene.modelcraft -o out.png --samples 128` renders a project without the
 window. It writes PNG or EXR, renders frame ranges (`--frames 1-24`), picks a camera (`--camera`),
 a device (`--device cpu|gpu`), a panorama (`--env`), daylight (`--sun`) and denoising
-(`--denoise`). `--nodes` shares one render across several machines running
+(`--denoise`). The render features above have options too: `--motion-blur`, `--adaptive`,
+`--noise-threshold`, `--min-samples`, `--time-limit`, `--buckets`, `--bucket-order`, `--toon`,
+`--contours`, `--region`, `--view`, `--working-space`, `--look` and `--colour-config`. `--nodes` shares one render across several machines running
 `modelcraft-cli render-node`; the connection is not encrypted, so use it on a trusted network only.
 See [cli.md](cli.md#rendering) for every option.
 
@@ -1288,7 +1662,8 @@ Unsaved text in the Scripts window is also kept and comes back at the next start
 | 3MF | Yes | Yes | One object per mesh, base colours, Z up and a named unit |
 | USD (`.usda`, `.usdz`) | Yes | Yes | Hierarchy, transforms, meshes with UVs, preview-surface materials; sublayers, references, payloads and variants are read; scene variants are written as a variant set |
 | USD binary (`.usdc`) | Yes | No | |
-| Alembic (`.abc`) | Yes | Yes | Export samples every frame of the playback range for animated scenes. Import reads the first frame only |
+| Alembic (`.abc`) | Yes | Yes | Export samples every frame of the playback range for animated scenes. Import keeps the animation: moving meshes play on the timeline and moving objects get keys |
+| MaterialX (`.mtlx`) | Yes | No | Materials only (see [Materials](#materials)) |
 
 **File ▸ Exchange Settings** sets the **Up axis** (From the file, Y up, Z up) and the **File unit**
 (metres, centimetres, millimetres, inches) used when reading and writing.
@@ -1372,8 +1747,9 @@ Quick Scripts strip.
 
 ### The Quick Bar
 
-Any command can be a button on the **Quick Bar**: tick it in Preferences ▸ Quick Bar, or right-click
-a button and choose Remove from the Quick Bar.
+Any command can be a button on the **Quick Bar**, shown with its icon from the suite's set: tick
+it in Preferences ▸ Quick Bar, or right-click a brush button to add it. Right-click a Quick Bar
+button and choose Remove from the Quick Bar to take it away.
 
 ### Plugins
 
@@ -1439,6 +1815,7 @@ Other programs and agents can drive ModelCraft:
   Subdivide Smooth Cages on the GPU.
 - **Snapping and brushes**: the move, rotate and scale snapping steps, and the brush size.
 - **Quick Bar**: tick the commands that get a button.
+- **Radial Menus**: the slices of each radial menu ring.
 
 ### Keyboard shortcuts
 
