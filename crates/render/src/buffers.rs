@@ -365,7 +365,7 @@ mod tests {
             for per in [1.0f32, 100.0, 1000.0, 39.37] {
                 let step = grid_step(wpp, per);
                 let px = step / wpp;
-                assert!(px >= GRID_MIN_PX * 0.999 && px < GRID_MAX_PX * 1.001, "{wpp} {per}: {px} px");
+                assert!((GRID_MIN_PX * 0.999..GRID_MAX_PX * 1.001).contains(&px), "{wpp} {per}: {px} px");
                 let units = step * per;
                 let k = units.log10();
                 assert!((k - k.round()).abs() < 1e-3, "a power of ten in the unit: {units}");
