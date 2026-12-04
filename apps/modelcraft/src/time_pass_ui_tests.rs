@@ -257,10 +257,18 @@ fn play_backwards_and_stop_return_to_where_playback_started() {
     h.state_mut().doc.set_frame(9.0);
     press(&mut h, Role::Button, "Pause", Key::Enter);
     assert_eq!(frame(&h), 9.0, "Pause leaves the playhead where it is");
-    // The palette and the default keys reach the same commands.
-    palette(&mut h, "Play Backwards");
-    assert!(h.state().anim.playback.backwards() && h.state().anim.playback.playing);
-    palette(&mut h, "Stop");
+    // The palette reaches the same commands (stepping: a playing timeline never rests).
+    for (text, playing) in [("Play Backwards", true), ("Stop", false)] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+        h.step();
+        h.event(egui::Event::Text(text.to_string()));
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        h.step();
+        assert_eq!(h.state().anim.playback.playing, playing, "{text}");
+    }
+    assert!(h.state().anim.playback.backwards());
     assert_eq!(frame(&h), 9.0);
 }
 
