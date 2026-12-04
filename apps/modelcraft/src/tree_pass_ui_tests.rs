@@ -120,7 +120,7 @@ fn f2_renames_in_the_row_and_escape_keeps_the_name() {
 #[test]
 fn the_columns_have_a_named_header_and_a_drag_down_a_column_is_one_undo_step() {
     let (mut h, ids) = three();
-    for name in ["Visible", "Locked", "Reference only", "In renders"] {
+    for name in ["Visible column", "Locked column", "Reference only column", "In renders column"] {
         h.get_by_role_and_label(Role::ColumnHeader, name);
     }
     let steps = h.state().doc.undo.len();

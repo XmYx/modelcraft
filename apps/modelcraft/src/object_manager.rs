@@ -66,13 +66,14 @@ impl Op {
             Op::MoveUnderPrevious => "edit.tree_move_under_previous",
         }
     }
-    /// Default key binding: the tree moves take Alt with the arrows.
-    pub fn default_binding(self) -> Option<&'static str> {
+    /// The tree moves' keys, taken only while a row of the Scene panel has the focus (Alt with
+    /// the arrows also nudges keys in the Key Sheet and Curve Editor, so it is not bound app-wide).
+    pub fn tree_key(self) -> Option<(egui::Key, &'static str)> {
         Some(match self {
-            Op::MoveUp => "Alt+ArrowUp",
-            Op::MoveDown => "Alt+ArrowDown",
-            Op::MoveOut => "Alt+ArrowLeft",
-            Op::MoveUnderPrevious => "Alt+ArrowRight",
+            Op::MoveUp => (egui::Key::ArrowUp, "Alt+Up"),
+            Op::MoveDown => (egui::Key::ArrowDown, "Alt+Down"),
+            Op::MoveOut => (egui::Key::ArrowLeft, "Alt+Left"),
+            Op::MoveUnderPrevious => (egui::Key::ArrowRight, "Alt+Right"),
             _ => return None,
         })
     }
@@ -114,9 +115,6 @@ pub struct State {
     /// Give the focus to the tag part at this index of an object's row (the index past its tags
     /// is the Add Tag button).
     pub tag_focus: Option<(ObjectId, usize)>,
-    /// The tag part that had the focus, and the frame it had it in (Alt+Left and Alt+Right move
-    /// a focused tag instead of the row).
-    pub focused_tag: Option<(ObjectId, modelcraft_engine::scene::TagKind, u64)>,
     /// The tag Copy Tag or Cut Tag took.
     pub tag_clipboard: Option<Tag>,
 }
@@ -168,14 +166,6 @@ pub fn run(app: &mut ModelApp, op: Op) {
                 let template = !all(|o| o.template);
                 app.run(Command::SetTemplate { ids: sel, template });
             }
-        }
-        Op::MoveOut | Op::MoveUnderPrevious
-            if let Some((id, kind, frame)) = app.objects.focused_tag
-                && frame + 1 >= app.frames =>
-        {
-            // On a focused tag, Alt+Left and Alt+Right move the tag along its row.
-            let by = if op == Op::MoveOut { -1 } else { 1 };
-            crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Move(by));
         }
         Op::MoveUp | Op::MoveDown | Op::MoveOut | Op::MoveUnderPrevious => {
             let Some(id) = app.active() else {
@@ -359,6 +349,8 @@ enum Nav {
     Left,
     /// Right: open the row, or go to its first child.
     Right,
+    /// Alt with an arrow: a tree move of the row.
+    Move(Op),
 }
 
 /// The name field of a row being renamed. Enter or a click elsewhere keeps the name, Escape drops
@@ -387,7 +379,6 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::tree_menu::menu_row(app, ui);
     let ctx = ui.ctx().clone();
     app.objects.tree_pass = ctx.cumulative_pass_nr();
-    app.objects.focused_tag = None;
     let order = app.doc.scene.tree_order();
     if order.is_empty() {
         ui.label(RichText::new(tl!("The scene is empty. Add a shape from the Create menu or the command palette.")).color(theme::text_dim()));
@@ -565,8 +556,11 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     tag_act = Some((*id, None, crate::tag_column::Act::Paste));
                 }
                 let pressed = ui.input_mut(|i| {
-                    // egui ignores extra Shift and Alt when matching, so the Shift keys go first.
-                    if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
+                    // egui ignores extra Shift and Alt when matching, so the Alt and Shift keys go
+                    // first.
+                    if let Some(op) = MOVES.into_iter().find(|op| op.tree_key().is_some_and(|(k, _)| key(i, egui::Modifiers::ALT, k))) {
+                        Some(Nav::Move(op))
+                    } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
                         Some(Nav::Step(-1, true))
                     } else if key(i, egui::Modifiers::SHIFT, egui::Key::ArrowDown) {
                         Some(Nav::Step(1, true))
@@ -614,7 +608,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     }
                 });
                 for op in MOVES {
-                    let chord = Action::Objects(op).shortcut_text(app);
+                    let chord = op.tree_key().map(|(_, text)| text).unwrap_or_default();
                     if ui.add(egui::Button::new(op.label()).shortcut_text(chord)).clicked() {
                         app.select_only(*id);
                         run(app, op);
@@ -701,18 +695,31 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
         };
         let row = rows[index];
         match key {
+            Nav::Move(op) => {
+                if !app.selection.contains(&row.id) {
+                    app.select_only(row.id);
+                }
+                run(app, op);
+            }
             Nav::Step(dir, extend) => {
                 let next = (index as i32 + dir).clamp(0, rows.len() as i32 - 1) as usize;
                 focus_row(app, ui, next, extend);
             }
-            Nav::Left if row.parent && row.open => crate::tree_rows::set_open(app, row.id, false, false),
+            // egui moves the focus on an arrow key too; the row takes it back.
+            Nav::Left if row.parent && row.open => {
+                crate::tree_rows::set_open(app, row.id, false, false);
+                app.tree_focus = Some(row.id);
+            }
             Nav::Left => {
                 let parent = app.doc.scene.get(row.id).and_then(|o| o.parent);
                 if let Some(at) = parent.and_then(|p| rows.iter().position(|r| r.id == p)) {
                     focus_row(app, ui, at, false);
                 }
             }
-            Nav::Right if row.parent && !row.open => crate::tree_rows::set_open(app, row.id, true, false),
+            Nav::Right if row.parent && !row.open => {
+                crate::tree_rows::set_open(app, row.id, true, false);
+                app.tree_focus = Some(row.id);
+            }
             // Right walks from the name into the row's tags; Down reaches the children.
             Nav::Right if app.doc.scene.get(row.id).is_some_and(|o| !o.tags.is_empty()) => app.objects.tag_focus = Some((row.id, 0)),
             Nav::Right => {

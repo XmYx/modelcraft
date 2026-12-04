@@ -920,7 +920,6 @@ impl Action {
             Paint(o) => return o.default_binding(),
             MatPaint(o) => return o.default_binding(),
             TexPaint(o) => return o.default_binding(),
-            Objects(o) => return o.default_binding(),
             _ => return None,
         })
     }

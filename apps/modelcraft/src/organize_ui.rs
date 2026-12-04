@@ -524,7 +524,11 @@ fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
 /// The Tags section: each stored tag as a block of its own, headed by its picture and the name
 /// the Scene panel gives it. The active tag's block is opened, ringed and scrolled to.
 fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    crate::theme::Section::new(tl!("Tags")).id_salt("tags-section").default_open(true).show(ui, |ui| {
+    // Open when the object has tags, and always when a tag was just made active from the row.
+    let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
+    let section = crate::theme::Section::new(tl!("Tags")).id_salt("tags-section").default_open(!obj.tags.is_empty());
+    let section = if wanted { section.open(Some(true)) } else { section };
+    section.show(ui, |ui| {
         if obj.tags.is_empty() {
             ui.label(
                 RichText::new(tl!("No tags. Add one here or with the plus at the end of the object's row in the Scene panel."))

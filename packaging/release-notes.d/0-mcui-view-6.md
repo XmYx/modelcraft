@@ -1,0 +1,1 @@
+- The grid is calmer and readable in both light and dark themes, and the toolbar's Axes and Pivot buttons show what is chosen.
