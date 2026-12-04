@@ -1,8 +1,8 @@
 //! The axis triad in a view's corner, as a navigation aid: each end of each axis is a small
 //! button that turns the view to look along that axis (from the right, left, top, bottom, front
-//! or back, flat), and the centre button returns to a perspective view. The buttons have names,
-//! take the keyboard focus (Tab) and run with Enter or Space, like any button; the pointer only
-//! has to click the coloured end.
+//! or back, flat), and the centre button returns to a perspective view. A drag that starts on the
+//! triad orbits the view. The buttons have names, take the keyboard focus (Tab) and run with Enter
+//! or Space, like any button; the pointer only has to click the coloured end.
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use glam::Vec3;
@@ -70,6 +70,9 @@ pub fn look_from(app: &mut ModelApp, i: usize, side: Side) {
     app.status = side.label();
 }
 
+/// The side of the square around the triad that a drag can start on.
+pub const TRIAD_SIZE: f32 = 64.0;
+
 /// Draw the triad of view `i` in the bottom left of `rect` and answer its buttons.
 pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     let o = rect.left_bottom() + Vec2::new(40.0, -40.0);
@@ -90,6 +93,12 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         })
         .collect();
     ends.sort_by(|a, b| a.2.total_cmp(&b.2));
+    // The drag area under the ends: a press that moves orbits, a click still reaches an end. It
+    // takes no keyboard focus (the ends and the view's arrow keys are the keyboard path).
+    let drag = ui.interact(Rect::from_center_size(o, Vec2::splat(TRIAD_SIZE)), egui::Id::unique(("nav-triad-drag", i)), Sense::DRAG);
+    if drag.hovered() || drag.dragged() {
+        painter.circle_filled(o, TRIAD_SIZE * 0.5, theme::widget_hover().gamma_multiply(0.5));
+    }
     let mut chosen = None;
     for (side, at, _) in &ends {
         let c = colour(*side);
@@ -129,6 +138,13 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     painter.circle_filled(o, 4.0, if r.hovered() || r.has_focus() { theme::accent() } else { theme::text_dim() });
     let centre = r.clicked();
     let _ = r.on_hover_text(name);
+    if drag.dragged() {
+        let d = drag.drag_delta();
+        if d != Vec2::ZERO {
+            app.active_view = i;
+            crate::viewport::orbit_view(app, i, d.x * 0.008, d.y * 0.008);
+        }
+    }
     if let Some(side) = chosen {
         app.active_view = i;
         look_from(app, i, side);

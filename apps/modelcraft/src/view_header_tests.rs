@@ -122,7 +122,11 @@ fn the_overlay_lists_the_numbers_and_the_grid_spacing_and_announces_politely() {
     h.run();
     h.run();
     let text = stats_text(&h).expect("overlay");
-    for part in ["Cube", "8 points", "6 polygons", "About ", "Grid spacing 0.5 m"] {
+    // The grid is adaptive: the readout is the spacing the view draws, a power of ten.
+    let step = h.state().views[0].grid_step;
+    assert!((step.log10() - step.log10().round()).abs() < 1e-3, "{step}");
+    let spacing = format!("Grid spacing {} m", format!("{step:.3}").trim_end_matches('0').trim_end_matches('.'));
+    for part in ["Cube", "8 points", "6 polygons", "About ", spacing.as_str()] {
         assert!(text.contains(part), "{part:?} in {text:?}");
     }
     let node = h.root().query_all(egui_kittest::kittest::by()).find(|n| n.accesskit_node().value().is_some_and(|l| l.contains("points"))).unwrap();
@@ -140,7 +144,9 @@ fn the_overlay_lists_the_numbers_and_the_grid_spacing_and_announces_politely() {
     h.state_mut().unit = crate::prefs_ui::Unit::Cm;
     h.run();
     h.run();
-    assert!(stats_text(&h).unwrap().contains("Grid spacing 50 cm"), "{:?}", stats_text(&h));
+    let cm = h.state().views[0].grid_step * 100.0;
+    let spacing = format!("Grid spacing {} cm", format!("{cm:.3}").trim_end_matches('0').trim_end_matches('.'));
+    assert!(stats_text(&h).unwrap().contains(&spacing), "{spacing:?} in {:?}", stats_text(&h));
     // The grid off takes the readout away.
     h.state_mut().views[0].options.grid = Some(false);
     h.run();

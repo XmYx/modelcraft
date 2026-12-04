@@ -10,7 +10,7 @@ use modelcraft_engine::mesh::PolyMesh;
 use modelcraft_engine::scene::pick::{self, Ray};
 use modelcraft_engine::scene::{DisplayMode, Object, ObjectId, ObjectKind, Scene, Step, StepOp};
 use modelcraft_engine::sculpt::{BrushKind, Dab};
-use modelcraft_render::buffers::{self, LineVertex};
+use modelcraft_render::buffers::LineVertex;
 use modelcraft_render::{Camera, ViewPreset};
 
 use crate::app::{ModelApp, NavPreset, SelectMode, Tool, Workspace};
@@ -280,24 +280,34 @@ fn keyboard_nav(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usi
     if !resp.has_focus() {
         return;
     }
-    let cam = &mut app.views[i].camera;
+    let step = 0.08;
+    let (mut orbit, mut pan, mut zoom) = (egui::Vec2::ZERO, egui::Vec2::ZERO, 1.0f32);
     ui.input(|inp| {
         let shift = inp.modifiers.shift;
-        let step = 0.08;
         for (k, dx, dy) in
             [(egui::Key::ArrowLeft, -1.0, 0.0), (egui::Key::ArrowRight, 1.0, 0.0), (egui::Key::ArrowUp, 0.0, 1.0), (egui::Key::ArrowDown, 0.0, -1.0)]
         {
             if inp.key_pressed(k) {
-                if shift { cam.pan(-dx * 0.05, dy * 0.05) } else { cam.orbit(dx * step, dy * step) }
+                if shift { pan += egui::vec2(-dx * 0.05, dy * 0.05) } else { orbit += egui::vec2(dx * step, dy * step) }
             }
         }
         if inp.key_pressed(egui::Key::Plus) || inp.key_pressed(egui::Key::Equals) {
-            cam.zoom(0.85);
+            zoom *= 0.85;
         }
         if inp.key_pressed(egui::Key::Minus) {
-            cam.zoom(1.0 / 0.85);
+            zoom /= 0.85;
         }
     });
+    if orbit != egui::Vec2::ZERO {
+        orbit_view(app, i, orbit.x, orbit.y);
+    }
+    let cam = &mut app.views[i].camera;
+    if pan != egui::Vec2::ZERO {
+        cam.pan(pan.x, pan.y);
+    }
+    if zoom != 1.0 {
+        cam.zoom(zoom);
+    }
 }
 
 fn navigate(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) {
@@ -311,13 +321,19 @@ fn navigate(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
             inp.pointer.button_down(egui::PointerButton::Secondary),
         )
     });
-    let cam = &mut app.views[i].camera;
     if resp.hovered() && scroll.abs() > 0.0 {
-        cam.zoom((-scroll * 0.002).exp());
+        let factor = (-scroll * 0.002).exp();
+        let cam = &mut app.views[i].camera;
+        let at = ui.input(|inp| inp.pointer.hover_pos()).filter(|p| app.zoom_to_pointer && rect.contains(*p));
+        match at.and_then(|p| cam.point_at_target_depth(ndc(rect, p), rect.aspect_ratio())) {
+            Some(point) => cam.zoom_at(factor, point),
+            None => cam.zoom(factor),
+        }
     }
     if !resp.dragged() {
         return;
     }
+    let cam = &mut app.views[i].camera;
     let d = resp.drag_delta();
     let (orbit, pan, zoom) = match app.nav {
         NavPreset::AltMouse => (alt && primary, (alt && middle) || (middle && !alt), alt && secondary),
@@ -325,12 +341,21 @@ fn navigate(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, 
         NavPreset::RightMouse => (secondary && !shift, (secondary && shift) || middle, false),
     };
     if orbit {
-        cam.orbit(d.x * 0.008, d.y * 0.008);
-        app.views[i].preset = if cam.projection == modelcraft_render::Projection::Perspective { ViewPreset::Perspective } else { app.views[i].preset };
+        orbit_view(app, i, d.x * 0.008, d.y * 0.008);
     } else if pan {
         cam.pan(d.x / rect.height(), d.y / rect.height());
     } else if zoom {
         cam.zoom((d.x - d.y).mul_add(-0.005, 0.0).exp());
+    }
+}
+
+/// Orbit view `i`. A flat side view that turns stops being that side: it becomes the free view,
+/// named by its projection ("Perspective" or "Orthographic").
+pub(crate) fn orbit_view(app: &mut ModelApp, i: usize, dx: f32, dy: f32) {
+    let Some(v) = app.views.get_mut(i) else { return };
+    v.camera.orbit(dx, dy);
+    if v.preset.is_flat() && (dx != 0.0 || dy != 0.0) {
+        v.preset = ViewPreset::Perspective;
     }
 }
 
@@ -971,7 +996,7 @@ fn render(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         items.push((part, None, app.doc.scene.world_matrix(part), WHITE));
     }
     let patches = crate::view_header::patches_of(app, i);
-    let mut lines = scene_lines(app, i);
+    let mut lines = scene_lines(app, i, rect);
     // ... and outlined between strokes.
     for (a, b, color) in crate::sculpt_bool_ui::outline(app, cam.eye()) {
         lines.extend(line(a, b, color));
@@ -1088,11 +1113,40 @@ fn line(a: Vec3, b: Vec3, c: [f32; 4]) -> [LineVertex; 2] {
 }
 
 /// Grid, wireframes of selected objects and cages, selected edges.
-fn scene_lines(app: &mut ModelApp, i: usize) -> Vec<LineVertex> {
-    let mut out = buffers::grid(20, 0.5, [0.24, 0.25, 0.27, 1.0], [0.34, 0.35, 0.38, 1.0]);
-    if app.views[i].preset == ViewPreset::Front || app.views[i].preset == ViewPreset::Right || !crate::view_header::grid_of(app, i) {
-        out.clear();
+/// The adaptive grid of view `i` (`rect` on screen): the ground in a perspective view, the plane
+/// facing the view in a flat one, spaced by a power of ten of the user's unit that keeps lines 8
+/// to 80 points apart; the spacing is kept in the view for the statistics.
+pub(crate) fn grid_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVertex> {
+    use modelcraft_render::buffers::{GridPlane, adaptive_grid, grid_step};
+    let v = app.views[i];
+    let cam = v.camera;
+    let plane = match v.preset {
+        ViewPreset::Front | ViewPreset::Back => GridPlane::FacingZ,
+        ViewPreset::Right | ViewPreset::Left => GridPlane::FacingX,
+        ViewPreset::Top | ViewPreset::Bottom | ViewPreset::Perspective => GridPlane::Ground,
+    };
+    let height = rect.height().max(1.0);
+    let wpp = cam.world_per_pixel(cam.target, height);
+    let step = grid_step(wpp, app.unit.per_metre());
+    app.views[i].grid_step = step;
+    if !crate::view_header::grid_of(app, i) {
+        return Vec::new();
     }
+    let perspective = cam.projection == modelcraft_render::Projection::Perspective;
+    // Enough lines to reach past the view's edges (and far towards the horizon in perspective).
+    let span = if perspective { cam.distance * 6.0 } else { wpp * rect.width().max(rect.height()) * 0.6 };
+    let half = (span / step).ceil().min(i32::MAX as f32) as i32 + 1;
+    // Between the view's background and the text colour, so the grid reads in both themes.
+    let bg = crate::theme::viewport_bg();
+    let text = crate::theme::text();
+    let ink = [text.r(), text.g(), text.b()].map(|c| f32::from(c) / 255.0);
+    let mix = |t: f32| [bg[0] + (ink[0] - bg[0]) * t, bg[1] + (ink[1] - bg[1]) * t, bg[2] + (ink[2] - bg[2]) * t, 1.0];
+    let (minor, major) = (mix(0.14), mix(0.3));
+    adaptive_grid(plane, cam.target.into(), step, half, perspective, minor, major)
+}
+
+fn scene_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVertex> {
+    let mut out = grid_lines(app, i, rect);
     if crate::view_header::shows(app, i, crate::view_header::Part::Bones) {
         for (a, b, color) in crate::rig_ui::bone_lines(app) {
             out.extend(line(a.into(), b.into(), color));

@@ -27,9 +27,6 @@ use crate::theme;
 /// Height of the header strip.
 pub const HEADER_H: f32 = 22.0;
 
-/// Spacing of the ground grid in metres (the grid has 20 cells each way).
-pub const GRID_SPACING_M: f32 = 0.5;
-
 /// Most camera objects a view's Camera menu lists.
 const MAX_CAMERAS_LISTED: usize = 64;
 
@@ -147,9 +144,9 @@ pub fn stats_lines(app: &mut ModelApp, i: usize) -> Vec<String> {
     // A mesh holds a position and about a dozen bytes of connectivity per point and polygon corner.
     let bytes = points * 12 + polygons * 4 * 12;
     out.push(crate::tlf!("About {size} of mesh data", size = size_text(bytes)));
-    if grid_of(app, i) && !matches!(app.views[i].preset, ViewPreset::Front | ViewPreset::Right) {
+    if grid_of(app, i) {
         let per = app.unit.per_metre();
-        out.push(crate::tlf!("Grid spacing {value}{unit}", value = number_text(GRID_SPACING_M * per), unit = app.unit.suffix()));
+        out.push(crate::tlf!("Grid spacing {value}{unit}", value = number_text(app.views[i].grid_step * per), unit = app.unit.suffix()));
     }
     out
 }
@@ -782,15 +779,9 @@ fn nav_button(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect, nav: Nav, v
     }
     app.active_view = i;
     let h = rect.height().max(1.0);
-    let v = &mut app.views[i];
     match nav {
-        Nav::Orbit => {
-            v.camera.orbit(d.x * 0.008, d.y * 0.008);
-            if v.camera.projection == Projection::Perspective {
-                v.preset = ViewPreset::Perspective;
-            }
-        }
-        Nav::Pan => v.camera.pan(d.x / h, d.y / h),
-        Nav::Zoom => v.camera.zoom((d.y * 0.01).exp()),
+        Nav::Orbit => crate::viewport::orbit_view(app, i, d.x * 0.008, d.y * 0.008),
+        Nav::Pan => app.views[i].camera.pan(d.x / h, d.y / h),
+        Nav::Zoom => app.views[i].camera.zoom((d.y * 0.01).exp()),
     }
 }
