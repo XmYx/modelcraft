@@ -437,8 +437,20 @@ fn the_animation_panel_is_a_dock_pane_that_follows_its_toggle() {
 fn the_key_sheet_toolbar_shapes_snaps_and_frames_keys_by_keyboard() {
     use modelcraft_engine::KeyRef;
     use modelcraft_engine::animation::{Interp, Tangent};
-    let mut h = keyed_cube();
+    // A window wide enough for the Curve Editor's whole toolbar (narrower, the rest is in More).
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(2400.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    h.run();
+    palette(&mut h, "Add Cube");
     let id = h.state().selection[0];
+    for frame in [0.0, 10.0] {
+        assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(frame), value: Some(frame) })));
+    }
+    h.run();
     h.state_mut().anim.open = true;
     h.run();
     h.run();
