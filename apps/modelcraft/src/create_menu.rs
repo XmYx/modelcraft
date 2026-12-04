@@ -124,11 +124,19 @@ pub fn workspace_actions(ws: Workspace) -> Vec<Action> {
         Workspace::Uv => {
             [UvAction::Editor, UvAction::MarkSeam, UvAction::ClearSeam, UvAction::Unwrap, UvAction::Relax, UvAction::Pack].map(Action::Uv).to_vec()
         }
-        Workspace::Animate => {
-            [AnimAction::PlayPause, AnimAction::PrevFrame, AnimAction::NextFrame, AnimAction::KeyTransform, AnimAction::AutoKey, AnimAction::TogglePanel]
-                .map(Action::Anim)
-                .to_vec()
-        }
+        // Playback, keying and the panel's toggle are on the transport under the view; the strip
+        // keeps the animation tools that have no button there.
+        Workspace::Animate => [
+            AnimAction::MotionPaths,
+            AnimAction::Ghosts,
+            AnimAction::EditMotionPath,
+            AnimAction::PoseLibrary,
+            AnimAction::CapturePreview,
+            AnimAction::CameraSequencer,
+            AnimAction::MakeClip,
+        ]
+        .map(Action::Anim)
+        .to_vec(),
         Workspace::Groom => [HairAction::Add, HairAction::ToggleGroom, HairAction::Regrow, HairAction::Bake].map(Action::Hair).to_vec(),
         _ => Vec::new(),
     }

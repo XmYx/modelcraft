@@ -441,11 +441,14 @@ mod theme;
 mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
+#[cfg(test)]
+mod time_pass_ui_tests;
 mod tool_hints;
 mod toolbar;
 mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
+mod transport;
 mod tree_menu;
 #[cfg(test)]
 mod tree_menu_tests;

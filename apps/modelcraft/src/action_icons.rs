@@ -55,6 +55,7 @@ pub fn icon(a: Action) -> Option<&'static str> {
         Anim(An::PrevKey) => "chevrons_left",
         Anim(An::NextKey) => "chevrons_right",
         Anim(An::TogglePanel) => "panels_top_left",
+        Anim(An::LoopPlayback) => "refresh",
         Subdivide => "grid_small",
         TransformDialog => "adjustments",
         Flip => "swap_vertical",

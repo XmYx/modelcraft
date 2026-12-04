@@ -650,6 +650,7 @@ impl ModelApp {
         self.language = p.language.clone().filter(|l| !l.is_empty());
         crate::i18n::set_language(self.language.as_deref());
         self.keymap = crate::keys::keymap(p.shortcuts);
+        self.time_bar.prefs = p.transport.cleaned();
     }
 
     /// Write changed preferences (debounced by craft-settings).
@@ -666,12 +667,14 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let transport = self.time_bar.prefs.clone();
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
         if let Some(store) = &mut self.prefs {
             store.update(|p| {
                 p.appearance = appearance;
+                p.transport = transport;
                 p.asset_folders = asset_folders;
                 p.keep_history = keep_history;
                 p.layouts = layouts;

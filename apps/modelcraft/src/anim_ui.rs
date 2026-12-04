@@ -140,6 +140,8 @@ pub enum AnimAction {
     CachedPlayback,
     ClearPlaybackCache,
     CameraSequencer,
+    LoopPlayback,
+    CycleLoopMode,
 }
 
 impl AnimAction {
@@ -171,6 +173,8 @@ impl AnimAction {
         AnimAction::CachedPlayback,
         AnimAction::ClearPlaybackCache,
         AnimAction::CameraSequencer,
+        AnimAction::LoopPlayback,
+        AnimAction::CycleLoopMode,
     ];
 
     pub fn label(self) -> String {
@@ -201,6 +205,8 @@ impl AnimAction {
             AnimAction::EditMotionPath => tl!("Edit Motion Path"),
             AnimAction::ExportPointCache => tl!("Export Point Cache…"),
             AnimAction::MakeClip => tl!("Make Clip from Selection"),
+            AnimAction::LoopPlayback => tl!("Loop Playback"),
+            AnimAction::CycleLoopMode => tl!("Cycle Playback Mode"),
         }
     }
 
@@ -232,6 +238,8 @@ impl AnimAction {
             AnimAction::EditMotionPath => "anim.edit_motion_path",
             AnimAction::ExportPointCache => "anim.export_point_cache",
             AnimAction::MakeClip => "anim.make_clip",
+            AnimAction::LoopPlayback => "anim.loop",
+            AnimAction::CycleLoopMode => "anim.cycle_loop_mode",
         }
     }
 
@@ -262,7 +270,9 @@ impl AnimAction {
             | AnimAction::MakeClip
             | AnimAction::CachedPlayback
             | AnimAction::ClearPlaybackCache
-            | AnimAction::CameraSequencer => return None,
+            | AnimAction::CameraSequencer
+            | AnimAction::LoopPlayback
+            | AnimAction::CycleLoopMode => return None,
         })
     }
 }
@@ -343,6 +353,18 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
                 None => app.status = tl!("No more keys in that direction"),
             }
         }
+        AnimAction::LoopPlayback => {
+            let mode = if app.anim.playback.mode == LoopMode::Once { LoopMode::Loop } else { LoopMode::Once };
+            set_mode(app, mode);
+        }
+        AnimAction::CycleLoopMode => {
+            let mode = match app.anim.playback.mode {
+                LoopMode::Once => LoopMode::Loop,
+                LoopMode::Loop => LoopMode::PingPong,
+                LoopMode::PingPong => LoopMode::Once,
+            };
+            set_mode(app, mode);
+        }
         AnimAction::FirstFrame => go_to(app, time.start),
         AnimAction::LastFrame => go_to(app, time.end),
         AnimAction::DeleteKeys => {
@@ -414,6 +436,12 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             }
         }
     }
+}
+
+/// Set the playback mode and say so.
+fn set_mode(app: &mut ModelApp, mode: LoopMode) {
+    app.anim.playback.mode = mode;
+    app.status = crate::tlf!("Playback mode: {mode}", mode = crate::transport::mode_label(mode));
 }
 
 /// Copy the selected keys of the active layer, with their interpolation and tangents.
@@ -641,7 +669,7 @@ fn set_name(ui: &egui::Ui, resp: &egui::Response, name: impl Into<String>) {
 
 /// A number field that commits once: while it is dragged the value is kept aside, and the new
 /// value is returned when the drag ends or a typed value is entered.
-fn number(ui: &mut egui::Ui, name: String, current: f64, speed: f64, range: Option<(f64, f64)>, decimals: usize) -> Option<f64> {
+pub(crate) fn number(ui: &mut egui::Ui, name: String, current: f64, speed: f64, range: Option<(f64, f64)>, decimals: usize) -> Option<f64> {
     let id = ui.scope_id().with(("anim-number", &name));
     let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(current);
     let mut dv = egui::DragValue::new(&mut v).speed(speed).max_decimals(decimals);
@@ -678,7 +706,7 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     egui::Panel::bottom("animation").resizable(true).default_size(250.0).min_size(130.0).show(ui, |ui| {
         crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
-        transport(app, ui);
+        options(app, ui);
         key_fields(app, ui);
         ui.separator();
         let rows = rows(app);
@@ -693,64 +721,11 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
-fn transport(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let time = app.doc.scene.anim.time;
-    let frame = app.doc.scene.anim.frame;
+/// The panel's own row: keying by attribute, cached playback, animation layers, the views and
+/// their zoom, and sound. Playback, the frame, the range, the rate and Auto-Key are the
+/// transport's, under the view (`transport.rs`).
+fn options(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        for a in [AnimAction::FirstFrame, AnimAction::PrevKey] {
-            if ui.button(a.label()).clicked() {
-                act(app, a);
-            }
-        }
-        let play = if app.anim.playback.playing { tl!("Pause") } else { tl!("Play") };
-        if ui.add(egui::Button::selectable(app.anim.playback.playing, play)).clicked() {
-            act(app, AnimAction::PlayPause);
-        }
-        for a in [AnimAction::NextKey, AnimAction::LastFrame] {
-            if ui.button(a.label()).clicked() {
-                act(app, a);
-            }
-        }
-        ui.separator();
-        ui.label(tl!("Frame"));
-        if let Some(f) = number(ui, tl!("Frame"), frame, 0.25, None, 2) {
-            go_to(app, f);
-        }
-        ui.label(tl!("Start"));
-        if let Some(s) = number(ui, tl!("Start"), time.start, 0.25, None, 0) {
-            app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(s), end: Some(time.end.max(s)), fps: None }));
-        }
-        ui.label(tl!("End"));
-        if let Some(e) = number(ui, tl!("End"), time.end, 0.25, None, 0) {
-            app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(time.start.min(e)), end: Some(e), fps: None }));
-        }
-        ui.label(tl!("Frames per second"));
-        if let Some(fps) = number(ui, tl!("Frames per second"), time.fps, 0.1, Some((1.0, 1000.0)), 3) {
-            app.run(Command::Anim(AnimCommand::SetTimeRange { start: None, end: None, fps: Some(fps) }));
-        }
-        let mode_label = |m: LoopMode| match m {
-            LoopMode::Once => tl!("Play once"),
-            LoopMode::Loop => tl!("Loop"),
-            LoopMode::PingPong => tl!("Back and forth"),
-        };
-        let combo = egui::ComboBox::from_id_salt("anim-loop").selected_text(mode_label(app.anim.playback.mode)).show_ui(ui, |ui| {
-            for m in [LoopMode::Once, LoopMode::Loop, LoopMode::PingPong] {
-                ui.selectable_value(&mut app.anim.playback.mode, m, mode_label(m));
-            }
-        });
-        set_name(ui, &combo.response, tl!("Playback mode"));
-        ui.separator();
-        let auto = app.doc.scene.anim.auto_key;
-        if ui
-            .add(egui::Button::selectable(auto, tl!("Auto-Key")))
-            .on_hover_text(tl!("Edits to transforms and animated values set keys at the current frame"))
-            .clicked()
-        {
-            act(app, AnimAction::AutoKey);
-        }
-        if ui.button(tl!("Key Transform")).clicked() {
-            act(app, AnimAction::KeyTransform);
-        }
         attribute_keying(app, ui);
         ui.separator();
         let mut cached = app.anim.cached;
