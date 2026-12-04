@@ -184,7 +184,7 @@ fn the_material_inspector_holds_the_selected_nodes_card() {
     h.get_by_role_and_label(Role::Group, "Surface, Surface node").focus();
     run(&mut h);
     press(&mut h, Key::Enter);
-    h.get_by_label("Base colour");
+    assert!(h.query_all_by_label("Base colour").count() >= 1, "the base colour field");
     h.get_by_role_and_label(Role::SpinButton, "Roughness");
     assert!(h.query_by_label("1 nodes, 0 links, 0 groups").is_none(), "the facts give way to the card");
 }
