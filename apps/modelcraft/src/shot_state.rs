@@ -122,6 +122,9 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
             app.anim.view = AnimView::Curves;
         }
         ShotState::RenderView => {
+            // The picture renders on the processor: the same everywhere, and clear of the GPU
+            // loader's crash under X11 picture runs (reported to the keeper).
+            app.render_view.device = crate::render_view::Device::Cpu;
             if !app.render_view.open {
                 app.act(ctx, Action::RenderView);
             }
