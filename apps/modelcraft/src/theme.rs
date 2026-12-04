@@ -268,8 +268,19 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// How much of its kind's colour a node header takes over the node surface.
 pub const HEADER_SHARE: f32 = 1.0 / 3.0;
 
+/// How far a kind's data colour is moved toward the dim text before a node uses it: the theme's
+/// data colours are saturated for charts, and a third of a raw one still shouts on a header.
+pub const SOFTEN: f32 = 0.4;
+
+/// `mark` softened toward the theme's `dim` text, as the scene tree's kind badges are softer than
+/// the raw data colours.
+pub fn soften(mark: Color32, dim: Color32) -> Color32 {
+    mix(mark, dim, SOFTEN)
+}
+
 /// A node header's fill: the node `surface` with [`HEADER_SHARE`] of `mark` (its category's or
-/// its own colour) mixed in, so kinds stay told apart without shouting next to the flat chrome.
+/// its own colour, [`soften`]ed) mixed in, so kinds stay told apart without shouting next to the
+/// flat chrome.
 /// Where text in any of `inks` would fall under 4.5:1 on it, less of `mark` is taken.
 pub fn header_fill(surface: Color32, mark: Color32, inks: &[Color32]) -> Color32 {
     let mut t = HEADER_SHARE;
@@ -283,15 +294,14 @@ pub fn header_fill(surface: Color32, mark: Color32, inks: &[Color32]) -> Color32
     surface
 }
 
-/// A socket's colour on a node: `mark` softened toward the dim text, as the scene tree's kind
-/// badges are softer than the raw data colours, then kept at 3:1 against the `node` it sits on.
+/// A socket's colour on a node: `mark` [`soften`]ed, then kept at 3:1 against the `node` it sits on.
 /// The socket's shape tells the type too, so nothing rests on colour alone.
 pub fn socket_colour(mark: Color32, dim: Color32, node: Color32) -> Color32 {
     let rgba = |c: Color32| {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         Rgba([r, g, b, a])
     };
-    color(craft_theme::ensure_contrast(rgba(mix(mark, dim, 0.3)), rgba(node), 3.0))
+    color(craft_theme::ensure_contrast(rgba(soften(mark, dim)), rgba(node), 3.0))
 }
 
 /// [`socket_colour`] for the theme shown now.
@@ -605,7 +615,8 @@ mod tests {
             let inks = [v.strong_text_color(), p.text_dim];
             let own = (1..=8).filter_map(crate::node_editor::swatch);
             let mut heads = Vec::new();
-            for (k, mark) in p.data.iter().copied().chain(own).enumerate() {
+            for (k, raw) in p.data.iter().copied().chain(own).enumerate() {
+                let mark = soften(raw, p.text_dim);
                 let head = header_fill(node, mark, &inks);
                 for ink in inks {
                     assert!(contrast(ink, head) >= 4.5, "{mode:?} mark {k}: text {ink:?} on header {head:?}: {}", contrast(ink, head));
@@ -615,7 +626,7 @@ mod tests {
                     let (h, s, m) = (f32::from(h), f32::from(s), f32::from(m));
                     assert!((h - s).abs() <= (m - s).abs() * HEADER_SHARE + 1.0, "{mode:?} mark {k}: header {head:?} is louder than a third of {mark:?}");
                 }
-                let socket = socket_colour(mark, p.text_dim, node);
+                let socket = socket_colour(raw, p.text_dim, node);
                 assert!(contrast(socket, node) >= 2.95, "{mode:?} mark {k}: socket {socket:?} on the node: {}", contrast(socket, node));
                 if k < 6 {
                     heads.push(head);

@@ -658,10 +658,14 @@ fn mark(n: &NodeInfo) -> Option<Color32> {
     swatch(n.colour).or_else(|| n.category.as_ref().map(|c| crate::theme::data(c.colour)))
 }
 
-/// A header (and overview box) fill for `mark`: muted on the node surface, its title and kind
-/// text still at 4.5:1.
+/// A header (and overview box) fill for `mark`: softened, a third of it on the node surface, its
+/// title and kind text still at 4.5:1.
 fn head_fill(visuals: &egui::Visuals, mark: Color32) -> Color32 {
-    crate::theme::header_fill(visuals.widgets.noninteractive.bg_fill, mark, &[visuals.strong_text_color(), crate::theme::text_dim()])
+    crate::theme::header_fill(
+        visuals.widgets.noninteractive.bg_fill,
+        crate::theme::soften(mark, crate::theme::text_dim()),
+        &[visuals.strong_text_color(), crate::theme::text_dim()],
+    )
 }
 
 /// A number as a node shows it: at most three decimals, no trailing zeros.
