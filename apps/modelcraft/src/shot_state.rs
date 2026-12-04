@@ -29,9 +29,11 @@ pub enum ShotState {
     Clips,
     MotionPath,
     CameraSequencer,
+    TransportMore,
+    PlayBackwards,
 }
 
-pub const ALL: [ShotState; 17] = [
+pub const ALL: [ShotState; 19] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -49,6 +51,8 @@ pub const ALL: [ShotState; 17] = [
     ShotState::Clips,
     ShotState::MotionPath,
     ShotState::CameraSequencer,
+    ShotState::TransportMore,
+    ShotState::PlayBackwards,
 ];
 
 impl ShotState {
@@ -71,6 +75,8 @@ impl ShotState {
             ShotState::Clips => "clips",
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
+            ShotState::TransportMore => "transport-more",
+            ShotState::PlayBackwards => "play-backwards",
         }
     }
 
@@ -85,6 +91,12 @@ impl ShotState {
 /// Open the state's window or panel, as its menu item would.
 pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
     match s {
+        ShotState::TransportMore => app.time_bar.open_more = true,
+        ShotState::PlayBackwards => {
+            app.run(modelcraft_engine::Command::Anim(modelcraft_engine::AnimCommand::SetAutoKey { on: true }));
+            app.doc.set_frame(60.0);
+            crate::anim_ui::act(app, crate::anim_ui::AnimAction::PlayBackwards);
+        }
         ShotState::Timeline => {
             app.anim.open = true;
             app.anim.view = AnimView::Sheet;

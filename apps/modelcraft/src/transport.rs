@@ -384,6 +384,9 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
             cache_entries(app, ui);
         });
+        if app.time_bar.open_more {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&r.response));
+        }
         set_name(ui, &r.response, tl!("More time controls"));
         r.response.on_hover_text(tl!("Cached playback, and the time controls that do not fit on the bar"));
     });
