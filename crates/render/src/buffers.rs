@@ -243,9 +243,153 @@ pub fn grid(lines: i32, step: f32, minor: [f32; 4], major: [f32; 4]) -> Vec<Line
     out
 }
 
+/// The closest and the widest an adaptive grid's lines are drawn apart, in pixels.
+pub const GRID_MIN_PX: f32 = 8.0;
+pub const GRID_MAX_PX: f32 = 80.0;
+
+/// Most lines an adaptive grid draws each way from its centre: a measured bound (a 4K view at
+/// the closest spacing has fewer than 3840 / 8 / 2 = 240 lines each way), so the work per frame
+/// is capped whatever the camera does.
+pub const GRID_MAX_HALF_LINES: i32 = 250;
+
+/// Pieces each grid line is cut into, so it can fade towards the horizon.
+const GRID_PIECES: i32 = 8;
+
+/// The spacing of an adaptive grid in metres: the power of ten in the user's unit (`per_metre`
+/// units in a metre) that puts lines at least [`GRID_MIN_PX`] apart, and so below
+/// [`GRID_MAX_PX`], where one pixel spans `world_per_px` metres.
+pub fn grid_step(world_per_px: f32, per_metre: f32) -> f32 {
+    let (wpp, per) = (world_per_px.abs(), per_metre.abs());
+    if !(wpp.is_finite() && wpp > 0.0 && per.is_finite() && per > 0.0) {
+        return 1.0;
+    }
+    // In units, the smallest spacing that is GRID_MIN_PX on screen; rounded up to a power of ten.
+    let k = (GRID_MIN_PX * wpp * per).log10().ceil().clamp(-6.0, 6.0);
+    10f32.powf(k) / per
+}
+
+/// Which plane a grid lies in, by the axis it faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridPlane {
+    /// The ground (X and Z), facing Y.
+    Ground,
+    /// X and Y, facing Z (front and back views).
+    FacingZ,
+    /// Y and Z, facing X (right and left views).
+    FacingX,
+}
+
+/// An adaptive grid: lines `step` apart around `centre` (snapped to the major lines), every tenth
+/// line in `major`, `half_lines` lines each way (capped at [`GRID_MAX_HALF_LINES`]). With `fade`,
+/// the lines fade out towards the edge (a perspective view's horizon). The two axis lines through
+/// the origin that lie in the plane keep their axis colours.
+pub fn adaptive_grid(plane: GridPlane, centre: [f32; 3], step: f32, half_lines: i32, fade: bool, minor: [f32; 4], major: [f32; 4]) -> Vec<LineVertex> {
+    if !(step.is_finite() && step > 0.0) || centre.iter().any(|c| !c.is_finite()) {
+        return Vec::new();
+    }
+    let n = half_lines.clamp(1, GRID_MAX_HALF_LINES);
+    // The plane's two axes (u, v) as indices into a position, and the axis colours of their lines.
+    let red = [0.86, 0.30, 0.30, 1.0];
+    let green = [0.42, 0.78, 0.36, 1.0];
+    let blue = [0.30, 0.50, 0.92, 1.0];
+    let (u, v, u_colour, v_colour) = match plane {
+        GridPlane::Ground => (0usize, 2usize, red, blue),
+        GridPlane::FacingZ => (0, 1, red, green),
+        GridPlane::FacingX => (2, 1, blue, green),
+    };
+    let major_step = step * 10.0;
+    let snap = |c: f32| (c / major_step).round() * major_step;
+    let (cu, cv) = (snap(centre[u]), snap(centre[v]));
+    let ext = n as f32 * step;
+    let at = |a: f32, b: f32| {
+        let mut p = [0.0f32; 3];
+        p[u] = a;
+        p[v] = b;
+        p
+    };
+    let alpha = |a: f32, b: f32| -> f32 {
+        if !fade {
+            return 1.0;
+        }
+        let r = ((a - cu).powi(2) + (b - cv).powi(2)).sqrt() / ext;
+        (1.0 - r * r).clamp(0.0, 1.0)
+    };
+    let pieces = if fade { GRID_PIECES } else { 1 };
+    let mut out = Vec::with_capacity(((2 * n as usize + 1) * 2 * pieces as usize + 2) * 2);
+    let push_line = |out: &mut Vec<LineVertex>, from: (f32, f32), to: (f32, f32), colour: [f32; 4]| {
+        for k in 0..pieces {
+            let (t0, t1) = (k as f32 / pieces as f32, (k + 1) as f32 / pieces as f32);
+            let a = (from.0 + (to.0 - from.0) * t0, from.1 + (to.1 - from.1) * t0);
+            let b = (from.0 + (to.0 - from.0) * t1, from.1 + (to.1 - from.1) * t1);
+            let (ca, cb) = (alpha(a.0, a.1), alpha(b.0, b.1));
+            if ca <= 0.0 && cb <= 0.0 {
+                continue;
+            }
+            out.push(LineVertex { pos: at(a.0, a.1), color: [colour[0], colour[1], colour[2], colour[3] * ca] });
+            out.push(LineVertex { pos: at(b.0, b.1), color: [colour[0], colour[1], colour[2], colour[3] * cb] });
+        }
+    };
+    for i in -n..=n {
+        let (lu, lv) = (cu + i as f32 * step, cv + i as f32 * step);
+        // Lines are counted from the world's origin, so the strong ones stay put while panning.
+        let strong = |c: f32| ((c / step).round() as i64).rem_euclid(10) == 0;
+        let on_axis = |c: f32| (c / step).round() as i64 == 0;
+        let colour_u = if on_axis(lu) {
+            v_colour
+        } else if strong(lu) {
+            major
+        } else {
+            minor
+        };
+        let colour_v = if on_axis(lv) {
+            u_colour
+        } else if strong(lv) {
+            major
+        } else {
+            minor
+        };
+        // A line of constant u runs along v (the v axis when u is 0), and the other way round.
+        push_line(&mut out, (lu, cv - ext), (lu, cv + ext), colour_u);
+        push_line(&mut out, (cu - ext, lv), (cu + ext, lv), colour_v);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grid_step_keeps_lines_between_8_and_80_pixels_apart() {
+        for wpp in [1e-5f32, 3e-4, 0.001, 0.0123, 0.05, 0.9, 7.0] {
+            for per in [1.0f32, 100.0, 1000.0, 39.37] {
+                let step = grid_step(wpp, per);
+                let px = step / wpp;
+                assert!((GRID_MIN_PX * 0.999..GRID_MAX_PX * 1.001).contains(&px), "{wpp} {per}: {px} px");
+                let units = step * per;
+                let k = units.log10();
+                assert!((k - k.round()).abs() < 1e-3, "a power of ten in the unit: {units}");
+            }
+        }
+        assert_eq!(grid_step(f32::NAN, 1.0), 1.0);
+        assert_eq!(grid_step(0.01, 0.0), 1.0);
+    }
+
+    #[test]
+    fn the_adaptive_grid_is_bounded_and_keeps_its_axis_colours() {
+        let red = [0.86, 0.30, 0.30, 1.0];
+        let g = adaptive_grid(GridPlane::Ground, [0.0; 3], 0.1, 1_000_000, false, [0.2; 4], [0.4; 4]);
+        assert_eq!(g.len(), ((2 * GRID_MAX_HALF_LINES + 1) * 2 * 2) as usize, "capped at the measured bound");
+        // The X axis (z = 0) is red and lies in the ground.
+        assert!(g.chunks(2).any(|l| l[0].color == red && l[0].pos[2] == 0.0 && l[1].pos[2] == 0.0 && l[0].pos[1] == 0.0));
+        // A front grid stands in X and Y.
+        let f = adaptive_grid(GridPlane::FacingZ, [0.0; 3], 1.0, 5, false, [0.2; 4], [0.4; 4]);
+        assert!(f.iter().all(|v| v.pos[2] == 0.0));
+        // Fading leaves the far ends transparent, the middle opaque.
+        let p = adaptive_grid(GridPlane::Ground, [0.0; 3], 1.0, 10, true, [0.2; 4], [0.4; 4]);
+        assert!(p.iter().any(|v| v.color[3] > 0.9) && p.iter().all(|v| v.color[3] <= 1.0));
+        assert!(adaptive_grid(GridPlane::Ground, [f32::NAN; 3], 1.0, 10, false, [0.2; 4], [0.4; 4]).is_empty());
+    }
 
     #[test]
     fn large_meshes_built_on_several_cores_equal_the_one_core_result() {

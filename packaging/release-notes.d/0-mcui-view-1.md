@@ -1,0 +1,3 @@
+- The toolbar is the same in every workspace: the Object, Vertex, Edge and Face modes are always there (in Sculpt they are greyed out and say why), with the transform tools, Snap and Add next to them.
+- A tool rail at the left edge holds the modes, the transform tools and the tools of the workspace (Extrude, Bevel, Loop Cut, the knife, Polygon Pen and Measure; the paint brushes in Paint). View ▸ Tool Rail hides it.
+- The grave key (`) switches between Object mode and the component mode you used last; the view's right-click menu and the radial menu offer the four modes too, and the status bar names the current mode.
