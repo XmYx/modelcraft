@@ -169,8 +169,11 @@ fn the_render_view_renders_only_the_region_and_redraws_exposure_and_view_without
     assert!(near(h.state().doc.scene.render.region.unwrap(), [0.05, 0.05, 0.2, 0.3]));
     wait_until_done(&mut h);
     h.get_by_role_and_label(Role::Button, "Clear Region").click();
-    h.run();
+    // Clearing the region starts a whole-picture render, whose repaint requests `run` would wait
+    // out (and give up on when the render takes more than a few frames): `step`, as above.
+    h.step();
     assert_eq!(h.state().doc.scene.render.region, None);
+    wait_until_done(&mut h);
 }
 
 #[test]
