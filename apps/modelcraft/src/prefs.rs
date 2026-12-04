@@ -35,6 +35,8 @@ pub struct Prefs {
     pub show_patches: bool,
     /// The tool rail at the window's left edge.
     pub tool_rail: bool,
+    /// The mouse wheel zooms towards the pointer.
+    pub zoom_to_pointer: bool,
     /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
     pub gpu_subdivision: bool,
     pub unit: crate::prefs_ui::Unit,
@@ -71,6 +73,7 @@ impl Default for Prefs {
             show_wire: true,
             show_patches: false,
             tool_rail: true,
+            zoom_to_pointer: true,
             gpu_subdivision: true,
             unit: Default::default(),
             language: None,

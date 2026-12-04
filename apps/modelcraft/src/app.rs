@@ -138,6 +138,8 @@ pub struct View {
     pub preset: ViewPreset,
     /// What the view's header menus changed for this view only.
     pub options: crate::view_header::ViewOptions,
+    /// The adaptive grid's spacing in metres, as last drawn (the statistics show it).
+    pub grid_step: f32,
 }
 
 /// Parameters of the modeling operations, edited in the tool options bar.
@@ -292,6 +294,8 @@ pub struct ModelApp {
     /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
     /// the preferences.
     pub tool_rail: bool,
+    /// The mouse wheel zooms towards the point under the pointer (else the view's centre).
+    pub zoom_to_pointer: bool,
     /// The component mode used last, where Switch Between Object and Component Mode goes from
     /// Object.
     pub last_component: SelectMode,
@@ -446,10 +450,10 @@ impl ModelApp {
         let shown = look.shown();
         crate::theme::apply(ctx, &shown);
         let views = [
-            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default() },
-            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default() },
+            View { camera: Camera::default(), preset: ViewPreset::Perspective, options: Default::default(), grid_step: 1.0 },
+            View { camera: Camera::preset(ViewPreset::Front), preset: ViewPreset::Front, options: Default::default(), grid_step: 1.0 },
+            View { camera: Camera::preset(ViewPreset::Right), preset: ViewPreset::Right, options: Default::default(), grid_step: 1.0 },
+            View { camera: Camera::preset(ViewPreset::Top), preset: ViewPreset::Top, options: Default::default(), grid_step: 1.0 },
         ];
         let mut app = ModelApp {
             doc: Document::new(),
@@ -529,6 +533,7 @@ impl ModelApp {
             node_panes: Default::default(),
             icon_palettes: false,
             tool_rail: true,
+            zoom_to_pointer: true,
             last_component: SelectMode::Face,
             view_extras: Default::default(),
             time_bar: Default::default(),
@@ -671,6 +676,7 @@ impl ModelApp {
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
         self.tool_rail = p.tool_rail;
+        self.zoom_to_pointer = p.zoom_to_pointer;
         self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
@@ -692,7 +698,7 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
-        let tool_rail = self.tool_rail;
+        let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
         let node_inspector_width = self.node_panes.inspector_width;
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
@@ -711,6 +717,7 @@ impl ModelApp {
                 p.show_wire = wire;
                 p.show_patches = patches;
                 p.tool_rail = tool_rail;
+                p.zoom_to_pointer = zoom_to_pointer;
                 p.gpu_subdivision = gpu_subdivision;
                 p.node_inspector_width = node_inspector_width;
                 p.unit = unit;
