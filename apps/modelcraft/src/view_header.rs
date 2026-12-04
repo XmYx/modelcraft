@@ -385,7 +385,8 @@ impl ViewCmd {
 
     pub fn default_binding(self) -> Option<&'static str> {
         Some(match self {
-            // Function keys: Alt with a digit is taken by the suite's menu-bar keys.
+            // Function keys: Alt with a digit (as the view presets use) did not reach these
+            // commands in the app's tests.
             ViewCmd::ToggleProjection => "F5",
             ViewCmd::Shade(DisplayMode::Smooth) => "Shift+F1",
             ViewCmd::Shade(DisplayMode::Flat) => "Shift+F2",
