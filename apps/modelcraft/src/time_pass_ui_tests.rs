@@ -573,3 +573,36 @@ fn the_rulers_label_has_its_own_column() {
     let layers = h.get_by_role_and_label(Role::Button, "Add Layer").rect();
     assert!(ruler.left() >= layers.right() + 150.0, "the ruler at {} leaves a label column after the layers strip ending at {}", ruler.left(), layers.right());
 }
+
+/// The app in a window of `w` by `h` points, after a few passes.
+fn window(w: f32, h: f32) -> Harness<'static, ModelApp> {
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(w, h))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    for _ in 0..4 {
+        h.run();
+    }
+    h
+}
+
+#[test]
+fn the_scene_range_is_on_the_bar_at_a_common_window_and_in_more_when_narrow() {
+    // 1600 points: the range at the slider's ends, the slider at least 240 points.
+    let h = window(1600.0, 1000.0);
+    let slider = h.get_by_role_and_label(Role::Slider, "Frame slider").rect();
+    let start = h.get_by_role_and_label(Role::SpinButton, "Range start").rect();
+    let end = h.get_by_role_and_label(Role::SpinButton, "Range end").rect();
+    assert!(start.right() <= slider.left() + 1.0 && end.left() >= slider.right() - 1.0, "{start:?} {slider:?} {end:?}");
+    assert!(slider.width() >= 235.0, "the slider is {} wide", slider.width());
+    // Stop keeps its name and role whatever it looks like.
+    h.get_by_role_and_label(Role::Button, "Stop Playback");
+    // 1000 points: the range is in More, reached by keyboard.
+    let mut h = window(1000.0, 760.0);
+    assert!(h.query_by_label("Range start").is_none(), "the range left a narrow bar");
+    press(&mut h, Role::Button, "More time controls", Key::Enter);
+    h.get_by_role_and_label(Role::SpinButton, "Range start");
+    h.get_by_role_and_label(Role::SpinButton, "Range end");
+}
