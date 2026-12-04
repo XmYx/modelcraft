@@ -38,6 +38,18 @@ fn graph_of(h: &Harness<'static, ModelApp>, id: ObjectId) -> Option<Graph> {
     h.state().doc.scene.get(id).and_then(|o| o.material.graph.as_ref().map(|g| (**g).clone()))
 }
 
+/// Press `key` on a menu row (an action row's name ends in its shortcut slot, here empty).
+fn press_row(h: &mut Harness<'static, ModelApp>, name: &str, key: Key) {
+    h.query_all(egui_kittest::kittest::by().role(Role::Button))
+        .find(|n| n.accesskit_node().label().is_some_and(|l| l.trim() == name))
+        .unwrap_or_else(|| panic!("a menu row {name}"))
+        .focus();
+    h.run();
+    h.key_press(key);
+    h.run();
+    h.run();
+}
+
 fn press(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, key: Key) {
     h.get_by_role_and_label(role, name).focus();
     h.run();
@@ -72,7 +84,7 @@ fn a_plain_material_gets_a_graph_from_the_keyboard_that_starts_from_it() {
     h.get_by_label("Preview of Surface");
     // Removing the graph (the toolbar's Material actions menu) keeps the flat material.
     press(&mut h, Role::Button, "Material actions", Key::Enter);
-    press(&mut h, Role::Button, "Remove Material Graph", Key::Enter);
+    press_row(&mut h, "Remove Material Graph", Key::Enter);
     assert!(graph_of(&h, cube).is_none());
     assert_eq!(h.state().doc.scene.get(cube).unwrap().material.roughness, 0.7);
 }
@@ -184,7 +196,7 @@ fn the_strip_lists_materials_and_copies_one_onto_the_selection() {
     h.state_mut().doc.execute(Command::SetMaterial { id: b, material: Material::default() }).unwrap();
     let undo = h.state().doc.undo.len();
     press(&mut h, Role::Button, "Material actions", Key::Enter);
-    press(&mut h, Role::Button, "Copy Material to Selection", Key::Enter);
+    press_row(&mut h, "Copy Material to Selection", Key::Enter);
     assert_eq!(h.state().doc.scene.get(b).unwrap().material.base_color[0], 0.9);
     assert_eq!(h.state().doc.undo.len(), undo + 1);
 }
