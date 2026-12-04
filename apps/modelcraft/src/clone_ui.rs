@@ -235,6 +235,11 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, cloner: Clone
             if discrete && !picked_before {
                 r.response.request_focus();
             }
+            let choices: Vec<ObjectId> = candidates.iter().map(|(c, _)| *c).collect();
+            if let Some(v) = crate::link_field::actions(app, ui, &format!("cloner-target-{}", id.0), &tl!("Target object"), t, &choices) {
+                t = v;
+                discrete = true;
+            }
         });
     }
 

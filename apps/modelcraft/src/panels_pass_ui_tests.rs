@@ -417,3 +417,102 @@ fn empty_panels_say_in_one_line_what_to_do() {
     h.get_by_label_contains("Nothing selected: pick an object");
     h.get_by_label_contains("Nothing to undo yet: each change");
 }
+
+/// The Look At tag's target of `id`.
+fn look_at_target(h: &Harness<'static, ModelApp>, id: modelcraft_engine::scene::ObjectId) -> Option<modelcraft_engine::scene::ObjectId> {
+    h.state().doc.scene.get(id).and_then(|o| {
+        o.tags.iter().find_map(|t| match t {
+            modelcraft_engine::scene::Tag::LookAt { target, .. } => Some(*target),
+            _ => None,
+        })
+    })
+}
+
+#[test]
+fn a_link_field_is_picked_in_the_view_canceled_with_escape_and_cleared_by_keyboard() {
+    let mut h = harness();
+    palette(&mut h, "Add Cube");
+    let a = h.state().selection[0];
+    palette(&mut h, "Add Sphere");
+    let b = h.state().selection[0];
+    palette(&mut h, "Add Cylinder");
+    let c = h.state().selection[0];
+    h.state_mut().selection = vec![a, b];
+    palette(&mut h, "Add Look At Tag");
+    assert_eq!(look_at_target(&h, a), Some(b));
+    h.state_mut().select_only(a);
+    h.run();
+    h.run();
+    // Pick in the View: the button starts the pick (by keyboard) and shows it is on.
+    h.get_by_label("Pick Look At target in the View").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(h.state().link_pick.active.is_some(), "the pick is on");
+    assert_eq!(h.get_by_label("Pick Look At target in the View").accesskit_node().toggled(), Some(Toggled::True));
+    // Escape cancels it; nothing changes.
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().link_pick.active.is_none());
+    assert_eq!(look_at_target(&h, a), Some(b));
+    // Again, and a click in the view on the cylinder (the view's pick, as `click_select` finds it)
+    // sets the target; the selection stays on the cube.
+    h.get_by_label("Pick Look At target in the View").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(crate::link_field::view_click(h.state_mut(), |app| app.selection = vec![c]));
+    h.run();
+    h.run();
+    assert_eq!(look_at_target(&h, a), Some(c), "the picked object is the target");
+    assert_eq!(h.state().selection, vec![a], "the selection is left alone");
+    // The object itself is refused (it cannot look at itself).
+    h.get_by_label("Pick Look At target in the View").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(crate::link_field::view_click(h.state_mut(), |app| app.selection = vec![a]));
+    h.run();
+    h.run();
+    assert_eq!(look_at_target(&h, a), Some(c));
+    // Clear, by keyboard: a Look At always has a target, so clearing it removes the tag.
+    h.get_by_label("Clear Look At target").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(look_at_target(&h, a), None);
+}
+
+#[test]
+fn an_empty_scene_says_what_to_do_and_adds_an_object_from_its_button() {
+    let mut h = harness();
+    h.get_by_label_contains("The scene is empty: add an object to start.");
+    h.get_by_label("Add Object…").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    h.get_by_label("Add Cube").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.scene.len(), 1, "the button's menu added a cube");
+    assert!(h.query_by_label_contains("The scene is empty").is_none());
+}
+
+#[test]
+fn a_window_with_no_saved_place_opens_inside_the_view() {
+    let mut h = harness();
+    let view = h.state().window_places.clone();
+    assert!(view.is_empty());
+    h.state_mut().organize.layers_open = true;
+    h.run();
+    h.run();
+    h.run();
+    let at = h.state().window_places.get("layers").copied().unwrap_or_default();
+    let area: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::unique("modelcraft-view-area"))).unwrap_or(egui::Rect::NOTHING);
+    assert!(area.is_positive(), "the view's rectangle is known");
+    assert!(at[0] >= area.left() && at[1] >= area.top(), "the Layers window opened inside the view {area:?}: {at:?}");
+}

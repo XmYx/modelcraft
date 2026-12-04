@@ -302,6 +302,8 @@ pub struct ModelApp {
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
     /// What the node panes share: the inspector ([`crate::node_panes`]).
     pub node_panes: crate::node_panes::Shared,
+    /// A link field's pick in the view, in progress or just finished ([`crate::link_field`]).
+    pub link_pick: crate::link_field::Picking,
     /// Where the floating windows were left (saved in the preferences, [`crate::window_places`]).
     pub window_places: std::collections::BTreeMap<String, crate::window_places::Place>,
     /// The Create fold-outs on the right are shown; off by default.
@@ -546,6 +548,7 @@ impl ModelApp {
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
             node_panes: Default::default(),
+            link_pick: Default::default(),
             window_places: Default::default(),
             icon_palettes: false,
             tool_rail: true,
@@ -1829,7 +1832,8 @@ impl ModelApp {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if crate::render_view::escape(self, ctx)
+        if crate::link_field::escape(self, ctx)
+            || crate::render_view::escape(self, ctx)
             || crate::render_ui::escape(self, ctx)
             || crate::bake_ui::escape(self, ctx)
             || crate::scene_nodes_ui::escape(self, ctx)

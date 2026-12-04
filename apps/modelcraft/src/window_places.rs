@@ -48,12 +48,32 @@ pub fn cleaned(saved: &BTreeMap<String, Place>) -> BTreeMap<String, Place> {
         .collect()
 }
 
-/// `w` placed where window `key` was last left, when it has a saved place.
+/// `w` placed where window `key` was last left, when it has a saved place; otherwise opened
+/// inside the 3D view's rectangle, clear of the menu bar, the toolbars and the workspace tabs.
 pub fn place<'a>(places: &BTreeMap<String, Place>, ctx: &egui::Context, key: &'static str, w: egui::Window<'a>) -> egui::Window<'a> {
     match places.get(key).and_then(|p| held(*p, ctx.content_rect())) {
         Some(rect) => w.default_rect(rect),
-        None => w,
+        None => match ctx.data(|d| d.get_temp::<egui::Rect>(view_id())) {
+            Some(view) => w.default_pos(first_place(view)),
+            None => w,
+        },
     }
+}
+
+fn view_id() -> egui::Id {
+    egui::Id::unique("modelcraft-view-area")
+}
+
+/// Keeps the 3D view's rectangle as drawn this pass.
+pub fn note_view(ctx: &egui::Context, rect: egui::Rect) {
+    if rect.is_finite() && rect.is_positive() {
+        ctx.data_mut(|d| d.insert_temp(view_id(), rect));
+    }
+}
+
+/// Where a window with no saved place opens: a little in from the view's top left corner.
+pub fn first_place(view: egui::Rect) -> egui::Pos2 {
+    view.min + egui::vec2(24.0, 24.0)
 }
 
 /// Keeps where window `key` (shown with the area id `id`) is: called from inside the window, so

@@ -137,3 +137,17 @@ fn reset_to_default_and_units_on_the_transform_fields() {
     assert_eq!(crate::key_marker::default_of(&o, "scale.y"), Some(1.0));
     assert_eq!(crate::key_marker::default_of(&o, "primitive.size.x"), None);
 }
+
+#[test]
+fn no_paint_panel_row_is_wider_than_the_panel() {
+    let mut h = harness();
+    palette(&mut h, "Add Cube");
+    palette(&mut h, "Paint Workspace");
+    h.run();
+    h.run();
+    // The colour fields (Alpha last) and the swatch rows stay inside the panel.
+    let left = h.get_by_role_and_label(Role::SpinButton, "Red").rect().left() - 40.0;
+    nothing_past_the_panel(&h, left, "the Paint panel at its default width (300 points)");
+    let alpha = h.get_by_role_and_label(Role::SpinButton, "Alpha").rect();
+    assert!(alpha.right() <= WINDOW_W + 0.5, "Alpha's field ends inside the panel: {alpha:?}");
+}

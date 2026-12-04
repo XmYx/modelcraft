@@ -248,6 +248,13 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, modifier: Mod
             t = if i == 0 { None } else { candidates.get(i - 1).map(|(c, _)| *c) };
             discrete = true;
         }
+        let choices: Vec<ObjectId> = candidates.iter().map(|(c, _)| *c).collect();
+        ui.horizontal(|ui| {
+            if let Some(v) = crate::link_field::actions(app, ui, &format!("modifier-target-{}", id.0), &tl!("Target object"), t, &choices) {
+                t = v;
+                discrete = true;
+            }
+        });
     }
 
     // Commit: a combo or checkbox change at once, number fields as one undo step per edit.
