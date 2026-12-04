@@ -346,7 +346,7 @@ fn material_and_scene_nodes_show_their_kinds_and_sockets() {
     // Previews: a toggle on the Material toolbar.
     press_on(&mut h, Role::Button, "Node Previews", Key::Space);
     assert!(h.state().node_panes.previews);
-    assert_eq!(h.get_by_role_and_label(Role::Button, "Node Previews").accesskit_node().is_selected(), Some(true));
+    assert_eq!(h.get_by_role_and_label(Role::Button, "Node Previews").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     // Scene Nodes: the kind group, and object sockets.
     palette(&mut h, "Scene Nodes");
     assert_eq!(description(&h, Role::Group, "Box, Mesh node"), "Meshes");
