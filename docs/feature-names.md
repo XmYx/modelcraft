@@ -236,3 +236,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Mute, Unmute, Mute Nodes | bypassing a node so it passes its input through | Generic words; the reference products' bypass command names are not used | Use |
 | Material object, Material actions | the object whose material a material editor shows, and its menu of material commands | Generic words | Use |
 | UV Editor (pane), UV Inspector; Unwrap solver, Pack Options, Project UVs (toolbar menus) | the reference products' UV editor windows and their option boxes | Generic words | Use |
+| Render View (pane), Render Options (toolbar popover) | the reference products' interactive render windows and their option menus | Generic words | Use |

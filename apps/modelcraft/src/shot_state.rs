@@ -122,6 +122,9 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
             app.anim.view = AnimView::Curves;
         }
         ShotState::RenderView => {
+            // The picture renders on the processor: the same everywhere, and clear of the GPU
+            // loader's crash under X11 picture runs (reported to the keeper).
+            app.render_view.device = crate::render_view::Device::Cpu;
             if !app.render_view.open {
                 app.act(ctx, Action::RenderView);
             }
@@ -248,6 +251,13 @@ mod tests {
             if matches!(s, ShotState::Timeline | ShotState::CurveEditor | ShotState::Clips) {
                 let ws = crate::dock::key(app.workspace);
                 assert!(app.layouts.shown(app.workspace, crate::app::PanelId::Animation), "{s:?} docks the Animation pane");
+                default.remove(ws);
+                saved.remove(ws);
+            }
+            // The Render View is a pane too: its state docks it in the workspace that is shown.
+            if s == ShotState::RenderView {
+                let ws = crate::dock::key(app.workspace);
+                assert!(app.layouts.shown(app.workspace, crate::app::PanelId::RenderView), "{s:?} docks the Render View pane");
                 default.remove(ws);
                 saved.remove(ws);
             }

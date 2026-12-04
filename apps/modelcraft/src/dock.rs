@@ -34,6 +34,7 @@ pub enum Pane {
     MaterialNodes,
     Animation,
     UvEditor,
+    RenderView,
 }
 
 impl Pane {
@@ -54,6 +55,7 @@ impl Pane {
             Pane::MaterialNodes => PanelId::MaterialNodes,
             Pane::Animation => PanelId::Animation,
             Pane::UvEditor => PanelId::UvEditor,
+            Pane::RenderView => PanelId::RenderView,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -72,6 +74,7 @@ impl Pane {
             PanelId::MaterialNodes => Pane::MaterialNodes,
             PanelId::Animation => Pane::Animation,
             PanelId::UvEditor => Pane::UvEditor,
+            PanelId::RenderView => Pane::RenderView,
         }
     }
     pub fn label(self) -> String {
@@ -87,7 +90,7 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 15] = [
+    pub const ALL: [Pane; 16] = [
         Pane::Viewport,
         Pane::Tree,
         Pane::Properties,
@@ -103,6 +106,7 @@ impl Pane {
         Pane::MaterialNodes,
         Pane::Animation,
         Pane::UvEditor,
+        Pane::RenderView,
     ];
 }
 
@@ -378,9 +382,9 @@ struct Panes<'a> {
 impl DockPanels<Pane> for Panes<'_> {
     fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let Some(p) = panel.panel() else { return };
-        // A node editor or the UV Editor fills its pane: the canvas pans and zooms itself, so no
-        // scroll area.
-        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes | PanelId::UvEditor) {
+        // A node editor, the UV Editor or the Render View fills its pane: the canvas or the picture
+        // fits itself, so no scroll area.
+        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes | PanelId::UvEditor | PanelId::RenderView) {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 crate::panels::panel_body(self.app, ui, p);
