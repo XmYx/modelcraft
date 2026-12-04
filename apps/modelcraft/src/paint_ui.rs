@@ -371,25 +371,22 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
     let (swatch, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(220.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(swatch, 3.0, preview_color);
     ui.painter().rect_stroke(swatch, 3.0, Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Inside);
-    ui.horizontal_wrapped(|ui| {
-        for (i, name) in [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")].into_iter().enumerate() {
-            // A label and its field wrap as a pair: when the pair does not fit what is left of
-            // the line, both start the next one.
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let text = ui.painter().layout_no_wrap(name.clone(), font, Color32::WHITE).size().x;
-            let pair = text + ui.spacing().item_spacing.x + ui.spacing().interact_size.x;
-            if ui.available_width() < pair && ui.cursor().min.x > ui.max_rect().left() + 1.0 {
-                ui.end_row();
-            }
-            ui.horizontal(|ui| {
+    // Two pairs a line (Red and Green, Blue and Alpha): each label stays with its field and the
+    // lines fit the panel's default width.
+    let names = [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")];
+    for line in [[0usize, 1], [2, 3]] {
+        ui.horizontal(|ui| {
+            for i in line {
+                let name = names[i].clone();
                 ui.label(name.clone());
                 let mut v = u32::from(p.rgba[i]);
                 let r = ui.add(egui::DragValue::new(&mut v).range(0..=255));
                 set_name(ui, &r, name);
                 p.rgba[i] = v.min(255) as u8;
-            });
-        }
-    });
+                ui.add_space(6.0);
+            }
+        });
+    }
     ui.horizontal(|ui| {
         ui.label(tl!("Hex"));
         if p.hex.is_empty() {
