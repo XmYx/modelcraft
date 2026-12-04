@@ -74,6 +74,39 @@ pub enum GraphCommand {
         #[serde(default)]
         title: Option<String>,
     },
+    /// A node's look in the editor (nothing is computed differently): its header colour (0 for
+    /// none, 1 to 8) and whether it is collapsed to its header.
+    Look {
+        id: u64,
+        #[serde(default)]
+        colour: Option<u8>,
+        #[serde(default)]
+        collapsed: Option<bool>,
+    },
+    /// Add a note to the editor's canvas (`id` 0) or replace one.
+    Note {
+        note: modelcraft_scene::attr_graph::Note,
+    },
+    RemoveNote {
+        id: u32,
+    },
+    /// Mute a node (it passes its input through) or turn it back on.
+    Mute {
+        id: u64,
+        muted: bool,
+    },
+    /// Put nodes where they sit in the editor: `[id, [x, y]]` each (layout only).
+    Place {
+        places: Vec<(u64, [f32; 2])>,
+    },
+    /// The points the wire into `input` of `to` passes through in the editor; empty for none.
+    Reroute {
+        to: u64,
+        #[serde(default)]
+        input: usize,
+        #[serde(default)]
+        points: Vec<[f32; 2]>,
+    },
 }
 
 /// The `op` names of the `attr_graph` command with one-line descriptions.
@@ -90,6 +123,12 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ungroup", "Dissolve a group (its nodes stay): id"),
     ("set_group", "Collapse or open a group, or rename it: id, collapsed?, title?"),
     ("paste", "Add several nodes and the links between them in one step: nodes [node…], links? [[from, output, to, input]…] (indices into nodes)"),
+    ("look", "A node's look in the editor: id, colour? (0 none, 1-8), collapsed?"),
+    ("mute", "Mute a node (it passes its input through) or turn it back on: id, muted"),
+    ("place", "Put nodes in the editor (layout only): places [[id, [x, y]]…]"),
+    ("note", "Add (id 0) or replace a note on the editor's canvas: note {id, title, text, colour?, pos, size?}"),
+    ("remove_note", "Remove a note: id"),
+    ("reroute", "The points a wire passes through in the editor: to, input?, points [[x, y]…] (empty for none)"),
 ];
 
 impl GraphCommand {
@@ -104,6 +143,13 @@ impl GraphCommand {
             GraphCommand::Group { .. } => "Group graph nodes",
             GraphCommand::Ungroup { .. } => "Ungroup graph nodes",
             GraphCommand::SetGroup { .. } => "Change a node group",
+            GraphCommand::Look { .. } => "Change a node's look",
+            GraphCommand::Mute { muted: true, .. } => "Mute graph node",
+            GraphCommand::Mute { .. } => "Unmute graph node",
+            GraphCommand::Place { .. } => "Move graph nodes",
+            GraphCommand::Note { .. } => "Edit a note",
+            GraphCommand::RemoveNote { .. } => "Remove a note",
+            GraphCommand::Reroute { .. } => "Reroute a wire",
         }
         .into()
     }
@@ -136,6 +182,20 @@ pub fn apply(doc: &mut Document, cmd: &GraphCommand, out: &mut Outcome) -> Resul
         }
         GraphCommand::Ungroup { id } => g.ungroup(*id).map_err(invalid)?,
         GraphCommand::SetGroup { id, collapsed, title } => g.set_group(*id, *collapsed, title.as_deref()).map_err(invalid)?,
+        GraphCommand::Look { id, colour, collapsed } => g.set_look(*id, *colour, *collapsed).map_err(invalid)?,
+        GraphCommand::Mute { id, muted } => g.set_mute(*id, *muted).map_err(invalid)?,
+        GraphCommand::Place { places } => {
+            if places.len() > modelcraft_scene::attr_graph::MAX_NODES {
+                return Err(EngineError::Invalid("too many places".into()));
+            }
+            g.place(places).map_err(invalid)?
+        }
+        GraphCommand::Note { note } => {
+            let id = g.set_note(note.clone()).map_err(invalid)?;
+            out.warnings.push(format!("note {id}"));
+        }
+        GraphCommand::RemoveNote { id } => g.remove_note(*id).map_err(invalid)?,
+        GraphCommand::Reroute { to, input, points } => g.set_reroute(*to, *input, points.clone()).map_err(invalid)?,
         GraphCommand::Paste { nodes, links } => {
             let links: Vec<(usize, usize, usize, usize)> = links.iter().map(|l| (l[0], l[1], l[2], l[3])).collect();
             for id in g.paste(nodes, &links).map_err(invalid)? {
