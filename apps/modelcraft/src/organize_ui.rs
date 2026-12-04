@@ -135,6 +135,19 @@ fn org(app: &mut ModelApp, c: O) -> bool {
     app.run(Command::Organize(c))
 }
 
+/// Puts object `id` into renders or keeps it out, as one undo step. Only the Render tag's
+/// "visible" switch changes: a matte, an object ID and the camera, reflection and shadow switches
+/// stay as they were. A tag left with nothing but defaults is removed.
+pub(crate) fn set_in_renders(app: &mut ModelApp, id: ObjectId, visible: bool) -> bool {
+    let Some(obj) = app.doc.scene.get(id) else { return false };
+    let current = obj.tags.iter().find(|t| t.kind() == TagKind::Render).cloned();
+    match Tag::render_with_visibility(current.as_ref(), visible) {
+        Some(tag) => org(app, O::SetTag { ids: vec![id], tag }),
+        None if current.is_some() => org(app, O::RemoveTag { ids: vec![id], kind: "render".into() }),
+        None => false,
+    }
+}
+
 pub fn run(app: &mut ModelApp, op: Op) {
     let sel = selected(app);
     if sel.is_empty() && !matches!(op, Op::Layers) {

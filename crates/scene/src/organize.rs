@@ -198,6 +198,22 @@ impl Tag {
         matches!(self, Tag::Render { visible: false, .. })
     }
 
+    /// The Render tag an object carries after its "in renders" switch is set to `visible`, given
+    /// the Render tag it has now (`current`; any other tag counts as none). Every other switch of
+    /// the tag (camera, reflections, shadows, matte, object ID) is kept. `None` means the object
+    /// needs no Render tag: it is in renders with every switch at its default.
+    pub fn render_with_visibility(current: Option<&Tag>, visible: bool) -> Option<Tag> {
+        let plain = Tag::Render { visible: true, camera: true, reflections: true, shadows: true, matte: false, object_id: 0 };
+        let next = match current {
+            Some(&Tag::Render { camera, reflections, shadows, matte, object_id, .. }) => {
+                Tag::Render { visible, camera, reflections, shadows, matte, object_id }
+            }
+            _ if visible => plain.clone(),
+            _ => Tag::hidden_from_renders(),
+        };
+        (next != plain).then_some(next)
+    }
+
     /// The tag with its numbers put in range (what loading or setting one does).
     pub fn sanitized(mut self) -> Tag {
         match &mut self {

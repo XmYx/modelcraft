@@ -442,6 +442,7 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod toolbar;
 mod transfer_ui;
 #[cfg(test)]
 mod transfer_ui_tests;
@@ -450,6 +451,8 @@ mod tree_menu;
 mod tree_menu_tests;
 #[cfg(test)]
 mod tree_row_tests;
+#[cfg(test)]
+mod ui_pass_tests;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]

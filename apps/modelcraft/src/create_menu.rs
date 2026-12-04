@@ -134,21 +134,6 @@ pub fn workspace_actions(ws: Workspace) -> Vec<Action> {
     }
 }
 
-/// The workspace's action strip (nothing for Model).
-pub fn workspace_strip(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let actions = workspace_actions(app.workspace);
-    if actions.is_empty() {
-        return;
-    }
-    let ctx = ui.ctx().clone();
-    for a in actions {
-        if ui.button(a.label()).clicked() {
-            app.act(&ctx, a);
-        }
-    }
-    ui.separator();
-}
-
 // ---------------------------------------------------------------- icon palettes
 
 const BUTTON: f32 = 28.0;

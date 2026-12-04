@@ -627,3 +627,20 @@ fn step_chains_prepared_on_several_threads_match_one_at_a_time() {
     assert_eq!(many.evaluate(&s, left_out).mesh.face_count(), 24);
     assert_eq!(many.runs, ready + 2);
 }
+
+#[test]
+fn the_in_renders_switch_keeps_a_render_tags_other_switches() {
+    let matte = Tag::Render { visible: true, camera: false, reflections: true, shadows: false, matte: true, object_id: 7 };
+    // Out of renders: only `visible` changes.
+    let hidden = Tag::render_with_visibility(Some(&matte), false).expect("a tag keeps it out");
+    assert_eq!(hidden, Tag::Render { visible: false, camera: false, reflections: true, shadows: false, matte: true, object_id: 7 });
+    assert!(hidden.hides_from_renders());
+    // Back in: the tag is the one it started with.
+    assert_eq!(Tag::render_with_visibility(Some(&hidden), true), Some(matte));
+    // With no tag, or one that says nothing but "hidden", no tag is left once it is back in.
+    assert_eq!(Tag::render_with_visibility(None, false), Some(Tag::hidden_from_renders()));
+    assert_eq!(Tag::render_with_visibility(None, true), None);
+    assert_eq!(Tag::render_with_visibility(Some(&Tag::hidden_from_renders()), true), None);
+    // A tag of another kind counts as none.
+    assert_eq!(Tag::render_with_visibility(Some(&Tag::Smoothing { angle: 40.0 }), false), Some(Tag::hidden_from_renders()));
+}
