@@ -106,7 +106,7 @@ fn keys(ui: &egui::Ui, r: &egui::Response) -> Keys {
 /// A focusable, draggable handle at `rect` named `name`.
 fn handle(ui: &mut egui::Ui, id: egui::Id, rect: Rect, name: String) -> egui::Response {
     let r = ui.interact(rect, id, Sense::click_and_drag());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
     set_name(ui, &r, name.clone());
     r.on_hover_text(name)
 }
