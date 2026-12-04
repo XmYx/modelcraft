@@ -548,6 +548,8 @@ pub struct NodeEditor {
     note_drag: Option<(u32, Vec2, bool)>,
     /// A reroute point being dragged, and how far.
     reroute_drag: Option<(Link, usize, Vec2)>,
+    /// Frames a focus waits for its part to appear (a reroute point the host adds this frame).
+    focus_wait: u8,
     menu: Option<Menu>,
     /// Actions asked for from outside, run on the next frame.
     queued: Vec<NodeCommand>,
@@ -577,6 +579,7 @@ impl Default for NodeEditor {
             note_edit: None,
             note_drag: None,
             reroute_drag: None,
+            focus_wait: 0,
             menu: None,
             queued: Vec::new(),
             announcement: String::new(),
@@ -1843,18 +1846,30 @@ impl NodeEditor {
         }
 
         if let Some(part) = self.focus.take() {
+            let mut continue_focus = true;
             let fid = match part {
                 Part::Canvas => canvas_id,
                 Part::MenuItem(_) | Part::Rename => id(part),
                 Part::Group(g) if !group_rects.contains_key(&g) => canvas_id,
                 Part::Wire(l) if !paths.iter().any(|(x, _)| *x == l) => canvas_id,
                 Part::Note(n) if !notes.iter().any(|x| x.id == n) => canvas_id,
+                // A point the host adds with this frame's edits appears next frame: wait for it.
+                Part::Reroute(l, k) if !reroute_parts.contains(&(l, k)) && self.focus_wait < 3 => {
+                    self.focus_wait += 1;
+                    self.focus = Some(part);
+                    continue_focus = false;
+                    ui.ctx().request_repaint();
+                    canvas_id
+                }
                 Part::Reroute(l, k) if !reroute_parts.contains(&(l, k)) => paths.iter().find(|(x, _)| *x == l).map_or(canvas_id, |_| id(Part::Wire(l))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if hidden.contains(&n) => group_of.get(&n).map_or(canvas_id, |g| id(Part::Group(*g))),
                 Part::Node(n) | Part::Input(n, _) | Part::Output(n, _) if !by_id.contains_key(&n) => canvas_id,
                 p => id(p),
             };
-            ui.memory_mut(|m| m.request_focus(fid));
+            if continue_focus {
+                self.focus_wait = 0;
+                ui.memory_mut(|m| m.request_focus(fid));
+            }
         }
         let r = ui.label(egui::RichText::new(self.announcement.clone()).small());
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_live(Live::Polite));

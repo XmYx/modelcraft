@@ -67,10 +67,11 @@ fn a_plain_material_gets_a_graph_from_the_keyboard_that_starts_from_it() {
     assert!(
         matches!(&surface.kind, NodeKind::Surface { base_color, metallic, roughness, .. } if *base_color == [0.2, 0.4, 0.6] && *metallic == 0.3 && *roughness == 0.7)
     );
-    // The breadcrumb names where we are, and the card has a preview.
-    h.get_by_role_and_label(Role::Link, "Breadcrumb: Cube");
+    // The object picker names where we are, and the card has a preview.
+    h.get_by_role_and_label(Role::Button, "Material object: Cube (graph)");
     h.get_by_label("Preview of Surface");
-    // Removing the graph keeps the flat material.
+    // Removing the graph (the toolbar's Material actions menu) keeps the flat material.
+    press(&mut h, Role::Button, "Material actions", Key::Enter);
     press(&mut h, Role::Button, "Remove Material Graph", Key::Enter);
     assert!(graph_of(&h, cube).is_none());
     assert_eq!(h.state().doc.scene.get(cube).unwrap().material.roughness, 0.7);
@@ -162,8 +163,12 @@ fn the_strip_lists_materials_and_copies_one_onto_the_selection() {
         .execute(Command::SetMaterial { id: a, material: Material { base_color: [0.9, 0.1, 0.1, 1.0], roughness: 0.2, ..Material::default() } })
         .unwrap();
     palette(&mut h, "Material Nodes");
+    // The object picker lists every mesh's material; Esc closes it.
+    press(&mut h, Role::Button, "Material object: Cube", Key::Enter);
     h.get_by_role_and_label(Role::Button, "Material of Cube");
     h.get_by_role_and_label(Role::Button, "Material of Ball");
+    h.key_press(Key::Escape);
+    h.run();
     // With the sphere selected first and the cube last, the cube's material goes onto the sphere.
     h.state_mut().selection = vec![b, a];
     h.run();
@@ -178,7 +183,8 @@ fn the_strip_lists_materials_and_copies_one_onto_the_selection() {
     h.state_mut().selection = vec![b, a];
     h.state_mut().doc.execute(Command::SetMaterial { id: b, material: Material::default() }).unwrap();
     let undo = h.state().doc.undo.len();
-    press(&mut h, Role::Button, "Copy to Selection", Key::Enter);
+    press(&mut h, Role::Button, "Material actions", Key::Enter);
+    press(&mut h, Role::Button, "Copy Material to Selection", Key::Enter);
     assert_eq!(h.state().doc.scene.get(b).unwrap().material.base_color[0], 0.9);
     assert_eq!(h.state().doc.undo.len(), undo + 1);
 }

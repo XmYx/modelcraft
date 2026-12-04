@@ -332,7 +332,12 @@ fn attribute_nodes_show_their_category_values_and_problems() {
     assert_eq!(a.accesskit_node().description().as_deref(), Some("Number"));
     // A number node shows its number in its body.
     let n = add_attr_node(&mut h, "Number");
-    assert!(description(&h, Role::Group, &format!("Number {n}, Number node")).contains("Values; 0"));
+    let value = match h.state().doc.scene.attr_graph.node(n).map(|x| x.kind.clone()) {
+        Some(modelcraft_engine::scene::attr_graph::NodeKind::Number { value }) => value,
+        other => panic!("a number node: {other:?}"),
+    };
+    let d = description(&h, Role::Group, &format!("Number {n}, Number node"));
+    assert!(d.contains(&format!("Values; {}", crate::node_editor::number_text(value))), "{d}");
     // A node with a problem carries a warning badge, its text in the description.
     let d = add_attr_node(&mut h, "Drive Attribute");
     let drive = h
