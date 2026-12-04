@@ -56,7 +56,7 @@ fn point_and_polygon_normals_turn_on_from_the_overlays_by_keyboard() {
 fn object_origins_show_for_every_object_from_the_palette() {
     let mut h = cube();
     assert!(!Overlay::Origins.is_on(h.state(), 0), "only the selected object's origin by default");
-    palette(&mut h, &crate::actions::Action::View(crate::view_header::ViewCmd::Overlay(Overlay::Origins)).label());
+    palette(&mut h, &crate::actions::Action::ViewSetting(crate::view_header::ViewCmd::Overlay(Overlay::Origins)).label());
     settle(&mut h);
     assert!(Overlay::Origins.is_on(h.state(), 0));
 }
