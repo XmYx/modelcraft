@@ -87,7 +87,7 @@ pub fn mode_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>
         .iter()
         .map(|(m, a, icon)| {
             let name = if short { mode_name(*m) } else { a.label() };
-            Item::tool(*a, svg(icon), name, with_key(app, a.label(), *a), app.mode == *m).section(section).disabled(reason.clone())
+            Item::tool(*a, svg(*icon), name, with_key(app, a.label(), *a), app.mode == *m).section(section).disabled(reason.clone())
         })
         .collect()
 }

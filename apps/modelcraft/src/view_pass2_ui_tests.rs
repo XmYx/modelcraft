@@ -42,7 +42,7 @@ fn a_shading_toggle_sets_the_view_and_a_second_press_follows_the_scene_again() {
 fn the_shading_keys_and_commands_work_on_the_active_view() {
     let mut h = harness();
     h.run();
-    assert_eq!(crate::actions::Action::View(ViewCmd::Shade(DisplayMode::Wireframe)).shortcut_text(h.state()), "Alt+8");
+    assert_eq!(crate::actions::Action::ViewSetting(ViewCmd::Shade(DisplayMode::Wireframe)).shortcut_text(h.state()), "Alt+8");
     h.key_press_modifiers(Modifiers::ALT, Key::Num8);
     settle(&mut h);
     assert_eq!(h.state().views[0].options.display, Some(DisplayMode::Wireframe));
@@ -154,6 +154,6 @@ fn every_view_command_is_an_action_with_a_unique_id() {
     let ids: std::collections::BTreeSet<String> = ViewCmd::all().into_iter().map(|c| c.id()).collect();
     assert_eq!(ids.len(), ViewCmd::all().len());
     for c in ViewCmd::all() {
-        assert!(crate::actions::all().contains(&crate::actions::Action::View(c)), "{c:?}");
+        assert!(crate::actions::all().contains(&crate::actions::Action::ViewSetting(c)), "{c:?}");
     }
 }
