@@ -273,8 +273,14 @@ pub struct ModelApp {
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
     /// The Attribute Nodes window ([`crate::attr_nodes_ui`]).
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
-    /// The icon columns (tools on the left, create on the right) are shown; off by default.
+    /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
+    /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
+    /// the preferences.
+    pub tool_rail: bool,
+    /// The component mode used last, where Switch Between Object and Component Mode goes from
+    /// Object.
+    pub last_component: SelectMode,
     /// Isolation of the views.
     pub view_extras: crate::view_extras::ViewExtras,
     /// The transport strip under the viewport.
@@ -507,6 +513,8 @@ impl ModelApp {
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
             icon_palettes: false,
+            tool_rail: true,
+            last_component: SelectMode::Face,
             view_extras: Default::default(),
             time_bar: Default::default(),
             props_pages: Default::default(),
@@ -645,6 +653,7 @@ impl ModelApp {
         self.show_axes = p.show_axes;
         self.show_wire = p.show_wire;
         self.show_patches = p.show_patches;
+        self.tool_rail = p.tool_rail;
         self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
@@ -666,6 +675,7 @@ impl ModelApp {
             (self.shelf.clone(), self.show_grid, self.show_axes, self.show_wire, self.show_patches, self.unit, self.language.clone());
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
+        let tool_rail = self.tool_rail;
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -682,6 +692,7 @@ impl ModelApp {
                 p.show_axes = axes;
                 p.show_wire = wire;
                 p.show_patches = patches;
+                p.tool_rail = tool_rail;
                 p.gpu_subdivision = gpu_subdivision;
                 p.unit = unit;
                 p.language = language;
@@ -1019,10 +1030,11 @@ impl ModelApp {
             Frame => self.frame_selection(),
             ToggleQuad => self.quad = !self.quad,
             Workspace(ws) => self.set_workspace(ws),
-            ModeObject => self.set_mode(SelectMode::Object),
-            ModeVertex => self.set_mode(SelectMode::Vertex),
-            ModeEdge => self.set_mode(SelectMode::Edge),
-            ModeFace => self.set_mode(SelectMode::Face),
+            ModeObject => self.switch_mode(SelectMode::Object),
+            ModeVertex => self.switch_mode(SelectMode::Vertex),
+            ModeEdge => self.switch_mode(SelectMode::Edge),
+            ModeFace => self.switch_mode(SelectMode::Face),
+            ToggleComponentMode => self.toggle_component_mode(),
             ToolSelect => self.tool = Tool::Select,
             ToolMove => self.tool = Tool::Move,
             ToolRotate => self.tool = Tool::Rotate,
@@ -1217,6 +1229,10 @@ impl ModelApp {
                 *self.layouts.get_mut(self.workspace) = crate::dock::stacked_layout();
                 self.status = tl!("Panels: the scene tree over Properties, Coordinates under them (Reset Panels goes back)");
             }
+            ToolRail => {
+                self.tool_rail = !self.tool_rail;
+                self.status = if self.tool_rail { tl!("Tool rail shown") } else { tl!("Tool rail hidden") };
+            }
             IconPalettes => {
                 self.icon_palettes = !self.icon_palettes;
                 self.status = if self.icon_palettes { tl!("Icon palettes shown") } else { tl!("Icon palettes hidden") };
@@ -1330,16 +1346,38 @@ impl ModelApp {
         }
     }
 
+    /// Switch the selection mode. The workspaces that edit the scene and Paint (whose fills use
+    /// the face selection) keep their workspace; Sculpt, which works on the whole mesh, goes to
+    /// Model.
     pub fn set_mode(&mut self, m: SelectMode) {
-        if self.workspace != Workspace::Model {
+        if !self.workspace.models() && self.workspace != Workspace::Paint {
             self.set_workspace(Workspace::Model);
         }
         if m != SelectMode::Object && self.edit_target().is_none() {
             self.status = tl!("Select a mesh to edit its components");
             return;
         }
+        if m != SelectMode::Object {
+            self.last_component = m;
+        }
         self.mode = m;
         self.components.clear();
+    }
+
+    /// The mode commands: [`Self::set_mode`], then the new mode in the status line (a live
+    /// region, so it is announced).
+    fn switch_mode(&mut self, m: SelectMode) {
+        self.set_mode(m);
+        if self.mode == m {
+            self.status = crate::tool_rail::mode_status(m);
+        }
+    }
+
+    /// From Object mode to the component mode used last (Face the first time), from a component
+    /// mode back to Object.
+    pub fn toggle_component_mode(&mut self) {
+        let to = if self.mode == SelectMode::Object { self.last_component } else { SelectMode::Object };
+        self.switch_mode(to);
     }
 
     fn set_view(&mut self, p: ViewPreset) {
@@ -1675,6 +1713,7 @@ impl ModelApp {
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
         crate::create_menu::palettes(self, ui);
+        crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));
         crate::keys::dialog(self, ui);
         crate::panels::dialogs(self, &ctx);

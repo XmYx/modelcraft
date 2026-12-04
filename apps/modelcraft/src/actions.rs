@@ -31,6 +31,8 @@ pub enum Action {
     ModeVertex,
     ModeEdge,
     ModeFace,
+    /// From Object mode to the component mode used last, from a component mode to Object.
+    ToggleComponentMode,
     ToolSelect,
     ToolMove,
     ToolRotate,
@@ -90,6 +92,7 @@ pub enum Action {
     SceneNodes,
     AttributeNodes,
     IconPalettes,
+    ToolRail,
     ReferenceImage,
     ViewExtra(crate::view_extras::ViewAction),
     SaveView,
@@ -203,6 +206,7 @@ pub fn all() -> Vec<Action> {
         ModeVertex,
         ModeEdge,
         ModeFace,
+        ToggleComponentMode,
         ToolSelect,
         ToolMove,
         ToolRotate,
@@ -306,6 +310,7 @@ pub fn all() -> Vec<Action> {
         SceneNodes,
         AttributeNodes,
         IconPalettes,
+        ToolRail,
         ReferenceImage,
         SaveView,
         TimeBar,
@@ -477,6 +482,7 @@ impl Action {
             ModeVertex => tl!("Vertex Mode"),
             ModeEdge => tl!("Edge Mode"),
             ModeFace => tl!("Face Mode"),
+            ToggleComponentMode => tl!("Switch Between Object and Component Mode"),
             ToolSelect => tl!("Select Tool"),
             ToolMove => tl!("Move Tool"),
             ToolRotate => tl!("Rotate Tool"),
@@ -580,6 +586,7 @@ impl Action {
             SceneNodes => tl!("Scene Nodes…"),
             AttributeNodes => tl!("Attribute Nodes…"),
             IconPalettes => tl!("Icon Palettes"),
+            ToolRail => tl!("Tool Rail"),
             ReferenceImage => tl!("Reference Image…"),
             SaveView => tl!("Save View"),
             TimeBar => tl!("Time Bar"),
@@ -648,6 +655,7 @@ impl Action {
             ModeVertex => "mode.vertex",
             ModeEdge => "mode.edge",
             ModeFace => "mode.face",
+            ToggleComponentMode => "mode.toggle_component",
             ToolSelect => "tool.select",
             ToolMove => "tool.move",
             ToolRotate => "tool.rotate",
@@ -774,6 +782,7 @@ impl Action {
             SceneNodes => "view.scene_nodes",
             AttributeNodes => "view.attribute_nodes",
             IconPalettes => "view.icon_palettes",
+            ToolRail => "view.tool_rail",
             ReferenceImage => "create.reference_image",
             SaveView => "view.save_view",
             TimeBar => "view.time_bar",
@@ -812,6 +821,7 @@ impl Action {
             ModeVertex => "Model: 2",
             ModeEdge => "Model: 3",
             ModeFace => "Model: 4",
+            ToggleComponentMode => "Model: `",
             ToolSelect => "Model: Q",
             ToolMove => "Model: W",
             ToolRotate => "Model: E",
@@ -899,6 +909,20 @@ impl Action {
         })
     }
 
+    /// Default keys beyond [`Self::default_binding`]: the mode keys also work in Paint, whose
+    /// fills use the face selection.
+    pub fn extra_bindings(self) -> &'static [&'static str] {
+        use Action::*;
+        match self {
+            ModeObject => &["Paint: 1"],
+            ModeVertex => &["Paint: 2"],
+            ModeEdge => &["Paint: 3"],
+            ModeFace => &["Paint: 4"],
+            ToggleComponentMode => &["Paint: `"],
+            _ => &[],
+        }
+    }
+
     /// The menu path (for the shortcuts editor's tree).
     pub fn menu(self) -> &'static str {
         use Action::*;
@@ -912,7 +936,7 @@ impl Action {
             Extrude | ExtrudeAlongSpline | Inset | Bevel | LoopCut | Merge | Bridge | FillHole | Mirror(_) | Subdivide | Triangulate | Flip | Collapse
             | BakeToMesh | QuadRemesh | MeshTool(_) | Cut(_) | Parts(_) | BridgeOp(_) | Crease(_) | Normals(_) | Transfer(_) | BoolSelect(_) | Slide(_)
             | Poly(_) | Retopo(_) => "Mesh",
-            SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
+            SelectLoop | SelectRing | GrowSelection | ShrinkSelection | ToggleComponentMode | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
             | DetailUp | DetailDown | DetailFlatten | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => {
                 "Sculpt"

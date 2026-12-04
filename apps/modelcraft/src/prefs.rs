@@ -33,6 +33,8 @@ pub struct Prefs {
     pub show_axes: bool,
     pub show_wire: bool,
     pub show_patches: bool,
+    /// The tool rail at the window's left edge.
+    pub tool_rail: bool,
     /// Subdivide Smooth Cages on the GPU in the viewport (when there is one).
     pub gpu_subdivision: bool,
     pub unit: crate::prefs_ui::Unit,
@@ -66,6 +68,7 @@ impl Default for Prefs {
             show_axes: true,
             show_wire: true,
             show_patches: false,
+            tool_rail: true,
             gpu_subdivision: true,
             unit: Default::default(),
             language: None,
