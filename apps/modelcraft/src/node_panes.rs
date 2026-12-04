@@ -372,7 +372,10 @@ pub fn inspector(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, contents: im
             ui,
             |ui| {
                 let r = ui.label(egui::RichText::new(tl!("Inspector")).strong());
-                ui.ctx().accesskit_node_builder(r.id, |n| n.set_role(egui::accesskit::Role::Heading));
+                ui.ctx().accesskit_node_builder(r.id, |n| {
+                    n.set_role(egui::accesskit::Role::Heading);
+                    n.set_label(tl!("Inspector"));
+                });
                 ui.separator();
                 egui::ScrollArea::vertical().id_salt(("node-inspector-scroll", host.salt())).auto_shrink([false, false]).show(ui, |ui| contents(app, ui));
             },
@@ -433,13 +436,19 @@ pub fn body(app: &mut ModelApp, ui: &mut egui::Ui, host: Host) {
 }
 
 /// Esc in a node pane, when the canvas does not want it (no link being made, no menu or browser):
-/// egui has already taken the focus off the pane's control; the key stops here, so it does not
-/// also clear the scene's selection. The pane stays.
+/// the focus leaves the pane's control (a port that held a link keeps an Esc filter egui would
+/// otherwise honour), and the key stops here, so it does not also clear the scene's selection.
+/// The pane stays.
 pub fn escape(had_focus: &mut bool, wants: bool, ctx: &egui::Context) -> bool {
     if wants || !*had_focus {
         return false;
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        ctx.memory_mut(|m| {
+            if let Some(f) = m.focused() {
+                m.surrender_focus(f);
+            }
+        });
         *had_focus = false;
         return true;
     }
