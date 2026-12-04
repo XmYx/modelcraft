@@ -825,6 +825,12 @@ pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mu
 /// [`vec3_row_k`] with a unit after each value (the length unit, a degree sign).
 pub(crate) fn vec3_row_unit(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mut Vec3, speed: f32, suffix: &str) -> Vec<egui::Response> {
     let mut out = Vec::new();
+    // A negative zero (a rotation that came back round) reads as 0, not -0.
+    for c in [&mut v.x, &mut v.y, &mut v.z] {
+        if *c == 0.0 {
+            *c = 0.0;
+        }
+    }
     ui.vertical(|ui| {
         ui.label(RichText::new(label).color(theme::text_dim()));
         ui.horizontal(|ui| {

@@ -107,6 +107,13 @@ fn reset_to_default_and_units_on_the_transform_fields() {
     assert!(x.accesskit_node().value().is_some_and(|v| v.ends_with(" m")), "{:?}", x.accesskit_node().value());
     let rx = h.get_by_role_and_label(Role::SpinButton, "Rotation X");
     assert!(rx.accesskit_node().value().is_some_and(|v| v.ends_with('°')), "{:?}", rx.accesskit_node().value());
+    // A negative zero rotation reads as 0°.
+    let mut t = h.state().doc.scene.get(id).unwrap().transform;
+    t.set_euler_degrees(glam::Vec3::new(-0.0, 0.0, 0.0));
+    let _ = h.state_mut().run(modelcraft_engine::Command::SetTransform { id, transform: t });
+    h.run();
+    let rx = h.get_by_role_and_label(Role::SpinButton, "Rotation X");
+    assert!(!rx.accesskit_node().value().unwrap_or_default().starts_with('-'), "{:?}", rx.accesskit_node().value());
     h.get_by_role_and_label(Role::SpinButton, "Position X").set_value_accesskit(2.5);
     h.run();
     h.run();

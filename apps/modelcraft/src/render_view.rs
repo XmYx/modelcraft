@@ -1059,12 +1059,25 @@ mod tests {
     }
 
     /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
+    /// The popover's own control `inside` tells that it opened; a pass or two may go by first while
+    /// a render publishes its passes.
     fn open_popover(h: &mut Harness<'static, ModelApp>, name: &str) {
         h.get_by_label(name).focus();
         h.step();
         h.key_press(Key::Enter);
         h.step();
         h.step();
+    }
+
+    /// [`open_popover`], then wait (a bounded number of passes) for `inside` to show.
+    fn open_popover_with(h: &mut Harness<'static, ModelApp>, name: &str, inside: &str) {
+        open_popover(h, name);
+        for _ in 0..20 {
+            if h.query_by_label(inside).is_some() {
+                return;
+            }
+            h.step();
+        }
     }
 
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {
@@ -1144,7 +1157,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         // Reach the checkbox with the keyboard and switch it on with Space.
-        open_popover(&mut h, "Render Options");
+        open_popover_with(&mut h, "Render Options", "Learn where light comes from");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Learn where light comes from");
         checkbox.focus();
         h.step();
@@ -1168,7 +1181,7 @@ mod tests {
         h.key_press(Key::F9);
         wait_until_done(&mut h);
         assert!(!h.state().render_view.resample_light);
-        open_popover(&mut h, "Render Options");
+        open_popover_with(&mut h, "Render Options", "Resample direct light");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Resample direct light");
         checkbox.focus();
         h.step();
@@ -1191,7 +1204,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         assert!(!h.state().render_view.denoise);
-        open_popover(&mut h, "Render Options");
+        open_popover_with(&mut h, "Render Options", "Denoise");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Denoise");
         checkbox.focus();
         h.step();
