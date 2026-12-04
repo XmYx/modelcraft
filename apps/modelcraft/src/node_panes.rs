@@ -209,6 +209,7 @@ fn shortcut(c: NodeCommand) -> Option<KeyboardShortcut> {
         NodeCommand::AddNode => Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::A)),
         NodeCommand::FrameSelection => Some(KeyboardShortcut::new(Modifiers::NONE, Key::F)),
         NodeCommand::Find => Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::F)),
+        NodeCommand::Mute => Some(KeyboardShortcut::new(Modifiers::NONE, Key::M)),
         _ => None,
     }
 }
@@ -231,6 +232,7 @@ fn icon(c: NodeCommand) -> &'static str {
         NodeCommand::Tidy => "layout_grid",
         NodeCommand::Find => "search",
         NodeCommand::Arrange(a) => arrange_icon(a),
+        NodeCommand::Mute => "track_mute",
     }
 }
 

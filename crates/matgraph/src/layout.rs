@@ -79,6 +79,17 @@ impl Graph {
         Ok(())
     }
 
+    /// Mute a node (it passes its first input through) or turn it back on. This changes what the
+    /// graph makes; the surface node cannot be muted.
+    pub fn set_mute(&mut self, id: NodeId, muted: bool) -> Result<(), GraphError> {
+        let n = self.nodes.iter_mut().find(|n| n.id == id).ok_or(GraphError::NoNode(id))?;
+        if muted && matches!(n.kind, crate::NodeKind::Surface { .. }) {
+            return Err(GraphError::Invalid("the surface node cannot be muted".into()));
+        }
+        n.muted = muted;
+        Ok(())
+    }
+
     /// Add a note, or replace the one with the same id. Returns its id (a new one for `id` 0).
     pub fn set_note(&mut self, mut note: Note) -> Result<u32, GraphError> {
         if let Some(old) = self.notes.iter_mut().find(|n| n.id == note.id && note.id != 0) {
@@ -236,5 +247,48 @@ mod tests {
         let g: Graph = serde_json::from_value(bad).unwrap();
         assert_eq!(g.notes.len(), 1, "one note per id");
         assert!(g.reroutes.is_empty(), "no wire, no points");
+    }
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use crate::{Graph, NodeKind};
+
+    #[test]
+    fn a_muted_node_passes_its_first_input_through() {
+        let mut g = Graph::with_surface();
+        let surface = g.surface().map_or(0, |n| n.id);
+        let v = g.add(NodeKind::Value { value: 0.2 }).unwrap();
+        let m = g.add(NodeKind::Math { op: crate::MathOp::Add }).unwrap();
+        g.link(m, 0, Some(v)).unwrap();
+        g.link(surface, 2, Some(m)).unwrap();
+        let images = crate::NoImages;
+        let on = g.evaluate(m, 1, &images).unwrap();
+        let before = g.clone();
+        g.set_mute(m, true).unwrap();
+        assert!(!g.same_output(&before), "muting changes what the graph makes");
+        let off = g.evaluate(m, 1, &images).unwrap();
+        let v_alone = g.evaluate(v, 1, &images).unwrap();
+        assert_ne!(on.rgb, off.rgb);
+        assert_eq!(off.rgb, v_alone.rgb, "the muted add hands its first input on");
+        // Nothing linked into it: mid grey.
+        g.link(m, 0, None).unwrap();
+        let grey = g.evaluate(m, 1, &images).unwrap();
+        assert!(grey.rgb.iter().all(|p| *p == [0.5; 3]), "{grey:?}");
+        // The surface cannot be muted; turning a node back on restores the output.
+        assert!(g.set_mute(surface, true).is_err());
+        g.link(m, 0, Some(v)).unwrap();
+        g.set_mute(m, false).unwrap();
+        assert!(g.same_output(&before));
+    }
+
+    #[test]
+    fn a_graph_saved_before_mute_loads_unmuted() {
+        let mut g = Graph::with_surface();
+        g.add(NodeKind::Value { value: 0.3 }).unwrap();
+        let text = serde_json::to_string(&g).unwrap();
+        assert!(!text.contains("muted"), "{text}");
+        let back: Graph = serde_json::from_str(&text).unwrap();
+        assert!(back.nodes.iter().all(|n| !n.muted));
     }
 }

@@ -130,6 +130,8 @@ fn node_editor_key(chord: &craft_keymap::Chord) -> bool {
         || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
         // F frames the canvas's selection, not the view's.
         || (chord.is_plain() && chord.key == Key::F)
+        // M mutes the focused node.
+        || (chord.is_plain() && chord.key == Key::M)
         // Ctrl+F finds nodes on the canvas.
         || (m.cmd && !m.alt && !m.shift && chord.key == Key::F)
 }

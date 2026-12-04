@@ -134,12 +134,19 @@ fn a_graph_from_a_file_is_repaired() {
     assert!(serde_json::from_str::<AttrGraph>(json).is_err());
     let mut g = AttrGraph {
         nodes: vec![
-            GraphNode { id: 1, kind: NodeKind::Number { value: f64::INFINITY }, colour: 0, collapsed: false },
-            GraphNode { id: 1, kind: NodeKind::Number { value: 2.0 }, colour: 0, collapsed: false },
-            GraphNode { id: 2, kind: NodeKind::Math { op: MathOp::Add, a: f64::NAN, b: 0.0 }, colour: 0, collapsed: false },
-            GraphNode { id: 3, kind: NodeKind::Driver { object: Some(ObjectId(99)), path: "translate.x; rm".into() }, colour: 0, collapsed: false },
-            GraphNode { id: 4, kind: NodeKind::Math { op: MathOp::Add, a: 0.0, b: 0.0 }, colour: 0, collapsed: false },
-            GraphNode { id: 0, kind: NodeKind::Time { frame: false }, colour: 0, collapsed: false },
+            GraphNode { id: 1, kind: NodeKind::Number { value: f64::INFINITY }, colour: 0, collapsed: false, muted: false, pos: None },
+            GraphNode { id: 1, kind: NodeKind::Number { value: 2.0 }, colour: 0, collapsed: false, muted: false, pos: None },
+            GraphNode { id: 2, kind: NodeKind::Math { op: MathOp::Add, a: f64::NAN, b: 0.0 }, colour: 0, collapsed: false, muted: false, pos: None },
+            GraphNode {
+                id: 3,
+                kind: NodeKind::Driver { object: Some(ObjectId(99)), path: "translate.x; rm".into() },
+                colour: 0,
+                collapsed: false,
+                muted: false,
+                pos: None,
+            },
+            GraphNode { id: 4, kind: NodeKind::Math { op: MathOp::Add, a: 0.0, b: 0.0 }, colour: 0, collapsed: false, muted: false, pos: None },
+            GraphNode { id: 0, kind: NodeKind::Time { frame: false }, colour: 0, collapsed: false, muted: false, pos: None },
         ],
         links: vec![
             GraphLink { from: 2, output: 0, to: 4, input: 0 },

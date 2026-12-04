@@ -293,3 +293,40 @@ fn a_graph_saved_without_layout_fields_loads() {
     assert_eq!(back.nodes.len(), 3);
     assert!(back.nodes.iter().all(|n| n.colour == 0 && !n.collapsed));
 }
+
+#[test]
+fn a_muted_node_passes_its_input_through_and_undo_turns_it_on() {
+    let mut d = Document::new();
+    let (lever, door, _, remap, out) = door_rig(&mut d);
+    set_x(&mut d, lever, 45.0);
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 1.0).abs() < 1e-4, "remapped");
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"mute","id":{remap},"muted":true}}"#));
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 45.0).abs() < 1e-4, "the lever's turn passes straight through");
+    d.execute(Command::Undo).unwrap();
+    assert!((d.scene.attr(door, "translate.y").unwrap() - 1.0).abs() < 1e-4, "undo turns the remap back on");
+    // A muted driven node drives nothing: its constraint goes.
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"mute","id":{out},"muted":true}}"#));
+    assert_eq!(d.scene.constraints.list().iter().filter(|c| c.name.starts_with(CONSTRAINT_PREFIX)).count(), 0);
+}
+
+#[test]
+fn places_are_saved_on_attribute_nodes_and_scene_objects() {
+    let mut d = Document::new();
+    let (lever, _, drv, remap, _) = door_rig(&mut d);
+    run(&mut d, &format!(r#"{{"cmd":"attr_graph","op":"place","places":[[{drv},[10,20]],[{remap},[300,20]]]}}"#));
+    assert_eq!(d.scene.attr_graph.node(drv).unwrap().pos, Some([10.0, 20.0]));
+    assert!(d.execute(serde_json::from_str(r#"{"cmd":"attr_graph","op":"place","places":[[999,[0,0]]]}"#).unwrap()).is_err(), "no such node");
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.attr_graph.node(drv).unwrap().pos, None, "one step");
+    // An object's node in Scene Nodes.
+    run(&mut d, &format!(r#"{{"cmd":"organize","op":"place_nodes","places":[[{},[64,32]]]}}"#, lever.0));
+    assert_eq!(d.scene.get(lever).unwrap().node_pos, Some([64.0, 32.0]));
+    let text = serde_json::to_string(d.scene.get(lever).unwrap()).unwrap();
+    assert!(text.contains("node_pos"));
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.get(lever).unwrap().node_pos, None);
+    let text = serde_json::to_string(d.scene.get(lever).unwrap()).unwrap();
+    assert!(!text.contains("node_pos"), "an object with no place is saved as before");
+    let back: modelcraft_scene::Object = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.node_pos, None, "and loads");
+}

@@ -373,10 +373,30 @@ pub struct GraphNode {
     /// Shrunk to its header in the editor. Layout only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collapsed: bool,
+    /// Muted: the node passes its input through unchanged (for each output, the input of the same
+    /// number, or 0 when there is none); a muted driven node drives nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+    /// Where the node sits in the editor, in canvas units (layout only; `None` lets the editor
+    /// place it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f32; 2]>,
 }
 
 fn is_zero(v: &u8) -> bool {
     *v == 0
+}
+
+/// The number an unlinked input `k` of a node reads (its own setting, or 0).
+fn own_number(kind: &NodeKind, k: usize) -> f64 {
+    match (kind, k) {
+        (NodeKind::Math { a, .. }, 0) | (NodeKind::Condition { a, .. }, 0) => *a,
+        (NodeKind::Math { b, .. }, 1) | (NodeKind::Condition { b, .. }, 1) => *b,
+        (NodeKind::Condition { then_value, .. }, 2) => *then_value,
+        (NodeKind::Condition { else_value, .. }, 3) => *else_value,
+        (NodeKind::VectorMath { a, b, .. } | NodeKind::VectorMeasure { a, b, .. }, k) => a.iter().chain(b.iter()).nth(k).copied().unwrap_or(0.0),
+        _ => 0.0,
+    }
 }
 
 /// The points the wire into input `input` of `to` passes through in the editor (layout only).
@@ -521,7 +541,7 @@ impl AttrGraph {
         kind.sanitize();
         self.next_id = self.next_id.max(self.nodes.iter().map(|n| n.id).max().unwrap_or(0)).saturating_add(1);
         let id = self.next_id;
-        self.nodes.push(GraphNode { id, kind, colour: 0, collapsed: false });
+        self.nodes.push(GraphNode { id, kind, colour: 0, collapsed: false, muted: false, pos: None });
         Ok(id)
     }
 
@@ -607,6 +627,26 @@ impl AttrGraph {
         Ok(())
     }
 
+    /// Mute a node or turn it back on. This changes what the graph computes.
+    pub fn set_mute(&mut self, id: u64, muted: bool) -> Result<(), GraphError> {
+        let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return refuse(format!("no node {id}")) };
+        n.muted = muted;
+        Ok(())
+    }
+
+    /// Put nodes where they sit in the editor (layout only). Every id must exist.
+    pub fn place(&mut self, places: &[(u64, [f32; 2])]) -> Result<(), GraphError> {
+        if let Some((id, _)) = places.iter().find(|(id, _)| self.node(*id).is_none()) {
+            return refuse(format!("no node {id}"));
+        }
+        for (id, p) in places {
+            if let Some(n) = self.nodes.iter_mut().find(|n| n.id == *id) {
+                n.pos = canvas_point(*p);
+            }
+        }
+        Ok(())
+    }
+
     /// Give a node a header colour (0 for none) and collapse or open it.
     pub fn set_look(&mut self, id: u64, colour: Option<u8>, collapsed: Option<bool>) -> Result<(), GraphError> {
         let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return refuse(format!("no node {id}")) };
@@ -681,6 +721,7 @@ impl AttrGraph {
         self.reroutes = kept;
         for n in &mut self.nodes {
             n.colour = n.colour.min(SWATCHES);
+            n.pos = n.pos.and_then(canvas_point);
         }
     }
 
@@ -756,6 +797,9 @@ impl AttrGraph {
         for n in &self.nodes {
             let NodeKind::Driven { object, path } = &n.kind else { continue };
             let result = (|| {
+                if n.muted {
+                    return Err("it is muted".to_string());
+                }
                 let object = object.ok_or_else(|| "choose the object it drives".to_string())?;
                 if !has_attr(object, path) {
                     return Err(format!("that object has no attribute {path:?}"));
@@ -800,6 +844,16 @@ impl AttrGraph {
                 }
             }
         };
+        // A muted node passes the input of the same number as the output through (its own
+        // number for it when nothing is linked), or gives 0 when it has no such input.
+        if node.muted {
+            return if output < node.kind.ports().0 {
+                input(output, s, budget, own_number(&node.kind, output))
+            } else {
+                number(s, 0.0);
+                Ok(())
+            };
+        }
         match &node.kind {
             NodeKind::Driver { object, path } => {
                 let o = object.ok_or_else(|| "a driver has no object".to_string())?;
