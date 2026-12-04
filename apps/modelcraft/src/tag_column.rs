@@ -4,8 +4,6 @@
 //! Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste it; Alt+Left and Alt+Right move it; Left and
 //! Right walk the row; its menu has all of that and the kind's own switches. The selected rows
 //! end in an Add Tag button.
-//!
-//! The Display tag's mode pictures are drawn here until the shared shading glyphs land.
 
 use egui::{Color32, Key, Modifiers, Pos2, Stroke, vec2};
 use modelcraft_engine::scene::{DisplayMode, Object, ObjectId, Tag, TagKind};
@@ -93,42 +91,17 @@ pub fn state(app: &ModelApp, tag: &Tag) -> String {
     }
 }
 
-/// Draws the Display tag's mode in `r`.
+/// Draws the Display tag's mode in `r` with the shared shading glyphs (the view header's).
 fn display_glyph(p: &egui::Painter, r: egui::Rect, mode: DisplayMode, col: Color32) {
-    let c = r.center();
-    let s = Stroke::new(1.0, col);
-    let rad = 5.5;
-    match mode {
-        DisplayMode::Auto => {
-            p.circle_stroke(c, rad, s);
-            p.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -rad), c + vec2(rad, 0.0), c + vec2(0.0, rad)], col, Stroke::NONE));
-        }
-        DisplayMode::Smooth => {
-            p.circle_filled(c, rad, col.gamma_multiply(0.55));
-            p.circle_filled(c + vec2(-1.8, -1.8), 2.2, col);
-        }
-        DisplayMode::Flat => {
-            let pts: Vec<Pos2> = (0..6).map(|k| c + vec2((k as f32 * 1.047).cos(), (k as f32 * 1.047).sin()) * rad).collect();
-            p.add(egui::Shape::convex_polygon(pts, col.gamma_multiply(0.7), s));
-        }
-        DisplayMode::Wireframe => {
-            p.circle_stroke(c, rad, s);
-            p.line_segment([c + vec2(-rad, 0.0), c + vec2(rad, 0.0)], s);
-            p.line_segment([c + vec2(0.0, -rad), c + vec2(0.0, rad)], s);
-        }
-        DisplayMode::SeeThrough => {
-            p.circle_filled(c, rad, col.gamma_multiply(0.25));
-            p.circle_stroke(c, rad, s);
-        }
-        DisplayMode::BoundingBox => {
-            let b = egui::Rect::from_center_size(c, vec2(10.0, 10.0));
-            for (a, z) in
-                [(b.left_top(), b.right_top()), (b.right_top(), b.right_bottom()), (b.right_bottom(), b.left_bottom()), (b.left_bottom(), b.left_top())]
-            {
-                p.extend(egui::Shape::dashed_line(&[a, z], s, 2.0, 1.5));
-            }
-        }
-    }
+    use crate::glyphs::Glyph;
+    let g = match mode {
+        DisplayMode::Flat => Glyph::Flat,
+        DisplayMode::Wireframe => Glyph::Wireframe,
+        DisplayMode::SeeThrough => Glyph::SeeThrough,
+        DisplayMode::BoundingBox => Glyph::BoundingBox,
+        DisplayMode::Smooth | DisplayMode::Auto => Glyph::Smooth,
+    };
+    crate::glyphs::draw(p, r.shrink(1.0), col, g);
 }
 
 /// Draws `tag`'s picture with its state in `r`.
