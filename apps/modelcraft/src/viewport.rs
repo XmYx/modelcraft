@@ -1137,7 +1137,10 @@ pub(crate) fn grid_lines(app: &mut ModelApp, i: usize, rect: Rect) -> Vec<LineVe
     let perspective = cam.projection == modelcraft_render::Projection::Perspective;
     // Enough lines to reach past the view's edges (and far towards the horizon in perspective).
     let span = if perspective { cam.distance * 6.0 } else { wpp * rect.width().max(rect.height()) * 0.6 };
-    let half = (span / step).ceil().clamp(0.0, 1.0e6) as i32 + 1;
+    // In perspective the far lines fade out anyway: 120 each way is plenty and keeps the work
+    // (and the processor fallback's drawing) small.
+    let cap = if perspective { 120.0 } else { modelcraft_render::buffers::GRID_MAX_HALF_LINES as f32 };
+    let half = (span / step).ceil().clamp(0.0, cap) as i32 + 1;
     // Between the view's background and the text colour, so the grid reads in both themes.
     let bg = crate::theme::viewport_bg();
     let text = crate::theme::text();
