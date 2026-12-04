@@ -346,6 +346,12 @@ impl Curve {
         })
     }
 
+    /// Move the keys at `indices` to the nearest whole frame; a snapped key wins over a key
+    /// already there, as a moved one does.
+    pub fn snap_keys(&mut self, indices: &[usize]) -> Vec<usize> {
+        self.map_keys(indices, |k| k.t = k.t.round())
+    }
+
     fn map_keys(&mut self, indices: &[usize], f: impl Fn(&mut Key)) -> Vec<usize> {
         let mut picked: Vec<usize> = indices.iter().copied().filter(|i| *i < self.keys.len()).collect();
         picked.sort_unstable();

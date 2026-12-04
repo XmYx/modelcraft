@@ -467,3 +467,96 @@ fn any_attribute_is_set_by_path_without_a_key() {
     assert!(d.execute(Command::Anim(A::SetAttr { id: modelcraft_scene::ObjectId(999), path: "visible".into(), value: 1.0 })).is_err());
     assert!(d.execute(Command::Anim(A::SetAttr { id, path: "translate.x".into(), value: f64::NAN })).is_err());
 }
+
+#[test]
+fn markers_are_commands_with_one_undo_step_each_and_bounds() {
+    use modelcraft_scene::markers::{MAX_MARKERS, MAX_NAME};
+    let mut d = Document::new();
+    d.execute(Command::Anim(A::SetTime { frame: 12.0 })).unwrap();
+    let undo = d.undo.len();
+    d.execute(Command::Anim(A::AddMarker { frame: None, name: "Contact".into(), color: 3 })).unwrap();
+    let m = d.scene.anim.markers.all()[0].clone();
+    assert_eq!((m.frame, m.name.as_str(), m.color), (12.0, "Contact", 3), "added at the playhead");
+    d.execute(Command::Anim(A::EditMarker { id: m.id, frame: Some(20.0), name: None, color: None })).unwrap();
+    d.execute(Command::Anim(A::EditMarker { id: m.id, frame: None, name: Some("Passing".into()), color: Some(7) })).unwrap();
+    assert_eq!(d.undo.len(), undo + 3);
+    let m2 = d.scene.anim.markers.get(m.id).unwrap();
+    assert_eq!((m2.frame, m2.name.as_str(), m2.color), (20.0, "Passing", 7));
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.anim.markers.get(m.id).map(|x| x.name.as_str()), Some("Contact"));
+    d.execute(Command::Anim(A::RemoveMarker { id: m.id })).unwrap();
+    assert!(d.scene.anim.markers.is_empty());
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.anim.markers.len(), 1);
+    // Bounds are the engine's: a long name, a bad colour, a missing marker, a full scene.
+    assert!(d.execute(Command::Anim(A::AddMarker { frame: Some(1.0), name: "x".repeat(MAX_NAME + 1), color: 0 })).is_err());
+    assert!(d.execute(Command::Anim(A::AddMarker { frame: Some(1.0), name: String::new(), color: 8 })).is_err());
+    assert!(d.execute(Command::Anim(A::RemoveMarker { id: 999 })).is_err());
+    assert!(d.execute(Command::Anim(A::AddMarker { frame: Some(f64::NAN), name: String::new(), color: 0 })).is_err());
+    for i in 1..MAX_MARKERS {
+        d.scene.anim.markers.add(i as f64, "", 0).unwrap();
+    }
+    let before = d.undo.len();
+    assert!(d.execute(Command::Anim(A::AddMarker { frame: Some(0.0), name: String::new(), color: 0 })).is_err());
+    assert_eq!(d.scene.anim.markers.len(), MAX_MARKERS);
+    assert_eq!(d.undo.len(), before, "a refused command is no undo step");
+}
+
+#[test]
+fn the_preview_range_is_set_by_either_end_and_cleared() {
+    let mut d = Document::new();
+    let undo = d.undo.len();
+    d.execute(Command::Anim(A::SetPreviewRange { start: Some(10.0), end: None })).unwrap();
+    let p = d.scene.anim.preview.unwrap();
+    assert_eq!((p.start, p.end), (10.0, d.scene.anim.time.end), "the other end is the scene's");
+    d.execute(Command::Anim(A::SetPreviewRange { start: None, end: Some(40.0) })).unwrap();
+    assert_eq!(d.scene.anim.preview.map(|p| (p.start, p.end)), Some((10.0, 40.0)));
+    // A start past the end moves the end with it.
+    d.execute(Command::Anim(A::SetPreviewRange { start: Some(50.0), end: None })).unwrap();
+    assert_eq!(d.scene.anim.preview.map(|p| (p.start, p.end)), Some((50.0, 50.0)));
+    assert!(d.execute(Command::Anim(A::SetPreviewRange { start: Some(f64::INFINITY), end: None })).is_err());
+    d.execute(Command::Anim(A::SetPreviewRange { start: None, end: None })).unwrap();
+    assert!(d.scene.anim.preview.is_none());
+    assert_eq!(d.undo.len(), undo + 4);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.anim.preview.map(|p| (p.start, p.end)), Some((50.0, 50.0)));
+    // The command reads as JSON, as the CLI and the journal write it.
+    let c: A = serde_json::from_str(r#"{"op":"add_marker","name":"Hit"}"#).unwrap();
+    assert_eq!(c, A::AddMarker { frame: None, name: "Hit".into(), color: 0 });
+}
+
+#[test]
+fn a_scene_saved_before_markers_and_the_preview_range_loads() {
+    // The animation block as files wrote it before these fields existed.
+    let old = r#"{"fps":30.0,"start":0.0,"end":90.0,"frame":12.0,"auto_key":true}"#;
+    let a: modelcraft_scene::anim::Animation = serde_json::from_str(old).unwrap();
+    assert!(a.markers.is_empty());
+    assert!(a.preview.is_none());
+    assert_eq!((a.time.fps, a.frame, a.auto_key), (30.0, 12.0, true));
+    // And a new block with neither field writes nothing for them.
+    let mut d = Document::new();
+    d.execute(Command::Anim(A::SetAutoKey { on: true })).unwrap();
+    let json = serde_json::to_string(&d.scene.anim).unwrap();
+    assert!(!json.contains("markers") && !json.contains("preview"), "{json}");
+    d.execute(Command::Anim(A::AddMarker { frame: Some(4.0), name: "A".into(), color: 1 })).unwrap();
+    d.execute(Command::Anim(A::SetPreviewRange { start: Some(2.0), end: Some(8.0) })).unwrap();
+    let back: modelcraft_scene::anim::Animation = serde_json::from_str(&serde_json::to_string(&d.scene.anim).unwrap()).unwrap();
+    assert_eq!(back.markers, d.scene.anim.markers);
+    assert_eq!(back.preview, d.scene.anim.preview);
+}
+
+#[test]
+fn snap_keys_moves_keys_to_whole_frames_in_one_undo_step() {
+    let mut d = Document::new();
+    let id = cube(&mut d);
+    key(&mut d, id, "translate.x", 0.0, 0.0);
+    key(&mut d, id, "translate.x", 4.4, 1.0);
+    key(&mut d, id, "translate.x", 9.6, 2.0);
+    let undo = d.undo.len();
+    let keys = vec![key_ref(id, "translate.x", 4.4), key_ref(id, "translate.x", 9.6)];
+    d.execute(Command::Anim(A::SnapKeys { keys })).unwrap();
+    let times: Vec<f64> = d.scene.anim.curve(id, "translate.x").unwrap().keys.iter().map(|k| k.t).collect();
+    assert_eq!(times, vec![0.0, 4.0, 10.0]);
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(d.execute(Command::Anim(A::SnapKeys { keys: vec![key_ref(id, "translate.x", 3.3)] })).is_err(), "no key there");
+}

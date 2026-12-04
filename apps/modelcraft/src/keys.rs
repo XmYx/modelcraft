@@ -16,7 +16,7 @@ pub const CONTEXTS: [&str; 3] = ["Model", "Sculpt", "Paint"];
 pub fn context(ws: Workspace) -> &'static str {
     match ws {
         // The workspaces that edit the scene share the Model shortcuts.
-        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => "Model",
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes => "Model",
         Workspace::Sculpt => "Sculpt",
         Workspace::Paint => "Paint",
     }
@@ -28,6 +28,9 @@ pub fn catalog() -> Vec<CommandDef> {
         .map(|a| {
             let mut b = CommandDef::new(a.id().as_str(), a.label(), Scope::app()).with_path(vec![a.menu().to_string(), a.label()]);
             if let Some(Ok(binding)) = a.default_binding().map(Binding::parse) {
+                b = b.with_default(binding);
+            }
+            for binding in a.extra_bindings().iter().filter_map(|t| Binding::parse(t).ok()) {
                 b = b.with_default(binding);
             }
             b
@@ -125,6 +128,12 @@ fn node_editor_key(chord: &craft_keymap::Chord) -> bool {
     (m.cmd && !m.alt && !m.shift && matches!(chord.key, Key::C | Key::X | Key::V | Key::D | Key::A))
         || (m.cmd && !m.alt && chord.key == Key::G)
         || (m.shift && !m.cmd && !m.alt && chord.key == Key::A)
+        // F frames the canvas's selection, not the view's.
+        || (chord.is_plain() && chord.key == Key::F)
+        // M mutes the focused node.
+        || (chord.is_plain() && chord.key == Key::M)
+        // Ctrl+F finds nodes on the canvas.
+        || (m.cmd && !m.alt && !m.shift && chord.key == Key::F)
 }
 
 fn widget_key(chord: &craft_keymap::Chord) -> bool {
@@ -237,6 +246,9 @@ mod tests {
             if let Some(t) = a.default_binding() {
                 assert!(Binding::parse(t).is_ok(), "{a:?}: {t}");
             }
+            for t in a.extra_bindings() {
+                assert!(Binding::parse(t).is_ok(), "{a:?}: {t}");
+            }
         }
         // Every variant with a label is in the table (menus, palette and keymap read it).
         for a in
@@ -257,5 +269,12 @@ mod tests {
         assert_eq!(run("D", &sculpt), Some(Action::Brush(modelcraft_engine::sculpt::BrushKind::Draw)));
         assert_eq!(run("Cmd+S", &model), Some(Action::Save));
         assert_eq!(run("Cmd+Shift+Z", &sculpt), Some(Action::Redo));
+        // The mode keys and the mode switch work in Model and in Paint.
+        let paint = Active { panel: None, contexts: &["Paint"], typing: false };
+        assert_eq!(run("4", &model), Some(Action::ModeFace));
+        assert_eq!(run("4", &paint), Some(Action::ModeFace));
+        assert_eq!(run("`", &model), Some(Action::ToggleComponentMode));
+        assert_eq!(run("`", &paint), Some(Action::ToggleComponentMode));
+        assert_eq!(run("`", &sculpt), None, "Sculpt has no modes");
     }
 }

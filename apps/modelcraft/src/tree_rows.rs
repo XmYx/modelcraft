@@ -2,9 +2,12 @@
 //! columns with their header and the sweep that sets one column over many rows as one undo step,
 //! the disclosure arrow and the layer stripe.
 //!
-//! The rows stay ModelCraft's own (`object_manager::tree`) rather than craft-ui's `List`: a
-//! trailing part of a `ListRow` that drags is a handle with no focus stop and no press of its own,
-//! and the tag column needs tags that are pressed, focused and dragged.
+//! The rows stay ModelCraft's own (`object_manager::tree`) rather than craft-ui's `List`. This is
+//! an API gap in craft-libs (house rule 16), read at ModelCraft's pin 092a2c6: `ListRow::part_drag`
+//! makes a trailing part that drags "a handle on the row: a click on it is a click on the row and
+//! reports no `RowEvent::Trailing`, and it is no focus stop". The tag column needs tags that are
+//! pressed, focused and dragged, so a move to `List` first needs a trailing part that is all
+//! three upstream.
 
 use std::collections::HashSet;
 
@@ -223,8 +226,12 @@ pub fn drop_mark(ui: &egui::Ui, rect: egui::Rect, spot: Spot) {
     let stroke = egui::Stroke::new(2.0, theme::accent());
     let line = |y: f32| ui.painter().line_segment([egui::pos2(rect.left() - 4.0, y), egui::pos2(ui.max_rect().right(), y)], stroke);
     match spot {
-        Spot::Before => line(rect.top() - 1.0),
-        Spot::After => line(rect.bottom() + 1.0),
+        Spot::Before => {
+            line(rect.top() - 1.0);
+        }
+        Spot::After => {
+            line(rect.bottom() + 1.0);
+        }
         Spot::Under => {
             ui.painter().rect_stroke(rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
         }

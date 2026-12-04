@@ -1,5 +1,5 @@
 //! kittest tests of the time bar under the viewport: shown by default, driven by keyboard, key
-//! ticks cached, hidden while the Animation panel is open and from View ▸ Time Bar.
+//! ticks cached, kept while the Animation panel is open, hidden from View ▸ Time Bar.
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
@@ -81,11 +81,12 @@ fn keys_show_as_ticks_and_the_key_times_are_cached_between_frames() {
 }
 
 #[test]
-fn the_animation_panel_and_the_view_menu_hide_the_bar() {
+fn the_bar_stays_with_the_animation_panel_and_the_view_menu_hides_it() {
     let mut h = harness();
     press(&mut h, Role::Button, "Animation Panel", Key::Enter);
     assert!(h.state().anim.open);
-    assert!(h.query_by_label("Frame slider").is_none(), "the panel's own transport replaces the bar");
+    h.get_by_role_and_label(Role::Slider, "Frame slider");
+    assert!(crate::time_bar::visible(h.state()), "the panel has no transport of its own; the bar stays");
     palette(&mut h, "Animation Panel");
     assert!(!h.state().anim.open);
     h.get_by_role_and_label(Role::Slider, "Frame slider");

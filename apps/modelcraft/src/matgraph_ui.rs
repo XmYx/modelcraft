@@ -1,11 +1,11 @@
 //! The material manager and node editor.
 //!
-//! The window has a **material strip** (every surface of the scene, with its colour; click one to
+//! The pane has a **material strip** (every surface of the scene, with its colour; click one to
 //! work on it, or copy the active one to the selection), and below it the **node editor** for the
 //! active object's material graph ([`modelcraft_matgraph`]), shown one of two ways:
 //! - **Canvas** (the default): the nodes on the shared node canvas ([`crate::node_editor`]),
 //!   joined by wires, linked by dragging or from the keyboard, added from the searchable node
-//!   browser (Shift+A); the selected node's card is above the canvas. Where a node sits is saved
+//!   browser (Shift+A); the selected node's card is in the inspector beside the canvas. Where a node sits is saved
 //!   in the graph and never changes what it makes.
 //! - **Cards**: a breadcrumb, a node picker with search, and one card per node with a thumbnail of
 //!   what it makes, its settings, and for each input a list to choose which node feeds it.
@@ -23,13 +23,13 @@ use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
-use crate::node_editor::{Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, Part};
+use crate::node_editor::{Category, Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, NoteInfo, Part, PortType};
 use crate::panels::set_name;
 use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatAction {
-    /// The Material Nodes window.
+    /// Show the Material Nodes pane.
     Window,
     /// Give the selected object a material graph that starts from its material.
     AddGraph,
@@ -92,9 +92,9 @@ impl MatAction {
 pub fn act(app: &mut ModelApp, a: MatAction) {
     match a {
         MatAction::Window => {
-            app.materials.open = !app.materials.open;
+            crate::node_panes::show_pane(app, crate::node_panes::Host::Material);
             app.materials.focus_pending = app.materials.open;
-            // Read pictures afresh each time the window opens.
+            // Read pictures afresh each time the pane is shown.
             app.materials.images = None;
             app.materials.thumbs = None;
         }
@@ -133,9 +133,10 @@ fn apply_preset(app: &mut ModelApp, preset: MaterialPreset) {
     app.run(Command::Batch { label: Some(format!("Material preset: {}", preset.name())), commands });
 }
 
-/// The window's state.
+/// The pane's state.
 #[derive(Default)]
 pub struct MaterialUi {
+    /// Whether the pane is in the workspace's arrangement (kept by `crate::node_panes::sync`).
     pub open: bool,
     pub focus_pending: bool,
     had_focus: bool,
@@ -149,7 +150,7 @@ pub struct MaterialUi {
     thumbs: Option<Thumbs>,
     /// Picture paths being typed, per image node; one is applied when its box loses the focus.
     pub(crate) drafts: std::collections::HashMap<NodeId, String>,
-    /// Pictures read for thumbnails, kept while the window is open.
+    /// Pictures read for thumbnails, kept while the pane is shown.
     images: Option<FileImages>,
     /// How the graph is shown: on the node canvas (the default) or as a column of cards.
     pub view: MatView,
@@ -481,76 +482,85 @@ fn thumbnails(app: &mut ModelApp, ctx: &egui::Context, id: ObjectId, graph: &Gra
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let m = &mut app.materials;
     // Esc cancels a link being made or closes the node browser first.
-    if m.view == MatView::Canvas && m.canvas.wants_escape() {
+    if !m.open || (m.view == MatView::Canvas && m.canvas.wants_escape()) {
         return false;
     }
-    if m.open && m.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-        if m.picker {
-            m.picker = false;
-        } else {
-            m.open = false;
-            m.had_focus = false;
-        }
+    // Then it closes the card view's node picker; otherwise it stops in the pane, which stays.
+    if m.picker && m.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        m.picker = false;
         return true;
     }
-    false
+    crate::node_panes::escape(&mut m.had_focus, false, ctx)
 }
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
-    if !app.materials.open {
-        return;
-    }
-    let mut open = true;
-    egui::Window::new(tl!("Material Nodes")).id(egui::Id::unique("material-nodes")).open(&mut open).collapsible(false).default_size([720.0, 520.0]).show(
-        ctx,
-        |ui| {
-            strip(app, ui);
-            ui.separator();
-            editor(app, ui, ctx);
-            let layer = ui.layer_id();
-            app.materials.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-        },
-    );
-    if !open {
-        app.materials.open = false;
-    }
+/// The pane's body: the material strip, then the graph in the chosen view.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
+    let ctx = ui.ctx().clone();
+    header(app, ui);
+    editor(app, ui, &ctx);
+    app.materials.had_focus = crate::node_panes::focus_within(ui, area);
 }
 
-/// The material manager strip.
-fn strip(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.label(RichText::new(tl!("Materials")).strong());
-    egui::ScrollArea::horizontal().id_salt("material-strip").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            for id in mesh_objects(app) {
-                let Some(o) = app.doc.scene.get(id) else { continue };
-                let c = o.material.base_color;
-                let swatch = egui::Color32::from_rgb(
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[0]) * 255.0) as u8,
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[1]) * 255.0) as u8,
-                    (modelcraft_render::pathtrace::render::linear_to_srgb(c[2]) * 255.0) as u8,
-                );
-                let graph = o.material.graph.is_some();
-                let name = o.name.clone();
-                let selected = app.active() == Some(id);
-                ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 14.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 2.0, swatch);
-                    let label = if graph { crate::tlf!("{name} (graph)", name = name) } else { name.clone() };
-                    let r = ui.selectable_label(selected, label.clone());
+/// The pane's header, one row: the object picker (its material's swatch and name; the menu lists
+/// every mesh, as the material strip did) and the view tabs.
+fn header(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let swatch_of = |o: &modelcraft_engine::scene::Object| {
+        let c = o.material.base_color;
+        let e = |v: f32| (modelcraft_render::pathtrace::render::linear_to_srgb(v) * 255.0) as u8;
+        egui::Color32::from_rgb(e(c[0]), e(c[1]), e(c[2]))
+    };
+    let label_of =
+        |o: &modelcraft_engine::scene::Object| if o.material.graph.is_some() { crate::tlf!("{name} (graph)", name = o.name) } else { o.name.clone() };
+    ui.horizontal(|ui| {
+        let current = app.active().and_then(|id| app.doc.scene.get(id)).map(|o| (swatch_of(o), label_of(o)));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        if let Some((c, _)) = &current {
+            ui.painter().rect_filled(rect, 2.0, *c);
+        }
+        let shown = current.as_ref().map_or_else(|| tl!("No object"), |(_, l)| l.clone());
+        let objects: Vec<(ObjectId, egui::Color32, String)> =
+            mesh_objects(app).into_iter().filter_map(|id| app.doc.scene.get(id).map(|o| (id, swatch_of(o), label_of(o)))).collect();
+        let active = app.active();
+        let r = ui.menu_button(shown.clone(), |ui| {
+            for (id, c, label) in &objects {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 2.0, *c);
+                    let r = ui.selectable_label(active == Some(*id), label.clone());
                     set_name(ui, &r, crate::tlf!("Material of {name}", name = label));
                     if r.clicked() {
-                        app.select_only(id);
+                        app.select_only(*id);
+                        ui.close();
                     }
                 });
             }
         });
+        set_name(ui, &r.response, crate::tlf!("Material object: {name}", name = shown));
+        r.response.on_hover_text(tl!("The object whose material is shown"));
+        ui.separator();
+        let view = app.materials.view;
+        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
+            let r = ui.selectable_label(view == v, label.clone());
+            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
+            if r.clicked() {
+                app.materials.view = v;
+            }
+        }
+        ui.separator();
+        actions_menu(app, ui);
     });
-    ui.horizontal(|ui| {
-        let r = ui.button(tl!("Copy to Selection"));
-        if r.clicked() {
-            act(app, MatAction::CopyToSelection);
+}
+
+/// The header's Material actions menu: copy the material to the selection, take the graph off
+/// (both also in the Rendering menu and the palette).
+fn actions_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let r = ui.menu_button(tl!("Material actions"), |ui| {
+        for a in [MatAction::CopyToSelection, MatAction::RemoveGraph] {
+            crate::panels::action_button(app, ui, crate::actions::Action::Material(a));
         }
     });
+    set_name(ui, &r.response, tl!("Material actions"));
 }
 
 fn breadcrumb(app: &mut ModelApp, ui: &mut egui::Ui, object: &str, graph: &Graph) {
@@ -580,15 +590,6 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     };
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
     let view = app.materials.view;
-    ui.horizontal(|ui| {
-        for (v, label) in [(MatView::Channels, tl!("Channels")), (MatView::Canvas, tl!("Canvas")), (MatView::Cards, tl!("Cards"))] {
-            let r = ui.selectable_label(view == v, label.clone());
-            set_name(ui, &r, crate::tlf!("Show the material as {view}", view = label));
-            if r.clicked() {
-                app.materials.view = v;
-            }
-        }
-    });
     if view == MatView::Channels {
         crate::material_editor::show(app, ui, ctx, id, &obj);
         return;
@@ -604,12 +605,15 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         return;
     };
-    breadcrumb(app, ui, &obj.name, &graph);
     thumbnails(app, ctx, id, &graph);
     let mut g = (*graph).clone();
     let mut error: Option<GraphError> = None;
-    ui.horizontal(|ui| {
-        if view == MatView::Cards {
+    // The card view keeps its breadcrumb and buttons; the canvas has them on its toolbar.
+    if view == MatView::Cards {
+        breadcrumb(app, ui, &obj.name, &graph);
+    }
+    if view == MatView::Cards {
+        ui.horizontal(|ui| {
             let r = ui.button(tl!("Add Node…"));
             if std::mem::take(&mut app.materials.focus_pending) {
                 r.request_focus();
@@ -619,11 +623,11 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.materials.picker_focus = app.materials.picker;
                 app.materials.query.clear();
             }
-        }
-        if ui.button(tl!("Remove Material Graph")).clicked() {
-            act(app, MatAction::RemoveGraph);
-        }
-    });
+            if ui.button(tl!("Remove Material Graph")).clicked() {
+                act(app, MatAction::RemoveGraph);
+            }
+        });
+    }
     if view == MatView::Cards && app.materials.picker {
         picker(app, ui, &mut g, &mut error);
     }
@@ -649,10 +653,28 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             if std::mem::take(&mut app.materials.focus_pending) {
                 app.materials.canvas.focus(Part::Canvas);
             }
-            // The selected node's card above the canvas: its settings and input lists.
-            match app.materials.selected.and_then(|n| g.get(n).cloned()) {
-                Some(node) => {
-                    egui::ScrollArea::vertical().id_salt("material-selected-card").max_height(ui.available_height() * 0.4).show(ui, |ui| {
+            let can_paste = !app.materials.clip.is_empty();
+            // With Previews on, each node shows its thumbnail.
+            let previews: Vec<(NodeId, egui::TextureId)> = match (&app.materials.thumbs, app.node_panes.previews) {
+                (Some(t), true) => t.images.iter().map(|(n, tex)| (*n, tex.id())).collect(),
+                _ => Vec::new(),
+            };
+            let (shown_nodes, shown_links) = {
+                let src = MatSource { graph: &g, can_paste, previews: &previews };
+                (src.nodes(), src.links().len())
+            };
+            crate::node_panes::toolbar(app, ui, crate::node_panes::Host::Material, shown_nodes.len(), shown_links);
+            app.materials.canvas.selected = app.materials.selected.map(u64::from);
+            let chosen = app.materials.canvas.chosen();
+            // The inspector beside the canvas: the selected node's card (its settings and input
+            // lists), what several selected nodes share, or the graph's own facts.
+            crate::node_panes::inspector(app, ui, crate::node_panes::Host::Material, |app, ui| {
+                if chosen.len() > 1 {
+                    crate::node_panes::shared_facts(ui, &shown_nodes, &chosen);
+                    return;
+                }
+                match app.materials.selected.and_then(|n| g.get(n).cloned()) {
+                    Some(node) => {
                         card(
                             app,
                             ui,
@@ -661,19 +683,18 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                             &node,
                             &mut Pending { discrete: &mut discrete, error: &mut error, drags: &mut drags, remove: &mut remove },
                         );
-                    });
+                        let (colour, collapsed) = crate::node_panes::look_row(ui, node.colour, node.collapsed);
+                        if (colour.is_some() || collapsed.is_some()) && g.set_look(node.id, colour, collapsed).is_ok() {
+                            discrete = true;
+                        }
+                    }
+                    None => crate::node_panes::graph_facts(ui, g.nodes.len(), shown_links, g.groups.len()),
                 }
-                None => {
-                    ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::text_dim()).small());
-                }
-            }
-            ui.separator();
-            app.materials.canvas.selected = app.materials.selected.map(u64::from);
-            let can_paste = !app.materials.clip.is_empty();
+            });
             let edits = app.materials.canvas.show(
                 ui,
                 "material-canvas",
-                &MatSource { graph: &g, can_paste },
+                &MatSource { graph: &g, can_paste, previews: &previews },
                 Limits { max_nodes: MAX_NODES, max_links: MAX_NODES * 5 },
             );
             app.materials.selected = app.materials.canvas.selected.and_then(|n| NodeId::try_from(n).ok());
@@ -716,6 +737,46 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 struct MatSource<'a> {
     graph: &'a Graph,
     can_paste: bool,
+    /// Each node's thumbnail, when Previews is on.
+    previews: &'a [(NodeId, egui::TextureId)],
+}
+
+/// A node kind's category (as the node browser groups it) and its header's theme data colour.
+fn category(id: &str) -> (String, usize) {
+    match id {
+        "value" | "colour" => (tl!("Values"), 1),
+        "noise" | "ramp" | "image" => (tl!("Patterns"), 5),
+        "mix" | "math" => (tl!("Combine"), 3),
+        _ => (tl!("Surface"), 2),
+    }
+}
+
+/// What an input of a material node carries.
+fn input_type(name: &str) -> PortType {
+    match name {
+        "fac" | "metallic" | "roughness" => PortType::Number,
+        "normal" => PortType::Vector,
+        _ => PortType::Colour,
+    }
+}
+
+/// A colour as text: its sRGB hex code.
+fn colour_text(c: [f32; 3]) -> String {
+    let e = |v: f32| (modelcraft_render::pathtrace::render::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
+    format!("#{:02X}{:02X}{:02X}", e(c[0]), e(c[1]), e(c[2]))
+}
+
+/// The value each input of a node takes while nothing is linked into it, and its body's value.
+fn values_of(kind: &NodeKind) -> (Vec<Option<String>>, Option<String>) {
+    let t = |v: f32| Some(crate::node_editor::number_text(f64::from(v)));
+    match kind {
+        NodeKind::Surface { base_color, metallic, roughness, emission } => {
+            (vec![Some(colour_text(*base_color)), t(*metallic), t(*roughness), Some(colour_text(*emission)), None], None)
+        }
+        NodeKind::Value { value } => (Vec::new(), t(*value)),
+        NodeKind::Colour { color } => (Vec::new(), Some(colour_text(*color))),
+        _ => (Vec::new(), None),
+    }
 }
 
 fn node_id(id: u64) -> Option<NodeId> {
@@ -731,14 +792,34 @@ impl GraphSource for MatSource<'_> {
         self.graph
             .nodes
             .iter()
-            .map(|n| NodeInfo {
-                id: u64::from(n.id),
-                title: n.name.clone(),
-                kind: kind_title(&n.kind),
-                inputs: n.kind.inputs().iter().map(|i| input_title(i)).collect(),
-                // The surface is where the graph ends; every other node makes one colour.
-                outputs: if matches!(n.kind, NodeKind::Surface { .. }) { Vec::new() } else { vec![tl!("Out")] },
-                pos: n.pos,
+            .map(|n| {
+                let (category, colour) = category(n.kind.id());
+                let (values, body) = values_of(&n.kind);
+                let surface = matches!(n.kind, NodeKind::Surface { .. });
+                let out = match n.kind {
+                    NodeKind::Value { .. } | NodeKind::Math { .. } => PortType::Number,
+                    NodeKind::NormalMap { .. } => PortType::Vector,
+                    _ => PortType::Colour,
+                };
+                NodeInfo {
+                    id: u64::from(n.id),
+                    title: n.name.clone(),
+                    kind: kind_title(&n.kind),
+                    inputs: n.kind.inputs().iter().map(|i| input_title(i)).collect(),
+                    // The surface is where the graph ends; every other node makes one colour.
+                    outputs: if surface { Vec::new() } else { vec![tl!("Out")] },
+                    pos: n.pos,
+                    category: Some(Category { name: category, colour }),
+                    input_types: n.kind.inputs().iter().map(|i| input_type(i)).collect(),
+                    output_types: if surface { Vec::new() } else { vec![out] },
+                    values,
+                    body,
+                    warning: None,
+                    preview: self.previews.iter().find(|(id, _)| *id == n.id).map(|(_, t)| *t),
+                    colour: n.colour,
+                    collapsed: n.collapsed,
+                    muted: n.muted,
+                }
             })
             .collect()
     }
@@ -772,6 +853,30 @@ impl GraphSource for MatSource<'_> {
             .collect()
     }
 
+    fn layout_tools(&self) -> bool {
+        true
+    }
+
+    fn can_mute(&self, node: u64) -> bool {
+        node_id(node).and_then(|n| self.graph.get(n)).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))
+    }
+
+    fn notes(&self) -> Vec<NoteInfo> {
+        self.graph
+            .notes
+            .iter()
+            .map(|n| NoteInfo { id: n.id, title: n.title.clone(), text: n.text.clone(), colour: n.colour, pos: n.pos, size: n.size })
+            .collect()
+    }
+
+    fn reroute(&self, l: &Link) -> Vec<[f32; 2]> {
+        node_id(l.to).map(|t| self.graph.reroute(t, l.input).to_vec()).unwrap_or_default()
+    }
+
+    fn ports_of(&self, kind: &str) -> (usize, usize) {
+        NodeKind::default_of(kind).map_or((0, 0), |k| (k.inputs().len(), usize::from(!matches!(k, NodeKind::Surface { .. }))))
+    }
+
     fn can_copy(&self, node: u64) -> bool {
         node_id(node).and_then(|n| self.graph.get(n)).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))
     }
@@ -782,13 +887,7 @@ impl GraphSource for MatSource<'_> {
             .filter(|id| **id != "surface")
             .filter_map(|id| {
                 let kind = NodeKind::default_of(id)?;
-                let category = match *id {
-                    "value" | "colour" => tl!("Values"),
-                    "noise" | "ramp" | "image" => tl!("Patterns"),
-                    "mix" | "math" => tl!("Combine"),
-                    _ => tl!("Surface"),
-                };
-                Some(Entry { id: (*id).to_string(), title: kind_title(&kind), category })
+                Some(Entry { id: (*id).to_string(), title: kind_title(&kind), category: category(id).0 })
             })
             .collect()
     }
@@ -802,6 +901,21 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             let k = NodeKind::default_of(&kind).ok_or_else(|| GraphError::Invalid(format!("no node kind {kind}")))?;
             let new = g.add(k)?;
             g.place(new, Some(pos))?;
+            app.materials.selected = Some(new);
+        }
+        NodeEdit::AddLinked { kind, pos, from, into } => {
+            // All or nothing: a link that is refused leaves no node behind.
+            let k = NodeKind::default_of(&kind).ok_or_else(|| GraphError::Invalid(format!("no node kind {kind}")))?;
+            let mut next = g.clone();
+            let new = next.add(k)?;
+            next.place(new, Some(pos))?;
+            if let Some((f, _)) = from {
+                next.link(new, 0, Some(id(f)?))?;
+            }
+            if let Some((t, i)) = into {
+                next.link(id(t)?, i, Some(new))?;
+            }
+            *g = next;
             app.materials.selected = Some(new);
         }
         NodeEdit::Remove(n) => {
@@ -828,6 +942,20 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             g.group(&ids, &title)?;
         }
         NodeEdit::Ungroup(group) => g.ungroup(group_id(group)?)?,
+        NodeEdit::Look { node, colour, collapsed } => g.set_look(id(node)?, colour, collapsed)?,
+        NodeEdit::Note(n) => {
+            g.set_note(modelcraft_engine::scene::matgraph::layout::Note {
+                id: n.id,
+                title: n.title,
+                text: n.text,
+                colour: n.colour,
+                pos: n.pos,
+                size: n.size,
+            })?;
+        }
+        NodeEdit::RemoveNote(n) => g.remove_note(n)?,
+        NodeEdit::Mute { node, muted } => g.set_mute(id(node)?, muted)?,
+        NodeEdit::Reroute { link, points } => g.set_reroute(id(link.to)?, link.input, points)?,
         NodeEdit::Collapse { group, collapsed } => g.set_group(group_id(group)?, Some(collapsed), None)?,
         NodeEdit::RenameGroup { group, title } => g.set_group(group_id(group)?, None, Some(&title))?,
         NodeEdit::Duplicate(ids) => {
