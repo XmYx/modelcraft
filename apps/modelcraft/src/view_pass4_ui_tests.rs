@@ -20,6 +20,15 @@ fn settle(h: &mut Harness<'static, ModelApp>) {
     h.run();
 }
 
+/// Focus the control named `name`, whatever its role (Axes and Pivot read as combo boxes with
+/// their choice as value), and press `key`.
+fn press_named(h: &mut Harness<'static, ModelApp>, name: &str, key: Key) {
+    h.query_all_by_label(name).next().unwrap_or_else(|| panic!("no {name}")).focus();
+    h.run();
+    h.key_press(key);
+    settle(h);
+}
+
 fn press(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, key: Key) {
     h.query_all_by_role_and_label(role, name).next().unwrap_or_else(|| panic!("no {name}")).focus();
     h.run();
@@ -120,10 +129,10 @@ fn the_pivot_modes_turn_several_objects_around_the_right_points() {
 fn the_axes_and_pivot_menus_work_by_keyboard() {
     let mut h = harness();
     h.run();
-    press(&mut h, Role::Button, "Axes", Key::Enter);
+    press_named(&mut h, "Axes", Key::Enter);
     press(&mut h, Role::RadioButton, &GizmoSpace::Local.label(), Key::Enter);
     assert_eq!(h.state().snaps.space, GizmoSpace::Local);
-    press(&mut h, Role::Button, "Pivot", Key::Enter);
+    press_named(&mut h, "Pivot", Key::Enter);
     press(&mut h, Role::RadioButton, &PivotMode::SelectionCentre.label(), Key::Enter);
     assert_eq!(h.state().snaps.pivot, PivotMode::SelectionCentre);
     // Also in the palette.
@@ -153,15 +162,15 @@ fn the_pivot_menu_is_disabled_with_its_reason_in_component_modes() {
     let mut h = harness();
     h.run();
     palette(&mut h, "Add Cube");
-    assert!(!h.get_by_role_and_label(Role::Button, "Pivot").accesskit_node().is_disabled());
+    assert!(!h.query_all_by_label("Pivot").next().expect("Pivot").accesskit_node().is_disabled());
     h.key_press(Key::Num4);
     settle(&mut h);
-    let node = h.get_by_role_and_label(Role::Button, "Pivot");
+    let node = h.query_all_by_label("Pivot").next().expect("Pivot");
     let n = node.accesskit_node();
     assert!(n.is_disabled(), "components turn around their centre");
     assert!(n.description().is_some_and(|d| d.contains("centre of the selection")), "{:?}", n.description());
     // Pressing it opens nothing.
-    press(&mut h, Role::Button, "Pivot", Key::Enter);
+    press_named(&mut h, "Pivot", Key::Enter);
     assert!(h.query_all_by_role_and_label(Role::RadioButton, &PivotMode::SelectionCentre.label()).next().is_none());
 }
 
