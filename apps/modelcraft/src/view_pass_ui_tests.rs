@@ -6,7 +6,8 @@
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Node, NodeT, Queryable, by};
+use egui_kittest::Node;
+use egui_kittest::kittest::{NodeT, Queryable, by};
 
 use crate::actions::Action;
 use crate::app::{ModelApp, SelectMode, Tool, Workspace};
