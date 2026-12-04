@@ -20,6 +20,8 @@ pub enum Workspace {
     Uv,
     Animate,
     Groom,
+    /// The view over the three node editors, with the scene and Properties beside them.
+    Nodes,
 }
 
 impl Workspace {
@@ -31,13 +33,14 @@ impl Workspace {
             Workspace::Uv => tl!("UV"),
             Workspace::Animate => tl!("Animate"),
             Workspace::Groom => tl!("Groom"),
+            Workspace::Nodes => tl!("Nodes"),
         }
     }
 
     /// Whether the workspace edits the scene as Model does (modes, gizmos, the Properties
     /// panel), as against Sculpt and Paint, which have their own input.
     pub fn models(self) -> bool {
-        matches!(self, Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom)
+        matches!(self, Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes)
     }
 }
 
@@ -92,10 +95,13 @@ pub enum PanelId {
     Coordinates,
     Variants,
     Assets,
+    SceneNodes,
+    AttributeNodes,
+    MaterialNodes,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 9] = [
+    pub const ALL: [PanelId; 12] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -105,6 +111,9 @@ impl PanelId {
         PanelId::Coordinates,
         PanelId::Variants,
         PanelId::Assets,
+        PanelId::SceneNodes,
+        PanelId::AttributeNodes,
+        PanelId::MaterialNodes,
     ];
     pub fn label(self) -> String {
         match self {
@@ -117,6 +126,9 @@ impl PanelId {
             PanelId::Coordinates => tl!("Coordinates"),
             PanelId::Variants => tl!("Variants"),
             PanelId::Assets => tl!("Asset Library"),
+            PanelId::SceneNodes => tl!("Scene Nodes"),
+            PanelId::AttributeNodes => tl!("Attribute Nodes"),
+            PanelId::MaterialNodes => tl!("Material Nodes"),
         }
     }
 }
@@ -273,10 +285,12 @@ pub struct ModelApp {
     pub topo_edge: Option<(ObjectId, [u32; 2])>,
     pub coord: crate::coord_ui::State,
     pub variants: crate::variants_ui::State,
-    /// The Scene Nodes window ([`crate::scene_nodes_ui`]).
+    /// The Scene Nodes pane ([`crate::scene_nodes_ui`]).
     pub scene_nodes: crate::scene_nodes_ui::SceneNodesUi,
-    /// The Attribute Nodes window ([`crate::attr_nodes_ui`]).
+    /// The Attribute Nodes pane ([`crate::attr_nodes_ui`]).
     pub attr_nodes: crate::attr_nodes_ui::AttrNodesUi,
+    /// What the node panes share: the inspector ([`crate::node_panes`]).
+    pub node_panes: crate::node_panes::Shared,
     /// The Create fold-outs on the right are shown; off by default.
     pub icon_palettes: bool,
     /// The tool rail at the left edge ([`crate::tool_rail`]) is shown; on by default, kept in
@@ -518,6 +532,7 @@ impl ModelApp {
             variants: Default::default(),
             scene_nodes: Default::default(),
             attr_nodes: Default::default(),
+            node_panes: Default::default(),
             icon_palettes: false,
             tool_rail: true,
             zoom_to_pointer: true,
@@ -623,6 +638,7 @@ impl ModelApp {
                 StartWorkspace::Uv => Workspace::Uv,
                 StartWorkspace::Animate => Workspace::Animate,
                 StartWorkspace::Groom => Workspace::Groom,
+                StartWorkspace::Nodes => Workspace::Nodes,
             };
             app.set_workspace(ws);
         }
@@ -652,6 +668,7 @@ impl ModelApp {
             .collect();
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
+        self.node_panes.inspector_width = crate::node_panes::clean_width(p.node_inspector_width);
         self.allow_agents = p.allow_agents;
         self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
@@ -686,6 +703,7 @@ impl ModelApp {
         let gpu_subdivision = self.gpu_subdivision;
         let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
         let pivot = self.snaps.pivot.key();
+        let node_inspector_width = self.node_panes.inspector_width;
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -706,6 +724,7 @@ impl ModelApp {
                 p.zoom_to_pointer = zoom_to_pointer;
                 p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
+                p.node_inspector_width = node_inspector_width;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
@@ -991,10 +1010,7 @@ impl ModelApp {
                 self.status = tl!("Redo");
             }
             Anim(a) => crate::anim_ui::act(self, a),
-            NodeEdit(c) => match crate::node_editor::active_mut(self, ctx) {
-                Some(editor) => editor.command(c),
-                None => self.status = tl!("Open a node editor first (Scene, Attribute or Material Nodes)"),
-            },
+            NodeEdit(c) => crate::node_panes::act(self, ctx, c),
             Rig(a) => crate::rig_ui::act(self, a),
             Sim(a) => crate::sim_ui::act(self, a),
             Nurbs(a) => crate::nurbs_ui::act(self, a),

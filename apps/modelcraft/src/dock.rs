@@ -29,6 +29,9 @@ pub enum Pane {
     Coordinates,
     Variants,
     Assets,
+    SceneNodes,
+    AttributeNodes,
+    MaterialNodes,
 }
 
 impl Pane {
@@ -44,6 +47,9 @@ impl Pane {
             Pane::Coordinates => PanelId::Coordinates,
             Pane::Variants => PanelId::Variants,
             Pane::Assets => PanelId::Assets,
+            Pane::SceneNodes => PanelId::SceneNodes,
+            Pane::AttributeNodes => PanelId::AttributeNodes,
+            Pane::MaterialNodes => PanelId::MaterialNodes,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -57,6 +63,9 @@ impl Pane {
             PanelId::Coordinates => Pane::Coordinates,
             PanelId::Variants => Pane::Variants,
             PanelId::Assets => Pane::Assets,
+            PanelId::SceneNodes => Pane::SceneNodes,
+            PanelId::AttributeNodes => Pane::AttributeNodes,
+            PanelId::MaterialNodes => Pane::MaterialNodes,
         }
     }
     pub fn label(self) -> String {
@@ -72,7 +81,7 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 10] = [
+    pub const ALL: [Pane; 13] = [
         Pane::Viewport,
         Pane::Tree,
         Pane::Properties,
@@ -83,6 +92,9 @@ impl Pane {
         Pane::Coordinates,
         Pane::Variants,
         Pane::Assets,
+        Pane::SceneNodes,
+        Pane::AttributeNodes,
+        Pane::MaterialNodes,
     ];
 }
 
@@ -141,11 +153,19 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
         Workspace::Groom => {
             split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(340.0), viewport, tabs(&[Pane::Properties])))
         }
+        // Nodes: the view over the three node editors (tabbed, about half the height), the scene
+        // on the left and Properties on the right.
+        Workspace::Nodes => {
+            let nodes = tabs(&[Pane::SceneNodes, Pane::AttributeNodes, Pane::MaterialNodes]);
+            let middle = split(Axis::Y, SplitSize::Ratio(0.5), viewport, nodes);
+            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), middle, tabs(&[Pane::Properties])))
+        }
     };
     Layout::new(Some(root), Vec::new())
 }
 
-pub const WORKSPACES: [Workspace; 6] = [Workspace::Model, Workspace::Sculpt, Workspace::Paint, Workspace::Uv, Workspace::Animate, Workspace::Groom];
+pub const WORKSPACES: [Workspace; 7] =
+    [Workspace::Model, Workspace::Sculpt, Workspace::Paint, Workspace::Uv, Workspace::Animate, Workspace::Groom, Workspace::Nodes];
 
 fn key(ws: Workspace) -> &'static str {
     match ws {
@@ -155,13 +175,14 @@ fn key(ws: Workspace) -> &'static str {
         Workspace::Uv => "uv",
         Workspace::Animate => "animate",
         Workspace::Groom => "groom",
+        Workspace::Nodes => "nodes",
     }
 }
 
 /// The arrangements of every workspace, and what the dock area keeps between passes.
 #[derive(Clone, Debug)]
 pub struct Layouts {
-    pub per: [Arrangement; 6],
+    pub per: [Arrangement; 7],
     raise: Option<Pane>,
     /// The `Arc` the dock shows: kept while the arrangement is the same, so an idle pass reads no
     /// spec.
@@ -343,6 +364,14 @@ struct Panes<'a> {
 impl DockPanels<Pane> for Panes<'_> {
     fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let Some(p) = panel.panel() else { return };
+        // A node editor fills its pane: the canvas pans and zooms itself, so no scroll area.
+        if matches!(p, PanelId::SceneNodes | PanelId::AttributeNodes | PanelId::MaterialNodes) {
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                crate::panels::panel_body(self.app, ui, p);
+            });
+            return;
+        }
         egui::ScrollArea::vertical().id_salt(("panel-scroll", p as u8)).auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| crate::panels::dock_panel(self.app, ui, p));
         });

@@ -4,7 +4,7 @@
 //! object's Children to another's Parent puts the second under the first. Linking, unlinking,
 //! adding (primitives and groups, from the node browser) and removing are the scene's own
 //! commands (`reparent`, `add_primitive`, `add_group`, `delete`), so each is one undo step and is
-//! journaled. Where a node sits on the canvas is the window's view only, like the pan and zoom.
+//! journaled. Where a node sits on the canvas is the pane's view only, like the pan and zoom.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,21 +13,22 @@ use modelcraft_engine::scene::{ObjectId, ObjectKind, Scene};
 
 use crate::actions::{Action, PRIMITIVES};
 use crate::app::ModelApp;
-use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo, Part};
+use crate::node_editor::{Edit, Entry, GraphSource, Limits, Link, NodeEditor, NodeInfo};
 
 /// Most objects the window shows as nodes.
 pub const MAX_SCENE_NODES: usize = 256;
 const SALT: &str = "scene-nodes";
 
-/// The window's state.
+/// The pane's state.
 #[derive(Default)]
 pub struct SceneNodesUi {
+    /// Whether the pane is in the workspace's arrangement (kept by `crate::node_panes::sync`).
     pub open: bool,
     pub editor: NodeEditor,
     /// Where each object's node sits (view only).
     pub positions: HashMap<ObjectId, [f32; 2]>,
-    /// Whether the keyboard focus was in the window last frame (egui drops it on Esc before
-    /// the app sees the key).
+    /// Whether the keyboard focus was in the pane last frame (egui drops it on Esc before the
+    /// app sees the key).
     had_focus: bool,
     /// Objects copied on the canvas; a paste duplicates the ones that still exist.
     pub clip: Vec<ObjectId>,
@@ -115,41 +116,23 @@ impl GraphSource for SceneGraph<'_> {
     }
 }
 
-/// Open or close the window; opening puts the focus on its canvas.
+/// Show the Scene Nodes pane and put the focus on its canvas.
 pub fn toggle(app: &mut ModelApp) {
-    let s = &mut app.scene_nodes;
-    s.open = !s.open;
-    if s.open {
-        s.editor.focus(Part::Canvas);
-    }
+    crate::node_panes::show_pane(app, crate::node_panes::Host::Scene);
 }
 
-/// Esc closes the window when its canvas or a node has the focus and the editor does not want
-/// the key itself (a link being made, the browser open).
+/// Esc in the pane, when the canvas does not want the key itself (a link being made, the browser
+/// open), stops there; the pane stays.
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let s = &mut app.scene_nodes;
-    if !s.open || s.editor.wants_escape() {
-        return false;
-    }
-    if s.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        s.open = false;
-        s.had_focus = false;
-        return true;
-    }
-    false
+    s.open && crate::node_panes::escape(&mut s.had_focus, s.editor.wants_escape(), ctx)
 }
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
-    if !app.scene_nodes.open {
-        return;
-    }
-    let mut open = true;
-    let mut edits = Vec::new();
-    egui::Window::new(tl!("Scene Nodes")).id(egui::Id::unique("scene-nodes")).open(&mut open).default_size([760.0, 480.0]).show(ctx, |ui| {
-        let count = app.doc.scene.objects().len();
-        if count > MAX_SCENE_NODES {
-            ui.label(crate::tlf!("Showing the first {n} of {count} objects.", n = MAX_SCENE_NODES, count = count));
-        }
+/// The pane's body: the toolbar and the canvas.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
+    let count = app.doc.scene.objects().len();
+    {
         let s = &mut app.scene_nodes;
         // Forget the places of objects that are gone (deleted, or undone away).
         if s.positions.len() > count.min(MAX_SCENE_NODES) || s.positions.keys().any(|id| app.doc.scene.get(*id).is_none()) {
@@ -164,14 +147,20 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 s.positions.entry(ObjectId(id)).or_insert(p);
             }
         }
-        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
-        edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
-        let layer = ui.layer_id();
-        s.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-    });
-    if !open {
-        app.scene_nodes.open = false;
     }
+    let (nodes, links) = {
+        let s = &app.scene_nodes;
+        let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
+        (graph.nodes().len(), graph.links().len())
+    };
+    crate::node_panes::toolbar(app, ui, crate::node_panes::Host::Scene, nodes, links);
+    if count > MAX_SCENE_NODES {
+        ui.label(crate::tlf!("Showing the first {n} of {count} objects.", n = MAX_SCENE_NODES, count = count));
+    }
+    let s = &mut app.scene_nodes;
+    let graph = SceneGraph { scene: &app.doc.scene, positions: &s.positions, clip: &s.clip };
+    let edits = s.editor.show(ui, SALT, &graph, Limits { max_nodes: MAX_SCENE_NODES, max_links: MAX_SCENE_NODES });
+    s.had_focus = crate::node_panes::focus_within(ui, area);
     // One action of the editor (removing a selection) is one undo step.
     let mut removed = Vec::new();
     for e in edits {
