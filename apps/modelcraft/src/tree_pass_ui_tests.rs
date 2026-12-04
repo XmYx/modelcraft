@@ -43,12 +43,12 @@ fn left_and_right_close_and_open_a_parent_by_keyboard() {
     h.state_mut().run(Command::Reparent { id: ids[1], parent: Some(ids[0]) });
     settle(&mut h);
     let cube = h.get_by_role_and_label(Role::TreeItem, "Cube");
-    assert_eq!(cube.accesskit_node().is_expanded(), Some(true), "a parent starts open");
+    assert_eq!(cube.accesskit_node().data().is_expanded(), Some(true), "a parent starts open");
     cube.focus();
     h.run();
     press(&mut h, Modifiers::NONE, Key::ArrowLeft);
     assert!(h.query_by_role_and_label(Role::TreeItem, "Sphere").is_none(), "Left closes the parent");
-    assert_eq!(h.get_by_role_and_label(Role::TreeItem, "Cube").accesskit_node().is_expanded(), Some(false));
+    assert_eq!(h.get_by_role_and_label(Role::TreeItem, "Cube").accesskit_node().data().is_expanded(), Some(false));
     h.get_by_role_and_label(Role::Button, "Expand Cube");
     assert_eq!(focused_label(&h).as_deref(), Some("Cube"), "the focus stays on the row");
     press(&mut h, Modifiers::NONE, Key::ArrowRight);

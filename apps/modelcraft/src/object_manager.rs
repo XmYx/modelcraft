@@ -618,10 +618,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     // A column sweep starts on a drag and lands, as one undo step, when the button comes up.
     if let Some(s) = sweep_start {
         app.objects.sweep = Some(s);
-    } else if app.objects.sweep.is_some() && !ui.input(|i| i.pointer.primary_down()) {
-        if let Some(s) = app.objects.sweep.take() {
-            crate::tree_rows::apply_sweep(app, &s);
-        }
+    } else if !ui.input(|i| i.pointer.primary_down())
+        && let Some(s) = app.objects.sweep.take()
+    {
+        crate::tree_rows::apply_sweep(app, &s);
     }
     if let Some(s) = press {
         crate::tree_rows::apply_sweep(app, &s);
