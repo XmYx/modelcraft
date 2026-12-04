@@ -23,6 +23,8 @@ pub struct Maps {
     pub roughness: Option<Image>,
     pub metallic: Option<Image>,
     pub normal: Option<Image>,
+    /// The painted height itself (0.5 is flat), for render-time displacement.
+    pub height: Option<Image>,
     /// The mean of the painted emission, linear.
     pub emission: Option<Vec3>,
 }
@@ -71,6 +73,7 @@ pub fn maps(paint: &Arc<TexturePaint>, material: &modelcraft_scene::Material) ->
         roughness: rough.as_deref().and_then(|v| image(v, side)),
         metallic: metal.as_deref().and_then(|v| image(v, side)),
         normal: height.as_deref().and_then(|h| image(&height_to_normal(h, side, strength), side)),
+        height: height.as_deref().and_then(|h| image(h, side)),
         emission: emission.map(|e| {
             let n = e.len().max(1) as f32;
             e.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from_array(*p)) / n
@@ -82,6 +85,11 @@ pub fn maps(paint: &Arc<TexturePaint>, material: &modelcraft_scene::Material) ->
     }
     cache.push(((paint.clone(), bits), out.clone()));
     out
+}
+
+/// The painted height of `paint` (0.5 is flat), when anything is painted on that channel.
+pub fn height(paint: &Arc<TexturePaint>, material: &modelcraft_scene::Material) -> Option<Image> {
+    maps(paint, material).height.clone()
 }
 
 /// Point `tm` at the painted maps of `paint`: each painted channel replaces the material's flat
@@ -100,7 +108,10 @@ pub fn apply(paint: &Arc<TexturePaint>, material: &modelcraft_scene::Material, b
         tm.metalness_texture = Some(id);
         tm.base_metalness = 1.0;
     }
-    if let Some(id) = m.normal.clone().and_then(|i| builder.add_texture(i).ok()) {
+    // A displaced surface takes its relief from the painted height itself, so the bump made
+    // from it would count the relief twice.
+    let displaced = material.displacement.on && m.height.is_some();
+    if !displaced && let Some(id) = m.normal.clone().and_then(|i| builder.add_texture(i).ok()) {
         tm.normal_texture = Some(id);
     }
     if let Some(e) = m.emission {

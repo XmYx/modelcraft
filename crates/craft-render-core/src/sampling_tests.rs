@@ -127,6 +127,52 @@ fn a_stopped_bucket_render_keeps_its_finished_buckets() {
 }
 
 #[test]
+fn a_region_render_samples_only_its_pixels_and_matches_the_whole_render_there() {
+    let scene = cornell();
+    let go = AtomicBool::new(false);
+    for settings in [RenderSettings { width: 40, height: 30, seed: 5, ..RenderSettings::default() }, adaptive(0.1, 4)] {
+        let whole = render_image(scene.clone(), settings, 6).unwrap();
+        let region = Tile { x: 9, y: 7, width: 17, height: 11 };
+        let mut r = Renderer::new(scene.clone(), settings).unwrap();
+        // In growing passes, as the views render.
+        for n in [1, 2, 3] {
+            assert!(r.render_region(n, region, &go));
+        }
+        let f = r.film();
+        assert_eq!(f.samples, 6);
+        let (wm, rm) = (whole.mean(), f.mean());
+        for y in 0..settings.height {
+            for x in 0..settings.width {
+                let i = (y * settings.width + x) as usize;
+                if region.contains(x, y) {
+                    assert_eq!(f.count(i), whole.count(i), "{x},{y}");
+                    for k in 0..3 {
+                        assert!((rm[i][k] - wm[i][k]).abs() <= 1e-4 * wm[i][k].abs().max(1.0), "{x},{y}: {:?} {:?}", rm[i], wm[i]);
+                    }
+                } else {
+                    assert_eq!((f.count(i), rm[i]), (0, [0.0; 3]), "{x},{y} lies outside the region");
+                }
+            }
+        }
+        // Convergence looks at the region only.
+        assert_eq!(r.film().unconverged_in(&settings.adaptive, Some(region)), r.unconverged().min(region.width as usize * region.height as usize));
+    }
+    // A region covering everything, or an empty one, is a whole-image render.
+    let settings = RenderSettings { width: 20, height: 10, ..RenderSettings::default() };
+    let mut all = Renderer::new(scene.clone(), settings).unwrap();
+    assert!(all.render_region(2, Tile { x: 0, y: 0, width: 500, height: 500 }, &go));
+    assert_eq!(all.film(), &render_image(scene.clone(), settings, 2).unwrap());
+    // Cancelled: nothing of the pass is kept.
+    let mut c = Renderer::new(scene, settings).unwrap();
+    assert!(!c.render_region(2, Tile { x: 2, y: 2, width: 4, height: 4 }, &AtomicBool::new(true)));
+    assert_eq!(c.film().total_samples(), 0);
+    // Tiles meet where they overlap.
+    let a = Tile { x: 0, y: 0, width: 10, height: 10 };
+    assert_eq!(a.intersect(&Tile { x: 5, y: 8, width: 10, height: 10 }), Tile { x: 5, y: 8, width: 5, height: 2 });
+    assert!(a.intersect(&Tile { x: 20, y: 0, width: 4, height: 4 }).is_empty());
+}
+
+#[test]
 fn per_pixel_counts_reach_every_mean_and_merge() {
     let mut f = Film::new(2, 1).unwrap();
     f.samples = 4;

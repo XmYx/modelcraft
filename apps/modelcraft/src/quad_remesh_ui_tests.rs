@@ -2,12 +2,27 @@
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
+use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use modelcraft_engine::Command;
 
 use crate::actions::Action;
-use crate::app::SelectMode;
+use crate::app::{ModelApp, SelectMode};
 use crate::ui_tests::{harness, palette};
+
+/// Step until the remesh running on its worker has been applied (or has stopped).
+pub(crate) fn wait(h: &mut Harness<'static, ModelApp>) {
+    for _ in 0..6000 {
+        h.step();
+        if h.state().quad_remesh.as_ref().is_none_or(|w| !w.busy()) {
+            h.step();
+            h.step();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the quad remesh did not finish: {}", h.state().status);
+}
 
 #[test]
 fn quad_remesh_runs_from_a_window_driven_by_keyboard_and_undoes_in_one_step() {
@@ -40,6 +55,7 @@ fn quad_remesh_runs_from_a_window_driven_by_keyboard_and_undoes_in_one_step() {
     h.run();
     h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
     h.run();
+    wait(&mut h);
     assert_eq!(h.state().doc.scene.len(), n + 1, "{}", h.state().status);
     assert!(h.state().status.starts_with("Quad Remesh: "), "{}", h.state().status);
     assert!(h.state().status.contains("% quads"), "{}", h.state().status);
@@ -97,6 +113,7 @@ fn selected_edges_become_guides_and_the_options_reach_the_command() {
     }
     h.get_by_role_and_label(Role::Button, "Remesh").click();
     h.run();
+    wait(&mut h);
     assert!(h.state().status.starts_with("Quad Remesh: "), "{}", h.state().status);
 }
 
@@ -114,6 +131,7 @@ fn quad_remesh_works_while_sculpting_and_sculpting_moves_to_the_result() {
     h.run();
     h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
     h.run();
+    wait(&mut h);
     assert!(h.state().status.starts_with("Quad Remesh: "), "{}", h.state().status);
     let now = h.state().doc.sculpt.as_ref().map(|s| s.id).expect("still sculpting");
     assert_ne!(now, src, "sculpting moved on to the new object");

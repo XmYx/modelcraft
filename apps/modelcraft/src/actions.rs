@@ -71,6 +71,7 @@ pub enum Action {
     BrushSmaller,
     DetailUp,
     DetailDown,
+    DetailFlatten,
     DetailReconstruct,
     ShapeAdd,
     LiveDetail,
@@ -136,6 +137,8 @@ pub enum Action {
     Parts(crate::parts_ui::Op),
     /// Boolean parts while sculpting ([`crate::sculpt_bool_ui`]).
     BoolParts(crate::sculpt_bool_ui::Op),
+    /// Volume modeling ([`crate::volume_ui`]).
+    Volume(crate::volume_ui::Op),
     BridgeOp(crate::bridge_ui::Op),
     Crease(crate::crease_ui::Op),
     Normals(crate::normals_ui::Op),
@@ -239,6 +242,7 @@ pub fn all() -> Vec<Action> {
     v.extend(crate::cut_ui::ALL.iter().map(|o| Cut(*o)));
     v.extend(crate::parts_ui::ALL.iter().map(|o| Parts(*o)));
     v.extend(crate::sculpt_bool_ui::ALL.iter().map(|o| BoolParts(*o)));
+    v.extend(crate::volume_ui::ALL.iter().map(|o| Volume(*o)));
     v.extend(crate::bridge_ui::ALL.iter().map(|o| BridgeOp(*o)));
     v.extend(crate::crease_ui::ALL.iter().map(|o| Crease(*o)));
     v.extend(crate::normals_ui::ALL.iter().map(|o| Normals(*o)));
@@ -274,6 +278,7 @@ pub fn all() -> Vec<Action> {
         BrushSmaller,
         DetailUp,
         DetailDown,
+        DetailFlatten,
         DetailReconstruct,
         ShapeAdd,
         Morph(modelcraft_engine::MorphOp::Store),
@@ -524,6 +529,7 @@ impl Action {
             BrushSmaller => tl!("Smaller Brush"),
             DetailUp => tl!("Detail Level Up"),
             DetailDown => tl!("Detail Level Down"),
+            DetailFlatten => tl!("Collapse to This Level"),
             DetailReconstruct => tl!("Reconstruct Lower Levels"),
             ShapeAdd => tl!("Add Shape Layer"),
             LiveDetail => tl!("Live Detail"),
@@ -550,6 +556,7 @@ impl Action {
             Cut(o) => o.label(),
             Parts(o) => o.label(),
             BoolParts(o) => o.label(),
+            Volume(o) => o.label(),
             BridgeOp(o) => o.label(),
             Crease(o) => o.label(),
             Normals(o) => o.label(),
@@ -701,6 +708,7 @@ impl Action {
             BrushSmaller => "sculpt.brush_smaller",
             DetailUp => "sculpt.detail_up",
             DetailDown => "sculpt.detail_down",
+            DetailFlatten => "sculpt.detail_flatten",
             DetailReconstruct => "sculpt.detail_reconstruct",
             ShapeAdd => "sculpt.shape_add",
             LiveDetail => "sculpt.live_detail",
@@ -754,6 +762,7 @@ impl Action {
             Spline(a) => return a.id(),
             Parts(o) => return o.id(),
             BoolParts(o) => o.id(),
+            Volume(o) => o.id(),
             Material(a) => a.id(),
             Hair(a) => return a.id(),
             Sculpt(a) => a.id(),
@@ -905,7 +914,9 @@ impl Action {
             | Poly(_) | Retopo(_) => "Mesh",
             SelectLoop | SelectRing | GrowSelection | ShrinkSelection | Soft(_) => "Select",
             Brush(_) | Symmetry | TopoSymmetry | FindTopoPairs | MaskClear | MaskInvert | MaskFill | MaskOp(_) | Morph(_) | BrushBigger | BrushSmaller
-            | DetailUp | DetailDown | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => "Sculpt",
+            | DetailUp | DetailDown | DetailFlatten | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => {
+                "Sculpt"
+            }
             ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
@@ -922,7 +933,7 @@ impl Action {
             Hair(_) => "Hair",
             Uv(_) => "UV",
             Paint(_) | MatPaint(_) | TexPaint(_) | ProjPaint(_) => "Paint",
-            Proc(_) => "Create",
+            Proc(_) | Volume(_) => "Create",
             _ => "View",
         }
     }

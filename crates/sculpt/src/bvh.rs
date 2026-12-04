@@ -24,6 +24,9 @@ pub struct Bvh {
     tri_leaf: Vec<u32>,
     /// Triangles added to a leaf after the build (live detail), by leaf node.
     extra: std::collections::HashMap<u32, Vec<u32>>,
+    /// The node above each node (`u32::MAX` for the root). A parent always comes before its
+    /// children, which bounds every walk up to the root.
+    parent: Vec<u32>,
 }
 
 fn tri_bounds(p: &[Vec3], t: &[u32; 3]) -> (Vec3, Vec3) {
@@ -37,6 +40,7 @@ impl Bvh {
         let mut order: Vec<u32> = (0..tris.len() as u32).collect();
         let centroid = |t: u32| tris.get(t as usize).map(|tri| tri_bounds(p, tri)).map(|(a, b)| (a + b) * 0.5).unwrap_or_default();
         let mut nodes = vec![Node { lo: Vec3::ZERO, hi: Vec3::ZERO, first: 0, count: tris.len() as u32 }];
+        let mut parent = vec![u32::MAX];
         let mut stack = vec![0usize];
         while let Some(ni) = stack.pop() {
             let Some(node) = nodes.get(ni).copied() else { continue };
@@ -74,6 +78,7 @@ impl Bvh {
             let left = nodes.len() as u32;
             nodes.push(Node { lo, hi, first: s as u32, count: mid as u32 });
             nodes.push(Node { lo, hi, first: (s + mid) as u32, count: (n - mid) as u32 });
+            parent.extend([ni as u32, ni as u32]);
             if let Some(nd) = nodes.get_mut(ni) {
                 nd.first = left;
                 nd.count = 0;
@@ -91,7 +96,28 @@ impl Bvh {
                 }
             }
         }
-        Bvh { nodes, order, tri_leaf, extra: Default::default() }
+        Bvh { nodes, order, tri_leaf, extra: Default::default(), parent }
+    }
+
+    /// Grow the box of the leaf holding triangle `t`, and every box above it, to take in
+    /// `lo..hi`. Live detail calls this for a triangle whose corners changed without it being
+    /// split (an edge collapse or flip), so picking and brushes still find it until the stroke
+    /// ends and the tree is rebuilt. Boxes only ever grow here.
+    pub fn grow(&mut self, t: u32, lo: Vec3, hi: Vec3) {
+        if !(lo.is_finite() && hi.is_finite()) {
+            return;
+        }
+        let Some(mut i) = self.tri_leaf.get(t as usize).map(|l| *l as usize) else { return };
+        // A parent always has a lower index than its child, so this ends at the root.
+        for _ in 0..self.nodes.len() {
+            let Some(n) = self.nodes.get_mut(i) else { return };
+            n.lo = n.lo.min(lo);
+            n.hi = n.hi.max(hi);
+            match self.parent.get(i) {
+                Some(p) if (*p as usize) < i => i = *p as usize,
+                _ => return,
+            }
+        }
     }
 
     /// Put the new triangle `child` into the leaf of `parent`. The caller guarantees the child
@@ -118,7 +144,7 @@ impl Bvh {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.nodes.len() * std::mem::size_of::<Node>() + self.order.len() * 4 + self.tri_leaf.len() * 4 + self.added() * 4
+        self.nodes.len() * std::mem::size_of::<Node>() + (self.order.len() + self.tri_leaf.len() + self.parent.len() + self.added()) * 4
     }
 
     pub fn refit(&mut self, p: &[Vec3], tris: &[[u32; 3]]) {

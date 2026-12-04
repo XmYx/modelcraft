@@ -221,7 +221,7 @@ impl Solid {
 }
 
 /// The polynomial smooth minimum of `a` and `b` over a blend width `k` (0: the plain minimum).
-fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
+pub fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
     if k <= 0.0 {
         return a.min(b);
     }

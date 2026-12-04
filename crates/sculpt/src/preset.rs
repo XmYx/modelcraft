@@ -29,6 +29,7 @@ impl BrushPreset {
         let mut brush = brush.clone().sanitized();
         brush.symmetry = Default::default();
         brush.live_detail = None;
+        brush.live_collapse = false;
         BrushPreset { name, brush }
     }
 
@@ -38,6 +39,7 @@ impl BrushPreset {
         b.radius = current.radius;
         b.symmetry = current.symmetry;
         b.live_detail = current.live_detail;
+        b.live_collapse = current.live_collapse;
         b
     }
 }

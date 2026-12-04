@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use crate::integrator::IntegratorSettings;
 use crate::render::{Film, RenderSettings, Renderer, render_image};
 use crate::scene::{ObjectVisibility, Scene};
-use crate::scenes::visibility_stage;
+use crate::scenes::{visibility_stage, visibility_stage_instanced};
 
 const SIZE: u32 = 40;
 const SPP: u32 = 32;
@@ -201,4 +201,34 @@ fn visibility_for_objects_the_builder_does_not_have_is_ignored() {
     let s = b.build();
     assert!(s.object_visibility.is_empty() && s.object_ids.is_empty() && !s.has_shadow_skips);
     assert_eq!((s.id_of(4), s.visibility_of(7)), (5, ObjectVisibility::default()));
+}
+
+#[test]
+fn instanced_objects_follow_their_own_visibility_and_ids() {
+    // The instanced stage looks like the flat one: the box and card are instances.
+    let f = render(visibility_stage_instanced(None, Some([10, 20, 30, 40])).unwrap());
+    assert_eq!(visibility_stage_instanced(None, None).unwrap().instance_count(), 2);
+    assert!(is_red(mean(&f, &the_box())), "{:?}", mean(&f, &the_box()));
+    let (dark, lit) = (mean(&f, &shadow())[1], mean(&f, &lit_wall())[1]);
+    assert!(dark < 0.4 * lit, "the instanced card shadows the wall: {dark} vs {lit}");
+    // The ID pass names each instance's object, not the triangle's place in the shared mesh.
+    for (region, id) in [(the_box(), 10), (card(), 30), (lit_wall(), 40), (sky(), 0)] {
+        assert!(region.iter().all(|i| f.object_id[*i] == id), "expected {id}");
+    }
+
+    // An instance that casts no shadow leaves the wall lit, and is still seen.
+    let s = visibility_stage_instanced(with(2, ObjectVisibility { shadows: false, ..ObjectVisibility::default() }), None).unwrap();
+    assert!(s.has_shadow_skips);
+    let f = render(s);
+    let (dark, lit) = (mean(&f, &shadow())[1], mean(&f, &lit_wall())[1]);
+    assert!((dark - lit).abs() < 0.08 * lit, "no shadow: {dark} vs {lit}");
+    let card_c = mean(&f, &card());
+    assert!(card_c[1] > 3.0 * card_c[0], "the instanced card itself is still seen: {card_c:?}");
+
+    // An instance hidden from the camera is not seen but still reflects in the mirror.
+    let hidden = ObjectVisibility { camera: false, ..ObjectVisibility::default() };
+    let f = render(visibility_stage_instanced(with(0, hidden), None).unwrap());
+    assert!(is_sky(mean(&f, &the_box())), "the instanced box is gone: {:?}", mean(&f, &the_box()));
+    assert!(is_red(mean(&f, &mirror_with_box())), "but the mirror still shows it: {:?}", mean(&f, &mirror_with_box()));
+    assert!(the_box().iter().all(|i| f.object_id[*i] == 0), "the camera's first hit is the sky");
 }

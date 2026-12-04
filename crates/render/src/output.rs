@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use craft_render_core::Film;
 use modelcraft_scene::stage::{OutputFormat, Pass, RenderConfig, ViewTransform};
 
+use crate::colour::{Colour, FileSpace};
+
 /// The part of a `width × height` picture a region (fractions: left, top, right, bottom) keeps, as
 /// `(x, y, width, height)` in pixels; the whole picture without a region, and always at least one
 /// pixel.
@@ -47,23 +49,17 @@ pub fn display_pixels(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32,
     }
 }
 
-/// Linear light to 8-bit sRGB through a view transform.
-pub fn image_to_display(image: &[[f32; 3]], exposure: f32, view: ViewTransform) -> Vec<u8> {
-    match view {
-        ViewTransform::Standard => Film::image_to_srgb8(image, exposure),
-        ViewTransform::FilmCurve => {
-            let gain = if exposure.is_finite() { 2f32.powf(exposure.clamp(-32.0, 32.0)) } else { 1.0 };
-            let mut out = Vec::with_capacity(image.len() * 4);
-            for p in image {
-                for c in p {
-                    let v = craft_render_core::render::linear_to_srgb(film_curve(c * gain));
-                    out.push((v * 255.0 + 0.5) as u8);
-                }
-                out.push(255);
-            }
-            out
-        }
+/// [`display_pixels`] through a project's colour settings (its view, config view and looks).
+pub fn display_pixels_in(film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, colour: &Colour) -> Vec<u8> {
+    match filtered {
+        Some(image) => colour.display(image, exposure),
+        None => colour.display(&film.mean(), exposure),
     }
+}
+
+/// Linear light to 8-bit display colours through a built-in view transform.
+pub fn image_to_display(image: &[[f32; 3]], exposure: f32, view: ViewTransform) -> Vec<u8> {
+    Colour::builtin(view).display(image, exposure)
 }
 
 /// The film curve: Narkowicz's rational fit of the ACES reference rendering and display
@@ -81,9 +77,14 @@ pub fn film_curve(x: f32) -> f32 {
 
 /// Save a PNG: the picture (or the filtered one) cut to `region`.
 pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform, region: Option<[f32; 4]>) -> Result<(), String> {
+    write_png_in(path, film, filtered, exposure, &Colour::builtin(view), region)
+}
+
+/// [`write_png`] through a project's colour settings.
+pub fn write_png_in(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, colour: &Colour, region: Option<[f32; 4]>) -> Result<(), String> {
     use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, SampleType};
     let rect = crop_rect(film.width, film.height, region);
-    let pixels = display_pixels(film, filtered, exposure, view);
+    let pixels = display_pixels_in(film, filtered, exposure, colour);
     let rgba: Vec<[u8; 4]> = pixels.as_chunks::<4>().0.to_vec();
     let cut: Vec<u8> = crop_plane(&rgba, film.width, rect).into_iter().flatten().collect();
     let image = Image::from_raw(rect.2, rect.3, ChannelLayout::Rgba, SampleType::U8, cut).map_err(|e| e.to_string())?;
@@ -93,10 +94,6 @@ pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposu
 
 /// Largest finite half float.
 const HALF_MAX: f32 = 65_504.0;
-
-/// The CIE xy of linear Rec. 709 (sRGB) red, green, blue and D65 white: the primaries the path
-/// tracer's light is in.
-const REC709: [[f32; 2]; 4] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127, 0.3290]];
 
 /// How an EXR is laid out and what it says about the render.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,6 +107,9 @@ pub struct ExrOptions {
     /// Text attributes written into every part besides the software name and sample count, such
     /// as the render time and the device.
     pub attributes: Vec<(String, String)>,
+    /// The working space the colour layers are written in (its chromaticities label the file);
+    /// linear Rec. 709, the light as traced, by default.
+    pub space: FileSpace,
     /// Contour lines: how much of each film pixel a line covers ([`crate::style::coverage`]).
     /// They are drawn into the picture in `contour_color`, and written as the `contour` layer
     /// when the passes ask for [`Pass::Contour`].
@@ -123,10 +123,13 @@ pub struct ExrOptions {
 /// picture is `R G B A` and the original `noisy.R/G/B`. With [`ExrOptions::multi_part`] each layer
 /// is a part of its own (`rgba`, `noisy`, `albedo`, `normal`, `depth`, `motion`, `variance`,
 /// `object_id` with the channel `id`) with plain channel names. With [`ExrOptions::half`] every
-/// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing becomes infinite). Every part
-/// names the renderer, the sample count and the caller's attributes, and the file carries the
-/// Rec. 709 chromaticities of its light. [`Pass::LightGroups`] adds a layer `light_<group>` per
-/// light group of the film (`light_<group>.R/G/B`, or a part of that name).
+/// channel but depth and the object ID is a 16-bit float (held to the half range, so nothing
+/// becomes infinite). Every part names the renderer, the sample count, the working space and the
+/// caller's attributes, and the file carries the chromaticities of [`ExrOptions::space`], the
+/// colour layers converted into it. [`Pass::LightGroups`] adds a layer `light_<group>` per light
+/// group of the film (`light_<group>.R/G/B`, or a part of that name), in the working space too.
+/// With a region, the display window is the whole picture and the data window the region's
+/// pixels, where they lie in it.
 pub fn write_exr(
     path: &Path,
     film: &Film,
@@ -154,7 +157,8 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     let rect = crop_rect(film.width, film.height, region);
     // Every layer is a per-pixel mean: each pixel divides by its own sample count (adaptive
     // sampling and buckets give pixels different counts).
-    let of3 = |src: &[[f32; 3]], c: usize| film.mean_of(src).iter().map(|p| p[c]).collect::<Vec<f32>>();
+    // Colour layers are converted into the working space; normals, depth and motion are not colours.
+    let of3 = |src: &[[f32; 3]], c: usize| options.space.convert(&film.mean_of(src)).iter().map(|p| p[c]).collect::<Vec<f32>>();
     let rgb = |src: &dyn Fn(usize) -> Vec<f32>, names: [&str; 3]| names.iter().enumerate().map(|(c, n)| (n.to_string(), src(c))).collect::<Vec<_>>();
     // Coverage: the share of samples that saw anything but a holdout object.
     let alpha = || ("A".to_string(), film.mean_scalar(&film.alpha).into_iter().map(|a| a.clamp(0.0, 1.0)).collect::<Vec<f32>>());
@@ -168,6 +172,7 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     });
     match (drawn.as_deref().or(filtered), filtered.is_some()) {
         (Some(image), noisy) => {
+            let image = options.space.convert(image);
             let mut channels = rgb(&|c| image.iter().map(|p| p[c]).collect(), ["R", "G", "B"]);
             channels.push(alpha());
             layers.push(Layer { part: "rgba".into(), depth: false, channels });
@@ -185,7 +190,8 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         layers.push(Layer { part: "albedo".into(), depth: false, channels: rgb(&|c| of3(&film.albedo, c), ["R", "G", "B"]) });
     }
     if passes.contains(&Pass::Normal) {
-        layers.push(Layer { part: "normal".into(), depth: false, channels: rgb(&|c| of3(&film.normal, c), ["X", "Y", "Z"]) });
+        let normals = film.mean_of(&film.normal);
+        layers.push(Layer { part: "normal".into(), depth: false, channels: rgb(&|c| normals.iter().map(|p| p[c]).collect(), ["X", "Y", "Z"]) });
     }
     if passes.contains(&Pass::Depth) {
         layers.push(Layer { part: "depth".into(), depth: true, channels: vec![("Z".into(), film.mean_scalar(&film.depth))] });
@@ -253,7 +259,9 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     }
     let descriptors: Vec<Vec<Channel>> =
         parts.iter().map(|(_, planes)| planes.iter().map(|(name, sample, _)| Channel { name, sample: *sample }).collect()).collect();
-    let window = Window { x: 0, y: 0, width: rect.2, height: rect.3 };
+    // The whole picture is the display window; the region's pixels are the data window, in place.
+    let display = Window { x: 0, y: 0, width: film.width, height: film.height };
+    let window = Window { x: rect.0 as i32, y: rect.1 as i32, width: rect.2, height: rect.3 };
     let part_list: Vec<Part> = parts
         .iter()
         .zip(&descriptors)
@@ -261,17 +269,18 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
         .collect();
     let samples = film.samples.to_string();
     let mean_samples = format!("{:.2}", film.total_samples() as f64 / film.sum.len().max(1) as f64);
-    let mut text: Vec<(&str, &str)> = vec![("renderer", concat!("ModelCraft ", env!("CARGO_PKG_VERSION"))), ("samples", samples.as_str())];
+    let mut text: Vec<(&str, &str)> =
+        vec![("renderer", concat!("ModelCraft ", env!("CARGO_PKG_VERSION"))), ("samples", samples.as_str()), ("workingSpace", options.space.name.as_str())];
     // With adaptive sampling or a stopped bucket render, pixels hold different numbers of samples.
     if !film.is_uniform() {
         text.push(("meanSamples", mean_samples.as_str()));
     }
     text.extend(options.attributes.iter().take(64).map(|(k, v)| (k.as_str(), v.as_str())));
     let per_part: Vec<&[(&str, &str)]> = parts.iter().map(|_| text.as_slice()).collect();
-    let metadata = Metadata { chromaticities: Some(REC709), text_attributes: &per_part };
+    let metadata = Metadata { chromaticities: Some(options.space.chromaticities), text_attributes: &per_part };
     let width = rect.2 as usize;
     let mut out = std::io::Cursor::new(Vec::new());
-    write_scanlines_with_metadata(&mut out, window, &part_list, &metadata, |part, row, channel, buffer| {
+    write_scanlines_with_metadata(&mut out, display, &part_list, &metadata, |part, row, channel, buffer| {
         let values = parts.get(part).and_then(|(_, planes)| planes.get(channel)).map(|(_, _, v)| v.as_slice()).unwrap_or_default();
         let line = values.get(row * width..(row + 1) * width).unwrap_or_default();
         match buffer {
@@ -294,17 +303,30 @@ pub fn exr_bytes(film: &Film, filtered: Option<&[[f32; 3]]>, passes: &[Pass], re
     Ok(out.into_inner())
 }
 
-/// Save a film as the project's settings say: format, passes, region, exposure and contour lines.
+/// Save a film as the project's settings say: format, passes, region, exposure, colour
+/// (reading the project's colour config and look files) and contour lines.
 pub fn write_picture(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, config: &RenderConfig) -> Result<(), String> {
+    write_picture_in(path, film, filtered, config, &Colour::of(config)?)
+}
+
+/// [`write_picture`] with the colour settings read already (a queue reads them once).
+pub fn write_picture_in(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, config: &RenderConfig, colour: &Colour) -> Result<(), String> {
     let c = config.sanitized();
     let lines = crate::style::coverage(film, &c.contours);
     match c.format {
         OutputFormat::Png => {
             let drawn = lines.map(|l| crate::style::draw(film, filtered, &l, &c.contours));
-            write_png(path, film, drawn.as_deref().or(filtered), c.exposure, c.view, c.region)
+            write_png_in(path, film, drawn.as_deref().or(filtered), c.exposure, colour, c.region)
         }
         OutputFormat::Exr => {
-            let options = ExrOptions { half: c.exr_half, multi_part: c.exr_parts, attributes: Vec::new(), contour: lines, contour_color: c.contours.color };
+            let options = ExrOptions {
+                half: c.exr_half,
+                multi_part: c.exr_parts,
+                attributes: Vec::new(),
+                space: colour.file.clone(),
+                contour: lines,
+                contour_color: c.contours.color,
+            };
             write_exr(path, film, filtered, &c.passes, c.region, &options)
         }
     }
@@ -663,6 +685,35 @@ mod tests {
         let r = rgba.channels.iter().find(|c| c.name.ends_with('R')).unwrap().samples.to_f32();
         // The film's red is its pixel index (over 2 samples, times 2): row 1 of the cut starts at pixel 8.
         assert!((r[4] - 4.0).abs() < 1e-2, "{:?}", &r[..8]);
+    }
+
+    #[test]
+    fn a_region_exr_keeps_its_place_in_the_picture_and_names_its_working_space() {
+        use craft_exr::decode::{Limits, decode_part, parts};
+        let mut f = film(8, 4);
+        f.sum.fill([2.0, 0.0, 0.0]);
+        let space = Colour::file_space(&crate::colour::Space::acescg()).unwrap();
+        let options = ExrOptions { space, ..ExrOptions::default() };
+        let bytes = exr_bytes(&f, None, &[Pass::Albedo], Some([0.25, 0.5, 0.75, 1.0]), &options).unwrap();
+        let info = parts(&bytes, &Limits::default()).unwrap();
+        let w = &info[0];
+        assert_eq!((w.display_window.x, w.display_window.y, w.display_window.width, w.display_window.height), (0, 0, 8, 4), "the whole picture");
+        assert_eq!((w.data_window.x, w.data_window.y, w.data_window.width, w.data_window.height), (2, 2, 4, 2), "the region, where it lies");
+        assert_eq!(w.text("workingSpace"), Some("acescg"));
+        // The chromaticities attribute holds the AP1 primaries.
+        let at = bytes.windows(14).position(|b| b == b"chromaticities").unwrap();
+        let red_x = f32::from_le_bytes(bytes[at + 15 + 15 + 4..at + 15 + 15 + 8].try_into().unwrap());
+        assert!((red_x - 0.713).abs() < 1e-6, "{red_x}");
+        // Pure Rec. 709 red (a mean of 1) is ACEScg's mix of the three.
+        let part = decode_part(&bytes, 0, &|_| true, &Limits::default()).unwrap();
+        let channel = |n: &str| part.channels.iter().find(|c| c.name == n).unwrap().samples.to_f32();
+        let (r, g, b) = (channel("R"), channel("G"), channel("B"));
+        assert!((r[0] - 0.6131).abs() < 2e-3 && (g[0] - 0.0702).abs() < 2e-3 && (b[0] - 0.0206).abs() < 2e-3, "{} {} {}", r[0], g[0], b[0]);
+        assert_eq!(r.len(), 8);
+        // Without a region the windows are the whole picture and the light stays Rec. 709.
+        let plain = exr_bytes(&f, None, &[], None, &ExrOptions::default()).unwrap();
+        let info = parts(&plain, &Limits::default()).unwrap();
+        assert_eq!((info[0].data_window.x, info[0].data_window.width, info[0].text("workingSpace")), (0, 8, Some("rec709")));
     }
 
     #[test]

@@ -228,6 +228,10 @@ struct Params {
     sampling: [u32; 4],
     /// The pixels the main kernel renders: left, top, width, height.
     tile: [u32; 4],
+    /// Instanced geometry (see instances.wgsl): where the top tree's nodes start in `words`, its
+    /// node count (0: no instances), where the mesh table starts in `words`, where the instances'
+    /// rows start in `blob`.
+    instancing: [u32; 4],
     /// Object visibility: x where the objects' `[flags, id]` pairs start in `words`, y how many
     /// objects have one (0: every object is seen by every ray and has its index plus one as ID),
     /// z 1 when some object casts no shadow, w unused.
@@ -579,8 +583,81 @@ fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fit
     Ok((table, at, rows.len() as u32))
 }
 
+/// Rows per instance in `blob` (see instances.wgsl).
+const INSTANCE_ROWS: usize = 7;
+
+/// Instanced geometry: each shared mesh's triangles appended to `tris` and `attrs` (in its tree's
+/// leaf order, normals and uvs in its own space, no material, light or object), its tree's nodes
+/// in `words` with a table of four words per mesh (where the nodes start, how many, its first
+/// triangle, unused), the top tree's nodes in `words`, and per instance in the top tree's leaf
+/// order seven rows in `blob`: to the world, to the mesh's space, then its mesh, material,
+/// object and number as bits. Returns `Params::instancing`.
+fn pack_instances(
+    scene: &Scene,
+    tris: &mut Vec<GpuTri>,
+    attrs: &mut Vec<GpuAttr>,
+    blob: &mut Vec<[f32; 4]>,
+    words: &mut Vec<u32>,
+    fits: &Fits<'_>,
+) -> Result<[u32; 4], GpuError> {
+    let two = &scene.instanced;
+    if two.is_empty() {
+        return Ok([0; 4]);
+    }
+    fits("instanced meshes", words.len(), two.meshes.len().saturating_mul(4), 4)?;
+    let mesh_table = words.len() as u32;
+    words.resize(words.len() + two.meshes.len() * 4, 0);
+    for (k, bvh) in two.meshes.iter().enumerate() {
+        let mesh = scene.shared.get(k);
+        let nodes: &[u32] = bytemuck::cast_slice(&bvh.bvh.nodes);
+        fits("instanced mesh trees", words.len(), nodes.len(), 4)?;
+        let node_at = words.len() as u32;
+        words.extend_from_slice(nodes);
+        fits("triangles", tris.len(), bvh.tris.len(), std::mem::size_of::<GpuAttr>() as u64)?;
+        let first = tris.len() as u32;
+        tris.extend(bvh.tris.iter().map(|t| GpuTri { p0: t.p0.to_array(), pad0: 0, e1: t.e1.to_array(), pad1: 0, e2: t.e2.to_array(), pad2: 0 }));
+        attrs.extend(bvh.bvh.prim_order.iter().map(|i| {
+            // No normals: zero, and the kernel falls back to the face normal.
+            let n = mesh.and_then(|m| m.normals.get(*i as usize)).copied().unwrap_or([glam::Vec3::ZERO; 3]);
+            GpuAttr {
+                n0: n[0].to_array(),
+                material: 0,
+                n1: n[1].to_array(),
+                light: -1,
+                n2: n[2].to_array(),
+                prim: *i,
+                uv: mesh.and_then(|m| m.uvs.get(*i as usize)).map_or([[0.0; 2]; 3], |t| t.map(|v| v.to_array())),
+                pad: [0.0; 2],
+            }
+        }));
+        if let Some(row) = words.get_mut(mesh_table as usize + k * 4..mesh_table as usize + k * 4 + 4) {
+            row.copy_from_slice(&[node_at, bvh.bvh.nodes.len() as u32, first, 0]);
+        }
+    }
+    let nodes: &[u32] = bytemuck::cast_slice(&two.tlas.nodes);
+    fits("instance tree", words.len(), nodes.len(), 4)?;
+    let tlas_at = words.len() as u32;
+    words.extend_from_slice(nodes);
+    fits("instances", blob.len(), two.tlas.prim_order.len().saturating_mul(INSTANCE_ROWS), 16)?;
+    let rows_at = blob.len() as u32;
+    for idx in &two.tlas.prim_order {
+        let i = *idx as usize;
+        match two.instances.get(i) {
+            Some(inst) => {
+                blob.extend(inst.to_world.rows);
+                blob.extend(inst.to_local.rows);
+                let (material, object) = (scene.inst_material.get(i).copied().unwrap_or(0), scene.inst_object.get(i).copied().unwrap_or(0));
+                blob.push([inst.mesh, material, object, *idx].map(f32::from_bits));
+            }
+            // Never in a built scene; a zero transform keeps the rows in step and hits nothing.
+            None => blob.extend([[0.0; 4]; INSTANCE_ROWS]),
+        }
+    }
+    Ok([tlas_at, two.tlas.nodes.len() as u32, mesh_table, rows_at])
+}
+
 /// What answers the kernel's two ray queries.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Traversal {
     Binary,
     Wide,
@@ -615,40 +692,65 @@ fn pack_motion(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fi
     Ok([nodes_at, m.bvh.bvh.nodes.len() as u32, keys as u32, rows_at])
 }
 
-fn shader_source(traversal: Traversal) -> String {
+/// The features a scene uses, compiled into its kernel as WGSL constants. Each guard in the
+/// shader is `FEATURE_X && <the runtime switch>`, so code for a feature the scene leaves off is
+/// dead at compile time and the GPU's compiler does not reserve registers for it. One kernel
+/// holding every feature ran scenes that use none of them 6 to 9 times slower
+/// ([performance.md](../../../docs/performance.md)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct KernelFeatures {
+    hair: bool,
+    media: bool,
+    instances: bool,
+    motion: bool,
+    toon: bool,
+    subsurface: bool,
+    /// Render tags: holdouts, objects hidden from the camera or from reflections, no shadows.
+    visibility: bool,
+}
+
+impl KernelFeatures {
+    /// What the packed scene switches on: the same values the shader's runtime guards read.
+    fn of(params: &Params, materials: &[GpuMaterial]) -> KernelFeatures {
+        KernelFeatures {
+            hair: params.hair[0] > 0,
+            media: params.media[0] > 0,
+            instances: params.instancing[1] != 0,
+            motion: params.shutter[1] > 0 || params.shutter_info[1] != 0,
+            toon: params.toon[0] > 0.0,
+            subsurface: materials.iter().any(|m| m.subsurface >= 0),
+            visibility: params.visibility[1] != 0,
+        }
+    }
+
+    /// Every feature on: one kernel for any scene (what tests compare against).
+    #[cfg(test)]
+    const ALL: KernelFeatures = KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true, visibility: true };
+
+    fn constants(self) -> String {
+        format!(
+            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\nconst FEATURE_VISIBILITY: bool = {};\n",
+            self.hair, self.media, self.instances, self.motion, self.toon, self.subsurface, self.visibility
+        )
+    }
+}
+
+fn shader_source(traversal: Traversal, features: KernelFeatures) -> String {
+    let body = format!(
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        features.constants(),
+        include_str!("pathtrace.wgsl"),
+        include_str!("hair.wgsl"),
+        include_str!("media.wgsl"),
+        include_str!("instances.wgsl"),
+        include_str!("toon.wgsl"),
+    );
     match traversal {
-        Traversal::Binary => {
-            format!(
-                "{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_binary.wgsl")
-            )
-        }
-        Traversal::Wide => {
-            format!(
-                "{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_wide.wgsl")
-            )
-        }
+        Traversal::Binary => format!("{body}\n{}", include_str!("bvh_binary.wgsl")),
+        Traversal::Wide => format!("{body}\n{}", include_str!("bvh_wide.wgsl")),
         // The directive must come before every declaration. Hair fibres are traced in software
         // beside the hardware's triangles.
-        Traversal::RayQuery => {
-            format!(
-                "enable wgpu_ray_query;\n{}\n{}\n{}\n{}\n{}",
-                include_str!("pathtrace.wgsl"),
-                include_str!("hair.wgsl"),
-                include_str!("media.wgsl"),
-                include_str!("toon.wgsl"),
-                include_str!("bvh_rayquery.wgsl")
-            )
-        }
+        Traversal::RayQuery => format!("enable wgpu_ray_query;\n{body}\n{}", include_str!("bvh_rayquery.wgsl")),
     }
 }
 
@@ -713,7 +815,7 @@ impl GpuRenderer {
             let t = scene.positions.get(*i as usize).copied().unwrap_or([glam::Vec3::ZERO; 3]);
             tris.push(GpuTri { p0: t[0].to_array(), pad0: 0, e1: (t[1] - t[0]).to_array(), pad1: 0, e2: (t[2] - t[0]).to_array(), pad2: 0 });
         }
-        let attrs: Vec<GpuAttr> = order
+        let mut attrs: Vec<GpuAttr> = order
             .iter()
             .chain(&moving)
             .map(|i| {
@@ -871,7 +973,16 @@ impl GpuRenderer {
         let objects = if scene.object_visibility.is_empty() && scene.object_ids.is_empty() {
             0
         } else {
-            scene.tri_object.iter().copied().max().map_or(0, |m| m as usize + 1).max(scene.object_visibility.len()).max(scene.object_ids.len())
+            // Instances are objects of their own (`inst_object`), numbered with the meshes.
+            scene
+                .tri_object
+                .iter()
+                .chain(scene.inst_object.iter())
+                .copied()
+                .max()
+                .map_or(0, |m| m as usize + 1)
+                .max(scene.object_visibility.len())
+                .max(scene.object_ids.len())
         };
         fits("object visibility", words.len(), objects * 2, 4)?;
         for o in 0..objects as u32 {
@@ -925,6 +1036,8 @@ impl GpuRenderer {
             }
         }
         let (media_table, blackbody_at, blackbody_rows) = pack_media(scene, &mut blob, &mut words, &fits)?;
+        // Instanced meshes' triangles follow the moving ones in `tris` and `attrs`.
+        let instancing = pack_instances(scene, &mut tris, &mut attrs, &mut blob, &mut words, &fits)?;
         let shutter = pack_motion(scene, &mut blob, &mut words, &fits)?;
 
         // What answers the ray queries: the GPU's own ray-query hardware when asked for and available
@@ -1054,6 +1167,7 @@ impl GpuRenderer {
             close_forward: shutter_cams.map_or([0.0; 4], |c| with(c[1].forward, 0.0)),
             sampling: [0, adaptive.min_samples, adaptive.threshold.to_bits(), 0],
             tile: [0, 0, w, h],
+            instancing,
             visibility: [visibility_at, objects as u32, u32::from(scene.has_shadow_skips), 0],
             links,
             toon: toon.map_or([0.0; 4], |t| [t.bands as f32, t.softness, t.shadow, t.rim]),
@@ -1071,7 +1185,7 @@ impl GpuRenderer {
             let device = &ctx.device;
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("craft path tracer"),
-                source: wgpu::ShaderSource::Wgsl(shader_source(traversal).into()),
+                source: wgpu::ShaderSource::Wgsl(shader_source(traversal, KernelFeatures::of(&params, &materials)).into()),
             });
             let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("params"),
@@ -1268,6 +1382,29 @@ impl GpuRenderer {
         Ok(())
     }
 
+    /// Add `samples` samples to the pixels inside `region` only, as
+    /// [`craft_render_core::Renderer::render_region`] does on the CPU: the kernel runs over the
+    /// region's pixels and nothing else, the pixels outside keep their counts (none in a fresh
+    /// film), and [`GpuRenderer::samples`] rises by `samples`. A region covering the whole
+    /// image, an empty one, or a render that cannot go by buckets (resampled direct light)
+    /// renders every pixel.
+    pub fn render_region(&mut self, ctx: &GpuContext, samples: u32, region: Tile) -> Result<(), GpuError> {
+        let (w, h) = (self.params.size[0], self.params.size[1]);
+        let region = region.clipped(w, h);
+        let whole = region.x == 0 && region.y == 0 && region.width == w && region.height == h;
+        if whole || region.is_empty() || !self.renders_buckets() {
+            return self.render(ctx, samples);
+        }
+        let left = samples.min(MAX_SAMPLES.saturating_sub(self.sample_offset).saturating_sub(self.samples));
+        if left == 0 {
+            return Ok(());
+        }
+        // Each pixel starts from the count it holds, so the order of the two lines does not
+        // change which samples it draws (as in a bucket render).
+        self.samples += left;
+        self.dispatch(ctx, region, left)
+    }
+
     /// Run the main kernel over `tile` until each of its pixels has `samples` more samples (or
     /// adaptive sampling stopped it). The work is split into dispatches by the whole image's size,
     /// so a bucket's pixels get their samples in the same groups as a whole-image render.
@@ -1422,6 +1559,9 @@ mod denoise_tests;
 
 #[cfg(test)]
 mod hw_tests;
+
+#[cfg(test)]
+mod instance_tests;
 
 #[cfg(test)]
 mod wide_tests;
@@ -1900,5 +2040,69 @@ pub(crate) mod tests {
         fresh.restart(&ctx, u32::MAX).unwrap();
         fresh.render(&ctx, 3).unwrap();
         assert_eq!(fresh.samples(), 0);
+    }
+}
+
+#[cfg(test)]
+mod kernel_feature_tests {
+    use super::*;
+
+    fn features(bits: u32) -> KernelFeatures {
+        KernelFeatures {
+            hair: bits & 1 != 0,
+            media: bits & 2 != 0,
+            instances: bits & 4 != 0,
+            motion: bits & 8 != 0,
+            toon: bits & 16 != 0,
+            subsurface: bits & 32 != 0,
+            visibility: bits & 64 != 0,
+        }
+    }
+
+    #[test]
+    fn a_kernel_switches_on_only_what_the_packed_scene_uses() {
+        let plain = Params::zeroed();
+        let mut still = GpuMaterial::zeroed();
+        still.subsurface = -1;
+        assert_eq!(KernelFeatures::of(&plain, &[still]), KernelFeatures::default(), "a plain scene compiles every feature out");
+        let mut busy = Params::zeroed();
+        busy.hair[0] = 2;
+        busy.media[0] = 1;
+        busy.instancing[1] = 5;
+        busy.shutter_info[1] = 1;
+        busy.toon[0] = 3.0;
+        busy.visibility[1] = 4;
+        let mut walker = still;
+        walker.subsurface = 40;
+        assert_eq!(KernelFeatures::of(&busy, &[still, walker]), KernelFeatures::ALL);
+        // A moving object without a moving camera is motion too.
+        let mut moving = Params::zeroed();
+        moving.shutter[1] = 3;
+        assert!(KernelFeatures::of(&moving, &[]).motion);
+        // Every constant the shader's guards read is declared, before the shader's own code.
+        let source = shader_source(Traversal::Binary, KernelFeatures::ALL);
+        for name in ["HAIR", "MEDIA", "INSTANCES", "MOTION", "TOON", "SUBSURFACE", "VISIBILITY"] {
+            let decl = format!("const FEATURE_{name}: bool = true;");
+            assert!(source.starts_with("const FEATURE_") && source.contains(&decl), "{decl}");
+        }
+        assert!(shader_source(Traversal::RayQuery, KernelFeatures::default()).starts_with("enable wgpu_ray_query;\nconst FEATURE_HAIR: bool = false;"));
+    }
+
+    /// Every combination of features (all 128) is a valid shader (a guard that only compiles with its
+    /// feature on would otherwise show up only in the scene that leaves it off).
+    #[test]
+    fn every_combination_of_kernel_features_is_a_valid_shader_when_a_gpu_is_present() {
+        let Some(ctx) = tests::gpu() else { return };
+        for bits in 0..128 {
+            for traversal in [Traversal::Binary, Traversal::Wide] {
+                let made = scoped(&ctx, || {
+                    ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("feature check"),
+                        source: wgpu::ShaderSource::Wgsl(shader_source(traversal, features(bits)).into()),
+                    })
+                });
+                assert!(made.is_ok(), "features {:?} ({traversal:?}): {:?}", features(bits), made.err());
+            }
+        }
     }
 }

@@ -6,7 +6,7 @@
 
 // The closest hit (mode 0) or any hit (modes 1 and 2; cut-outs are not supported here).
 fn intersect(o: vec3<f32>, d: vec3<f32>, limit: f32, mode: u32) -> Hit {
-    var best = Hit(limit, 0.0, 0.0, NO_HIT);
+    var best = Hit(limit, 0.0, 0.0, NO_HIT, NO_HIT);
     var rq: ray_query;
     // Flag 4: stop at the first hit found (an any-hit query).
     let flags = select(0u, 4u, mode != 0u);
@@ -16,7 +16,7 @@ fn intersect(o: vec3<f32>, d: vec3<f32>, limit: f32, mode: u32) -> Hit {
     let hit = rayQueryGetCommittedIntersection(&rq);
     // Kind 1: a triangle.
     if hit.kind == 1u && hit.t > 0.0 {
-        best = Hit(hit.t, hit.barycentrics.x, hit.barycentrics.y, hit.primitive_index);
+        best = Hit(hit.t, hit.barycentrics.x, hit.barycentrics.y, hit.primitive_index, NO_HIT);
     }
     return best;
 }

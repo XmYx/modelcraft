@@ -65,6 +65,7 @@ struct Params {
     // sampling may stop it, z: the noise threshold's bits (0: adaptive sampling off)
     sampling: vec4<u32>,
     tile: vec4<u32>,          // the pixels the main kernel renders: left, top, width, height
+    instancing: vec4<u32>,    // instanced geometry (instances.wgsl)
     visibility: vec4<u32>,    // x: where the objects' [flags, id] pairs start in `words`, y: how many
                               // (0: every object default), z: 1 when some object casts no shadow
     links: vec4<u32>,         // light linking and groups: x where the per-light words start in
@@ -567,6 +568,7 @@ struct Hit {
     u: f32,
     v: f32,
     slot: u32,
+    inst: u32, // the instance (instances.wgsl), or NO_HIT for the scene's own triangles
 }
 
 // Visibility flags of object `o`.
@@ -593,7 +595,7 @@ fn object_id(o: u32) -> u32 {
 // answer is repeatable).
 fn blocks(slot: u32, u: f32, v: f32) -> bool {
     let at = attrs[slot];
-    if params.visibility.z != 0u && (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_SHADOWS) != 0u {
+    if FEATURE_VISIBILITY && params.visibility.z != 0u && (object_flags(bitcast<u32>(at.pad.x)) & VIS_NO_SHADOWS) != 0u {
         return false;
     }
     let m = materials[at.material];
@@ -636,7 +638,7 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
             if mode == 2u && !blocks(slot, u, v) {
                 continue;
             }
-            *best = Hit(t, u, v, slot);
+            *best = Hit(t, u, v, slot, NO_HIT);
             if mode != 0u {
                 return true;
             }
@@ -647,20 +649,31 @@ fn leaf_hit(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, mode: u32, best:
 
 // The two ray queries the kernel makes. Everything above is one implementation of them (BVH
 // traversal in the shader); another backend, such as hardware ray queries, replaces these two.
+// Instances (instances.wgsl) are traced in software after them, whichever implementation it is.
 fn trace_closest(o: vec3<f32>, d: vec3<f32>) -> Hit {
-    let hit = intersect(o, d, INF, 0u);
-    if params.shutter.y == 0u {
-        return hit;
+    var best = intersect(o, d, INF, 0u);
+    if FEATURE_INSTANCES && params.instancing.y != 0u {
+        intersect_instances(o, d, 0u, &best);
     }
-    return motion_intersect(o, d, hit, 0u);
+    if FEATURE_MOTION && params.shutter.y != 0u {
+        best = motion_intersect(o, d, best, 0u);
+    }
+    return best;
 }
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, tmax: f32) -> bool {
-    let mode = select(1u, 2u, params.has_cutouts != 0u || params.visibility.z != 0u);
+    // Mode 2 (look at each hit) when cut-outs or objects that cast no shadow are in the scene.
+    let mode = select(1u, 2u, params.has_cutouts != 0u || (FEATURE_VISIBILITY && params.visibility.z != 0u));
     if intersect(o, d, tmax, mode).slot != NO_HIT {
         return true;
     }
-    return params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT), mode).slot != NO_HIT;
+    if FEATURE_INSTANCES && params.instancing.y != 0u {
+        var best = Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT);
+        if intersect_instances(o, d, mode, &best) {
+            return true;
+        }
+    }
+    return FEATURE_MOTION && params.shutter.y > 0u && motion_intersect(o, d, Hit(tmax, 0.0, 0.0, NO_HIT, NO_HIT), mode).slot != NO_HIT;
 }
 
 // ---- motion blur ------------------------------------------------------------------------
@@ -696,17 +709,19 @@ fn motion_tri(slot: u32) -> Tri {
     return Tri(p0, 0u, motion_at(slot, 1u) - p0, 0u, motion_at(slot, 2u) - p0, 0u);
 }
 
-// The triangle and the attributes of a hit's slot, moving ones where they are at `g_time`.
-fn hit_tri(slot: u32) -> Tri {
-    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+// The triangle and the attributes at a slot of `tris` and `attrs` that is not an instance's
+// (instances.wgsl's `hit_tri` and `hit_attr` handle those), moving ones where they are at
+// `g_time`. Moving slots follow the still ones; instanced meshes' slots follow the moving ones.
+fn slot_tri(slot: u32) -> Tri {
+    if FEATURE_MOTION && params.shutter.y > 0u && slot >= params.shutter_info.x {
         return motion_tri(slot - params.shutter_info.x);
     }
     return tris[slot];
 }
 
-fn hit_attr(slot: u32) -> Attr {
+fn slot_attr(slot: u32) -> Attr {
     var at = attrs[slot];
-    if params.shutter.y > 0u && slot >= params.shutter_info.x {
+    if FEATURE_MOTION && params.shutter.y > 0u && slot >= params.shutter_info.x {
         let m = slot - params.shutter_info.x;
         at.n0 = motion_at(m, 3u);
         at.n1 = motion_at(m, 4u);
@@ -770,7 +785,7 @@ fn motion_intersect(o: vec3<f32>, d: vec3<f32>, start: Hit, mode: u32) -> Hit {
                     if mode == 2u && !blocks(gslot, u, v) {
                         continue;
                     }
-                    best = Hit(t, u, v, gslot);
+                    best = Hit(t, u, v, gslot, NO_HIT);
                     if mode != 0u {
                         return best;
                     }
@@ -1014,7 +1029,7 @@ fn surface_params(m: Mat, mp: MapPt) -> Surf {
     s.transmission = m.transmission;
     s.transmission_tint = m.transmission_tint;
     s.subsurface = 0.0;
-    if m.subsurface >= 0 && m.transmission < 1.0 {
+    if FEATURE_SUBSURFACE && m.subsurface >= 0 && m.transmission < 1.0 {
         s.subsurface = blob[u32(m.subsurface)].w;
     }
     s.coat = m.coat;
@@ -1689,7 +1704,8 @@ struct GBuf {
     u: f32,
     v: f32,
     t: f32,
-    dir: vec4<f32>,
+    dir: vec3<f32>,
+    inst: u32, // the instance (instances.wgsl), or NO_HIT
     n: vec4<f32>,
 }
 
@@ -1706,7 +1722,7 @@ struct Resv {
 }
 
 fn gbuf_empty() -> GBuf {
-    return GBuf(RS_NONE, 0.0, 0.0, 0.0, vec4<f32>(0.0), vec4<f32>(0.0));
+    return GBuf(RS_NONE, 0.0, 0.0, 0.0, vec3<f32>(0.0), NO_HIT, vec4<f32>(0.0));
 }
 
 fn resv_empty() -> Resv {
@@ -2034,10 +2050,10 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         }
         let hit = trace_closest(o, d);
         var ch = CurveHit(hit.t, 0u, NO_HIT);
-        if params.hair.x > 0u {
+        if FEATURE_HAIR && params.hair.x > 0u {
             ch = curves_closest(o, d, hit.t);
         }
-        if params.media.x > 0u {
+        if FEATURE_MEDIA && params.media.x > 0u {
             // Smoke, fog and fire between here and the nearest surface or fibre (media.wgsl).
             var glow = vec3<f32>(0.0);
             let tr = track(o, d, ch.t, &throughput, &glow);
@@ -2193,8 +2209,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             }
             break;
         }
-        let tri = hit_tri(hit.slot);
-        let at = hit_attr(hit.slot);
+        let tri = hit_tri(hit);
+        let at = hit_attr(hit);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -2217,7 +2233,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         if in_medium {
             throughput *= exp(-medium * hit.t);
         }
-        if params.visibility.y != 0u {
+        if FEATURE_VISIBILITY && params.visibility.y != 0u {
             let flags = object_flags(bitcast<u32>(at.pad.x));
             // Camera rays (depth 0) and later rays each skip the objects hidden from them.
             if (flags & select(VIS_NO_SECONDARY, VIS_NO_CAMERA, depth == 0u)) != 0u && passes < 256u {
@@ -2356,7 +2372,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             // The shading normal sent the direction to the other side of the real surface.
             break;
         }
-        if bs.lobe == 3u {
+        if FEATURE_SUBSURFACE && bs.lobe == 3u {
             // Into the object: the path goes on where the light comes out (a diffuse bounce).
             if depth == 0u {
                 route = 1u;
@@ -2486,7 +2502,7 @@ fn camera_ray(x: u32, y: u32, jitter: vec2<f32>, lens: vec2<f32>) -> CamRay {
     var c_right = params.cam_right.xyz;
     var c_up = params.cam_up.xyz;
     var c_forward = params.cam_forward.xyz;
-    if params.shutter_info.y != 0u {
+    if FEATURE_MOTION && params.shutter_info.y != 0u {
         // A camera moving while the shutter is open, as PreparedCamera::lerp.
         let t = clamp(g_time, 0.0, 1.0);
         o = mix(o, params.close_origin.xyz, t);
@@ -2588,7 +2604,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             s_seed = hash32(params.seed ^ 0x5bd1e995u);
         }
         g_time = 0.5;
-        if params.shutter.y > 0u || params.shutter_info.y != 0u {
+        if FEATURE_MOTION && (params.shutter.y > 0u || params.shutter_info.y != 0u) {
             g_time = draw_time();
         }
         let jitter = next2();
@@ -2598,7 +2614,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let o = cr.o;
         let d = cr.d;
         var l = vec3<f32>(0.0);
-        if params.toon.x > 0.0 {
+        if FEATURE_TOON && params.toon.x > 0.0 {
             l = toon_radiance(o, d) * params.white_balance.rgb;
         } else {
             l = radiance(o, d) * params.white_balance.rgb;
@@ -2683,10 +2699,11 @@ fn shade_gbuf(g: GBuf) -> Shd {
     if g.slot == RS_NONE {
         return sh;
     }
-    let tri = hit_tri(g.slot);
-    let at = hit_attr(g.slot);
+    let gh = Hit(g.t, g.u, g.v, g.slot, g.inst);
+    let tri = hit_tri(gh);
+    let at = hit_attr(gh);
     let bw = 1.0 - g.u - g.v;
-    let d = g.dir.xyz;
+    let d = g.dir;
     let p = tri.p0 + tri.e1 * g.u + tri.e2 * g.v;
     let gn = cross(tri.e1, tri.e2);
     let gl = length(gn);
@@ -2731,8 +2748,8 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
         if hit.slot == NO_HIT {
             return gbuf_empty();
         }
-        let tri = hit_tri(hit.slot);
-        let at = hit_attr(hit.slot);
+        let tri = hit_tri(hit);
+        let at = hit_attr(hit);
         let bw = 1.0 - hit.u - hit.v;
         let p = tri.p0 + tri.e1 * hit.u + tri.e2 * hit.v;
         let gn = cross(tri.e1, tri.e2);
@@ -2758,7 +2775,7 @@ fn primary_surface(origin: vec3<f32>, d: vec3<f32>) -> GBuf {
                 continue;
             }
         }
-        return GBuf(hit.slot, hit.u, hit.v, hit.t, vec4<f32>(d, 0.0), vec4<f32>(0.0));
+        return GBuf(hit.slot, hit.u, hit.v, hit.t, d, hit.inst, vec4<f32>(0.0));
     }
     return gbuf_empty();
 }

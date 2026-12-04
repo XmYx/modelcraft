@@ -81,6 +81,9 @@ pub struct Document {
     pub edits: u64,
     /// A bake that ran elsewhere, waiting for the `bake` command to store it ([`Document::store_bake`]).
     pub(crate) sim_ready: Option<crate::sim_bake::BakeResult>,
+    /// A quad remesh that ran elsewhere, waiting for the `quad_remesh` command of the same job
+    /// ([`Document::ready_quad_remesh`]).
+    pub(crate) quad_ready: Option<(crate::quad_remesh::QuadRemeshJob, modelcraft_ops::PolyMesh)>,
     /// Bytes the command being run keeps beyond the scene snapshot's estimate (texture paint
     /// tiles it did not share with the scene before); added to its undo entry.
     pub(crate) undo_extra_bytes: usize,
@@ -116,6 +119,7 @@ impl Document {
             revision: 0,
             edits: 0,
             sim_ready: None,
+            quad_ready: None,
             undo_extra_bytes: 0,
         }
     }
@@ -413,7 +417,7 @@ impl Document {
     pub fn live_detail_blocked(&self, id: ObjectId) -> Option<&'static str> {
         let l = self.sculpt_layer(id)?;
         if l.level != 0 || !l.finer.is_empty() {
-            Some("live detail works on the base detail level only, with no finer levels kept")
+            Some("live detail needs a single detail level: use Collapse to This Level first")
         } else if !l.shapes.is_empty() {
             Some("merge or remove the shape layers before using live detail")
         } else if !l.hidden.is_empty() {
@@ -780,11 +784,18 @@ impl Document {
                     Command::SculptMorph { op, .. } => doc.apply_morph(id, *op).map(|()| Outcome::default()),
                     _ => Ok(Outcome::default()),
                 })?;
-                // Reconstructing keeps the vertex count but renumbers the vertices: a new session.
-                if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Reconstruct, .. }) {
+                if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Flatten, .. }) {
+                    // The layer now sculpts its own mesh: start the session over on it, so it
+                    // knows to keep that mesh when every live-detail stroke is undone.
                     self.sculpt = None;
+                    self.ensure_session(id)?;
+                } else {
+                    // Reconstructing keeps the vertex count but renumbers the vertices: a new session.
+                    if matches!(cmd, Command::SculptDetail { op: crate::DetailOp::Reconstruct, .. }) {
+                        self.sculpt = None;
+                    }
+                    self.refresh_session(id)?;
                 }
-                self.refresh_session(id)?;
                 Outcome::default()
             }
             _ => {
@@ -970,6 +981,7 @@ impl Document {
             Command::Organize(o) => return crate::organize::check_unlocked(self, o),
             Command::Procedural(p) => return crate::procedural::check_unlocked(self, p),
             Command::LiveBool(c) => return crate::live_bool::check_unlocked(self, c),
+            Command::Volume(c) => return crate::volume::check_unlocked(self, c),
             Command::Parts(p) => return crate::parts::check_unlocked(self, p),
             Command::SurfaceMaterial(c) => return crate::surface_materials::check_unlocked(self, c),
             Command::Retopo(r) => return crate::retopo::check_unlocked(self, r),
@@ -1151,6 +1163,7 @@ impl Document {
                 m.base_color = m.base_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
                 m.metallic = if m.metallic.is_finite() { m.metallic.clamp(0.0, 1.0) } else { 0.0 };
                 m.roughness = if m.roughness.is_finite() { m.roughness.clamp(0.0, 1.0) } else { 0.5 };
+                m.displacement = m.displacement.sanitized();
                 m.maps = m.maps.sanitized();
                 self.scene.edit(*id)?.material = m;
             }
@@ -1516,21 +1529,16 @@ impl Document {
             }
             Command::Collapse { id } => self.scene.collapse(*id, &mut self.eval)?,
             Command::BakeToMesh { id } => self.bake_to_mesh(*id)?,
-            Command::QuadRemesh { id, target_faces, edge_length, crease_angle, guides, symmetry } => {
-                let id = *id;
+            Command::QuadRemesh { .. } => {
+                let job = self.quad_remesh_job(cmd)?;
+                let id = job.source;
                 let Some(o) = self.scene.get(id).cloned() else { return Err(SceneError::NoObject(id).into()) };
-                if !matches!(o.kind, ObjectKind::Mesh { .. } | ObjectKind::SmoothCage { .. }) {
-                    return invalid("quad remesh needs a mesh object");
-                }
-                let mesh = self.eval.evaluate(&self.scene, id).mesh;
-                let options = modelcraft_ops::quad_remesh::QuadRemeshOptions {
-                    target_faces: *target_faces,
-                    edge_length: *edge_length,
-                    crease_angle: *crease_angle,
-                    guides: guides.clone(),
-                    symmetry_x: *symmetry,
+                // A result computed on a worker for this very job; otherwise (a replay, the CLI) here.
+                let ready = self.quad_ready.take().filter(|(j, _)| *j == job).map(|(_, m)| m);
+                let result = match ready {
+                    Some(m) => m,
+                    None => modelcraft_ops::quad_remesh::quad_remesh(&job.mesh, &job.options).map_err(|e| EngineError::Invalid(e.to_string()))?.0,
                 };
-                let (result, _) = modelcraft_ops::quad_remesh::quad_remesh(&mesh, &options).map_err(|e| EngineError::Invalid(e.to_string()))?;
                 let name = self.scene.unique_name(&format!("{} quads", o.name));
                 let nid = self.scene.add(name, ObjectKind::Mesh { source: Source::Mesh { mesh: Arc::new(result) }, steps: vec![] }, o.parent)?;
                 let n = self.scene.edit(nid)?;
@@ -1633,6 +1641,7 @@ impl Document {
             Command::Sim(c) => crate::sim::apply(self, c, &mut out)?,
             Command::Procedural(c) => crate::procedural::apply(self, c, &mut out)?,
             Command::LiveBool(c) => crate::live_bool::apply(self, c, &mut out)?,
+            Command::Volume(c) => crate::volume::apply(self, c, &mut out)?,
             Command::Parts(c) => crate::parts::apply(self, c, &mut out)?,
             Command::SurfaceMaterial(c) => crate::surface_materials::apply(self, c, &mut out)?,
             Command::Retopo(c) => crate::retopo::apply(self, c, &mut out)?,
