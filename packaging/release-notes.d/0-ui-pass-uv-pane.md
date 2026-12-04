@@ -1,0 +1,3 @@
+- The UV Editor is now a panel you can dock, tab, float and close like the others. The UV workspace shows it beside the 3D view, half each, with Scene and Properties tabbed at the right.
+- Its controls are one row of icon buttons with the canvas keys in their tooltips; the unwrap solver, the pack options and the projections are menus on that row, and Export UV Layout is under More. Transform by Numbers, Display, Relax, Seams by Angle and the measures sit in a column at the right whose sections fold away; the column can be hidden and its width is remembered.
+- Escape in the UV canvas with nothing selected now hands the keyboard back to the app instead of closing the editor.

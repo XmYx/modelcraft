@@ -244,6 +244,8 @@ mod paint_ui;
 #[cfg(test)]
 mod paint_ui_tests;
 mod panels;
+#[cfg(test)]
+mod panels_pass_ui_tests;
 mod parts_ui;
 #[cfg(test)]
 mod parts_ui_tests;

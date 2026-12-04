@@ -1,4 +1,6 @@
-//! The UV editor: a window with a 2D view of the selected mesh's UV layout.
+//! The UV editor: a dock pane with a 2D view of the selected mesh's UV layout, one toolbar above it
+//! and an inspector column at its right (Transform by Numbers, Display, Relax, Seams by Angle,
+//! Measures; collapsible, its width saved).
 //!
 //! - Select UV vertices, edges, faces or whole islands (click, Shift+click, box, Ctrl+A) and move,
 //!   rotate or scale them by dragging, by arrow and bracket keys, or by typing numbers.
@@ -134,9 +136,40 @@ pub enum UvAction {
     ProjectSpherical,
     ProjectCamera,
     ExportLayout,
+    ModeVertex,
+    ModeEdge,
+    ModeFace,
+    ModeIsland,
+    ToolSelect,
+    ToolMove,
+    ToolRotate,
+    ToolScale,
+    Pin,
+    Unpin,
+    Weld,
+    FrameLayout,
+    Inspector,
 }
 
 impl UvAction {
+    /// The editor's own commands: the toolbar's modes, tools and buttons (in the palette, not in
+    /// the UV menu; the canvas has a key for each).
+    pub const EDITOR: [UvAction; 13] = [
+        UvAction::ModeVertex,
+        UvAction::ModeEdge,
+        UvAction::ModeFace,
+        UvAction::ModeIsland,
+        UvAction::ToolSelect,
+        UvAction::ToolMove,
+        UvAction::ToolRotate,
+        UvAction::ToolScale,
+        UvAction::Pin,
+        UvAction::Unpin,
+        UvAction::Weld,
+        UvAction::FrameLayout,
+        UvAction::Inspector,
+    ];
+
     pub const ALL: [UvAction; 18] = [
         UvAction::Editor,
         UvAction::MarkSeam,
@@ -178,6 +211,19 @@ impl UvAction {
             UvAction::ProjectSpherical => tl!("Project UVs: Spherical"),
             UvAction::ProjectCamera => tl!("Project UVs: From View"),
             UvAction::ExportLayout => tl!("Export UV Layout…"),
+            UvAction::ModeVertex => tl!("UV Vertex Mode"),
+            UvAction::ModeEdge => tl!("UV Edge Mode"),
+            UvAction::ModeFace => tl!("UV Face Mode"),
+            UvAction::ModeIsland => tl!("UV Island Mode"),
+            UvAction::ToolSelect => tl!("UV Select Tool"),
+            UvAction::ToolMove => tl!("UV Move Tool"),
+            UvAction::ToolRotate => tl!("UV Rotate Tool"),
+            UvAction::ToolScale => tl!("UV Scale Tool"),
+            UvAction::Pin => tl!("Pin UVs"),
+            UvAction::Unpin => tl!("Unpin UVs"),
+            UvAction::Weld => tl!("Weld UVs"),
+            UvAction::FrameLayout => tl!("Frame UV Layout"),
+            UvAction::Inspector => tl!("UV Inspector"),
         }
     }
 
@@ -201,7 +247,44 @@ impl UvAction {
             UvAction::ProjectSpherical => "uv.project_spherical",
             UvAction::ProjectCamera => "uv.project_camera",
             UvAction::ExportLayout => "uv.export_layout",
+            UvAction::ModeVertex => "uv.mode_vertex",
+            UvAction::ModeEdge => "uv.mode_edge",
+            UvAction::ModeFace => "uv.mode_face",
+            UvAction::ModeIsland => "uv.mode_island",
+            UvAction::ToolSelect => "uv.tool_select",
+            UvAction::ToolMove => "uv.tool_move",
+            UvAction::ToolRotate => "uv.tool_rotate",
+            UvAction::ToolScale => "uv.tool_scale",
+            UvAction::Pin => "uv.pin",
+            UvAction::Unpin => "uv.unpin",
+            UvAction::Weld => "uv.weld",
+            UvAction::FrameLayout => "uv.frame",
+            UvAction::Inspector => "uv.inspector",
         }
+    }
+
+    /// The key the focused canvas reads for the command (shown in its tooltip), if it has one.
+    pub fn canvas_key(self) -> Option<egui::KeyboardShortcut> {
+        use egui::{KeyboardShortcut as S, Modifiers as M};
+        Some(match self {
+            UvAction::ModeVertex => S::new(M::NONE, Key::Num1),
+            UvAction::ModeEdge => S::new(M::NONE, Key::Num2),
+            UvAction::ModeFace => S::new(M::NONE, Key::Num3),
+            UvAction::ModeIsland => S::new(M::NONE, Key::Num4),
+            UvAction::ToolSelect => S::new(M::NONE, Key::Q),
+            UvAction::ToolMove => S::new(M::NONE, Key::W),
+            UvAction::ToolRotate => S::new(M::NONE, Key::E),
+            UvAction::ToolScale => S::new(M::NONE, Key::R),
+            UvAction::Pin => S::new(M::NONE, Key::P),
+            UvAction::Unpin => S::new(M::SHIFT, Key::P),
+            UvAction::Weld => S::new(M::NONE, Key::J),
+            UvAction::MarkSeam => S::new(M::NONE, Key::M),
+            UvAction::ClearSeam => S::new(M::SHIFT, Key::M),
+            UvAction::Unwrap => S::new(M::NONE, Key::U),
+            UvAction::Pack => S::new(M::NONE, Key::K),
+            UvAction::FrameLayout => S::new(M::NONE, Key::F),
+            _ => return None,
+        })
     }
 
     pub fn default_binding(self) -> Option<&'static str> {
@@ -259,7 +342,14 @@ enum Gesture {
 }
 
 pub struct UvUi {
+    /// The UV Editor pane is shown (kept in step with the workspace's dock layout).
     pub open: bool,
+    /// The workspace and whether the pane was in its layout, as last seen (a closed tab closes the
+    /// editor).
+    pane_seen: Option<(crate::app::Workspace, bool)>,
+    /// The inspector column shows, and its width in points (both saved in the preferences).
+    pub inspector: bool,
+    pub inspector_width: f32,
     /// The editor takes keyboard focus when it is drawn next.
     pub focus_pending: bool,
     /// The canvas had keyboard focus last frame (it then handles its keys before the app does).
@@ -318,6 +408,9 @@ impl Default for UvUi {
     fn default() -> Self {
         UvUi {
             open: false,
+            pane_seen: None,
+            inspector: true,
+            inspector_width: INSPECTOR_WIDTH,
             focus_pending: false,
             had_focus: false,
             mode: UvSelect::Vertex,
@@ -450,7 +543,63 @@ pub fn act(app: &mut ModelApp, a: UvAction) {
         UvAction::ProjectSpherical => project(app, Projection::Spherical { axis: Axis::PosY }),
         UvAction::ProjectCamera => project_from_view(app),
         UvAction::ExportLayout => export_layout(app),
+        UvAction::ModeVertex => app.uv.mode = UvSelect::Vertex,
+        UvAction::ModeEdge => app.uv.mode = UvSelect::Edge,
+        UvAction::ModeFace => app.uv.mode = UvSelect::Face,
+        UvAction::ModeIsland => app.uv.mode = UvSelect::Island,
+        UvAction::ToolSelect => app.uv.tool = UvTool::Select,
+        UvAction::ToolMove => app.uv.tool = UvTool::Move,
+        UvAction::ToolRotate => app.uv.tool = UvTool::Rotate,
+        UvAction::ToolScale => app.uv.tool = UvTool::Scale,
+        UvAction::Pin => pin(app, true),
+        UvAction::Unpin => pin(app, false),
+        UvAction::Weld => weld(app),
+        UvAction::FrameLayout => app.uv.fitted = false,
+        UvAction::Inspector => {
+            app.uv.inspector = !app.uv.inspector;
+            app.status = if app.uv.inspector { tl!("UV inspector shown") } else { tl!("UV inspector hidden") };
+        }
     }
+}
+
+/// The inspector's width when nothing is saved, and the narrowest and widest it may be dragged.
+pub const INSPECTOR_WIDTH: f32 = 230.0;
+pub const INSPECTOR_RANGE: (f32, f32) = (170.0, 480.0);
+
+/// A saved inspector width, held to the range (a damaged preference falls back to the default).
+pub fn clean_width(w: f32) -> f32 {
+    if w.is_finite() { w.clamp(INSPECTOR_RANGE.0, INSPECTOR_RANGE.1) } else { INSPECTOR_WIDTH }
+}
+
+/// Each pass: `open` and the UV Editor pane in the workspace's dock layout follow each other. A
+/// command that opens or closes the editor docks the pane beside the view or closes its tab;
+/// closing the tab, or Window ▸ Panels, sets `open`. A workspace switch takes `open` into the new
+/// layout.
+pub fn sync_pane(app: &mut ModelApp) {
+    use crate::app::PanelId;
+    let ws = app.workspace;
+    let shown = app.layouts.shown(ws, PanelId::UvEditor);
+    if let Some((w, was)) = app.uv.pane_seen
+        && w == ws
+        && was != shown
+    {
+        app.uv.open = shown;
+        if shown {
+            app.uv.focus_pending = true;
+            app.uv.fitted = false;
+        }
+    }
+    if app.uv.open != shown {
+        let status = std::mem::take(&mut app.status);
+        let m = if app.uv.open { crate::dock::Move::Right } else { crate::dock::Move::Hide };
+        crate::dock::move_panel(app, PanelId::UvEditor, m);
+        app.status = status;
+    }
+    let shown = app.layouts.shown(ws, PanelId::UvEditor);
+    if !shown {
+        app.uv.had_focus = false;
+    }
+    app.uv.pane_seen = Some((ws, shown));
 }
 
 pub fn toggle(app: &mut ModelApp) {
@@ -458,6 +607,9 @@ pub fn toggle(app: &mut ModelApp) {
     if app.uv.open {
         app.uv.focus_pending = true;
         app.uv.fitted = false;
+        // Its tab in front, when the pane is already in the layout behind another.
+        let _ = app.layouts.apply(app.workspace, craft_behavior::dock::Action::activate(crate::dock::Pane::UvEditor));
+        app.layouts.raise(crate::dock::Pane::UvEditor);
     } else {
         app.uv.had_focus = false;
     }
@@ -788,7 +940,13 @@ pub fn keys(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let sh = egui::Modifiers::SHIFT;
     if pressed(Key::Escape, plain) {
         if app.uv.selection.is_empty() {
-            app.uv.open = false;
+            // Nothing to clear: the focus leaves the canvas and the pane stays (as in the node
+            // panes), so the app's keys work again.
+            ctx.memory_mut(|m| {
+                if let Some(f) = m.focused() {
+                    m.surrender_focus(f);
+                }
+            });
             app.uv.had_focus = false;
         } else {
             app.uv.selection.clear();
@@ -958,22 +1116,13 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
-// ------------------------------------------------------------------ the window
+// ------------------------------------------------------------------ the pane
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
-    if !app.uv.open {
-        return;
-    }
-    let mut open = true;
+/// The UV Editor pane's body: the toolbar, the warnings of the mesh's history, the inspector at
+/// the right and the canvas in the rest. With no mesh, or a mesh without UVs, one line says what
+/// to do.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     let focus_pending = std::mem::take(&mut app.uv.focus_pending);
-    egui::Window::new(tl!("UV Editor")).open(&mut open).default_size([760.0, 600.0]).resizable(true).show(ctx, |ui| window_body(app, ui, focus_pending));
-    if !open {
-        app.uv.open = false;
-        app.uv.had_focus = false;
-    }
-}
-
-fn window_body(app: &mut ModelApp, ui: &mut egui::Ui, focus_pending: bool) {
     let Some((id, mesh)) = subject(app) else {
         ui.label(tl!("Select a mesh object to edit its UVs."));
         app.uv.had_focus = false;
@@ -990,25 +1139,22 @@ fn window_body(app: &mut ModelApp, ui: &mut egui::Ui, focus_pending: bool) {
     app.uv.selection.retain(|c| *c < n);
     app.uv.pinned.retain(|c| *c < n);
     if !mesh.has_uvs() {
-        ui.label(tl!("This mesh has no UVs yet. Project or unwrap it to make some."));
-        let r = ui.button(tl!("Unwrap UVs"));
-        name(ui, &r, tl!("Unwrap UVs"));
-        if r.clicked() {
-            unwrap(app);
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tl!("This mesh has no UVs yet. Project or unwrap it to make some."));
+            let r = ui.button(tl!("Unwrap UVs"));
+            name(ui, &r, tl!("Unwrap UVs"));
+            if r.clicked() {
+                unwrap(app);
+            }
+        });
         app.uv.had_focus = false;
         return;
     }
     let d = derived(app, &mesh);
-
-    toolbar(app, ui);
+    ui.horizontal(|ui| toolbar(app, ui));
     warnings(app, ui, id);
-    ui.separator();
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| canvas(app, ui, &d, focus_pending));
-        ui.separator();
-        ui.vertical(|ui| side_panel(app, ui, &d));
-    });
+    inspector(app, ui, &d);
+    canvas(app, ui, &d, focus_pending);
 }
 
 /// What the history steps of the mesh report went less well than asked: an unwrap that fell back,
@@ -1017,7 +1163,7 @@ fn warnings(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let e = app.doc.eval.evaluate(&app.doc.scene, id);
     for w in e.warnings.iter().take(4) {
         let text = crate::tlf!("Warning: {message}", message = w.message);
-        let r = ui.colored_label(crate::theme::readable(crate::theme::palette().warn), text.clone());
+        let r = ui.add(egui::Label::new(egui::RichText::new(text.clone()).color(crate::theme::readable(crate::theme::palette().warn))).wrap());
         name(ui, &r, text);
     }
     if e.warnings.len() > 4 {
@@ -1025,266 +1171,315 @@ fn warnings(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     }
 }
 
+fn svg(name: &'static str) -> craft_ui::primitives::IconSpec<'static> {
+    craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(name))
+}
+
+/// A command's tooltip: its name and the canvas key for it.
+fn tip(ui: &egui::Ui, a: UvAction, name: &str) -> String {
+    match a.canvas_key() {
+        Some(k) => format!("{name} ({})", ui.ctx().format_shortcut(&k)),
+        None => name.to_string(),
+    }
+}
+
+/// An icon-only toggle of the editor: `name` is the accessible name the controls always had.
+fn tool_item<'a>(ui: &egui::Ui, a: UvAction, icon: craft_ui::primitives::IconSpec<'static>, name: String, on: bool) -> crate::toolbar::Item<'a> {
+    let t = tip(ui, a, &name);
+    crate::toolbar::Item::tool(crate::actions::Action::Uv(a), icon, name, t, on)
+}
+
+/// An icon-only command button of the editor.
+fn command_item<'a>(ui: &egui::Ui, a: UvAction, icon: craft_ui::primitives::IconSpec<'static>, name: String) -> crate::toolbar::Item<'a> {
+    let t = tip(ui, a, &name);
+    crate::toolbar::Item::icon(crate::actions::Action::Uv(a), icon, name, t)
+}
+
+/// The one toolbar: modes, tools; Unwrap and its solver, Pin, Unpin, Weld, Mark and Clear Seam;
+/// Relax, Straighten, Stitch, Transfer; Pack and its options, the projections, Frame; the
+/// inspector's toggle; Export UV Layout in More.
 fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tl!("Select"));
-        for m in UvSelect::ALL {
-            let r = ui.selectable_label(app.uv.mode == m, m.label());
-            name(ui, &r, m.label());
-            if r.clicked() {
-                app.uv.mode = m;
-            }
-        }
-        ui.separator();
-        ui.label(tl!("Tool"));
-        for t in UvTool::ALL {
-            let r = ui.selectable_label(app.uv.tool == t, t.label());
-            name(ui, &r, crate::tlf!("{tool} tool", tool = t.label()));
-            if r.clicked() {
-                app.uv.tool = t;
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tl!("Unwrap solver"));
-        let methods = [(UnwrapMethod::Lscm, tl!("Conformal (LSCM)")), (UnwrapMethod::Abf, tl!("Angle-based (ABF)"))];
-        let shown = methods.iter().find(|(m, _)| *m == app.uv.unwrap_method).map(|(_, l)| l.clone()).unwrap_or_default();
-        let r = egui::ComboBox::from_id_salt("uv-unwrap-method").selected_text(shown).show_ui(ui, |ui| {
-            for (m, l) in &methods {
-                ui.selectable_value(&mut app.uv.unwrap_method, *m, l.clone());
-            }
-        });
-        name(ui, &r.response, tl!("Unwrap solver"));
-        for (label, f) in
-            [(tl!("Pin"), 0), (tl!("Unpin"), 1), (tl!("Weld"), 2), (tl!("Mark Seam"), 3), (tl!("Clear Seam"), 4), (tl!("Unwrap UVs"), 5), (tl!("Frame"), 6)]
-        {
-            let r = ui.button(label.clone());
-            name(ui, &r, label);
-            if r.clicked() {
-                match f {
-                    0 => pin(app, true),
-                    1 => pin(app, false),
-                    2 => weld(app),
-                    3 => mark_seams(app, true),
-                    4 => mark_seams(app, false),
-                    5 => unwrap(app),
-                    _ => app.uv.fitted = false,
+    use crate::toolbar::Item;
+    let (mode, tool) = (app.uv.mode, app.uv.tool);
+    let modes = [
+        (UvAction::ModeVertex, UvSelect::Vertex, svg("circle_filled")),
+        (UvAction::ModeEdge, UvSelect::Edge, svg("slash")),
+        (UvAction::ModeFace, UvSelect::Face, svg("square")),
+        (UvAction::ModeIsland, UvSelect::Island, svg("pentagon")),
+    ];
+    let tools = [
+        (UvAction::ToolSelect, UvTool::Select, svg("mouse_pointer_2")),
+        (UvAction::ToolMove, UvTool::Move, svg("move")),
+        (UvAction::ToolRotate, UvTool::Rotate, svg("rotate_cw")),
+        (UvAction::ToolScale, UvTool::Scale, svg("scaling")),
+    ];
+    let mut items: Vec<Item<'_>> = Vec::new();
+    for (a, m, icon) in modes {
+        items.push(tool_item(ui, a, icon, m.label(), mode == m));
+    }
+    for (a, t, icon) in tools {
+        items.push(tool_item(ui, a, icon, crate::tlf!("{tool} tool", tool = t.label()), tool == t).section(1));
+    }
+    let solver = match app.uv.unwrap_method {
+        UnwrapMethod::Abf => tl!("ABF"),
+        _ => tl!("LSCM"),
+    };
+    items.push(command_item(ui, UvAction::Unwrap, crate::glyphs::spec(crate::glyphs::Glyph::Unwrap), tl!("Unwrap UVs")).section(2));
+    items.push(
+        Item::menu("uv.solver", svg("chevron_down"), tl!("Unwrap solver"), tl!("The solver Unwrap UVs uses, and the other unwraps"), |app, ui| {
+            let methods = [(UnwrapMethod::Lscm, tl!("Conformal (LSCM)")), (UnwrapMethod::Abf, tl!("Angle-based (ABF)"))];
+            for (m, l) in methods {
+                if ui.radio(app.uv.unwrap_method == m, l).clicked() {
+                    app.uv.unwrap_method = m;
+                    ui.close();
                 }
             }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tl!("Tidy"));
-        for (label, a) in [
-            (tl!("Relax UVs"), UvAction::Relax),
-            (tl!("Straighten UVs"), UvAction::Straighten),
-            (tl!("Stitch UV Islands"), UvAction::Stitch),
-            (tl!("Transfer UVs"), UvAction::Transfer),
-        ] {
-            let r = ui.button(label.clone());
-            name(ui, &r, label);
-            if r.clicked() {
-                act(app, a);
+            ui.separator();
+            for a in [UvAction::UnwrapAbf, UvAction::UnwrapGroups] {
+                crate::panels::action_button(app, ui, crate::actions::Action::Uv(a));
             }
-        }
-        ui.label(tl!("Relax iterations"));
-        let r = ui.add(egui::DragValue::new(&mut app.uv.relax_iterations).speed(0.2).range(1..=200));
-        name(ui, &r, tl!("Relax iterations"));
-        let modes = [(RelaxMode::Rigid, tl!("Keep lengths")), (RelaxMode::Conformal, tl!("Keep angles"))];
-        let shown = modes.iter().find(|(m, _)| *m == app.uv.relax_mode).map(|(_, l)| l.clone()).unwrap_or_default();
-        let r = egui::ComboBox::from_id_salt("uv-relax-mode").selected_text(shown).show_ui(ui, |ui| {
-            for (m, l) in &modes {
-                ui.selectable_value(&mut app.uv.relax_mode, *m, l.clone());
+        })
+        .value(solver)
+        .section(2),
+    );
+    for (a, icon, label) in [
+        (UvAction::Pin, svg("pin"), tl!("Pin")),
+        (UvAction::Unpin, svg("lock_open"), tl!("Unpin")),
+        (UvAction::Weld, svg("link"), tl!("Weld")),
+        (UvAction::MarkSeam, svg("scissors"), tl!("Mark Seam")),
+        (UvAction::ClearSeam, svg("bandage"), tl!("Clear Seam")),
+    ] {
+        items.push(command_item(ui, a, icon, label).section(2));
+    }
+    for (a, icon) in [
+        (UvAction::Relax, svg("wand")),
+        (UvAction::Straighten, svg("ruler")),
+        (UvAction::Stitch, svg("linked_selection")),
+        (UvAction::Transfer, svg("swap_horizontal")),
+    ] {
+        items.push(command_item(ui, a, icon, a.label()).section(3));
+    }
+    items.push(command_item(ui, UvAction::Pack, svg("layout_grid"), UvAction::Pack.label()).section(4));
+    items.push(
+        Item::popover("uv.pack-options", svg("settings"), tl!("Pack Options…"), tl!("Margin, rotation, island sizes and tiles for packing"), pack_options)
+            .section(4),
+    );
+    items.push(
+        Item::menu("uv.project", crate::glyphs::spec(crate::glyphs::Glyph::Cube), tl!("Project UVs"), tl!("Project UVs onto the mesh"), |app, ui| {
+            for a in [UvAction::ProjectPlanar, UvAction::ProjectBox, UvAction::ProjectCylindrical, UvAction::ProjectSpherical, UvAction::ProjectCamera] {
+                crate::panels::action_button(app, ui, crate::actions::Action::Uv(a));
             }
-        });
-        name(ui, &r.response, tl!("Relax fit"));
-        let r = ui.checkbox(&mut app.uv.stitch_scale, tl!("Match scale when stitching"));
-        name(ui, &r, tl!("Match scale when stitching"));
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tl!("Layout"));
-        ui.label(tl!("UDIM tiles"));
-        let r = ui.add(egui::DragValue::new(&mut app.uv.pack_tiles).speed(0.1).range(1..=100));
-        name(ui, &r, tl!("UDIM tiles"));
-        // The visible label is the accessible name, so a voice-control user can say what they see.
-        for a in [
-            UvAction::Pack,
-            UvAction::ProjectPlanar,
-            UvAction::ProjectBox,
-            UvAction::ProjectCylindrical,
-            UvAction::ProjectSpherical,
-            UvAction::ProjectCamera,
-            UvAction::ExportLayout,
-        ] {
-            let label = a.label();
-            let r = ui.button(label.clone());
-            name(ui, &r, label);
-            if r.clicked() {
-                act(app, a);
-            }
-        }
-        pack_options(app, ui);
-    });
+        })
+        .section(4),
+    );
+    items.push(command_item(ui, UvAction::FrameLayout, svg("maximize_2"), tl!("Frame")).section(4));
+    items.push(tool_item(ui, UvAction::Inspector, svg("panel_right"), tl!("UV Inspector"), app.uv.inspector).section(5));
+    items.push(Item::action(crate::actions::Action::Uv(UvAction::ExportLayout)).section(6).in_more());
+    // Tighter than the app's spacing, so more of the bar fits beside the view.
+    ui.spacing_mut().item_spacing.x = 3.0;
+    crate::toolbar::strip_named(app, ui, "uv-toolbar", tl!("More UV commands"), items);
 }
 
 /// The Pack Options popover: margin, rotation, density and tiles for `Pack UV Islands`.
 fn pack_options(app: &mut ModelApp, ui: &mut egui::Ui) {
-    let r = ui.menu_button(tl!("Pack Options…"), |ui| {
-        ui.horizontal(|ui| {
-            ui.label(tl!("Margin"));
-            let r = ui.add(egui::DragValue::new(&mut app.uv.pack_margin).speed(0.0005).range(0.0..=0.1).max_decimals(4));
-            name(ui, &r, tl!("Pack margin"));
-        });
-        ui.horizontal(|ui| {
-            ui.label(tl!("Rotation"));
-            let rotations = [(Rotation::None, tl!("None")), (Rotation::Quarter, tl!("90 degrees")), (Rotation::Fit, tl!("Best fit"))];
-            let shown = rotations.iter().find(|(m, _)| *m == app.uv.pack_rotation).map(|(_, l)| l.clone()).unwrap_or_default();
-            let r = egui::ComboBox::from_id_salt("uv-pack-rotation").selected_text(shown).show_ui(ui, |ui| {
-                for (m, l) in &rotations {
-                    ui.selectable_value(&mut app.uv.pack_rotation, *m, l.clone());
-                }
-            });
-            name(ui, &r.response, tl!("Pack rotation"));
-        });
-        ui.horizontal(|ui| {
-            ui.label(tl!("Island sizes"));
-            let densities = [(Density::Uniform, tl!("Even texel density")), (Density::Keep, tl!("Keep sizes"))];
-            let shown = densities.iter().find(|(m, _)| *m == app.uv.pack_density).map(|(_, l)| l.clone()).unwrap_or_default();
-            let r = ui.add_enabled_ui(!app.uv.pack_fixed_density, |ui| {
-                egui::ComboBox::from_id_salt("uv-pack-density").selected_text(shown).show_ui(ui, |ui| {
-                    for (m, l) in &densities {
-                        ui.selectable_value(&mut app.uv.pack_density, *m, l.clone());
-                    }
-                })
-            });
-            name(ui, &r.inner.response, tl!("Pack island sizes"));
-        });
-        let r = ui.checkbox(&mut app.uv.pack_fixed_density, tl!("Fixed texel density (as many tiles as needed)"));
-        name(ui, &r, tl!("Fixed texel density"));
-        if app.uv.pack_fixed_density {
-            ui.horizontal(|ui| {
-                ui.label(tl!("Texel density (tiles per metre)"));
-                let r = ui.add(egui::DragValue::new(&mut app.uv.pack_texel_density).speed(0.01).range(0.001..=1000.0).max_decimals(3));
-                name(ui, &r, tl!("Texel density"));
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.label(tl!("UDIM tiles"));
-                let r = ui.add(egui::DragValue::new(&mut app.uv.pack_tiles).speed(0.1).range(1..=100));
-                name(ui, &r, tl!("Pack tiles"));
-            });
-        }
-        let b = ui.button(tl!("Pack Now"));
-        name(ui, &b, tl!("Pack Now"));
-        if b.clicked() {
-            pack(app);
-            ui.close();
-        }
+    ui.horizontal(|ui| {
+        ui.label(tl!("Margin"));
+        let r = ui.add(egui::DragValue::new(&mut app.uv.pack_margin).speed(0.0005).range(0.0..=0.1).max_decimals(4));
+        name(ui, &r, tl!("Pack margin"));
     });
-    name(ui, &r.response, tl!("Pack Options…"));
+    ui.horizontal(|ui| {
+        ui.label(tl!("Rotation"));
+        let rotations = [(Rotation::None, tl!("None")), (Rotation::Quarter, tl!("90 degrees")), (Rotation::Fit, tl!("Best fit"))];
+        let shown = rotations.iter().find(|(m, _)| *m == app.uv.pack_rotation).map(|(_, l)| l.clone()).unwrap_or_default();
+        let r = egui::ComboBox::from_id_salt("uv-pack-rotation").selected_text(shown).show_ui(ui, |ui| {
+            for (m, l) in &rotations {
+                ui.selectable_value(&mut app.uv.pack_rotation, *m, l.clone());
+            }
+        });
+        name(ui, &r.response, tl!("Pack rotation"));
+    });
+    ui.horizontal(|ui| {
+        ui.label(tl!("Island sizes"));
+        let densities = [(Density::Uniform, tl!("Even texel density")), (Density::Keep, tl!("Keep sizes"))];
+        let shown = densities.iter().find(|(m, _)| *m == app.uv.pack_density).map(|(_, l)| l.clone()).unwrap_or_default();
+        let r = ui.add_enabled_ui(!app.uv.pack_fixed_density, |ui| {
+            egui::ComboBox::from_id_salt("uv-pack-density").selected_text(shown).show_ui(ui, |ui| {
+                for (m, l) in &densities {
+                    ui.selectable_value(&mut app.uv.pack_density, *m, l.clone());
+                }
+            })
+        });
+        name(ui, &r.inner.response, tl!("Pack island sizes"));
+    });
+    let r = ui.checkbox(&mut app.uv.pack_fixed_density, tl!("Fixed texel density (as many tiles as needed)"));
+    name(ui, &r, tl!("Fixed texel density"));
+    if app.uv.pack_fixed_density {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Texel density (tiles per metre)"));
+            let r = ui.add(egui::DragValue::new(&mut app.uv.pack_texel_density).speed(0.01).range(0.001..=1000.0).max_decimals(3));
+            name(ui, &r, tl!("Texel density"));
+        });
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(tl!("UDIM tiles"));
+            let r = ui.add(egui::DragValue::new(&mut app.uv.pack_tiles).speed(0.1).range(1..=100));
+            name(ui, &r, tl!("UDIM tiles"));
+        });
+    }
+    let b = ui.button(tl!("Pack Now"));
+    name(ui, &b, tl!("Pack Now"));
+    if b.clicked() {
+        pack(app);
+        ui.close();
+    }
+}
+
+/// The inspector at the pane's right, when shown: a resizable column whose width is saved.
+fn inspector(app: &mut ModelApp, ui: &mut egui::Ui, d: &Derived) {
+    if !app.uv.inspector {
+        return;
+    }
+    let width = clean_width(app.uv.inspector_width);
+    let shown = egui::Panel::right("uv-inspector").resizable(true).default_size(width).min_size(INSPECTOR_RANGE.0).max_size(INSPECTOR_RANGE.1).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("uv-inspector-scroll").auto_shrink([false, false]).show(ui, |ui| side_panel(app, ui, d));
+    });
+    let w = shown.response.rect.width();
+    if (w - app.uv.inspector_width).abs() > 0.5 && w >= INSPECTOR_RANGE.0 - 1.0 {
+        app.uv.inspector_width = clean_width(w);
+    }
+}
+
+/// A section of the inspector: a heading that opens and closes (open at first).
+fn section(ui: &mut egui::Ui, title: String, body: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(egui::RichText::new(title.clone()).strong()).id_salt(("uv-section", title)).default_open(true).show(ui, body);
+}
+
+/// A label and its field on one row, the label shortened to what the column leaves it (so the
+/// row never outgrows the column).
+fn field_row(ui: &mut egui::Ui, label: String, field: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(label).truncate());
+        field(ui)
+    })
+    .inner
 }
 
 fn side_panel(app: &mut ModelApp, ui: &mut egui::Ui, d: &Derived) {
-    ui.set_min_width(200.0);
-    ui.label(egui::RichText::new(tl!("Transform by Numbers")).strong());
     let mut apply = false;
-    for (label, v, speed) in [(tl!("Move U"), &mut app.uv.move_by.x, 0.005), (tl!("Move V"), &mut app.uv.move_by.y, 0.005)] {
-        ui.horizontal(|ui| {
-            ui.label(label.clone());
-            let r = ui.add(egui::DragValue::new(v).speed(speed).max_decimals(4));
+    section(ui, tl!("Transform by Numbers"), |ui| {
+        let enter = |ui: &egui::Ui, r: &egui::Response| r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        for (label, v) in [(tl!("Move U"), &mut app.uv.move_by.x), (tl!("Move V"), &mut app.uv.move_by.y)] {
+            let r = field_row(ui, label.clone(), |ui| ui.add(egui::DragValue::new(v).speed(0.005).max_decimals(4)));
             name(ui, &r, label);
-            apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        });
-    }
-    ui.horizontal(|ui| {
-        ui.label(tl!("Rotate (degrees)"));
-        let r = ui.add(egui::DragValue::new(&mut app.uv.rotate_deg).speed(0.5).max_decimals(2));
-        name(ui, &r, tl!("Rotate (degrees)"));
-        apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    });
-    for (label, v) in [(tl!("Scale U"), &mut app.uv.scale_by.x), (tl!("Scale V"), &mut app.uv.scale_by.y)] {
-        ui.horizontal(|ui| {
-            ui.label(label.clone());
-            let r = ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4));
-            name(ui, &r, label);
-            apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        });
-    }
-    ui.horizontal(|ui| {
-        ui.label(tl!("Pivot"));
-        let r = egui::ComboBox::from_id_salt("uv-pivot").selected_text(app.uv.pivot.label()).show_ui(ui, |ui| {
-            for p in Pivot::ALL {
-                ui.selectable_value(&mut app.uv.pivot, p, p.label());
-            }
-        });
-        name(ui, &r.response, tl!("Pivot"));
-    });
-    ui.horizontal(|ui| {
-        let r = ui.button(tl!("Apply"));
-        name(ui, &r, tl!("Apply transform"));
-        apply |= r.clicked();
-        for (label, horizontal) in [(tl!("Flip U"), true), (tl!("Flip V"), false)] {
-            let r = ui.button(label.clone());
-            name(ui, &r, label);
-            if r.clicked() {
-                flip(app, horizontal);
-            }
+            apply |= enter(ui, &r);
         }
+        let r = field_row(ui, tl!("Rotate (degrees)"), |ui| ui.add(egui::DragValue::new(&mut app.uv.rotate_deg).speed(0.5).max_decimals(2)));
+        name(ui, &r, tl!("Rotate (degrees)"));
+        apply |= enter(ui, &r);
+        for (label, v) in [(tl!("Scale U"), &mut app.uv.scale_by.x), (tl!("Scale V"), &mut app.uv.scale_by.y)] {
+            let r = field_row(ui, label.clone(), |ui| ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4)));
+            name(ui, &r, label);
+            apply |= enter(ui, &r);
+        }
+        let r = field_row(ui, tl!("Pivot"), |ui| {
+            egui::ComboBox::from_id_salt("uv-pivot")
+                .selected_text(app.uv.pivot.label())
+                .show_ui(ui, |ui| {
+                    for p in Pivot::ALL {
+                        ui.selectable_value(&mut app.uv.pivot, p, p.label());
+                    }
+                })
+                .response
+        });
+        name(ui, &r, tl!("Pivot"));
+        ui.horizontal_wrapped(|ui| {
+            let r = ui.button(tl!("Apply"));
+            name(ui, &r, tl!("Apply transform"));
+            apply |= r.clicked();
+            for (label, horizontal) in [(tl!("Flip U"), true), (tl!("Flip V"), false)] {
+                let r = ui.button(label.clone());
+                name(ui, &r, label);
+                if r.clicked() {
+                    flip(app, horizontal);
+                }
+            }
+        });
+        let r = field_row(ui, tl!("Nudge step"), |ui| ui.add(egui::DragValue::new(&mut app.uv.nudge).speed(0.001).range(0.0001..=1.0).max_decimals(4)));
+        name(ui, &r, tl!("Nudge step"));
     });
     if apply {
         apply_numeric(app);
     }
-    ui.horizontal(|ui| {
-        ui.label(tl!("Nudge step"));
-        let r = ui.add(egui::DragValue::new(&mut app.uv.nudge).speed(0.001).range(0.0001..=1.0).max_decimals(4));
-        name(ui, &r, tl!("Nudge step"));
-    });
-    ui.horizontal(|ui| {
-        ui.label(tl!("Seam angle"));
-        let r = ui.add(egui::DragValue::new(&mut app.uv.seam_angle).speed(0.5).range(0.0..=180.0).suffix("°"));
-        name(ui, &r, tl!("Seam angle"));
-    });
-    let b = ui.button(tl!("Mark Seams by Angle"));
-    name(ui, &b, tl!("Mark Seams by Angle"));
-    if b.clicked() {
-        seams_by_angle(app);
-    }
-    ui.separator();
-    ui.label(egui::RichText::new(tl!("Display")).strong());
-    let r = ui.checkbox(&mut app.uv.viewport_checker, tl!("Checker in the 3D view"));
-    name(ui, &r, tl!("Checker in the 3D view"));
-    let r = ui.checkbox(&mut app.uv.checker, tl!("Checker background"));
-    name(ui, &r, tl!("Checker background"));
-    let r = ui.checkbox(&mut app.uv.show_seams, tl!("Show seams"));
-    name(ui, &r, tl!("Show seams"));
-    ui.horizontal(|ui| {
-        ui.label(tl!("Heat map"));
-        let r = egui::ComboBox::from_id_salt("uv-heat").selected_text(app.uv.heat.label()).show_ui(ui, |ui| {
-            for h in Heat::ALL {
-                ui.selectable_value(&mut app.uv.heat, h, h.label());
-            }
+    section(ui, tl!("Display"), |ui| {
+        let r = ui.checkbox(&mut app.uv.viewport_checker, tl!("Checker in the 3D view"));
+        name(ui, &r, tl!("Checker in the 3D view"));
+        let r = ui.checkbox(&mut app.uv.checker, tl!("Checker background"));
+        name(ui, &r, tl!("Checker background"));
+        let r = ui.checkbox(&mut app.uv.show_seams, tl!("Show seams"));
+        name(ui, &r, tl!("Show seams"));
+        let r = field_row(ui, tl!("Heat map"), |ui| {
+            egui::ComboBox::from_id_salt("uv-heat")
+                .selected_text(app.uv.heat.label())
+                .show_ui(ui, |ui| {
+                    for h in Heat::ALL {
+                        ui.selectable_value(&mut app.uv.heat, h, h.label());
+                    }
+                })
+                .response
         });
-        name(ui, &r.response, tl!("Heat map"));
+        name(ui, &r, tl!("Heat map"));
+        legend(ui, app.uv.heat);
     });
-    legend(ui, app.uv.heat);
-    ui.separator();
-    ui.label(egui::RichText::new(tl!("Measures")).strong());
-    let s = d.summary;
-    for line in [
-        crate::tlf!("Islands: {count}", count = d.charts.islands.len()),
-        crate::tlf!("Selected: {count} corners", count = app.uv.selection.len()),
-        crate::tlf!("Pinned: {count}", count = app.uv.pinned.len()),
-        crate::tlf!("Angle error: mean {mean}°, max {max}°", mean = format!("{:.2}", s.mean_angle_error_deg), max = format!("{:.2}", s.max_angle_error_deg)),
-        crate::tlf!("Stretch: mean {mean}, max {max}", mean = format!("{:.2}", s.mean_stretch), max = format!("{:.2}", s.max_stretch)),
-        crate::tlf!("Area scale spread: {value}", value = format!("{:.2}", s.area_rms_log)),
-        crate::tlf!("Mirrored triangles: {count}", count = s.flipped),
-        island_density_line(app, d),
-    ] {
-        ui.label(egui::RichText::new(line).color(theme::text_dim()));
-    }
-    if !app.uv.hover_text.is_empty() {
-        ui.label(app.uv.hover_text.clone());
-    }
+    section(ui, tl!("Relax"), |ui| {
+        let r = field_row(ui, tl!("Relax iterations"), |ui| ui.add(egui::DragValue::new(&mut app.uv.relax_iterations).speed(0.2).range(1..=200)));
+        name(ui, &r, tl!("Relax iterations"));
+        let modes = [(RelaxMode::Rigid, tl!("Keep lengths")), (RelaxMode::Conformal, tl!("Keep angles"))];
+        let shown = modes.iter().find(|(m, _)| *m == app.uv.relax_mode).map(|(_, l)| l.clone()).unwrap_or_default();
+        let r = field_row(ui, tl!("Relax fit"), |ui| {
+            egui::ComboBox::from_id_salt("uv-relax-mode")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (m, l) in &modes {
+                        ui.selectable_value(&mut app.uv.relax_mode, *m, l.clone());
+                    }
+                })
+                .response
+        });
+        name(ui, &r, tl!("Relax fit"));
+        let r = ui.checkbox(&mut app.uv.stitch_scale, tl!("Match scale when stitching"));
+        name(ui, &r, tl!("Match scale when stitching"));
+    });
+    section(ui, tl!("Seams by Angle"), |ui| {
+        let r = field_row(ui, tl!("Seam angle"), |ui| ui.add(egui::DragValue::new(&mut app.uv.seam_angle).speed(0.5).range(0.0..=180.0).suffix("°")));
+        name(ui, &r, tl!("Seam angle"));
+        let b = ui.button(tl!("Mark Seams by Angle"));
+        name(ui, &b, tl!("Mark Seams by Angle"));
+        if b.clicked() {
+            seams_by_angle(app);
+        }
+    });
+    section(ui, tl!("Measures"), |ui| {
+        let s = d.summary;
+        for line in [
+            crate::tlf!("Islands: {count}", count = d.charts.islands.len()),
+            crate::tlf!("Selected: {count} corners", count = app.uv.selection.len()),
+            crate::tlf!("Pinned: {count}", count = app.uv.pinned.len()),
+            crate::tlf!(
+                "Angle error: mean {mean}°, max {max}°",
+                mean = format!("{:.2}", s.mean_angle_error_deg),
+                max = format!("{:.2}", s.max_angle_error_deg)
+            ),
+            crate::tlf!("Stretch: mean {mean}, max {max}", mean = format!("{:.2}", s.mean_stretch), max = format!("{:.2}", s.max_stretch)),
+            crate::tlf!("Area scale spread: {value}", value = format!("{:.2}", s.area_rms_log)),
+            crate::tlf!("Mirrored triangles: {count}", count = s.flipped),
+            island_density_line(app, d),
+        ] {
+            ui.add(egui::Label::new(egui::RichText::new(line).small().color(theme::text_dim())).wrap());
+        }
+        if !app.uv.hover_text.is_empty() {
+            ui.add(egui::Label::new(egui::RichText::new(app.uv.hover_text.clone()).small()).wrap());
+        }
+    });
 }
 
 /// Texel density of the island under the selection (or the smallest and largest overall).
@@ -1366,7 +1561,8 @@ fn to_uv(ui: &UvUi, rect: Rect, p: Pos2) -> Vec2 {
 }
 
 fn canvas(app: &mut ModelApp, ui: &mut egui::Ui, d: &Derived, focus_pending: bool) {
-    let size = vec2((ui.available_width() - 230.0).max(260.0), (ui.available_height() - 4.0).max(300.0));
+    // The canvas takes what the toolbar and the inspector leave of the pane.
+    let size = vec2(ui.available_width().max(120.0), (ui.available_height() - 2.0).max(120.0));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if !app.uv.fitted {
         fit_view(&mut app.uv, rect, &d.mesh);

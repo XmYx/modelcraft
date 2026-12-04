@@ -99,10 +99,11 @@ pub enum PanelId {
     AttributeNodes,
     MaterialNodes,
     Animation,
+    UvEditor,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 13] = [
+    pub const ALL: [PanelId; 14] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -116,6 +117,7 @@ impl PanelId {
         PanelId::AttributeNodes,
         PanelId::MaterialNodes,
         PanelId::Animation,
+        PanelId::UvEditor,
     ];
     pub fn label(self) -> String {
         match self {
@@ -132,6 +134,7 @@ impl PanelId {
             PanelId::AttributeNodes => tl!("Attribute Nodes"),
             PanelId::MaterialNodes => tl!("Material Nodes"),
             PanelId::Animation => tl!("Animation"),
+            PanelId::UvEditor => tl!("UV Editor"),
         }
     }
 }
@@ -651,7 +654,7 @@ impl ModelApp {
         app
     }
 
-    fn apply_prefs(&mut self, p: crate::prefs::Prefs) {
+    pub(crate) fn apply_prefs(&mut self, p: crate::prefs::Prefs) {
         self.nav = match p.navigation.as_str() {
             "middle" => NavPreset::MiddleMouse,
             "right" => NavPreset::RightMouse,
@@ -674,6 +677,8 @@ impl ModelApp {
         self.doc.keep_history = p.keep_history;
         self.layouts = crate::dock::Layouts::from_saved(&p.layouts);
         self.node_panes.inspector_width = crate::node_panes::clean_width(p.node_inspector_width);
+        self.uv.inspector = p.uv_inspector;
+        self.uv.inspector_width = crate::uv_ui::clean_width(p.uv_inspector_width);
         self.allow_agents = p.allow_agents;
         self.assets.folders = p.asset_folders.iter().take(crate::assets_ui::MAX_FOLDERS).map(std::path::PathBuf::from).collect();
         self.shelf = crate::shelf::cleaned(p.shelf.clone());
@@ -711,6 +716,7 @@ impl ModelApp {
         let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
         let pivot = self.snaps.pivot.key();
         let node_inspector_width = self.node_panes.inspector_width;
+        let (uv_inspector, uv_inspector_width) = (self.uv.inspector, self.uv.inspector_width);
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -733,6 +739,8 @@ impl ModelApp {
                 p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
                 p.node_inspector_width = node_inspector_width;
+                p.uv_inspector = uv_inspector;
+                p.uv_inspector_width = uv_inspector_width;
                 p.unit = unit;
                 p.language = language;
                 p.snap_move = snap_move;
@@ -1750,6 +1758,7 @@ impl ModelApp {
         crate::shelf::bar(self, ui);
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
+        crate::uv_ui::sync_pane(self);
         crate::create_menu::palettes(self, ui);
         crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));

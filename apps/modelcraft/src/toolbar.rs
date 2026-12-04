@@ -61,45 +61,53 @@ enum Kind<'a> {
 pub struct Item<'a> {
     kind: Kind<'a>,
     section: u16,
+    /// Shown only in the More menu, however long the bar (a rarely used command).
+    more_only: bool,
 }
 
 impl<'a> Item<'a> {
     /// A button that runs `action`.
     pub fn action(action: Action) -> Self {
-        Item { kind: Kind::Action(action), section: 0 }
+        Item { kind: Kind::Action(action), section: 0, more_only: false }
     }
 
     /// An icon-only toggle that runs `action`: `name` is its accessible name, `tip` its tooltip,
     /// `selected` whether it shows as on.
     pub fn tool(action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool) -> Self {
-        Item { kind: Kind::Tool { action, icon, name, tip, selected: Some(selected), disabled: None }, section: 0 }
+        Item { kind: Kind::Tool { action, icon, name, tip, selected: Some(selected), disabled: None }, section: 0, more_only: false }
     }
 
     /// An icon-only button that runs `action`, with no on state (a command, not a tool or mode).
     pub fn icon(action: Action, icon: IconSpec<'static>, name: String, tip: String) -> Self {
-        Item { kind: Kind::Tool { action, icon, name, tip, selected: None, disabled: None }, section: 0 }
+        Item { kind: Kind::Tool { action, icon, name, tip, selected: None, disabled: None }, section: 0, more_only: false }
     }
 
     /// An icon button that opens a menu drawn by `draw`.
     pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, value: None, draw: Box::new(draw) }, section: 0, more_only: false }
     }
 
     /// An icon button that opens a popover drawn by `draw`: it stays open while its fields and
     /// boxes are used, and closes on a click outside it or Escape.
     pub fn popover(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, value: None, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, value: None, draw: Box::new(draw) }, section: 0, more_only: false }
     }
 
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
     /// its width, used until it has been drawn once.
     pub fn custom(key: &'static str, width: f32, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Custom { key, width, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Custom { key, width, draw: Box::new(draw) }, section: 0, more_only: false }
     }
 
     /// Puts the item in `section`: a rule is drawn where the section changes.
     pub fn section(mut self, section: u16) -> Self {
         self.section = section;
+        self
+    }
+
+    /// Keeps the item in the More menu even when the bar has room for it.
+    pub fn in_more(mut self) -> Self {
+        self.more_only = true;
         self
     }
 
@@ -244,6 +252,12 @@ impl<'a> Item<'a> {
 /// and sections, `gap` the space between two items, `more` the width of the More button. Every
 /// item is shown when they all fit; otherwise as many as fit beside the More button.
 pub(crate) fn fit(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f32) -> usize {
+    fit_beside(widths, sections, gap, more, room, false)
+}
+
+/// [`fit`], where `always_more` says the More button is there whatever fits (an item is kept in
+/// it), so every shown item leaves room for it.
+pub(crate) fn fit_beside(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f32, always_more: bool) -> usize {
     // The length of the first `n` items with their gaps and rules.
     let mut lengths = Vec::with_capacity(widths.len());
     let mut used = 0.0;
@@ -257,7 +271,7 @@ pub(crate) fn fit(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f
         used += w.max(0.0);
         lengths.push(used);
     }
-    if lengths.last().is_none_or(|all| *all <= room) {
+    if !always_more && lengths.last().is_none_or(|all| *all <= room) {
         return widths.len();
     }
     lengths.iter().take_while(|len| **len + gap + more <= room).count()
@@ -266,16 +280,22 @@ pub(crate) fn fit(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f
 /// Shows `items` along the rest of the current row. `salt` names the strip (its buttons' ids and
 /// the remembered widths hang on it), so two strips on screen need two salts.
 pub fn strip(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>) {
-    lay_out(app, ui, salt, items, false);
+    lay_out(app, ui, salt, items, false, None);
+}
+
+/// [`strip`] whose More button has its own accessible name (it starts with "More"), for a pane
+/// whose bar is on screen beside others.
+pub fn strip_named(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, more_name: String, items: Vec<Item<'_>>) {
+    lay_out(app, ui, salt, items, false, Some(more_name));
 }
 
 /// Shows `items` down the rest of the current column (a tool rail), with the same sections and
 /// More menu as [`strip`].
 pub fn column(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>) {
-    lay_out(app, ui, salt, items, true);
+    lay_out(app, ui, salt, items, true, None);
 }
 
-fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>, vertical: bool) {
+fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>, vertical: bool, more_name: Option<String>) {
     let gap = if vertical { ui.spacing().item_spacing.y } else { ui.spacing().item_spacing.x };
     let more_label = tl!("More");
     let more = if vertical {
@@ -284,6 +304,8 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
         let font = egui::TextStyle::Button.resolve(ui.style());
         ui.painter().layout(more_label.clone(), font, egui::Color32::WHITE, f32::INFINITY).size().x + 2.0 * ui.spacing().button_padding.x
     };
+    // Items kept in More take no room on the bar.
+    let (mut items, mut hidden): (Vec<Item<'_>>, Vec<Item<'_>>) = items.into_iter().partition(|item| !item.more_only);
     let lengths: Vec<f32> = items
         .iter()
         .map(|item| {
@@ -293,10 +315,11 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
         .collect();
     let sections: Vec<u16> = items.iter().map(|item| item.section).collect();
     let room = if vertical { ui.available_height() } else { ui.available_width() };
-    let shown = fit(&lengths, &sections, gap, more, room);
-    let mut hidden: Vec<Item<'_>> = Vec::new();
+    // With an item kept in More, the More button is always there: leave room for it.
+    let shown = fit_beside(&lengths, &sections, gap, more, room, !hidden.is_empty());
+    let kept = std::mem::take(&mut hidden);
     let mut last: Option<u16> = None;
-    for (index, mut item) in items.into_iter().enumerate() {
+    for (index, mut item) in std::mem::take(&mut items).into_iter().enumerate() {
         if index >= shown {
             hidden.push(item);
             continue;
@@ -322,6 +345,7 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
         let remembered = if matches!(item.kind, Kind::Action(_)) { length.max(estimate) } else { length };
         ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), remembered));
     }
+    hidden.extend(kept);
     if hidden.is_empty() {
         return;
     }
@@ -335,6 +359,9 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
             item.menu_row(app, ui);
         }
     });
+    if let Some(name) = more_name {
+        crate::panels::set_name(ui, &menu.response, name);
+    }
     menu.response.on_hover_text(tl!("The items that do not fit on the bar"));
 }
 
@@ -357,6 +384,13 @@ mod tests {
         assert_eq!(fit(&[50.0, 50.0, 50.0], &[0, 0, 0], 4.0, 40.0, 100.0), 1);
         // No room even for one item beside More: everything is in the menu.
         assert_eq!(fit(&[50.0, 50.0, 50.0], &[0, 0, 0], 4.0, 40.0, 60.0), 0);
+    }
+
+    #[test]
+    fn an_item_kept_in_more_leaves_room_for_the_more_button() {
+        // Three items fit in 158 alone, but with More always there only two do (104 + 4 + 40).
+        assert_eq!(super::fit_beside(&[50.0, 50.0, 50.0], &[0, 0, 0], 4.0, 40.0, 158.0, true), 2);
+        assert_eq!(super::fit_beside(&[50.0, 50.0, 50.0], &[0, 0, 0], 4.0, 40.0, 202.0, true), 3);
     }
 
     #[test]

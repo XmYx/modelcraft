@@ -587,6 +587,7 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::AttributeNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Attribute),
         PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
         PanelId::Animation => crate::anim_ui::pane(app, ui),
+        PanelId::UvEditor => crate::uv_ui::pane(app, ui),
     }
 }
 
@@ -1499,7 +1500,6 @@ pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
     crate::picture_viewer::show(app, ctx);
     crate::script_ui::show(app, ctx);
     crate::plugin_ui::show(app, ctx);
-    crate::uv_ui::show(app, ctx);
     save_prompt(app, ctx);
     palette(app, ctx);
     numeric(app, ctx);
