@@ -29,9 +29,13 @@ pub enum ShotState {
     Clips,
     MotionPath,
     CameraSequencer,
+    /// The first object with tags selected and its first tag active: Properties on its Tags page.
+    ActiveTag,
+    /// The menu of the first tag of the first object with tags, open in the Scene panel.
+    TagMenu,
 }
 
-pub const ALL: [ShotState; 17] = [
+pub const ALL: [ShotState; 19] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -49,6 +53,8 @@ pub const ALL: [ShotState; 17] = [
     ShotState::Clips,
     ShotState::MotionPath,
     ShotState::CameraSequencer,
+    ShotState::ActiveTag,
+    ShotState::TagMenu,
 ];
 
 impl ShotState {
@@ -71,6 +77,8 @@ impl ShotState {
             ShotState::Clips => "clips",
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
+            ShotState::ActiveTag => "active-tag",
+            ShotState::TagMenu => "tag-menu",
         }
     }
 
@@ -124,6 +132,17 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
             app.anim.view = AnimView::Clips;
         }
         ShotState::MotionPath => crate::motion_path_ui::toggle(app),
+        ShotState::ActiveTag | ShotState::TagMenu => {
+            let first = app.doc.scene.objects().iter().find_map(|o| o.tags.first().map(|t| (o.id, t.kind())));
+            if let Some((id, kind)) = first {
+                if s == ShotState::ActiveTag {
+                    crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Edit);
+                } else {
+                    app.select_only(id);
+                    app.objects.tag_menu = Some(id);
+                }
+            }
+        }
         ShotState::CameraSequencer => crate::sequencer_ui::toggle(app),
     }
 }

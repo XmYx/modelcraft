@@ -119,6 +119,8 @@ pub struct State {
     pub focused_tag: Option<(ObjectId, modelcraft_engine::scene::TagKind, u64)>,
     /// The tag Copy Tag or Cut Tag took.
     pub tag_clipboard: Option<Tag>,
+    /// Open the menu of this object's first tag once (a `--screenshot-state` picture).
+    pub tag_menu: Option<ObjectId>,
 }
 
 /// The selected objects that exist, in selection order.

@@ -353,7 +353,12 @@ pub fn parts(app: &mut ModelApp, ui: &mut egui::Ui, o: &Object, selected: bool) 
             act = Some(Act::Edit);
         }
         let mut chosen = None;
-        crate::context_menu::attach(ui, &r, |ui| menu(app, ui, tag, &mut chosen));
+        let mut req = crate::context_menu::requested(ui, &r);
+        if index == 0 && app.objects.tag_menu == Some(o.id) {
+            app.objects.tag_menu = None;
+            req = crate::context_menu::Request::Keyboard;
+        }
+        crate::context_menu::show(ui, &r, req, |ui| menu(app, ui, tag, &mut chosen));
         if let Some(a) = chosen.or(act) {
             out = Some((Some(kind), a));
         }
