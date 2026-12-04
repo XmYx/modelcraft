@@ -226,18 +226,19 @@ fn the_sculpt_layout_tabs_the_scene_behind_brushes_and_the_settings_fold_by_keyb
     // Brushes is the tab in front: its tiles are on screen.
     h.get_by_role_and_label(Role::ComboBox, "Falloff");
     // A section heading closes its settings with Enter, and opens them again.
-    h.get_by_label("Stroke").focus();
+    h.get_by_label("Presets").focus();
     h.run();
     h.key_press(Key::Enter);
     h.run();
     h.run();
-    assert!(h.query_by_role_and_label(Role::ComboBox, "Falloff").is_none(), "Stroke closed");
+    assert!(h.query_by_label("Hard edge, brush preset").is_none(), "Presets closed");
     h.key_press(Key::Enter);
     h.run();
     h.run();
-    h.get_by_role_and_label(Role::ComboBox, "Falloff");
-    for heading in ["Symmetry", "Presets", "Surface Detail", "Detail Levels", "Shape Layers"] {
-        h.get_by_label(heading);
+    h.get_by_label("Hard edge, brush preset");
+    // (Stroke and Symmetry share their names with a field and a command: at least one each.)
+    for heading in ["Stroke", "Symmetry", "Surface Detail", "Detail Levels", "Shape Layers"] {
+        assert!(h.query_all_by_label(heading).count() >= 1, "{heading}");
     }
     h.get_by_role_and_label(Role::SpinButton, "Radial copies");
 }
