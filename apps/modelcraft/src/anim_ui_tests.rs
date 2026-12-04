@@ -29,9 +29,16 @@ fn palette(h: &mut Harness<'static, ModelApp>, text: &str) {
     h.run();
 }
 
+/// Type `value` into the field named `label`; a time bar field that does not fit the bar is
+/// reached through its More menu, which is closed again.
 fn spin(h: &mut Harness<'static, ModelApp>, label: &str, value: f64) {
+    let opened = crate::time_pass_ui_tests::reveal(h, label);
     h.get_by_role_and_label(Role::SpinButton, label).set_value_accesskit(value);
     h.run();
+    if opened {
+        h.key_press(Key::Escape);
+        h.run();
+    }
 }
 
 /// A cube keyed at frames 0 and 24 on Position X (0 → 6), panel open, cube selected.
@@ -68,7 +75,7 @@ fn key_the_transform_and_scrub_by_keyboard() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::K);
     h.run();
     assert!(h.state().doc.scene.anim.auto_key);
-    spin(&mut h, "Frame", 24.0);
+    spin(&mut h, "Current frame", 24.0);
     assert_eq!(h.state().doc.scene.anim.frame, 24.0);
     spin(&mut h, "Position X", 6.0);
     assert_eq!(h.state().doc.scene.anim.curve(id, "translate.x").unwrap().len(), 2, "the edit set a key");
@@ -266,7 +273,7 @@ fn layers_from_the_panel() {
     assert!(h.query_by_role_and_label(Role::Button, "Cube · Position X key, frame 0, value 0").is_none());
     // Key an offset of 3 in the layer at frame 12; fade the layer to half by typing.
     assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(12.0), value: Some(3.0) })));
-    spin(&mut h, "Frame", 12.0);
+    spin(&mut h, "Current frame", 12.0);
     assert!((x(&h) - 6.0).abs() < 1e-4, "3 from the base + 3 from the layer");
     h.get_by_role_and_label(Role::Button, "Cube · Position X key, frame 12, value 3");
     spin(&mut h, "Layer weight", 0.5);
@@ -318,13 +325,13 @@ fn copy_paste_select_all_and_box_select_keys() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::C);
     h.run();
     assert_eq!(h.state().status, "2 keys copied");
-    spin(&mut h, "Frame", 30.0);
+    spin(&mut h, "Current frame", 30.0);
     palette(&mut h, "Paste Keys at Current Frame");
     let times: Vec<f64> = h.state().doc.scene.anim.curve(id, "translate.x").unwrap().keys.iter().map(|k| k.t).collect();
     assert_eq!(times, vec![0.0, 24.0, 30.0, 54.0]);
     assert_eq!(h.state().anim.selected.iter().map(|k| k.frame).collect::<Vec<_>>(), vec![30.0, 54.0]);
     // Paste with the command key while a key has focus; Undo takes one paste back.
-    spin(&mut h, "Frame", 60.0);
+    spin(&mut h, "Current frame", 60.0);
     h.get_by_role_and_label(Role::Button, "Cube · Position X key, frame 0, value 0").focus();
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::V);
@@ -335,7 +342,7 @@ fn copy_paste_select_all_and_box_select_keys() {
     // Onto another object: with only that object selected the copied keys go to it.
     palette(&mut h, "Add Sphere");
     let ball = h.state().selection[0];
-    spin(&mut h, "Frame", 0.0);
+    spin(&mut h, "Current frame", 0.0);
     palette(&mut h, "Paste Keys at Current Frame");
     assert_eq!(h.state().doc.scene.anim.curve(ball, "translate.x").map(|c| c.len()), Some(2));
     // Box selection: drag across the empty strip from before the first key to past the second.
@@ -370,7 +377,7 @@ fn layer_solo_lock_keyed_weight_value_zoom_and_ghosts() {
     h.get_by_label("Add Layer").click();
     h.run();
     assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(12.0), value: Some(10.0) })));
-    spin(&mut h, "Frame", 12.0);
+    spin(&mut h, "Current frame", 12.0);
     assert!((x(&h) - 16.0).abs() < 1e-4);
     // Solo the top layer by keyboard: the middle one stops playing.
     h.get_by_role_and_label(Role::CheckBox, "Solo Layer").focus();
@@ -390,12 +397,12 @@ fn layer_solo_lock_keyed_weight_value_zoom_and_ghosts() {
     // Key the weight: full at 12, nothing at 0.
     h.get_by_role_and_label(Role::Button, "Key Layer Weight").click();
     h.run();
-    spin(&mut h, "Frame", 0.0);
+    spin(&mut h, "Current frame", 0.0);
     spin(&mut h, "Layer weight", 0.0);
     h.get_by_role_and_label(Role::Button, "Key Layer Weight").click();
     h.run();
     h.get_by_role_and_label(Role::Button, "Clear 2 Weight Keys");
-    spin(&mut h, "Frame", 6.0);
+    spin(&mut h, "Current frame", 6.0);
     let top = h.state().doc.scene.anim.active_layer();
     let w = h.state().doc.scene.anim.layer(top).map(|l| l.weight_at(6.0)).unwrap_or(0.0);
     assert!(w > 0.2 && w < 0.8, "the weight fades in: {w}");

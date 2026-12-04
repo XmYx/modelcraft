@@ -1,0 +1,239 @@
+//! kittest tests of the UI pass's transport (`transport.rs`): one row of playback controls under
+//! the view, every button and field driven by keyboard, its on states in the accessibility tree,
+//! the button editor, the More menu of a narrow bar, and the bar staying while the Animation
+//! panel is open.
+
+use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use modelcraft_engine::animation::LoopMode;
+use modelcraft_engine::{AnimCommand, Command};
+
+use crate::app::{ModelApp, Workspace};
+use crate::args::Cli;
+use crate::ui_tests::{harness, palette};
+
+/// A cube keyed at frames 0 and 10, selected, frame 5.
+fn keyed_cube() -> Harness<'static, ModelApp> {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    let id = h.state().selection[0];
+    for frame in [0.0, 10.0] {
+        assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(frame), value: Some(frame) })));
+    }
+    h.state_mut().doc.set_frame(5.0);
+    // The first curve opens the Animation panel on the next frame; start with it closed.
+    h.run();
+    h.state_mut().anim.open = false;
+    h.run();
+    h
+}
+
+/// Focus the control and press `key`. It steps frames rather than running to rest, since a
+/// playing timeline never rests.
+fn press(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, key: Key) {
+    h.get_by_role_and_label(role, name).focus();
+    h.step();
+    h.key_press(key);
+    h.step();
+    h.step();
+}
+
+/// Makes the bar's control named `name` reachable: on a bar too narrow for it, it is in the
+/// More menu, which this opens by keyboard. Returns whether it opened the menu.
+pub(crate) fn reveal(h: &mut Harness<'static, ModelApp>, name: &str) -> bool {
+    if h.query_all_by_label(name).next().is_some() {
+        return false;
+    }
+    h.get_by_role_and_label(Role::Button, "More time controls").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    true
+}
+
+fn frame(h: &Harness<'static, ModelApp>) -> f64 {
+    h.state().doc.scene.anim.frame
+}
+
+/// Whether the button named `name` is in its on state.
+fn on(h: &Harness<'static, ModelApp>, name: &str) -> bool {
+    let node = h.get_by_role_and_label(Role::Button, name);
+    let node = node.accesskit_node();
+    node.toggled() == Some(Toggled::True) || node.is_selected() == Some(true)
+}
+
+#[test]
+fn every_transport_button_moves_the_frame_by_keyboard() {
+    let mut h = keyed_cube();
+    let (start, end) = (h.state().doc.scene.anim.time.start, h.state().doc.scene.anim.time.end);
+    press(&mut h, Role::Button, "Next Frame", Key::Enter);
+    assert_eq!(frame(&h), 6.0);
+    press(&mut h, Role::Button, "Previous Frame", Key::Space);
+    assert_eq!(frame(&h), 5.0);
+    press(&mut h, Role::Button, "Next Key", Key::Enter);
+    assert_eq!(frame(&h), 10.0);
+    press(&mut h, Role::Button, "Previous Key", Key::Enter);
+    assert_eq!(frame(&h), 0.0);
+    press(&mut h, Role::Button, "Go to End", Key::Enter);
+    assert_eq!(frame(&h), end);
+    press(&mut h, Role::Button, "Go to Start", Key::Enter);
+    assert_eq!(frame(&h), start);
+    // Play turns into Pause, shown on; Pause stops.
+    assert!(!on(&h, "Play"));
+    press(&mut h, Role::Button, "Play", Key::Enter);
+    assert!(h.state().anim.playback.playing);
+    assert!(on(&h, "Pause"), "the playing button reads as on");
+    assert!(h.query_by_label("Play").is_none(), "one play button, now named Pause");
+    press(&mut h, Role::Button, "Pause", Key::Enter);
+    assert!(!h.state().anim.playback.playing);
+}
+
+#[test]
+fn loop_and_the_playback_mode_are_switched_by_keyboard() {
+    let mut h = keyed_cube();
+    assert_eq!(h.state().anim.playback.mode, LoopMode::Loop);
+    assert!(on(&h, "Loop Playback"), "Loop is on while the mode is not Play Once");
+    press(&mut h, Role::Button, "Loop Playback", Key::Enter);
+    assert_eq!(h.state().anim.playback.mode, LoopMode::Once);
+    assert!(!on(&h, "Loop Playback"));
+    // The mode button names the mode and cycles it.
+    for (name, next) in [("Play Once, playback mode", LoopMode::Loop), ("Loop, playback mode", LoopMode::PingPong)] {
+        reveal(&mut h, name);
+        press(&mut h, Role::Button, name, Key::Enter);
+        assert_eq!(h.state().anim.playback.mode, next);
+    }
+    h.key_press(Key::Escape);
+    h.run();
+    reveal(&mut h, "Back and Forth, playback mode");
+    h.get_by_role_and_label(Role::Button, "Back and Forth, playback mode");
+    assert!(on(&h, "Loop Playback"));
+    // The same commands are in the palette.
+    palette(&mut h, "Cycle Playback Mode");
+    assert_eq!(h.state().anim.playback.mode, LoopMode::Once);
+}
+
+#[test]
+fn auto_key_reads_as_a_record_toggle_and_key_transform_keys() {
+    let mut h = keyed_cube();
+    assert!(!on(&h, "Auto-Key"));
+    press(&mut h, Role::Button, "Auto-Key", Key::Enter);
+    assert!(h.state().doc.scene.anim.auto_key);
+    assert!(on(&h, "Auto-Key"), "recording reads as on, not only as red");
+    press(&mut h, Role::Button, "Auto-Key", Key::Space);
+    assert!(!h.state().doc.scene.anim.auto_key);
+    let id = h.state().selection[0];
+    h.state_mut().doc.set_frame(20.0);
+    h.run();
+    press(&mut h, Role::Button, "Key Transform", Key::Enter);
+    assert!(h.state().doc.scene.anim.curve(id, "translate.x").is_some_and(|c| c.key_at(20.0).is_some()));
+}
+
+#[test]
+fn the_range_and_rate_fields_are_one_undo_step_each() {
+    let mut h = keyed_cube();
+    let undo = h.state().doc.undo.len();
+    for (name, value) in [("End", 48.0), ("Start", 2.0), ("Frames per second", 30.0)] {
+        reveal(&mut h, name);
+        h.get_by_role_and_label(Role::SpinButton, name).set_value_accesskit(value);
+        h.run();
+    }
+    h.key_press(Key::Escape);
+    h.run();
+    let t = h.state().doc.scene.anim.time;
+    assert_eq!((t.start, t.end, t.fps), (2.0, 48.0, 30.0));
+    assert_eq!(h.state().doc.undo.len(), undo + 3);
+    h.get_by_role_and_label(Role::SpinButton, "Current frame").set_value_accesskit(12.0);
+    h.run();
+    assert_eq!(frame(&h), 12.0);
+    assert_eq!(h.state().doc.undo.len(), undo + 3, "going to a frame is not an undo step");
+}
+
+#[test]
+fn the_bar_stays_while_the_animation_panel_is_open_and_is_the_only_transport() {
+    let mut h = keyed_cube();
+    assert!(!on(&h, "Animation Panel"));
+    press(&mut h, Role::Button, "Animation Panel", Key::Enter);
+    assert!(h.state().anim.open);
+    assert!(on(&h, "Animation Panel"));
+    // One of each: the panel has no transport of its own.
+    for name in ["Play", "Go to Start", "Next Key", "Loop Playback", "Auto-Key", "Key Transform"] {
+        h.get_by_role_and_label(Role::Button, name);
+    }
+    h.get_by_role_and_label(Role::Slider, "Frame slider");
+    h.get_by_role_and_label(Role::SpinButton, "Current frame");
+    assert!(h.query_by_role_and_label(Role::SpinButton, "Frame").is_none(), "the panel's own frame field is gone");
+    // The Animate workspace's strip keeps the tools, not a second transport.
+    palette(&mut h, "Animate Workspace");
+    assert_eq!(h.state().workspace, Workspace::Animate);
+    h.get_by_label("Show Motion Paths");
+    h.get_by_label("Pose Library");
+    assert!(h.query_by_label("Play / Pause").is_none());
+    h.get_by_role_and_label(Role::Button, "Play");
+}
+
+#[test]
+fn the_button_editor_hides_a_button_by_keyboard_and_keeps_the_choice() {
+    let mut h = keyed_cube();
+    press(&mut h, Role::Button, "Transport buttons", Key::Enter);
+    assert!(egui::Popup::is_any_open(&h.ctx), "Enter opened the button editor");
+    press(&mut h, Role::CheckBox, "Next Key", Key::Space);
+    assert!(h.state().time_bar.prefs.hidden.iter().any(|id| id == "anim.next_key"));
+    h.key_press(Key::Escape);
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Next Key").is_none(), "the hidden button left the row");
+    // The others stay, and the choice survives a round trip through the preferences.
+    h.get_by_role_and_label(Role::Button, "Previous Key");
+    let saved = crate::prefs::Prefs { transport: h.state().time_bar.prefs.clone(), ..Default::default() };
+    let back: crate::prefs::Prefs = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert!(!back.transport.cleaned().shows(crate::transport::Button::NextKey));
+    // Show All Buttons brings it back.
+    press(&mut h, Role::Button, "Transport buttons", Key::Enter);
+    press(&mut h, Role::Button, "Show All Buttons", Key::Enter);
+    h.key_press(Key::Escape);
+    h.run();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Next Key");
+}
+
+#[test]
+fn a_narrow_bar_moves_the_range_into_more_and_keeps_the_transport() {
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(760.0, 700.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    for _ in 0..4 {
+        h.run();
+    }
+    // The transport, the current frame and Auto-Key stay on the bar.
+    for name in ["Play", "Go to End", "Auto-Key"] {
+        h.get_by_role_and_label(Role::Button, name);
+    }
+    h.get_by_role_and_label(Role::SpinButton, "Current frame");
+    assert!(h.query_by_label("Frames per second").is_none(), "the rate moved into More");
+    assert!(h.query_by_label("End").is_none(), "the range moved into More");
+    press(&mut h, Role::Button, "More time controls", Key::Enter);
+    h.get_by_role_and_label(Role::SpinButton, "Frames per second").set_value_accesskit(25.0);
+    h.run();
+    assert_eq!(h.state().doc.scene.anim.time.fps, 25.0);
+}
+
+#[test]
+fn the_play_shortcut_and_the_bar_agree() {
+    let mut h = keyed_cube();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.step();
+    h.step();
+    assert!(h.state().anim.playback.playing);
+    h.get_by_role_and_label(Role::Button, "Pause");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.step();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Play");
+}
