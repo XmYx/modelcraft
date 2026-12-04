@@ -165,3 +165,76 @@ fn a_layer_shows_as_a_stripe_and_its_colour_is_picked_by_keyboard() {
     let colour = h.state().doc.scene.layers.first().map(|l| l.color);
     assert_eq!(colour, Some(crate::properties_pages::SWATCHES[0]));
 }
+
+fn root_names(h: &Harness<'static, ModelApp>) -> Vec<String> {
+    let scene = &h.state().doc.scene;
+    scene.roots().iter().filter_map(|id| scene.get(*id).map(|o| o.name.clone())).collect()
+}
+
+#[test]
+fn alt_arrows_move_a_row_among_its_siblings_and_in_and_out() {
+    let (mut h, ids) = three();
+    h.get_by_role_and_label(Role::TreeItem, "Torus").focus();
+    h.run();
+    let steps = h.state().doc.undo.len();
+    press(&mut h, Modifiers::ALT, Key::ArrowUp);
+    assert_eq!(root_names(&h), ["Cube", "Torus", "Sphere"], "Move Up");
+    assert_eq!(h.state().doc.undo.len(), steps + 1, "one undo step");
+    assert_eq!(focused_label(&h).as_deref(), Some("Torus"), "the moved row keeps the focus");
+    press(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(h.state().doc.scene.get(ids[2]).and_then(|o| o.parent), Some(ids[0]), "Move Under Previous puts it under the cube");
+    assert_eq!(focused_label(&h).as_deref(), Some("Torus"));
+    press(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(root_names(&h), ["Cube", "Torus", "Sphere"], "Move Out puts it after its old parent");
+    press(&mut h, Modifiers::ALT, Key::ArrowDown);
+    assert_eq!(root_names(&h), ["Cube", "Sphere", "Torus"], "Move Down");
+    press(&mut h, Modifiers::ALT, Key::ArrowDown);
+    assert_eq!(root_names(&h), ["Cube", "Sphere", "Torus"], "the last row stays last");
+    assert!(h.state().status.contains("already last"), "and the status bar says why: {}", h.state().status);
+    press(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(root_names(&h), ["Cube", "Torus", "Sphere"], "undo puts it back");
+}
+
+#[test]
+fn the_row_menu_lists_the_moves_with_their_shortcuts() {
+    let (mut h, _) = three();
+    h.get_by_role_and_label(Role::TreeItem, "Torus").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Menu);
+    for name in ["Move Up", "Move Down", "Move Out", "Move Under Previous"] {
+        assert!(h.get_all_by_role(Role::Button).any(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(name))), "{name} is in the row menu");
+    }
+    if let Some(up) = h.get_all_by_role(Role::Button).find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Move Up"))) {
+        up.focus();
+    }
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(root_names(&h), ["Cube", "Torus", "Sphere"]);
+}
+
+/// Drags the row `from` to the height `frac` (0 the top, 1 the bottom) of the row `to`.
+fn drag_row(h: &mut Harness<'static, ModelApp>, from: &str, to: &str, frac: f32) {
+    let start = h.get_by_role_and_label(Role::TreeItem, from).rect().center();
+    let rect = h.get_by_role_and_label(Role::TreeItem, to).rect();
+    let end = egui::pos2(rect.center().x, rect.top() + rect.height() * frac);
+    h.event(egui::Event::PointerMoved(start));
+    h.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for k in 1..=8 {
+        h.event(egui::Event::PointerMoved(start + (end - start) * (k as f32 / 8.0)));
+        h.run();
+    }
+    h.event(egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    settle(h);
+}
+
+#[test]
+fn a_drop_in_the_gap_between_rows_places_the_row_there() {
+    let (mut h, ids) = three();
+    drag_row(&mut h, "Torus", "Cube", 0.05);
+    assert_eq!(root_names(&h), ["Torus", "Cube", "Sphere"], "dropped before the cube");
+    drag_row(&mut h, "Torus", "Sphere", 0.95);
+    assert_eq!(root_names(&h), ["Cube", "Sphere", "Torus"], "dropped after the sphere");
+    drag_row(&mut h, "Torus", "Cube", 0.5);
+    assert_eq!(h.state().doc.scene.get(ids[2]).and_then(|o| o.parent), Some(ids[0]), "dropped onto the cube, under it");
+}
