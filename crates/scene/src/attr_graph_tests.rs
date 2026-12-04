@@ -151,6 +151,8 @@ fn a_graph_from_a_file_is_repaired() {
         ],
         next_id: 0,
         groups: Vec::new(),
+        notes: Vec::new(),
+        reroutes: Vec::new(),
     };
     g.repair(|o| o.0 < 10);
     assert_eq!(g.nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 2, 3, 4], "duplicates and id 0 go");
