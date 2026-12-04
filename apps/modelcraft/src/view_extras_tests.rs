@@ -108,7 +108,7 @@ fn the_camera_menu_lists_camera_objects_and_looks_through_one_by_keyboard() {
         h.state_mut().doc.execute(Command::Stage(StageCommand::AddCamera { name: Some("Shot cam".into()), parent: None, transform: None })).unwrap().created[0];
     h.run();
     assert!(!crate::view_extras::safe_frames_of(h.state(), 0), "no safe frames in the editor camera");
-    press(&mut h, "Camera menu of the Perspective view", Key::Enter);
+    press(&mut h, "Perspective view menu", Key::Enter);
     h.get_by_role_and_label(Role::RadioButton, "Editor Camera");
     h.get_by_role_and_label(Role::RadioButton, "Shot cam").focus();
     h.run();
@@ -117,14 +117,14 @@ fn the_camera_menu_lists_camera_objects_and_looks_through_one_by_keyboard() {
     h.run();
     assert_eq!(h.state().stage.looking_through(0), Some(cam));
     assert!(crate::view_extras::safe_frames_of(h.state(), 0), "safe frames follow looking through");
-    // Safe Frames can be turned off for the view from its Options menu.
-    press(&mut h, "Options menu of the Perspective view", Key::Enter);
+    // Safe Frames can be turned off for the view from its Overlays popover.
+    press(&mut h, "Overlays, Perspective view", Key::Enter);
     press(&mut h, "Safe Frames", Key::Space);
     assert!(!crate::view_extras::safe_frames_of(h.state(), 0));
     h.key_press(Key::Escape);
     h.run();
     // Back to the editor camera.
-    press(&mut h, "Camera menu of the Perspective view", Key::Enter);
+    press(&mut h, "Perspective view menu", Key::Enter);
     h.get_by_role_and_label(Role::RadioButton, "Editor Camera").focus();
     h.run();
     h.key_press(Key::Enter);
