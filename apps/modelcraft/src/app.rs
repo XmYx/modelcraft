@@ -90,10 +90,11 @@ pub enum PanelId {
     Coordinates,
     Variants,
     Assets,
+    Animation,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 9] = [
+    pub const ALL: [PanelId; 10] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -103,6 +104,7 @@ impl PanelId {
         PanelId::Coordinates,
         PanelId::Variants,
         PanelId::Assets,
+        PanelId::Animation,
     ];
     pub fn label(self) -> String {
         match self {
@@ -115,6 +117,7 @@ impl PanelId {
             PanelId::Coordinates => tl!("Coordinates"),
             PanelId::Variants => tl!("Variants"),
             PanelId::Assets => tl!("Asset Library"),
+            PanelId::Animation => tl!("Animation"),
         }
     }
 }

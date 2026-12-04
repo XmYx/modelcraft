@@ -544,3 +544,19 @@ fn a_scene_saved_before_markers_and_the_preview_range_loads() {
     assert_eq!(back.markers, d.scene.anim.markers);
     assert_eq!(back.preview, d.scene.anim.preview);
 }
+
+#[test]
+fn snap_keys_moves_keys_to_whole_frames_in_one_undo_step() {
+    let mut d = Document::new();
+    let id = cube(&mut d);
+    key(&mut d, id, "translate.x", 0.0, 0.0);
+    key(&mut d, id, "translate.x", 4.4, 1.0);
+    key(&mut d, id, "translate.x", 9.6, 2.0);
+    let undo = d.undo.len();
+    let keys = vec![key_ref(id, "translate.x", 4.4), key_ref(id, "translate.x", 9.6)];
+    d.execute(Command::Anim(A::SnapKeys { keys })).unwrap();
+    let times: Vec<f64> = d.scene.anim.curve(id, "translate.x").unwrap().keys.iter().map(|k| k.t).collect();
+    assert_eq!(times, vec![0.0, 4.0, 10.0]);
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(d.execute(Command::Anim(A::SnapKeys { keys: vec![key_ref(id, "translate.x", 3.3)] })).is_err(), "no key there");
+}

@@ -375,6 +375,10 @@ pub enum AnimCommand {
     RemoveMarker {
         id: u32,
     },
+    /// Move keys to the nearest whole frame.
+    SnapKeys {
+        keys: Vec<KeyRef>,
+    },
 }
 
 /// The `op` names of the `anim` command with one-line descriptions.
@@ -470,6 +474,7 @@ impl AnimCommand {
             AnimCommand::EditMarker { frame: Some(_), name: None, color: None, .. } => "Move marker",
             AnimCommand::EditMarker { .. } => "Edit marker",
             AnimCommand::RemoveMarker { .. } => "Remove marker",
+            AnimCommand::SnapKeys { .. } => "Snap keys to frames",
         }
         .into()
     }
@@ -584,6 +589,11 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
             }
             for (id, path, idx) in resolve(scene, keys)? {
                 curve_mut(scene, id, &path)?.move_keys(&idx, *frames, *value);
+            }
+        }
+        AnimCommand::SnapKeys { keys } => {
+            for (id, path, idx) in resolve(scene, keys)? {
+                curve_mut(scene, id, &path)?.snap_keys(&idx);
             }
         }
         AnimCommand::ScaleKeys { keys, pivot, time, value_pivot, value } => {

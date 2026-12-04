@@ -236,9 +236,8 @@ fn motion_paths_turntable_and_rotation_cleanup() {
     assert!(lines.iter().all(|(a, b, _)| a.iter().chain(b).all(|v| v.is_finite())));
     let far = lines.iter().map(|(a, _, _)| a[0]).fold(f32::MIN, f32::max);
     assert!((far - 6.0).abs() < 0.3, "the path reaches the last key: {far}");
-    // The switch is a checkbox and a palette command.
-    h.get_by_role_and_label(Role::CheckBox, "Motion Paths").click();
-    h.run();
+    // The switch is a palette command (and a button of the Animate workspace's strip).
+    palette(&mut h, "Show Motion Paths");
     assert!(crate::anim_ui::path_lines(h.state()).is_empty());
     palette(&mut h, "Show Motion Paths");
     assert!(h.state().anim.show_paths);

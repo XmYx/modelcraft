@@ -29,6 +29,7 @@ pub enum Pane {
     Coordinates,
     Variants,
     Assets,
+    Animation,
 }
 
 impl Pane {
@@ -44,6 +45,7 @@ impl Pane {
             Pane::Coordinates => PanelId::Coordinates,
             Pane::Variants => PanelId::Variants,
             Pane::Assets => PanelId::Assets,
+            Pane::Animation => PanelId::Animation,
         })
     }
     pub fn of(p: PanelId) -> Pane {
@@ -57,6 +59,7 @@ impl Pane {
             PanelId::Coordinates => Pane::Coordinates,
             PanelId::Variants => Pane::Variants,
             PanelId::Assets => Pane::Assets,
+            PanelId::Animation => Pane::Animation,
         }
     }
     pub fn label(self) -> String {
@@ -72,7 +75,7 @@ impl Pane {
             _ => Permissions::ALL,
         }
     }
-    pub const ALL: [Pane; 10] = [
+    pub const ALL: [Pane; 11] = [
         Pane::Viewport,
         Pane::Tree,
         Pane::Properties,
@@ -83,6 +86,7 @@ impl Pane {
         Pane::Coordinates,
         Pane::Variants,
         Pane::Assets,
+        Pane::Animation,
     ];
 }
 
@@ -130,12 +134,17 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
             split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
         }
         // Animate: Properties (with the key markers) beside the viewport, the scene tabbed with the
-        // undo history; the Animation panel opens under the view with the workspace.
+        // undo history, and the Animation pane docked under the view.
         Workspace::Animate => split(
             h,
             SplitSize::FixedFirst(250.0),
             tabs(&[Pane::Tree, Pane::History]),
-            split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])),
+            split(
+                h,
+                SplitSize::FixedSecond(300.0),
+                split(Axis::Y, SplitSize::FixedSecond(280.0), viewport, tabs(&[Pane::Animation])),
+                tabs(&[Pane::Properties]),
+            ),
         ),
         // Groom: the hair tools live in Properties, so it is wider; the scene on the left.
         Workspace::Groom => {
@@ -343,6 +352,11 @@ struct Panes<'a> {
 impl DockPanels<Pane> for Panes<'_> {
     fn body(&mut self, panel: &Pane, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let Some(p) = panel.panel() else { return };
+        // The Animation pane lays out its own rows and scrolls them itself.
+        if p == PanelId::Animation {
+            crate::anim_ui::pane(self.app, ui);
+            return;
+        }
         egui::ScrollArea::vertical().id_salt(("panel-scroll", p as u8)).auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| crate::panels::dock_panel(self.app, ui, p));
         });

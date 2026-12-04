@@ -321,6 +321,7 @@ names (`levels`, `deformer.angle`, …). Whole-number attributes round; switches
 | `add_marker` | `frame?` (the current frame when left out), `name?` (at most 200 characters), `color?` (0–7); a scene holds at most 4,096 markers |
 | `edit_marker` | `id`, `frame?`, `name?`, `color?` |
 | `remove_marker` | `id` |
+| `snap_keys` | `keys` (as `move_keys`): each to the nearest whole frame |
 
 ```
 $ printf '%s\n' '{"cmd":"add_primitive","kind":"cube"}' \
