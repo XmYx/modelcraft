@@ -928,7 +928,12 @@ impl ModelApp {
         self.workspace = ws;
         match ws {
             // The workspaces bring their window or panel up with them.
-            Workspace::Uv if !self.uv.open => crate::uv_ui::toggle(self),
+            Workspace::Uv if !self.uv.open => {
+                crate::uv_ui::toggle(self);
+                // A workspace switch shows the pane but takes no focus: only the editor's own
+                // command does.
+                self.uv.focus_pending = false;
+            }
             Workspace::Animate => self.anim.open = true,
             _ => {}
         }
