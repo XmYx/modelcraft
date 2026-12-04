@@ -308,7 +308,7 @@ pub fn look_row(ui: &mut egui::Ui, colour: u8, collapsed: bool) -> (Option<u8>, 
                 ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(2.0, crate::theme::accent()), egui::StrokeKind::Inside);
             }
             let name = crate::properties_pages::swatch_name(i);
-            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, colour == c, name.clone()));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, colour == c, name.clone()));
             let r = r.on_hover_text(name);
             if r.clicked() && colour != c {
                 picked = Some(c);
