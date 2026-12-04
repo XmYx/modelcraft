@@ -237,6 +237,8 @@ fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     keyboard_nav(app, ui, &resp, i);
     // Draw Render Region takes the drag before navigation and the tools.
     let region = crate::render_region::viewport_input(app, &resp, i, rect);
+    // A drag that starts on the axis triad orbits, and nothing else takes it.
+    let region = region || crate::nav_triad::drag_input(app, ui, &resp, i, rect);
     if !region {
         navigate(app, ui, &resp, i, rect);
     }

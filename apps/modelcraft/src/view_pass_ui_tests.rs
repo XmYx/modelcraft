@@ -71,11 +71,12 @@ fn every_workspace_shows_the_four_modes_and_the_transform_tools_on_the_toolbar_a
             }
         }
         for (_, a, _) in crate::tool_rail::TOOLS {
-            let label = a.label();
-            let n = first(&h, Role::Button, &label);
-            assert_eq!(n.accesskit_node().is_disabled(), sculpt, "{ws:?}: {label} on the rail");
+            for label in [a.label(), rail_name(a)] {
+                let n = first(&h, Role::Button, &label);
+                assert_eq!(n.accesskit_node().is_disabled(), sculpt, "{ws:?}: {label}");
+            }
         }
-        first(&h, Role::Button, "Add");
+        first(&h, Role::Button, "Add Object");
         first(&h, Role::Button, "Snap");
         first(&h, Role::Button, "Four Views");
     }
@@ -102,15 +103,20 @@ fn modes_switch_in_place_in_paint_and_uv() {
     let mut h = cube();
     for ws in [Workspace::Paint, Workspace::Uv] {
         switch_workspace(&mut h, ws);
-        h.key_press(Key::Num4);
-        settle(&mut h);
-        assert_eq!(h.state().mode, SelectMode::Face, "{ws:?}: the key works");
+        // The UV Editor that comes with the UV workspace keeps 1-4 for its own UV modes there.
+        if ws == Workspace::Paint {
+            h.key_press(Key::Num4);
+            settle(&mut h);
+            assert_eq!(h.state().mode, SelectMode::Face, "{ws:?}: the key works");
+        } else {
+            press(&mut h, Role::Button, &mode_name(SelectMode::Face), Key::Enter);
+            assert_eq!(h.state().mode, SelectMode::Face, "{ws:?}: the toolbar button works");
+        }
         assert_eq!(h.state().workspace, ws, "{ws:?}: the workspace stays");
         press(&mut h, Role::Button, &Action::ModeVertex.label(), Key::Space);
         assert_eq!(h.state().mode, SelectMode::Vertex, "{ws:?}: the rail button works");
         assert_eq!(h.state().workspace, ws);
-        h.key_press(Key::Num1);
-        settle(&mut h);
+        press(&mut h, Role::Button, &Action::ModeObject.label(), Key::Space);
         assert_eq!(h.state().mode, SelectMode::Object);
     }
 }
@@ -163,7 +169,7 @@ fn the_tool_rail_is_on_by_default_holds_the_workspace_tools_and_hides_from_the_v
     assert!(h.state().snaps.measuring);
     assert_eq!(toggled(&h, Role::Button, &measure), Some(Toggled::True));
     // The transform tools.
-    press(&mut h, Role::Button, &Action::ToolRotate.label(), Key::Enter);
+    press(&mut h, Role::Button, &rail_name(Action::ToolRotate), Key::Enter);
     assert_eq!(h.state().tool, Tool::Rotate);
     // Paint: the brushes.
     switch_workspace(&mut h, Workspace::Paint);
@@ -187,7 +193,7 @@ fn the_tool_rail_is_on_by_default_holds_the_workspace_tools_and_hides_from_the_v
 fn the_add_menu_button_opens_by_keyboard_and_adds() {
     let mut h = harness();
     h.run();
-    press(&mut h, Role::Button, "Add", Key::Enter);
+    press(&mut h, Role::Button, "Add Object", Key::Enter);
     assert!(egui::Popup::is_any_open(&h.ctx), "Enter opens the Add menu");
     press(&mut h, Role::Button, &Action::AddPrimitive("sphere").label(), Key::Enter);
     assert_eq!(h.state().doc.scene.len(), 1);
@@ -205,9 +211,9 @@ fn the_view_menu_starts_with_the_four_modes() {
         let want = if m == SelectMode::Object { Toggled::True } else { Toggled::False };
         assert_eq!(toggled(&h, Role::MenuItemRadio, &mode_name(m)), Some(want), "{m:?}");
     }
-    h.key_press(Key::ArrowRight);
+    h.key_press(Key::Tab);
     h.run();
-    h.key_press(Key::ArrowRight);
+    h.key_press(Key::Tab);
     h.run();
     assert_eq!(focused_label(&h), Some(mode_name(SelectMode::Edge)));
     h.key_press(Key::Enter);

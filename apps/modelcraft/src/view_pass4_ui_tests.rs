@@ -43,9 +43,10 @@ fn the_transform_tool_is_on_the_toolbar_the_rail_and_the_t_key() {
     h.key_press(Key::T);
     settle(&mut h);
     assert_eq!(h.state().tool, Tool::Transform);
-    assert_eq!(h.get_by_role_and_label(Role::Button, "Transform").accesskit_node().toggled(), Some(Toggled::True));
-    assert_eq!(h.get_by_role_and_label(Role::Button, &crate::actions::Action::ToolTransform.label()).accesskit_node().toggled(), Some(Toggled::True));
-    press(&mut h, Role::Button, "Move", Key::Enter);
+    let (toolbar, rail) = (crate::actions::Action::ToolTransform.label(), crate::tool_rail::rail_name(crate::actions::Action::ToolTransform));
+    assert_eq!(h.get_by_role_and_label(Role::Button, &toolbar).accesskit_node().toggled(), Some(Toggled::True));
+    assert_eq!(h.get_by_role_and_label(Role::Button, &rail).accesskit_node().toggled(), Some(Toggled::True));
+    press(&mut h, Role::Button, &crate::actions::Action::ToolMove.label(), Key::Enter);
     assert_eq!(h.state().tool, Tool::Move);
 }
 
@@ -74,9 +75,10 @@ fn the_transform_gizmo_moves_rotates_and_scales_from_one_pivot() {
     h.run();
     h.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     h.run();
+    // A gizmo drag repaints every frame, so step frames rather than wait for the view to settle.
     for k in 1..=6 {
         h.event(egui::Event::PointerMoved(start + (end - start) * (k as f32 / 6.0)));
-        h.run();
+        h.step();
     }
     h.event(egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     settle(&mut h);
@@ -164,7 +166,9 @@ fn the_pivot_menu_is_disabled_with_its_reason_in_component_modes() {
 }
 
 /// The keymap's conflict report over every context (the app scope and Model, Sculpt and Paint):
-/// none of the keys this pass added clashes with another command's.
+/// none of the keys this pass added clashes with another command's. Two workspace contexts are
+/// never active together (a "Model: T" and a "Sculpt: T" never meet), so the report's clashes
+/// between two different workspace contexts are not counted.
 #[test]
 fn the_view_pass_keys_clash_with_nothing_in_any_context() {
     use crate::actions::Action;
@@ -177,6 +181,7 @@ fn the_view_pass_keys_clash_with_nothing_in_any_context() {
             .conflicts_with(&craft_keymap::CommandRef::from(a.id().as_str()))
             .into_iter()
             .filter(|c| c.kind == craft_keymap::keymap::ConflictKind::Clash)
+            .filter(|c| !(c.a.1.scope.is_some() && c.b.1.scope.is_some() && c.a.1.scope != c.b.1.scope))
             .collect();
         assert!(clashes.is_empty(), "{a:?} clashes: {clashes:?}");
     }

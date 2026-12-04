@@ -73,9 +73,43 @@ pub fn look_from(app: &mut ModelApp, i: usize, side: Side) {
 /// The side of the square around the triad that a drag can start on.
 pub const TRIAD_SIZE: f32 = 64.0;
 
+/// Where the triad's centre sits in a view `rect`.
+fn origin(rect: Rect) -> Pos2 {
+    rect.left_bottom() + Vec2::new(40.0, -40.0)
+}
+
+/// The square around the triad that a drag can start on.
+fn area(rect: Rect) -> Rect {
+    Rect::from_center_size(origin(rect), Vec2::splat(TRIAD_SIZE))
+}
+
+/// A primary drag on the view `resp` that started on the triad orbits view `i`; returns whether
+/// the drag belongs to the triad (the view's tools then leave it alone). It runs on the view's
+/// own response, so a click or a right click over the triad still reaches the view and its ends.
+pub fn drag_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usize, rect: Rect) -> bool {
+    let id = egui::Id::unique(("nav-triad-dragging", i));
+    let mut on = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        on = resp.interact_pointer_pos().is_some_and(|p| area(rect).contains(p - resp.drag_delta()));
+    }
+    if on && resp.dragged_by(egui::PointerButton::Primary) {
+        let d = resp.drag_delta();
+        if d != Vec2::ZERO {
+            app.active_view = i;
+            crate::viewport::orbit_view(app, i, d.x * 0.008, d.y * 0.008);
+        }
+    }
+    if resp.drag_stopped() || !resp.dragged() {
+        ui.data_mut(|d| d.remove::<bool>(id));
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, on));
+    }
+    on
+}
+
 /// Draw the triad of view `i` in the bottom left of `rect` and answer its buttons.
 pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
-    let o = rect.left_bottom() + Vec2::new(40.0, -40.0);
+    let o = origin(rect);
     let cam = app.views[i].camera;
     let view = cam.view();
     let painter = ui.painter_at(rect);
@@ -93,10 +127,8 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
         })
         .collect();
     ends.sort_by(|a, b| a.2.total_cmp(&b.2));
-    // The drag area under the ends: a press that moves orbits, a click still reaches an end. It
-    // takes no keyboard focus (the ends and the view's arrow keys are the keyboard path).
-    let drag = ui.interact(Rect::from_center_size(o, Vec2::splat(TRIAD_SIZE)), egui::Id::unique(("nav-triad-drag", i)), Sense::DRAG);
-    if drag.hovered() || drag.dragged() {
+    // The area a drag can start on (see `drag_input`), lit while the pointer is over it.
+    if ui.input(|inp| inp.pointer.hover_pos()).is_some_and(|p| area(rect).contains(p)) {
         painter.circle_filled(o, TRIAD_SIZE * 0.5, theme::widget_hover().gamma_multiply(0.5));
     }
     let mut chosen = None;
@@ -138,13 +170,6 @@ pub fn show(app: &mut ModelApp, ui: &egui::Ui, i: usize, rect: Rect) {
     painter.circle_filled(o, 4.0, if r.hovered() || r.has_focus() { theme::accent() } else { theme::text_dim() });
     let centre = r.clicked();
     let _ = r.on_hover_text(name);
-    if drag.dragged() {
-        let d = drag.drag_delta();
-        if d != Vec2::ZERO {
-            app.active_view = i;
-            crate::viewport::orbit_view(app, i, d.x * 0.008, d.y * 0.008);
-        }
-    }
     if let Some(side) = chosen {
         app.active_view = i;
         look_from(app, i, side);

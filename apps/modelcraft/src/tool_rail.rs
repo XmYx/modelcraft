@@ -92,27 +92,19 @@ pub fn mode_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>
         .collect()
 }
 
-/// The transform tools as items of `section`, named as [`mode_items`] names the modes.
+/// The transform tools as items of `section`: named by their command ("Move Tool") on the
+/// toolbar (`short`), and "Move Tool, on the tool rail" on the rail, so no name is shared with
+/// another panel's "Move" or "Rotate" button.
 pub fn tool_items<'a>(app: &ModelApp, section: u16, short: bool) -> Vec<Item<'a>> {
     let reason = tool_reason(app.workspace);
     TOOLS
         .iter()
         .map(|(t, a, icon)| {
-            let name = if short { short_tool_name(*t) } else { a.label() };
+            let name = if short { a.label() } else { rail_name(*a) };
             let tip = format!("{}\n{}", with_key(app, a.label(), *a), crate::tool_hints::tool_hint(app, *t));
             Item::tool(*a, tool_icon(icon), name, tip, app.tool == *t).section(section).disabled(reason.clone())
         })
         .collect()
-}
-
-fn short_tool_name(t: Tool) -> String {
-    match t {
-        Tool::Select => tl!("Select"),
-        Tool::Move => tl!("Move"),
-        Tool::Rotate => tl!("Rotate"),
-        Tool::Scale => tl!("Scale"),
-        Tool::Transform => tl!("Transform"),
-    }
 }
 
 /// The workspace's own tools on the rail, after the modes and transform tools. Their names say
@@ -120,7 +112,7 @@ fn short_tool_name(t: Tool) -> String {
 fn workspace_items<'a>(app: &ModelApp, section: u16) -> Vec<Item<'a>> {
     use crate::cut_ui::Op as Cut;
     let tool = |a: Action, icon: IconSpec<'static>, on: bool| -> Item<'a> {
-        let tip = format!("{}\n{}", with_key(app, a.label(), a), tl!("On the tool rail (View ▸ Tool Rail)"));
+        let tip = format!("{}\n{}", with_key(app, a.label(), a), tl!("On the tool rail (View menu, Tool Rail)"));
         Item::tool(a, icon, rail_name(a), tip, on).section(section)
     };
     match app.workspace {
