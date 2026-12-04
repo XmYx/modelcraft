@@ -30,6 +30,9 @@ pub fn catalog() -> Vec<CommandDef> {
             if let Some(Ok(binding)) = a.default_binding().map(Binding::parse) {
                 b = b.with_default(binding);
             }
+            for binding in a.extra_bindings().iter().filter_map(|t| Binding::parse(t).ok()) {
+                b = b.with_default(binding);
+            }
             b
         })
         .collect()
@@ -241,6 +244,9 @@ mod tests {
             if let Some(t) = a.default_binding() {
                 assert!(Binding::parse(t).is_ok(), "{a:?}: {t}");
             }
+            for t in a.extra_bindings() {
+                assert!(Binding::parse(t).is_ok(), "{a:?}: {t}");
+            }
         }
         // Every variant with a label is in the table (menus, palette and keymap read it).
         for a in
@@ -261,5 +267,12 @@ mod tests {
         assert_eq!(run("D", &sculpt), Some(Action::Brush(modelcraft_engine::sculpt::BrushKind::Draw)));
         assert_eq!(run("Cmd+S", &model), Some(Action::Save));
         assert_eq!(run("Cmd+Shift+Z", &sculpt), Some(Action::Redo));
+        // The mode keys and the mode switch work in Model and in Paint.
+        let paint = Active { panel: None, contexts: &["Paint"], typing: false };
+        assert_eq!(run("4", &model), Some(Action::ModeFace));
+        assert_eq!(run("4", &paint), Some(Action::ModeFace));
+        assert_eq!(run("`", &model), Some(Action::ToggleComponentMode));
+        assert_eq!(run("`", &paint), Some(Action::ToggleComponentMode));
+        assert_eq!(run("`", &sculpt), None, "Sculpt has no modes");
     }
 }

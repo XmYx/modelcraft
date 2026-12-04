@@ -15,6 +15,7 @@
 use craft_behavior::dock::{Action as DockAction, DockPlacement, DockSide};
 use egui::{Key, KeyboardShortcut, Modifiers};
 
+use crate::actions::Action;
 use crate::app::{ModelApp, PanelId};
 use crate::dock::Pane;
 use crate::node_editor::{NodeCommand, NodeEditor, NodeInfo, Part};
@@ -247,47 +248,32 @@ fn arrange_icon(a: crate::node_editor::Arrange) -> &'static str {
     }
 }
 
-/// An icon button of the toolbar: the command's name is its accessible name, the tooltip adds the
-/// shortcut.
-fn icon_button(ui: &mut egui::Ui, host: Host, c: NodeCommand, selected: Option<bool>) -> bool {
-    use craft_ui::contract::{Props as _, Show as _};
-    let label = crate::radial::node_label(c);
+/// The suite icon of a node command, as the strip's items take it.
+fn icon_spec(c: NodeCommand) -> craft_ui::primitives::IconSpec<'static> {
+    craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon(c)))
+}
+
+/// A command's name, and its tooltip with the canvas key.
+fn name_and_tip(ui: &egui::Ui, c: NodeCommand) -> (String, String) {
+    let name = crate::radial::node_label(c);
     let tip = match shortcut(c) {
-        Some(k) => format!("{label} ({})", ui.ctx().format_shortcut(&k)),
-        None => label.clone(),
+        Some(k) => format!("{name} ({})", ui.ctx().format_shortcut(&k)),
+        None => name.clone(),
     };
-    let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon(c)));
-    let mut b = craft_ui::buttons::IconButton::new(spec).label(label).tooltip(tip).id_salt(("node-toolbar", host.salt(), crate::radial::node_id(c)));
-    if let Some(on) = selected {
-        b = b.selected(on);
-    }
-    b.show(ui).clicked()
+    (name, tip)
 }
 
-/// A toolbar item that runs `c` on this pane's canvas.
-fn command<'a>(host: Host, c: NodeCommand) -> crate::toolbar::Item<'a> {
-    crate::toolbar::Item::custom(crate::radial::node_id(c), 30.0, move |app, ui| {
-        if icon_button(ui, host, c, None) {
-            editor(app, host).command(c);
-        }
-    })
+/// A toolbar item that runs `c`: an icon-only command button on the strip (the action reaches
+/// the editor under the pointer or holding the focus, this pane's).
+fn command<'a>(ui: &egui::Ui, c: NodeCommand) -> crate::toolbar::Item<'a> {
+    let (name, tip) = name_and_tip(ui, c);
+    crate::toolbar::Item::icon(Action::NodeEdit(c), icon_spec(c), name, tip)
 }
 
-/// A toolbar toggle of the panes' own state, with its selected look.
-fn toggle<'a>(host: Host, c: NodeCommand) -> crate::toolbar::Item<'a> {
-    crate::toolbar::Item::custom(crate::radial::node_id(c), 30.0, move |app, ui| {
-        let on = match c {
-            NodeCommand::ToggleSnap => app.node_panes.snap,
-            NodeCommand::ToggleMinimap => app.node_panes.minimap,
-            _ => false,
-        };
-        if icon_button(ui, host, c, Some(on)) {
-            match c {
-                NodeCommand::ToggleSnap => toggle_snap(app),
-                _ => toggle_minimap(app),
-            }
-        }
-    })
+/// A toolbar toggle of the panes' own state (the strip's tool item, with its on state).
+fn toggle<'a>(ui: &egui::Ui, c: NodeCommand, on: bool) -> crate::toolbar::Item<'a> {
+    let (name, tip) = name_and_tip(ui, c);
+    crate::toolbar::Item::tool(Action::NodeEdit(c), icon_spec(c), name, tip, on)
 }
 
 /// The look of one node in the inspector: its header colour (a row of swatch toggles, None
@@ -331,27 +317,25 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, 
     let e = editor(app, host);
     e.snap = snap;
     e.minimap = minimap;
+    let (arrange_name, arrange_tip) = (tl!("Arrange"), tl!("Line up or space the selected nodes"));
     let mut items = vec![
-        command(host, NodeCommand::AddNode),
-        command(host, NodeCommand::Find),
-        command(host, NodeCommand::FrameAll).section(1),
-        command(host, NodeCommand::FrameSelection).section(1),
-        command(host, NodeCommand::Tidy).section(1),
-        Item::custom("nodes.arrange", 80.0, move |app, ui| {
-            let r = ui.menu_button(tl!("Arrange"), |ui| {
-                for a in crate::node_editor::Arrange::ALL {
-                    let c = NodeCommand::Arrange(a);
-                    if ui.button(crate::radial::node_label(c)).clicked() {
-                        editor(app, host).command(c);
-                        ui.close();
-                    }
+        command(ui, NodeCommand::AddNode),
+        command(ui, NodeCommand::Find),
+        command(ui, NodeCommand::FrameAll).section(1),
+        command(ui, NodeCommand::FrameSelection).section(1),
+        command(ui, NodeCommand::Tidy).section(1),
+        Item::menu("nodes.arrange", icon_spec(NodeCommand::Arrange(crate::node_editor::Arrange::Left)), arrange_name, arrange_tip, move |app, ui| {
+            for a in crate::node_editor::Arrange::ALL {
+                let c = NodeCommand::Arrange(a);
+                if ui.button(crate::radial::node_label(c)).clicked() {
+                    editor(app, host).command(c);
+                    ui.close();
                 }
-            });
-            crate::panels::set_name(ui, &r.response, tl!("Arrange"));
+            }
         })
         .section(1),
-        toggle(host, NodeCommand::ToggleSnap).section(4),
-        toggle(host, NodeCommand::ToggleMinimap).section(4),
+        toggle(ui, NodeCommand::ToggleSnap, snap).section(4),
+        toggle(ui, NodeCommand::ToggleMinimap, minimap).section(4),
     ];
     items.push(
         Item::custom("node-readout", 150.0, move |app, ui| {
@@ -363,24 +347,10 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, 
         .section(2),
     );
     if host == Host::Material {
-        items.push(
-            Item::custom("nodes.previews", 30.0, move |app, ui| {
-                if icon_button(ui, host, NodeCommand::TogglePreviews, Some(app.node_panes.previews)) {
-                    toggle_previews(app);
-                }
-            })
-            .section(3),
-        );
+        items.push(toggle(ui, NodeCommand::TogglePreviews, app.node_panes.previews).section(3));
     }
     if host.has_inspector() {
-        items.push(
-            Item::custom("nodes.inspector", 30.0, move |app, ui| {
-                if icon_button(ui, host, NodeCommand::ToggleInspector, Some(app.node_panes.inspector)) {
-                    toggle_inspector(app);
-                }
-            })
-            .section(3),
-        );
+        items.push(toggle(ui, NodeCommand::ToggleInspector, app.node_panes.inspector).section(3));
     }
     ui.horizontal(|ui| crate::toolbar::strip(app, ui, host.toolbar_salt(), items));
 }
@@ -450,7 +420,9 @@ pub fn focus_within(ui: &egui::Ui, rect: egui::Rect) -> bool {
 /// A pane's body: the host's editor in the whole of `ui`; outside callers act on it while the
 /// pointer is over it.
 pub fn body(app: &mut ModelApp, ui: &mut egui::Ui, host: Host) {
-    if ui.rect_contains_pointer(ui.max_rect()) {
+    // The editor the toolbar's commands (actions like the palette's) reach: this one while the
+    // pointer is over the pane or the focus is in it.
+    if ui.rect_contains_pointer(ui.max_rect()) || focus_within(ui, ui.max_rect()) {
         crate::node_editor::set_active(ui.ctx(), host.salt());
     }
     match host {
