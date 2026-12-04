@@ -42,11 +42,17 @@ pub enum Glyph {
     Transform,
     /// Play Backwards: the play triangle pointing to the start (the set has no reversed play).
     PlayBackwards,
+    /// Play: a filled triangle pointing to the end, heavier than the frame steps around it.
+    Play,
+    /// Pause: two filled bars.
+    Pause,
+    /// Stop: a filled square.
+    Stop,
 }
 
 /// Every glyph (the tests draw each one).
 #[cfg(test)]
-pub const ALL: [Glyph; 19] = [
+pub const ALL: [Glyph; 22] = [
     Glyph::Cube,
     Glyph::Sphere,
     Glyph::Cylinder,
@@ -66,6 +72,9 @@ pub const ALL: [Glyph; 19] = [
     Glyph::Zoom,
     Glyph::Transform,
     Glyph::PlayBackwards,
+    Glyph::Play,
+    Glyph::Pause,
+    Glyph::Stop,
 ];
 
 impl Glyph {
@@ -91,6 +100,9 @@ impl Glyph {
             Glyph::Zoom => &Glyph::Zoom,
             Glyph::Transform => &Glyph::Transform,
             Glyph::PlayBackwards => &Glyph::PlayBackwards,
+            Glyph::Play => &Glyph::Play,
+            Glyph::Pause => &Glyph::Pause,
+            Glyph::Stop => &Glyph::Stop,
         }
     }
 }
@@ -264,6 +276,19 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([lens + vec2(rad, rad) * 0.72, pt(1.0, 1.0)], Stroke::new(2.0, c));
             p.line_segment([lens - vec2(rad * 0.5, 0.0), lens + vec2(rad * 0.5, 0.0)], s);
             p.line_segment([lens - vec2(0.0, rad * 0.5), lens + vec2(0.0, rad * 0.5)], s);
+        }
+        Glyph::Play => {
+            let q = r.shrink(r.width().min(r.height()) * 0.2);
+            p.add(egui::Shape::convex_polygon(vec![q.left_top(), q.right_center(), q.left_bottom()], c, Stroke::NONE));
+        }
+        Glyph::Pause => {
+            let q = r.shrink(r.width().min(r.height()) * 0.22);
+            let w = q.width() * 0.34;
+            p.rect_filled(Rect::from_min_size(q.min, vec2(w, q.height())), 1.0, c);
+            p.rect_filled(Rect::from_min_size(egui::pos2(q.right() - w, q.top()), vec2(w, q.height())), 1.0, c);
+        }
+        Glyph::Stop => {
+            p.rect_filled(r.shrink(r.width().min(r.height()) * 0.26), 1.5, c);
         }
         Glyph::PlayBackwards => {
             // Filled, like the set's play glyph, in the middle of the square.

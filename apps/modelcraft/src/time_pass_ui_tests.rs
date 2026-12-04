@@ -136,7 +136,7 @@ fn auto_key_reads_as_a_record_toggle_and_key_transform_keys() {
 fn the_range_and_rate_fields_are_one_undo_step_each() {
     let mut h = keyed_cube();
     let undo = h.state().doc.undo.len();
-    for (name, value) in [("End", 48.0), ("Start", 2.0), ("Frames per second", 30.0)] {
+    for (name, value) in [("Range end", 48.0), ("Range start", 2.0), ("Frames per second", 30.0)] {
         reveal(&mut h, name);
         h.get_by_role_and_label(Role::SpinButton, name).set_value_accesskit(value);
         h.run();
@@ -217,7 +217,7 @@ fn a_narrow_bar_moves_the_range_into_more_and_keeps_the_transport() {
     }
     h.get_by_role_and_label(Role::SpinButton, "Current frame");
     assert!(h.query_by_label("Frames per second").is_none(), "the rate moved into More");
-    assert!(h.query_by_label("End").is_none(), "the range moved into More");
+    assert!(h.query_by_label("Range end").is_none(), "the range moved into More");
     press(&mut h, Role::Button, "More time controls", Key::Enter);
     h.get_by_role_and_label(Role::SpinButton, "Frames per second").set_value_accesskit(25.0);
     h.run();
@@ -520,4 +520,44 @@ fn a_narrow_view_keeps_the_transport_the_time_and_auto_key_inside_it() {
         press(&mut h, Role::Button, "More time controls", Key::Enter);
         h.get_by_label("Add Marker");
     }
+}
+
+#[test]
+fn the_buttons_are_big_enough_and_the_slider_gets_the_room() {
+    // A 2000-point window leaves the view room for the whole bar.
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    let mut h = Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(2000.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app);
+    for _ in 0..4 {
+        h.run();
+    }
+    for name in ["Go to Start", "Play Backwards", "Play", "Stop Playback", "Next Frame", "Go to End", "Loop Playback"] {
+        let r = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(r.width() >= 24.0 && r.height() >= 22.0, "{name} is {} by {}", r.width(), r.height());
+    }
+    // The range sits at the slider's ends, and the slider takes the rest of the row.
+    let slider = h.get_by_role_and_label(Role::Slider, "Frame slider").rect();
+    assert!(slider.width() >= 300.0, "the slider is {} wide", slider.width());
+    let start = h.get_by_role_and_label(Role::SpinButton, "Range start").rect();
+    let end = h.get_by_role_and_label(Role::SpinButton, "Range end").rect();
+    assert!(start.right() <= slider.left() + 1.0 && end.left() >= slider.right() - 1.0, "{start:?} {slider:?} {end:?}");
+    // Preview Range is an icon toggle named by its command.
+    assert!(!on(&h, "Preview Range"));
+    press(&mut h, Role::Button, "Preview Range", Key::Enter);
+    assert!(h.state().doc.scene.anim.preview.is_some());
+    assert!(on(&h, "Preview Range"));
+}
+
+#[test]
+fn the_rulers_label_has_its_own_column() {
+    let mut h = keyed_cube();
+    press(&mut h, Role::Button, "Animation Panel", Key::Enter);
+    h.run();
+    // The ruler slider starts right of its label; the label is left of the first tick.
+    let ruler = h.get_by_role_and_label(Role::Slider, "Current frame").rect();
+    let layers = h.get_by_role_and_label(Role::Button, "Add Layer").rect();
+    assert!(ruler.left() >= layers.right() + 150.0, "the ruler at {} leaves a label column after the layers strip ending at {}", ruler.left(), layers.right());
 }

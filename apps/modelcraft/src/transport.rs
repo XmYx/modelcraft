@@ -35,7 +35,7 @@ use crate::app::ModelApp;
 use crate::panels::set_name;
 
 /// The narrowest the frame slider gets before the range and rate fields leave the bar.
-const SLIDER_MIN: f32 = 100.0;
+const SLIDER_MIN: f32 = 320.0;
 
 /// What the transport remembers in the preferences.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -253,12 +253,28 @@ impl Button {
         }
     }
 
-    fn icon(self, app: &ModelApp) -> IconSpec<'static> {
-        let p = &app.anim.playback;
+    /// Which cluster of the row the button sits in: the backward steps, play and stop, the
+    /// forward steps, loop, and the marker and range marks.
+    fn cluster(self) -> u8 {
         match self {
-            Button::PlayBackwards if p.playing && p.backwards() => svg("pause"),
-            Button::PlayBackwards => crate::glyphs::spec(crate::glyphs::Glyph::PlayBackwards),
-            Button::PlayPause if p.playing && !p.backwards() => svg("pause"),
+            Button::GoToStart | Button::PrevKey | Button::PrevFrame => 0,
+            Button::PlayBackwards | Button::PlayPause | Button::Stop => 1,
+            Button::NextFrame | Button::NextKey | Button::GoToEnd => 2,
+            Button::Loop => 3,
+            Button::AddMarker | Button::MarkIn | Button::MarkOut => 4,
+        }
+    }
+
+    fn icon(self, app: &ModelApp) -> IconSpec<'static> {
+        use crate::glyphs::{Glyph, spec};
+        let p = &app.anim.playback;
+        // Play, Play Backwards and Stop are filled, so they stand out from the outlined steps.
+        match self {
+            Button::PlayBackwards if p.playing && p.backwards() => spec(Glyph::Pause),
+            Button::PlayBackwards => spec(Glyph::PlayBackwards),
+            Button::PlayPause if p.playing && !p.backwards() => spec(Glyph::Pause),
+            Button::PlayPause => spec(Glyph::Play),
+            Button::Stop => spec(Glyph::Stop),
             b => svg(crate::action_icons::icon(Action::Anim(b.action())).unwrap_or("square")),
         }
     }
@@ -318,7 +334,7 @@ impl Extra {
 
     fn guess(self) -> f32 {
         match self {
-            Extra::Range => 260.0,
+            Extra::Range => 180.0,
             Extra::Rate => 70.0,
             Extra::Mode => 240.0,
         }
@@ -385,6 +401,7 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
 
     group(app, ui, "buttons", |app, ui| buttons(app, ui, false));
     if show_marks {
+        ui.separator();
         group(app, ui, "marks", |app, ui| buttons(app, ui, true));
     }
     if show_editor {
@@ -395,12 +412,22 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     if show_unit {
         group(app, ui, "unit", unit_button);
     }
-    // The slider takes what the groups right of it leave.
+    // The scene range sits at the slider's two ends; the slider takes what is left.
+    let range_on_bar = shown[0];
+    if range_on_bar {
+        group(app, ui, "range-start", range_start);
+    }
     let extras: f32 = widths.iter().zip(shown).filter(|(_, s)| *s).map(|(w, _)| w + gap).sum();
-    let right = extras + more_w + gap + record_w + 2.0 * gap + 6.0;
+    let start_w = if range_on_bar { known_width(ui, "range-start", 50.0) + gap } else { 0.0 };
+    let right = extras - start_w + more_w + gap + record_w + 2.0 * gap + 6.0;
     let slider_w = (ui.available_width() - right).max(60.0);
     slider(app, ui, slider_w);
-    for (e, s) in Extra::ALL.iter().zip(shown) {
+    if range_on_bar {
+        group(app, ui, "range-end", range_end);
+        let w = known_width(ui, "range-start", 50.0) + gap + known_width(ui, "range-end", 80.0);
+        ui.data_mut(|d| d.insert_temp(width_id("range"), w));
+    }
+    for (e, s) in Extra::ALL.iter().zip(shown).skip(1) {
         if s {
             group(app, ui, e.key(), |app, ui| e.draw(app, ui));
         }
@@ -439,10 +466,16 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The transport buttons the user keeps: the playback ones, or (`marks`) the marker and range
 /// ones.
 fn buttons(app: &mut ModelApp, ui: &mut egui::Ui, marks: bool) {
+    let mut last: Option<u8> = None;
     for &b in Button::ALL {
         if !app.time_bar.prefs.shows(b) || b.is_mark() != marks {
             continue;
         }
+        // A small gap between the clusters: back | play | forward | loop.
+        if last.is_some_and(|c| c != b.cluster()) {
+            ui.add_space(6.0);
+        }
+        last = Some(b.cluster());
         let a = b.action();
         let name = b.name(app);
         let tooltip = tip(app, a, &name);
@@ -584,28 +617,43 @@ fn slider(app: &mut ModelApp, ui: &mut egui::Ui, width: f32) {
 /// Key ticks: a warm yellow, like the key sheet's diamonds, readable on the panel colour.
 const KEY_TICK: egui::Color32 = egui::Color32::from_rgb(0xE8, 0xC0, 0x4A);
 
-/// The scene's playback range: one undo step per change.
-fn range_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
+/// The range's start, at the slider's left end: an unlabelled number field named "Range start".
+/// One undo step per change.
+fn range_start(app: &mut ModelApp, ui: &mut egui::Ui) {
     let time = app.doc.scene.anim.time;
-    ui.label(tl!("Start"));
-    if let Some(s) = crate::anim_ui::number(ui, tl!("Start"), time.start, 0.25, None, 0) {
+    let r = ui.scope(|ui| crate::anim_ui::number(ui, tl!("Range start"), time.start, 0.25, None, 0));
+    r.response.on_hover_text(tl!("Range start"));
+    if let Some(s) = r.inner {
         app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(s), end: Some(time.end.max(s)), fps: None }));
     }
-    ui.label(tl!("End"));
-    if let Some(e) = crate::anim_ui::number(ui, tl!("End"), time.end, 0.25, None, 0) {
+}
+
+/// The range's end, at the slider's right end, and the Preview Range switch as an icon toggle.
+fn range_end(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let time = app.doc.scene.anim.time;
+    let r = ui.scope(|ui| crate::anim_ui::number(ui, tl!("Range end"), time.end, 0.25, None, 0));
+    r.response.on_hover_text(tl!("Range end"));
+    if let Some(e) = r.inner {
         app.run(Command::Anim(AnimCommand::SetTimeRange { start: Some(time.start.min(e)), end: Some(e), fps: None }));
     }
     let a = AnimAction::TogglePreviewRange;
     let on = app.doc.scene.anim.preview.is_some();
-    let r = ui.add(egui::Button::selectable(on, a.label()));
-    let r = r.on_hover_text(tip(
+    let tooltip = tip(
         app,
         a,
-        &tl!("Play, go to the start and go to the end within the In and Out frames set by Set Range Start Here and Set Range End Here"),
-    ));
-    if r.clicked() {
+        &tl!("Preview Range: play, go to the start and go to the end within the In and Out frames set by Set Range Start Here and Set Range End Here"),
+    );
+    if icon_button(ui, "preview-range", svg("crop_overlay_grid"), a.label(), tooltip, on) {
         crate::anim_ui::act(app, a);
     }
+}
+
+/// The scene's range in the More menu of a narrow bar, with labels.
+fn range_fields(app: &mut ModelApp, ui: &mut egui::Ui) {
+    ui.label(tl!("Range start"));
+    range_start(app, ui);
+    ui.label(tl!("Range end"));
+    range_end(app, ui);
 }
 
 /// The scene's frame rate.
