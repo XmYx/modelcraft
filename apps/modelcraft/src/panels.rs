@@ -788,11 +788,8 @@ pub(crate) fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f32)
     let mut out = Vec::new();
     ui.horizontal(|ui| {
         ui.add_sized([62.0, 18.0], egui::Label::new(RichText::new(label).color(theme::text_dim())));
-        for (axis, c, val) in [
-            ("X", theme::axis_text(theme::axis_x()), &mut v.x),
-            ("Y", theme::axis_text(theme::axis_y()), &mut v.y),
-            ("Z", theme::axis_text(theme::axis_z()), &mut v.z),
-        ] {
+        for (axis, c, val) in [("X", theme::axis_letters()[0], &mut v.x), ("Y", theme::axis_letters()[1], &mut v.y), ("Z", theme::axis_letters()[2], &mut v.z)]
+        {
             ui.label(RichText::new(axis).color(c).small());
             let r = ui.add_sized([58.0, 18.0], egui::DragValue::new(val).speed(speed).max_decimals(3));
             set_name(ui, &r, format!("{label} {axis}"));
@@ -840,7 +837,9 @@ pub(crate) fn vec3_row_unit(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             for (i, (axis, c, val)) in
-                [("X", theme::axis_x(), &mut v.x), ("Y", theme::axis_y(), &mut v.y), ("Z", theme::axis_z(), &mut v.z)].into_iter().enumerate()
+                [("X", theme::axis_letters()[0], &mut v.x), ("Y", theme::axis_letters()[1], &mut v.y), ("Z", theme::axis_letters()[2], &mut v.z)]
+                    .into_iter()
+                    .enumerate()
             {
                 let name = format!("{label} {axis}");
                 let path = paths.path(i);
