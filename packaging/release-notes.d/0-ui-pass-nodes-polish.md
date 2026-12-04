@@ -1,0 +1,1 @@
+- Node colours in the node editors are calmer: headers carry a soft tint of their kind with a thin coloured line on top, the overview matches them, and sockets are softer while keeping their shapes. Text on headers stays readable in light and dark themes.
