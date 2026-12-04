@@ -10,7 +10,7 @@ use modelcraft_engine::scene::{Object, ObjectId, ObjectKind, Source, StepOp};
 use modelcraft_engine::sculpt::{BrushKind, Falloff, Stamp};
 
 use crate::actions::{self, Action, CLONERS, DEFORMERS, PRIMITIVES};
-use crate::app::{ModelApp, NavPreset, PanelId, SelectMode, Tool, Workspace};
+use crate::app::{ModelApp, NavPreset, PanelId, SelectMode, Workspace};
 use crate::dock::Move;
 use crate::theme;
 
@@ -99,6 +99,10 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     action_button(app, ui, a);
                 }
                 ui.separator();
+                for a in [Action::ModeObject, Action::ModeVertex, Action::ModeEdge, Action::ModeFace, Action::ToggleComponentMode] {
+                    action_button(app, ui, a);
+                }
+                ui.separator();
                 for o in crate::soft_ui::ALL {
                     action_button(app, ui, Action::Soft(o));
                 }
@@ -166,6 +170,7 @@ pub fn menu_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                     Action::VariantsPanel,
                     Action::SceneNodes,
                     Action::AttributeNodes,
+                    Action::ToolRail,
                     Action::IconPalettes,
                     Action::TimeBar,
                     Action::RadialMenu,
@@ -232,7 +237,12 @@ pub(crate) fn icon_tab(ui: &mut egui::Ui, on: bool, icon: &'static str, label: S
     craft_ui::buttons::IconButton::new(spec).label(label).tooltip(tip).selected(on).id_salt(("modelcraft-toolbar", icon)).show(ui).clicked()
 }
 
+/// The main toolbar, the same in every workspace: the workspaces, the selection modes (always
+/// drawn; disabled with the reason where a workspace cannot use them), the transform tools, Snap
+/// and Add, and Four Views at the right end. The modes never move into More; the items after
+/// them do when the window is narrow.
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
+    use crate::toolbar::Item;
     let ctx = ui.ctx().clone();
     egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -243,68 +253,45 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             }
             ui.separator();
-            if app.workspace.models() {
-                for (m, a, l, icon) in [
-                    (SelectMode::Object, Action::ModeObject, tl!("Object"), "square"),
-                    (SelectMode::Vertex, Action::ModeVertex, tl!("Vertex"), "circle_filled"),
-                    (SelectMode::Edge, Action::ModeEdge, tl!("Edge"), "slash"),
-                    (SelectMode::Face, Action::ModeFace, tl!("Face"), "triangle"),
-                ] {
-                    if icon_tab(ui, app.mode == m, icon, l, format!("{} ({})", a.label(), a.shortcut_text(app))) {
-                        app.act(&ctx, a);
-                    }
-                }
-                ui.separator();
-                for (t, a, l, icon) in [
-                    (Tool::Select, Action::ToolSelect, tl!("Select"), "mouse_pointer_2"),
-                    (Tool::Move, Action::ToolMove, tl!("Move"), "move"),
-                    (Tool::Rotate, Action::ToolRotate, tl!("Rotate"), "rotate_cw"),
-                    (Tool::Scale, Action::ToolScale, tl!("Scale"), "scaling"),
-                ] {
-                    let tip = format!("{} ({})\n{}", a.label(), a.shortcut_text(app), crate::tool_hints::tool_hint(app, t));
-                    if icon_tab(ui, app.tool == t, icon, l, tip) {
-                        app.act(&ctx, a);
-                    }
-                }
-                ui.separator();
-                ui.menu_button(tl!("Add"), |ui| {
-                    for p in PRIMITIVES {
-                        action_button(app, ui, Action::AddPrimitive(p));
-                    }
-                    ui.separator();
-                    action_button(app, ui, Action::AddCage);
-                    for d in DEFORMERS {
-                        action_button(app, ui, Action::AddDeformer(d));
-                    }
-                    ui.separator();
-                    for c in CLONERS {
-                        action_button(app, ui, Action::AddCloner(c));
-                    }
-                });
-            }
-            if app.workspace.models() {
-                let tip = format!("{} ({})", Action::ToggleSnap.label(), Action::ToggleSnap.shortcut_text(app));
-                if icon_tab(ui, app.snap, "snap", tl!("Snap"), tip) {
-                    app.act(&ctx, Action::ToggleSnap);
-                }
-            }
+            let modes = crate::tool_rail::mode_items(app, 0, true);
+            crate::toolbar::strip(app, ui, "toolbar-modes", modes);
+            ui.separator();
+            let quad_w = ui.spacing().interact_size.y + 8.0;
+            let mut items = crate::tool_rail::tool_items(app, 0, true);
+            let snap_tip = crate::tool_rail::with_key(app, Action::ToggleSnap.label(), Action::ToggleSnap);
+            let snap_off = (app.workspace == Workspace::Sculpt).then(|| tl!("Snapping applies to the transform tools"));
+            let snap =
+                crate::action_icons::spec(Action::ToggleSnap).unwrap_or_else(|| craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("snap")));
+            items.push(Item::tool(Action::ToggleSnap, snap, tl!("Snap"), snap_tip, app.snap).section(1).disabled(snap_off));
+            let add = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("plus"));
+            items.push(Item::menu("add", add, tl!("Add Object"), tl!("Add an object"), add_menu).section(2));
+            let room = (ui.available_width() - quad_w).max(0.0);
+            ui.allocate_ui_with_layout(egui::vec2(room, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                crate::toolbar::strip(app, ui, "toolbar", items);
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), Action::ToggleQuad.label()) {
-                    app.quad = !app.quad;
+                if icon_tab(ui, app.quad, "layout_grid", tl!("Four Views"), crate::tool_rail::with_key(app, Action::ToggleQuad.label(), Action::ToggleQuad)) {
+                    app.act(&ctx, Action::ToggleQuad);
                 }
-                let nav = egui::ComboBox::from_id_salt("nav")
-                    .selected_text(app.nav.label())
-                    .show_ui(ui, |ui| {
-                        for n in [NavPreset::AltMouse, NavPreset::MiddleMouse, NavPreset::RightMouse] {
-                            ui.selectable_value(&mut app.nav, n, n.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text(tl!("Navigation"));
-                set_name(ui, &nav, tl!("Navigation"));
             });
         });
     });
+}
+
+/// The toolbar's Add menu: primitives, the Smooth Cage, deformers and cloners.
+fn add_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+    for p in PRIMITIVES {
+        action_button(app, ui, Action::AddPrimitive(p));
+    }
+    ui.separator();
+    action_button(app, ui, Action::AddCage);
+    for d in DEFORMERS {
+        action_button(app, ui, Action::AddDeformer(d));
+    }
+    ui.separator();
+    for c in CLONERS {
+        action_button(app, ui, Action::AddCloner(c));
+    }
 }
 
 pub(crate) fn drag(ui: &mut egui::Ui, v: &mut f32, speed: f32, range: std::ops::RangeInclusive<f32>, name: String) -> egui::Response {
@@ -509,6 +496,9 @@ pub fn status_bar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 items.push(crate::tlf!("{count} history steps", count = app.doc.undo.len()));
                 if app.mode != SelectMode::Object && app.workspace.models() {
                     items.push(crate::tlf!("{count} components selected", count = app.components.len()));
+                }
+                if app.workspace != Workspace::Sculpt {
+                    items.push(crate::tool_rail::mode_status(app.mode));
                 }
                 items.push(crate::tlf!("{count} triangles", count = group_digits(tris)));
                 // Right to left: the first item sits at the far right.

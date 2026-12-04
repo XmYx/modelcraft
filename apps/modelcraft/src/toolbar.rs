@@ -1,9 +1,13 @@
-//! Toolbar strips: a row of command buttons and small controls that never runs off its bar.
+//! Toolbar strips: a row (or a column) of command buttons and small controls that never runs off
+//! its bar.
 //!
-//! A strip shows its items in order, each command as the suite's button (craft-ui `Button`) with
-//! the command's icon when it has one, its name, and its shortcut in the tooltip. A thin rule
-//! separates sections. When the bar is too short, the items that do not fit move, in order, into
-//! a **More** menu at the end of the strip, where each command is a menu row with its shortcut.
+//! A strip shows its items in order: a command as the suite's button (craft-ui `Button`) with the
+//! command's icon when it has one, its name, and its shortcut in the tooltip; a tool as an
+//! icon-only suite button (`IconButton`) with a selected state, its name as the accessible name
+//! and, when it cannot be used here, disabled with the reason in its tooltip and description; a
+//! menu as an icon button that opens a menu. A thin rule separates sections. When the bar is too
+//! short, the items that do not fit move, in order, into a **More** menu at the end of the strip,
+//! where each command is a menu row with its shortcut.
 //!
 //! The model follows craft-ui's `BarItems` (items, sections, an overflow menu). `BarItems` itself
 //! runs commands of the craft-ui command registry, and ModelCraft's actions are not in that
@@ -11,6 +15,7 @@
 //! button faces. Moving the actions into the registry would let this module become `BarItems`.
 
 use craft_ui::contract::{Props as _, Show as _};
+use craft_ui::primitives::IconSpec;
 
 use crate::actions::Action;
 use crate::app::ModelApp;
@@ -18,11 +23,19 @@ use crate::app::ModelApp;
 /// The width of the rule between two sections, without the gaps around it (egui's separator).
 const RULE: f32 = 6.0;
 
+/// The side of an icon-only button before it has been drawn once.
+const ICON_SIDE: f32 = 28.0;
+
 type Draw<'a> = Box<dyn FnMut(&mut ModelApp, &mut egui::Ui) + 'a>;
 
 enum Kind<'a> {
     /// A command: a button on the strip, a menu row in More.
     Action(Action),
+    /// A tool or mode: an icon-only toggle that runs `action`. `disabled` holds why it cannot be
+    /// used here.
+    Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool, disabled: Option<String> },
+    /// An icon button that opens a menu the caller fills.
+    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: Draw<'a> },
     /// A control drawn by the caller (a number field, a slider, a checkbox). `width` is the
     /// room it is expected to take before it has been drawn once.
     Custom { key: &'static str, width: f32, draw: Draw<'a> },
@@ -40,6 +53,17 @@ impl<'a> Item<'a> {
         Item { kind: Kind::Action(action), section: 0 }
     }
 
+    /// An icon-only toggle that runs `action`: `name` is its accessible name, `tip` its tooltip,
+    /// `selected` whether it shows as on.
+    pub fn tool(action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool) -> Self {
+        Item { kind: Kind::Tool { action, icon, name, tip, selected, disabled: None }, section: 0 }
+    }
+
+    /// An icon button that opens a menu drawn by `draw`.
+    pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
+        Item { kind: Kind::Menu { key, icon, name, tip, draw: Box::new(draw) }, section: 0 }
+    }
+
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
     /// its width, used until it has been drawn once.
     pub fn custom(key: &'static str, width: f32, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
@@ -52,32 +76,44 @@ impl<'a> Item<'a> {
         self
     }
 
-    /// Where the item's last drawn width is kept between passes.
-    fn width_id(&self, salt: &'static str) -> egui::Id {
-        match &self.kind {
-            Kind::Action(a) => egui::Id::unique(("toolbar-width", salt, a.id())),
-            Kind::Custom { key, .. } => egui::Id::unique(("toolbar-width", salt, *key)),
+    /// Disables a tool, with `reason` (when there is one) in its tooltip and description.
+    pub fn disabled(mut self, reason: Option<String>) -> Self {
+        if let Kind::Tool { disabled, .. } = &mut self.kind {
+            *disabled = reason;
         }
+        self
     }
 
-    /// The width the item takes before it has been drawn: its name in the button font, its icon
-    /// and the button's padding.
-    fn estimate(&self, ui: &egui::Ui) -> f32 {
+    /// Where the item's last drawn length along the strip is kept between passes.
+    fn width_id(&self, salt: &'static str, vertical: bool) -> egui::Id {
+        let key = match &self.kind {
+            Kind::Action(a) | Kind::Tool { action: a, .. } => a.id(),
+            Kind::Menu { key, .. } | Kind::Custom { key, .. } => (*key).to_string(),
+        };
+        egui::Id::unique(("toolbar-width", salt, key, vertical))
+    }
+
+    /// The length the item takes along the strip before it has been drawn: for a command, its
+    /// name in the button font, its icon and the button's padding.
+    fn estimate(&self, ui: &egui::Ui, vertical: bool) -> f32 {
         match &self.kind {
+            Kind::Action(_) if vertical => ICON_SIDE,
             Kind::Action(a) => {
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text = ui.painter().layout(a.label(), font, egui::Color32::WHITE, f32::INFINITY).size().x;
                 let icon = if crate::action_icons::icon(*a).is_some() { ui.spacing().icon_width + ui.spacing().icon_spacing } else { 0.0 };
                 text + icon + 2.0 * ui.spacing().button_padding.x
             }
+            Kind::Tool { .. } | Kind::Menu { .. } => ICON_SIDE,
             Kind::Custom { width, .. } => *width,
         }
     }
 
     fn show(&mut self, app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, index: usize) {
+        let ctx = ui.ctx().clone();
         match &mut self.kind {
             Kind::Action(a) => {
-                let (a, ctx) = (*a, ui.ctx().clone());
+                let a = *a;
                 let label = a.label();
                 let chord = a.shortcut_text(app);
                 let mut button = craft_ui::buttons::Button::new(label.clone()).variant(craft_theme::Variant::GHOST).id_salt((salt, index));
@@ -91,6 +127,26 @@ impl<'a> Item<'a> {
                     app.act(&ctx, a);
                 }
             }
+            Kind::Tool { action, icon, name, tip, selected, disabled } => {
+                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).selected(*selected).id_salt((salt, index));
+                button = match disabled {
+                    Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
+                    None => button.tooltip(tip.clone()),
+                };
+                if button.show(ui).clicked() && disabled.is_none() {
+                    app.act(&ctx, *action);
+                }
+            }
+            Kind::Menu { icon, name, tip, draw, .. } => {
+                let out = craft_ui::buttons::IconButton::new(icon.clone())
+                    .label(name.clone())
+                    .tooltip(tip.clone())
+                    .popup(craft_ui::runtime::access::PopupKind::Menu)
+                    .popup_mark(craft_ui::buttons::PopupMark::Menu)
+                    .id_salt((salt, index))
+                    .show(ui);
+                egui::Popup::menu(&out.response).show(|ui| draw(app, ui));
+            }
             Kind::Custom { draw, .. } => draw(app, ui),
         }
     }
@@ -99,6 +155,20 @@ impl<'a> Item<'a> {
     fn menu_row(&mut self, app: &mut ModelApp, ui: &mut egui::Ui) {
         match &mut self.kind {
             Kind::Action(a) => crate::panels::action_button(app, ui, *a),
+            Kind::Tool { action, name, selected, disabled, .. } => {
+                let row = egui::Button::selectable(*selected, name.clone()).shortcut_text(action.shortcut_text(app));
+                let r = ui.add_enabled(disabled.is_none(), row);
+                if let Some(reason) = disabled {
+                    r.on_disabled_hover_text(reason.clone());
+                } else if r.clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.act(&ctx, *action);
+                    ui.close();
+                }
+            }
+            Kind::Menu { name, draw, .. } => {
+                ui.menu_button(name.clone(), |ui| draw(app, ui));
+            }
             Kind::Custom { draw, .. } => {
                 ui.horizontal(|ui| draw(app, ui));
             }
@@ -132,21 +202,34 @@ pub(crate) fn fit(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f
 /// Shows `items` along the rest of the current row. `salt` names the strip (its buttons' ids and
 /// the remembered widths hang on it), so two strips on screen need two salts.
 pub fn strip(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>) {
-    let gap = ui.spacing().item_spacing.x;
+    lay_out(app, ui, salt, items, false);
+}
+
+/// Shows `items` down the rest of the current column (a tool rail), with the same sections and
+/// More menu as [`strip`].
+pub fn column(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>) {
+    lay_out(app, ui, salt, items, true);
+}
+
+fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec<Item<'_>>, vertical: bool) {
+    let gap = if vertical { ui.spacing().item_spacing.y } else { ui.spacing().item_spacing.x };
     let more_label = tl!("More");
-    let more = {
+    let more = if vertical {
+        ui.spacing().interact_size.y
+    } else {
         let font = egui::TextStyle::Button.resolve(ui.style());
         ui.painter().layout(more_label.clone(), font, egui::Color32::WHITE, f32::INFINITY).size().x + 2.0 * ui.spacing().button_padding.x
     };
-    let widths: Vec<f32> = items
+    let lengths: Vec<f32> = items
         .iter()
         .map(|item| {
-            let known: Option<f32> = ui.data_mut(|d| d.get_temp(item.width_id(salt)));
-            known.filter(|w| *w > 0.0).unwrap_or_else(|| item.estimate(ui))
+            let known: Option<f32> = ui.data_mut(|d| d.get_temp(item.width_id(salt, vertical)));
+            known.filter(|w| *w > 0.0).unwrap_or_else(|| item.estimate(ui, vertical))
         })
         .collect();
     let sections: Vec<u16> = items.iter().map(|item| item.section).collect();
-    let shown = fit(&widths, &sections, gap, more, ui.available_width());
+    let room = if vertical { ui.available_height() } else { ui.available_width() };
+    let shown = fit(&lengths, &sections, gap, more, room);
     let mut hidden: Vec<Item<'_>> = Vec::new();
     let mut last: Option<u16> = None;
     for (index, mut item) in items.into_iter().enumerate() {
@@ -158,8 +241,9 @@ pub fn strip(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: V
             ui.separator();
         }
         last = Some(item.section);
-        let width = ui.scope(|ui| item.show(app, ui, salt, index)).response.rect.width();
-        ui.data_mut(|d| d.insert_temp(item.width_id(salt), width));
+        let rect = ui.scope(|ui| item.show(app, ui, salt, index)).response.rect;
+        let length = if vertical { rect.height() } else { rect.width() };
+        ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), length));
     }
     if hidden.is_empty() {
         return;
@@ -174,7 +258,7 @@ pub fn strip(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: V
             item.menu_row(app, ui);
         }
     });
-    menu.response.on_hover_text(tl!("The tool options that do not fit on the bar"));
+    menu.response.on_hover_text(tl!("The items that do not fit on the bar"));
 }
 
 #[cfg(test)]

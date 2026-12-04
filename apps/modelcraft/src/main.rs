@@ -143,6 +143,7 @@ mod generator_ui;
 mod generator_ui_tests;
 #[cfg(test)]
 mod generators_ui_tests;
+mod glyphs;
 mod gpu;
 mod gpu_cage;
 #[cfg(test)]
@@ -445,6 +446,7 @@ mod time_bar;
 #[cfg(test)]
 mod time_bar_tests;
 mod tool_hints;
+mod tool_rail;
 mod toolbar;
 mod transfer_ui;
 #[cfg(test)]
@@ -481,6 +483,8 @@ mod view_header_tests;
 #[cfg(test)]
 mod view_look_tests;
 mod view_menu;
+#[cfg(test)]
+mod view_pass_ui_tests;
 mod viewport;
 mod volume_ui;
 #[cfg(test)]
