@@ -1106,7 +1106,7 @@ fn sync_pane(app: &mut ModelApp) {
 pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::radial::note_zone(ui.ctx(), crate::radial::Zone::Timeline, ui.max_rect());
     if app.anim.layers_open {
-        egui::Panel::left("anim-layers").resizable(true).default_size(200.0).min_size(150.0).show(ui, |ui| {
+        egui::Panel::left("anim-layers").resizable(true).default_size(170.0).min_size(140.0).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("anim-layers-scroll").show(ui, |ui| {
                 ui.label(RichText::new(tl!("Animation Layers")).strong());
                 layer_controls(app, ui);
@@ -1118,6 +1118,10 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
             if ui.add(egui::Button::selectable(app.anim.view == v, label)).clicked() {
                 app.anim.view = v;
             }
+        }
+        if app.anim.view != AnimView::Clips {
+            ui.separator();
+            attribute_keying(app, ui);
         }
     });
     ui.horizontal(|ui| toolbar(app, ui));
@@ -1171,7 +1175,6 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         crate::toolbar::strip(app, ui, "anim-clips-bar", items);
         return;
     }
-    items.push(Item::custom("key-attribute", 230.0, attribute_keying).section(1));
     for a in [AnimAction::FrameAllKeys, AnimAction::FrameSelectedKeys, AnimAction::ZoomTimeIn, AnimAction::ZoomTimeOut] {
         items.push(act_item(a).section(1));
     }

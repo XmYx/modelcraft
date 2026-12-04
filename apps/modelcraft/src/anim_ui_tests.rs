@@ -16,7 +16,8 @@ fn harness() -> Harness<'static, ModelApp> {
     let app = ModelApp::with_context(&ctx, Cli::default());
     Harness::builder()
         .with_context_setup(crate::framework::install_headless)
-        .with_size(egui::vec2(1600.0, 1000.0))
+        // Wide enough for the Curve Editor's whole toolbar beside the layers strip.
+        .with_size(egui::vec2(2200.0, 1000.0))
         .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
 }
 
