@@ -484,3 +484,25 @@ fn shift_arrows_across_a_closed_branch_select_only_the_rows_shown() {
     press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
     assert_eq!(h.state().selection, vec![ids[0], ids[1], ids[2]]);
 }
+
+#[test]
+fn attached_data_shows_as_parts_that_open_where_it_is_edited() {
+    use crate::properties_pages::Page;
+    let (mut h, ids) = three();
+    let expr = Command::Rig(modelcraft_engine::RigCommand::SetExpression { target: ids[0], path: "translation.y".into(), expr: "time".into() });
+    assert!(h.state_mut().run(expr), "{}", h.state().status);
+    settle(&mut h);
+    assert!(h.query_by_label("Formulas of Sphere").is_none(), "only what an object carries shows");
+    let fx = h.get_by_role_and_label(Role::Button, "Formulas of Cube");
+    assert!(fx.accesskit_node().description().is_some_and(|d| d.contains("1 formulas")));
+    fx.focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().selection, vec![ids[0]]);
+    assert!(h.state().props_pages.shows(Page::Rig) && !h.state().props_pages.all(), "Enter opens Properties at Rig");
+    h.get_by_role_and_label(Role::Button, "Material of Sphere").focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().selection, vec![ids[1]]);
+    assert!(h.state().props_pages.shows(Page::Material));
+}

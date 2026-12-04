@@ -311,21 +311,7 @@ pub(crate) fn render_mark(p: &egui::Painter, r: egui::Rect, on: bool, col: Color
 
 /// A material being dragged from one row's swatch onto another row.
 #[derive(Clone, Copy)]
-struct MaterialDrag(ObjectId);
-
-/// The material's swatch after a row's tags. It can be dragged onto another row to copy the
-/// material (Copy and Paste Attributes do the same from the keyboard).
-fn material_swatch(ui: &mut egui::Ui, o: &modelcraft_engine::scene::Object) {
-    let [r, g, b, _] = o.material.base_color;
-    let fill = Color32::from_rgb((r.clamp(0.0, 1.0) * 255.0) as u8, (g.clamp(0.0, 1.0) * 255.0) as u8, (b.clamp(0.0, 1.0) * 255.0) as u8);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::drag());
-    let label = crate::tlf!("Material of {name}", name = o.name);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-    let resp = resp.on_hover_text(tl!("Drag onto another object to give it this material"));
-    resp.dnd_set_drag_payload(MaterialDrag(o.id));
-    ui.painter().circle_filled(rect.center(), 5.0, fill);
-    ui.painter().circle_stroke(rect.center(), 5.0, egui::Stroke::new(1.0, theme::text_dim()));
-}
+pub(crate) struct MaterialDrag(pub ObjectId);
 
 /// Rows shown for a search: matches and their ancestors (so a match keeps its place).
 fn shown_rows(app: &ModelApp, order: &[(ObjectId, usize)]) -> std::collections::HashSet<ObjectId> {
@@ -429,14 +415,22 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
     let mut place: Option<Command> = None;
     let mut toggle_constraint: Option<(u32, bool)> = None;
+    let mut open_view: Option<(ObjectId, crate::tag_views::View)> = None;
     let mut tag_act: Option<(ObjectId, Option<modelcraft_engine::scene::TagKind>, crate::tag_column::Act)> = None;
     for (index, row) in rows.iter().enumerate() {
         let id = &row.id;
         let depth = row.depth;
         let Some(o) = app.doc.scene.get(*id).cloned() else { continue };
         // The object's constraints, shown as tags after its other marks.
-        let constraints: Vec<(u32, String, String, bool)> =
-            app.doc.scene.constraints.of(*id).take(8).map(|c| (c.id, c.name.clone(), crate::constraint_ui::kind_label(&c.kind), c.enabled)).collect();
+        let constraints: Vec<(u32, String, String, bool)> = app
+            .doc
+            .scene
+            .constraints
+            .of(*id)
+            .filter(|c| !crate::tag_views::is_formula(&c.kind))
+            .take(8)
+            .map(|c| (c.id, c.name.clone(), crate::constraint_ui::kind_label(&c.kind), c.enabled))
+            .collect();
         let layer = app.doc.scene.layer_of(*id).map(|l| (l.name.clone(), l.color));
         let selected = app.selection.contains(id);
         let name = o.name.clone();
@@ -652,7 +646,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             if let Some((kind, act)) = crate::tag_column::parts(app, ui, &o, selected) {
                 tag_act = Some((*id, kind, act));
             }
-            material_swatch(ui, &o);
+            let room = crate::tag_column::MAX_SHOWN.saturating_sub(o.tags.len());
+            if let Some(view) = crate::tag_views::parts(app, ui, &o, room) {
+                open_view = Some((*id, view));
+            }
             for (cid, cname, kind, on) in &constraints {
                 let r = toggle(ui, *on, crate::tlf!("{kind} constraint {constraint}: {name}", kind = kind, constraint = cname, name = name), link_mark);
                 let r = r.on_hover_text(crate::tlf!(
@@ -725,6 +722,9 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                 }
             }
         }
+    }
+    if let Some((id, view)) = open_view {
+        crate::tag_views::open(app, id, view);
     }
     if let Some((id, kind, act)) = tag_act {
         crate::tag_column::apply(app, id, kind, act);
