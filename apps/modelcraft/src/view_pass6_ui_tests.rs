@@ -58,7 +58,8 @@ fn disabled_modes_and_tools_never_look_chosen() {
     h.state_mut().set_workspace(Workspace::Model);
     h.run();
     h.run();
-    let n = h.get_by_role_and_label(Role::Button, &crate::tool_rail::mode_name(SelectMode::Object));
+    let object = crate::tool_rail::mode_name(SelectMode::Object);
+    let n = h.get_by_role_and_label(Role::Button, &object);
     assert_eq!(n.accesskit_node().toggled(), Some(Toggled::True));
 }
 

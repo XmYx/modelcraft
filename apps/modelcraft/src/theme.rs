@@ -444,8 +444,7 @@ impl Section {
     }
 }
 
-/// WCAG relative-luminance contrast ratio.
-#[cfg(test)]
+/// WCAG relative-luminance contrast ratio (the viewport grid keeps its major lines at 3:1).
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     let lum = |c: Color32| {
         let ch = |x: u8| {
