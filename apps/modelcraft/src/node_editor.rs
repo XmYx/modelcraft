@@ -1215,7 +1215,8 @@ impl NodeEditor {
             let r = ui.interact(Rect::from_center_size(mid, Vec2::splat(8.0)).intersect(rect), wid, Sense::focusable_noninteractive());
             let selected = self.wire == Some(*l);
             name(ui, wid, Role::Button, wire_name(l), |a| a.set_selected(selected));
-            if r.gained_focus() && self.wire != Some(*l) {
+            // A wire with the keyboard focus is the selected one.
+            if r.has_focus() && self.wire != Some(*l) {
                 self.wire = Some(*l);
                 self.selected = None;
                 self.selection.clear();
