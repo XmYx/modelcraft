@@ -87,7 +87,10 @@ pub fn drop_on(app: &mut ModelApp, ui: &egui::Ui, r: &egui::Response, to: Object
     let mark = if drag.from == to { r.rect.left() - 1.0 } else { r.rect.right() };
     ui.painter().line_segment([egui::pos2(mark, r.rect.top()), egui::pos2(mark, r.rect.bottom())], Stroke::new(2.0, theme::accent()));
     r.dnd_release_payload::<TagDrag>()?;
-    let copy = ui.input(|i| i.modifiers.command);
+    // Ctrl held at the release copies (the release event carries the keys held with it).
+    let copy = ui.input(|i| {
+        i.modifiers.command || i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: false, modifiers, .. } if modifiers.command))
+    });
     Some(Act::Dropped { from: drag.from, kind: drag.kind, copy, at })
 }
 

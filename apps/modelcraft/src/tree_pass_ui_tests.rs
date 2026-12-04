@@ -390,10 +390,8 @@ fn drag_node(h: &mut Harness<'static, ModelApp>, from: (Role, &str), to: (Role, 
         h.event(egui::Event::PointerMoved(start + (end - start) * (k as f32 / 8.0)));
         h.run();
     }
-    h.input_mut().modifiers = mods;
     h.event(egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: mods });
     settle(h);
-    h.input_mut().modifiers = Modifiers::NONE;
 }
 
 #[test]
