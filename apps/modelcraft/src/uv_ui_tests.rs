@@ -54,6 +54,15 @@ fn uv0(h: &mut Harness<'static, ModelApp>, id: modelcraft_engine::scene::ObjectI
     app.doc.eval.steps_output(&scene, id, usize::MAX).mesh.uv(0)
 }
 
+/// Opens a toolbar menu or popover by keyboard: focus its button, press Enter.
+fn open_menu(h: &mut Harness<'static, ModelApp>, name: &str) {
+    h.get_by_label(name).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+}
+
 fn steps(h: &Harness<'static, ModelApp>) -> Vec<StepOp> {
     let id = h.state().selection[0];
     h.state().doc.scene.get(id).unwrap().steps().iter().map(|s| s.op.clone()).collect()
@@ -85,12 +94,9 @@ fn the_editor_opens_by_keyboard_and_publishes_its_canvas_and_controls() {
     // The measures are text, not only colour.
     h.get_by_label_contains("Angle error: mean");
     h.get_by_label_contains("Islands: 6");
-    // Export UV Layout is kept in the toolbar's More menu.
-    h.get_by_label("More UV commands").click();
-    h.run();
-    h.get_by_label("Export UV Layout…");
-    h.key_press(Key::Escape);
-    h.run();
+    // Export UV Layout is kept in the toolbar's More menu: the bar always has one.
+    h.get_by_label("More UV commands");
+    assert!(h.query_by_label("Export UV Layout…").is_none(), "Export is in More, not on the bar");
     // Escape with nothing selected gives the keyboard back to the app; the pane stays.
     h.get_by_label_contains("UV canvas").focus();
     h.run();
@@ -465,8 +471,7 @@ fn projecting_packing_and_exporting_are_buttons_keys_and_menu_entries() {
     let mut h = editor("Plane");
     h.get_by_label("Pack UV Islands");
     // The projections are the toolbar's Project UVs menu.
-    h.get_by_label("Project UVs").click();
-    h.run();
+    open_menu(&mut h, "Project UVs");
     for name in ["Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Project UVs: From View"] {
         h.get_by_label(name);
     }
@@ -513,8 +518,7 @@ fn a_mesh_without_uvs_gets_them_from_a_projection() {
 fn the_angle_based_solver_is_a_menu_entry_and_a_choice_in_the_toolbar() {
     let mut h = editor("Sphere");
     // The solver is the menu beside Unwrap UVs, its choice shown beside its icon.
-    h.get_by_label("Unwrap solver").click();
-    h.run();
+    open_menu(&mut h, "Unwrap solver");
     h.get_by_role_and_label(Role::RadioButton, "Angle-based (ABF)");
     h.key_press(Key::Escape);
     h.run();
@@ -575,8 +579,7 @@ fn relax_straighten_and_stitch_are_buttons_and_menu_entries_that_make_history_st
 fn udim_tiles_polygon_group_unwrap_and_tile_numbers_are_controls_that_make_steps() {
     let mut h = editor("Cube");
     // The tile count is in the Pack Options popover.
-    h.get_by_label("Pack Options…").click();
-    h.run();
+    open_menu(&mut h, "Pack Options…");
     h.get_by_role_and_label(Role::SpinButton, "UDIM tiles");
     h.key_press(Key::Escape);
     h.run();
@@ -632,16 +635,14 @@ fn pack_options_projection_from_the_view_and_warnings_are_reachable() {
     let mut h = editor("Cube");
     // Visible labels are the accessible names (so the name starts with what is on the button).
     h.get_by_label("Pack Options…");
-    h.get_by_label("Project UVs").click();
-    h.run();
+    open_menu(&mut h, "Project UVs");
     for name in ["Project UVs: Planar", "Project UVs: Box", "Project UVs: Cylindrical", "Project UVs: Spherical", "Project UVs: From View"] {
         assert!(h.get_all_by_label(name).count() >= 1, "{name}");
     }
     h.key_press(Key::Escape);
     h.run();
     // The popover holds the pack options and a Pack Now button.
-    h.get_by_label("Pack Options…").click();
-    h.run();
+    open_menu(&mut h, "Pack Options…");
     h.get_by_role_and_label(Role::SpinButton, "Pack margin").set_value_accesskit(0.03);
     h.run();
     h.get_by_role_and_label(Role::ComboBox, "Pack rotation");

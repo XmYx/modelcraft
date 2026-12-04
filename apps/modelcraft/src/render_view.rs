@@ -741,7 +741,6 @@ fn small_field(ui: &mut egui::Ui, label: String, name_text: String, field: egui:
 /// in More.
 fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path::PathBuf>) {
     use crate::toolbar::Item;
-    let focus = std::mem::take(&mut app.render_view.focus_pending);
     let rendering = app.render_view.rendering();
     let has_image = app.render_view.image().is_some();
     let open_key = crate::keys::shortcut_text(app, crate::actions::Action::RenderView);
@@ -753,8 +752,18 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path
             crate::tlf!("Render the view again ({key} opens and closes the view)", key = open_key.clone())
         };
         let r = icon_button(ui, svg("sparkles"), tl!("Render"), tip, "render", None);
-        if focus {
+        // Opening the view puts the focus here; the request stands until the button has it (the
+        // dock may still be moving its tab to the front), for a few passes at most.
+        if app.render_view.focus_pending {
             r.request_focus();
+            let tries = egui::Id::unique("render-view-focus-tries");
+            let n: u8 = ui.data(|d| d.get_temp(tries)).unwrap_or(0);
+            if r.has_focus() || n >= 8 {
+                app.render_view.focus_pending = false;
+                ui.data_mut(|d| d.remove::<u8>(tries));
+            } else {
+                ui.data_mut(|d| d.insert_temp(tries, n + 1));
+            }
         }
         if r.clicked() {
             let ctx = ui.ctx().clone();
@@ -1053,8 +1062,11 @@ mod tests {
         h.key_press(Key::F9);
         h.step();
         h.step();
+        // The pane docks on the next pass and its Render button takes the focus on the one after.
+        h.step();
+        h.step();
         assert!(h.state().render_view.open);
-        // Focus moves into the window, onto its first control.
+        // Focus moves into the pane, onto its first control.
         assert!(h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused());
         for label in ["Width", "Height", "Samples", "Device"] {
             assert!(h.get_all_by_label(label).count() >= 1, "{label} has an accessible name");
