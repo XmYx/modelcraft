@@ -21,7 +21,10 @@ pub(crate) fn set_name(ui: &egui::Ui, resp: &egui::Response, name: impl Into<Str
 
 pub(crate) fn action_button(app: &mut ModelApp, ui: &mut egui::Ui, a: Action) {
     let ctx = ui.ctx().clone();
-    let b = egui::Button::new(a.label()).shortcut_text(a.shortcut_text(app));
+    // A command with no key gets no shortcut text: an empty one would end its accessible name
+    // with a space ("Project UVs: Planar ").
+    let keys = a.shortcut_text(app);
+    let b = if keys.is_empty() { egui::Button::new(a.label()) } else { egui::Button::new(a.label()).shortcut_text(keys) };
     if ui.add(b).clicked() {
         app.act(&ctx, a);
         ui.close();
@@ -816,6 +819,11 @@ impl KeyPaths {
 /// [`vec3_row`] with a key marker before each number, on a line under its label so the three
 /// numbers and their markers fit the panel.
 pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mut Vec3, speed: f32) -> Vec<egui::Response> {
+    vec3_row_unit(ui, label, paths, v, speed, "")
+}
+
+/// [`vec3_row_k`] with a unit after each value (the length unit, a degree sign).
+pub(crate) fn vec3_row_unit(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mut Vec3, speed: f32, suffix: &str) -> Vec<egui::Response> {
     let mut out = Vec::new();
     ui.vertical(|ui| {
         ui.label(RichText::new(label).color(theme::text_dim()));
@@ -828,7 +836,8 @@ pub(crate) fn vec3_row_k(ui: &mut egui::Ui, label: &str, paths: KeyPaths, v: &mu
                 let path = paths.path(i);
                 crate::key_marker::marker(ui, &path, &name);
                 ui.label(RichText::new(axis).color(c).small());
-                out.push(crate::formula_field::number(ui, &path, &name, val, speed, None, Some(54.0)));
+                let width = if suffix.is_empty() { 54.0 } else { 62.0 };
+                out.push(crate::formula_field::number_unit(ui, &path, &name, val, speed, None, Some(width), suffix));
             }
         });
     });
@@ -877,11 +886,11 @@ fn properties_body(app: &mut ModelApp, ui: &mut egui::Ui) {
             let mut euler = t.euler_degrees();
             let per = app.unit.per_metre();
             let mut shown = t.translation * per;
-            let pos = vec3_row_k(ui, &tl!("Position"), KeyPaths::Axes("translate"), &mut shown, 0.01);
+            let pos = vec3_row_unit(ui, &tl!("Position"), KeyPaths::Axes("translate"), &mut shown, 0.01, app.unit.suffix());
             if pos.iter().any(|r| r.changed()) {
                 t.translation = shown / per;
             }
-            let rot = vec3_row_k(ui, &tl!("Rotation"), KeyPaths::Axes("rotate"), &mut euler, 0.5);
+            let rot = vec3_row_unit(ui, &tl!("Rotation"), KeyPaths::Axes("rotate"), &mut euler, 0.5, "°");
             let scl = vec3_row_k(ui, &tl!("Scale"), KeyPaths::Axes("scale"), &mut t.scale, 0.01);
             t.set_euler_degrees(euler);
             let t = t.sanitized();
@@ -1680,6 +1689,11 @@ fn numeric(app: &mut ModelApp, ctx: &egui::Context) {
 }
 
 fn rename(app: &mut ModelApp, ctx: &egui::Context) {
+    // While the Scene panel shows, the name is edited in the object's row (`object_manager`);
+    // this window is for workspaces without one.
+    if app.objects.tree_pass + 1 >= ctx.cumulative_pass_nr() {
+        return;
+    }
     let Some((id, mut name)) = app.rename.take() else { return };
     let mut open = true;
     let mut done = false;

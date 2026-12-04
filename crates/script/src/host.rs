@@ -204,6 +204,7 @@ impl Shared {
             | Command::Duplicate { .. }
             | Command::Rename { .. }
             | Command::Reparent { .. }
+            | Command::PlaceInTree { .. }
             | Command::SetTransform { .. }
             | Command::SetVisible { .. }
             | Command::SetMaterial { .. }

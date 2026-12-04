@@ -289,6 +289,8 @@ mod properties_pages;
 #[cfg(test)]
 mod properties_pages_tests;
 #[cfg(test)]
+mod properties_pass_ui_tests;
+#[cfg(test)]
 mod quad_remesh_guides_ui_tests;
 mod quad_remesh_ui;
 #[cfg(test)]
@@ -435,6 +437,8 @@ mod stacked_layout_tests;
 mod stage_ui;
 #[cfg(test)]
 mod stage_ui_tests;
+mod tag_column;
+mod tag_views;
 #[cfg(test)]
 mod tags_ui_tests;
 #[cfg(test)]
@@ -464,7 +468,10 @@ mod tree_menu;
 #[cfg(test)]
 mod tree_menu_tests;
 #[cfg(test)]
+mod tree_pass_ui_tests;
+#[cfg(test)]
 mod tree_row_tests;
+mod tree_rows;
 #[cfg(test)]
 mod ui_pass_tests;
 #[cfg(test)]

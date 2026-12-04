@@ -49,6 +49,8 @@ fn pending_id(scope: &Scope, path: &str) -> Id {
 /// Numbers as egui reads them: whitespace is ignored and the minus may be the typographic one.
 fn parse_number(text: &str) -> Option<f64> {
     let t: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '\u{2212}' { '-' } else { c }).collect();
+    // A unit typed or shown after the number ("1.5 m", "90°", "50 %") is read past.
+    let t = t.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '°' | '%' | '"' | '\''));
     t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
@@ -82,8 +84,26 @@ fn commit_of(text: &str) -> Commit {
 /// attribute has one. `width` sizes it like the field it replaces. A formula edit never reports
 /// `changed`, so callers that preview drags leave it alone.
 pub(crate) fn number(ui: &mut Ui, path: &str, name: &str, value: &mut f32, speed: f32, range: Option<RangeInclusive<f32>>, width: Option<f32>) -> Response {
+    number_unit(ui, path, name, value, speed, range, width, "")
+}
+
+/// [`number`] with a unit shown after the value (" m", "°"); typed text parses with or without it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn number_unit(
+    ui: &mut Ui,
+    path: &str,
+    name: &str,
+    value: &mut f32,
+    speed: f32,
+    range: Option<RangeInclusive<f32>>,
+    width: Option<f32>,
+    suffix: &str,
+) -> Response {
     let drag = |ui: &mut Ui, value: &mut f32, parser: Option<&dyn Fn(&str) -> Option<f64>>| {
         let mut d = egui::DragValue::new(value).speed(speed).max_decimals(3);
+        if !suffix.is_empty() {
+            d = d.suffix(suffix);
+        }
         if let Some(r) = range.clone() {
             d = d.range(r);
         }
@@ -233,6 +253,19 @@ pub fn replace_with_value(app: &mut ModelApp, id: ObjectId, path: &str, value: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_parses_with_or_without_its_unit() {
+        assert_eq!(parse_number("1.5"), Some(1.5));
+        assert_eq!(parse_number("1.5 m"), Some(1.5));
+        assert_eq!(parse_number("12cm"), Some(12.0));
+        assert_eq!(parse_number("90°"), Some(90.0));
+        assert_eq!(parse_number("\u{2212}45 °"), Some(-45.0));
+        assert_eq!(parse_number("50 %"), Some(50.0));
+        assert_eq!(parse_number("2e3"), Some(2000.0));
+        assert_eq!(parse_number("m"), None);
+        assert_eq!(parse_number("inf"), None);
+    }
 
     #[test]
     fn typed_text_becomes_a_formula_a_number_or_an_error() {

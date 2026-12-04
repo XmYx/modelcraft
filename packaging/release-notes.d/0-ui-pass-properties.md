@@ -1,0 +1,1 @@
+- Properties: rows no longer run past the panel's edge; the Basic page also shows under All, as a first section you can open; a field's menu (and Ctrl+click on its key marker) resets the transform, visibility and material fields to their defaults; positions show the length unit and rotations a degree sign, and you can type a number with or without its unit.

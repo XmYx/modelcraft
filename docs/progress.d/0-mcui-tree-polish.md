@@ -1,0 +1,1 @@
+| 2026-12-04 | UI pass, scene tree polish: a tag's picture sits before its title in Properties, the Smoothing tag's number is labelled Angle, and the Add Tag button ends a selected row after everything it shows |

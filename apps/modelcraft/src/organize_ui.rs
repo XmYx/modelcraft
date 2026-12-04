@@ -139,12 +139,21 @@ fn org(app: &mut ModelApp, c: O) -> bool {
 /// "visible" switch changes: a matte, an object ID and the camera, reflection and shadow switches
 /// stay as they were. A tag left with nothing but defaults is removed.
 pub(crate) fn set_in_renders(app: &mut ModelApp, id: ObjectId, visible: bool) -> bool {
-    let Some(obj) = app.doc.scene.get(id) else { return false };
+    match in_renders_command(app, id, visible) {
+        Some(c) => app.run(c),
+        None => false,
+    }
+}
+
+/// The command [`set_in_renders`] runs, for a batch of many objects; `None` when there is nothing
+/// to change.
+pub(crate) fn in_renders_command(app: &ModelApp, id: ObjectId, visible: bool) -> Option<Command> {
+    let obj = app.doc.scene.get(id)?;
     let current = obj.tags.iter().find(|t| t.kind() == TagKind::Render).cloned();
     match Tag::render_with_visibility(current.as_ref(), visible) {
-        Some(tag) => org(app, O::SetTag { ids: vec![id], tag }),
-        None if current.is_some() => org(app, O::RemoveTag { ids: vec![id], kind: "render".into() }),
-        None => false,
+        Some(tag) => Some(Command::Organize(O::SetTag { ids: vec![id], tag })),
+        None if current.is_some() => Some(Command::Organize(O::RemoveTag { ids: vec![id], kind: "render".into() })),
+        None => None,
     }
 }
 
@@ -326,9 +335,19 @@ pub fn menu(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// The Organize section of Properties for the active object `id`.
 pub fn properties(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId) {
     let Some(obj) = app.doc.scene.get(id).cloned() else { return };
+    // The Object Tags section shows for an object with tags (or a tag just made active); without
+    // tags, Add Tag stays in Organization and the panel keeps its height.
+    let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
+    let tagged = !obj.tags.is_empty() || wanted;
+    if tagged {
+        tags(app, ui, id, &obj);
+        add_tag_menu(app, ui, id, &obj);
+    }
     egui::CollapsingHeader::new(tl!("Organization")).default_open(false).show(ui, |ui| {
         layer_row(app, ui, id, &obj);
-        tags(app, ui, id, &obj);
+        if !tagged {
+            add_tag_menu(app, ui, id, &obj);
+        }
         pivot(app, ui, id, &obj);
         user_attributes(app, ui, id, &obj);
         presets(app, ui, id);
@@ -375,114 +394,193 @@ pub(crate) fn layer_row(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj
     });
 }
 
-fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
-    ui.separator();
-    ui.label(RichText::new(tl!("Tags")).color(theme::text_dim()));
-    for tag in &obj.tags {
-        ui.horizontal_wrapped(|ui| {
-            match tag {
-                Tag::Display { mode } => {
-                    ui.label(tag_label(TagKind::Display));
-                    let r = ui.menu_button(mode_label(*mode), |ui| {
-                        for m in DisplayMode::ALL {
-                            if ui.radio(m == *mode, mode_label(m)).clicked() {
-                                org(app, O::SetTag { ids: targets(app, id), tag: Tag::Display { mode: m } });
-                                ui.close();
-                            }
-                        }
-                    });
-                    set_name(ui, &r.response, tl!("Display tag mode"));
-                }
-                Tag::Render { visible, camera, reflections, shadows, matte, object_id } => {
-                    ui.label(tag_label(TagKind::Render));
-                    // Each switch changes one field and keeps the others.
-                    let mut f = [*visible, *camera, *reflections, *shadows, *matte];
-                    let names = [tl!("Renders"), tl!("Seen by the Camera"), tl!("Seen in Reflections"), tl!("Casts Shadows"), tl!("Matte")];
-                    let mut changed = false;
-                    for (k, name) in names.iter().enumerate() {
-                        changed |= ui.checkbox(&mut f[k], name.clone()).changed();
-                    }
-                    let mut oid = *object_id;
-                    ui.label(tl!("Object ID"));
-                    let r = ui.add(egui::DragValue::new(&mut oid).range(0..=modelcraft_engine::scene::organize::MAX_OBJECT_ID));
-                    set_name(ui, &r, tl!("Object ID"));
-                    changed |= (r.changed() && !r.dragged()) || r.drag_stopped();
-                    if changed {
-                        let tag = Tag::Render { visible: f[0], camera: f[1], reflections: f[2], shadows: f[3], matte: f[4], object_id: oid };
-                        org(app, O::SetTag { ids: targets(app, id), tag });
-                    }
-                }
-                Tag::Selection { sets } => {
-                    ui.label(tag_label(TagKind::Selection));
-                    let mut restore: Option<StoredSelection> = None;
-                    let mut gone: Option<usize> = None;
-                    ui.vertical(|ui| {
-                        if sets.is_empty() {
-                            ui.label(
-                                RichText::new(tl!("No stored selections: select points, edges or faces and use Store Selection in Tag"))
-                                    .color(theme::text_dim())
-                                    .small(),
-                            );
-                        }
-                        for (k, s) in sets.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::tlf!("{name} ({n})", name = s.name, n = s.indices.len()));
-                                let r = ui.small_button(tl!("Select"));
-                                set_name(ui, &r, crate::tlf!("Select {name}", name = s.name));
-                                if r.clicked() {
-                                    restore = Some(s.clone());
-                                }
-                                let r = ui.small_button(tl!("Remove"));
-                                set_name(ui, &r, crate::tlf!("Remove {name}", name = s.name));
-                                if r.clicked() {
-                                    gone = Some(k);
-                                }
-                            });
-                        }
-                    });
-                    if let Some(s) = restore {
-                        restore_selection(app, id, &s);
-                    }
-                    if let Some(k) = gone {
-                        let kept: Vec<StoredSelection> = sets.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, s)| s.clone()).collect();
-                        org(app, O::SetTag { ids: vec![id], tag: Tag::Selection { sets: kept } });
-                    }
-                }
-                Tag::Smoothing { angle } => {
-                    ui.label(tag_label(TagKind::Smoothing));
-                    let mut a = *angle;
-                    let r = ui.add(egui::DragValue::new(&mut a).range(0.0..=modelcraft_engine::scene::organize::MAX_SMOOTHING_ANGLE).suffix("°").speed(0.5));
-                    set_name(ui, &r, tl!("Smoothing angle"));
-                    if (r.changed() && !r.dragged()) || r.drag_stopped() {
-                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Smoothing { angle: a } });
-                    }
-                }
-                Tag::Protection { position, rotation, scale } => {
-                    ui.label(tag_label(TagKind::Protection));
-                    for (name, value, set) in [(tl!("Position"), *position, 0), (tl!("Rotation"), *rotation, 1), (tl!("Scale"), *scale, 2)] {
-                        let mut v = value;
-                        let r = ui.checkbox(&mut v, name.clone());
-                        set_name(ui, &r, crate::tlf!("Protect {channel}", channel = name.to_lowercase()));
-                        if r.changed() {
-                            let mut p = [*position, *rotation, *scale];
-                            p[set] = v;
-                            org(app, O::SetTag { ids: targets(app, id), tag: Tag::Protection { position: p[0], rotation: p[1], scale: p[2] } });
-                        }
-                    }
-                }
-                Tag::LookAt { target, .. } => {
-                    let name = app.doc.scene.get(*target).map(|o| o.name.clone()).unwrap_or_default();
-                    ui.label(crate::tlf!("Looks at {name}", name = name));
-                }
-            }
-            let kind = tag.kind();
-            let r = ui.small_button("×");
-            set_name(ui, &r, crate::tlf!("Remove {tag} Tag", tag = tag_label(kind)));
-            if r.clicked() {
-                org(app, O::RemoveTag { ids: targets(app, id), kind: kind.id().into() });
-            }
-        });
+/// Gives `r` the focus when it is the first field of the active tag and Properties was asked to
+/// focus it (a click or Enter on the tag in the Scene panel).
+fn first_field(app: &mut ModelApp, id: ObjectId, kind: TagKind, r: &egui::Response) {
+    if app.objects.focus_tag_field && app.objects.active_tag == Some((id, kind)) {
+        r.request_focus();
+        r.scroll_to_me(Some(egui::Align::Center));
+        app.objects.focus_tag_field = false;
     }
+}
+
+/// The fields of one stored tag.
+fn tag_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, tag: &Tag) {
+    let kind = tag.kind();
+    ui.horizontal_wrapped(|ui| match tag {
+        Tag::Display { mode } => {
+            let r = ui.menu_button(mode_label(*mode), |ui| {
+                for m in DisplayMode::ALL {
+                    if ui.radio(m == *mode, mode_label(m)).clicked() {
+                        org(app, O::SetTag { ids: targets(app, id), tag: Tag::Display { mode: m } });
+                        ui.close();
+                    }
+                }
+            });
+            set_name(ui, &r.response, tl!("Display tag mode"));
+            first_field(app, id, kind, &r.response);
+        }
+        Tag::Render { visible, camera, reflections, shadows, matte, object_id } => {
+            // Each switch changes one field and keeps the others.
+            let mut f = [*visible, *camera, *reflections, *shadows, *matte];
+            let names = [tl!("Renders"), tl!("Seen by the Camera"), tl!("Seen in Reflections"), tl!("Casts Shadows"), tl!("Matte")];
+            let mut changed = false;
+            for (k, name) in names.iter().enumerate() {
+                let r = ui.checkbox(&mut f[k], name.clone());
+                if k == 0 {
+                    first_field(app, id, kind, &r);
+                }
+                changed |= r.changed();
+            }
+            let mut oid = *object_id;
+            ui.label(tl!("Object ID"));
+            let r = ui.add(egui::DragValue::new(&mut oid).range(0..=modelcraft_engine::scene::organize::MAX_OBJECT_ID));
+            set_name(ui, &r, tl!("Object ID"));
+            changed |= (r.changed() && !r.dragged()) || r.drag_stopped();
+            if changed {
+                let tag = Tag::Render { visible: f[0], camera: f[1], reflections: f[2], shadows: f[3], matte: f[4], object_id: oid };
+                org(app, O::SetTag { ids: targets(app, id), tag });
+            }
+        }
+        Tag::Selection { sets } => {
+            let mut restore: Option<StoredSelection> = None;
+            let mut gone: Option<usize> = None;
+            ui.vertical(|ui| {
+                if sets.is_empty() {
+                    ui.label(
+                        RichText::new(tl!("No stored selections: select points, edges or faces and use Store Selection in Tag"))
+                            .color(theme::text_dim())
+                            .small(),
+                    );
+                }
+                for (k, s) in sets.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::tlf!("{name} ({n})", name = s.name, n = s.indices.len()));
+                        let r = ui.small_button(tl!("Select"));
+                        set_name(ui, &r, crate::tlf!("Select {name}", name = s.name));
+                        if k == 0 {
+                            first_field(app, id, kind, &r);
+                        }
+                        if r.clicked() {
+                            restore = Some(s.clone());
+                        }
+                        let r = ui.small_button(tl!("Remove"));
+                        set_name(ui, &r, crate::tlf!("Remove {name}", name = s.name));
+                        if r.clicked() {
+                            gone = Some(k);
+                        }
+                    });
+                }
+            });
+            if let Some(s) = restore {
+                restore_selection(app, id, &s);
+            }
+            if let Some(k) = gone {
+                let kept: Vec<StoredSelection> = sets.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, s)| s.clone()).collect();
+                org(app, O::SetTag { ids: vec![id], tag: Tag::Selection { sets: kept } });
+            }
+        }
+        Tag::Smoothing { angle } => {
+            ui.label(tl!("Angle"));
+            let mut a = *angle;
+            let r = ui.add(egui::DragValue::new(&mut a).range(0.0..=modelcraft_engine::scene::organize::MAX_SMOOTHING_ANGLE).suffix("°").speed(0.5));
+            set_name(ui, &r, tl!("Smoothing angle"));
+            first_field(app, id, kind, &r);
+            if (r.changed() && !r.dragged()) || r.drag_stopped() {
+                org(app, O::SetTag { ids: targets(app, id), tag: Tag::Smoothing { angle: a } });
+            }
+        }
+        Tag::Protection { position, rotation, scale } => {
+            for (name, value, set) in [(tl!("Position"), *position, 0), (tl!("Rotation"), *rotation, 1), (tl!("Scale"), *scale, 2)] {
+                let mut v = value;
+                let r = ui.checkbox(&mut v, name.clone());
+                set_name(ui, &r, crate::tlf!("Protect {channel}", channel = name.to_lowercase()));
+                if set == 0 {
+                    first_field(app, id, kind, &r);
+                }
+                if r.changed() {
+                    let mut p = [*position, *rotation, *scale];
+                    p[set] = v;
+                    org(app, O::SetTag { ids: targets(app, id), tag: Tag::Protection { position: p[0], rotation: p[1], scale: p[2] } });
+                }
+            }
+        }
+        Tag::LookAt { target, constraint } => {
+            // The target picker: every other object.
+            let shown = app.doc.scene.get(*target).map(|o| o.name.clone()).unwrap_or_default();
+            ui.label(tl!("Looks at"));
+            let others: Vec<(ObjectId, String)> = app.doc.scene.objects().iter().filter(|o| o.id != id).map(|o| (o.id, o.name.clone())).collect();
+            let r = ui.menu_button(shown.clone(), |ui| {
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    for (other, name) in &others {
+                        if ui.radio(*other == *target, name).clicked() {
+                            org(app, O::SetTag { ids: vec![id], tag: Tag::LookAt { target: *other, constraint: 0 } });
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            set_name(ui, &r.response, crate::tlf!("Look At target: {name}", name = shown));
+            first_field(app, id, kind, &r.response);
+            let mut on = app.doc.scene.constraints.get(*constraint).is_none_or(|c| c.enabled);
+            let r = ui.checkbox(&mut on, tl!("Enabled"));
+            set_name(ui, &r, tl!("Look At enabled"));
+            if r.changed() {
+                crate::tag_column::apply(app, id, Some(kind), crate::tag_column::Act::Enable(on));
+            }
+        }
+    });
+}
+
+/// The Tags section: each stored tag as a block of its own, headed by its picture and the name
+/// the Scene panel gives it. The active tag's block is opened, ringed and scrolled to.
+fn tags(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
+    // Open, and opened again when a tag was just made active from the row.
+    let wanted = app.objects.focus_tag_field && app.objects.active_tag.is_some_and(|(at, _)| at == id);
+    let section = crate::theme::Section::new(tl!("Object Tags")).id_salt("tags-section").default_open(true);
+    let section = if wanted { section.open(Some(true)) } else { section };
+    section.show(ui, |ui| {
+        if obj.tags.is_empty() {
+            ui.label(
+                RichText::new(tl!("No tags. Add one here or with the plus at the end of the object's row in the Scene panel."))
+                    .color(theme::text_dim())
+                    .small(),
+            );
+        }
+        for tag in &obj.tags {
+            let kind = tag.kind();
+            let active = app.objects.active_tag == Some((id, kind));
+            // Room before the title for the tag's picture (an em and an en space, wider than it).
+            let title = format!("\u{2003}\u{2002}{}", crate::tag_column::name(kind));
+            let mut header = egui::CollapsingHeader::new(title).id_salt(("tag-block", kind.id())).default_open(true);
+            if active && app.objects.focus_tag_field {
+                header = header.open(Some(true));
+            }
+            let resp = header.show(ui, |ui| {
+                tag_fields(app, ui, id, tag);
+                let r = ui.small_button(crate::tlf!("Remove {tag} Tag", tag = tag_label(kind)));
+                set_name(ui, &r, crate::tlf!("Remove {tag} Tag", tag = tag_label(kind)));
+                if r.clicked() {
+                    org(app, O::RemoveTag { ids: targets(app, id), kind: kind.id().into() });
+                }
+            });
+            // Named apart from the row's tag part (an identical name would be two controls a
+            // screen reader cannot tell apart); the name starts with the visible label.
+            set_name(ui, &resp.header_response, crate::tlf!("{tag} settings", tag = crate::tag_column::name(kind)));
+            let head = resp.header_response.rect;
+            // The tag's picture before the title, after the open arrow, as the row shows it.
+            let at = head.left() + ui.spacing().icon_width + ui.spacing().icon_spacing;
+            let pic = egui::Rect::from_min_size(egui::pos2(at, head.center().y - 8.0), egui::vec2(16.0, 16.0));
+            crate::tag_column::glyph(app, ui.painter(), pic, tag, theme::text());
+            if active {
+                ui.painter().rect_stroke(head.expand(1.0), 3.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Inside);
+            }
+        }
+    });
+}
+
+/// The Add Tag menu of Properties: the kinds the object lacks.
+fn add_tag_menu(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, obj: &Object) {
     let r = ui.menu_button(tl!("Add Tag"), |ui| {
         for kind in TagKind::ALL {
             if obj.tags.iter().any(|t| t.kind() == kind) {
@@ -701,6 +799,35 @@ fn layer_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scen
     }
 }
 
+fn rgb(c: [f32; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// The layer's colour as a swatch button with a menu of the eight display colours. The Scene
+/// panel's rows show it as a stripe.
+fn layer_colour_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scene::DisplayLayer) {
+    let button = egui::Button::new("").fill(rgb(l.color)).min_size(egui::vec2(16.0, 16.0));
+    let (r, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        for (i, c) in crate::properties_pages::SWATCHES.iter().enumerate() {
+            let on = l.color == *c;
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, rgb(*c));
+                let r = ui.add(egui::Button::selectable(on, crate::properties_pages::swatch_name(i)));
+                set_name(ui, &r, crate::tlf!("Layer colour: {colour}", colour = crate::properties_pages::swatch_name(i)));
+                if r.clicked() {
+                    if !on {
+                        org(app, O::EditLayer { id: l.id, name: None, color: Some(*c), visible: None, render: None, locked: None });
+                    }
+                    ui.close();
+                }
+            });
+        }
+    });
+    set_name(ui, &r, crate::tlf!("Layer colour of {name}", name = l.name));
+    r.on_hover_text(tl!("Layer colour: shown as a stripe on the layer's rows in the Scene panel"));
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.organize.layers_open {
         return;
@@ -720,10 +847,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         for l in &layers {
             ui.horizontal(|ui| {
-                let c = l.color;
-                let swatch = egui::Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, swatch);
+                layer_colour_menu(app, ui, l);
                 let mut name = l.name.clone();
                 let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(110.0));
                 set_name(ui, &r, crate::tlf!("Layer name: {name}", name = l.name));
