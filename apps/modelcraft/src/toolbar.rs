@@ -400,4 +400,51 @@ mod tests {
         assert_eq!(fit(&[50.0, 50.0], &[0, 1], 4.0, 40.0, 114.0), 2);
         assert_eq!(fit(&[50.0, 50.0], &[0, 1], 4.0, 40.0, 113.0), 1);
     }
+
+    /// A menu item and a popover item of a strip open from the keyboard (focus, Enter) and by a
+    /// click, and their rows are named as drawn: the strip's menu control works for every bar.
+    #[test]
+    fn a_strips_menu_and_popover_open_by_keyboard_and_by_click() {
+        use egui::Key;
+        use egui_kittest::kittest::Queryable;
+        let ctx = egui::Context::default();
+        let app = crate::app::ModelApp::with_context(&ctx, crate::args::Cli::default());
+        let mut h = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(600.0, 300.0)).build_ui_state(
+            |ui, app: &mut crate::app::ModelApp| {
+                let icon = || craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("settings"));
+                let items = vec![
+                    super::Item::menu("t.menu", icon(), "Test menu".into(), "A menu".into(), |app, ui| {
+                        crate::panels::action_button(app, ui, crate::actions::Action::Uv(crate::uv_ui::UvAction::ProjectBox));
+                    }),
+                    super::Item::popover("t.popover", icon(), "Test popover".into(), "A popover".into(), |_, ui| {
+                        let _ = ui.button("Inside the popover");
+                    })
+                    .section(1),
+                ];
+                ui.horizontal(|ui| super::strip(app, ui, "toolbar-test", items));
+            },
+            app,
+        );
+        h.run();
+        for (button, row) in [("Test menu", "Project UVs: Box"), ("Test popover", "Inside the popover")] {
+            assert!(h.query_by_label(row).is_none(), "{row} shows only once opened");
+            h.get_by_label(button).focus();
+            h.run();
+            h.key_press(Key::Enter);
+            h.run();
+            h.run();
+            h.get_by_label(row);
+            h.key_press(Key::Escape);
+            h.run();
+            h.run();
+            assert!(h.query_by_label(row).is_none(), "Escape closes {button}");
+            h.get_by_label(button).click();
+            h.run();
+            h.run();
+            h.get_by_label(row);
+            h.key_press(Key::Escape);
+            h.run();
+            h.run();
+        }
+    }
 }

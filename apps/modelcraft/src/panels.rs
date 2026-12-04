@@ -21,7 +21,10 @@ pub(crate) fn set_name(ui: &egui::Ui, resp: &egui::Response, name: impl Into<Str
 
 pub(crate) fn action_button(app: &mut ModelApp, ui: &mut egui::Ui, a: Action) {
     let ctx = ui.ctx().clone();
-    let b = egui::Button::new(a.label()).shortcut_text(a.shortcut_text(app));
+    // A command with no key gets no shortcut text: an empty one would end its accessible name
+    // with a space ("Project UVs: Planar ").
+    let keys = a.shortcut_text(app);
+    let b = if keys.is_empty() { egui::Button::new(a.label()) } else { egui::Button::new(a.label()).shortcut_text(keys) };
     if ui.add(b).clicked() {
         app.act(&ctx, a);
         ui.close();
@@ -1667,6 +1670,11 @@ fn numeric(app: &mut ModelApp, ctx: &egui::Context) {
 }
 
 fn rename(app: &mut ModelApp, ctx: &egui::Context) {
+    // While the Scene panel shows, the name is edited in the object's row (`object_manager`);
+    // this window is for workspaces without one.
+    if app.objects.tree_pass + 1 >= ctx.cumulative_pass_nr() {
+        return;
+    }
     let Some((id, mut name)) = app.rename.take() else { return };
     let mut open = true;
     let mut done = false;
