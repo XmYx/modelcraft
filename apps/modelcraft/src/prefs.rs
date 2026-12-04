@@ -48,6 +48,8 @@ pub struct Prefs {
     pub asset_folders: Vec<String>,
     /// ModelCraft's own theme or mode over the suite's; `None` follows the suite.
     pub appearance: Option<craft_theme::AppChoice>,
+    /// The width of the node panes' inspector, in points.
+    pub node_inspector_width: f32,
 }
 
 impl Default for Prefs {
@@ -78,6 +80,7 @@ impl Default for Prefs {
             shortcuts: Default::default(),
             asset_folders: Vec::new(),
             appearance: None,
+            node_inspector_width: crate::node_panes::INSPECTOR_WIDTH,
         }
     }
 }
