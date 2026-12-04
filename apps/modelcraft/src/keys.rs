@@ -16,7 +16,7 @@ pub const CONTEXTS: [&str; 3] = ["Model", "Sculpt", "Paint"];
 pub fn context(ws: Workspace) -> &'static str {
     match ws {
         // The workspaces that edit the scene share the Model shortcuts.
-        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => "Model",
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes => "Model",
         Workspace::Sculpt => "Sculpt",
         Workspace::Paint => "Paint",
     }
