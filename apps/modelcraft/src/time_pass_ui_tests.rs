@@ -24,17 +24,21 @@ fn keyed_cube() -> Harness<'static, ModelApp> {
         assert!(h.state_mut().run(Command::Anim(AnimCommand::SetKey { id, path: "translate.x".into(), frame: Some(frame), value: Some(frame) })));
     }
     h.state_mut().doc.set_frame(5.0);
+    // The first curve opens the Animation panel on the next frame; start with it closed.
+    h.run();
     h.state_mut().anim.open = false;
     h.run();
     h
 }
 
+/// Focus the control and press `key`. It steps frames rather than running to rest, since a
+/// playing timeline never rests.
 fn press(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, key: Key) {
     h.get_by_role_and_label(role, name).focus();
-    h.run();
+    h.step();
     h.key_press(key);
-    h.run();
-    h.run();
+    h.step();
+    h.step();
 }
 
 /// Makes the bar's control named `name` reachable: on a bar too narrow for it, it is in the
@@ -224,11 +228,12 @@ fn a_narrow_bar_moves_the_range_into_more_and_keeps_the_transport() {
 fn the_play_shortcut_and_the_bar_agree() {
     let mut h = keyed_cube();
     h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
-    h.run();
+    h.step();
+    h.step();
     assert!(h.state().anim.playback.playing);
     h.get_by_role_and_label(Role::Button, "Pause");
     h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
-    h.run();
+    h.step();
     h.run();
     h.get_by_role_and_label(Role::Button, "Play");
 }
