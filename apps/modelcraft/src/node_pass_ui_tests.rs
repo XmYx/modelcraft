@@ -48,6 +48,18 @@ fn press_on(h: &mut Harness<'static, ModelApp>, role: Role, name: &str, k: Key) 
     press(h, k);
 }
 
+/// Put attribute nodes somewhere (the `place` command a drag sends).
+fn place_attr(h: &mut Harness<'static, ModelApp>, places: &[(u64, [f32; 2])]) {
+    use modelcraft_engine::attr_graph::GraphCommand;
+    assert!(h.state_mut().run(Command::AttrGraph(GraphCommand::Place { places: places.to_vec() })));
+    run(h);
+}
+
+/// Where an attribute node is saved.
+fn attr_pos(h: &Harness<'static, ModelApp>, id: u64) -> [f32; 2] {
+    h.state().doc.scene.attr_graph.node(id).and_then(|n| n.pos).expect("a saved place")
+}
+
 /// Add an attribute node from the browser (Shift+A on the canvas) by typing its name.
 fn add_attr_node(h: &mut Harness<'static, ModelApp>, name: &str) -> u64 {
     h.state_mut().attr_nodes.editor.focus(Part::Canvas);
@@ -129,7 +141,7 @@ fn the_toolbar_runs_its_commands_from_the_keyboard() {
     assert!(!h.state().attr_nodes.editor.wants_escape());
     // Frame All brings a far-away node into view.
     let n = add_attr_node(&mut h, "Number");
-    h.state_mut().attr_nodes.positions.insert(n, [4000.0, 3000.0]);
+    place_attr(&mut h, &[(n, [4000.0, 3000.0])]);
     run(&mut h);
     press_on(&mut h, Role::Button, "Frame All Nodes", Key::Enter);
     let e = &h.state().attr_nodes.editor;
@@ -377,8 +389,7 @@ fn arrange_tidy_snap_and_find_work_by_keyboard() {
     palette(&mut h, "Attribute Nodes");
     let a = add_attr_node(&mut h, "Number");
     let b = add_attr_node(&mut h, "Math");
-    h.state_mut().attr_nodes.positions.insert(a, [13.0, 40.0]);
-    h.state_mut().attr_nodes.positions.insert(b, [300.0, 210.0]);
+    place_attr(&mut h, &[(a, [13.0, 40.0]), (b, [300.0, 210.0])]);
     run(&mut h);
     // Both selected: Align Left from the palette puts them on one edge, in one step.
     h.state_mut().attr_nodes.editor.focus(Part::Canvas);
@@ -386,16 +397,16 @@ fn arrange_tidy_snap_and_find_work_by_keyboard() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     run(&mut h);
     palette(&mut h, "Align Left");
-    let p = &h.state().attr_nodes.positions;
-    assert_eq!(p[&a][0], p[&b][0], "{p:?}");
-    assert_eq!(p[&a][0], 13.0);
+    let (pa, pb) = (attr_pos(&h, a), attr_pos(&h, b));
+    assert_eq!(pa[0], pb[0], "{pa:?} {pb:?}");
+    assert_eq!(pa[0], 13.0);
     // Snap to Grid (its toolbar toggle, by keyboard): arrows move by the grid and land on it.
     press_on(&mut h, Role::Button, "Snap Nodes to Grid", Key::Space);
     assert!(h.state().node_panes.snap);
     h.state_mut().attr_nodes.editor.focus(Part::Node(a));
     run(&mut h);
     press(&mut h, Key::ArrowRight);
-    let x = h.state().attr_nodes.positions[&a][0];
+    let x = attr_pos(&h, a)[0];
     assert_eq!(x % crate::node_editor::GRID, 0.0, "{x} is on the grid");
     // Tidy lays them out in columns by link depth.
     palette(&mut h, "Tidy Nodes");
@@ -511,4 +522,77 @@ fn arrange_lines_up_and_spreads_boxes() {
     assert_eq!(d[&2], [50.0, 30.0]);
     assert_eq!(d[&3][0] + 5.0, (5.0 + 60.0) / 2.0);
     assert!(arrange(Arrange::Top, &[]).is_empty());
+}
+
+// ---------------------------------------------------------------- mute and saved places
+
+#[test]
+fn m_mutes_attribute_and_material_nodes_in_one_step() {
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Attribute Nodes");
+    let n = add_attr_node(&mut h, "Number");
+    let undo = h.state().doc.undo.len();
+    h.state_mut().attr_nodes.editor.focus(Part::Node(n));
+    run(&mut h);
+    press(&mut h, Key::M);
+    assert!(h.state().doc.scene.attr_graph.node(n).unwrap().muted);
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one step");
+    let d = description(&h, Role::Group, &format!("Number {n}, Number node"));
+    assert!(d.contains("muted"), "{d}");
+    // M again turns it back on; the node's menu says Unmute while it is muted.
+    press(&mut h, Key::M);
+    assert!(!h.state().doc.scene.attr_graph.node(n).unwrap().muted);
+    // Material: a noise node mutes; the surface cannot.
+    let cube = h.state().selection[0];
+    palette(&mut h, "Add Material Graph");
+    palette(&mut h, "Material Nodes");
+    h.state_mut().materials.canvas.focus(Part::Canvas);
+    run(&mut h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::A);
+    run(&mut h);
+    h.event(egui::Event::Text("Noise".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    let graph = |h: &Harness<'static, ModelApp>| h.state().doc.scene.get(cube).and_then(|o| o.material.graph.as_ref().map(|g| (**g).clone())).unwrap();
+    let (surface, noise) = (graph(&h).nodes[0].id, graph(&h).nodes[1].id);
+    h.state_mut().materials.canvas.focus(Part::Node(u64::from(noise)));
+    run(&mut h);
+    press(&mut h, Key::M);
+    assert!(graph(&h).get(noise).unwrap().muted);
+    h.state_mut().materials.canvas.focus(Part::Node(u64::from(surface)));
+    run(&mut h);
+    press(&mut h, Key::M);
+    assert!(!graph(&h).get(surface).unwrap().muted);
+    assert_eq!(h.state().materials.canvas.announcement, "Nothing here can be muted");
+}
+
+#[test]
+fn moved_nodes_keep_their_places_in_the_project() {
+    let mut h = harness();
+    run(&mut h);
+    let cube = h.state().selection[0];
+    // Scene Nodes: the arrows move the object's node and the place is saved on the object.
+    palette(&mut h, "Scene Nodes");
+    h.state_mut().scene_nodes.editor.focus(Part::Node(cube.0));
+    run(&mut h);
+    let undo = h.state().doc.undo.len();
+    press(&mut h, Key::ArrowRight);
+    let saved = h.state().doc.scene.get(cube).and_then(|o| o.node_pos).expect("saved on the object");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one step");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    run(&mut h);
+    assert_ne!(h.state().doc.scene.get(cube).and_then(|o| o.node_pos), Some(saved), "undo puts it back");
+    // Attribute Nodes: a node added from the browser is saved where it went; a move is saved too.
+    palette(&mut h, "Attribute Nodes");
+    let n = add_attr_node(&mut h, "Number");
+    let at = attr_pos(&h, n);
+    h.state_mut().attr_nodes.editor.focus(Part::Node(n));
+    run(&mut h);
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(attr_pos(&h, n), [at[0], at[1] + crate::node_editor::NUDGE]);
+    // The graph as saved and read back keeps the place.
+    let text = serde_json::to_string(&h.state().doc.scene.attr_graph).unwrap();
+    let back: modelcraft_engine::scene::attr_graph::AttrGraph = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.node(n).and_then(|x| x.pos), Some([at[0], at[1] + crate::node_editor::NUDGE]));
 }
