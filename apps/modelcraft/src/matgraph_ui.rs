@@ -1,11 +1,11 @@
 //! The material manager and node editor.
 //!
-//! The window has a **material strip** (every surface of the scene, with its colour; click one to
+//! The pane has a **material strip** (every surface of the scene, with its colour; click one to
 //! work on it, or copy the active one to the selection), and below it the **node editor** for the
 //! active object's material graph ([`modelcraft_matgraph`]), shown one of two ways:
 //! - **Canvas** (the default): the nodes on the shared node canvas ([`crate::node_editor`]),
 //!   joined by wires, linked by dragging or from the keyboard, added from the searchable node
-//!   browser (Shift+A); the selected node's card is above the canvas. Where a node sits is saved
+//!   browser (Shift+A); the selected node's card is in the inspector beside the canvas. Where a node sits is saved
 //!   in the graph and never changes what it makes.
 //! - **Cards**: a breadcrumb, a node picker with search, and one card per node with a thumbnail of
 //!   what it makes, its settings, and for each input a list to choose which node feeds it.
@@ -29,7 +29,7 @@ use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatAction {
-    /// The Material Nodes window.
+    /// Show the Material Nodes pane.
     Window,
     /// Give the selected object a material graph that starts from its material.
     AddGraph,
@@ -92,9 +92,9 @@ impl MatAction {
 pub fn act(app: &mut ModelApp, a: MatAction) {
     match a {
         MatAction::Window => {
-            app.materials.open = !app.materials.open;
+            crate::node_panes::show_pane(app, crate::node_panes::Host::Material);
             app.materials.focus_pending = app.materials.open;
-            // Read pictures afresh each time the window opens.
+            // Read pictures afresh each time the pane is shown.
             app.materials.images = None;
             app.materials.thumbs = None;
         }
@@ -133,9 +133,10 @@ fn apply_preset(app: &mut ModelApp, preset: MaterialPreset) {
     app.run(Command::Batch { label: Some(format!("Material preset: {}", preset.name())), commands });
 }
 
-/// The window's state.
+/// The pane's state.
 #[derive(Default)]
 pub struct MaterialUi {
+    /// Whether the pane is in the workspace's arrangement (kept by `crate::node_panes::sync`).
     pub open: bool,
     pub focus_pending: bool,
     had_focus: bool,
@@ -149,7 +150,7 @@ pub struct MaterialUi {
     thumbs: Option<Thumbs>,
     /// Picture paths being typed, per image node; one is applied when its box loses the focus.
     pub(crate) drafts: std::collections::HashMap<NodeId, String>,
-    /// Pictures read for thumbnails, kept while the window is open.
+    /// Pictures read for thumbnails, kept while the pane is shown.
     images: Option<FileImages>,
     /// How the graph is shown: on the node canvas (the default) or as a column of cards.
     pub view: MatView,
@@ -481,39 +482,25 @@ fn thumbnails(app: &mut ModelApp, ctx: &egui::Context, id: ObjectId, graph: &Gra
 pub fn escape(app: &mut ModelApp, ctx: &egui::Context) -> bool {
     let m = &mut app.materials;
     // Esc cancels a link being made or closes the node browser first.
-    if m.view == MatView::Canvas && m.canvas.wants_escape() {
+    if !m.open || (m.view == MatView::Canvas && m.canvas.wants_escape()) {
         return false;
     }
-    if m.open && m.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-        if m.picker {
-            m.picker = false;
-        } else {
-            m.open = false;
-            m.had_focus = false;
-        }
+    // Then it closes the card view's node picker; otherwise it stops in the pane, which stays.
+    if m.picker && m.had_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        m.picker = false;
         return true;
     }
-    false
+    crate::node_panes::escape(&mut m.had_focus, false, ctx)
 }
 
-pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
-    if !app.materials.open {
-        return;
-    }
-    let mut open = true;
-    egui::Window::new(tl!("Material Nodes")).id(egui::Id::unique("material-nodes")).open(&mut open).collapsible(false).default_size([720.0, 520.0]).show(
-        ctx,
-        |ui| {
-            strip(app, ui);
-            ui.separator();
-            editor(app, ui, ctx);
-            let layer = ui.layer_id();
-            app.materials.had_focus = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| r.layer_id == layer);
-        },
-    );
-    if !open {
-        app.materials.open = false;
-    }
+/// The pane's body: the material strip, then the graph in the chosen view.
+pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
+    let ctx = ui.ctx().clone();
+    strip(app, ui);
+    ui.separator();
+    editor(app, ui, &ctx);
+    app.materials.had_focus = crate::node_panes::focus_within(ui, area);
 }
 
 /// The material manager strip.
@@ -649,10 +636,23 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             if std::mem::take(&mut app.materials.focus_pending) {
                 app.materials.canvas.focus(Part::Canvas);
             }
-            // The selected node's card above the canvas: its settings and input lists.
-            match app.materials.selected.and_then(|n| g.get(n).cloned()) {
-                Some(node) => {
-                    egui::ScrollArea::vertical().id_salt("material-selected-card").max_height(ui.available_height() * 0.4).show(ui, |ui| {
+            let can_paste = !app.materials.clip.is_empty();
+            let (shown_nodes, shown_links) = {
+                let src = MatSource { graph: &g, can_paste };
+                (src.nodes(), src.links().len())
+            };
+            crate::node_panes::toolbar(app, ui, crate::node_panes::Host::Material, shown_nodes.len(), shown_links);
+            app.materials.canvas.selected = app.materials.selected.map(u64::from);
+            let chosen = app.materials.canvas.chosen();
+            // The inspector beside the canvas: the selected node's card (its settings and input
+            // lists), what several selected nodes share, or the graph's own facts.
+            crate::node_panes::inspector(app, ui, crate::node_panes::Host::Material, |app, ui| {
+                if chosen.len() > 1 {
+                    crate::node_panes::shared_facts(ui, &shown_nodes, &chosen);
+                    return;
+                }
+                match app.materials.selected.and_then(|n| g.get(n).cloned()) {
+                    Some(node) => {
                         card(
                             app,
                             ui,
@@ -661,15 +661,10 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                             &node,
                             &mut Pending { discrete: &mut discrete, error: &mut error, drags: &mut drags, remove: &mut remove },
                         );
-                    });
+                    }
+                    None => crate::node_panes::graph_facts(ui, g.nodes.len(), shown_links, g.groups.len()),
                 }
-                None => {
-                    ui.label(RichText::new(tl!("Select a node to change its settings. Shift+A adds a node.")).color(theme::text_dim()).small());
-                }
-            }
-            ui.separator();
-            app.materials.canvas.selected = app.materials.selected.map(u64::from);
-            let can_paste = !app.materials.clip.is_empty();
+            });
             let edits = app.materials.canvas.show(
                 ui,
                 "material-canvas",

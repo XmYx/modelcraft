@@ -284,7 +284,7 @@ impl AnimAction {
             AnimAction::LoopPlayback => tl!("Loop Playback"),
             AnimAction::CycleLoopMode => tl!("Cycle Playback Mode"),
             AnimAction::PlayBackwards => tl!("Play Backwards"),
-            AnimAction::Stop => tl!("Stop"),
+            AnimAction::Stop => tl!("Stop Playback"),
             AnimAction::Faster => tl!("Play Faster"),
             AnimAction::Slower => tl!("Play Slower"),
             AnimAction::EveryFrame => tl!("Play Every Frame"),
