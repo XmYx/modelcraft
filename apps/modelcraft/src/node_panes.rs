@@ -465,7 +465,8 @@ pub fn body(app: &mut ModelApp, ui: &mut egui::Ui, host: Host) {
 /// otherwise honour), and the key stops here, so it does not also clear the scene's selection.
 /// The pane stays.
 pub fn escape(had_focus: &mut bool, wants: bool, ctx: &egui::Context) -> bool {
-    if wants || !*had_focus {
+    // An open menu or popup in the pane (the material picker) takes Esc itself.
+    if wants || !*had_focus || egui::Popup::is_any_open(ctx) {
         return false;
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
