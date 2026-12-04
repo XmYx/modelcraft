@@ -324,34 +324,25 @@ runtime switches. The GPU's compiler reserves registers for all of that, so scen
 those features ran with far fewer threads in flight. The kernel is now compiled per scene with only
 the features it uses (WGSL constants beside the runtime switches). No feature is removed.
 
-GPU million paths per second, RTX 4090, best of two runs on the loaded machine (the regression's
-size):
+GPU million paths per second, RTX 4090. The regressed column is from the first run above. Before and
+fixed come from a final run on 2026-12-04 01:19–01:20: the two builds alternated, five runs each,
+and the table gives the median. The fixed build is PR #410 at `1b274569`. Before that run the GPU
+was at 3 % use, with no render or app on it apart from idle processes holding memory. Load average
+was 4–5, and each scene's five runs agree within about 10 %.
 
-| Scene | Before pass 4 (`6b8e9401`) | Regressed (`e771dde1`) |
-|---|---|---|
-| Cornell box, 1024², 256 spp | 390 | 63.6 |
-| Material row, 1280×720, 256 spp | 408 | 52.3 |
-| Dense sphere, 1280×720, 64 spp | 308 | 50.3 |
-| Material showcase, 960×540, 256 spp | 305 | 33.4 |
+| Scene | Before pass 4 (`6b8e9401`) | Regressed (`e771dde1`) | Fixed (#410) | Fixed against before |
+|---|---|---|---|---|
+| Cornell box, 1024², 256 spp | 312.5 | 63.6 | 278.1 | −11 % |
+| Material row, 1280×720, 256 spp | 235.8 | 52.3 | 224.1 | −5 % |
+| Dense sphere, 1280×720, 64 spp | 172.7 | 50.3 | 151.3 | −12 % |
+| Material showcase, 960×540, 256 spp | 150.7 | 33.4 | 148.0 | −2 % |
 
-The fix was measured again on 2026-12-04 with the machine otherwise idle and nothing else on the
-GPU: the median of five interleaved runs of each build, same commands, before `6b8e9401` against
-the fix `1b274569` (#410). The spread within each series is small. The GPU clocks were lower than in
-the runs above, so the absolute numbers are lower; compare the ratio.
-
-| Scene | Before pass 4 (M paths/s) | With the fix (M paths/s) | Change |
-|---|---|---|---|
-| Cornell box, 1024², 256 spp | 312.5 | 278.1 | −11 % |
-| Material row, 1280×720, 256 spp | 235.8 | 224.1 | −5 % |
-| Dense sphere, 1280×720, 64 spp | 172.7 | 151.3 | −12 % |
-| Material showcase, 960×540, 256 spp | 150.7 | 148.0 | −2 % |
-
-With the fix, the GPU is 2–12 % below before pass 4 on these scenes, which use none of the new
-features. The cost comes from what every scene still carries (light passes, adaptive sampling
-counts, ray cones for mip levels and a larger hit record), and it is largest on the
-traversal-heavy dense sphere. A tighter fix can follow after v0.1.0.
-
-Logs: `_ci-quick-20261204-005505-3501736.log` (raw runs in `_cache/perf-final.txt`).
+The absolute numbers of this final run are lower than the first run's for both builds alike (the
+card's clock state, or the idle processes on it), so compare within a column pair, not across runs.
+With the fix, GPU renders are 2–12 % slower than before pass 4. That gap is the cost of the
+features every scene now compiles in (light passes, adaptive sampling counts, ray cones for mip
+levels, a larger hit record), and it is largest on the traversal-heavy dense sphere and the Cornell
+box. A tighter fix can follow after v0.1.0.
 
 | Measurement (after only) | Command | Result |
 |---|---|---|
