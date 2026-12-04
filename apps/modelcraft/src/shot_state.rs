@@ -115,10 +115,10 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         // The overlay is a per-view option, not part of the saved layout.
         ShotState::IconPalettes => app.icon_palettes = true,
         ShotState::Statistics => app.views.iter_mut().for_each(|v| v.options.stats = true),
-        ShotState::SceneNodes => crate::scene_nodes_ui::toggle(app),
-        ShotState::AttributeNodes => crate::attr_nodes_ui::toggle(app),
-        // The window shows the selected object's material graph.
-        ShotState::MaterialNodes => app.act(ctx, Action::Material(crate::matgraph_ui::MatAction::Window)),
+        // The node editors are shown in the Nodes workspace, each with a node selected.
+        ShotState::SceneNodes => crate::node_panes::shot(app, crate::node_panes::Host::Scene),
+        ShotState::AttributeNodes => crate::node_panes::shot(app, crate::node_panes::Host::Attribute),
+        ShotState::MaterialNodes => crate::node_panes::shot(app, crate::node_panes::Host::Material),
         ShotState::Clips => {
             app.anim.open = true;
             app.anim.view = AnimView::Clips;
@@ -189,8 +189,23 @@ mod tests {
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");
-            let default = crate::dock::Layouts::default();
-            assert_eq!(app.layouts.to_saved(), default.to_saved(), "{s:?} leaves the saved layout alone");
+            // A node editor's state brings its tab to the front of the Nodes workspace; every other
+            // arrangement stays as it was.
+            let mut default = crate::dock::Layouts::default().to_saved();
+            let mut saved = app.layouts.to_saved();
+            if matches!(s, ShotState::SceneNodes | ShotState::AttributeNodes | ShotState::MaterialNodes) {
+                default.remove("nodes");
+                saved.remove("nodes");
+            }
+            // The Animation pane's states dock the pane in the workspace that is shown (opening
+            // the Animation panel is showing that pane); the other workspaces stay as they were.
+            if matches!(s, ShotState::Timeline | ShotState::CurveEditor | ShotState::Clips) {
+                let ws = crate::dock::key(app.workspace);
+                assert!(app.layouts.shown(app.workspace, crate::app::PanelId::Animation), "{s:?} docks the Animation pane");
+                default.remove(ws);
+                saved.remove(ws);
+            }
+            assert_eq!(saved, default, "{s:?} leaves the saved layout alone");
             // Let a started render end before the harness goes away.
             for _ in 0..1500 {
                 if !h.state().render_view.rendering() {

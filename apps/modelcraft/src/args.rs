@@ -9,7 +9,7 @@ FILE                       a .modelcraft project, or a .glb/.gltf/.obj/.stl/.ply
 Options:
   --demo model|sculpt|boolean-parts
                              open a built-in demo scene
-  --workspace model|sculpt|paint|uv|animate|groom
+  --workspace model|sculpt|paint|uv|animate|groom|nodes
                              start in this workspace
   --quad                     start with four views
   --uv-editor none|angle|area|stretch
@@ -53,6 +53,7 @@ pub enum StartWorkspace {
     Uv,
     Animate,
     Groom,
+    Nodes,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -125,6 +126,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Launch, String> {
                     "uv" => StartWorkspace::Uv,
                     "animate" => StartWorkspace::Animate,
                     "groom" => StartWorkspace::Groom,
+                    "nodes" => StartWorkspace::Nodes,
                     other => return Err(format!("unknown workspace {other:?}")),
                 })
             }

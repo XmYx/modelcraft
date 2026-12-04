@@ -27,6 +27,26 @@ pub struct State {
     pub drag: Option<(usize, f64)>,
 }
 
+/// Place the chosen clip again as a strip at the current frame.
+pub fn add_strip(app: &mut ModelApp) {
+    match app.clips.chosen {
+        Some(clip) => {
+            app.run(Command::Anim(AnimCommand::AddStrip { clip, start: None, speed: None, cycles: None }));
+        }
+        None => app.status = tl!("Make a clip first"),
+    }
+}
+
+/// Remove the chosen clip and its strips.
+pub fn remove_clip(app: &mut ModelApp) {
+    match app.clips.chosen {
+        Some(clip) => {
+            app.run(Command::Anim(AnimCommand::RemoveClip { clip }));
+        }
+        None => app.status = tl!("There is no clip to remove"),
+    }
+}
+
 /// Make a clip of the selected objects' keys under the typed name, or "Clip N".
 pub fn make_clip(app: &mut ModelApp) {
     let ids: Vec<_> = app.selection.iter().copied().filter(|id| app.doc.scene.anim.is_animated(*id)).collect();
@@ -97,9 +117,6 @@ pub fn view(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64, t1
     ui.horizontal_wrapped(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut app.clips.name).hint_text(tl!("Clip name")).desired_width(130.0));
         set_name(ui, &r, tl!("Clip name"));
-        if ui.button(tl!("Make Clip from Selection")).clicked() {
-            make_clip(app);
-        }
         let clips: Vec<(u32, String)> = app.doc.scene.anim.clips.clips.iter().map(|c| (c.id, c.name.clone())).collect();
         if app.clips.chosen.is_none_or(|c| !clips.iter().any(|(id, _)| *id == c)) {
             app.clips.chosen = clips.first().map(|(id, _)| *id);
@@ -118,12 +135,6 @@ pub fn view(app: &mut ModelApp, ui: &mut egui::Ui, x0: f32, x1: f32, t0: f64, t1
                 .response
                 .labelled_by(label.id);
             app.clips.chosen = Some(pick);
-            if ui.button(tl!("Add Strip at Current Frame")).clicked() {
-                app.run(Command::Anim(AnimCommand::AddStrip { clip: pick, start: None, speed: None, cycles: None }));
-            }
-            if ui.button(tl!("Remove Clip")).clicked() {
-                app.run(Command::Anim(AnimCommand::RemoveClip { clip: pick }));
-            }
         }
     });
     let strips: Vec<_> = app.doc.scene.anim.clips.strips.iter().take(MAX_ROWS).cloned().collect();

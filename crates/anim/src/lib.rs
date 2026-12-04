@@ -28,5 +28,5 @@ pub mod skeleton;
 pub mod skin;
 pub mod transfer;
 
-pub use clock::{LoopMode, Playback, TimeSettings};
+pub use clock::{LoopMode, Playback, SPEEDS, TimeSettings};
 pub use curve::{Curve, Extrapolation, Interp, Key, Tangent};

@@ -189,9 +189,9 @@ fn ray_plane(cam: &Camera, rect: Rect, at: Pos2, plane: (Vec3, Vec3)) -> Option<
 /// and the ground in the perspective view.
 fn pen_plane(preset: ViewPreset, anchor: Vec3) -> (Vec3, Vec3) {
     let normal = match preset {
-        ViewPreset::Front => Vec3::Z,
-        ViewPreset::Right => Vec3::X,
-        ViewPreset::Top | ViewPreset::Perspective => Vec3::Y,
+        ViewPreset::Front | ViewPreset::Back => Vec3::Z,
+        ViewPreset::Right | ViewPreset::Left => Vec3::X,
+        ViewPreset::Top | ViewPreset::Bottom | ViewPreset::Perspective => Vec3::Y,
     };
     (anchor, normal)
 }
