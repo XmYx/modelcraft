@@ -26,6 +26,9 @@ const RULE: f32 = 6.0;
 /// The side of an icon-only button before it has been drawn once.
 const ICON_SIDE: f32 = 28.0;
 
+/// The least side padding counted for a suite button's label in an estimate.
+const BUTTON_PAD: f32 = 12.0;
+
 type Draw<'a> = Box<dyn FnMut(&mut ModelApp, &mut egui::Ui) + 'a>;
 
 enum Kind<'a> {
@@ -135,7 +138,9 @@ impl<'a> Item<'a> {
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text = ui.painter().layout(a.label(), font, egui::Color32::WHITE, f32::INFINITY).size().x;
                 let icon = if crate::action_icons::icon(*a).is_some() { ui.spacing().icon_width + ui.spacing().icon_spacing } else { 0.0 };
-                text + icon + 2.0 * ui.spacing().button_padding.x
+                // The suite's button pads more than egui's; err on the wide side, so an item that
+                // does not fit goes to More rather than being drawn shortened.
+                text + icon + 2.0 * ui.spacing().button_padding.x.max(BUTTON_PAD)
             }
             Kind::Menu { value: Some(v), .. } if !vertical => {
                 let font = egui::TextStyle::Small.resolve(ui.style());
@@ -300,9 +305,22 @@ fn lay_out(app: &mut ModelApp, ui: &mut egui::Ui, salt: &'static str, items: Vec
             ui.separator();
         }
         last = Some(item.section);
-        let rect = ui.scope(|ui| item.show(app, ui, salt, index)).response.rect;
+        let estimate = item.estimate(ui, vertical);
+        let rect = ui
+            .scope(|ui| {
+                // Unlimited room while drawing: a button too long for what is left would shorten
+                // its label to fit, and that shortened width would then be remembered as if it fit.
+                if !vertical {
+                    ui.set_max_width(f32::from(u16::MAX));
+                }
+                item.show(app, ui, salt, index)
+            })
+            .response
+            .rect;
         let length = if vertical { rect.height() } else { rect.width() };
-        ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), length));
+        // Never remember less than the estimate: a shortened drawing must not make an item "fit".
+        let remembered = if matches!(item.kind, Kind::Action(_)) { length.max(estimate) } else { length };
+        ui.data_mut(|d| d.insert_temp(item.width_id(salt, vertical), remembered));
     }
     if hidden.is_empty() {
         return;

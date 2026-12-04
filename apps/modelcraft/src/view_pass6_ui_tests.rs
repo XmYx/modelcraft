@@ -61,3 +61,42 @@ fn disabled_modes_and_tools_never_look_chosen() {
     let n = h.get_by_role_and_label(Role::Button, &crate::tool_rail::mode_name(SelectMode::Object));
     assert_eq!(n.accesskit_node().toggled(), Some(Toggled::True));
 }
+
+/// The tool-options buttons of `ws` drawn on the bar (not in More): their names and rectangles.
+fn bar_buttons(h: &egui_kittest::Harness<'static, crate::app::ModelApp>, labels: &[String]) -> Vec<(String, egui::Rect)> {
+    h.query_all_by_role(Role::Button)
+        .filter_map(|n| {
+            let label = n.accesskit_node().label()?;
+            // The tool-options row sits under the toolbar, far above the time bar.
+            (labels.contains(&label) && n.rect().center().y < 200.0).then(|| (label, n.rect()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_tool_options_button_that_does_not_fit_goes_to_more_and_is_never_drawn_shortened() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    h.state_mut().set_workspace(Workspace::Animate);
+    let mut labels: Vec<String> = crate::create_menu::workspace_actions(Workspace::Animate).into_iter().map(|a| a.label()).collect();
+    labels.extend([Action::Subdivide, Action::AddCage, Action::Mirror(0), Action::Collapse, Action::TransformDialog].map(|a| a.label()));
+    let painter = egui::Painter::new(h.ctx.clone(), egui::LayerId::background(), egui::Rect::EVERYTHING);
+    let font = egui::TextStyle::Button.resolve(&h.ctx.global_style());
+    for width in [1500.0, 1100.0, 800.0] {
+        h.set_size(egui::vec2(width, 950.0));
+        for _ in 0..4 {
+            h.run();
+        }
+        let shown = bar_buttons(&h, &labels);
+        assert!(!shown.is_empty(), "{width}: some buttons on the bar");
+        for (label, rect) in &shown {
+            assert!(rect.max.x <= width + 0.5, "{width}: {label} ends at {} past the window", rect.max.x);
+            let text = painter.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x;
+            assert!(rect.width() >= text, "{width}: {label} is drawn shortened ({} < {text})", rect.width());
+        }
+        if shown.len() < labels.len() {
+            assert!(h.query_all_by_label("More").next().is_some(), "{width}: the rest are in More");
+        }
+    }
+}
