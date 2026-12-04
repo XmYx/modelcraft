@@ -111,6 +111,10 @@ pub enum OrganizeCommand {
     MakeUnique {
         ids: Vec<ObjectId>,
     },
+    /// Put objects' nodes where they sit in Scene Nodes (layout only).
+    PlaceNodes {
+        places: Vec<(ObjectId, [f32; 2])>,
+    },
 }
 
 fn yes() -> bool {
@@ -136,6 +140,7 @@ impl OrganizeCommand {
             OrganizeCommand::PivotToCenter { .. } => "Pivot to center",
             OrganizeCommand::Instance { .. } => "Instance",
             OrganizeCommand::MakeUnique { .. } => "Make unique",
+            OrganizeCommand::PlaceNodes { .. } => "Move scene nodes",
         }
         .into()
     }
@@ -390,6 +395,19 @@ pub fn apply(doc: &mut Document, cmd: &OrganizeCommand, out: &mut Outcome) -> Re
                 make_unique(doc, *id)?;
             }
         }
+        OrganizeCommand::PlaceNodes { places } => {
+            if places.is_empty() || places.len() > MAX_IDS {
+                return invalid("give 1 to the most objects' places");
+            }
+            for (id, _) in places {
+                need(doc, *id)?;
+            }
+            let m = modelcraft_scene::matgraph::MAX_POS;
+            for (id, p) in places {
+                let p = if p.iter().all(|v| v.is_finite()) { Some([p[0].clamp(-m, m), p[1].clamp(-m, m)]) } else { None };
+                doc.scene.set_node_pos(*id, p)?;
+            }
+        }
     }
     Ok(())
 }
@@ -496,4 +514,5 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("pivot_to_center", "Move pivots to the centre of the bounding boxes: ids"),
     ("instance", "Add instances that share the object's mesh: ids"),
     ("make_unique", "Turn instances into independent meshes: ids"),
+    ("place_nodes", "Put objects' nodes in Scene Nodes (layout only): places [[id, [x, y]]…]"),
 ];

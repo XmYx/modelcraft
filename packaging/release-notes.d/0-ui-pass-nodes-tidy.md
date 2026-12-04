@@ -1,0 +1,2 @@
+- Node editors gain tidy tools: snap to a grid, align and distribute the selection, Tidy Nodes lays a selection out in columns, Ctrl+F finds a node by name, and an overview in the corner shows the whole graph.
+- Give a node a colour or collapse it to its header (node menu or inspector), add notes to the canvas, and add reroute points to route long wires around nodes; Material and Attribute Nodes save all of these with the graph.

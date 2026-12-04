@@ -572,6 +572,7 @@ One command, `organize`, with the operation in `op`: `{"cmd":"organize","op":"se
 | `save_preset`, `apply_preset`, `remove_preset` | `from`, `name`, `parts`, `index`, `ids` |
 | `set_pivot`, `pivot_to_center` | `ids`, `pivot` (object space), `keep_in_place` (default true) |
 | `instance`, `make_unique` | `ids` |
+| `place_nodes` | `places`: `[id, [x, y]]` each: where objects' nodes sit in Scene Nodes (layout only, saved with the project) |
 
 A look-at tag is an aim constraint (+Z at the target) that the tag keeps in step. A protection tag
 makes `set_transform` refuse a change of the channels it names. Hidden layers hide their objects
@@ -621,7 +622,7 @@ greater_or_equal, equal, not_equal; a, b, then_value, else_value), `distance` (a
 three numbers each; inputs 0–2 are a, 3–5 are b; outputs X, Y, Z) and `vector_measure` (op length,
 dot; a, b). Operations: `add` (kind, node?), `remove` (id), `set` (id,
 node), `link` (from, output?, to, input?), `unlink` (to, input?), `group` (nodes, title?), `ungroup` (id), `set_group` (id, collapsed?,
-title?: groups only arrange the editor) and `paste` (nodes: a list of
+title?: groups only arrange the editor), `look` (id, colour?: 0 for none or 1–8, collapsed?), `mute` (id, muted: a muted node passes the input of the same number as each output through, its own number for it when nothing is linked, 0 when it has none; a muted driven node drives nothing), `place` (places: `[id, [x, y]]` each, where nodes sit in the editor), `note` (note: id (0 adds one), title, text, colour?, pos, size?; at most 64 notes of 2,000 characters), `remove_note` (id), `reroute` (to, input?, points: the points the wire into that input passes through, at most 16; empty for none) — these four only arrange the editor — and `paste` (nodes: a list of
 node settings, links?: `[from, output, to, input]` with indices into `nodes`; all are added in one
 step or none are). An input with no link uses the
 node's own number. Each driven node becomes one formula constraint named `Node graph <id>`, solved,
