@@ -100,10 +100,11 @@ pub enum PanelId {
     MaterialNodes,
     Animation,
     UvEditor,
+    RenderView,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 14] = [
+    pub const ALL: [PanelId; 15] = [
         PanelId::Tree,
         PanelId::Properties,
         PanelId::Brushes,
@@ -118,6 +119,7 @@ impl PanelId {
         PanelId::MaterialNodes,
         PanelId::Animation,
         PanelId::UvEditor,
+        PanelId::RenderView,
     ];
     pub fn label(self) -> String {
         match self {
@@ -135,6 +137,7 @@ impl PanelId {
             PanelId::MaterialNodes => tl!("Material Nodes"),
             PanelId::Animation => tl!("Animation"),
             PanelId::UvEditor => tl!("UV Editor"),
+            PanelId::RenderView => tl!("Render View"),
         }
     }
 }
@@ -1759,6 +1762,7 @@ impl ModelApp {
         crate::panels::status_bar(self, ui);
         crate::anim_ui::bottom_panel(self, ui);
         crate::uv_ui::sync_pane(self);
+        crate::render_view::sync_pane(self, ui.ctx());
         crate::create_menu::palettes(self, ui);
         crate::tool_rail::show(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::theme::panel())).show(ui, |ui| crate::dock::show(self, ui));

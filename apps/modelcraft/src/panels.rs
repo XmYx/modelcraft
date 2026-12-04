@@ -588,6 +588,7 @@ pub fn panel_body(app: &mut ModelApp, ui: &mut egui::Ui, p: PanelId) {
         PanelId::MaterialNodes => crate::node_panes::body(app, ui, crate::node_panes::Host::Material),
         PanelId::Animation => crate::anim_ui::pane(app, ui),
         PanelId::UvEditor => crate::uv_ui::pane(app, ui),
+        PanelId::RenderView => crate::render_view::pane(app, ui),
     }
 }
 
@@ -1488,7 +1489,7 @@ pub struct Palette {
 }
 
 pub fn dialogs(app: &mut ModelApp, ctx: &egui::Context) {
-    crate::render_view::show(app, ctx);
+    crate::render_view::update(app, ctx);
     crate::render_ui::show(app, ctx);
     crate::bake_ui::show(app, ctx);
     crate::node_panes::sync(app);
