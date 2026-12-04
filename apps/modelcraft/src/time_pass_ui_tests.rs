@@ -463,7 +463,7 @@ fn the_key_sheet_toolbar_shapes_snaps_and_frames_keys_by_keyboard() {
     // Frame All Keys fits the view to the keys; the layers strip and All Objects are toggles.
     press(&mut h, Role::Button, "Frame All Keys", Key::Enter);
     let (a, b) = h.state().anim.zoom.unwrap();
-    assert!(a <= 0.0 && b >= 10.0 && b < 30.0, "{a} {b}");
+    assert!(a <= 0.0 && (10.0..30.0).contains(&b), "{a} {b}");
     assert!(on(&h, "Animation Layers"));
     press(&mut h, Role::Button, "Animation Layers", Key::Enter);
     assert!(!h.state().anim.layers_open);
