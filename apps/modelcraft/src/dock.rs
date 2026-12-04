@@ -176,7 +176,7 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
 pub const WORKSPACES: [Workspace; 7] =
     [Workspace::Model, Workspace::Sculpt, Workspace::Paint, Workspace::Uv, Workspace::Animate, Workspace::Groom, Workspace::Nodes];
 
-fn key(ws: Workspace) -> &'static str {
+pub(crate) fn key(ws: Workspace) -> &'static str {
     match ws {
         Workspace::Model => "model",
         Workspace::Sculpt => "sculpt",

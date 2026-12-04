@@ -209,6 +209,14 @@ mod tests {
                 default.remove("nodes");
                 saved.remove("nodes");
             }
+            // The Animation pane's states dock the pane in the workspace that is shown (opening
+            // the Animation panel is showing that pane); the other workspaces stay as they were.
+            if matches!(s, ShotState::Timeline | ShotState::CurveEditor | ShotState::Clips) {
+                let ws = crate::dock::key(app.workspace);
+                assert!(app.layouts.shown(app.workspace, crate::app::PanelId::Animation), "{s:?} docks the Animation pane");
+                default.remove(ws);
+                saved.remove(ws);
+            }
             assert_eq!(saved, default, "{s:?} leaves the saved layout alone");
             // Let a started render end before the harness goes away.
             for _ in 0..1500 {
