@@ -36,7 +36,7 @@ enum Kind<'a> {
     Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool, disabled: Option<String> },
     /// An icon button that opens a menu the caller fills; a popover (fields, boxes) stays open
     /// until a click outside it.
-    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, draw: Draw<'a> },
+    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, disabled: Option<String>, draw: Draw<'a> },
     /// A control drawn by the caller (a number field, a slider, a checkbox). `width` is the
     /// room it is expected to take before it has been drawn once.
     Custom { key: &'static str, width: f32, draw: Draw<'a> },
@@ -62,13 +62,13 @@ impl<'a> Item<'a> {
 
     /// An icon button that opens a menu drawn by `draw`.
     pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, disabled: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// An icon button that opens a popover drawn by `draw`: it stays open while its fields and
     /// boxes are used, and closes on a click outside it or Escape.
     pub fn popover(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, disabled: None, draw: Box::new(draw) }, section: 0 }
     }
 
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
@@ -83,9 +83,10 @@ impl<'a> Item<'a> {
         self
     }
 
-    /// Disables a tool, with `reason` (when there is one) in its tooltip and description.
+    /// Disables a tool or a menu button, with `reason` (when there is one) in its tooltip and
+    /// description.
     pub fn disabled(mut self, reason: Option<String>) -> Self {
-        if let Kind::Tool { disabled, .. } = &mut self.kind {
+        if let Kind::Tool { disabled, .. } | Kind::Menu { disabled, .. } = &mut self.kind {
             *disabled = reason;
         }
         self
@@ -144,14 +145,14 @@ impl<'a> Item<'a> {
                     app.act(&ctx, *action);
                 }
             }
-            Kind::Menu { icon, name, tip, popover, draw, .. } => {
-                let out = craft_ui::buttons::IconButton::new(icon.clone())
-                    .label(name.clone())
-                    .tooltip(tip.clone())
-                    .popup(craft_ui::runtime::access::PopupKind::Menu)
-                    .popup_mark(craft_ui::buttons::PopupMark::Menu)
-                    .id_salt((salt, index))
-                    .show(ui);
+            Kind::Menu { icon, name, tip, popover, disabled, draw, .. } => {
+                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone());
+                button = match disabled {
+                    Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
+                    None => button.tooltip(tip.clone()),
+                };
+                let out =
+                    button.popup(craft_ui::runtime::access::PopupKind::Menu).popup_mark(craft_ui::buttons::PopupMark::Menu).id_salt((salt, index)).show(ui);
                 let mut popup = egui::Popup::menu(&out.response);
                 if *popover {
                     popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -176,6 +177,9 @@ impl<'a> Item<'a> {
                     app.act(&ctx, *action);
                     ui.close();
                 }
+            }
+            Kind::Menu { name, disabled: Some(reason), .. } => {
+                ui.add_enabled(false, egui::Button::new(name.clone())).on_disabled_hover_text(reason.clone());
             }
             Kind::Menu { name, draw, .. } => {
                 ui.menu_button(name.clone(), |ui| draw(app, ui));

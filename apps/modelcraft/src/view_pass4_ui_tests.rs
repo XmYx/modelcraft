@@ -145,3 +145,39 @@ fn the_snap_popover_holds_the_steps_geometry_snapping_and_measure() {
     press(&mut h, Role::Button, &crate::snap_ui::Op::Measure.label(), Key::Enter);
     assert!(h.state().snaps.measuring);
 }
+
+#[test]
+fn the_pivot_menu_is_disabled_with_its_reason_in_component_modes() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Cube");
+    assert!(!h.get_by_role_and_label(Role::Button, "Pivot").accesskit_node().is_disabled());
+    h.key_press(Key::Num4);
+    settle(&mut h);
+    let node = h.get_by_role_and_label(Role::Button, "Pivot");
+    let n = node.accesskit_node();
+    assert!(n.is_disabled(), "components turn around their centre");
+    assert!(n.description().is_some_and(|d| d.contains("centre of the selection")), "{:?}", n.description());
+    // Pressing it opens nothing.
+    press(&mut h, Role::Button, "Pivot", Key::Enter);
+    assert!(h.query_all_by_role_and_label(Role::RadioButton, &PivotMode::SelectionCentre.label()).next().is_none());
+}
+
+/// The keymap's conflict report over every context (the app scope and Model, Sculpt and Paint):
+/// none of the keys this pass added clashes with another command's.
+#[test]
+fn the_view_pass_keys_clash_with_nothing_in_any_context() {
+    use crate::actions::Action;
+    let km = crate::keys::keymap(Default::default());
+    let mut added: Vec<Action> =
+        vec![Action::ModeObject, Action::ModeVertex, Action::ModeEdge, Action::ModeFace, Action::ToggleComponentMode, Action::ToolTransform];
+    added.extend(crate::view_header::ViewCmd::all().into_iter().map(Action::ViewSetting));
+    for a in added {
+        let clashes: Vec<_> = km
+            .conflicts_with(&craft_keymap::CommandRef::from(a.id().as_str()))
+            .into_iter()
+            .filter(|c| c.kind == craft_keymap::keymap::ConflictKind::Clash)
+            .collect();
+        assert!(clashes.is_empty(), "{a:?} clashes: {clashes:?}");
+    }
+}
