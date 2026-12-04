@@ -12,11 +12,22 @@ use modelcraft_engine::{AnimCommand, Command};
 
 use crate::app::{ModelApp, Workspace};
 use crate::args::Cli;
-use crate::ui_tests::{harness, palette};
+use crate::ui_tests::palette;
+
+/// A window wide enough for the whole time bar (the view about 1450 points wide); the narrow
+/// tests make their own.
+fn wide() -> Harness<'static, ModelApp> {
+    let ctx = egui::Context::default();
+    let app = ModelApp::with_context(&ctx, Cli::default());
+    Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(2000.0, 1000.0))
+        .build_ui_state(|ui, app: &mut ModelApp| app.draw(ui), app)
+}
 
 /// A cube keyed at frames 0 and 10, selected, frame 5.
 fn keyed_cube() -> Harness<'static, ModelApp> {
-    let mut h = harness();
+    let mut h = wide();
     h.run();
     palette(&mut h, "Add Cube");
     let id = h.state().selection[0];
@@ -518,7 +529,8 @@ fn a_narrow_view_keeps_the_transport_the_time_and_auto_key_inside_it() {
     // Whatever left the bar is in More, by keyboard.
     if h.query_by_label("Add Marker").is_none() {
         press(&mut h, Role::Button, "More time controls", Key::Enter);
-        h.get_by_label("Add Marker");
+        // A menu row's name carries its shortcut.
+        h.get_by_label_contains("Add Marker");
     }
 }
 
