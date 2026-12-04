@@ -411,7 +411,7 @@ pub fn menu(app: &mut ModelApp, ui: &mut Ui) {
             if n == SHADES.len() + 2 {
                 ui.separator();
             }
-            crate::panels::action_button(app, ui, crate::actions::Action::View(c));
+            crate::panels::action_button(app, ui, crate::actions::Action::ViewSetting(c));
         }
     });
 }
@@ -557,7 +557,7 @@ pub fn header(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
         if fit.shading_buttons {
             for m in SHADES {
                 let on = app.views[i].options.display == Some(m);
-                let tip = crate::tool_rail::with_key(app, ViewCmd::Shade(m).label(), crate::actions::Action::View(ViewCmd::Shade(m)));
+                let tip = crate::tool_rail::with_key(app, ViewCmd::Shade(m).label(), crate::actions::Action::ViewSetting(ViewCmd::Shade(m)));
                 if icon(ui, (i, shade_key(m)), crate::glyphs::spec(shade_glyph(m)), of_view(&shade_label(m), &view), tip, on).clicked() {
                     app.active_view = i;
                     toggle_shade(app, i, m);
@@ -593,7 +593,7 @@ pub fn header(app: &mut ModelApp, ui: &mut Ui, i: usize, rect: Rect) {
         }
         let ortho = app.views[i].camera.projection == Projection::Orthographic;
         let glyph = if ortho { Glyph::Orthographic } else { Glyph::Perspective };
-        let tip = crate::tool_rail::with_key(app, ViewCmd::ToggleProjection.label(), crate::actions::Action::View(ViewCmd::ToggleProjection));
+        let tip = crate::tool_rail::with_key(app, ViewCmd::ToggleProjection.label(), crate::actions::Action::ViewSetting(ViewCmd::ToggleProjection));
         if icon(ui, (i, "projection"), crate::glyphs::spec(glyph), of_view(&tl!("Orthographic"), &view), tip, ortho).clicked() {
             app.active_view = i;
             toggle_projection(app, i);
