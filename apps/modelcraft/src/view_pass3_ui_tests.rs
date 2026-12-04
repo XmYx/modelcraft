@@ -22,7 +22,7 @@ fn view_rect(h: &Harness<'static, ModelApp>) -> Rect {
 }
 
 #[test]
-fn every_view_has_a_grid_in_its_own_plane_spaced_8_to_80_points() {
+fn every_view_has_a_grid_in_its_own_plane_spaced_24_to_240_points() {
     let mut h = harness();
     h.run();
     let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
