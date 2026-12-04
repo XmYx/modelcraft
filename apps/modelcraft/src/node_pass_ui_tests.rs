@@ -326,7 +326,8 @@ fn attribute_nodes_show_their_category_values_and_problems() {
     let math = format!("Math {m}, Math node");
     assert!(description(&h, Role::Group, &math).contains("Utilities"), "the category is in the description");
     // An unlinked input shows the value it takes, and says it carries a number.
-    let a = h.get_by_role_and_label(Role::Button, &format!("A input of Math {m}, not linked"));
+    let a_name = format!("A input of Math {m}, not linked");
+    let a = h.get_by_role_and_label(Role::Button, &a_name);
     assert_eq!(a.accesskit_node().value().as_deref(), Some("0"));
     assert_eq!(a.accesskit_node().description().as_deref(), Some("Number"));
     // A number node shows its number in its body.
