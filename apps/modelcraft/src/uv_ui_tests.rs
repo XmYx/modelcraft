@@ -107,10 +107,10 @@ fn the_editor_opens_by_keyboard_and_publishes_its_canvas_and_controls() {
     assert!(h.state().uv.open, "the pane stays");
     assert!(h.state().layouts.shown(h.state().workspace, crate::app::PanelId::UvEditor));
     assert!(!h.state().uv.had_focus, "the canvas let the focus go");
-    // Now the app's own keys work: 2 is the app's edge mode, not the UV editor's.
+    // Now the app's own keys work: 2 is the app's vertex mode, not the UV editor's edge mode.
     h.key_press(Key::Num2);
     h.run();
-    assert_eq!(h.state().mode, SelectMode::Edge);
+    assert_eq!(h.state().mode, SelectMode::Vertex);
     assert_eq!(h.state().uv.mode, UvSelect::Vertex);
 }
 

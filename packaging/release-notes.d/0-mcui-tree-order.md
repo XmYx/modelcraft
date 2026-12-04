@@ -1,0 +1,1 @@
+- Put objects in the order you want in the Scene panel: drop a row in the gap before or after another, or use Move Up, Move Down, Move Out and Move Under Previous (Alt with the arrow keys).
