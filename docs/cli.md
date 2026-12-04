@@ -71,6 +71,7 @@ Object ids are numbers (`info` prints them).
 | `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed) |
 | `rename` | `id`, `name` |
 | `reparent` | `id`, `parent` (null for top level) |
+| `place_in_tree` | `id`, `parent` (null for top level), `index` among the parent's children without the object (past the end: last) |
 | `set_transform` | `id`, `transform` {translation, rotation [x,y,z,w], scale} |
 | `set_visible` | `id`, `visible` |
 | `set_material` | `id`, `material` {base_color, metallic, roughness, linked?, emission?, emission_strength?, coat?, coat_roughness?, sheen?, transmission?, ior?, displacement? {on, scale, midlevel, max_level, edge_pixels}} |

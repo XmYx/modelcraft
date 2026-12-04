@@ -1986,6 +1986,22 @@ impl Scene {
         Ok(())
     }
 
+    /// Move an object under a new parent (`None`: the top level) at `index` among its new
+    /// siblings, counted without the object itself; an index past the last sibling puts it last.
+    /// Refuses cycles as [`Scene::reparent`] does.
+    pub fn place_in_tree(&mut self, id: ObjectId, parent: Option<ObjectId>, index: usize) -> Result<(), SceneError> {
+        self.reparent(id, parent)?;
+        // `reparent` left the object last; put it before the sibling now at `index`.
+        let siblings: Vec<ObjectId> = self.objects.iter().filter(|o| o.parent == parent && o.id != id).map(|o| o.id).collect();
+        let Some(before) = siblings.get(index).copied() else { return Ok(()) };
+        let (Some(from), Some(to)) = (self.index_of(id), self.index_of(before)) else { return Ok(()) };
+        let o = self.objects.remove(from);
+        let to = if from < to { to - 1 } else { to };
+        self.objects.insert(to.min(self.objects.len()), o);
+        self.reindex();
+        Ok(())
+    }
+
     /// Object → world matrix.
     pub fn world_matrix(&self, id: ObjectId) -> Mat4 {
         let mut m = Mat4::IDENTITY;

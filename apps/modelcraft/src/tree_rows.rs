@@ -197,6 +197,86 @@ pub fn reveal(app: &mut ModelApp, id: ObjectId) {
     }
 }
 
+/// Where a row dropped on another lands: before it, after it (as siblings), or under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Before,
+    After,
+    Under,
+}
+
+/// The spot under the pointer at height `y` over a row's `rect`: its top and bottom quarters are
+/// the gaps between rows.
+pub fn drop_spot(rect: egui::Rect, y: f32) -> Spot {
+    let edge = rect.height() * 0.25;
+    if y < rect.top() + edge {
+        Spot::Before
+    } else if y > rect.bottom() - edge {
+        Spot::After
+    } else {
+        Spot::Under
+    }
+}
+
+/// The drop mark: a line in the gap before or after the row, or a ring around it.
+pub fn drop_mark(ui: &egui::Ui, rect: egui::Rect, spot: Spot) {
+    let stroke = egui::Stroke::new(2.0, theme::accent());
+    let line = |y: f32| ui.painter().line_segment([egui::pos2(rect.left() - 4.0, y), egui::pos2(ui.max_rect().right(), y)], stroke);
+    match spot {
+        Spot::Before => line(rect.top() - 1.0),
+        Spot::After => line(rect.bottom() + 1.0),
+        Spot::Under => {
+            ui.painter().rect_stroke(rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
+        }
+    }
+}
+
+/// The siblings of `id` (the children of its parent, or the top-level objects), in tree order.
+fn siblings(app: &ModelApp, parent: Option<ObjectId>) -> Vec<ObjectId> {
+    match parent {
+        Some(p) => app.doc.scene.children(p),
+        None => app.doc.scene.roots(),
+    }
+}
+
+/// The command that drops `dragged` at `spot` of the row of `target`.
+pub fn place_command(app: &ModelApp, dragged: ObjectId, target: ObjectId, spot: Spot) -> Command {
+    if spot == Spot::Under {
+        return Command::PlaceInTree { id: dragged, parent: Some(target), index: usize::MAX };
+    }
+    let parent = app.doc.scene.get(target).and_then(|o| o.parent);
+    let others: Vec<ObjectId> = siblings(app, parent).into_iter().filter(|s| *s != dragged).collect();
+    let at = others.iter().position(|s| *s == target).unwrap_or(others.len());
+    let index = if spot == Spot::After { at + 1 } else { at };
+    Command::PlaceInTree { id: dragged, parent, index }
+}
+
+/// The command a tree move (Move Up, Down, Out, Under Previous) runs on `id`, or why it cannot.
+pub fn move_command(app: &ModelApp, id: ObjectId, op: crate::object_manager::Op) -> Result<Command, String> {
+    use crate::object_manager::Op;
+    let Some(o) = app.doc.scene.get(id) else { return Err(tl!("Select an object to move")) };
+    let parent = o.parent;
+    let sibs = siblings(app, parent);
+    let at = sibs.iter().position(|s| *s == id).unwrap_or(0);
+    match op {
+        Op::MoveUp if at == 0 => Err(crate::tlf!("{name} is already first", name = o.name)),
+        Op::MoveUp => Ok(Command::PlaceInTree { id, parent, index: at - 1 }),
+        Op::MoveDown if at + 1 >= sibs.len() => Err(crate::tlf!("{name} is already last", name = o.name)),
+        Op::MoveDown => Ok(Command::PlaceInTree { id, parent, index: at + 1 }),
+        Op::MoveOut => {
+            let Some(p) = parent else { return Err(crate::tlf!("{name} is already at the top level", name = o.name)) };
+            let grand = app.doc.scene.get(p).and_then(|q| q.parent);
+            let after = siblings(app, grand).iter().position(|s| *s == p).map_or(usize::MAX, |i| i + 1);
+            Ok(Command::PlaceInTree { id, parent: grand, index: after })
+        }
+        Op::MoveUnderPrevious => match at.checked_sub(1).and_then(|i| sibs.get(i)) {
+            Some(prev) => Ok(Command::PlaceInTree { id, parent: Some(*prev), index: usize::MAX }),
+            None => Err(crate::tlf!("{name} has no object before it to go under", name = o.name)),
+        },
+        _ => Err(String::new()),
+    }
+}
+
 /// The layer stripe at the start of a row: the layer's colour, or nothing off a layer.
 pub fn stripe(ui: &mut egui::Ui, layer: Option<[f32; 3]>) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(STRIPE, CELL), egui::Sense::hover());

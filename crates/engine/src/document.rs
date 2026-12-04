@@ -997,6 +997,7 @@ impl Document {
             }
             Command::Rename { id, .. }
             | Command::Reparent { id, .. }
+            | Command::PlaceInTree { id, .. }
             | Command::SetMaterial { id, .. }
             | Command::SetPrimitive { id, .. }
             | Command::SetCageLevels { id, .. }
@@ -1156,6 +1157,7 @@ impl Document {
                 self.scene.edit(*id)?.name = name.chars().take(256).collect();
             }
             Command::Reparent { id, parent } => self.scene.reparent(*id, *parent)?,
+            Command::PlaceInTree { id, parent, index } => self.scene.place_in_tree(*id, *parent, *index)?,
             Command::SetTransform { id, transform } => self.scene.edit(*id)?.transform = transform.sanitized(),
             Command::SetVisible { id, visible } => self.scene.edit(*id)?.visible = *visible,
             Command::SetMaterial { id, material } => {

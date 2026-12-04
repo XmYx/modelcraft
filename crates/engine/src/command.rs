@@ -164,6 +164,14 @@ pub enum Command {
         id: ObjectId,
         parent: Option<ObjectId>,
     },
+    /// Move an object under `parent` (`None`: the top level) at `index` among that parent's
+    /// children, counted without the object itself; past the last child puts it last. The scene
+    /// tree's drops between rows and its Move Up, Move Down, Move Out and Move Under Previous.
+    PlaceInTree {
+        id: ObjectId,
+        parent: Option<ObjectId>,
+        index: usize,
+    },
     SetTransform {
         id: ObjectId,
         transform: Transform,
@@ -653,6 +661,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("duplicate", "Duplicate an object and its children: id"),
     ("rename", "Rename an object: id, name"),
     ("reparent", "Move an object under parent (null: top level)"),
+    ("place_in_tree", "Move an object under parent (null: top level) at index among its children: id, parent, index"),
     ("set_transform", "Set translation, rotation (quaternion x,y,z,w) and scale: id, transform"),
     ("set_visible", "Show or hide an object: id, visible"),
     ("set_material", "Set base_color, metallic, roughness: id, material"),
@@ -789,6 +798,7 @@ impl Command {
             Command::Duplicate { .. } => "Duplicate".into(),
             Command::Rename { .. } => "Rename".into(),
             Command::Reparent { .. } => "Move in tree".into(),
+            Command::PlaceInTree { .. } => "Move in tree".into(),
             Command::SetTransform { .. } => "Transform".into(),
             Command::SetVisible { .. } => "Visibility".into(),
             Command::SetMaterial { .. } => "Material".into(),

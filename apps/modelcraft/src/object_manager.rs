@@ -18,9 +18,26 @@ pub enum Op {
     ToggleLock,
     ToggleTemplate,
     SaveSelectionSet,
+    MoveUp,
+    MoveDown,
+    MoveOut,
+    MoveUnderPrevious,
 }
 
-pub const ALL: &[Op] = &[Op::CopyAttributes, Op::PasteAttributes, Op::ToggleLock, Op::ToggleTemplate, Op::SaveSelectionSet];
+pub const ALL: &[Op] = &[
+    Op::CopyAttributes,
+    Op::PasteAttributes,
+    Op::ToggleLock,
+    Op::ToggleTemplate,
+    Op::SaveSelectionSet,
+    Op::MoveUp,
+    Op::MoveDown,
+    Op::MoveOut,
+    Op::MoveUnderPrevious,
+];
+
+/// The scene tree's keyboard moves, in the row menu's order.
+pub const MOVES: [Op; 4] = [Op::MoveUp, Op::MoveDown, Op::MoveOut, Op::MoveUnderPrevious];
 
 impl Op {
     pub fn label(self) -> String {
@@ -30,6 +47,10 @@ impl Op {
             Op::ToggleLock => tl!("Lock or Unlock"),
             Op::ToggleTemplate => tl!("Reference Only On or Off"),
             Op::SaveSelectionSet => tl!("Save Selection as Set"),
+            Op::MoveUp => tl!("Move Up"),
+            Op::MoveDown => tl!("Move Down"),
+            Op::MoveOut => tl!("Move Out"),
+            Op::MoveUnderPrevious => tl!("Move Under Previous"),
         }
     }
     pub fn id(self) -> &'static str {
@@ -39,7 +60,21 @@ impl Op {
             Op::ToggleLock => "edit.lock",
             Op::ToggleTemplate => "edit.template",
             Op::SaveSelectionSet => "select.save_set",
+            Op::MoveUp => "edit.tree_move_up",
+            Op::MoveDown => "edit.tree_move_down",
+            Op::MoveOut => "edit.tree_move_out",
+            Op::MoveUnderPrevious => "edit.tree_move_under_previous",
         }
+    }
+    /// Default key binding: the tree moves take Alt with the arrows.
+    pub fn default_binding(self) -> Option<&'static str> {
+        Some(match self {
+            Op::MoveUp => "Alt+ArrowUp",
+            Op::MoveDown => "Alt+ArrowDown",
+            Op::MoveOut => "Alt+ArrowLeft",
+            Op::MoveUnderPrevious => "Alt+ArrowRight",
+            _ => return None,
+        })
     }
 }
 
@@ -120,6 +155,21 @@ pub fn run(app: &mut ModelApp, op: Op) {
             } else {
                 let template = !all(|o| o.template);
                 app.run(Command::SetTemplate { ids: sel, template });
+            }
+        }
+        Op::MoveUp | Op::MoveDown | Op::MoveOut | Op::MoveUnderPrevious => {
+            let Some(id) = app.active() else {
+                app.status = tl!("Select an object to move");
+                return;
+            };
+            match crate::tree_rows::move_command(app, id, op) {
+                Ok(c) => {
+                    if app.run(c) {
+                        crate::tree_rows::reveal(app, id);
+                        app.tree_focus = Some(id);
+                    }
+                }
+                Err(why) => app.status = why,
             }
         }
         Op::SaveSelectionSet => {
@@ -399,6 +449,7 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut open_row: Option<(ObjectId, bool, bool)> = None;
     let mut copy_material: Option<(ObjectId, ObjectId)> = None;
     let mut reparent: Option<(ObjectId, Option<ObjectId>)> = None;
+    let mut place: Option<Command> = None;
     let mut toggle_constraint: Option<(u32, bool)> = None;
     for (index, row) in rows.iter().enumerate() {
         let id = &row.id;
@@ -472,16 +523,17 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
             {
                 copy_material = Some((m.0, *id));
             }
+            let spot = pointer.map(|p| crate::tree_rows::drop_spot(r.rect, p.y)).unwrap_or(crate::tree_rows::Spot::Under);
             if let Some(dragged) = r.dnd_release_payload::<ObjectId>()
                 && *dragged != *id
             {
-                reparent = Some((*dragged, Some(*id)));
+                place = Some(crate::tree_rows::place_command(app, *dragged, *id, spot));
             }
             if r.dnd_hover_payload::<MaterialDrag>().is_some_and(|m| m.0 != *id) {
                 ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
             }
             if r.dnd_hover_payload::<ObjectId>().is_some_and(|d| *d != *id) {
-                ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5, theme::accent()), egui::StrokeKind::Outside);
+                crate::tree_rows::drop_mark(ui, r.rect, spot);
             }
             if r.clicked() {
                 let mods = ui.input(|i| i.modifiers);
@@ -570,6 +622,14 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                         }
                     }
                 });
+                for op in MOVES {
+                    let chord = Action::Objects(op).shortcut_text(app);
+                    if ui.add(egui::Button::new(op.label()).shortcut_text(chord)).clicked() {
+                        app.select_only(*id);
+                        run(app, op);
+                        ui.close();
+                    }
+                }
                 if ui.button(if o.locked { tl!("Unlock") } else { tl!("Lock") }).clicked() {
                     press = Some(crate::tree_rows::Sweep { column: crate::tree_rows::Column::Locked, value: !o.locked, ids: vec![*id] });
                     ui.close();
@@ -685,6 +745,9 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     if let Some((id, parent)) = reparent {
         app.run(Command::Reparent { id, parent });
+    }
+    if let Some(c) = place {
+        app.run(c);
     }
     selection_sets(app, ui);
 }
