@@ -1059,8 +1059,7 @@ mod tests {
     }
 
     /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
-    /// The popover's own control `inside` tells that it opened; a pass or two may go by first while
-    /// a render publishes its passes.
+    /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
     fn open_popover(h: &mut Harness<'static, ModelApp>, name: &str) {
         h.get_by_label(name).focus();
         h.step();
@@ -1069,7 +1068,8 @@ mod tests {
         h.step();
     }
 
-    /// [`open_popover`], then wait (a bounded number of passes) for `inside` to show.
+    /// [`open_popover`], then wait (a bounded number of passes) for its control `inside` to show:
+    /// a pass or two may go by while a render publishes its passes.
     fn open_popover_with(h: &mut Harness<'static, ModelApp>, name: &str, inside: &str) {
         open_popover(h, name);
         for _ in 0..20 {
