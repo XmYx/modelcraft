@@ -265,7 +265,7 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
                 crate::action_icons::spec(Action::ToggleSnap).unwrap_or_else(|| craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("snap")));
             items.push(Item::tool(Action::ToggleSnap, snap, tl!("Snap"), snap_tip, app.snap).section(1).disabled(snap_off));
             let add = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("plus"));
-            items.push(Item::menu("add", add, tl!("Add"), tl!("Add an object"), add_menu).section(2));
+            items.push(Item::menu("add", add, tl!("Add Object"), tl!("Add an object"), add_menu).section(2));
             let room = (ui.available_width() - quad_w).max(0.0);
             ui.allocate_ui_with_layout(egui::vec2(room, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 crate::toolbar::strip(app, ui, "toolbar", items);
