@@ -142,6 +142,12 @@ pub enum AnimAction {
     CameraSequencer,
     LoopPlayback,
     CycleLoopMode,
+    PlayBackwards,
+    Stop,
+    Faster,
+    Slower,
+    EveryFrame,
+    SwitchTimeDisplay,
 }
 
 impl AnimAction {
@@ -175,6 +181,12 @@ impl AnimAction {
         AnimAction::CameraSequencer,
         AnimAction::LoopPlayback,
         AnimAction::CycleLoopMode,
+        AnimAction::PlayBackwards,
+        AnimAction::Stop,
+        AnimAction::Faster,
+        AnimAction::Slower,
+        AnimAction::EveryFrame,
+        AnimAction::SwitchTimeDisplay,
     ];
 
     pub fn label(self) -> String {
@@ -207,6 +219,12 @@ impl AnimAction {
             AnimAction::MakeClip => tl!("Make Clip from Selection"),
             AnimAction::LoopPlayback => tl!("Loop Playback"),
             AnimAction::CycleLoopMode => tl!("Cycle Playback Mode"),
+            AnimAction::PlayBackwards => tl!("Play Backwards"),
+            AnimAction::Stop => tl!("Stop Playback"),
+            AnimAction::Faster => tl!("Play Faster"),
+            AnimAction::Slower => tl!("Play Slower"),
+            AnimAction::EveryFrame => tl!("Play Every Frame"),
+            AnimAction::SwitchTimeDisplay => tl!("Switch Time Display"),
         }
     }
 
@@ -240,6 +258,12 @@ impl AnimAction {
             AnimAction::MakeClip => "anim.make_clip",
             AnimAction::LoopPlayback => "anim.loop",
             AnimAction::CycleLoopMode => "anim.cycle_loop_mode",
+            AnimAction::PlayBackwards => "anim.play_backwards",
+            AnimAction::Stop => "anim.stop",
+            AnimAction::Faster => "anim.faster",
+            AnimAction::Slower => "anim.slower",
+            AnimAction::EveryFrame => "anim.every_frame",
+            AnimAction::SwitchTimeDisplay => "anim.switch_time_display",
         }
     }
 
@@ -255,6 +279,11 @@ impl AnimAction {
             AnimAction::PrevKey => "Model: Alt+Comma",
             AnimAction::FirstFrame => "Model: Shift+Comma",
             AnimAction::LastFrame => "Model: Shift+Period",
+            AnimAction::PlayBackwards => "Cmd+Shift+Space",
+            AnimAction::Stop => "Model: Alt+Shift+S",
+            AnimAction::Faster => "Model: Alt+Shift+Period",
+            AnimAction::Slower => "Model: Alt+Shift+Comma",
+            AnimAction::SwitchTimeDisplay => "Model: Alt+Shift+T",
             AnimAction::DeleteKeys
             | AnimAction::MotionPaths
             | AnimAction::EulerFilter
@@ -272,7 +301,8 @@ impl AnimAction {
             | AnimAction::ClearPlaybackCache
             | AnimAction::CameraSequencer
             | AnimAction::LoopPlayback
-            | AnimAction::CycleLoopMode => return None,
+            | AnimAction::CycleLoopMode
+            | AnimAction::EveryFrame => return None,
         })
     }
 }
@@ -317,14 +347,56 @@ pub fn act(app: &mut ModelApp, a: AnimAction) {
             app.anim.open = !app.anim.open;
             app.status = if app.anim.open { tl!("Animation panel shown") } else { tl!("Animation panel hidden") };
         }
-        AnimAction::PlayPause => {
-            app.anim.playback.toggle();
+        AnimAction::PlayPause | AnimAction::PlayBackwards => {
+            let backwards = a == AnimAction::PlayBackwards;
+            let p = &mut app.anim.playback;
             app.anim.last_tick = None;
-            if app.anim.playback.playing && frame >= time.end && app.anim.playback.mode == LoopMode::Once {
-                app.doc.set_frame(time.start);
+            if p.playing && p.backwards() == backwards {
+                p.stop();
+                app.status = crate::tlf!("Paused at frame {frame}", frame = frame_text(frame));
+                return;
             }
+            if !p.playing {
+                p.start_from(frame);
+            }
+            if backwards {
+                p.play_backwards();
+            } else {
+                p.play();
+            }
+            // Playing once from the end it would stop at, start over from the other end.
+            if p.mode == LoopMode::Once {
+                if !backwards && frame >= time.end {
+                    app.doc.set_frame(time.start);
+                } else if backwards && frame <= time.start {
+                    app.doc.set_frame(time.end);
+                }
+            }
+            app.status = if backwards { tl!("Playing backwards") } else { tl!("Playing") };
+        }
+        AnimAction::Stop => {
+            app.anim.last_tick = None;
+            match app.anim.playback.stop_and_return() {
+                Some(back) => {
+                    app.doc.set_frame(back);
+                    app.status = crate::tlf!("Stopped; back at frame {frame}", frame = frame_text(app.doc.scene.anim.frame));
+                }
+                None => app.status = tl!("Stopped"),
+            }
+        }
+        AnimAction::Faster | AnimAction::Slower => {
+            app.anim.playback.step_speed(if a == AnimAction::Faster { 1 } else { -1 });
+            app.status = crate::tlf!("Playback speed {speed}", speed = crate::transport::speed_text(app.anim.playback.speed()));
+        }
+        AnimAction::EveryFrame => {
+            let p = &mut app.anim.playback;
+            p.every_frame = !p.every_frame;
             app.status =
-                if app.anim.playback.playing { tl!("Playing") } else { crate::tlf!("Paused at frame {frame}", frame = frame_text(app.doc.scene.anim.frame)) };
+                if p.every_frame { tl!("Playing every frame, however long each takes") } else { tl!("Playing in real time, skipping frames to keep up") };
+        }
+        AnimAction::SwitchTimeDisplay => {
+            let next = app.time_bar.prefs.time_display.next();
+            crate::transport::set_display(app, next);
         }
         AnimAction::KeyTransform => {
             if app.selection.is_empty() {
@@ -721,20 +793,13 @@ pub fn bottom_panel(app: &mut ModelApp, ui: &mut egui::Ui) {
     });
 }
 
-/// The panel's own row: keying by attribute, cached playback, animation layers, the views and
-/// their zoom, and sound. Playback, the frame, the range, the rate and Auto-Key are the
+/// The panel's own row: keying by attribute, animation layers, the views and their zoom, and
+/// sound. Playback, the frame, the range, the rate and Auto-Key are the
 /// transport's, under the view (`transport.rs`).
 fn options(app: &mut ModelApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         attribute_keying(app, ui);
         ui.separator();
-        let mut cached = app.anim.cached;
-        if ui.checkbox(&mut cached, tl!("Cached Playback")).changed() {
-            act(app, AnimAction::CachedPlayback);
-        }
-        if let Some(c) = app.doc.eval.playback_cache() {
-            ui.label(RichText::new(crate::tlf!("{count} cached, {mb} MB", count = c.len(), mb = c.used() / 1_048_576)).color(theme::text_dim()).small());
-        }
         layer_controls(app, ui);
         ui.separator();
         for (v, label) in [(AnimView::Sheet, tl!("Key Sheet")), (AnimView::Curves, tl!("Curve Editor")), (AnimView::Clips, tl!("Clips"))] {

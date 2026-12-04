@@ -1,0 +1,4 @@
+- Play Backwards and Stop Playback on the transport: Stop Playback returns to the frame playback started from, Pause leaves the playhead where it is.
+- A playback speed menu (¼×, ½×, 1×, 2×, 4×; Play Faster and Play Slower), and Every Frame, which shows every frame however long each takes. Sound plays at 1× forwards only.
+- The current time reads as frames, seconds or timecode: press the unit beside it or use Switch Time Display. You can type any of the three.
+- Cached Playback is in the transport's More menu, with how much it holds.

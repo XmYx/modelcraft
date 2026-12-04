@@ -1645,6 +1645,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-time"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-timeline"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
+dependencies = [
+ "craft-time",
+ "serde",
+ "web-time",
+]
+
+[[package]]
 name = "craft-tracked"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
@@ -3804,6 +3823,7 @@ dependencies = [
  "craft-settings",
  "craft-theme",
  "craft-theme-store",
+ "craft-timeline",
  "craft-ui",
  "craft-video",
  "craft-window",

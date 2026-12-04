@@ -1,12 +1,13 @@
 //! The transport: the one row of playback controls, drawn by the time bar under the view.
 //!
-//! Left to right: the transport buttons (Go to Start, Previous Key, Previous Frame, Play / Pause,
-//! Next Frame, Next Key, Go to End, Loop) with a button editor that hides the ones a user does not
-//! want, the current frame, the frame slider with a tick per key, the playback range, the frame
-//! rate and the playback mode, then Auto-Key (a record toggle: a ring while off, a red disc while
-//! on), Key Transform and the Animation panel's toggle. When the bar is too narrow, the playback
-//! mode, then the frame rate, then the range move into a More menu; the buttons, the current frame
-//! and Auto-Key never do.
+//! Left to right: the transport buttons (Go to Start, Previous Key, Previous Frame, Play
+//! Backwards, Play / Pause, Stop, Next Frame, Next Key, Go to End, Loop) with a button editor that
+//! hides the ones a user does not want, the current time (as frames, seconds or timecode), the
+//! frame slider with a tick per key, the playback range, the frame rate, then the playback mode,
+//! the speed and Every Frame, a More menu (cached playback, and whatever did not fit), then
+//! Auto-Key (a record toggle: a ring while off, a red disc while on), Key Transform and the
+//! Animation panel's toggle. When the bar is too narrow, the playback group, then the frame rate,
+//! then the range move into More; the buttons, the current time and Auto-Key never do.
 //!
 //! Every button is the suite's icon button (craft-ui `IconButton`) named by its command, with the
 //! command's shortcut in its tooltip and its on state (playing, looping, recording) as its
@@ -22,6 +23,10 @@ use modelcraft_engine::animation::LoopMode;
 use modelcraft_engine::{AnimCommand, Command};
 use serde::{Deserialize, Serialize};
 
+use craft_ui::primitives::IconSpec;
+use modelcraft_engine::animation::SPEEDS;
+use modelcraft_engine::animation::clock::MAX_FRAME;
+
 use crate::actions::Action;
 use crate::anim_ui::AnimAction;
 use crate::app::ModelApp;
@@ -36,6 +41,100 @@ const SLIDER_MIN: f32 = 100.0;
 pub struct TransportPrefs {
     /// The ids of the buttons left out of the row (the button editor).
     pub hidden: Vec<String>,
+    /// How the current time reads.
+    pub time_display: TimeDisplay,
+}
+
+/// How the current time reads: `24 F`, `1.00 s` or `00:00:01:00` at the scene's frame rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeDisplay {
+    #[default]
+    Frames,
+    Seconds,
+    Timecode,
+}
+
+impl TimeDisplay {
+    pub const ALL: [TimeDisplay; 3] = [TimeDisplay::Frames, TimeDisplay::Seconds, TimeDisplay::Timecode];
+
+    pub fn label(self) -> String {
+        match self {
+            TimeDisplay::Frames => tl!("Frames"),
+            TimeDisplay::Seconds => tl!("Seconds"),
+            TimeDisplay::Timecode => tl!("Timecode"),
+        }
+    }
+
+    /// The display after this one.
+    pub fn next(self) -> TimeDisplay {
+        match self {
+            TimeDisplay::Frames => TimeDisplay::Seconds,
+            TimeDisplay::Seconds => TimeDisplay::Timecode,
+            TimeDisplay::Timecode => TimeDisplay::Frames,
+        }
+    }
+}
+
+/// A usable frame rate (24 for a broken one).
+fn fps_of(fps: f64) -> f64 {
+    if fps.is_finite() && fps > 0.0 { fps } else { 24.0 }
+}
+
+fn timecode_format(fps: f64) -> craft_timeline::TimeFormat {
+    craft_timeline::TimeFormat::timecode(craft_timeline::rate::rate_from_f64(fps_of(fps))).display(craft_timeline::TimeDisplay::Timecode)
+}
+
+/// `frame` as text in display `d` at `fps`: `24 F`, `1.00 s` or `00:00:01:00` (the nearest frame).
+pub fn format_time(frame: f64, d: TimeDisplay, fps: f64) -> String {
+    let frame = if frame.is_finite() { frame.clamp(-MAX_FRAME, MAX_FRAME) } else { 0.0 };
+    match d {
+        TimeDisplay::Frames if (frame - frame.round()).abs() < 1e-6 => format!("{} F", frame.round() as i64),
+        TimeDisplay::Frames => format!("{frame:.2} F"),
+        TimeDisplay::Seconds => format!("{:.2} s", frame / fps_of(fps)),
+        TimeDisplay::Timecode => craft_timeline::timecode::format_timecode_frames(frame.round() as i64, timecode_format(fps).rate, false),
+    }
+}
+
+/// Typed time as a frame, in any of the three displays whatever `d` is: `01:00:02:03` or
+/// `0:2:03` is timecode, `1.5s` seconds, `36F` frames; a bare number is read in display `d`.
+/// `current` is the frame a relative timecode (`+10`) counts from. `None` for anything else.
+pub fn parse_time(text: &str, d: TimeDisplay, fps: f64, current: f64) -> Option<f64> {
+    let t = text.trim();
+    if t.is_empty() || t.len() > 64 {
+        return None;
+    }
+    let fps = fps_of(fps);
+    let timecode = |s: &str| {
+        let current = if current.is_finite() { current.clamp(-MAX_FRAME, MAX_FRAME).round() as i64 } else { 0 };
+        craft_timeline::timecode::parse_frames(s, &timecode_format(fps), current).ok().map(|f| f as f64)
+    };
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    let frame = if t.contains([':', ';']) {
+        timecode(t)?
+    } else if let Some(s) = t.strip_suffix(['s', 'S']) {
+        number(s)? * fps
+    } else if let Some(f) = t.strip_suffix(['F', 'f']) {
+        number(f)?
+    } else {
+        match d {
+            TimeDisplay::Frames => number(t)?,
+            TimeDisplay::Seconds => number(t)? * fps,
+            TimeDisplay::Timecode => timecode(t)?,
+        }
+    };
+    frame.is_finite().then(|| frame.clamp(-MAX_FRAME, MAX_FRAME))
+}
+
+/// A speed as the menu writes it: `¼×`, `½×`, `1×`, `2×`, `4×`.
+pub fn speed_text(s: f64) -> String {
+    if s == 0.25 {
+        "¼×".into()
+    } else if s == 0.5 {
+        "½×".into()
+    } else {
+        format!("{s}×")
+    }
 }
 
 impl TransportPrefs {
@@ -72,7 +171,9 @@ pub enum Button {
     GoToStart,
     PrevKey,
     PrevFrame,
+    PlayBackwards,
     PlayPause,
+    Stop,
     NextFrame,
     NextKey,
     GoToEnd,
@@ -81,8 +182,18 @@ pub enum Button {
 
 impl Button {
     /// The row, in order.
-    pub const ALL: &[Button] =
-        &[Button::GoToStart, Button::PrevKey, Button::PrevFrame, Button::PlayPause, Button::NextFrame, Button::NextKey, Button::GoToEnd, Button::Loop];
+    pub const ALL: &[Button] = &[
+        Button::GoToStart,
+        Button::PrevKey,
+        Button::PrevFrame,
+        Button::PlayBackwards,
+        Button::PlayPause,
+        Button::Stop,
+        Button::NextFrame,
+        Button::NextKey,
+        Button::GoToEnd,
+        Button::Loop,
+    ];
 
     /// The command the button runs.
     pub fn action(self) -> AnimAction {
@@ -90,7 +201,9 @@ impl Button {
             Button::GoToStart => AnimAction::FirstFrame,
             Button::PrevKey => AnimAction::PrevKey,
             Button::PrevFrame => AnimAction::PrevFrame,
+            Button::PlayBackwards => AnimAction::PlayBackwards,
             Button::PlayPause => AnimAction::PlayPause,
+            Button::Stop => AnimAction::Stop,
             Button::NextFrame => AnimAction::NextFrame,
             Button::NextKey => AnimAction::NextKey,
             Button::GoToEnd => AnimAction::LastFrame,
@@ -105,8 +218,9 @@ impl Button {
 
     /// The accessible name: the command's, except Play / Pause, which says what a press does.
     pub fn name(self, app: &ModelApp) -> String {
+        let p = &app.anim.playback;
         match self {
-            Button::PlayPause if app.anim.playback.playing => tl!("Pause"),
+            Button::PlayPause if p.playing && !p.backwards() => tl!("Pause"),
             Button::PlayPause => tl!("Play"),
             b => b.action().label(),
         }
@@ -114,17 +228,22 @@ impl Button {
 
     /// Whether the button shows its on look.
     fn on(self, app: &ModelApp) -> bool {
+        let p = &app.anim.playback;
         match self {
-            Button::PlayPause => app.anim.playback.playing,
+            Button::PlayPause => p.playing && !p.backwards(),
+            Button::PlayBackwards => p.playing && p.backwards(),
             Button::Loop => app.anim.playback.mode != LoopMode::Once,
             _ => false,
         }
     }
 
-    fn icon(self, app: &ModelApp) -> &'static str {
+    fn icon(self, app: &ModelApp) -> IconSpec<'static> {
+        let p = &app.anim.playback;
         match self {
-            Button::PlayPause if app.anim.playback.playing => "pause",
-            b => crate::action_icons::icon(Action::Anim(b.action())).unwrap_or("square"),
+            Button::PlayBackwards if p.playing && p.backwards() => svg("pause"),
+            Button::PlayBackwards => crate::glyphs::spec(crate::glyphs::Glyph::PlayBackwards),
+            Button::PlayPause if p.playing && !p.backwards() => svg("pause"),
+            b => svg(crate::action_icons::icon(Action::Anim(b.action())).unwrap_or("square")),
         }
     }
 }
@@ -135,11 +254,15 @@ fn tip(app: &ModelApp, a: AnimAction, name: &str) -> String {
     if chord.is_empty() { name.to_string() } else { format!("{name} ({chord})") }
 }
 
+/// An icon of the suite's set.
+fn svg(name: &'static str) -> IconSpec<'static> {
+    IconSpec::svg(craft_behavior::IconId::new(name))
+}
+
 /// The suite's icon button: `name` is its accessible name, `tip` its tooltip, `on` its selected
 /// look; `danger` draws it in the theme's danger colour.
-fn icon_button(ui: &mut egui::Ui, salt: &'static str, icon: &'static str, name: String, tip: String, on: bool, danger: bool) -> bool {
-    let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
-    let mut b = craft_ui::buttons::IconButton::new(spec).label(name).tooltip(tip).selected(on).id_salt(("transport", salt));
+fn icon_button(ui: &mut egui::Ui, salt: &'static str, icon: IconSpec<'static>, name: String, tip: String, on: bool, danger: bool) -> bool {
+    let mut b = craft_ui::buttons::IconButton::new(icon).label(name).tooltip(tip).selected(on).id_salt(("transport", salt));
     if danger {
         b = b.variant(craft_theme::Variant::look(craft_theme::Emphasis::Ghost, craft_theme::variant::Tone::Bad));
     }
@@ -185,7 +308,7 @@ impl Extra {
         match self {
             Extra::Range => 150.0,
             Extra::Rate => 70.0,
-            Extra::Mode => 110.0,
+            Extra::Mode => 240.0,
         }
     }
 
@@ -193,21 +316,17 @@ impl Extra {
         match self {
             Extra::Range => range_fields(app, ui),
             Extra::Rate => rate_field(app, ui),
-            Extra::Mode => mode_button(app, ui),
+            Extra::Mode => playback_group(app, ui),
         }
     }
 }
 
 /// Which of the optional groups fit beside the fixed ones in `room`. `fixed` is the width of
-/// everything that always shows, `widths` the optional groups' widths in [`Extra::ALL`] order,
-/// `more` the More button's width and `gap` the space between two groups. Every group shows
-/// when they all fit; otherwise the leading ones that fit beside the More button.
-pub(crate) fn fit_extras(fixed: f32, widths: [f32; 3], more: f32, gap: f32, room: f32) -> [bool; 3] {
-    let all: f32 = fixed + widths.iter().map(|w| w + gap).sum::<f32>();
-    if all <= room {
-        return [true; 3];
-    }
-    let mut left = room - fixed - more - gap;
+/// everything that always shows (the More button among it), `widths` the optional groups'
+/// widths in [`Extra::ALL`] order and `gap` the space between two groups: the leading ones
+/// that fit.
+pub(crate) fn fit_extras(fixed: f32, widths: [f32; 3], gap: f32, room: f32) -> [bool; 3] {
+    let mut left = room - fixed;
     let mut shown = [false; 3];
     for (i, w) in widths.iter().enumerate() {
         if *w + gap > left {
@@ -226,18 +345,17 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
     // The always-shown parts: buttons and their editor, the current frame, the slider at its
     // narrowest, the record group, and the rules between them.
     let record_w = known_width(ui, "record", 100.0);
-    let fixed = known_width(ui, "buttons", 260.0) + known_width(ui, "time", 80.0) + SLIDER_MIN + record_w + 4.0 * gap + 12.0;
-    let widths = Extra::ALL.map(|e| known_width(ui, e.key(), e.guess()));
     let more_w = known_width(ui, "more", 60.0);
-    let shown = fit_extras(fixed, widths, more_w, gap, room);
-    let all_shown = shown.iter().all(|s| *s);
+    let fixed = known_width(ui, "buttons", 330.0) + known_width(ui, "time", 130.0) + SLIDER_MIN + more_w + record_w + 5.0 * gap + 12.0;
+    let widths = Extra::ALL.map(|e| known_width(ui, e.key(), e.guess()));
+    let shown = fit_extras(fixed, widths, gap, room);
 
     group(app, ui, "buttons", buttons);
     ui.separator();
     group(app, ui, "time", frame_field);
     // The slider takes what the groups right of it leave.
     let extras: f32 = widths.iter().zip(shown).filter(|(_, s)| *s).map(|(w, _)| w + gap).sum();
-    let right = extras + if all_shown { 0.0 } else { more_w + gap } + record_w + 2.0 * gap + 6.0;
+    let right = extras + more_w + gap + record_w + 2.0 * gap + 6.0;
     let slider_w = (ui.available_width() - right).max(60.0);
     slider(app, ui, slider_w);
     for (e, s) in Extra::ALL.iter().zip(shown) {
@@ -245,19 +363,19 @@ pub fn bar(app: &mut ModelApp, ui: &mut egui::Ui) {
             group(app, ui, e.key(), |app, ui| e.draw(app, ui));
         }
     }
-    if !all_shown {
-        group(app, ui, "more", |app, ui| {
-            let r = ui.menu_button(tl!("More"), |ui| {
-                for (e, s) in Extra::ALL.iter().zip(shown) {
-                    if !s {
-                        ui.horizontal(|ui| e.draw(app, ui));
-                    }
+    group(app, ui, "more", |app, ui| {
+        let r = ui.menu_button(tl!("More"), |ui| {
+            for (e, s) in Extra::ALL.iter().zip(shown) {
+                if !s {
+                    ui.horizontal(|ui| e.draw(app, ui));
+                    ui.separator();
                 }
-            });
-            set_name(ui, &r.response, tl!("More time controls"));
-            r.response.on_hover_text(tl!("The range, frame rate and playback mode that do not fit on the bar"));
+            }
+            cache_entries(app, ui);
         });
-    }
+        set_name(ui, &r.response, tl!("More time controls"));
+        r.response.on_hover_text(tl!("Cached playback, and the time controls that do not fit on the bar"));
+    });
     ui.separator();
     group(app, ui, "record", record);
 }
@@ -271,7 +389,8 @@ fn buttons(app: &mut ModelApp, ui: &mut egui::Ui) {
         let a = b.action();
         let name = b.name(app);
         let tooltip = tip(app, a, &name);
-        if icon_button(ui, b.id(), b.icon(app), name, tooltip, b.on(app), false) {
+        let on = b.on(app);
+        if icon_button(ui, b.id(), b.icon(app), name, tooltip, on, false) {
             crate::anim_ui::act(app, a);
         }
     }
@@ -298,15 +417,69 @@ fn buttons(app: &mut ModelApp, ui: &mut egui::Ui) {
     editor.response.on_hover_text(tl!("Choose which buttons the transport shows"));
 }
 
-/// The current frame.
+/// The current time, in the chosen display, and the button that switches the display.
 fn frame_field(app: &mut ModelApp, ui: &mut egui::Ui) {
     let mut f = app.doc.scene.anim.frame;
-    let r = ui.add(egui::DragValue::new(&mut f).speed(0.25).max_decimals(2).suffix(" F"));
+    let (d, fps, current) = (app.time_bar.prefs.time_display, app.doc.scene.anim.time.fps, f);
+    let field =
+        egui::DragValue::new(&mut f).speed(0.25).custom_formatter(move |v, _| format_time(v, d, fps)).custom_parser(move |s| parse_time(s, d, fps, current));
+    let r = ui.add(field);
+    // The same name whatever the display: it is the frame the field moves.
     set_name(ui, &r, tl!("Current frame"));
+    let r = r.on_hover_text(tl!("The current time. Type frames (36F), seconds (1.5s) or timecode (00:00:01:12)."));
     if r.changed() && f.is_finite() {
         app.doc.set_frame(f);
     }
-    crate::context_menu::attach(ui, &r, |ui| crate::time_bar::menu(app, ui));
+    crate::context_menu::attach(ui, &r, |ui| {
+        display_entries(app, ui);
+        ui.separator();
+        crate::time_bar::menu(app, ui);
+    });
+    let unit = ui.add(egui::Button::new(egui::RichText::new(d.label()).small()).frame(false));
+    set_name(ui, &unit, crate::tlf!("{display}, time display", display = d.label()));
+    let a = AnimAction::SwitchTimeDisplay;
+    let unit = unit.on_hover_text(tip(app, a, &crate::tlf!("The time reads in {display}. Press for the next display.", display = d.label())));
+    if unit.clicked() {
+        crate::anim_ui::act(app, a);
+    }
+    crate::context_menu::attach(ui, &unit, |ui| display_entries(app, ui));
+}
+
+/// A choice of the three displays, for the context menus of the time field.
+fn display_entries(app: &mut ModelApp, ui: &mut egui::Ui) {
+    for d in TimeDisplay::ALL {
+        if ui.radio(app.time_bar.prefs.time_display == d, d.label()).clicked() {
+            set_display(app, d);
+            ui.close();
+        }
+    }
+}
+
+/// Show the current time in `d` and keep the choice.
+pub fn set_display(app: &mut ModelApp, d: TimeDisplay) {
+    app.time_bar.prefs.time_display = d;
+    app.store_prefs();
+    app.status = crate::tlf!("The current time reads in {display}", display = d.label());
+}
+
+/// Cached playback and its memory, in the More menu.
+fn cache_entries(app: &mut ModelApp, ui: &mut egui::Ui) {
+    let mut cached = app.anim.cached;
+    let size = match app.doc.eval.playback_cache() {
+        Some(c) => crate::tlf!("{count} cached, {mb} MB", count = c.len(), mb = c.used() / 1_048_576),
+        None => tl!("Nothing cached"),
+    };
+    let r = ui.checkbox(&mut cached, tl!("Cached Playback"));
+    let r = r.on_hover_text(crate::tlf!("Frames played once play back from memory until something changes ({size})", size = size.clone()));
+    if r.changed() {
+        crate::anim_ui::act(app, AnimAction::CachedPlayback);
+    }
+    if app.anim.cached {
+        ui.label(egui::RichText::new(size).small().color(crate::theme::text_dim()));
+    }
+    if ui.button(AnimAction::ClearPlaybackCache.label()).clicked() {
+        crate::anim_ui::act(app, AnimAction::ClearPlaybackCache);
+    }
 }
 
 /// The frame slider over the playback range, with a tick for every key of the selection.
@@ -372,6 +545,33 @@ pub fn mode_label(m: LoopMode) -> String {
     }
 }
 
+/// The playback mode, the speed and Every Frame.
+fn playback_group(app: &mut ModelApp, ui: &mut egui::Ui) {
+    mode_button(app, ui);
+    let speed = app.anim.playback.speed();
+    let text = speed_text(speed);
+    let r = ui.menu_button(text.clone(), |ui| {
+        for s in SPEEDS {
+            if ui.radio(speed == s, speed_text(s)).clicked() {
+                app.anim.playback.set_speed(s);
+                app.status = crate::tlf!("Playback speed {speed}", speed = speed_text(s));
+                ui.close();
+            }
+        }
+        ui.separator();
+        crate::context_menu::entries(app, ui, [Action::Anim(AnimAction::Faster), Action::Anim(AnimAction::Slower)]);
+    });
+    set_name(ui, &r.response, crate::tlf!("{speed}, playback speed", speed = text));
+    r.response.on_hover_text(tl!("Playback speed. Sound plays only at 1× forwards."));
+    let every = app.anim.playback.every_frame;
+    let a = AnimAction::EveryFrame;
+    let r = ui.add(egui::Button::selectable(every, tl!("Every Frame")));
+    let r = r.on_hover_text(tip(app, a, &tl!("Show every frame, one per screen update, however long it takes; off, playback keeps time and skips frames")));
+    if r.clicked() {
+        crate::anim_ui::act(app, a);
+    }
+}
+
 /// The playback mode: one button that cycles Play Once, Loop and Back and Forth.
 fn mode_button(app: &mut ModelApp, ui: &mut egui::Ui) {
     let label = mode_label(app.anim.playback.mode);
@@ -391,18 +591,18 @@ fn record(app: &mut ModelApp, ui: &mut egui::Ui) {
     // Never colour alone: the glyph changes shape too (a ring while off, a disc while on).
     let (icon, state) = if auto { ("circle_filled", tl!("Auto-Key is on: edits set keys")) } else { ("circle", tl!("Auto-Key is off")) };
     let tooltip = tip(app, a, &state);
-    if icon_button(ui, "auto-key", icon, tl!("Auto-Key"), tooltip, auto, auto) {
+    if icon_button(ui, "auto-key", svg(icon), tl!("Auto-Key"), tooltip, auto, auto) {
         crate::anim_ui::act(app, a);
     }
     let a = AnimAction::KeyTransform;
     let name = a.label();
     let tooltip = tip(app, a, &name);
-    if icon_button(ui, "key", "key_linear", name, tooltip, false, false) {
+    if icon_button(ui, "key", svg("key_linear"), name, tooltip, false, false) {
         crate::anim_ui::act(app, a);
     }
     let a = AnimAction::TogglePanel;
     let tooltip = tip(app, a, &tl!("Show the key sheet and the curve editor"));
-    if icon_button(ui, "panel", "panels_top_left", a.label(), tooltip, app.anim.open, false) {
+    if icon_button(ui, "panel", svg("panels_top_left"), a.label(), tooltip, app.anim.open, false) {
         crate::anim_ui::act(app, a);
     }
 }
@@ -412,24 +612,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_group_shows_when_the_bar_is_long_enough() {
-        // fixed 400 + (100 + 4) + (50 + 4) + (80 + 4) = 642.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 40.0, 4.0, 642.0), [true; 3]);
+    fn the_playback_group_leaves_first_then_the_rate_then_the_range() {
+        // fixed 400; (100 + 4) + (50 + 4) + (80 + 4) = 242.
+        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 642.0), [true; 3]);
+        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 641.0), [true, true, false]);
+        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 557.0), [true, false, false]);
+        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 503.0), [false, false, false]);
+        // A bar narrower than the fixed parts shows none.
+        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 4.0, 10.0), [false, false, false]);
     }
 
     #[test]
-    fn the_mode_leaves_first_then_the_rate_then_the_range() {
-        // Beside More (40 + 4): 400 + 44 + 104 + 54 = 602 keeps the range and the rate.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 40.0, 4.0, 641.0), [true, true, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 40.0, 4.0, 601.0), [true, false, false]);
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 40.0, 4.0, 547.0), [false, false, false]);
-        // A bar narrower than the fixed parts shows none and never a negative room.
-        assert_eq!(fit_extras(400.0, [100.0, 50.0, 80.0], 40.0, 4.0, 10.0), [false, false, false]);
+    fn time_reads_and_parses_in_every_display() {
+        assert_eq!(format_time(24.0, TimeDisplay::Frames, 24.0), "24 F");
+        assert_eq!(format_time(3.5, TimeDisplay::Frames, 24.0), "3.50 F");
+        assert_eq!(format_time(24.0, TimeDisplay::Seconds, 24.0), "1.00 s");
+        assert_eq!(format_time(36.0, TimeDisplay::Timecode, 24.0), "00:00:01:12");
+        assert_eq!(format_time(f64::NAN, TimeDisplay::Frames, f64::NAN), "0 F");
+        // Each display's text reads back, whatever the field shows.
+        for d in TimeDisplay::ALL {
+            assert_eq!(parse_time("00:00:01:12", d, 24.0, 0.0), Some(36.0));
+            assert_eq!(parse_time("1.5s", d, 24.0, 0.0), Some(36.0));
+            assert_eq!(parse_time("36 F", d, 24.0, 0.0), Some(36.0));
+            assert_eq!(parse_time(&format_time(48.0, d, 24.0), d, 24.0, 0.0), Some(48.0), "{d:?}");
+        }
+        // A bare number is read in the field's display.
+        assert_eq!(parse_time("2", TimeDisplay::Frames, 24.0, 0.0), Some(2.0));
+        assert_eq!(parse_time("2", TimeDisplay::Seconds, 24.0, 0.0), Some(48.0));
+        assert_eq!(parse_time("100", TimeDisplay::Timecode, 24.0, 0.0), Some(24.0), "bare digits are HHMMSSFF");
+        // Nonsense and huge input give nothing or stay in range.
+        for bad in ["", "abc", "1:x", "nan", "infs", &"9".repeat(80)] {
+            assert_eq!(parse_time(bad, TimeDisplay::Frames, 24.0, 0.0), None, "{bad:?}");
+        }
+        assert_eq!(parse_time("1e300", TimeDisplay::Frames, 24.0, 0.0), Some(MAX_FRAME));
+        assert_eq!(speed_text(0.25), "¼×");
+        assert_eq!(speed_text(2.0), "2×");
     }
 
     #[test]
     fn saved_hidden_buttons_are_cleaned() {
-        let p = TransportPrefs { hidden: vec!["anim.next_key".into(), "nonsense".into(), "anim.next_key".into(), "anim.loop".into()] }.cleaned();
+        let p = TransportPrefs { hidden: vec!["anim.next_key".into(), "nonsense".into(), "anim.next_key".into(), "anim.loop".into()], ..Default::default() }
+            .cleaned();
         assert_eq!(p.hidden, vec!["anim.next_key".to_string(), "anim.loop".to_string()]);
         assert!(!p.shows(Button::NextKey));
         assert!(p.shows(Button::PlayPause));

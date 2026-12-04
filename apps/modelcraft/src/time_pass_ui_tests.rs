@@ -237,3 +237,90 @@ fn the_play_shortcut_and_the_bar_agree() {
     h.run();
     h.get_by_role_and_label(Role::Button, "Play");
 }
+
+#[test]
+fn play_backwards_and_stop_return_to_where_playback_started() {
+    let mut h = keyed_cube();
+    assert!(!on(&h, "Play Backwards"));
+    press(&mut h, Role::Button, "Play Backwards", Key::Enter);
+    let p = h.state().anim.playback;
+    assert!(p.playing && p.backwards());
+    assert!(on(&h, "Play Backwards"), "playing backwards reads as on");
+    assert!(!on(&h, "Play"), "Play stays off and would play forwards");
+    // Wherever the playhead went, Stop goes back to frame 5; Pause would leave it.
+    h.state_mut().doc.set_frame(2.0);
+    press(&mut h, Role::Button, "Stop Playback", Key::Enter);
+    assert!(!h.state().anim.playback.playing);
+    assert_eq!(frame(&h), 5.0);
+    press(&mut h, Role::Button, "Play", Key::Enter);
+    assert!(!h.state().anim.playback.backwards(), "Play always plays forwards");
+    h.state_mut().doc.set_frame(9.0);
+    press(&mut h, Role::Button, "Pause", Key::Enter);
+    // Playback may have moved on a frame or two before the press; Pause keeps it there.
+    let paused = frame(&h);
+    assert!(paused >= 9.0, "Pause does not go back to where playback started: {paused}");
+    h.step();
+    h.step();
+    assert_eq!(frame(&h), paused, "Pause leaves the playhead where it is");
+    // The palette reaches the same commands (stepping: a playing timeline never rests).
+    for (text, playing) in [("Play Backwards", true), ("Stop Playback", false)] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+        h.step();
+        h.event(egui::Event::Text(text.to_string()));
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        h.step();
+        assert_eq!(h.state().anim.playback.playing, playing, "{text}");
+    }
+    assert!(h.state().anim.playback.backwards());
+    assert_eq!(frame(&h), paused, "Stop returns to where this playback started");
+}
+
+#[test]
+fn speed_and_every_frame_are_set_by_keyboard() {
+    let mut h = keyed_cube();
+    assert_eq!(h.state().anim.playback.speed(), 1.0);
+    let opened = reveal(&mut h, "1×, playback speed");
+    press(&mut h, Role::Button, "1×, playback speed", Key::Enter);
+    press(&mut h, Role::RadioButton, "2×", Key::Space);
+    assert_eq!(h.state().anim.playback.speed(), 2.0);
+    h.key_press(Key::Escape);
+    h.run();
+    if opened {
+        h.key_press(Key::Escape);
+        h.run();
+    }
+    palette(&mut h, "Play Slower");
+    palette(&mut h, "Play Slower");
+    assert_eq!(h.state().anim.playback.speed(), 0.5);
+    h.key_press_modifiers(Modifiers::ALT | Modifiers::SHIFT, Key::Period);
+    h.run();
+    assert_eq!(h.state().anim.playback.speed(), 1.0, "Alt+Shift+Period plays faster");
+    // Every Frame is a toggle with its state in the tree.
+    let opened = reveal(&mut h, "Every Frame");
+    press(&mut h, Role::Button, "Every Frame", Key::Enter);
+    assert!(h.state().anim.playback.every_frame);
+    if !opened {
+        assert!(on(&h, "Every Frame"));
+    }
+}
+
+#[test]
+fn the_time_reads_as_frames_seconds_or_timecode_and_keeps_its_name() {
+    let mut h = keyed_cube();
+    use crate::transport::TimeDisplay;
+    assert_eq!(h.state().time_bar.prefs.time_display, TimeDisplay::Frames);
+    press(&mut h, Role::Button, "Frames, time display", Key::Enter);
+    assert_eq!(h.state().time_bar.prefs.time_display, TimeDisplay::Seconds);
+    h.get_by_role_and_label(Role::Button, "Seconds, time display");
+    palette(&mut h, "Switch Time Display");
+    assert_eq!(h.state().time_bar.prefs.time_display, TimeDisplay::Timecode);
+    // Whatever it shows, the field is the current frame and takes a frame.
+    h.get_by_role_and_label(Role::SpinButton, "Current frame").set_value_accesskit(36.0);
+    h.run();
+    assert_eq!(frame(&h), 36.0);
+    h.key_press_modifiers(Modifiers::ALT | Modifiers::SHIFT, Key::T);
+    h.run();
+    assert_eq!(h.state().time_bar.prefs.time_display, TimeDisplay::Frames);
+}

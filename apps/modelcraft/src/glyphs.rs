@@ -40,11 +40,13 @@ pub enum Glyph {
     Zoom,
     /// The combined tool: move arrows inside a rotate ring, with scale ends.
     Transform,
+    /// Play Backwards: the play triangle pointing to the start (the set has no reversed play).
+    PlayBackwards,
 }
 
 /// Every glyph (the tests draw each one).
 #[cfg(test)]
-pub const ALL: [Glyph; 18] = [
+pub const ALL: [Glyph; 19] = [
     Glyph::Cube,
     Glyph::Sphere,
     Glyph::Cylinder,
@@ -63,6 +65,7 @@ pub const ALL: [Glyph; 18] = [
     Glyph::Pan,
     Glyph::Zoom,
     Glyph::Transform,
+    Glyph::PlayBackwards,
 ];
 
 impl Glyph {
@@ -87,6 +90,7 @@ impl Glyph {
             Glyph::Pan => &Glyph::Pan,
             Glyph::Zoom => &Glyph::Zoom,
             Glyph::Transform => &Glyph::Transform,
+            Glyph::PlayBackwards => &Glyph::PlayBackwards,
         }
     }
 }
@@ -260,6 +264,11 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([lens + vec2(rad, rad) * 0.72, pt(1.0, 1.0)], Stroke::new(2.0, c));
             p.line_segment([lens - vec2(rad * 0.5, 0.0), lens + vec2(rad * 0.5, 0.0)], s);
             p.line_segment([lens - vec2(0.0, rad * 0.5), lens + vec2(0.0, rad * 0.5)], s);
+        }
+        Glyph::PlayBackwards => {
+            // Filled, like the set's play glyph, in the middle of the square.
+            let q = r.shrink(r.width().min(r.height()) * 0.2);
+            p.add(egui::Shape::convex_polygon(vec![q.right_top(), q.left_center(), q.right_bottom()], c, Stroke::NONE));
         }
         Glyph::Transform => {
             p.circle_stroke(ctr, r.width() * 0.5, Stroke::new(1.0, c));
