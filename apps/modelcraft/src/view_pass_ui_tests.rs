@@ -71,8 +71,9 @@ fn every_workspace_shows_the_four_modes_and_the_transform_tools_on_the_toolbar_a
             }
         }
         for (_, a, _) in crate::tool_rail::TOOLS {
-            let n = first(&h, Role::Button, &a.label());
-            assert_eq!(n.accesskit_node().is_disabled(), sculpt, "{ws:?}: {} on the rail", a.label());
+            let label = a.label();
+            let n = first(&h, Role::Button, &label);
+            assert_eq!(n.accesskit_node().is_disabled(), sculpt, "{ws:?}: {label} on the rail");
         }
         first(&h, Role::Button, "Add");
         first(&h, Role::Button, "Snap");
