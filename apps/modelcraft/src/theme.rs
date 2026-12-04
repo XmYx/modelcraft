@@ -219,6 +219,37 @@ pub fn axis_z() -> Color32 {
     palette().axis_z
 }
 
+/// An axis colour for text (the X, Y and Z letters beside number fields): the same hue, made
+/// lighter on a dark panel or darker on a light one until it reads at 4.5:1 on the panel and its
+/// sunken surface.
+pub fn axis_text(c: Color32) -> Color32 {
+    let p = palette();
+    axis_text_on(c, &[p.panel, p.panel_deep])
+}
+
+/// [`axis_text`] against the fills `bgs`: mixed step by step toward white (dark fills) or black
+/// (light fills) until every fill gives 4.5:1, which white or black always reaches.
+pub fn axis_text_on(c: Color32, bgs: &[Color32]) -> Color32 {
+    let worst = |x: Color32| bgs.iter().map(|b| contrast(x, *b)).fold(f32::INFINITY, f32::min);
+    if worst(c) >= 4.5 {
+        return c;
+    }
+    let dark_fills = bgs.iter().map(|b| contrast(Color32::WHITE, *b)).fold(f32::INFINITY, f32::min)
+        >= bgs.iter().map(|b| contrast(Color32::BLACK, *b)).fold(f32::INFINITY, f32::min);
+    let to = if dark_fills { Color32::WHITE } else { Color32::BLACK };
+    let mix = |t: f32| {
+        let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round().clamp(0.0, 255.0) as u8;
+        Color32::from_rgb(m(c.r(), to.r()), m(c.g(), to.g()), m(c.b(), to.b()))
+    };
+    for k in 1..=40 {
+        let x = mix(k as f32 / 40.0);
+        if worst(x) >= 4.5 {
+            return x;
+        }
+    }
+    to
+}
+
 /// One theme colour as egui's.
 pub fn color(c: Rgba) -> Color32 {
     let [r, g, b, a] = c.0;
@@ -603,6 +634,28 @@ mod tests {
             let (tokens, d) = resolve(&Shown::suite_default(mode)).expect("built in");
             apply_style(&ctx, &tokens, d);
             assert_eq!(ctx.global_style().visuals.dark_mode, dark);
+        }
+    }
+
+    /// The X, Y and Z letters beside the transform and size fields read at 4.5:1 on the panel and
+    /// its sunken surface in both themes, keeping their hue.
+    #[test]
+    fn axis_letters_read_at_four_and_a_half_to_one_in_both_modes() {
+        for mode in [Mode::Dark, Mode::Light] {
+            let (p, _) = resolved(mode);
+            for (name, raw) in [("X", p.axis_x), ("Y", p.axis_y), ("Z", p.axis_z)] {
+                let shown = axis_text_on(raw, &[p.panel, p.panel_deep]);
+                for bg in [p.panel, p.panel_deep] {
+                    assert!(contrast(shown, bg) >= 4.5, "{mode:?} {name}: {shown:?} on {bg:?}: {}", contrast(shown, bg));
+                }
+                // The hue stays: the axis's own channel still leads.
+                let lead = |c: Color32| match name {
+                    "X" => c.r() >= c.g() && c.r() >= c.b(),
+                    "Y" => c.g() >= c.r() && c.g() >= c.b(),
+                    _ => c.b() >= c.r() && c.b() >= c.g(),
+                };
+                assert!(lead(shown), "{mode:?} {name}: {shown:?} keeps the axis's hue");
+            }
         }
     }
 

@@ -789,9 +789,9 @@ pub(crate) fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f32)
     ui.horizontal(|ui| {
         ui.add_sized([62.0, 18.0], egui::Label::new(RichText::new(label).color(theme::text_dim())));
         for (axis, c, val) in [
-            ("X", theme::readable(theme::axis_x()), &mut v.x),
-            ("Y", theme::readable(theme::axis_y()), &mut v.y),
-            ("Z", theme::readable(theme::axis_z()), &mut v.z),
+            ("X", theme::axis_text(theme::axis_x()), &mut v.x),
+            ("Y", theme::axis_text(theme::axis_y()), &mut v.y),
+            ("Z", theme::axis_text(theme::axis_z()), &mut v.z),
         ] {
             ui.label(RichText::new(axis).color(c).small());
             let r = ui.add_sized([58.0, 18.0], egui::DragValue::new(val).speed(speed).max_decimals(3));

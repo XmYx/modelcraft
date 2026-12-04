@@ -373,7 +373,14 @@ fn colour(ui: &mut egui::Ui, p: &mut State) {
     ui.painter().rect_stroke(swatch, 3.0, Stroke::new(1.0, theme::text_dim()), egui::StrokeKind::Inside);
     ui.horizontal_wrapped(|ui| {
         for (i, name) in [tl!("Red"), tl!("Green"), tl!("Blue"), tl!("Alpha")].into_iter().enumerate() {
-            // A label and its field wrap as a pair, so a name never ends a line alone.
+            // A label and its field wrap as a pair: when the pair does not fit what is left of
+            // the line, both start the next one.
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let text = ui.painter().layout_no_wrap(name.clone(), font, Color32::WHITE).size().x;
+            let pair = text + ui.spacing().item_spacing.x + ui.spacing().interact_size.x;
+            if ui.available_width() < pair && ui.cursor().min.x > ui.max_rect().left() + 1.0 {
+                ui.end_row();
+            }
             ui.horizontal(|ui| {
                 ui.label(name.clone());
                 let mut v = u32::from(p.rgba[i]);
