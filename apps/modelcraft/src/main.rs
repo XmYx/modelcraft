@@ -179,6 +179,7 @@ mod lattice_pick_ui_tests;
 mod light_link_ui_tests;
 #[cfg(test)]
 mod light_mc3_ui_tests;
+mod link_field;
 mod links_ui;
 #[cfg(test)]
 mod links_ui_tests;

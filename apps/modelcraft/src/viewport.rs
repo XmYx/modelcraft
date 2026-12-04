@@ -639,7 +639,8 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
         && let Some(at) = resp.interact_pointer_pos()
     {
         let cam = app.views[i].camera;
-        if !crate::snap_ui::measure_click(app, &cam, rect, at) {
+        // A link field picking an object takes the click (it leaves the selection alone).
+        if !crate::link_field::view_click(app, |app| click_select(app, i, rect, at, false)) && !crate::snap_ui::measure_click(app, &cam, rect, at) {
             click_select(app, i, rect, at, shift);
         }
     }

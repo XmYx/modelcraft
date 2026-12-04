@@ -241,3 +241,4 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Colour, Brush, Paint and Fill, Materials on Surface, Texture Layers, Projection (Paint panel sections); Recent (colours) | the reference painting apps' colour and brush palettes | Generic words | Use |
 | Reset to Default (field menu) | the reference apps' reset-attribute commands | Generic words | Use |
 | Search preferences; the Preferences categories (Interface, Appearance, Units, Display, Snapping and brushes, Quick Bar, Radial Menus) | the reference apps' preference category trees | Generic words | Use |
+| Pick (in the View), Clear (object link fields) | the reference apps' link-field pick and clear buttons | Generic words | Use |

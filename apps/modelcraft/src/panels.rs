@@ -279,7 +279,7 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
 }
 
 /// The toolbar's Add menu: primitives, the Smooth Cage, deformers and cloners.
-fn add_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
+pub(crate) fn add_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     for p in PRIMITIVES {
         action_button(app, ui, Action::AddPrimitive(p));
     }
@@ -788,7 +788,11 @@ pub(crate) fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f32)
     let mut out = Vec::new();
     ui.horizontal(|ui| {
         ui.add_sized([62.0, 18.0], egui::Label::new(RichText::new(label).color(theme::text_dim())));
-        for (axis, c, val) in [("X", theme::axis_x(), &mut v.x), ("Y", theme::axis_y(), &mut v.y), ("Z", theme::axis_z(), &mut v.z)] {
+        for (axis, c, val) in [
+            ("X", theme::readable(theme::axis_x()), &mut v.x),
+            ("Y", theme::readable(theme::axis_y()), &mut v.y),
+            ("Z", theme::readable(theme::axis_z()), &mut v.z),
+        ] {
             ui.label(RichText::new(axis).color(c).small());
             let r = ui.add_sized([58.0, 18.0], egui::DragValue::new(val).speed(speed).max_decimals(3));
             set_name(ui, &r, format!("{label} {axis}"));
@@ -1189,8 +1193,23 @@ fn step_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, i: usize, op
     }
 }
 
+/// A length field of a primitive: shown and typed in the preference's unit (`per` per metre,
+/// `suffix` after the number), kept in metres.
+fn drag_len(ui: &mut egui::Ui, path: &str, v: &mut f32, name: String, per: f32, suffix: &str) -> egui::Response {
+    crate::key_marker::marker(ui, path, &name);
+    ui.label(name.clone());
+    let mut shown = *v * per;
+    let r = crate::formula_field::number_unit(ui, path, &name, &mut shown, 0.01 * per, Some(0.001 * per..=1e4 * per), None, suffix);
+    if r.changed() {
+        *v = shown / per;
+    }
+    r
+}
+
 fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Primitive) {
     let mut q = p;
+    // Lengths show and take the preference's unit; the scene keeps metres.
+    let (per, suffix) = (app.unit.per_metre(), app.unit.suffix());
     let mut rs: Vec<egui::Response> = Vec::new();
     let int = |ui: &mut egui::Ui, v: &mut u32, max: u32, name: String| {
         ui.label(name.clone());
@@ -1200,39 +1219,44 @@ fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Prim
     };
     ui.horizontal_wrapped(|ui| match &mut q {
         Primitive::Cube { size, segments } => {
-            rs.extend(vec3_row_k(ui, &tl!("Size"), KeyPaths::Index("primitive.size"), size, 0.01));
+            let mut shown = *size * per;
+            let rows = vec3_row_unit(ui, &tl!("Size"), KeyPaths::Index("primitive.size"), &mut shown, 0.01 * per, suffix);
+            if rows.iter().any(|r| r.changed()) {
+                *size = shown / per;
+            }
+            rs.extend(rows);
             rs.push(int(ui, segments, 256, tl!("Segments")));
         }
         Primitive::Plane { width, depth, segments } => {
-            rs.push(drag_k(ui, "primitive.width", width, 0.01, 0.001..=1e4, tl!("Width")));
-            rs.push(drag_k(ui, "primitive.depth", depth, 0.01, 0.001..=1e4, tl!("Depth")));
+            rs.push(drag_len(ui, "primitive.width", width, tl!("Width"), per, suffix));
+            rs.push(drag_len(ui, "primitive.depth", depth, tl!("Depth"), per, suffix));
             rs.push(int(ui, segments, 1024, tl!("Segments")));
         }
         Primitive::Sphere { radius, segments, rings } => {
-            rs.push(drag_k(ui, "primitive.radius", radius, 0.01, 0.001..=1e4, tl!("Radius")));
+            rs.push(drag_len(ui, "primitive.radius", radius, tl!("Radius"), per, suffix));
             rs.push(int(ui, segments, 1024, tl!("Segments")));
             rs.push(int(ui, rings, 1024, tl!("Rings")));
         }
         Primitive::RoundCube { radius, segments } => {
-            rs.push(drag_k(ui, "primitive.radius", radius, 0.01, 0.001..=1e4, tl!("Radius")));
+            rs.push(drag_len(ui, "primitive.radius", radius, tl!("Radius"), per, suffix));
             rs.push(int(ui, segments, 1024, tl!("Segments")));
         }
         Primitive::Cylinder { radius, height, sides, rings, caps } => {
-            rs.push(drag_k(ui, "primitive.radius", radius, 0.01, 0.001..=1e4, tl!("Radius")));
-            rs.push(drag_k(ui, "primitive.height", height, 0.01, 0.001..=1e4, tl!("Height")));
+            rs.push(drag_len(ui, "primitive.radius", radius, tl!("Radius"), per, suffix));
+            rs.push(drag_len(ui, "primitive.height", height, tl!("Height"), per, suffix));
             rs.push(int(ui, sides, 1024, tl!("Sides")));
             rs.push(int(ui, rings, 1024, tl!("Rings")));
             rs.push(ui.checkbox(caps, tl!("Caps")));
         }
         Primitive::Cone { radius, height, sides, caps } => {
-            rs.push(drag_k(ui, "primitive.radius", radius, 0.01, 0.001..=1e4, tl!("Radius")));
-            rs.push(drag_k(ui, "primitive.height", height, 0.01, 0.001..=1e4, tl!("Height")));
+            rs.push(drag_len(ui, "primitive.radius", radius, tl!("Radius"), per, suffix));
+            rs.push(drag_len(ui, "primitive.height", height, tl!("Height"), per, suffix));
             rs.push(int(ui, sides, 1024, tl!("Sides")));
             rs.push(ui.checkbox(caps, tl!("Caps")));
         }
         Primitive::Torus { radius, tube, segments, sides } => {
-            rs.push(drag_k(ui, "primitive.radius", radius, 0.01, 0.001..=1e4, tl!("Radius")));
-            rs.push(drag_k(ui, "primitive.tube", tube, 0.01, 0.001..=1e4, tl!("Tube")));
+            rs.push(drag_len(ui, "primitive.radius", radius, tl!("Radius"), per, suffix));
+            rs.push(drag_len(ui, "primitive.tube", tube, tl!("Tube"), per, suffix));
             rs.push(int(ui, segments, 1024, tl!("Segments")));
             rs.push(int(ui, sides, 1024, tl!("Sides")));
         }

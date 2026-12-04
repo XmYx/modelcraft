@@ -217,12 +217,15 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(150.0);
-                for p in &pages {
-                    let r = ui.add_sized([150.0, 22.0], egui::Button::selectable(app.prefs_window.page == *p, p.label()));
-                    if r.clicked() {
-                        app.prefs_window.page = *p;
+                // Left-aligned names, each row the column's width.
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                    for p in &pages {
+                        let r = ui.add(egui::Button::selectable(app.prefs_window.page == *p, p.label()).min_size(egui::vec2(150.0, 22.0)));
+                        if r.clicked() {
+                            app.prefs_window.page = *p;
+                        }
                     }
-                }
+                });
                 if pages.is_empty() {
                     ui.label(RichText::new(tl!("No setting matches the search.")).color(theme::text_dim()).small());
                 }

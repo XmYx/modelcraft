@@ -426,6 +426,8 @@ impl DockPanels<Pane> for Panes<'_> {
         if !panels.contains(&Pane::Viewport) {
             return None;
         }
+        // Where a floating window with no saved place opens (`window_places`).
+        crate::window_places::note_view(ui.ctx(), rect);
         crate::time_bar::show(self.app, ui);
         egui::Frame::NONE.fill(crate::theme::panel_deep()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
