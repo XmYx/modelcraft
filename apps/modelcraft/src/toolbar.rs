@@ -33,7 +33,8 @@ enum Kind<'a> {
     Action(Action),
     /// A tool or mode: an icon-only toggle that runs `action`. `disabled` holds why it cannot be
     /// used here.
-    Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool, disabled: Option<String> },
+    /// `selected` is `None` for a plain command (an icon-only button with no on state).
+    Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: Option<bool>, disabled: Option<String> },
     /// An icon button that opens a menu the caller fills; a popover (fields, boxes) stays open
     /// until a click outside it.
     Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, disabled: Option<String>, draw: Draw<'a> },
@@ -57,7 +58,12 @@ impl<'a> Item<'a> {
     /// An icon-only toggle that runs `action`: `name` is its accessible name, `tip` its tooltip,
     /// `selected` whether it shows as on.
     pub fn tool(action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool) -> Self {
-        Item { kind: Kind::Tool { action, icon, name, tip, selected, disabled: None }, section: 0 }
+        Item { kind: Kind::Tool { action, icon, name, tip, selected: Some(selected), disabled: None }, section: 0 }
+    }
+
+    /// An icon-only button that runs `action`, with no on state (a command, not a tool or mode).
+    pub fn icon(action: Action, icon: IconSpec<'static>, name: String, tip: String) -> Self {
+        Item { kind: Kind::Tool { action, icon, name, tip, selected: None, disabled: None }, section: 0 }
     }
 
     /// An icon button that opens a menu drawn by `draw`.
@@ -136,7 +142,10 @@ impl<'a> Item<'a> {
                 }
             }
             Kind::Tool { action, icon, name, tip, selected, disabled } => {
-                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).selected(*selected).id_salt((salt, index));
+                let mut button = craft_ui::buttons::IconButton::new(icon.clone()).label(name.clone()).id_salt((salt, index));
+                if let Some(on) = selected {
+                    button = button.selected(*on);
+                }
                 button = match disabled {
                     Some(reason) => button.tooltip(format!("{tip}\n{reason}")).description(reason.clone()).enabled(false),
                     None => button.tooltip(tip.clone()),
@@ -168,7 +177,11 @@ impl<'a> Item<'a> {
         match &mut self.kind {
             Kind::Action(a) => crate::panels::action_button(app, ui, *a),
             Kind::Tool { action, name, selected, disabled, .. } => {
-                let row = egui::Button::selectable(*selected, name.clone()).shortcut_text(action.shortcut_text(app));
+                let row = match selected {
+                    Some(on) => egui::Button::selectable(*on, name.clone()),
+                    None => egui::Button::new(name.clone()),
+                }
+                .shortcut_text(action.shortcut_text(app));
                 let r = ui.add_enabled(disabled.is_none(), row);
                 if let Some(reason) = disabled {
                     r.on_disabled_hover_text(reason.clone());
