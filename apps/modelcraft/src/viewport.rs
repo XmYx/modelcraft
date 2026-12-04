@@ -374,12 +374,22 @@ fn edit_mesh(app: &mut ModelApp) -> Option<(ObjectId, Arc<PolyMesh>, Mat4)> {
     Some((id, m, app.doc.scene.world_matrix(id)))
 }
 
-fn pivot(app: &mut ModelApp) -> Option<Vec3> {
+/// The world position of object `id`'s pivot.
+fn object_pivot(scene: &Scene, id: ObjectId) -> Vec3 {
+    let pivot = scene.get(id).map_or(Vec3::ZERO, |o| o.pivot);
+    scene.world_matrix(id).transform_point3(pivot)
+}
+
+/// Where the gizmo sits: in Object mode the active object's pivot, or the centre of the selected
+/// objects' pivots with the Selection Centre pivot mode; the centre of the selected components.
+pub(crate) fn pivot(app: &mut ModelApp) -> Option<Vec3> {
     if app.mode == SelectMode::Object {
         let id = app.active()?;
-        // The gizmo sits on the object's pivot.
-        let pivot = app.doc.scene.get(id).map_or(Vec3::ZERO, |o| o.pivot);
-        return Some(app.doc.scene.world_matrix(id).transform_point3(pivot));
+        if app.snaps.pivot == crate::snap_ui::PivotMode::SelectionCentre && app.selection.len() > 1 {
+            let sum: Vec3 = app.selection.iter().map(|s| object_pivot(&app.doc.scene, *s)).sum();
+            return Some(sum / app.selection.len() as f32);
+        }
+        return Some(object_pivot(&app.doc.scene, id));
     }
     let verts = app.component_vertices();
     let (_, m, w) = edit_mesh(app)?;
@@ -390,11 +400,18 @@ fn pivot(app: &mut ModelApp) -> Option<Vec3> {
     Some(w.transform_point3(c))
 }
 
-fn gizmo_len(cam: &Camera, rect: Rect, p: Vec3) -> f32 {
+pub(crate) fn gizmo_len(cam: &Camera, rect: Rect, p: Vec3) -> f32 {
     cam.world_per_pixel(p, rect.height()) * 90.0
 }
 
-fn hit_gizmo(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2) -> Option<(Handle, Vec3, [Vec3; 3])> {
+/// Where the Transform tool draws its scale ends along each axis, and the radius of its rotate
+/// rings, as parts of the gizmo's length.
+const TRANSFORM_SCALE_AT: f32 = 0.6;
+const TRANSFORM_RING_AT: f32 = 1.3;
+
+/// The gizmo handle under `at`, with the tool it works as (the Transform tool's handles move,
+/// rotate or scale), the pivot and the axes.
+pub(crate) fn hit_gizmo(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2) -> Option<(Tool, Handle, Vec3, [Vec3; 3])> {
     if app.tool == Tool::Select {
         return None;
     }
@@ -403,24 +420,32 @@ fn hit_gizmo(app: &mut ModelApp, i: usize, rect: Rect, at: Pos2) -> Option<(Hand
     let cam = app.views[i].camera;
     let ps = to_screen(&cam, rect, p)?;
     let l = gizmo_len(&cam, rect, p);
-    if ps.distance(at) < 10.0 && app.tool != Tool::Rotate {
-        return Some((Handle::Free, p, axes));
-    }
-    let mut best: Option<(f32, Handle)> = None;
-    for (k, ax) in axes.iter().enumerate() {
-        let d = if app.tool == Tool::Rotate {
-            ring(&cam, rect, p, *ax, l).windows(2).filter_map(|w| Some(seg_dist(at, *w.first()?, *w.get(1)?))).fold(f32::MAX, f32::min)
-        } else {
-            match to_screen(&cam, rect, p + *ax * l) {
-                Some(e) => seg_dist(at, ps, e),
-                None => f32::MAX,
-            }
-        };
-        if d < 9.0 && best.is_none_or(|(b, _)| d < b) {
-            best = Some((d, Handle::Axis(k)));
+    // The axis whose `dist` is nearest, when it is within `tolerance`.
+    let nearest = |dist: &dyn Fn(Vec3) -> f32, tolerance: f32| -> Option<usize> {
+        axes.iter().enumerate().map(|(k, ax)| (k, dist(*ax))).filter(|(_, d)| *d < tolerance).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    };
+    let along_axis = |ax: Vec3| to_screen(&cam, rect, p + ax * l).map_or(f32::MAX, |e| seg_dist(at, ps, e));
+    let on_ring = |ax: Vec3, r: f32| ring(&cam, rect, p, ax, r).windows(2).filter_map(|w| Some(seg_dist(at, *w.first()?, *w.get(1)?))).fold(f32::MAX, f32::min);
+    let tool = app.tool;
+    if tool == Tool::Transform {
+        if ps.distance(at) < 10.0 {
+            return Some((Tool::Move, Handle::Free, p, axes));
         }
+        let end = |ax: Vec3| to_screen(&cam, rect, p + ax * l * TRANSFORM_SCALE_AT).map_or(f32::MAX, |e| e.distance(at));
+        if let Some(k) = nearest(&end, 7.0) {
+            return Some((Tool::Scale, Handle::Axis(k), p, axes));
+        }
+        if let Some(k) = nearest(&along_axis, 7.0) {
+            return Some((Tool::Move, Handle::Axis(k), p, axes));
+        }
+        let ring_at = |ax: Vec3| on_ring(ax, l * TRANSFORM_RING_AT);
+        return nearest(&ring_at, 7.0).map(|k| (Tool::Rotate, Handle::Axis(k), p, axes));
     }
-    best.map(|(_, h)| (h, p, axes))
+    if ps.distance(at) < 10.0 && tool != Tool::Rotate {
+        return Some((tool, Handle::Free, p, axes));
+    }
+    let k = if tool == Tool::Rotate { nearest(&|ax| on_ring(ax, l), 9.0) } else { nearest(&along_axis, 9.0) };
+    k.map(|k| (tool, Handle::Axis(k), p, axes))
 }
 
 fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
@@ -487,13 +512,21 @@ fn drag_transform(cam: &Camera, rect: Rect, tool: Tool, handle: Handle, pivot: V
 }
 
 /// Apply a gizmo transform to a scene: objects' transforms or a component step.
-fn apply_drag(app: &ModelApp, scene: &mut Scene, t: Vec3, r: Quat, s: Vec3, pivot: Vec3, commit: bool) -> Vec<Command> {
+pub(crate) fn apply_drag(app: &ModelApp, scene: &mut Scene, t: Vec3, r: Quat, s: Vec3, pivot: Vec3, commit: bool) -> Vec<Command> {
     let mut cmds = Vec::new();
     if app.mode == SelectMode::Object {
+        let mode = app.snaps.pivot;
         for id in &app.selection {
+            let own = object_pivot(scene, *id);
             let Some(o) = scene.get(*id) else { continue };
             let mut tr = o.transform;
-            tr.translation = pivot + r * (tr.translation - pivot) + t;
+            tr.translation = match mode {
+                // Each turns about its own pivot, which stays where it is.
+                crate::snap_ui::PivotMode::EachOwn => own + r * (tr.translation - own) + t,
+                // They turn and spread about the common centre.
+                crate::snap_ui::PivotMode::SelectionCentre => pivot + r * ((tr.translation - pivot) * s) + t,
+                crate::snap_ui::PivotMode::ActiveObject => pivot + r * (tr.translation - pivot) + t,
+            };
             tr.rotation = (r * tr.rotation).normalize();
             tr.scale *= s;
             if commit {
@@ -553,7 +586,7 @@ fn model_input(app: &mut ModelApp, ui: &egui::Ui, resp: &egui::Response, i: usiz
         let start = at - resp.drag_delta();
         app.component_vertices_cached = app.component_vertices();
         let kind = match hit_gizmo(app, i, rect, start) {
-            Some((handle, pivot, axes)) => DragKind::Gizmo { tool: app.tool, handle, pivot, axes, scene: Box::new(app.doc.scene.clone()) },
+            Some((tool, handle, pivot, axes)) => DragKind::Gizmo { tool, handle, pivot, axes, scene: Box::new(app.doc.scene.clone()) },
             None => DragKind::Box,
         };
         app.drag = Some(Drag { view: i, start, kind });
@@ -1399,7 +1432,7 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
     let Some(ps) = to_screen(&cam, rect, p) else { return };
     let l = gizmo_len(&cam, rect, p);
     let active = match &app.drag {
-        Some(Drag { kind: DragKind::Gizmo { handle, .. }, .. }) => Some(*handle),
+        Some(Drag { kind: DragKind::Gizmo { tool, handle, .. }, .. }) => Some((*tool, *handle)),
         _ => None,
     };
     let cols = [theme::axis_x(), theme::axis_y(), theme::axis_z()];
@@ -1407,28 +1440,42 @@ fn gizmo(app: &mut ModelApp, painter: &egui::Painter, i: usize, rect: Rect) {
         Some(Drag { kind: DragKind::Gizmo { axes, .. }, .. }) => *axes,
         _ => crate::snap_ui::gizmo_axes(app),
     };
+    let lit = Color32::from_rgb(255, 220, 90);
+    let combined = app.tool == Tool::Transform;
+    // The parts this tool shows: (rings, arrows, scale ends) with the length of each.
+    let (rings, arrows, ends) = match app.tool {
+        Tool::Rotate => (Some(l), false, None),
+        Tool::Move => (None, true, None),
+        Tool::Scale => (None, false, Some(1.0)),
+        _ => (Some(l * TRANSFORM_RING_AT), true, Some(TRANSFORM_SCALE_AT)),
+    };
     for (k, ax) in axes.iter().enumerate() {
-        let c = if active == Some(Handle::Axis(k)) { Color32::from_rgb(255, 220, 90) } else { cols.get(k).copied().unwrap_or(Color32::WHITE) };
-        match app.tool {
-            Tool::Rotate => {
-                let pts = ring(&cam, rect, p, *ax, l);
-                painter.add(egui::Shape::line(pts, Stroke::new(2.0, c)));
+        let base = cols.get(k).copied().unwrap_or(Color32::WHITE);
+        let colour = |tool: Tool| if active == Some((tool, Handle::Axis(k))) { lit } else { base };
+        if let Some(r) = rings {
+            let pts = ring(&cam, rect, p, *ax, r);
+            painter.add(egui::Shape::line(pts, Stroke::new(if combined { 1.5 } else { 2.0 }, colour(Tool::Rotate))));
+        }
+        let Some(e) = to_screen(&cam, rect, p + *ax * l) else { continue };
+        let dir = (e - ps).normalized();
+        if arrows {
+            let c = colour(Tool::Move);
+            painter.line_segment([ps, e], Stroke::new(2.0, c));
+            let side = Vec2::new(-dir.y, dir.x) * 5.0;
+            painter.add(egui::Shape::convex_polygon(vec![e + dir * 10.0, e + side, e - side], c, Stroke::NONE));
+        }
+        if let Some(at) = ends {
+            let c = colour(Tool::Scale);
+            let Some(se) = to_screen(&cam, rect, p + *ax * l * at) else { continue };
+            if !arrows {
+                painter.line_segment([ps, se], Stroke::new(2.0, c));
             }
-            _ => {
-                let Some(e) = to_screen(&cam, rect, p + *ax * l) else { continue };
-                painter.line_segment([ps, e], Stroke::new(2.0, c));
-                let dir = (e - ps).normalized();
-                if app.tool == Tool::Move {
-                    let side = Vec2::new(-dir.y, dir.x) * 5.0;
-                    painter.add(egui::Shape::convex_polygon(vec![e + dir * 10.0, e + side, e - side], c, Stroke::NONE));
-                } else {
-                    painter.rect_filled(Rect::from_center_size(e, egui::vec2(8.0, 8.0)), 1.0, c);
-                }
-            }
+            painter.rect_filled(Rect::from_center_size(se, egui::vec2(8.0, 8.0)), 1.0, c);
         }
     }
     if app.tool != Tool::Rotate {
-        let c = if active == Some(Handle::Free) { Color32::from_rgb(255, 220, 90) } else { Color32::from_rgb(230, 230, 230) };
+        let free = active.is_some_and(|(_, h)| h == Handle::Free);
+        let c = if free { lit } else { Color32::from_rgb(230, 230, 230) };
         painter.rect_stroke(Rect::from_center_size(ps, egui::vec2(12.0, 12.0)), 1.0, Stroke::new(1.5, c), egui::StrokeKind::Inside);
     }
 }

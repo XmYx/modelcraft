@@ -34,8 +34,9 @@ enum Kind<'a> {
     /// A tool or mode: an icon-only toggle that runs `action`. `disabled` holds why it cannot be
     /// used here.
     Tool { action: Action, icon: IconSpec<'static>, name: String, tip: String, selected: bool, disabled: Option<String> },
-    /// An icon button that opens a menu the caller fills.
-    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: Draw<'a> },
+    /// An icon button that opens a menu the caller fills; a popover (fields, boxes) stays open
+    /// until a click outside it.
+    Menu { key: &'static str, icon: IconSpec<'static>, name: String, tip: String, popover: bool, draw: Draw<'a> },
     /// A control drawn by the caller (a number field, a slider, a checkbox). `width` is the
     /// room it is expected to take before it has been drawn once.
     Custom { key: &'static str, width: f32, draw: Draw<'a> },
@@ -61,7 +62,13 @@ impl<'a> Item<'a> {
 
     /// An icon button that opens a menu drawn by `draw`.
     pub fn menu(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
-        Item { kind: Kind::Menu { key, icon, name, tip, draw: Box::new(draw) }, section: 0 }
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: false, draw: Box::new(draw) }, section: 0 }
+    }
+
+    /// An icon button that opens a popover drawn by `draw`: it stays open while its fields and
+    /// boxes are used, and closes on a click outside it or Escape.
+    pub fn popover(key: &'static str, icon: IconSpec<'static>, name: String, tip: String, draw: impl FnMut(&mut ModelApp, &mut egui::Ui) + 'a) -> Self {
+        Item { kind: Kind::Menu { key, icon, name, tip, popover: true, draw: Box::new(draw) }, section: 0 }
     }
 
     /// A control the caller draws. `key` names it within the strip; `width` is a first guess of
@@ -137,7 +144,7 @@ impl<'a> Item<'a> {
                     app.act(&ctx, *action);
                 }
             }
-            Kind::Menu { icon, name, tip, draw, .. } => {
+            Kind::Menu { icon, name, tip, popover, draw, .. } => {
                 let out = craft_ui::buttons::IconButton::new(icon.clone())
                     .label(name.clone())
                     .tooltip(tip.clone())
@@ -145,7 +152,11 @@ impl<'a> Item<'a> {
                     .popup_mark(craft_ui::buttons::PopupMark::Menu)
                     .id_salt((salt, index))
                     .show(ui);
-                egui::Popup::menu(&out.response).show(|ui| draw(app, ui));
+                let mut popup = egui::Popup::menu(&out.response);
+                if *popover {
+                    popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                }
+                popup.show(|ui| draw(app, ui));
             }
             Kind::Custom { draw, .. } => draw(app, ui),
         }

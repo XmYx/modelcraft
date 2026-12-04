@@ -55,6 +55,8 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// Move, rotate and scale handles at once on one pivot.
+    Transform,
 }
 
 /// Mouse navigation presets.
@@ -660,6 +662,7 @@ impl ModelApp {
         self.show_patches = p.show_patches;
         self.tool_rail = p.tool_rail;
         self.zoom_to_pointer = p.zoom_to_pointer;
+        self.snaps.pivot = crate::snap_ui::PivotMode::from_key(&p.pivot);
         self.gpu_subdivision = p.gpu_subdivision;
         self.unit = p.unit;
         self.language = p.language.clone().filter(|l| !l.is_empty());
@@ -682,6 +685,7 @@ impl ModelApp {
         let (snap_move, snap_rotate_deg, snap_scale) = self.snap_steps;
         let gpu_subdivision = self.gpu_subdivision;
         let (tool_rail, zoom_to_pointer) = (self.tool_rail, self.zoom_to_pointer);
+        let pivot = self.snaps.pivot.key();
         let radial = self.radial_custom.clone();
         let appearance = Some(self.look.app.clone()).filter(|c| *c != crate::appearance::follow_suite());
         let asset_folders: Vec<String> = self.assets.folders.iter().map(|f| f.display().to_string()).collect();
@@ -700,6 +704,7 @@ impl ModelApp {
                 p.show_patches = patches;
                 p.tool_rail = tool_rail;
                 p.zoom_to_pointer = zoom_to_pointer;
+                p.pivot = pivot.into();
                 p.gpu_subdivision = gpu_subdivision;
                 p.unit = unit;
                 p.language = language;
@@ -1047,6 +1052,7 @@ impl ModelApp {
             ToolMove => self.tool = Tool::Move,
             ToolRotate => self.tool = Tool::Rotate,
             ToolScale => self.tool = Tool::Scale,
+            ToolTransform => self.tool = Tool::Transform,
             AddPrimitive(kind) => {
                 self.run(Command::AddPrimitive { kind: kind.into(), name: None, parent: None });
             }

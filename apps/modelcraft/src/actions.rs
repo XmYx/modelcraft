@@ -37,6 +37,7 @@ pub enum Action {
     ToolMove,
     ToolRotate,
     ToolScale,
+    ToolTransform,
     AddPrimitive(&'static str),
     AddCage,
     AddDeformer(&'static str),
@@ -213,6 +214,7 @@ pub fn all() -> Vec<Action> {
         ToolMove,
         ToolRotate,
         ToolScale,
+        ToolTransform,
     ];
     v.extend(PRIMITIVES.iter().map(|p| AddPrimitive(p)));
     v.extend([AddCage, AddGroup]);
@@ -490,6 +492,7 @@ impl Action {
             ToolMove => tl!("Move Tool"),
             ToolRotate => tl!("Rotate Tool"),
             ToolScale => tl!("Scale Tool"),
+            ToolTransform => tl!("Transform Tool"),
             AddPrimitive(p) => crate::tlf!("Add {shape}", shape = prim_label(p)),
             AddCage => tl!("Add Smooth Cage"),
             AddDeformer(d) => crate::tlf!("Add {shape} Deformer", shape = deformer_label(d)),
@@ -664,6 +667,7 @@ impl Action {
             ToolMove => "tool.move",
             ToolRotate => "tool.rotate",
             ToolScale => "tool.scale",
+            ToolTransform => "tool.transform",
             AddPrimitive(p) => return format!("create.{p}"),
             AddCage => "create.smooth_cage",
             AddDeformer(d) => return format!("create.deformer.{d}"),
@@ -831,6 +835,7 @@ impl Action {
             ToolMove => "Model: W",
             ToolRotate => "Model: E",
             ToolScale => "Model: R",
+            ToolTransform => "Model: T",
             Extrude => "Model: Shift+E",
             Inset => "Model: Shift+I",
             Bevel => "Model: Shift+B",
@@ -947,7 +952,7 @@ impl Action {
             | DetailUp | DetailDown | DetailFlatten | DetailReconstruct | ShapeAdd | LiveDetail | EvenRemesh | CloseHoles | Sculpt(_) | BoolParts(_) => {
                 "Sculpt"
             }
-            ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale => "Tools",
+            ModeObject | ModeVertex | ModeEdge | ModeFace | ToolSelect | ToolMove | ToolRotate | ToolScale | ToolTransform => "Tools",
             Palette | KeyboardShortcuts | About => "Help",
             ScriptWindow | ScriptRun | ScriptRunSelection | ScriptRecord | PluginsWindow => "Scripts",
             Anim(_) => "Animate",
