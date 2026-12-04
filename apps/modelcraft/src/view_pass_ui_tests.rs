@@ -197,12 +197,11 @@ fn the_add_menu_button_opens_by_keyboard_and_adds() {
     assert!(egui::Popup::is_any_open(&h.ctx), "Enter opens the Add menu");
     // A menu row, whatever role the menu gives it.
     let sphere = Action::AddPrimitive("sphere").label();
-    let found = h.query_all_by_label_contains(&sphere).next().map(|n| n.id());
-    let Some(row) = found else {
+    if h.query_all_by_label_contains(&sphere).next().is_none() {
         let named: Vec<String> = h.root().query_all(by()).filter_map(|n| n.accesskit_node().label()).filter(|l| l.contains("Add")).collect();
         panic!("no {sphere} in the menu; named: {named:?}");
-    };
-    h.root().query_all(by()).find(|n| n.id() == row).expect("the row").focus();
+    }
+    h.query_all_by_label_contains(&sphere).next().expect("the row").focus();
     h.run();
     h.key_press(Key::Enter);
     settle(&mut h);
