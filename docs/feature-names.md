@@ -158,6 +158,7 @@ Names deliberately **not** used as labels: the reference products' names and the
 | Lock, Unlock | protecting objects from edits | Generic | Use |
 | Reference Only | template objects | Generic words; the reference term avoided | Use |
 | Selection Sets | named selections / quick selection sets | Generic | Use |
+| Layer colour; Collapse, Expand (scene tree rows) | display-layer colour chips and outliner disclosure | Generic words | Use |
 | Copy Attributes, Paste Attributes | attribute copy tools | Generic | Use |
 | Search objects | outliner filters | Generic | Use |
 | Tool Options (window), Slide, Spacing curve, Rows, Variation, Caps, Lift, Segments, Profile (Flat, Round, Custom), Bevel Vertices, Extrude Edges | per-tool settings pages and bevel/extrude/loop-cut parameters in the reference products | Plain modeling words; the reference products' option names avoided | Use |

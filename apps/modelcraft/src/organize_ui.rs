@@ -139,12 +139,21 @@ fn org(app: &mut ModelApp, c: O) -> bool {
 /// "visible" switch changes: a matte, an object ID and the camera, reflection and shadow switches
 /// stay as they were. A tag left with nothing but defaults is removed.
 pub(crate) fn set_in_renders(app: &mut ModelApp, id: ObjectId, visible: bool) -> bool {
-    let Some(obj) = app.doc.scene.get(id) else { return false };
+    match in_renders_command(app, id, visible) {
+        Some(c) => app.run(c),
+        None => false,
+    }
+}
+
+/// The command [`set_in_renders`] runs, for a batch of many objects; `None` when there is nothing
+/// to change.
+pub(crate) fn in_renders_command(app: &ModelApp, id: ObjectId, visible: bool) -> Option<Command> {
+    let obj = app.doc.scene.get(id)?;
     let current = obj.tags.iter().find(|t| t.kind() == TagKind::Render).cloned();
     match Tag::render_with_visibility(current.as_ref(), visible) {
-        Some(tag) => org(app, O::SetTag { ids: vec![id], tag }),
-        None if current.is_some() => org(app, O::RemoveTag { ids: vec![id], kind: "render".into() }),
-        None => false,
+        Some(tag) => Some(Command::Organize(O::SetTag { ids: vec![id], tag })),
+        None if current.is_some() => Some(Command::Organize(O::RemoveTag { ids: vec![id], kind: "render".into() })),
+        None => None,
     }
 }
 
@@ -701,6 +710,35 @@ fn layer_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scen
     }
 }
 
+fn rgb(c: [f32; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// The layer's colour as a swatch button with a menu of the eight display colours. The Scene
+/// panel's rows show it as a stripe.
+fn layer_colour_menu(app: &mut ModelApp, ui: &mut egui::Ui, l: &modelcraft_engine::scene::DisplayLayer) {
+    let button = egui::Button::new("").fill(rgb(l.color)).min_size(egui::vec2(16.0, 16.0));
+    let (r, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        for (i, c) in crate::properties_pages::SWATCHES.iter().enumerate() {
+            let on = l.color == *c;
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, rgb(*c));
+                let r = ui.add(egui::Button::selectable(on, crate::properties_pages::swatch_name(i)));
+                set_name(ui, &r, crate::tlf!("Layer colour: {colour}", colour = crate::properties_pages::swatch_name(i)));
+                if r.clicked() {
+                    if !on {
+                        org(app, O::EditLayer { id: l.id, name: None, color: Some(*c), visible: None, render: None, locked: None });
+                    }
+                    ui.close();
+                }
+            });
+        }
+    });
+    set_name(ui, &r, crate::tlf!("Layer colour of {name}", name = l.name));
+    r.on_hover_text(tl!("Layer colour: shown as a stripe on the layer's rows in the Scene panel"));
+}
+
 pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.organize.layers_open {
         return;
@@ -713,10 +751,7 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
         }
         for l in &layers {
             ui.horizontal(|ui| {
-                let c = l.color;
-                let swatch = egui::Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, swatch);
+                layer_colour_menu(app, ui, l);
                 let mut name = l.name.clone();
                 let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(110.0));
                 set_name(ui, &r, crate::tlf!("Layer name: {name}", name = l.name));

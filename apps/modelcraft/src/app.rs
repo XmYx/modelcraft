@@ -1769,7 +1769,10 @@ impl ModelApp {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.palette = None;
                 self.numeric = None;
-                self.rename = None;
+                // A rename in the Scene panel's row gives the focus back to the row.
+                if let Some((id, _)) = self.rename.take() {
+                    self.tree_focus = Some(id);
+                }
                 self.pending = None;
             }
             return;
