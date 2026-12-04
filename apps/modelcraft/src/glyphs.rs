@@ -42,6 +42,10 @@ pub enum Glyph {
     Transform,
     /// Play Backwards: the play triangle pointing to the start (the set has no reversed play).
     PlayBackwards,
+    /// The gizmo's axes: three axis lines from one corner.
+    Axes,
+    /// A pivot point: a dot in a ring.
+    Pivot,
     /// Play: a filled triangle pointing to the end, heavier than the frame steps around it.
     Play,
     /// Pause: two filled bars.
@@ -52,7 +56,7 @@ pub enum Glyph {
 
 /// Every glyph (the tests draw each one).
 #[cfg(test)]
-pub const ALL: [Glyph; 22] = [
+pub const ALL: [Glyph; 24] = [
     Glyph::Cube,
     Glyph::Sphere,
     Glyph::Cylinder,
@@ -72,6 +76,8 @@ pub const ALL: [Glyph; 22] = [
     Glyph::Zoom,
     Glyph::Transform,
     Glyph::PlayBackwards,
+    Glyph::Axes,
+    Glyph::Pivot,
     Glyph::Play,
     Glyph::Pause,
     Glyph::Stop,
@@ -100,6 +106,8 @@ impl Glyph {
             Glyph::Zoom => &Glyph::Zoom,
             Glyph::Transform => &Glyph::Transform,
             Glyph::PlayBackwards => &Glyph::PlayBackwards,
+            Glyph::Axes => &Glyph::Axes,
+            Glyph::Pivot => &Glyph::Pivot,
             Glyph::Play => &Glyph::Play,
             Glyph::Pause => &Glyph::Pause,
             Glyph::Stop => &Glyph::Stop,
@@ -189,19 +197,27 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([pt(0.5, 0.0), pt(0.62, 0.12)], s);
         }
         Glyph::Smooth => {
+            // A ball: its outline and a shading crescent on the side away from the light.
             let rad = r.width() * 0.46;
             p.circle_stroke(ctr, rad, s);
-            // A highlight towards the top left and a soft shadow crescent.
-            p.circle_filled(ctr + vec2(-0.32, -0.32) * rad, rad * 0.22, c);
-            p.add(egui::Shape::line(
-                (0..=10)
-                    .map(|i| {
-                        let a = 0.15 * std::f32::consts::PI + 0.7 * std::f32::consts::PI * i as f32 / 10.0;
-                        ctr + vec2(a.cos(), a.sin()) * rad * 0.72
-                    })
-                    .collect(),
-                s,
-            ));
+            // The crescent as a strip of triangles between the outline and an inner arc moved
+            // towards the light (egui fills only convex paths).
+            let arc = |k: usize, scale: f32, shift: f32| {
+                let a = -0.15 * std::f32::consts::PI + 0.8 * std::f32::consts::PI * k as f32 / 12.0;
+                ctr + vec2(-shift, -shift) * rad + vec2(a.cos(), a.sin()) * rad * scale
+            };
+            let shade = c.gamma_multiply(0.55);
+            let mut mesh = egui::Mesh::default();
+            for k in 0..=12 {
+                mesh.colored_vertex(arc(k, 1.0, 0.0), shade);
+                mesh.colored_vertex(arc(k, 0.82, 0.18), shade);
+            }
+            for k in 0..12u32 {
+                let b = 2 * k;
+                mesh.add_triangle(b, b + 1, b + 2);
+                mesh.add_triangle(b + 1, b + 3, b + 2);
+            }
+            p.add(egui::Shape::mesh(mesh));
         }
         Glyph::Flat => {
             // An octagon with facet lines to its centre.
@@ -252,12 +268,24 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             p.line_segment([pt(1.0, 0.0), pt(1.0, 0.7)], s);
         }
         Glyph::Orbit => {
-            // A point and a tilted orbit around it with an arrow head.
+            // A dot and a curved arrow three quarters of the way round it.
             p.circle_filled(ctr, 2.0, c);
-            ellipse(ctr, r.width() * 0.5, r.height() * 0.25);
-            let tip = ctr + vec2(r.width() * 0.5, 0.0);
-            p.line_segment([tip, tip + vec2(-3.0, -3.5)], s);
-            p.line_segment([tip, tip + vec2(3.0, -3.5)], s);
+            let rad = r.width() * 0.42;
+            let start = 0.75 * std::f32::consts::PI;
+            let sweep = 1.5 * std::f32::consts::PI;
+            let arc: Vec<egui::Pos2> = (0..=18)
+                .map(|i| {
+                    let a = start + sweep * i as f32 / 18.0;
+                    ctr + vec2(a.cos(), a.sin()) * rad
+                })
+                .collect();
+            let end = start + sweep;
+            let tip = ctr + vec2(end.cos(), end.sin()) * rad;
+            let along = vec2(-end.sin(), end.cos());
+            let out = vec2(end.cos(), end.sin());
+            p.add(egui::Shape::line(arc, s));
+            p.line_segment([tip, tip - along * 3.5 + out * 2.5], s);
+            p.line_segment([tip, tip - along * 3.5 - out * 2.5], s);
         }
         Glyph::Pan => {
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
@@ -307,6 +335,19 @@ pub fn draw(p: &Painter, r: Rect, c: Color32, g: Glyph) {
             let corner = ctr + vec2(-1.0, 1.0) * r.width() * 0.3;
             p.line_segment([ctr, corner], s);
             p.rect_filled(Rect::from_center_size(corner, vec2(3.5, 3.5)), 0.0, c);
+        }
+        Glyph::Axes => {
+            // Three axis lines from the lower left: right, up and out towards the viewer.
+            let o = pt(0.25, 0.8);
+            for end in [pt(1.0, 0.8), pt(0.25, 0.0), pt(0.0, 1.0)] {
+                p.line_segment([o, end], s);
+            }
+            p.circle_filled(pt(1.0, 0.8), 1.6, c);
+            p.circle_filled(pt(0.25, 0.0), 1.6, c);
+        }
+        Glyph::Pivot => {
+            p.circle_stroke(ctr, r.width() * 0.42, s);
+            p.circle_filled(ctr, r.width() * 0.16, c);
         }
     }
 }

@@ -29,11 +29,13 @@ pub enum ShotState {
     Clips,
     MotionPath,
     CameraSequencer,
+    /// Every view zoomed far out (the grid's coarser spacing).
+    ZoomedOut,
     TransportMore,
     PlayBackwards,
 }
 
-pub const ALL: [ShotState; 19] = [
+pub const ALL: [ShotState; 20] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -51,6 +53,7 @@ pub const ALL: [ShotState; 19] = [
     ShotState::Clips,
     ShotState::MotionPath,
     ShotState::CameraSequencer,
+    ShotState::ZoomedOut,
     ShotState::TransportMore,
     ShotState::PlayBackwards,
 ];
@@ -75,6 +78,7 @@ impl ShotState {
             ShotState::Clips => "clips",
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
+            ShotState::ZoomedOut => "zoomed-out",
             ShotState::TransportMore => "transport-more",
             ShotState::PlayBackwards => "play-backwards",
         }
@@ -87,6 +91,9 @@ impl ShotState {
         })
     }
 }
+
+/// How far `zoomed-out` moves every view out.
+const ZOOMED_OUT: f32 = 40.0;
 
 /// Open the state's window or panel, as its menu item would.
 pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
@@ -138,6 +145,7 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
         }
         ShotState::MotionPath => crate::motion_path_ui::toggle(app),
         ShotState::CameraSequencer => crate::sequencer_ui::toggle(app),
+        ShotState::ZoomedOut => app.views.iter_mut().for_each(|v| v.camera.zoom(ZOOMED_OUT)),
     }
 }
 
@@ -199,6 +207,7 @@ mod tests {
                 ShotState::Clips => app.anim.open && app.anim.view == AnimView::Clips,
                 ShotState::MotionPath => app.path_edit.open,
                 ShotState::CameraSequencer => app.sequencer.open,
+                ShotState::ZoomedOut => app.views.iter().all(|v| v.camera.distance > 100.0),
                 ShotState::TransportMore => app.time_bar.open_more,
                 ShotState::PlayBackwards => app.anim.playback.playing && app.anim.playback.backwards() && app.doc.scene.anim.auto_key,
             };
