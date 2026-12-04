@@ -657,6 +657,10 @@ pub fn tree(app: &mut ModelApp, ui: &mut egui::Ui) {
                     toggle_constraint = Some((*cid, !*on));
                 }
             }
+            // Add Tag goes last on a selected row, after everything the row shows.
+            if selected && let Some((kind, act)) = crate::tag_column::add_part(app, ui, &o) {
+                tag_act = Some((*id, kind, act));
+            }
         });
     }
     // Dropping below the rows puts the object at the top level.
