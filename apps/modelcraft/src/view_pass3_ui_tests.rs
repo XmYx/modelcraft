@@ -5,7 +5,7 @@
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use modelcraft_render::buffers::{GRID_MAX_PX, GRID_MIN_PX};
 use modelcraft_render::{Projection, ViewPreset};
 
