@@ -31,13 +31,15 @@ pub enum ShotState {
     CameraSequencer,
     /// Every view zoomed far out (the grid's coarser spacing).
     ZoomedOut,
+    TransportMore,
+    PlayBackwards,
     /// The first object with tags selected and its first tag active: Properties on its Tags page.
     ActiveTag,
     /// The menu of the first tag of the first object with tags, open in the Scene panel.
     TagMenu,
 }
 
-pub const ALL: [ShotState; 20] = [
+pub const ALL: [ShotState; 22] = [
     ShotState::Timeline,
     ShotState::CurveEditor,
     ShotState::RenderView,
@@ -56,6 +58,8 @@ pub const ALL: [ShotState; 20] = [
     ShotState::MotionPath,
     ShotState::CameraSequencer,
     ShotState::ZoomedOut,
+    ShotState::TransportMore,
+    ShotState::PlayBackwards,
     ShotState::ActiveTag,
     ShotState::TagMenu,
 ];
@@ -81,6 +85,8 @@ impl ShotState {
             ShotState::MotionPath => "motion-path",
             ShotState::CameraSequencer => "camera-sequencer",
             ShotState::ZoomedOut => "zoomed-out",
+            ShotState::TransportMore => "transport-more",
+            ShotState::PlayBackwards => "play-backwards",
             ShotState::ActiveTag => "active-tag",
             ShotState::TagMenu => "tag-menu",
         }
@@ -100,6 +106,13 @@ const ZOOMED_OUT: f32 = 40.0;
 /// Open the state's window or panel, as its menu item would.
 pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
     match s {
+        ShotState::TransportMore => app.time_bar.open_more = true,
+        ShotState::PlayBackwards => {
+            // Shown, not an edit: the picture leaves the document unchanged.
+            app.doc.scene.anim.auto_key = true;
+            app.doc.set_frame(60.0);
+            crate::anim_ui::act(app, crate::anim_ui::AnimAction::PlayBackwards);
+        }
         ShotState::Timeline => {
             app.anim.open = true;
             app.anim.view = AnimView::Sheet;
@@ -217,6 +230,8 @@ mod tests {
                 ShotState::MotionPath => app.path_edit.open,
                 ShotState::CameraSequencer => app.sequencer.open,
                 ShotState::ZoomedOut => app.views.iter().all(|v| v.camera.distance > 100.0),
+                ShotState::TransportMore => app.time_bar.open_more,
+                ShotState::PlayBackwards => app.anim.playback.playing && app.anim.playback.backwards() && app.doc.scene.anim.auto_key,
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");

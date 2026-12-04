@@ -537,7 +537,13 @@ fn main() -> eframe::Result {
     let Cli { screenshot, bench_frames, bench_skin, .. } = &cli;
     // Either benchmark: the same window size and no vsync.
     let bench_frames = bench_frames.or(*bench_skin);
-    let size = if screenshot.is_some() || bench_frames.is_some() { [1600.0, 1000.0] } else { [1500.0, 920.0] };
+    let mut size = if screenshot.is_some() || bench_frames.is_some() { [1600.0, 1000.0] } else { [1500.0, 920.0] };
+    // Pictures at another size: MODELCRAFT_SHOT_SIZE=WxH (docs/cli.md).
+    if let Some((w, h)) = std::env::var("MODELCRAFT_SHOT_SIZE").ok().and_then(|v| v.split_once('x').map(|(a, b)| (a.to_string(), b.to_string())))
+        && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+    {
+        size = [w.clamp(900.0, 4000.0), h.clamp(600.0, 3000.0)];
+    }
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.modelcraft.png")).unwrap_or_default();
     let mut options = eframe::NativeOptions {
