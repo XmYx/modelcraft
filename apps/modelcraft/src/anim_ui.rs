@@ -1171,7 +1171,7 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         crate::toolbar::strip(app, ui, "anim-clips-bar", items);
         return;
     }
-    items.push(Item::custom("key-attribute", 230.0, |app, ui| attribute_keying(app, ui)).section(1));
+    items.push(Item::custom("key-attribute", 230.0, attribute_keying).section(1));
     for a in [AnimAction::FrameAllKeys, AnimAction::FrameSelectedKeys, AnimAction::ZoomTimeIn, AnimAction::ZoomTimeOut] {
         items.push(act_item(a).section(1));
     }
