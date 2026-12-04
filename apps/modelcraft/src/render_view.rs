@@ -1059,7 +1059,6 @@ mod tests {
     }
 
     /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
-    /// Opens a toolbar popover (Render Options, Lighting) by keyboard: focus and Enter.
     fn open_popover(h: &mut Harness<'static, ModelApp>, name: &str) {
         h.get_by_label(name).focus();
         h.step();
