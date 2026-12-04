@@ -446,7 +446,7 @@ fn transmittance(o: vec3<f32>, d: vec3<f32>, distance: f32) -> vec3<f32> {
 // The share of a light's radiance the media let through to `p` (all of it without media, which
 // then draws no random numbers; `shadow_media`).
 fn shadow_media(p: vec3<f32>, wi: vec3<f32>, distance: f32) -> vec3<f32> {
-    if params.media.x == 0u {
+    if !FEATURE_MEDIA || params.media.x == 0u {
         return vec3<f32>(1.0);
     }
     return transmittance(p, wi, distance);

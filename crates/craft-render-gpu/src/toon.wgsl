@@ -124,7 +124,7 @@ fn toon_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var passes = 0u;
     loop {
         let hit = trace_closest(o, d);
-        if params.hair.x > 0u {
+        if FEATURE_HAIR && params.hair.x > 0u {
             let ch = curves_closest(o, d, hit.t);
             if ch.slot != NO_HIT {
                 let fb = fibre_at(ch, o, d);
