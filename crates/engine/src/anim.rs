@@ -915,7 +915,7 @@ pub fn apply(scene: &mut Scene, cmd: &AnimCommand, out: &mut Outcome) -> Result<
                     let s = start.or(old.map(|p| p.start)).unwrap_or(time.start);
                     let e = end.or(old.map(|p| p.end)).unwrap_or(time.end);
                     // Setting one end past the other moves the other end with it.
-                    let (s, e) = match (start, end) {
+                    let (s, e) = match (*start, *end) {
                         (Some(s), None) => (s, e.max(s)),
                         (None, Some(e)) => (s.min(e), e),
                         _ => (s, e),
