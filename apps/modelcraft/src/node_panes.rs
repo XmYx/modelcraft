@@ -155,6 +155,7 @@ fn toggle_inspector(app: &mut ModelApp) {
 fn shortcut(c: NodeCommand) -> Option<KeyboardShortcut> {
     match c {
         NodeCommand::AddNode => Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::A)),
+        NodeCommand::FrameSelection => Some(KeyboardShortcut::new(Modifiers::NONE, Key::F)),
         _ => None,
     }
 }
@@ -168,6 +169,7 @@ fn icon(c: NodeCommand) -> &'static str {
         NodeCommand::Paste => "insert_clip",
         NodeCommand::SelectAll => "marquee_rect",
         NodeCommand::FrameAll => "maximize_2",
+        NodeCommand::FrameSelection => "zoom_in",
         NodeCommand::Group => "folder",
         NodeCommand::ToggleInspector => "panel_right",
     }
@@ -202,7 +204,8 @@ fn command<'a>(host: Host, c: NodeCommand) -> crate::toolbar::Item<'a> {
 /// The toolbar above a pane's canvas, and its readout ("5 nodes, 2 links, 100 %").
 pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, host: Host, nodes: usize, links: usize) {
     use crate::toolbar::Item;
-    let mut items = vec![command(host, NodeCommand::AddNode), command(host, NodeCommand::FrameAll).section(1)];
+    let mut items =
+        vec![command(host, NodeCommand::AddNode), command(host, NodeCommand::FrameAll).section(1), command(host, NodeCommand::FrameSelection).section(1)];
     items.push(
         Item::custom("node-readout", 150.0, move |app, ui| {
             let zoom = (editor(app, host).zoom * 100.0).round();

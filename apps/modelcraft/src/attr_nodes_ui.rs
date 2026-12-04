@@ -209,6 +209,13 @@ impl GraphSource for Source<'_> {
         self.graph.groups.iter().map(|g| GroupInfo { id: g.id, title: g.title.clone(), nodes: g.nodes.clone(), collapsed: g.collapsed }).collect()
     }
 
+    fn ports_of(&self, kind: &str) -> (usize, usize) {
+        NodeKind::default_of(kind).map_or((0, 0), |k| {
+            let (i, o) = ports(&k);
+            (i.len(), o.len())
+        })
+    }
+
     fn catalog(&self) -> Vec<Entry> {
         KINDS
             .iter()
@@ -467,6 +474,19 @@ fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
                 app.attr_nodes.positions.insert(new, pos);
                 app.attr_nodes.editor.selected = Some(new);
             }
+        }
+        // The node and its links in the same step: its id is known before it is added.
+        Edit::AddLinked { kind, pos, from, into } => {
+            let new = app.doc.scene.attr_graph.next_node_id();
+            batch.push(Command::AttrGraph(GraphCommand::Add { kind, node: None }));
+            if let Some((f, o)) = from {
+                batch.push(Command::AttrGraph(GraphCommand::Link { from: f, output: o, to: new, input: 0 }));
+            }
+            if let Some((t, i)) = into {
+                batch.push(Command::AttrGraph(GraphCommand::Link { from: new, output: 0, to: t, input: i }));
+            }
+            app.attr_nodes.positions.insert(new, pos);
+            app.attr_nodes.editor.selected = Some(new);
         }
         Edit::Remove(id) => batch.push(Command::AttrGraph(GraphCommand::Remove { id })),
         Edit::Link(l) => batch.push(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input })),

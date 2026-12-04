@@ -767,6 +767,10 @@ impl GraphSource for MatSource<'_> {
             .collect()
     }
 
+    fn ports_of(&self, kind: &str) -> (usize, usize) {
+        NodeKind::default_of(kind).map_or((0, 0), |k| (k.inputs().len(), usize::from(!matches!(k, NodeKind::Surface { .. }))))
+    }
+
     fn can_copy(&self, node: u64) -> bool {
         node_id(node).and_then(|n| self.graph.get(n)).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))
     }
@@ -797,6 +801,21 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             let k = NodeKind::default_of(&kind).ok_or_else(|| GraphError::Invalid(format!("no node kind {kind}")))?;
             let new = g.add(k)?;
             g.place(new, Some(pos))?;
+            app.materials.selected = Some(new);
+        }
+        NodeEdit::AddLinked { kind, pos, from, into } => {
+            // All or nothing: a link that is refused leaves no node behind.
+            let k = NodeKind::default_of(&kind).ok_or_else(|| GraphError::Invalid(format!("no node kind {kind}")))?;
+            let mut next = g.clone();
+            let new = next.add(k)?;
+            next.place(new, Some(pos))?;
+            if let Some((f, _)) = from {
+                next.link(new, 0, Some(id(f)?))?;
+            }
+            if let Some((t, i)) = into {
+                next.link(id(t)?, i, Some(new))?;
+            }
+            *g = next;
             app.materials.selected = Some(new);
         }
         NodeEdit::Remove(n) => {

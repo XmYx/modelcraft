@@ -203,3 +203,97 @@ fn the_inspector_width_is_a_saved_preference_that_old_files_lack() {
     let back: crate::prefs::Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
     assert_eq!(back.node_inspector_width, 333.0);
 }
+
+// ---------------------------------------------------------------- wires as things, in each editor
+
+/// Shift+A on a focused wire, then the first browser match for `query`, Enter.
+fn insert_on_wire(h: &mut Harness<'static, ModelApp>, host: crate::node_panes::Host, wire: crate::node_editor::Link, query: &str) {
+    crate::node_panes::editor(h.state_mut(), host).focus(Part::Wire(wire));
+    run(h);
+    assert_eq!(crate::node_panes::editor(h.state_mut(), host).wire, Some(wire), "focusing the wire selects it");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::A);
+    run(h);
+    h.get_by_label("Add a node on the link");
+    h.event(egui::Event::Text(query.into()));
+    h.run();
+    press(h, Key::Enter);
+}
+
+#[test]
+fn a_node_goes_on_an_attribute_wire_in_one_step() {
+    use crate::node_editor::Link;
+    let mut h = harness();
+    run(&mut h);
+    palette(&mut h, "Attribute Nodes");
+    let n = add_attr_node(&mut h, "Number");
+    let m = add_attr_node(&mut h, "Math");
+    h.state_mut().attr_nodes.editor.focus(Part::Output(n, 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    h.state_mut().attr_nodes.editor.focus(Part::Input(m, 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    let wire = Link { from: n, output: 0, to: m, input: 0 };
+    h.get_by_role_and_label(Role::Button, &format!("Link from Number {n}, Value to Math {m}, A"));
+    let undo = h.state().doc.undo.len();
+    insert_on_wire(&mut h, crate::node_panes::Host::Attribute, wire, "Function");
+    let g = &h.state().doc.scene.attr_graph;
+    let f = g.nodes.iter().find(|x| x.kind.id() == "function").map(|x| x.id).expect("a function node");
+    let has = |from: u64, to: u64| g.links.iter().any(|l| l.from == from && l.to == to && l.input == 0);
+    assert!(has(n, f) && has(f, m), "{:?}", g.links);
+    assert!(!has(n, m), "the wire runs through the new node");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+}
+
+#[test]
+fn a_node_goes_on_a_material_wire_in_one_step() {
+    use crate::node_editor::Link;
+    let mut h = harness();
+    run(&mut h);
+    let cube = h.state().selection[0];
+    palette(&mut h, "Add Material Graph");
+    palette(&mut h, "Material Nodes");
+    let graph = |h: &Harness<'static, ModelApp>| h.state().doc.scene.get(cube).and_then(|o| o.material.graph.as_ref().map(|g| (**g).clone())).unwrap();
+    let surface = graph(&h).nodes[0].id;
+    // A noise into the surface's first input, by keyboard.
+    h.state_mut().materials.canvas.focus(Part::Canvas);
+    run(&mut h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::A);
+    run(&mut h);
+    h.event(egui::Event::Text("Noise".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    let noise = graph(&h).nodes[1].id;
+    h.state_mut().materials.canvas.focus(Part::Output(u64::from(noise), 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    h.state_mut().materials.canvas.focus(Part::Input(u64::from(surface), 0));
+    run(&mut h);
+    press(&mut h, Key::Enter);
+    assert_eq!(graph(&h).get(surface).unwrap().inputs[0], Some(noise));
+    let undo = h.state().doc.undo.len();
+    let wire = Link { from: u64::from(noise), output: 0, to: u64::from(surface), input: 0 };
+    insert_on_wire(&mut h, crate::node_panes::Host::Material, wire, "Ramp");
+    let g = graph(&h);
+    let ramp = g.nodes.iter().find(|x| x.name.starts_with("Ramp")).map(|x| x.id).expect("a ramp");
+    assert_eq!(g.get(ramp).unwrap().inputs[0], Some(noise));
+    assert_eq!(g.get(surface).unwrap().inputs[0], Some(ramp));
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+}
+
+#[test]
+fn an_object_goes_between_a_parent_and_its_child_in_one_step() {
+    use crate::node_editor::Link;
+    let mut h = harness();
+    run(&mut h);
+    let parent = h.state().selection[0];
+    let child = h.state_mut().doc.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Ball".into()), parent: Some(parent) }).unwrap().created[0];
+    palette(&mut h, "Scene Nodes");
+    let undo = h.state().doc.undo.len();
+    insert_on_wire(&mut h, crate::node_panes::Host::Scene, Link { from: parent.0, output: 0, to: child.0, input: 0 }, "Empty Group");
+    let scene = &h.state().doc.scene;
+    let group = scene.get(child).and_then(|o| o.parent).expect("the ball has a new parent");
+    assert_ne!(group, parent);
+    assert_eq!(scene.get(group).and_then(|o| o.parent), Some(parent), "the group sits under the box");
+    assert_eq!(h.state().doc.undo.len(), undo + 1, "one undo step");
+}
