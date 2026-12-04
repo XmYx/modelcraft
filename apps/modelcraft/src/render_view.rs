@@ -128,8 +128,6 @@ pub struct RenderView {
     pub open: bool,
     /// The workspace and whether the pane was in its layout, as last seen.
     pane_seen: Option<(crate::app::Workspace, bool)>,
-    /// How many passes the Render button's focus has been asked for.
-    focus_tries: u8,
     pub width: u32,
     pub height: u32,
     pub samples: u32,
@@ -178,7 +176,6 @@ impl Default for RenderView {
         RenderView {
             open: false,
             pane_seen: None,
-            focus_tries: 0,
             width: 960,
             height: 540,
             samples: 256,
@@ -628,20 +625,6 @@ pub fn update(app: &mut ModelApp, ctx: &egui::Context) {
     if !app.render_view.open {
         return;
     }
-    // Opening the view puts the focus on its Render button (the pane asks for it while this is
-    // pending); after a few passes without it, stop asking.
-    let v = &mut app.render_view;
-    if v.focus_pending {
-        if v.focus_tries >= 8 {
-            v.focus_pending = false;
-            v.focus_tries = 0;
-        } else {
-            v.focus_tries += 1;
-            ctx.request_repaint();
-        }
-    } else {
-        v.focus_tries = 0;
-    }
     // Live update: restart when anything the image depends on changed. A sculpt stroke keeps
     // its changes in the sculpt session until it ends; while it runs, the render restarts with
     // the stroke so far at most every `STROKE_RESTART` (start syncs the session into the scene).
@@ -785,12 +768,12 @@ fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui, save_to: &mut Option<std::path
         } else {
             crate::tlf!("Render the view again ({key} opens and closes the view)", key = open_key.clone())
         };
-        // Opening the view puts the focus here, until the button has it (`update` stops asking
-        // after a few passes).
-        let r = icon_button_focus(ui, svg("sparkles"), tl!("Render"), tip, "render", None, app.render_view.focus_pending);
-        if r.has_focus() {
-            app.render_view.focus_pending = false;
-        }
+        // The view's own command (F9, Window, the palette, its picture state) puts the focus here,
+        // once: the request is sent in the first pass the pane is drawn after it and never again,
+        // so the keyboard stays wherever the user moves it (craft-ui takes the focus back on every
+        // pass a request is sent).
+        let take = std::mem::take(&mut app.render_view.focus_pending);
+        let r = icon_button_focus(ui, svg("sparkles"), tl!("Render"), tip, "render", None, take);
         if r.clicked() {
             let ctx = ui.ctx().clone();
             start(app, &ctx);
@@ -1067,33 +1050,6 @@ mod tests {
         h.step();
     }
 
-    /// [`open_popover`], then wait (a bounded number of passes) for its control `inside` to show:
-    /// a pass or two may go by while a render publishes its passes.
-    ///
-    /// The open is tried again when the control does not show: the Render button may still be
-    /// asking for the focus it takes when the view opens, and so take it back before the Enter.
-    /// The tries are bounded; the caller's query fails if the popover never opens.
-    fn open_popover_with(h: &mut Harness<'static, ModelApp>, name: &str, inside: &str) {
-        for _ in 0..40 {
-            if !h.state().render_view.focus_pending {
-                break;
-            }
-            h.step();
-        }
-        for _ in 0..5 {
-            open_popover(h, name);
-            for _ in 0..10 {
-                if h.query_by_label(inside).is_some() {
-                    return;
-                }
-                h.step();
-            }
-            // Not open: close whatever did open and try again from the button.
-            h.key_press(Key::Escape);
-            h.step();
-        }
-    }
-
     fn wait_until_done(h: &mut Harness<'static, ModelApp>) {
         // `step`, not `run`: a running render asks for repaints, which `run` would wait out.
         for _ in 0..1500 {
@@ -1163,6 +1119,36 @@ mod tests {
         assert!(!h.state().layouts.shown(h.state().workspace, crate::app::PanelId::RenderView), "closing the view closes its pane");
     }
 
+    /// Opening the view puts the focus on Render once; after the user moves it, the view never
+    /// takes it back, whatever passes go by while the render runs.
+    #[test]
+    fn the_view_takes_the_focus_once_and_leaves_it_where_the_user_moves_it() {
+        let mut h = harness();
+        h.run();
+        h.key_press(Key::F9);
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused(), "the command put the focus on Render");
+        h.get_by_label("Render Options").focus();
+        h.step();
+        for _ in 0..30 {
+            h.step();
+        }
+        assert!(h.get_by_label("Render Options").accesskit_node().is_focused(), "the focus stays where the user moved it");
+        assert!(!h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused());
+        // A pane drawn because it is in the layout takes nothing: a workspace switch leaves the
+        // focus alone.
+        h.get_by_label("Render Options").focus();
+        h.step();
+        h.state_mut().set_workspace(crate::app::Workspace::Sculpt);
+        for _ in 0..6 {
+            h.step();
+        }
+        assert!(!h.get_by_role_and_label(Role::Button, "Render").accesskit_node().is_focused(), "showing the pane in another workspace takes no focus");
+        wait_until_done(&mut h);
+    }
+
     #[test]
     fn learning_where_light_comes_from_renders_on_the_processor() {
         let mut h = harness();
@@ -1171,7 +1157,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         // Reach the checkbox with the keyboard and switch it on with Space.
-        open_popover_with(&mut h, "Render Options", "Learn where light comes from");
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Learn where light comes from");
         checkbox.focus();
         h.step();
@@ -1195,7 +1181,7 @@ mod tests {
         h.key_press(Key::F9);
         wait_until_done(&mut h);
         assert!(!h.state().render_view.resample_light);
-        open_popover_with(&mut h, "Render Options", "Resample direct light");
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Resample direct light");
         checkbox.focus();
         h.step();
@@ -1218,7 +1204,7 @@ mod tests {
         wait_until_done(&mut h);
         let plain = h.state().render_view.image().unwrap().0;
         assert!(!h.state().render_view.denoise);
-        open_popover_with(&mut h, "Render Options", "Denoise");
+        open_popover(&mut h, "Render Options");
         let checkbox = h.get_by_role_and_label(Role::CheckBox, "Denoise");
         checkbox.focus();
         h.step();
