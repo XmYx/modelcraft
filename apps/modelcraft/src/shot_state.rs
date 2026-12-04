@@ -229,6 +229,13 @@ mod tests {
                 default.remove(ws);
                 saved.remove(ws);
             }
+            // The Render View is a pane too: its state docks it in the workspace that is shown.
+            if s == ShotState::RenderView {
+                let ws = crate::dock::key(app.workspace);
+                assert!(app.layouts.shown(app.workspace, crate::app::PanelId::RenderView), "{s:?} docks the Render View pane");
+                default.remove(ws);
+                saved.remove(ws);
+            }
             assert_eq!(saved, default, "{s:?} leaves the saved layout alone");
             // Let a started render end before the harness goes away.
             for _ in 0..1500 {
