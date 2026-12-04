@@ -26,6 +26,8 @@ pub struct TimeBar {
     pub prefs: crate::transport::TransportPrefs,
     /// The marker open in the Edit Marker dialog.
     pub marker_edit: Option<crate::markers_ui::MarkerEdit>,
+    /// For pictures (`--screenshot-state transport-more`): keep the transport's More menu open.
+    pub open_more: bool,
 }
 
 struct KeyCache {

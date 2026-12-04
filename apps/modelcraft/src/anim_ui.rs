@@ -1130,7 +1130,9 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
     }
     ui.separator();
     let rows = rows(app);
-    let axis = Axis::new(app, ui.max_rect());
+    // The rows start right of the Animation Layers strip: the axis is laid out on what is left of
+    // the pane, so the ruler's label and the track names keep their own column before it.
+    let axis = Axis::new(app, ui.available_rect_before_wrap());
     ruler(app, ui, &axis, &rows);
     crate::sound_ui::waveform(app, ui, axis.x0, axis.x1, axis.t0, axis.t1);
     match app.anim.view {
