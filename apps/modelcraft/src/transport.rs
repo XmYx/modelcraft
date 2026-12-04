@@ -124,10 +124,12 @@ pub fn parse_time(text: &str, d: TimeDisplay, fps: f64, current: f64) -> Option<
 
 /// A speed as the menu writes it: `¼×`, `½×`, `1×`, `2×`, `4×`.
 pub fn speed_text(s: f64) -> String {
-    match s {
-        x if x == 0.25 => "¼×".into(),
-        x if x == 0.5 => "½×".into(),
-        x => format!("{x}×"),
+    if s == 0.25 {
+        "¼×".into()
+    } else if s == 0.5 {
+        "½×".into()
+    } else {
+        format!("{s}×")
     }
 }
 
@@ -645,7 +647,8 @@ mod tests {
 
     #[test]
     fn saved_hidden_buttons_are_cleaned() {
-        let p = TransportPrefs { hidden: vec!["anim.next_key".into(), "nonsense".into(), "anim.next_key".into(), "anim.loop".into()] }.cleaned();
+        let p = TransportPrefs { hidden: vec!["anim.next_key".into(), "nonsense".into(), "anim.next_key".into(), "anim.loop".into()], ..Default::default() }
+            .cleaned();
         assert_eq!(p.hidden, vec!["anim.next_key".to_string(), "anim.loop".to_string()]);
         assert!(!p.shows(Button::NextKey));
         assert!(p.shows(Button::PlayPause));
