@@ -251,6 +251,7 @@ impl<'a> Item<'a> {
 /// How many of the leading items fit into `room`. `widths` and `sections` are the items' widths
 /// and sections, `gap` the space between two items, `more` the width of the More button. Every
 /// item is shown when they all fit; otherwise as many as fit beside the More button.
+#[cfg(test)]
 pub(crate) fn fit(widths: &[f32], sections: &[u16], gap: f32, more: f32, room: f32) -> usize {
     fit_beside(widths, sections, gap, more, room, false)
 }
