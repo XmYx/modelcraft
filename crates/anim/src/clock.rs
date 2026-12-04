@@ -59,7 +59,7 @@ impl TimeSettings {
 
 /// The entry of [`SPEEDS`] nearest to `s` (on a log scale).
 fn nearest_speed(s: f64) -> f64 {
-    let mut best = 1.0;
+    let mut best: f64 = 1.0;
     for c in SPEEDS {
         if (c.ln() - s.ln()).abs() < (best.ln() - s.ln()).abs() {
             best = c;
