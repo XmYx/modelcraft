@@ -116,7 +116,7 @@ fn workspace_items<'a>(app: &ModelApp, section: u16) -> Vec<Item<'a>> {
         Item::tool(a, icon, rail_name(a), tip, on).section(section)
     };
     match app.workspace {
-        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom => {
+        Workspace::Model | Workspace::Uv | Workspace::Animate | Workspace::Groom | Workspace::Nodes => {
             let cut = &app.modeling.cut.tool;
             vec![
                 tool(Action::Extrude, crate::glyphs::spec(crate::glyphs::Glyph::Extrude), false),

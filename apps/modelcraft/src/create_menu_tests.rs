@@ -143,5 +143,5 @@ fn every_workspace_has_a_valid_layout_and_older_saved_layouts_still_load() {
     old.insert("paint".to_string(), l.to_saved()["paint"].clone());
     let back = crate::dock::Layouts::from_saved(&old);
     assert_eq!(back.to_saved(), l.to_saved(), "a three-workspace file loads, the new workspaces take their defaults");
-    assert_eq!(crate::dock::WORKSPACES.len(), 6);
+    assert_eq!(crate::dock::WORKSPACES.len(), 7);
 }
