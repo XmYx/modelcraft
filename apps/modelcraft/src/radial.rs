@@ -215,7 +215,7 @@ fn mode_buttons(app: &ModelApp, ui: &mut egui::Ui, center: Pos2) -> Option<Actio
         let rect = egui::Rect::from_center_size(center + off, Vec2::splat(SIDE));
         let on = app.mode == *m;
         let name = crate::tool_rail::mode_name(*m);
-        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(*icon));
+        let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(icon));
         let out = ui
             .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 craft_ui::buttons::IconButton::new(spec)
