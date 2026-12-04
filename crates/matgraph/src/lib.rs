@@ -160,6 +160,18 @@ pub struct Node {
     /// it). Layout only: it never changes what the graph makes ([`Graph::same_output`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<[f32; 2]>,
+    /// Its header's colour in the editor: 0 for none, 1 to [`layout::SWATCHES`] for a swatch.
+    /// Layout only.
+    #[serde(default, skip_serializing_if = "layout::is_zero")]
+    pub colour: u8,
+    /// Shrunk to its header in the editor. Layout only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
+    /// Muted: the node passes its first input through unchanged, or gives mid grey when nothing
+    /// is linked there (or it has no input). This changes what the graph makes. The surface node
+    /// cannot be muted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 /// How far from the origin a node may sit on the canvas, in canvas units.
@@ -174,6 +186,12 @@ pub struct Graph {
     /// Groups of nodes in the editor (layout only, like a node's place): each node in at most one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<NodeGroup>,
+    /// Text boxes on the editor's canvas (layout only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<layout::Note>,
+    /// Points the wires pass through on the canvas, per linked input (layout only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reroutes: Vec<layout::Reroute>,
 }
 
 /// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
@@ -320,7 +338,7 @@ impl Graph {
         sanitize(&mut kind);
         let inputs = vec![None; kind.inputs().len()];
         let name = self.unique_name(kind.title());
-        self.nodes.push(Node { id, name, kind, inputs, pos: None });
+        self.nodes.push(Node { id, name, kind, inputs, pos: None, colour: 0, collapsed: false, muted: false });
         Ok(id)
     }
 
@@ -399,14 +417,15 @@ impl Graph {
     /// Whether the two graphs make the same maps: the same nodes, settings and links, wherever
     /// the nodes sit on the canvas and whatever they are called.
     pub fn same_output(&self, other: &Graph) -> bool {
-        self.nodes.len() == other.nodes.len() && self.nodes.iter().zip(&other.nodes).all(|(a, b)| a.id == b.id && a.kind == b.kind && a.inputs == b.inputs)
+        self.nodes.len() == other.nodes.len()
+            && self.nodes.iter().zip(&other.nodes).all(|(a, b)| a.id == b.id && a.kind == b.kind && a.inputs == b.inputs && a.muted == b.muted)
     }
 
     /// Feed what decides the graph's output (not the layout or the names) to `h`.
     pub fn hash_output<H: std::hash::Hasher>(&self, h: &mut H) {
         use std::hash::Hash;
         for n in &self.nodes {
-            format!("{}:{:?}:{:?}", n.id, n.kind, n.inputs).hash(h);
+            format!("{}:{:?}:{:?}:{}", n.id, n.kind, n.inputs, n.muted).hash(h);
         }
     }
 
@@ -445,7 +464,11 @@ impl Graph {
         }
         let n = self.nodes[i].kind.inputs().len();
         self.nodes[i].inputs.resize(n, None);
-        self.nodes[i].inputs[port] = from;
+        let before = std::mem::replace(&mut self.nodes[i].inputs[port], from);
+        // A wire that now comes from elsewhere (or nowhere) loses its reroute points.
+        if before != from {
+            self.reroutes.retain(|r| !(r.to == to && r.input == port));
+        }
         Ok(())
     }
 
@@ -491,6 +514,7 @@ impl Graph {
                 }
             }
         }
+        self.tidy_layout();
         Ok(())
     }
 
@@ -556,8 +580,10 @@ impl Graph {
                 n.name = n.name.chars().take(64).collect();
             }
             n.pos = n.pos.and_then(clamp_pos);
+            n.colour = n.colour.min(layout::SWATCHES);
         }
         self.tidy_groups();
+        self.tidy_layout();
     }
 
     /// Groups kept to [`MAX_GROUPS`], with members that exist, each node in one group at most,
@@ -698,7 +724,20 @@ impl Graph {
             if let NodeKind::Image { path } = &node.kind {
                 pictures.entry(path.as_str()).or_insert_with(|| images.picture(path));
             }
-            let value = {
+            // A muted node hands its first input on as it is, or mid grey.
+            let muted = node.muted && !matches!(node.kind, NodeKind::Surface { .. });
+            let value = if muted {
+                stats.evaluations += 1;
+                match link(node, 0).and_then(|j| values[j].as_ref()) {
+                    Some(v) => {
+                        if v.varies() && live + texels > MAX_LIVE_TEXELS {
+                            return Err(GraphError::TooMuchWork);
+                        }
+                        v.clone()
+                    }
+                    None => Value::Flat(Vec3::splat(0.5)),
+                }
+            } else {
                 let input = |port: usize| link(node, port).and_then(|j| values[j].as_ref());
                 let varies = match &node.kind {
                     NodeKind::Noise { .. } | NodeKind::Image { .. } => true,
@@ -1035,15 +1074,21 @@ struct StoredGraph {
     next_id: NodeId,
     #[serde(default)]
     groups: Vec<NodeGroup>,
+    #[serde(default)]
+    notes: Vec<layout::Note>,
+    #[serde(default)]
+    reroutes: Vec<layout::Reroute>,
 }
 
 impl From<StoredGraph> for Graph {
     fn from(s: StoredGraph) -> Graph {
-        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups };
+        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups, notes: s.notes, reroutes: s.reroutes };
         g.sanitize();
         g
     }
 }
+
+pub mod layout;
 
 #[cfg(test)]
 mod tests {
@@ -1443,7 +1488,7 @@ mod tests {
         assert_eq!(g.groups[1].nodes, vec![ramp], "nodes that do not exist are left out");
         g.set_group(b, Some(true), Some("  Ramp  ")).unwrap();
         assert!(g.groups[1].collapsed && g.groups[1].title == "Ramp");
-        let plain = Graph { groups: Vec::new(), ..g.clone() };
+        let plain = Graph { groups: Vec::new(), notes: Vec::new(), reroutes: Vec::new(), ..g.clone() };
         assert!(g.same_output(&plain), "groups never change the maps");
         g.remove(ramp).unwrap();
         assert_eq!(g.groups.len(), 1, "a group whose last node goes, goes too");

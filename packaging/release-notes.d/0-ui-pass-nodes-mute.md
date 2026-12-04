@@ -1,0 +1,2 @@
+- Press M on a node in Material or Attribute Nodes to mute it: it passes its input through, so you can compare the graph with and without it. Press M again to turn it back on.
+- Where you put nodes in Scene and Attribute Nodes is now saved with the project and follows undo.

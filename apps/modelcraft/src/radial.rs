@@ -122,9 +122,35 @@ impl Ring {
 }
 
 /// The node-editor edits that are actions (palette, radial slices, shortcuts).
-pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 10] = {
-    use crate::node_editor::NodeCommand as N;
-    [N::AddNode, N::Delete, N::Duplicate, N::Copy, N::Cut, N::Paste, N::SelectAll, N::FrameAll, N::Group, N::ToggleInspector]
+pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 25] = {
+    use crate::node_editor::{Arrange as A, NodeCommand as N};
+    [
+        N::AddNode,
+        N::Delete,
+        N::Duplicate,
+        N::Copy,
+        N::Cut,
+        N::Paste,
+        N::SelectAll,
+        N::FrameAll,
+        N::FrameSelection,
+        N::Group,
+        N::ToggleInspector,
+        N::TogglePreviews,
+        N::ToggleSnap,
+        N::ToggleMinimap,
+        N::Tidy,
+        N::Find,
+        N::Arrange(A::Left),
+        N::Arrange(A::Right),
+        N::Arrange(A::Top),
+        N::Arrange(A::Bottom),
+        N::Arrange(A::CentresAcross),
+        N::Arrange(A::CentresDown),
+        N::Arrange(A::DistributeAcross),
+        N::Arrange(A::DistributeDown),
+        N::Mute,
+    ]
 };
 
 /// The name of a node-editor edit as an action.
@@ -139,8 +165,28 @@ pub fn node_label(c: crate::node_editor::NodeCommand) -> String {
         N::Paste => tl!("Paste Nodes"),
         N::SelectAll => tl!("Select All Nodes"),
         N::FrameAll => tl!("Frame All Nodes"),
+        N::FrameSelection => tl!("Frame Selection"),
         N::Group => tl!("Group Nodes"),
         N::ToggleInspector => tl!("Node Inspector"),
+        N::TogglePreviews => tl!("Node Previews"),
+        N::ToggleSnap => tl!("Snap Nodes to Grid"),
+        N::ToggleMinimap => tl!("Node Overview"),
+        N::Tidy => tl!("Tidy Nodes"),
+        N::Find => tl!("Find Nodes…"),
+        N::Mute => tl!("Mute Nodes"),
+        N::Arrange(a) => {
+            use crate::node_editor::Arrange as A;
+            match a {
+                A::Left => tl!("Align Left"),
+                A::Right => tl!("Align Right"),
+                A::Top => tl!("Align Top"),
+                A::Bottom => tl!("Align Bottom"),
+                A::CentresAcross => tl!("Align Centres Across"),
+                A::CentresDown => tl!("Align Centres Down"),
+                A::DistributeAcross => tl!("Distribute Across"),
+                A::DistributeDown => tl!("Distribute Down"),
+            }
+        }
     }
 }
 
@@ -156,8 +202,28 @@ pub fn node_id(c: crate::node_editor::NodeCommand) -> &'static str {
         N::Paste => "nodes.paste",
         N::SelectAll => "nodes.select_all",
         N::FrameAll => "nodes.frame_all",
+        N::FrameSelection => "nodes.frame_selection",
         N::Group => "nodes.group",
         N::ToggleInspector => "nodes.inspector",
+        N::TogglePreviews => "nodes.previews",
+        N::ToggleSnap => "nodes.snap",
+        N::ToggleMinimap => "nodes.overview",
+        N::Tidy => "nodes.tidy",
+        N::Find => "nodes.find",
+        N::Mute => "nodes.mute",
+        N::Arrange(a) => {
+            use crate::node_editor::Arrange as A;
+            match a {
+                A::Left => "nodes.align_left",
+                A::Right => "nodes.align_right",
+                A::Top => "nodes.align_top",
+                A::Bottom => "nodes.align_bottom",
+                A::CentresAcross => "nodes.align_centres_across",
+                A::CentresDown => "nodes.align_centres_down",
+                A::DistributeAcross => "nodes.distribute_across",
+                A::DistributeDown => "nodes.distribute_down",
+            }
+        }
     }
 }
 
