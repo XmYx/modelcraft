@@ -46,6 +46,8 @@ pub struct Prefs {
     pub appearance: Option<craft_theme::AppChoice>,
     /// The transport under the view: the buttons it shows.
     pub transport: crate::transport::TransportPrefs,
+    /// The width of the node panes' inspector, in points.
+    pub node_inspector_width: f32,
 }
 
 impl Default for Prefs {
@@ -75,6 +77,7 @@ impl Default for Prefs {
             asset_folders: Vec::new(),
             appearance: None,
             transport: Default::default(),
+            node_inspector_width: crate::node_panes::INSPECTOR_WIDTH,
         }
     }
 }

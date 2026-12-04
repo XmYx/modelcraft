@@ -101,7 +101,13 @@ fn the_browser_adds_a_primitive_and_delete_removes_a_node() {
     assert!(h.state().doc.scene.get(ball).is_none());
     assert!(!h.state().scene_nodes.positions.contains_key(&ball), "a removed object's place is forgotten");
     assert_eq!(h.state().scene_nodes.positions.len(), h.state().doc.scene.objects().len());
-    // Esc on the canvas closes the window.
+    // Esc on the canvas takes the focus off it; the pane stays in the workspace, and the scene's
+    // selection is left alone.
+    let selected = h.state().selection.clone();
+    focus(&mut h, Part::Canvas);
+    assert!(h.ctx.memory(|m| m.focused()).is_some());
     press(&mut h, Key::Escape);
-    assert!(!h.state().scene_nodes.open);
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "the focus left the canvas");
+    assert!(h.state().scene_nodes.open, "the pane stays");
+    assert_eq!(h.state().selection, selected, "Esc stopped in the pane");
 }
