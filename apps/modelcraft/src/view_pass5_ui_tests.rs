@@ -63,15 +63,23 @@ fn object_origins_show_for_every_object_from_the_palette() {
 
 #[test]
 fn the_status_bar_says_when_normals_were_cut() {
-    let mut h = cube();
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Plane");
     h.state_mut().views[0].options.point_normals = true;
     settle(&mut h);
-    assert!(h.query_all_by_label_contains("normals drawn").next().is_none(), "a cube is not cut");
-    // The status bar is drawn before the views, so it shows what the views noted last frame: a
-    // view that had to leave normals out (the cut itself is tested in `view_helpers`).
-    h.state_mut().views[0].normals_cut = Some((crate::view_helpers::MAX_NORMAL_LINES, 320_801));
-    h.run();
-    assert!(h.query_all_by_label_contains("100,000 of 320,801 normals drawn").next().is_some());
+    assert!(h.query_all_by_label_contains("normals drawn").next().is_none(), "a small plane is not cut");
+    // 400 × 400 quads: 160,801 points and 160,000 polygons, over three times the bound.
+    let id = h.state().selection[0];
+    let primitive = modelcraft_engine::ops::primitives::Primitive::Plane { width: 4.0, depth: 4.0, segments: 400 };
+    h.state_mut().run(modelcraft_engine::Command::SetPrimitive { id, primitive });
+    h.state_mut().views[0].options.polygon_normals = true;
+    settle(&mut h);
+    let (drawn, total) = h.state().views[0].normals_cut.expect("cut to the bound");
+    assert_eq!(total, 320_801);
+    assert!(drawn <= crate::view_helpers::MAX_NORMAL_LINES);
+    let text = format!("of {} normals drawn", crate::panels::group_digits(total));
+    assert!(h.query_all_by_label_contains(&text).next().is_some(), "the status bar says so");
 }
 
 #[test]
