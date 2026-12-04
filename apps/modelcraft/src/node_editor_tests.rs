@@ -88,7 +88,7 @@ impl Toy {
             Edit::Collapse { group, collapsed } => self.groups.iter_mut().filter(|g| g.id == *group).for_each(|g| g.collapsed = *collapsed),
             Edit::RenameGroup { group, title } => self.groups.iter_mut().filter(|g| g.id == *group).for_each(|g| g.title = title.clone()),
             Edit::Copy(ids) => self.clip = Some(self.copy(ids)),
-            Edit::Look { .. } | Edit::Note(_) | Edit::RemoveNote(_) | Edit::Reroute { .. } => {}
+            Edit::Look { .. } | Edit::Note(_) | Edit::RemoveNote(_) | Edit::Reroute { .. } | Edit::Mute { .. } => {}
             Edit::Paste { pos } => {
                 if let Some(c) = self.clip.clone() {
                     self.paste(&c, Some(*pos));

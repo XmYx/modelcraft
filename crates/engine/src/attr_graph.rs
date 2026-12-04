@@ -90,6 +90,15 @@ pub enum GraphCommand {
     RemoveNote {
         id: u32,
     },
+    /// Mute a node (it passes its input through) or turn it back on.
+    Mute {
+        id: u64,
+        muted: bool,
+    },
+    /// Put nodes where they sit in the editor: `[id, [x, y]]` each (layout only).
+    Place {
+        places: Vec<(u64, [f32; 2])>,
+    },
     /// The points the wire into `input` of `to` passes through in the editor; empty for none.
     Reroute {
         to: u64,
@@ -115,6 +124,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("set_group", "Collapse or open a group, or rename it: id, collapsed?, title?"),
     ("paste", "Add several nodes and the links between them in one step: nodes [node…], links? [[from, output, to, input]…] (indices into nodes)"),
     ("look", "A node's look in the editor: id, colour? (0 none, 1-8), collapsed?"),
+    ("mute", "Mute a node (it passes its input through) or turn it back on: id, muted"),
+    ("place", "Put nodes in the editor (layout only): places [[id, [x, y]]…]"),
     ("note", "Add (id 0) or replace a note on the editor's canvas: note {id, title, text, colour?, pos, size?}"),
     ("remove_note", "Remove a note: id"),
     ("reroute", "The points a wire passes through in the editor: to, input?, points [[x, y]…] (empty for none)"),
@@ -133,6 +144,9 @@ impl GraphCommand {
             GraphCommand::Ungroup { .. } => "Ungroup graph nodes",
             GraphCommand::SetGroup { .. } => "Change a node group",
             GraphCommand::Look { .. } => "Change a node's look",
+            GraphCommand::Mute { muted: true, .. } => "Mute graph node",
+            GraphCommand::Mute { .. } => "Unmute graph node",
+            GraphCommand::Place { .. } => "Move graph nodes",
             GraphCommand::Note { .. } => "Edit a note",
             GraphCommand::RemoveNote { .. } => "Remove a note",
             GraphCommand::Reroute { .. } => "Reroute a wire",
@@ -169,6 +183,13 @@ pub fn apply(doc: &mut Document, cmd: &GraphCommand, out: &mut Outcome) -> Resul
         GraphCommand::Ungroup { id } => g.ungroup(*id).map_err(invalid)?,
         GraphCommand::SetGroup { id, collapsed, title } => g.set_group(*id, *collapsed, title.as_deref()).map_err(invalid)?,
         GraphCommand::Look { id, colour, collapsed } => g.set_look(*id, *colour, *collapsed).map_err(invalid)?,
+        GraphCommand::Mute { id, muted } => g.set_mute(*id, *muted).map_err(invalid)?,
+        GraphCommand::Place { places } => {
+            if places.len() > modelcraft_scene::attr_graph::MAX_NODES {
+                return Err(EngineError::Invalid("too many places".into()));
+            }
+            g.place(places).map_err(invalid)?
+        }
         GraphCommand::Note { note } => {
             let id = g.set_note(note.clone()).map_err(invalid)?;
             out.warnings.push(format!("note {id}"));

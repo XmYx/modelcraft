@@ -53,7 +53,7 @@ fn copy(graph: &AttrGraph, ids: &[u64], positions: &HashMap<u64, [f32; 2]>) -> C
     Clip {
         nodes: kept.iter().filter_map(|id| graph.node(*id).map(|n| n.kind.clone())).collect(),
         links,
-        places: kept.iter().map(|id| positions.get(id).copied()).collect(),
+        places: kept.iter().map(|id| graph.node(*id).and_then(|n| n.pos).or_else(|| positions.get(id).copied())).collect(),
     }
 }
 
@@ -229,7 +229,8 @@ impl GraphSource for Source<'_> {
                     kind: self.summary(n.id, &n.kind),
                     inputs,
                     outputs,
-                    pos: self.positions.get(&n.id).copied(),
+                    // Its saved place, or where the pane first put it.
+                    pos: n.pos.or_else(|| self.positions.get(&n.id).copied()),
                     category: Some(Category { name: category, colour }),
                     input_types: vec![PortType::Number; ni],
                     output_types: vec![PortType::Number; no],
@@ -239,6 +240,7 @@ impl GraphSource for Source<'_> {
                     preview: None,
                     colour: n.colour,
                     collapsed: n.collapsed,
+                    muted: n.muted,
                 }
             })
             .collect()
@@ -265,6 +267,10 @@ impl GraphSource for Source<'_> {
     }
 
     fn layout_tools(&self) -> bool {
+        true
+    }
+
+    fn can_mute(&self, _node: u64) -> bool {
         true
     }
 
@@ -366,23 +372,22 @@ pub fn pane(app: &mut ModelApp, ui: &mut egui::Ui) {
 /// Paste `clip` as one step, its top left at `at` (or beside where it was), and select the new
 /// nodes.
 fn paste(app: &mut ModelApp, clip: Clip, at: Option<[f32; 2]>) {
-    let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
-    app.run(Command::AttrGraph(GraphCommand::Paste { nodes: clip.nodes.clone(), links: clip.links.clone() }));
-    // New ids are handed out in order.
-    let mut new: Vec<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).filter(|id| !before.contains(id)).collect();
-    new.sort_unstable();
-    if new.len() != clip.nodes.len() {
-        return;
-    }
+    // New ids are handed out in order from the next one, so the copies are placed in the same
+    // step as they are added.
+    let first = app.doc.scene.attr_graph.next_node_id();
+    let new: Vec<u64> = (0..clip.nodes.len() as u64).map(|k| first + k).collect();
     let corner = clip.places.iter().flatten().fold(None, |c: Option<[f32; 2]>, p| Some(c.map_or(*p, |c| [c[0].min(p[0]), c[1].min(p[1])])));
     let shift = match (at, corner) {
         (Some(a), Some(c)) => [a[0] - c[0], a[1] - c[1]],
         _ => [40.0, 40.0],
     };
-    for (id, place) in new.iter().zip(&clip.places) {
-        if let Some(p) = place {
-            app.attr_nodes.positions.insert(*id, [p[0] + shift[0], p[1] + shift[1]]);
-        }
+    let places: Vec<(u64, [f32; 2])> = new.iter().zip(&clip.places).filter_map(|(id, p)| p.map(|p| (*id, [p[0] + shift[0], p[1] + shift[1]]))).collect();
+    let mut commands = vec![Command::AttrGraph(GraphCommand::Paste { nodes: clip.nodes.clone(), links: clip.links.clone() })];
+    if !places.is_empty() {
+        commands.push(Command::AttrGraph(GraphCommand::Place { places }));
+    }
+    if !app.run(Command::Batch { label: Some(tl!("Paste graph nodes")), commands }) {
+        return;
     }
     app.attr_nodes.editor.selected = new.first().copied();
     app.attr_nodes.editor.selection = new.iter().skip(1).copied().collect();
@@ -529,13 +534,12 @@ fn node_settings(scene: &Scene, ui: &mut egui::Ui, selected: Option<u64>) -> Opt
 /// Apply one editor edit: removing and linking go into `batch`, the rest run at once.
 fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
     match e {
+        // The node and its place in one step.
         Edit::Add { kind, pos } => {
-            let before: HashSet<u64> = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).collect();
-            app.run(Command::AttrGraph(GraphCommand::Add { kind, node: None }));
-            if let Some(new) = app.doc.scene.attr_graph.nodes.iter().map(|n| n.id).find(|id| !before.contains(id)) {
-                app.attr_nodes.positions.insert(new, pos);
-                app.attr_nodes.editor.selected = Some(new);
-            }
+            let new = app.doc.scene.attr_graph.next_node_id();
+            batch.push(Command::AttrGraph(GraphCommand::Add { kind, node: None }));
+            batch.push(Command::AttrGraph(GraphCommand::Place { places: vec![(new, pos)] }));
+            app.attr_nodes.editor.selected = Some(new);
         }
         // The node and its links in the same step: its id is known before it is added.
         Edit::AddLinked { kind, pos, from, into } => {
@@ -547,15 +551,18 @@ fn apply(app: &mut ModelApp, e: Edit, batch: &mut Vec<Command>) {
             if let Some((t, i)) = into {
                 batch.push(Command::AttrGraph(GraphCommand::Link { from: new, output: 0, to: t, input: i }));
             }
-            app.attr_nodes.positions.insert(new, pos);
+            batch.push(Command::AttrGraph(GraphCommand::Place { places: vec![(new, pos)] }));
             app.attr_nodes.editor.selected = Some(new);
         }
         Edit::Remove(id) => batch.push(Command::AttrGraph(GraphCommand::Remove { id })),
         Edit::Link(l) => batch.push(Command::AttrGraph(GraphCommand::Link { from: l.from, output: l.output, to: l.to, input: l.input })),
         Edit::Unlink { to, input } => batch.push(Command::AttrGraph(GraphCommand::Unlink { to, input })),
+        // Saved with the graph, so a reload and undo keep it.
         Edit::Move { node, pos } => {
             app.attr_nodes.positions.insert(node, pos);
+            batch.push(Command::AttrGraph(GraphCommand::Place { places: vec![(node, pos)] }));
         }
+        Edit::Mute { node, muted } => batch.push(Command::AttrGraph(GraphCommand::Mute { id: node, muted })),
         Edit::Group(nodes) => batch.push(Command::AttrGraph(GraphCommand::Group { nodes, title: String::new() })),
         Edit::Ungroup(id) => batch.push(Command::AttrGraph(GraphCommand::Ungroup { id })),
         Edit::Look { node, colour, collapsed } => batch.push(Command::AttrGraph(GraphCommand::Look { id: node, colour, collapsed })),

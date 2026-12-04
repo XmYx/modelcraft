@@ -122,7 +122,7 @@ impl Ring {
 }
 
 /// The node-editor edits that are actions (palette, radial slices, shortcuts).
-pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 24] = {
+pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 25] = {
     use crate::node_editor::{Arrange as A, NodeCommand as N};
     [
         N::AddNode,
@@ -149,6 +149,7 @@ pub const NODE_COMMANDS: [crate::node_editor::NodeCommand; 24] = {
         N::Arrange(A::CentresDown),
         N::Arrange(A::DistributeAcross),
         N::Arrange(A::DistributeDown),
+        N::Mute,
     ]
 };
 
@@ -172,6 +173,7 @@ pub fn node_label(c: crate::node_editor::NodeCommand) -> String {
         N::ToggleMinimap => tl!("Node Overview"),
         N::Tidy => tl!("Tidy Nodes"),
         N::Find => tl!("Find Nodes…"),
+        N::Mute => tl!("Mute Nodes"),
         N::Arrange(a) => {
             use crate::node_editor::Arrange as A;
             match a {
@@ -208,6 +210,7 @@ pub fn node_id(c: crate::node_editor::NodeCommand) -> &'static str {
         N::ToggleMinimap => "nodes.overview",
         N::Tidy => "nodes.tidy",
         N::Find => "nodes.find",
+        N::Mute => "nodes.mute",
         N::Arrange(a) => {
             use crate::node_editor::Arrange as A;
             match a {

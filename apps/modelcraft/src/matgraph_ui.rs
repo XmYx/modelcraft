@@ -801,6 +801,7 @@ impl GraphSource for MatSource<'_> {
                     preview: self.previews.iter().find(|(id, _)| *id == n.id).map(|(_, t)| *t),
                     colour: n.colour,
                     collapsed: n.collapsed,
+                    muted: n.muted,
                 }
             })
             .collect()
@@ -837,6 +838,10 @@ impl GraphSource for MatSource<'_> {
 
     fn layout_tools(&self) -> bool {
         true
+    }
+
+    fn can_mute(&self, node: u64) -> bool {
+        node_id(node).and_then(|n| self.graph.get(n)).is_some_and(|n| !matches!(n.kind, NodeKind::Surface { .. }))
     }
 
     fn notes(&self) -> Vec<NoteInfo> {
@@ -932,6 +937,7 @@ fn apply_canvas_edit(app: &mut ModelApp, g: &mut Graph, e: NodeEdit) -> Result<(
             })?;
         }
         NodeEdit::RemoveNote(n) => g.remove_note(n)?,
+        NodeEdit::Mute { node, muted } => g.set_mute(id(node)?, muted)?,
         NodeEdit::Reroute { link, points } => g.set_reroute(id(link.to)?, link.input, points)?,
         NodeEdit::Collapse { group, collapsed } => g.set_group(group_id(group)?, Some(collapsed), None)?,
         NodeEdit::RenameGroup { group, title } => g.set_group(group_id(group)?, None, Some(&title))?,

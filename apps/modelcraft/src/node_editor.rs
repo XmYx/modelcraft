@@ -127,6 +127,8 @@ pub struct NodeInfo {
     pub colour: u8,
     /// Shrunk to its header, its ports along the sides.
     pub collapsed: bool,
+    /// Muted: it passes its input through (drawn dimmed, its title struck through).
+    pub muted: bool,
 }
 
 /// A note on the canvas: a text box that changes nothing the graph computes.
@@ -237,6 +239,10 @@ pub trait GraphSource {
     fn why_not(&self, link: &Link) -> Option<String> {
         (!self.can_link(link)).then(|| tl!("This input cannot take that wire: it would make a loop"))
     }
+    /// Whether the node can be muted (Scene Nodes and a material's surface cannot).
+    fn can_mute(&self, _node: u64) -> bool {
+        false
+    }
     /// Whether the host keeps layout in its graph: node colours, collapsed nodes, notes and
     /// reroute points (Scene Nodes does not).
     fn layout_tools(&self) -> bool {
@@ -322,6 +328,11 @@ pub enum Edit {
     Reroute {
         link: Link,
         points: Vec<[f32; 2]>,
+    },
+    /// Mute a node or turn it back on.
+    Mute {
+        node: u64,
+        muted: bool,
     },
 }
 
@@ -415,6 +426,8 @@ pub enum NodeCommand {
     Find,
     /// Line the selected nodes up or space them.
     Arrange(Arrange),
+    /// Mute the selected nodes, or turn them back on.
+    Mute,
 }
 
 /// What a context-menu entry does.
@@ -450,6 +463,8 @@ enum MenuAct {
     /// A reroute point on the wire, at the menu's place.
     AddReroute(Link),
     RemoveReroute(Link, usize),
+    /// Mute the menu's node (and the selection with it), or turn them back on.
+    Mute,
     /// Take away the link into this input.
     Unlink(u64, usize),
     /// Start a link from this output.
@@ -1240,6 +1255,9 @@ impl NodeEditor {
             if n.collapsed {
                 about.push(tl!("collapsed"));
             }
+            if n.muted {
+                about.push(tl!("muted: passes its input through"));
+            }
             if let Some(w) = &n.warning {
                 about.push(crate::tlf!("Warning: {problem}", problem = w));
             }
@@ -1261,7 +1279,13 @@ impl NodeEditor {
                 painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(head.width(), 3.0 * view.zoom.max(0.5))), top, colour);
             }
             painter.rect_stroke(node_rect, CornerRadius::same(4), Stroke::new(if r.has_focus() { 2.5 } else { 1.0 }, edge), StrokeKind::Inside);
-            painter.text(node_rect.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &n.title, font.clone(), visuals.strong_text_color());
+            // A muted node: its title struck through, the node dimmed below.
+            let title_ink = if n.muted { visuals.weak_text_color() } else { visuals.strong_text_color() };
+            let t = painter.text(node_rect.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &n.title, font.clone(), title_ink);
+            if n.muted {
+                painter.line_segment([t.left_center(), t.right_center()], Stroke::new(1.5, title_ink));
+                painter.rect_filled(node_rect, CornerRadius::same(4), visuals.extreme_bg_color.gamma_multiply(0.45));
+            }
             painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), visuals.weak_text_color());
             // The warning badge: a triangle at the header's end, its text in the tooltip.
             if let Some(w) = &n.warning {
@@ -1494,7 +1518,8 @@ impl NodeEditor {
             let r = ui.interact(Rect::from_center_size(mid, Vec2::splat(8.0)).intersect(rect), wid, Sense::focusable_noninteractive());
             let selected = self.wire == Some(*l);
             name(ui, wid, Role::Button, wire_name(l), |a| a.set_selected(selected));
-            if r.gained_focus() && self.wire != Some(*l) {
+            // A wire with the keyboard focus is the selected one.
+            if r.has_focus() && self.wire != Some(*l) {
                 self.wire = Some(*l);
                 self.selected = None;
                 self.selection.clear();
@@ -1740,6 +1765,10 @@ impl NodeEditor {
         if matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             self.run(MenuAct::Find, None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }
+        // M mutes the focused node (with the selection), or turns it back on.
+        if matches!(focused_part, Some(Part::Node(_))) && key(ui, Key::M) {
+            self.run(MenuAct::Mute, on_node, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
+        }
         // F frames the selection (or the selected wire's two nodes).
         if matches!(focused_part, Some(Part::Canvas | Part::Node(_) | Part::Wire(_))) && key(ui, Key::F) {
             self.run(MenuAct::FrameSelection, None, rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
@@ -1795,6 +1824,7 @@ impl NodeEditor {
                 NodeCommand::Tidy => MenuAct::Tidy,
                 NodeCommand::Find => MenuAct::Find,
                 NodeCommand::Arrange(a) => MenuAct::Arrange(a),
+                NodeCommand::Mute => MenuAct::Mute,
             };
             self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }
@@ -2098,6 +2128,10 @@ impl NodeEditor {
                         out.push((tl!("Collapse Node"), None, MenuAct::CollapseNode(true)));
                     }
                 }
+                if graph.can_mute(n) {
+                    let muted = nodes.iter().any(|x| x.id == n && x.muted);
+                    out.push((if muted { tl!("Unmute") } else { tl!("Mute") }, Some(K::new(Modifiers::NONE, Key::M)), MenuAct::Mute));
+                }
                 if self.chosen().len() > 1 {
                     out.push((tl!("Tidy"), None, MenuAct::Tidy));
                 }
@@ -2319,6 +2353,20 @@ impl NodeEditor {
                 self.say(crate::tlf!("{n} nodes arranged", n = boxes.len()));
             }
             MenuAct::ColourMenu | MenuAct::SetColour(_) => {}
+            MenuAct::Mute => {
+                let ids: Vec<u64> = self.targets(on_node).into_iter().filter(|t| graph.can_mute(*t)).collect();
+                if ids.is_empty() {
+                    self.say(tl!("Nothing here can be muted"));
+                    return;
+                }
+                // The node the key was pressed on decides: muted ones are turned back on.
+                let lead = on_node.or(self.selected).unwrap_or(ids[0]);
+                let mute = !nodes.iter().any(|x| x.id == lead && x.muted);
+                for t in &ids {
+                    edits.push(Edit::Mute { node: *t, muted: mute });
+                }
+                self.say(if mute { crate::tlf!("{n} nodes muted", n = ids.len()) } else { crate::tlf!("{n} nodes on again", n = ids.len()) });
+            }
             MenuAct::CollapseNode(c) => {
                 for t in self.targets(on_node) {
                     edits.push(Edit::Look { node: t, colour: None, collapsed: Some(c) });
