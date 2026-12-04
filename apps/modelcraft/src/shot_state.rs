@@ -93,7 +93,8 @@ pub fn apply(app: &mut ModelApp, ctx: &egui::Context, s: ShotState) {
     match s {
         ShotState::TransportMore => app.time_bar.open_more = true,
         ShotState::PlayBackwards => {
-            app.run(modelcraft_engine::Command::Anim(modelcraft_engine::AnimCommand::SetAutoKey { on: true }));
+            // Shown, not an edit: the picture leaves the document unchanged.
+            app.doc.scene.anim.auto_key = true;
             app.doc.set_frame(60.0);
             crate::anim_ui::act(app, crate::anim_ui::AnimAction::PlayBackwards);
         }
@@ -198,6 +199,8 @@ mod tests {
                 ShotState::Clips => app.anim.open && app.anim.view == AnimView::Clips,
                 ShotState::MotionPath => app.path_edit.open,
                 ShotState::CameraSequencer => app.sequencer.open,
+                ShotState::TransportMore => app.time_bar.open_more,
+                ShotState::PlayBackwards => app.anim.playback.playing && app.anim.playback.backwards() && app.doc.scene.anim.auto_key,
             };
             assert!(open, "{s:?} opens its window");
             assert!(!app.doc.dirty, "{s:?} leaves the document unchanged");
