@@ -143,7 +143,13 @@ fn default_tree(ws: Workspace) -> Layout<Pane> {
             split(h, SplitSize::FixedFirst(250.0), left, split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
         }
         Workspace::Sculpt => {
-            split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Brushes]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])))
+            // The scene tabbed behind Brushes, so objects can be picked without leaving Sculpt.
+            split(
+                h,
+                SplitSize::FixedFirst(250.0),
+                tabs(&[Pane::Brushes, Pane::Tree]),
+                split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Properties])),
+            )
         }
         Workspace::Paint => {
             split(h, SplitSize::FixedFirst(250.0), tabs(&[Pane::Tree]), split(h, SplitSize::FixedSecond(300.0), viewport, tabs(&[Pane::Paint])))

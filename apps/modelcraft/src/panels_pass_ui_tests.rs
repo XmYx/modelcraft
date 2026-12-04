@@ -177,3 +177,93 @@ fn the_uv_inspector_preferences_load_from_an_older_file_and_are_held_to_their_ra
     app.apply_prefs(broken);
     assert_eq!(app.uv.inspector_width, crate::uv_ui::INSPECTOR_WIDTH);
 }
+
+/// The Sculpt workspace with a sphere being sculpted.
+fn sculpt_workspace() -> Harness<'static, ModelApp> {
+    let mut h = harness();
+    palette(&mut h, "Add Sphere");
+    palette(&mut h, "Sculpt Workspace");
+    h.run();
+    assert_eq!(h.state().workspace, Workspace::Sculpt);
+    assert!(h.state().doc.sculpt.is_some(), "the sphere is being sculpted");
+    h
+}
+
+#[test]
+fn brush_tiles_are_toggle_buttons_picked_by_keyboard() {
+    use modelcraft_engine::sculpt::BrushKind;
+    let mut h = sculpt_workspace();
+    let current = crate::actions::brush_label(h.state().brush.kind);
+    assert_eq!(h.get_by_role_and_label(Role::Button, &current).accesskit_node().toggled(), Some(Toggled::True));
+    let clay = crate::actions::brush_label(BrushKind::Clay);
+    let tile = h.get_by_role_and_label(Role::Button, &clay);
+    assert_eq!(tile.accesskit_node().toggled(), Some(Toggled::False));
+    // Three to a row: the second and third tiles sit beside the first.
+    let draw = h.get_by_role_and_label(Role::Button, &crate::actions::brush_label(BrushKind::Draw)).rect();
+    let smooth = h.get_by_role_and_label(Role::Button, &crate::actions::brush_label(BrushKind::Smooth)).rect();
+    let inflate = h.get_by_role_and_label(Role::Button, &crate::actions::brush_label(BrushKind::Inflate)).rect();
+    assert!((draw.top() - smooth.top()).abs() < 1.0 && smooth.left() > draw.right(), "{draw:?} {smooth:?}");
+    assert!(inflate.top() > draw.bottom(), "the fourth tile starts the second row");
+    // Focus and Enter picks the brush; the tile shows it.
+    h.get_by_role_and_label(Role::Button, &clay).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().brush.kind, BrushKind::Clay);
+    assert_eq!(h.get_by_role_and_label(Role::Button, &clay).accesskit_node().toggled(), Some(Toggled::True));
+    // The tools that add geometry are tiles too.
+    h.get_by_role_and_label(Role::Button, "Insert Part");
+    h.get_by_role_and_label(Role::Button, "Tube");
+}
+
+#[test]
+fn the_sculpt_layout_tabs_the_scene_behind_brushes_and_the_settings_fold_by_keyboard() {
+    let mut h = sculpt_workspace();
+    let shown = h.state().layouts.shown_panels(Workspace::Sculpt);
+    assert!(shown.contains(&PanelId::Brushes) && shown.contains(&PanelId::Tree), "{shown:?}");
+    // Brushes is the tab in front: its tiles are on screen.
+    h.get_by_role_and_label(Role::ComboBox, "Falloff");
+    // A section heading closes its settings with Enter, and opens them again.
+    h.get_by_label("Presets").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Hard edge, brush preset").is_none(), "Presets closed");
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    h.get_by_label("Hard edge, brush preset");
+    // (Stroke and Symmetry share their names with a field and a command: at least one each.)
+    for heading in ["Stroke", "Symmetry", "Surface Detail", "Detail Levels", "Shape Layers"] {
+        assert!(h.query_all_by_label(heading).count() >= 1, "{heading}");
+    }
+    h.get_by_role_and_label(Role::SpinButton, "Radial copies");
+}
+
+#[test]
+fn detail_levels_and_shape_layers_are_lists_with_the_current_row_marked() {
+    let mut h = sculpt_workspace();
+    // One row per level, the current one marked.
+    let level0 = h.get_by_label_contains("Level 0,");
+    assert_eq!(level0.accesskit_node().toggled(), Some(Toggled::True));
+    palette(&mut h, "Detail Level Up");
+    h.run();
+    assert_eq!(h.get_by_label_contains("Level 1,").accesskit_node().toggled(), Some(Toggled::True));
+    // Picking the base row by keyboard steps back down to it.
+    h.get_by_label("Level 0").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().doc.sculpt_layer(h.state().doc.sculpt.as_ref().unwrap().id).unwrap().level, 0);
+    assert_eq!(h.get_by_label_contains("Level 0,").accesskit_node().toggled(), Some(Toggled::True));
+    // Shape layers: with none, one line says how to start; with one, the base and the layer rows.
+    h.get_by_label_contains("No shape layers");
+    palette(&mut h, "Add Shape Layer");
+    h.run();
+    h.get_by_role_and_label(Role::RadioButton, "Base sculpt");
+    let layer = h.get_by_role_and_label(Role::RadioButton, "Shape 1, shape layer");
+    assert_eq!(layer.accesskit_node().toggled(), Some(Toggled::True), "the new layer records the strokes");
+}

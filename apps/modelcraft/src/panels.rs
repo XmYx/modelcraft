@@ -1362,78 +1362,38 @@ pub(crate) fn action_menu(app: &mut ModelApp, ui: &egui::Ui, r: &egui::Response,
 
 // ---------------------------------------------------------------- brushes and paint
 
+/// A collapsible section of a panel: a heading that opens and closes (open at first, and kept
+/// as the user left it).
+pub(crate) fn section(ui: &mut egui::Ui, salt: &'static str, title: String, body: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt(salt).default_open(true).show(ui, body);
+}
+
+/// A small framed list of `rows` rows (`row` draws each), striped so the rows read apart.
+pub(crate) fn list(ui: &mut egui::Ui, salt: &'static str, rows: usize, mut row: impl FnMut(&mut egui::Ui, usize)) {
+    let border = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::NONE.stroke(border).corner_radius(3.0).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for i in 0..rows {
+            ui.push_id((salt, i), |ui| {
+                let fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { egui::Color32::TRANSPARENT };
+                egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(4, 1)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    row(ui, i);
+                });
+            });
+        }
+    });
+}
+
+/// A list row that can be picked: its text, marked when it is the current one.
+pub(crate) fn list_row(ui: &mut egui::Ui, current: bool, text: String) -> egui::Response {
+    let w = ui.available_width();
+    ui.add_sized([w, 20.0], egui::Button::selectable(current, text).frame_when_inactive(false))
+}
+
 fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    egui::Grid::new("brush-grid").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
-        for (n, k) in modelcraft_engine::sculpt::brush::KINDS.iter().enumerate() {
-            let a = Action::Brush(*k);
-            let on = app.brush.kind == *k;
-            let tip = format!("{} ({})", a.label(), a.shortcut_text(app));
-            let r = ui.add_sized([104.0, 22.0], egui::Button::selectable(on, actions::brush_label(*k))).on_hover_text(tip);
-            if r.clicked() {
-                app.act(&ctx, a);
-            }
-            action_menu(app, ui, &r, a);
-            if n % 2 == 1 {
-                ui.end_row();
-            }
-        }
-        // The brushes that add geometry are tools of their own (`sculpt_insert_ui`).
-        if !modelcraft_engine::sculpt::brush::KINDS.len().is_multiple_of(2) {
-            ui.end_row();
-        }
-        for t in [crate::sculpt_groups_ui::RegionTool::InsertPart, crate::sculpt_groups_ui::RegionTool::Tube] {
-            let a = Action::Sculpt(crate::sculpt_groups_ui::SculptAction::Tool(t));
-            let keys = a.shortcut_text(app);
-            let tip = if keys.is_empty() { a.label() } else { format!("{} ({keys})", a.label()) };
-            let on = app.doc.sculpt.is_some() && app.sculpt_groups.tool == t;
-            if ui.add_sized([104.0, 22.0], egui::Button::selectable(on, t.label())).on_hover_text(tip).clicked() {
-                app.act(&ctx, a);
-            }
-        }
-        ui.end_row();
-    });
-    ui.add_space(6.0);
-    egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {
-        ui.label(tl!("Falloff"));
-        let r = egui::ComboBox::from_id_salt("falloff").selected_text(falloff_label(app.brush.falloff)).show_ui(ui, |ui| {
-            for f in [Falloff::Smooth, Falloff::Sphere, Falloff::Linear, Falloff::Sharp, Falloff::Constant, Falloff::Root, Falloff::Needle] {
-                ui.selectable_value(&mut app.brush.falloff, f, falloff_label(f));
-            }
-        });
-        set_name(ui, &r.response, tl!("Falloff"));
-        ui.end_row();
-        ui.label(tl!("Stamp"));
-        let shown = match app.brush.stamp {
-            Stamp::Picture { id, .. } => crate::sculpt_alpha_ui::picture_name(app, id),
-            s => stamp_label(s),
-        };
-        let r = egui::ComboBox::from_id_salt("stamp").selected_text(shown).show_ui(ui, |ui| {
-            for s in [Stamp::None, Stamp::Noise { scale: 6.0 }, Stamp::Rings { count: 4.0 }, Stamp::Square] {
-                ui.selectable_value(&mut app.brush.stamp, s, stamp_label(s));
-            }
-            for a in modelcraft_engine::sculpt::alpha::ALPHAS {
-                let s = Stamp::Image { alpha: *a, turn: 0.0 };
-                let on = matches!(app.brush.stamp, Stamp::Image { alpha, .. } if alpha == *a);
-                if ui.selectable_label(on, stamp_label(s)).clicked() {
-                    app.brush.stamp = s;
-                }
-            }
-            crate::sculpt_alpha_ui::stamp_entries(app, ui);
-        });
-        set_name(ui, &r.response, tl!("Stamp"));
-        ui.end_row();
-        ui.label(tl!("Symmetry"));
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut app.brush.symmetry.x, "X");
-            ui.checkbox(&mut app.brush.symmetry.y, "Y");
-            ui.checkbox(&mut app.brush.symmetry.z, "Z");
-        });
-        ui.end_row();
-    });
-    crate::sculpt_ui::brush_options(app, ui);
-    ui.add_space(6.0);
-    ui.label(RichText::new(tl!("Ctrl inverts, Shift smooths. Pen pressure scales strength (and size when enabled).")).color(theme::text_dim()).small());
+    crate::brush_tiles::grid(app, ui);
     if app.doc.sculpt.is_some() && app.brush.kind == BrushKind::Mask {
         ui.horizontal_wrapped(|ui| {
             use modelcraft_engine::MaskOp as M;
@@ -1445,6 +1405,54 @@ fn brushes(app: &mut ModelApp, ui: &mut egui::Ui) {
             }
         });
     }
+    ui.add(
+        egui::Label::new(
+            RichText::new(tl!("Ctrl inverts, Shift smooths. Pen pressure scales strength (and size when enabled).")).color(theme::text_dim()).small(),
+        )
+        .wrap(),
+    );
+    section(ui, "sculpt-stroke", tl!("Stroke"), |ui| {
+        egui::Grid::new("brush-settings").num_columns(2).show(ui, |ui| {
+            ui.label(tl!("Falloff"));
+            let r = egui::ComboBox::from_id_salt("falloff").selected_text(falloff_label(app.brush.falloff)).show_ui(ui, |ui| {
+                for f in [Falloff::Smooth, Falloff::Sphere, Falloff::Linear, Falloff::Sharp, Falloff::Constant, Falloff::Root, Falloff::Needle] {
+                    ui.selectable_value(&mut app.brush.falloff, f, falloff_label(f));
+                }
+            });
+            set_name(ui, &r.response, tl!("Falloff"));
+            ui.end_row();
+            ui.label(tl!("Stamp"));
+            let shown = match app.brush.stamp {
+                Stamp::Picture { id, .. } => crate::sculpt_alpha_ui::picture_name(app, id),
+                s => stamp_label(s),
+            };
+            let r = egui::ComboBox::from_id_salt("stamp").selected_text(shown).show_ui(ui, |ui| {
+                for s in [Stamp::None, Stamp::Noise { scale: 6.0 }, Stamp::Rings { count: 4.0 }, Stamp::Square] {
+                    ui.selectable_value(&mut app.brush.stamp, s, stamp_label(s));
+                }
+                for a in modelcraft_engine::sculpt::alpha::ALPHAS {
+                    let s = Stamp::Image { alpha: *a, turn: 0.0 };
+                    let on = matches!(app.brush.stamp, Stamp::Image { alpha, .. } if alpha == *a);
+                    if ui.selectable_label(on, stamp_label(s)).clicked() {
+                        app.brush.stamp = s;
+                    }
+                }
+                crate::sculpt_alpha_ui::stamp_entries(app, ui);
+            });
+            set_name(ui, &r.response, tl!("Stamp"));
+            ui.end_row();
+        });
+        crate::sculpt_ui::stroke_options(app, ui);
+    });
+    section(ui, "sculpt-symmetry", tl!("Symmetry"), |ui| {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut app.brush.symmetry.x, "X");
+            ui.checkbox(&mut app.brush.symmetry.y, "Y");
+            ui.checkbox(&mut app.brush.symmetry.z, "Z");
+        });
+        crate::sculpt_ui::radial(app, ui);
+    });
+    section(ui, "sculpt-presets", tl!("Presets"), |ui| crate::sculpt_ui::presets(app, ui));
     crate::sculpt_ui::layers(app, ui);
     crate::sculpt_groups_ui::panel(app, ui);
     crate::sculpt_bool_ui::section(app, ui);
