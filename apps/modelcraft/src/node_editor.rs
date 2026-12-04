@@ -51,8 +51,52 @@ use std::hash::Hash;
 use egui::accesskit::{Live, Role};
 use egui::{Align2, Color32, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+/// What a port carries. The socket shows it by a shape as well as a colour (a disc for a number,
+/// a diamond for a vector, a square for a colour, a ring for an object), so it never rests on
+/// colour alone, and the port's accessible description names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PortType {
+    Number,
+    Vector,
+    Colour,
+    Object,
+    #[default]
+    Any,
+}
+
+impl PortType {
+    pub fn label(self) -> String {
+        match self {
+            PortType::Number => tl!("Number"),
+            PortType::Vector => tl!("Vector"),
+            PortType::Colour => tl!("Colour"),
+            PortType::Object => tl!("Object"),
+            PortType::Any => tl!("Any value"),
+        }
+    }
+
+    /// The theme data colour of the socket (`crate::theme::data`).
+    fn colour(self) -> Option<usize> {
+        match self {
+            PortType::Number => Some(1),
+            PortType::Vector => Some(5),
+            PortType::Colour => Some(2),
+            PortType::Object => Some(3),
+            PortType::Any => None,
+        }
+    }
+}
+
+/// The kind of node a node is, as its header colour and accessible description show it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Category {
+    pub name: String,
+    /// Which theme data colour its header takes (`crate::theme::data`).
+    pub colour: usize,
+}
+
 /// A node as the editor shows it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeInfo {
     /// The host's key for the node.
     pub id: u64,
@@ -66,6 +110,19 @@ pub struct NodeInfo {
     pub outputs: Vec<String>,
     /// Where it sits on the canvas, in canvas units; `None` lets the editor place it.
     pub pos: Option<[f32; 2]>,
+    /// Its kind of node: the header's colour.
+    pub category: Option<Category>,
+    /// What each input and output carries (missing ones are `Any`).
+    pub input_types: Vec<PortType>,
+    pub output_types: Vec<PortType>,
+    /// The value an input takes while nothing is linked into it, shown beside its name.
+    pub values: Vec<Option<String>>,
+    /// A value shown in the node's body (a number node's number).
+    pub body: Option<String>,
+    /// A problem the host reports for the node: a badge in its header.
+    pub warning: Option<String>,
+    /// A picture of what the node makes (a material node's thumbnail, with Previews on).
+    pub preview: Option<egui::TextureId>,
 }
 
 /// A link from an output port to an input port.
@@ -120,6 +177,11 @@ pub trait GraphSource {
     /// The groups of nodes, each node in at most one.
     fn groups(&self) -> Vec<GroupInfo> {
         Vec::new()
+    }
+    /// Why `link` may not be made, said while a wire is held over the input (a tooltip and the
+    /// announcer); `None` when it may.
+    fn why_not(&self, link: &Link) -> Option<String> {
+        (!self.can_link(link)).then(|| tl!("This input cannot take that wire: it would make a loop"))
     }
     /// How many inputs and outputs a node of the catalogue entry `kind` has, so the browser
     /// offers only nodes that can take a dropped wire or sit on a wire.
@@ -252,6 +314,8 @@ pub enum NodeCommand {
     /// Show or hide the inspector beside the canvas (the pane's, not the canvas's: the host runs
     /// it, `crate::node_panes::act`).
     ToggleInspector,
+    /// Show or hide the pictures on material nodes (the pane's, like the inspector).
+    TogglePreviews,
 }
 
 /// What a context-menu entry does.
@@ -338,6 +402,8 @@ pub struct NodeEditor {
     cutting: Option<Pos2>,
     /// The selected wire: drawn in the accent colour, removed by Delete.
     pub wire: Option<Link>,
+    /// The input a held wire was last refused at (said once, not every frame).
+    refused: Option<(u64, usize)>,
     menu: Option<Menu>,
     /// Actions asked for from outside, run on the next frame.
     queued: Vec<NodeCommand>,
@@ -360,6 +426,7 @@ impl Default for NodeEditor {
             boxing: None,
             cutting: None,
             wire: None,
+            refused: None,
             menu: None,
             queued: Vec::new(),
             announcement: String::new(),
@@ -404,7 +471,42 @@ pub fn layout(nodes: &[NodeInfo], links: &[Link]) -> HashMap<u64, [f32; 2]> {
 }
 
 fn node_height(n: &NodeInfo) -> f32 {
-    HEADER + ROW * n.inputs.len().max(n.outputs.len()) as f32 + 6.0
+    let body = if n.body.is_some() { ROW } else { 0.0 };
+    let preview = if n.preview.is_some() { PREVIEW + 6.0 } else { 0.0 };
+    HEADER + ROW * n.inputs.len().max(n.outputs.len()) as f32 + 6.0 + body + preview
+}
+
+/// A number as a node shows it: at most three decimals, no trailing zeros.
+pub fn number_text(v: f64) -> String {
+    if !v.is_finite() {
+        return v.to_string();
+    }
+    let t = format!("{v:.3}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t == "-0" { "0".into() } else { t.to_string() }
+}
+
+/// The side of a preview picture in a node, in canvas units.
+pub const PREVIEW: f32 = 40.0;
+
+/// Draw a socket of type `t` at `c`: its shape says the type.
+fn socket(painter: &egui::Painter, c: Pos2, r: f32, t: PortType, fill: Color32, stroke: Stroke) {
+    match t {
+        PortType::Number | PortType::Any => {
+            painter.circle(c, r, fill, stroke);
+        }
+        PortType::Vector => {
+            let pts = vec![c + Vec2::new(0.0, -r * 1.25), c + Vec2::new(r * 1.25, 0.0), c + Vec2::new(0.0, r * 1.25), c + Vec2::new(-r * 1.25, 0.0)];
+            painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        }
+        PortType::Colour => {
+            painter.rect(Rect::from_center_size(c, Vec2::splat(r * 2.0)), CornerRadius::ZERO, fill, stroke, StrokeKind::Middle);
+        }
+        PortType::Object => {
+            painter.circle_stroke(c, r, Stroke::new(stroke.width.max(1.0) + 1.5, fill));
+            painter.circle_stroke(c, r + 1.0, stroke);
+        }
+    }
 }
 
 fn name(ui: &egui::Ui, id: Id, role: Role, label: String, f: impl FnOnce(&mut egui::accesskit::Node)) {
@@ -697,9 +799,20 @@ impl NodeEditor {
             paths.iter().find(|(l, pts)| l.from != m && l.to != m && samples(pts).any(|p| r.contains(p))).map(|(l, _)| *l)
         });
         let accent = visuals.selection.stroke.color;
+        // The selection's wires in the accent colour and thicker; the rest dim a little.
+        let any_chosen = !chosen_now.is_empty();
         for (l, pts) in &paths {
             let hot = self.wire == Some(*l) || drop_on == Some(*l);
-            let stroke = if hot { Stroke::new(3.5 * view.zoom.max(0.5), accent) } else { wire };
+            let touches = chosen_now.contains(&l.from) || chosen_now.contains(&l.to);
+            let stroke = if hot {
+                Stroke::new(3.5 * view.zoom.max(0.5), accent)
+            } else if touches {
+                Stroke::new(2.75 * view.zoom.max(0.5), accent)
+            } else if any_chosen {
+                Stroke::new(wire.width, wire.color.gamma_multiply(0.55))
+            } else {
+                wire
+            };
             painter.add(egui::epaint::CubicBezierShape::from_points_stroke(*pts, false, Color32::TRANSPARENT, stroke));
         }
         let wire_name = |l: &Link| -> String {
@@ -853,13 +966,55 @@ impl NodeEditor {
             let nid = id(Part::Node(n.id));
             let r = ui.interact(node_rect.intersect(rect), nid, Sense::click_and_drag());
             let selected = self.is_chosen(n.id);
-            name(ui, nid, Role::Group, crate::tlf!("{title}, {kind} node", title = n.title, kind = n.kind), |a| a.set_selected(selected));
+            // The description: its category and any problem the host reports.
+            let mut about: Vec<String> = n.category.iter().map(|c| c.name.clone()).collect();
+            if let Some(b) = &n.body {
+                about.push(b.clone());
+            }
+            if let Some(w) = &n.warning {
+                about.push(crate::tlf!("Warning: {problem}", problem = w));
+            }
+            name(ui, nid, Role::Group, crate::tlf!("{title}, {kind} node", title = n.title, kind = n.kind), |a| {
+                a.set_selected(selected);
+                if !about.is_empty() {
+                    a.set_description(about.join("; "));
+                }
+            });
             let fill = if selected { visuals.selection.bg_fill.gamma_multiply(0.35) } else { visuals.widgets.noninteractive.bg_fill };
             let edge = if r.has_focus() || selected { visuals.selection.stroke.color } else { visuals.widgets.noninteractive.bg_stroke.color };
             painter.rect_filled(node_rect, CornerRadius::same(4), fill);
+            // The header in its category's colour: a strip, and a tint the title reads on.
+            if let Some(c) = &n.category {
+                let colour = crate::theme::data(c.colour);
+                let head = Rect::from_min_size(node_rect.min, Vec2::new(node_rect.width(), HEADER * view.zoom));
+                let top = CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
+                painter.rect_filled(head, top, colour.gamma_multiply(0.28));
+                painter.rect_filled(Rect::from_min_size(head.min, Vec2::new(head.width(), 3.0 * view.zoom.max(0.5))), top, colour);
+            }
             painter.rect_stroke(node_rect, CornerRadius::same(4), Stroke::new(if r.has_focus() { 2.5 } else { 1.0 }, edge), StrokeKind::Inside);
             painter.text(node_rect.min + Vec2::new(8.0, 4.0) * view.zoom, Align2::LEFT_TOP, &n.title, font.clone(), visuals.strong_text_color());
             painter.text(node_rect.min + Vec2::new(8.0, 19.0) * view.zoom, Align2::LEFT_TOP, &n.kind, small.clone(), visuals.weak_text_color());
+            // The warning badge: a triangle at the header's end, its text in the tooltip.
+            if let Some(w) = &n.warning {
+                let c = node_rect.right_top() + Vec2::new(-14.0, 12.0) * view.zoom;
+                let s = 7.0 * view.zoom.max(0.6);
+                let tri = vec![c + Vec2::new(0.0, -s), c + Vec2::new(s, s * 0.8), c + Vec2::new(-s, s * 0.8)];
+                painter.add(egui::Shape::convex_polygon(tri, crate::theme::warn(), Stroke::new(1.0, visuals.extreme_bg_color)));
+                painter.text(c + Vec2::new(0.0, s * 0.2), Align2::CENTER_CENTER, "!", FontId::proportional(s * 1.3), visuals.extreme_bg_color);
+                let badge = Rect::from_center_size(c, Vec2::splat(s * 2.2)).intersect(rect);
+                ui.interact(badge, nid.with("warning"), Sense::hover()).on_hover_text(w.clone());
+            }
+            // The body: a value, then a preview, under the ports.
+            let rows = n.inputs.len().max(n.outputs.len()) as f32;
+            let mut below = HEADER + ROW * rows + 3.0;
+            if let Some(b) = &n.body {
+                painter.text(node_rect.min + Vec2::new(8.0, below + ROW * 0.5) * view.zoom, Align2::LEFT_CENTER, b, font.clone(), visuals.strong_text_color());
+                below += ROW;
+            }
+            if let Some(tex) = n.preview {
+                let pic = Rect::from_min_size(node_rect.min + Vec2::new(8.0, below + 3.0) * view.zoom, Vec2::splat(PREVIEW * view.zoom));
+                painter.image(tex, pic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
             // Only a pointer click: egui also reports Enter on the focused node as a click, and
             // Enter and Shift+Enter are handled with the keys below.
             if r.clicked() && ui.input(|i| i.pointer.any_click()) {
@@ -932,12 +1087,56 @@ impl NodeEditor {
                     Some(f) => crate::tlf!("{input} input of {title}, linked from {from}", input = input, title = n.title, from = f),
                     None => crate::tlf!("{input} input of {title}, not linked", input = input, title = n.title),
                 };
-                name(ui, pid, Role::Button, label, |_| {});
-                let fill = if source.is_some() { visuals.selection.bg_fill } else { visuals.widgets.inactive.bg_fill };
-                painter.circle(c, PORT_RADIUS * view.zoom, fill, Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color()));
-                painter.text(c + Vec2::new(10.0, 0.0) * view.zoom, Align2::LEFT_CENTER, input, small.clone(), visuals.text_color());
+                let kind = n.input_types.get(k).copied().unwrap_or_default();
+                // Unlinked, the input shows the value it takes (read only; the inspector edits it).
+                let value = n.values.get(k).cloned().flatten().filter(|_| source.is_none());
+                name(ui, pid, Role::Button, label, |a| {
+                    a.set_description(kind.label());
+                    if let Some(v) = &value {
+                        a.set_value(v.clone());
+                    }
+                });
+                // While a wire is held, inputs that can take it brighten and the others dim.
+                let held = self.pending.filter(|(f, _)| *f != n.id).map(|(f, o)| Link { from: f, output: o, to: n.id, input: k });
+                let refusal = held.and_then(|l| graph.why_not(&l));
+                let base = kind.colour().map_or(visuals.widgets.inactive.bg_fill, crate::theme::data);
+                let mut fill = if source.is_some() { base } else { base.gamma_multiply(0.55) };
+                let mut ring = Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color());
+                let mut radius = PORT_RADIUS * view.zoom;
+                match (held, &refusal) {
+                    (Some(_), None) => {
+                        fill = base;
+                        ring = Stroke::new(2.5, accent);
+                        radius *= 1.3;
+                    }
+                    (Some(_), Some(_)) => {
+                        fill = fill.gamma_multiply(0.35);
+                        ring.color = ring.color.gamma_multiply(0.35);
+                    }
+                    _ => {}
+                }
+                socket(&painter, c, radius, kind, fill, ring);
+                let text = match &value {
+                    Some(v) => format!("{input}  {v}"),
+                    None => input.clone(),
+                };
+                let ink = if refusal.is_some() { visuals.weak_text_color() } else { visuals.text_color() };
+                painter.text(c + Vec2::new(10.0, 0.0) * view.zoom, Align2::LEFT_CENTER, text, small.clone(), ink);
                 if pointer.is_some_and(|h| hit.contains(h)) {
                     hovered_input = Some((n.id, k));
+                }
+                // A held wire over an input that refuses it: say why, in a tooltip and once aloud.
+                if let Some(why) = &refusal {
+                    let over = pointer.is_some_and(|h| hit.contains(h));
+                    if over || pr.has_focus() {
+                        if over {
+                            egui::Tooltip::for_widget(&pr).show(|ui| ui.label(why.clone()));
+                        }
+                        if self.refused != Some((n.id, k)) {
+                            self.refused = Some((n.id, k));
+                            self.say(why.clone());
+                        }
+                    }
                 }
                 if pr.secondary_clicked() {
                     pr.request_focus();
@@ -975,8 +1174,10 @@ impl NodeEditor {
                 name(ui, pid, Role::Button, crate::tlf!("{output} output of {title}, {count} links", output = output, title = n.title, count = uses), |a| {
                     a.set_selected(pending)
                 });
-                let fill = if pending { visuals.selection.stroke.color } else { visuals.widgets.inactive.bg_fill };
-                painter.circle(c, PORT_RADIUS * view.zoom, fill, Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color()));
+                let kind = n.output_types.get(k).copied().unwrap_or_default();
+                ui.ctx().accesskit_node_builder(pid, |a| a.set_description(kind.label()));
+                let fill = if pending { visuals.selection.stroke.color } else { kind.colour().map_or(visuals.widgets.inactive.bg_fill, crate::theme::data) };
+                socket(&painter, c, PORT_RADIUS * view.zoom, kind, fill, Stroke::new(if pr.has_focus() { 2.5 } else { 1.0 }, visuals.text_color()));
                 painter.text(c - Vec2::new(10.0, 0.0) * view.zoom, Align2::RIGHT_CENTER, output, small.clone(), visuals.text_color());
                 if pr.clicked() || (pr.has_focus() && (key(ui, Key::Enter) || key(ui, Key::Space))) {
                     pr.request_focus();
@@ -1065,6 +1266,9 @@ impl NodeEditor {
                     self.say(crate::tlf!("{n} links cut", n = cut.len()));
                 }
             }
+        }
+        if self.pending.is_none() {
+            self.refused = None;
         }
         if self.pending.is_some() && self.browser.is_none() && key(ui, Key::Escape) {
             self.pending = None;
@@ -1192,7 +1396,7 @@ impl NodeEditor {
                 NodeCommand::FrameSelection => MenuAct::FrameSelection,
                 NodeCommand::Group => MenuAct::Group,
                 // The pane's own: never queued on a canvas.
-                NodeCommand::ToggleInspector => continue,
+                NodeCommand::ToggleInspector | NodeCommand::TogglePreviews => continue,
             };
             self.run(act, on_node.or(self.selected), rect.center(), rect, graph, &nodes, &links, &titles, limits, &mut edits);
         }

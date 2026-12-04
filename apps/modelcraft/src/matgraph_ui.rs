@@ -23,7 +23,7 @@ use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
 use crate::app::ModelApp;
-use crate::node_editor::{Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, Part};
+use crate::node_editor::{Category, Edit as NodeEdit, Entry, GraphSource, GroupInfo, Limits, Link, NodeInfo, Part, PortType};
 use crate::panels::set_name;
 use crate::theme;
 
@@ -637,8 +637,13 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.materials.canvas.focus(Part::Canvas);
             }
             let can_paste = !app.materials.clip.is_empty();
+            // With Previews on, each node shows its thumbnail.
+            let previews: Vec<(NodeId, egui::TextureId)> = match (&app.materials.thumbs, app.node_panes.previews) {
+                (Some(t), true) => t.images.iter().map(|(n, tex)| (*n, tex.id())).collect(),
+                _ => Vec::new(),
+            };
             let (shown_nodes, shown_links) = {
-                let src = MatSource { graph: &g, can_paste };
+                let src = MatSource { graph: &g, can_paste, previews: &previews };
                 (src.nodes(), src.links().len())
             };
             crate::node_panes::toolbar(app, ui, crate::node_panes::Host::Material, shown_nodes.len(), shown_links);
@@ -668,7 +673,7 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             let edits = app.materials.canvas.show(
                 ui,
                 "material-canvas",
-                &MatSource { graph: &g, can_paste },
+                &MatSource { graph: &g, can_paste, previews: &previews },
                 Limits { max_nodes: MAX_NODES, max_links: MAX_NODES * 5 },
             );
             app.materials.selected = app.materials.canvas.selected.and_then(|n| NodeId::try_from(n).ok());
@@ -711,6 +716,46 @@ fn editor(app: &mut ModelApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 struct MatSource<'a> {
     graph: &'a Graph,
     can_paste: bool,
+    /// Each node's thumbnail, when Previews is on.
+    previews: &'a [(NodeId, egui::TextureId)],
+}
+
+/// A node kind's category (as the node browser groups it) and its header's theme data colour.
+fn category(id: &str) -> (String, usize) {
+    match id {
+        "value" | "colour" => (tl!("Values"), 1),
+        "noise" | "ramp" | "image" => (tl!("Patterns"), 5),
+        "mix" | "math" => (tl!("Combine"), 3),
+        _ => (tl!("Surface"), 2),
+    }
+}
+
+/// What an input of a material node carries.
+fn input_type(name: &str) -> PortType {
+    match name {
+        "fac" | "metallic" | "roughness" => PortType::Number,
+        "normal" => PortType::Vector,
+        _ => PortType::Colour,
+    }
+}
+
+/// A colour as text: its sRGB hex code.
+fn colour_text(c: [f32; 3]) -> String {
+    let e = |v: f32| (modelcraft_render::pathtrace::render::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
+    format!("#{:02X}{:02X}{:02X}", e(c[0]), e(c[1]), e(c[2]))
+}
+
+/// The value each input of a node takes while nothing is linked into it, and its body's value.
+fn values_of(kind: &NodeKind) -> (Vec<Option<String>>, Option<String>) {
+    let t = |v: f32| Some(crate::node_editor::number_text(f64::from(v)));
+    match kind {
+        NodeKind::Surface { base_color, metallic, roughness, emission } => {
+            (vec![Some(colour_text(*base_color)), t(*metallic), t(*roughness), Some(colour_text(*emission)), None], None)
+        }
+        NodeKind::Value { value } => (Vec::new(), t(*value)),
+        NodeKind::Colour { color } => (Vec::new(), Some(colour_text(*color))),
+        _ => (Vec::new(), None),
+    }
 }
 
 fn node_id(id: u64) -> Option<NodeId> {
@@ -726,14 +771,31 @@ impl GraphSource for MatSource<'_> {
         self.graph
             .nodes
             .iter()
-            .map(|n| NodeInfo {
-                id: u64::from(n.id),
-                title: n.name.clone(),
-                kind: kind_title(&n.kind),
-                inputs: n.kind.inputs().iter().map(|i| input_title(i)).collect(),
-                // The surface is where the graph ends; every other node makes one colour.
-                outputs: if matches!(n.kind, NodeKind::Surface { .. }) { Vec::new() } else { vec![tl!("Out")] },
-                pos: n.pos,
+            .map(|n| {
+                let (category, colour) = category(n.kind.id());
+                let (values, body) = values_of(&n.kind);
+                let surface = matches!(n.kind, NodeKind::Surface { .. });
+                let out = match n.kind {
+                    NodeKind::Value { .. } | NodeKind::Math { .. } => PortType::Number,
+                    NodeKind::NormalMap { .. } => PortType::Vector,
+                    _ => PortType::Colour,
+                };
+                NodeInfo {
+                    id: u64::from(n.id),
+                    title: n.name.clone(),
+                    kind: kind_title(&n.kind),
+                    inputs: n.kind.inputs().iter().map(|i| input_title(i)).collect(),
+                    // The surface is where the graph ends; every other node makes one colour.
+                    outputs: if surface { Vec::new() } else { vec![tl!("Out")] },
+                    pos: n.pos,
+                    category: Some(Category { name: category, colour }),
+                    input_types: n.kind.inputs().iter().map(|i| input_type(i)).collect(),
+                    output_types: if surface { Vec::new() } else { vec![out] },
+                    values,
+                    body,
+                    warning: None,
+                    preview: self.previews.iter().find(|(id, _)| *id == n.id).map(|(_, t)| *t),
+                }
             })
             .collect()
     }
@@ -781,13 +843,7 @@ impl GraphSource for MatSource<'_> {
             .filter(|id| **id != "surface")
             .filter_map(|id| {
                 let kind = NodeKind::default_of(id)?;
-                let category = match *id {
-                    "value" | "colour" => tl!("Values"),
-                    "noise" | "ramp" | "image" => tl!("Patterns"),
-                    "mix" | "math" => tl!("Combine"),
-                    _ => tl!("Surface"),
-                };
-                Some(Entry { id: (*id).to_string(), title: kind_title(&kind), category })
+                Some(Entry { id: (*id).to_string(), title: kind_title(&kind), category: category(id).0 })
             })
             .collect()
     }

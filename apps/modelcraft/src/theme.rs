@@ -37,6 +37,9 @@ pub struct Palette {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
+    /// The theme's six data colours (red, yellow, green, cyan, blue, magenta), for marks that
+    /// tell kinds apart: node categories and socket types.
+    pub data: [Color32; 6],
 }
 
 impl Palette {
@@ -62,6 +65,14 @@ impl Palette {
         good: Color32::from_rgb(0x85, 0xDC, 0x6A),
         warn: Color32::from_rgb(0xE8, 0xB0, 0x46),
         bad: Color32::from_rgb(0xFF, 0x80, 0x80),
+        data: [
+            Color32::from_rgb(0xE5, 0x5B, 0x5B),
+            Color32::from_rgb(0xE8, 0xC8, 0x46),
+            Color32::from_rgb(0x7C, 0xD0, 0x5C),
+            Color32::from_rgb(0x4C, 0xC8, 0xD0),
+            Color32::from_rgb(0x58, 0x8E, 0xF0),
+            Color32::from_rgb(0xC8, 0x6C, 0xE0),
+        ],
     };
 
     /// The palette of resolved `tokens`.
@@ -94,6 +105,14 @@ impl Palette {
             good: c(ColorToken::StatusGoodFg),
             warn: c(ColorToken::StatusWarnFg),
             bad: c(ColorToken::StatusBadFg),
+            data: [
+                c(ColorToken::DataRed),
+                c(ColorToken::DataYellow),
+                c(ColorToken::DataGreen),
+                c(ColorToken::DataCyan),
+                c(ColorToken::DataBlue),
+                c(ColorToken::DataMagenta),
+            ],
         }
     }
 }
@@ -536,4 +555,14 @@ mod tests {
             }
         }
     }
+}
+
+/// The `i`th data colour of the theme shown now (wrapping round the six).
+pub fn data(i: usize) -> Color32 {
+    palette().data[i % 6]
+}
+
+/// The warning colour of the theme shown now.
+pub fn warn() -> Color32 {
+    palette().warn
 }
