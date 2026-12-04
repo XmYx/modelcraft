@@ -1,0 +1,1 @@
+| 2026-12-04 | Screenshots retaken after the UI pass: the 13 images in `docs/images` (README and user guide) show the new panels, toolbar, scene tree and node colours, captured with the same `--demo`, `--quad` and `--screenshot-state` commands that `ATTRIBUTION.md` records |
