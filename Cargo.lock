@@ -1488,7 +1488,7 @@ name = "craft-render-bvh"
 version = "0.1.1"
 dependencies = [
  "bytemuck",
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "rayon",
 ]
@@ -1501,7 +1501,7 @@ dependencies = [
  "craft-render-denoise",
  "craft-render-guide",
  "craft-texture",
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "rayon",
  "thiserror 2.0.21",
@@ -1530,7 +1530,7 @@ version = "0.1.1"
 dependencies = [
  "bytemuck",
  "craft-render-core",
- "glam 0.33.12",
+ "glam 0.34.3",
  "log",
  "pollster",
  "thiserror 2.0.21",
@@ -1541,7 +1541,7 @@ dependencies = [
 name = "craft-render-guide"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "rayon",
 ]
@@ -1551,7 +1551,7 @@ name = "craft-render-substances"
 version = "0.1.1"
 dependencies = [
  "craft-render-core",
- "glam 0.33.12",
+ "glam 0.34.3",
 ]
 
 [[package]]
@@ -2817,6 +2817,14 @@ checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 dependencies = [
  "approx",
  "libm",
+]
+
+[[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+dependencies = [
  "serde_core",
 ]
 
@@ -3852,7 +3860,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui_kittest",
- "glam 0.33.12",
+ "glam 0.34.3",
  "log",
  "modelcraft-bake",
  "modelcraft-engine",
@@ -3877,7 +3885,7 @@ dependencies = [
 name = "modelcraft-anim"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "rayon",
  "serde",
@@ -3891,7 +3899,7 @@ version = "0.1.1"
 dependencies = [
  "craft-exr",
  "craft-image-codecs",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-render",
@@ -3912,7 +3920,7 @@ dependencies = [
  "craft-mcp-server",
  "craft-render-farm",
  "epaint_default_fonts",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-bake",
  "modelcraft-engine",
  "modelcraft-formats",
@@ -3932,7 +3940,7 @@ dependencies = [
 name = "modelcraft-clone"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "modelcraft-mesh",
  "proptest",
@@ -3950,7 +3958,7 @@ dependencies = [
  "craft-atomic",
  "craft-control",
  "craft-gltf-anim",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "modelcraft-clone",
  "modelcraft-field",
@@ -3975,7 +3983,7 @@ dependencies = [
 name = "modelcraft-field"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "proptest",
  "serde",
@@ -3995,7 +4003,7 @@ dependencies = [
  "craft-mesh",
  "craft-usd",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "modelcraft-mesh",
  "modelcraft-ops",
@@ -4011,7 +4019,7 @@ dependencies = [
 name = "modelcraft-hair"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-sim",
@@ -4026,7 +4034,7 @@ dependencies = [
 name = "modelcraft-matgraph"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4036,7 +4044,7 @@ dependencies = [
 name = "modelcraft-mesh"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "serde",
  "serde_json",
@@ -4047,7 +4055,7 @@ dependencies = [
 name = "modelcraft-nurbs"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "serde",
  "serde_json",
@@ -4059,7 +4067,7 @@ name = "modelcraft-ops"
 version = "0.1.1"
 dependencies = [
  "craft-texture",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "modelcraft-field",
  "modelcraft-mesh",
@@ -4085,7 +4093,7 @@ dependencies = [
  "craft-render-gpu",
  "craft-render-substances",
  "craft-sbs-eval",
- "glam 0.33.12",
+ "glam 0.34.3",
  "log",
  "modelcraft-hair",
  "modelcraft-matgraph",
@@ -4105,7 +4113,7 @@ dependencies = [
 name = "modelcraft-scene"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-anim",
  "modelcraft-clone",
  "modelcraft-field",
@@ -4132,7 +4140,7 @@ name = "modelcraft-script"
 version = "0.1.1"
 dependencies = [
  "craft-atomic",
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-engine",
  "proptest",
  "rhai",
@@ -4146,7 +4154,7 @@ dependencies = [
 name = "modelcraft-sculpt"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
@@ -4159,7 +4167,7 @@ dependencies = [
 name = "modelcraft-sim"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "rapier3d",
  "rayon",
@@ -4172,7 +4180,7 @@ dependencies = [
 name = "modelcraft-spline"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "proptest",
  "serde",
  "serde_json",
@@ -4183,7 +4191,7 @@ dependencies = [
 name = "modelcraft-text"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-spline",
@@ -4196,7 +4204,7 @@ dependencies = [
 name = "modelcraft-uv"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
@@ -4209,7 +4217,7 @@ dependencies = [
 name = "modelcraft-uvpack"
 version = "0.1.1"
 dependencies = [
- "glam 0.33.12",
+ "glam 0.34.3",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
@@ -5307,9 +5315,9 @@ dependencies = [
 
 [[package]]
 name = "pollster"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c2c80c4e3afbec8224b9d3e641fbf3a5690cc7595b887b0a27a926bb357ed5c"
+checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
 
 [[package]]
 name = "polycool"
@@ -6469,9 +6477,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -6508,9 +6516,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
