@@ -48,7 +48,7 @@ fn add_buttons(h: &Harness<'static, ModelApp>) -> Vec<(String, egui::Rect)> {
             let label = n.accesskit_node().label().unwrap_or_default();
             let rect = n.rect();
             let square = (rect.width() - rect.height()).abs() < 0.5 && rect.width() < 40.0;
-            (label.starts_with("Add ") && square && rect.center().x > 1000.0).then(|| (label, rect))
+            (label.starts_with("Add ") && square && rect.center().x > 1000.0).then_some((label, rect))
         })
         .collect();
     found.sort_by(|a, b| (a.1.min.y, a.1.min.x).partial_cmp(&(b.1.min.y, b.1.min.x)).unwrap_or(std::cmp::Ordering::Equal));
