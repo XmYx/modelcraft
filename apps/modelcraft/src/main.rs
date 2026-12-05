@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 #[macro_use]
+#[cfg(test)]
+mod icon_palette_mouse_tests;
 mod i18n;
 mod action_icons;
 mod actions;

@@ -159,7 +159,9 @@ pub fn palettes(app: &mut ModelApp, ui: &mut egui::Ui) {
 
 fn create_column(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    egui::ScrollArea::vertical().id_salt("create-palette-scroll").show(ui, |ui| {
+    // The column fills its panel: a scroll area that shrinks to its buttons left the panel narrower
+    // than it is drawn, and the dock then reached over the palette's first column.
+    egui::ScrollArea::vertical().id_salt("create-palette-scroll").auto_shrink([false, false]).show(ui, |ui| {
         for (n, g) in groups().into_iter().enumerate() {
             crate::theme::Section::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
