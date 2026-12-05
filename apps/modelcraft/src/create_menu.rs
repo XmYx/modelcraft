@@ -147,6 +147,9 @@ pub fn workspace_actions(ws: Workspace) -> Vec<Action> {
 
 const BUTTON: f32 = 28.0;
 
+/// Room kept beside the palette's headings for its scroll bar.
+const SCROLL_ROOM: f32 = 12.0;
+
 /// Draw the Create fold-outs on the right when the icon palettes are on. The modes and tools that
 /// were the left column are on the tool rail now (`crate::tool_rail`).
 pub fn palettes(app: &mut ModelApp, ui: &mut egui::Ui) {
@@ -154,14 +157,19 @@ pub fn palettes(app: &mut ModelApp, ui: &mut egui::Ui) {
         return;
     }
     let frame = egui::Frame::NONE.fill(theme::panel_deep()).inner_margin(egui::Margin::symmetric(4, 6));
-    egui::Panel::right("create-palette").resizable(false).exact_size(BUTTON * 3.0 + 40.0).frame(frame).show(ui, |ui| create_column(app, ui));
+    // As wide as its longest heading needs. A heading wider than the panel ("Lights and cameras")
+    // overflowed it; a right-hand panel whose content overflows takes less room from its
+    // neighbours than it is drawn in, so the dock reached over the palette's first column and
+    // those buttons did not answer the mouse.
+    let heading = groups().iter().map(|g| theme::Section::title_width(ui, &g.name)).fold(0.0, f32::max);
+    let chrome = ui.spacing().indent + 2.0 * ui.spacing().button_padding.x + SCROLL_ROOM + 8.0;
+    let width = (BUTTON * 3.0 + 40.0).max((heading + chrome).ceil());
+    egui::Panel::right("create-palette").resizable(false).exact_size(width).frame(frame).show(ui, |ui| create_column(app, ui));
 }
 
 fn create_column(app: &mut ModelApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    // The column fills its panel: a scroll area that shrinks to its buttons left the panel narrower
-    // than it is drawn, and the dock then reached over the palette's first column.
-    egui::ScrollArea::vertical().id_salt("create-palette-scroll").auto_shrink([false, false]).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("create-palette-scroll").show(ui, |ui| {
         for (n, g) in groups().into_iter().enumerate() {
             crate::theme::Section::new(g.name).id_salt(("create-group", n)).default_open(n == 0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
