@@ -41,7 +41,7 @@ lists its files with their SHA-256 sums in `SHA256SUMS.txt`.
 | macOS | A universal `.dmg` (Apple silicon and Intel): drag ModelCraft to Applications. The command line is a separate `.zip` |
 | FreeBSD (x86_64, aarch64) | `.tar.gz` (needs `pkg install libxkbcommon libX11 mesa-libs vulkan-loader alsa-lib`) |
 
-**The Windows and macOS builds of 0.1.1 are unsigned**, so the system warns the first time you
+**The Windows and macOS builds of 0.1.2 are unsigned**, so the system warns the first time you
 open them:
 
 - **Windows:** SmartScreen may say it protected your PC. Choose **More info**, then **Run anyway**.
@@ -103,7 +103,7 @@ The [user guide](docs/user-guide.md) covers each area in full. In short:
   for the view, the time bar and the node editors; the interface is in the accessibility tree and
   works from the keyboard; suite light and dark themes and icons.
 
-0.1.1 is a preview: some features are partial and some are missing. The
+0.1.2 is a preview: some features are partial and some are missing. The
 user guide states each limit where it applies, and
 [docs/target-app-parity.md](docs/target-app-parity.md) lists, feature by feature, what is done, what
 is partial and what is missing.
