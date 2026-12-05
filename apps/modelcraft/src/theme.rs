@@ -537,8 +537,15 @@ pub struct Section {
 impl Section {
     pub fn new(title: impl Into<String>) -> Section {
         let title = title.into();
-        let shown = egui::RichText::new(title.to_uppercase()).small().strong().extra_letter_spacing(0.6).color(text_dim());
-        Section { inner: egui::CollapsingHeader::new(shown).id_salt(("modelcraft-section", title.clone())), title }
+        Section { inner: egui::CollapsingHeader::new(Self::shown(&title)).id_salt(("modelcraft-section", title.clone())), title }
+    }
+    /// The title as a section draws it.
+    fn shown(title: &str) -> egui::RichText {
+        egui::RichText::new(title.to_uppercase()).small().strong().extra_letter_spacing(0.6).color(text_dim())
+    }
+    /// The width of a section's title as drawn, for a panel that sizes itself to its headings.
+    pub fn title_width(ui: &egui::Ui, title: &str) -> f32 {
+        egui::WidgetText::from(Self::shown(title)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x
     }
     pub fn default_open(mut self, open: bool) -> Section {
         self.inner = self.inner.default_open(open);

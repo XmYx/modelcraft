@@ -1,0 +1,2 @@
+- Fixed: the icon buttons in a view's header (shading, Look, Overlays, Frame, perspective or orthographic, Show This View Alone, More) now answer mouse clicks. Before, they worked only from the keyboard.
+- Fixed: the first column of the icon palette (Add Cube, Add Quad sphere, Add Torus and the ones under them) now answers mouse clicks; the panels beside it no longer reach over it.

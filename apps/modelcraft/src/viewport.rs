@@ -220,7 +220,15 @@ fn view_label(app: &ModelApp, i: usize) -> String {
 
 fn view_ui(app: &mut ModelApp, ui: &mut egui::Ui, i: usize, rect: Rect) {
     let id = egui::Id::unique(("viewport", i));
+    // The view takes the pointer only under its header. With the view's own click area under the
+    // header's buttons, a click on one of the suite's icon buttons there went to the view and the
+    // button never answered the mouse. The widget keeps the whole rectangle (what the view draws
+    // in and what assistive technology is told); only where it can be hit is cut, by the clip.
+    let clip = ui.clip_rect();
+    let under_header = Rect::from_min_max(egui::pos2(rect.min.x, (rect.min.y + crate::view_header::HEADER_H).min(rect.max.y)), rect.max);
+    ui.set_clip_rect(clip.intersect(under_header));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
+    ui.set_clip_rect(clip);
     // The active view is the window's document canvas for the craft-ui runtime: its keys stay
     // ModelCraft's shortcuts while it or nothing has the focus.
     if i == app.active_view {
