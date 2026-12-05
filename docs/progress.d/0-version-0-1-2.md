@@ -1,0 +1,1 @@
+| 2026-12-05 | Version 0.1.2: the workspace version, Cargo.lock's workspace entries and the README move to 0.1.2, and `packaging/release-notes/0.1.2.md` carries the one release-note fragment added since v0.1.1 (the view header and icon palette mouse fix) |
