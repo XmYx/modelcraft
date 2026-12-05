@@ -162,9 +162,9 @@ mod hair_ui;
 #[cfg(test)]
 mod hair_ui_tests;
 #[cfg(test)]
-mod ik_ui_tests;
-#[cfg(test)]
 mod icon_palette_mouse_tests;
+#[cfg(test)]
+mod ik_ui_tests;
 mod image_field_ui;
 #[cfg(test)]
 mod image_field_ui_tests;
