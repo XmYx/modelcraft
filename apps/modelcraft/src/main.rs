@@ -496,6 +496,8 @@ mod view_extras_tests;
 mod view_filter_tests;
 mod view_header;
 #[cfg(test)]
+mod view_header_mouse_tests;
+#[cfg(test)]
 mod view_header_tests;
 mod view_helpers;
 #[cfg(test)]

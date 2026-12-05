@@ -1,0 +1,1 @@
+- Fixed: the icon buttons in a view's header (shading, Look, Overlays, Frame, perspective or orthographic, Show This View Alone, More) now answer mouse clicks. Before, they worked only from the keyboard.
