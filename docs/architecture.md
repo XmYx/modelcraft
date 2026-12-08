@@ -14,6 +14,10 @@ ModelCraft is a Cargo workspace of UI-free core crates with the app on top.
 | L1 | `modelcraft-uvpack` | UV island packing (MaxRects with a work bound and a linear shelf fallback, margin, rotation, even texel density) and planar, box, cylindrical, spherical and camera projections | mesh |
 | L1 | `modelcraft-hair` | Guide curves grown from a surface (density and length maps, seeded), render hairs interpolated from the guides (barycentric or nearest-k blend, clump, frizz, width taper), hard caps on counts and memory | mesh, rayon |
 | L1 | `modelcraft-sculpt` | `SculptMesh` (flat arrays, CSR adjacency, BVH), brushes, falloff, stamps, symmetry, masks, dirty chunks, stroke undo and replay | mesh |
+| L1 | `opengrid` | The grid kernel of the effect engines: a headless wgpu context with checked compute kernels, grids with a ghost border and cell kinds, and a multigrid pressure solver on the CPU and as WGSL | wgpu |
+| L2 | `opensmoke`, `openfire` | The GPU gas solver (staggered grid, corrected advection with reflection, buoyancy, swirl, turbulence, obstacles) and its combustion stage with black-body colour | opengrid |
+| L2 | `openwater` | A GPU liquid (affine particle-in-cell on the same pressure solver), a particle surface mesher, and a spectral ocean surface on the CPU | opengrid, rayon |
+| L1 | `openflora` | A procedural plant generator: self-organising woody growth, palms, grasses and ferns, as wood meshes and leaf instances | glam |
 | L2 | `modelcraft-scene` | Objects, hierarchy, transforms, materials, history steps, the `Evaluator` (dependency graph with per-step caches), picking | mesh, ops |
 | L3 | `modelcraft-formats` | `.modelcraft` project (craft-zip + blobs), crash journal, glTF/GLB/OBJ/STL/PLY through craft-mesh, UV layout pictures (SVG, PNG) | scene, craft-mesh, craft-zip, craft-atomic |
 | L4 | `modelcraft-engine` | `Document`, `Command`, undo (memory-bounded), journaling, sculpt session, export | all above |

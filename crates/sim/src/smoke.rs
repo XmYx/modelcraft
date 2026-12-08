@@ -24,9 +24,31 @@ pub const MAX_CELLS: usize = 2_000_000;
 /// Most cells along one side.
 pub const MAX_SIDE: u32 = 256;
 
+/// How a cache's heat is read as a temperature when it renders: a cell with no heat is at
+/// `COLD_K` kelvin and one with full heat is `HOT_RISE_K` above that. Solvers that work in
+/// kelvin write their heat on this scale.
+pub const COLD_K: f32 = 600.0;
+pub const HOT_RISE_K: f32 = 1800.0;
+
+/// Which solver a smoke or fire is baked with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GasEngine {
+    /// The solver in this module, on the CPU. Projects from before the GPU solver load as this.
+    #[default]
+    Classic,
+    /// The GPU gas solver (finer detail and a real combustion model; needs a graphics adapter).
+    /// The settings below keep their meaning: each scales the GPU solver's physical default by
+    /// its ratio to the classic default.
+    Gpu,
+}
+
 /// The settings of one smoke or fire.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SmokeSettings {
+    /// The solver that bakes it.
+    #[serde(default)]
+    pub engine: GasEngine,
     /// Cells along the longest side of the domain.
     pub resolution: u32,
     /// The domain: this many times the source's size, sitting on it.
@@ -72,6 +94,7 @@ fn default_glow() -> f32 {
 impl Default for SmokeSettings {
     fn default() -> Self {
         SmokeSettings {
+            engine: GasEngine::Classic,
             resolution: 48,
             domain_scale: 4.0,
             smoke_rate: 2.0,

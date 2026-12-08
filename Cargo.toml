@@ -14,6 +14,11 @@ repository = "https://github.com/storytold/modelcraft"
 # internal
 modelcraft-anim = { path = "crates/anim" }
 modelcraft-sim = { path = "crates/sim" }
+opengrid = { path = "crates/opengrid" }
+opensmoke = { path = "crates/opensmoke" }
+openfire = { path = "crates/openfire" }
+openwater = { path = "crates/openwater" }
+openflora = { path = "crates/openflora" }
 modelcraft-mesh = { path = "crates/mesh" }
 modelcraft-ops = { path = "crates/ops" }
 modelcraft-field = { path = "crates/field" }
@@ -161,6 +166,19 @@ opt-level = 3
 [profile.dev.package.craft-render-denoise]
 opt-level = 3
 [profile.dev.package.craft-render-farm]
+opt-level = 3
+# And the effect engines' CPU halves (the pressure solver, growth, spectra) in their tests.
+[profile.dev.package.opengrid]
+opt-level = 3
+[profile.dev.package.opensmoke]
+opt-level = 3
+[profile.dev.package.openfire]
+opt-level = 3
+[profile.dev.package.openwater]
+opt-level = 3
+[profile.dev.package.openflora]
+opt-level = 3
+[profile.dev.package.openfx-preview]
 opt-level = 3
 
 # The Craft apps build against the suite's egui and winit forks (same revisions as craft-libs).

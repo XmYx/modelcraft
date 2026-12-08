@@ -1,0 +1,19 @@
+[package]
+name = "opengrid"
+description = "The grid kernel the gas and liquid engines share: a headless GPU context with checked compute kernels, grids with a ghost border and cell kinds, and a multigrid pressure solver that runs the same on the CPU and as WGSL compute"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck = { workspace = true }
+log = { workspace = true }
+pollster = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+wgpu = { workspace = true }

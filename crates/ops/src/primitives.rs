@@ -115,6 +115,15 @@ pub enum Primitive {
         sides: u32,
         caps: bool,
     },
+    /// A plant grown from a seed ([`crate::plant`]): `age` in years, `detail` from 0 (lightest)
+    /// to [`crate::plant::MAX_PLANT_DETAIL`], `season` from 0 (summer green) to 1 (autumn).
+    Plant {
+        species: crate::plant::PlantSpecies,
+        age: f32,
+        seed: u32,
+        detail: u32,
+        season: f32,
+    },
 }
 
 /// The primitive kinds, in menu order.
@@ -137,6 +146,7 @@ pub const KINDS: &[&str] = &[
     "icosahedron",
     "landscape",
     "coil",
+    "plant",
 ];
 
 impl Primitive {
@@ -157,6 +167,7 @@ impl Primitive {
             "pyramid" => Primitive::Pyramid { width: 2.0, depth: 2.0, height: 2.0 },
             "coil" => Primitive::Coil { radius: 1.0, tube: 0.15, height: 2.0, turns: 3.0, segments: 32, sides: 12, caps: true },
             "landscape" => Primitive::Landscape { width: 8.0, depth: 8.0, height: 2.0, segments: 64, seed: 1, scale: 4.0, octaves: 4 },
+            "plant" => Primitive::Plant { species: crate::plant::PlantSpecies::Broadleaf, age: 12.0, seed: 1, detail: 1, season: 0.0 },
             other => Primitive::Platonic { solid: Solid::from_kind(other)?, radius: 1.0 },
         })
     }
@@ -178,6 +189,7 @@ impl Primitive {
             Primitive::Platonic { solid, .. } => solid.kind(),
             Primitive::Landscape { .. } => "landscape",
             Primitive::Coil { .. } => "coil",
+            Primitive::Plant { .. } => "plant",
         }
     }
 
@@ -205,6 +217,9 @@ impl Primitive {
     pub(crate) fn parts(&self) -> Option<Parts> {
         let seg = |n: u32, min: u32| n.clamp(min, MAX_SEGMENTS);
         let len = |x: f32| if x.is_finite() { x.abs().max(1e-4) } else { 1.0 };
+        if let Primitive::Plant { species, age, seed, detail, season } = *self {
+            return crate::plant::plant(species, age, seed, detail, season);
+        }
         Some(match *self {
             Primitive::Disc { radius, inner_radius, sides, rings } => more::disc(len(radius), inner_radius, seg(sides, 3), seg(rings, 1)),
             Primitive::Polygon { radius, sides } => more::polygon(len(radius), seg(sides, 3)),
@@ -416,7 +431,8 @@ mod tests {
             let m = p.build().unwrap();
             m.validate().unwrap();
             assert!(m.has_uvs(), "{kind} lost its UVs");
-            if !matches!(*kind, "plane" | "torus" | "disc" | "polygon" | "tube" | "landscape" | "coil") {
+            // A plant is wood with leaves, each leaf an open sheet.
+            if !matches!(*kind, "plane" | "torus" | "disc" | "polygon" | "tube" | "landscape" | "coil" | "plant") {
                 assert!(closed(&m), "{kind} is open");
                 assert_eq!(euler(&m), 2, "{kind}");
                 let (lo, hi) = m.bounds();

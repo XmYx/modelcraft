@@ -1,0 +1,21 @@
+[package]
+name = "openflora"
+description = "Procedural plants: self-organising woody growth (shadow propagation, Borchert-Honda vigour, shedding, pipe-model radii, sag), palm, grass and fern generators, and render-ready meshes, with no UI dependency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+openfx-preview = { path = "../openfx-preview" }
+proptest = { workspace = true }

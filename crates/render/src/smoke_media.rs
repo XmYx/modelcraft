@@ -15,9 +15,9 @@ use craft_render_core::medium::{Field, Grid, Medium};
 use glam::{Mat4, Vec3};
 use modelcraft_scene::{ObjectId, ObjectKind, Scene, SimKind};
 
-/// Kelvin of a cell with no heat, and the rise at full heat.
-pub const COLD_K: f32 = 600.0;
-pub const HOT_RISE_K: f32 = 1800.0;
+/// Kelvin of a cell with no heat, and the rise at full heat (shared with the solvers, which
+/// write their heat on this scale).
+pub use modelcraft_sim::smoke::{COLD_K, HOT_RISE_K};
 /// The temperature whose glow has the brightness the simulation's glow states: the hottest, so a
 /// flame is never brighter than its glow and cooler flame is dimmer and redder (visible black-body
 /// brightness falls far faster than temperature).
