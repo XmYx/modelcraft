@@ -3951,6 +3951,7 @@ dependencies = [
  "craft-control",
  "craft-gltf-anim",
  "glam 0.33.12",
+ "log",
  "modelcraft-anim",
  "modelcraft-clone",
  "modelcraft-field",
@@ -3965,6 +3966,9 @@ dependencies = [
  "modelcraft-text",
  "modelcraft-uv",
  "modelcraft-uvpack",
+ "openfire",
+ "opensmoke",
+ "openwater",
  "proptest",
  "serde",
  "serde_json",
@@ -4064,6 +4068,7 @@ dependencies = [
  "modelcraft-field",
  "modelcraft-mesh",
  "modelcraft-spline",
+ "openflora",
  "proptest",
  "serde",
  "serde_json",
@@ -5014,6 +5019,81 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "openfire"
+version = "0.1.2"
+dependencies = [
+ "glam 0.33.12",
+ "openfx-preview",
+ "opensmoke",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openflora"
+version = "0.1.2"
+dependencies = [
+ "glam 0.33.12",
+ "openfx-preview",
+ "proptest",
+ "rayon",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openfx-preview"
+version = "0.1.2"
+dependencies = [
+ "glam 0.33.12",
+ "rayon",
+]
+
+[[package]]
+name = "opengrid"
+version = "0.1.2"
+dependencies = [
+ "bytemuck",
+ "log",
+ "pollster",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "opensmoke"
+version = "0.1.2"
+dependencies = [
+ "bytemuck",
+ "glam 0.33.12",
+ "log",
+ "openfx-preview",
+ "opengrid",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "openwater"
+version = "0.1.2"
+dependencies = [
+ "bytemuck",
+ "glam 0.33.12",
+ "log",
+ "openfx-preview",
+ "opengrid",
+ "pollster",
+ "proptest",
+ "rayon",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]

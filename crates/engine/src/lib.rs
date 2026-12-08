@@ -62,7 +62,9 @@ pub mod sculpt_insert;
 pub mod shots;
 pub mod sim;
 pub mod sim_bake;
+mod sim_gas;
 mod sim_keys;
+mod sim_water;
 pub mod spline;
 mod spline_bool;
 pub mod stage;
@@ -228,6 +230,8 @@ mod sim_cloth_tests;
 #[cfg(test)]
 mod sim_force_tests;
 #[cfg(test)]
+mod sim_gas_tests;
+#[cfg(test)]
 mod sim_grab_tests;
 #[cfg(test)]
 mod sim_keys_tests;
@@ -253,6 +257,8 @@ mod sim_soft_tests;
 mod sim_tear_tests;
 #[cfg(test)]
 mod sim_tests;
+#[cfg(test)]
+mod sim_water_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

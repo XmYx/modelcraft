@@ -260,6 +260,8 @@ mod path_follow_ui_tests;
 mod pen_snap_ui_tests;
 mod picture_viewer;
 #[cfg(test)]
+mod plant_ui_tests;
+#[cfg(test)]
 mod playback_ui_tests;
 mod plugin_ui;
 #[cfg(test)]
@@ -396,6 +398,8 @@ mod shot_state;
 mod sim_context_menu_tests;
 #[cfg(test)]
 mod sim_force_ui_tests;
+#[cfg(test)]
+mod sim_gas_ui_tests;
 mod sim_joints_ui;
 #[cfg(test)]
 mod sim_joints_ui_tests;

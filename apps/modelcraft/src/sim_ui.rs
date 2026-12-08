@@ -18,11 +18,11 @@ use egui::RichText;
 use modelcraft_engine::scene::{ObjectId, ObjectKind};
 use modelcraft_engine::simulation::cloth::ClothSettings;
 use modelcraft_engine::simulation::forces::{ForceKind, ForceSettings};
-use modelcraft_engine::simulation::liquid::{LiquidSettings, LiquidSource};
+use modelcraft_engine::simulation::liquid::{LiquidEngine, LiquidSettings, LiquidSource};
 use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
 use modelcraft_engine::simulation::rope::RopeSettings;
-use modelcraft_engine::simulation::smoke::SmokeSettings;
+use modelcraft_engine::simulation::smoke::{GasEngine, SmokeSettings};
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
 
@@ -844,6 +844,10 @@ fn liquid_fields(ui: &mut egui::Ui, l: &mut LiquidSettings, id: ObjectId, drags:
     }
     discrete |= check(ui, &mut l.collide, tl!("Collide with other objects"));
     discrete |= check(ui, &mut l.surface, tl!("Show as a surface"));
+    // The GPU solver bakes many more particles in the same time; it needs a graphics adapter.
+    let mut gpu = l.engine == LiquidEngine::Gpu;
+    discrete |= check(ui, &mut gpu, tl!("GPU solver"));
+    l.engine = if gpu { LiquidEngine::Gpu } else { LiquidEngine::Classic };
     discrete
 }
 
@@ -875,7 +879,11 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         drags.push(drag(ui, &mut s.render_density, 0.5, 0.0..=10000.0, tl!("Render density")));
         drags.push(drag(ui, &mut s.glow, 0.1, 0.0..=10000.0, tl!("Glow")));
     });
-    false
+    // The GPU solver bakes the same settings with finer detail; it needs a graphics adapter.
+    let mut gpu = s.engine == GasEngine::Gpu;
+    let switched = check(ui, &mut gpu, tl!("GPU solver"));
+    s.engine = if gpu { GasEngine::Gpu } else { GasEngine::Classic };
+    switched
 }
 
 fn rope_fields(ui: &mut egui::Ui, r: &mut RopeSettings, drags: &mut Vec<egui::Response>) -> bool {

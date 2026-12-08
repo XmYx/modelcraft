@@ -5,6 +5,7 @@
 use egui::{Color32, RichText};
 use glam::Vec3;
 use modelcraft_engine::Command;
+use modelcraft_engine::ops::plant::{MAX_PLANT_AGE, MAX_PLANT_DETAIL, PlantSpecies};
 use modelcraft_engine::ops::primitives::Primitive;
 use modelcraft_engine::scene::{Object, ObjectId, ObjectKind, Source, StepOp};
 use modelcraft_engine::sculpt::{BrushKind, Falloff, Stamp};
@@ -1311,6 +1312,24 @@ fn primitive_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, p: Prim
             rs.push(int(ui, segments, 1024, tl!("Segments per turn")));
             rs.push(int(ui, sides, 1024, tl!("Sides")));
             rs.push(ui.checkbox(caps, tl!("Caps")));
+        }
+        Primitive::Plant { species, age, seed, detail, season } => {
+            ui.label(tl!("Species"));
+            let combo = egui::ComboBox::from_id_salt(("plant-species", id.0))
+                .selected_text(actions::plant_label(*species))
+                .show_ui(ui, |ui| PlantSpecies::ALL.map(|s| ui.selectable_value(species, s, actions::plant_label(s))).to_vec());
+            set_name(ui, &combo.response, tl!("Species"));
+            rs.extend(combo.inner.unwrap_or_default());
+            rs.push(drag(ui, age, 0.5, 1.0..=MAX_PLANT_AGE, tl!("Age (years)")));
+            ui.label(tl!("Seed"));
+            let r = ui.add(egui::DragValue::new(seed));
+            set_name(ui, &r, tl!("Seed"));
+            rs.push(r);
+            ui.label(tl!("Detail"));
+            let r = ui.add(egui::DragValue::new(detail).range(0..=MAX_PLANT_DETAIL));
+            set_name(ui, &r, tl!("Detail"));
+            rs.push(r);
+            rs.push(drag(ui, season, 0.01, 0.0..=1.0, tl!("Autumn colour")));
         }
     });
     if let Some(r) = rs.iter().find(|r| r.changed() || r.drag_stopped()) {
