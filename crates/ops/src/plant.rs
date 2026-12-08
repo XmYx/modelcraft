@@ -148,6 +148,25 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_is_a_closed_tube_with_a_seam_in_its_uvs() {
+        // Welded along its texture seam, the wood has edges whose two faces disagree on the UVs
+        // there; left as open strips it would have none, and an export would create them.
+        let mesh = young(PlantSpecies::Palm, 2).build().unwrap();
+        let seams = (0..mesh.edge_count() as u32)
+            .filter(|e| {
+                let h = mesh.edge_half_edge(*e);
+                let t = mesh.twin(h);
+                if mesh.face_of(h) == modelcraft_mesh::NONE || mesh.face_of(t) == modelcraft_mesh::NONE {
+                    return false;
+                }
+                let same = |a: u32, b: u32| (mesh.uv(a) - mesh.uv(b)).abs().max_element() <= 1e-5;
+                !(same(h, mesh.next(t)) && same(mesh.next(h), t))
+            })
+            .count();
+        assert!(seams > 0, "the trunk's seam is in its UVs");
+    }
+
+    #[test]
     fn the_same_seed_gives_the_same_plant_and_another_seed_another() {
         let a = young(PlantSpecies::Broadleaf, 5).build().unwrap();
         let b = young(PlantSpecies::Broadleaf, 5).build().unwrap();

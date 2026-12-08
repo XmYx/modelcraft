@@ -205,6 +205,14 @@ impl Primitive {
             Primitive::Cylinder { radius, height, sides, rings, caps } => lathe(len(radius), len(radius), len(height), seg(sides, 3), seg(rings, 1), caps),
             Primitive::Cone { radius, height, sides, caps } => lathe(len(radius), 0.0, len(height), seg(sides, 3), 1, caps),
             Primitive::Torus { radius, tube, segments, sides } => torus(len(radius), len(tube), seg(segments, 3), seg(sides, 3)),
+            // The plant generator repeats the vertices along each branch's texture seam; welded,
+            // a branch is a closed tube with a seam in its UVs, which is what an export and
+            // import of it gives back (unwelded, the round trip would close the tubes and make
+            // seams the mesh did not have).
+            Primitive::Plant { .. } => match self.parts() {
+                Some(parts) => crate::edit::weld(&rebuild(parts.0, parts.1)?, 1e-5),
+                None => Err(crate::OpError::Invalid("the plant grew nothing at these settings".into())),
+            },
             _ => match self.parts() {
                 Some(parts) => rebuild(parts.0, parts.1),
                 None => Err(crate::OpError::Invalid(format!("{} has no mesh builder", self.kind()))),
