@@ -20,6 +20,8 @@ struct Liquid {
     // sliding speed a particle loses when it hits a wall, how many times its rest count a cell
     // holds before it counts as crowded, spare.
     tune: vec4<f32>,
+    // the world position of the tank's own low corner (one cell in from the grid's), spare.
+    low: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> liquid: Liquid;
@@ -68,6 +70,24 @@ fn to_cells(p: vec3<f32>) -> vec3<f32> {
     return (p - liquid.origin.xyz) / liquid.grid.x;
 }
 
+// The cell a point is in. Whether the point is in the tank is decided first, by the two
+// comparisons the host makes (`Tank::contains`), so the two never disagree: measured from the
+// grid's corner, a point a rounding step below the tank's floor lands exactly on the floor and
+// would count as inside the first cell, where no wall stops it. A point outside the tank is in
+// the border on that side; one that is not a number is in no cell.
+fn cell_of(p: vec3<f32>) -> vec3<i32> {
+    if (!(p.x == p.x && p.y == p.y && p.z == p.z)) {
+        return vec3<i32>(-1);
+    }
+    let n = vec3<i32>(liquid.dims.xyz);
+    let from_low = p - liquid.low.xyz;
+    let size = vec3<f32>(n - vec3<i32>(2)) * liquid.grid.x;
+    var c = clamp(vec3<i32>(floor(to_cells(p))), vec3<i32>(1), n - vec3<i32>(2));
+    c = select(c, vec3<i32>(0), from_low < vec3<f32>(0.0));
+    c = select(c, n - vec3<i32>(1), from_low >= size);
+    return c;
+}
+
 fn corner_of(n: i32) -> vec3<i32> {
     return vec3<i32>(n & 1, (n >> 1u) & 1, (n >> 2u) & 1);
 }
@@ -96,7 +116,7 @@ fn water_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let g = to_cells(p.place.xyz);
-    let home = vec3<i32>(floor(g));
+    let home = cell_of(p.place.xyz);
     if (!inside(home)) {
         return;
     }
@@ -300,7 +320,7 @@ fn water_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(5) var<storage, read> vel_w: array<f32>;
 
 fn blocked(p: vec3<f32>) -> bool {
-    let c = vec3<i32>(floor(to_cells(p)));
+    let c = cell_of(p);
     if (!inside(c)) {
         return true;
     }
@@ -392,7 +412,7 @@ fn water_gather(@builtin(global_invocation_id) gid: vec3<u32>) {
         q.z += travel.z;
     }
     var alive = 1.0;
-    let cell = vec3<i32>(floor(to_cells(q)));
+    let cell = cell_of(q);
     let n_cells = vec3<i32>(liquid.dims.xyz);
     let on_border = any(cell <= vec3<i32>(0)) || any(cell >= n_cells - vec3<i32>(1));
     if (!(q.x == q.x && q.y == q.y && q.z == q.z) || !(vel.x == vel.x && vel.y == vel.y && vel.z == vel.z)) {

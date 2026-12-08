@@ -84,9 +84,12 @@ impl Tank {
         Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32) * self.cell
     }
 
-    /// Whether `p` is inside the interior.
+    /// Whether `p` is inside the interior. The solver's kernels decide it with the same two
+    /// comparisons (`cell_of` in `liquid.wgsl`), so a particle the solver keeps is always in the
+    /// tank by this test too: keep the two alike.
     pub fn contains(&self, p: Vec3) -> bool {
-        p.is_finite() && p.cmpge(self.origin).all() && p.cmplt(self.origin + self.size()).all()
+        let from_low = p - self.origin;
+        p.is_finite() && from_low.cmpge(Vec3::ZERO).all() && from_low.cmplt(self.size()).all()
     }
 }
 
@@ -147,6 +150,7 @@ struct Block {
     gravity: [f32; 4],
     origin: [f32; 4],
     tune: [f32; 4],
+    low: [f32; 4],
 }
 
 /// A particle as the GPU holds it (see `Particle` in `liquid.wgsl`).
@@ -372,6 +376,7 @@ impl LiquidSolver {
             gravity: [s.gravity[0], s.gravity[1], s.gravity[2], s.fastest],
             origin: [corner.x, corner.y, corner.z, s.per_cell],
             tune: [s.crowding, s.wall_friction, CROWDED_FROM, 0.0],
+            low: [self.tank.origin.x, self.tank.origin.y, self.tank.origin.z, 0.0],
         }
     }
 

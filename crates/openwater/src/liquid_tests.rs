@@ -220,6 +220,7 @@ fn liquid_goes_around_a_solid_and_leaves_through_an_open_side() {
     let slots = solver.read_slots().unwrap();
     let left = slots.iter().flatten().count();
     for particle in slots.iter().flatten() {
+        assert!(t.contains(particle.position), "a particle still counted is outside the tank at {}", particle.position);
         let c = (particle.position / t.cell).floor() + Vec3::ONE;
         assert_ne!(kinds[d.index(c.x as u32, c.y as u32, c.z as u32)], SOLID, "a particle is inside the pillar at {}", particle.position);
     }
@@ -227,6 +228,53 @@ fn liquid_goes_around_a_solid_and_leaves_through_an_open_side() {
     assert!(left < column.len(), "some of the water left through the open side");
     assert!(left > 0, "and some is still on its way");
     assert_eq!(solver.slots(), column.len(), "slots are not reused");
+}
+
+/// A particle almost on a wall, carried toward it by the water behind it, can end its step a
+/// rounding step outside the tank. Measured from the grid's corner that point lies exactly on
+/// the wall's face, so the first cell seems to hold it and no wall stops it: the solver has to
+/// tell by the tank's own corner. (Found on a software adapter, where a dam break left one
+/// particle 5e-10 m outside the tank.)
+#[test]
+fn a_particle_a_hair_from_a_wall_stays_in_the_tank() {
+    let Some((gpu, _turn)) = gpu() else { return };
+    let t = tank();
+    let mut solver = LiquidSolver::new(gpu, t, LiquidSettings::default(), 16).unwrap();
+    // Close enough to the wall for one step to cross it, and far enough for the grid to see
+    // the gap at all (the gap is under a ten-millionth of a cell).
+    let gap = 3.1e-9;
+    for axis in 0..3 {
+        let (mut moved, mut stopped) = (0, 0);
+        // From too slow to reach the wall to far past it, in steps fine enough that some speed
+        // ends the step within a rounding step of the wall's far side.
+        for n in 0..24 {
+            let mut probe = Vec3::splat(0.425);
+            let mut behind = probe;
+            probe[axis] = gap;
+            behind[axis] = 0.045;
+            let mut toward_wall = Vec3::ZERO;
+            toward_wall[axis] = -1.15f32.powi(n);
+            solver.clear();
+            assert_eq!(solver.add(&[probe, behind], toward_wall), 2);
+            solver.step(0.01).unwrap();
+            let after = solver.read_slots().unwrap()[0].unwrap();
+            assert!(
+                t.contains(after.position),
+                "at {} m/s toward the low wall of axis {axis} the particle ended outside the tank at {}",
+                toward_wall[axis],
+                after.position
+            );
+            if after.velocity[axis] == 0.0 {
+                assert_eq!(after.position[axis], gap, "a particle the wall stopped stays where it was");
+                stopped += 1;
+            } else {
+                assert!(after.position[axis] < gap, "the particle moved toward the wall");
+                moved += 1;
+            }
+        }
+        eprintln!("axis {axis}: {moved} speeds moved the particle closer to the wall, {stopped} ran it into the wall");
+        assert!(moved > 0 && stopped > 0, "the speeds cover both sides of the wall on axis {axis}: {moved} moved, {stopped} stopped");
+    }
 }
 
 #[test]
