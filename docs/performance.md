@@ -1139,6 +1139,53 @@ baked hair's strands are made again for each frame shown). Exports: 10,000 stran
 lines is 2.3 MB (100,000 points, 90,000 segments); 3,000 guides of 10 points as one frame of point cache
 is 0.36 MB.
 
+## GPU effect engines
+
+Measured 2026-12-08 on an RTX 4090 (Vulkan, wgpu 30), release build, while other builds ran on
+the machine (load average about 14). Times are per solver step and include every kernel of the
+step; a frame is its substeps plus one readback.
+
+**Pressure solver** (`opengrid`, `cargo test -p opengrid -- --nocapture`): the largest residual
+after each V-cycle (two red-black sweeps before and after, 32³ cells, a random right-hand side,
+start at 1).
+
+| Domain | After 1 | 2 | 3 | 4 | 6 | Per cycle |
+|---|---|---|---|---|---|---|
+| Box, open top | 0.110 | 0.0129 | 0.0020 | 3.1e-4 | 6.9e-6 | about 0.14 |
+| Box with a solid ball | 0.149 | 0.036 | 0.0089 | 0.0023 | 2.1e-4 | about 0.25 |
+| Pool under an uneven free surface | 0.214 | 0.088 | 0.041 | 0.020 | 0.0055 | about 0.5 |
+
+Before the zero-pressure condition was moved from the air cell's centre to the face it stalled
+near 0.9 per cycle after the first. The GPU and the CPU solver agree to 1e-5 of the pressure.
+
+**Gas** (`cargo run --release -p opensmoke --example plume -- <dir> <cells>`, and
+`-p openfire --example fire_preview`): advection with correction and reflection, so two pressure
+solves of two cycles per step.
+
+| Scene | Grid | Per step |
+|---|---|---|
+| Smoke plume | 80 × 128 × 80 (0.8 M cells) | 5.9 ms |
+| Smoke plume | 104 × 160 × 104 (1.7 M) | 11.1 ms |
+| Smoke plume | 120 × 192 × 120 (2.8 M) | 16.0 ms |
+| Campfire | 88 × 128 × 88 (1.0 M) | 4.6 to 6.8 ms |
+| Campfire | 128 × 192 × 128 (3.1 M) | 12 to 19 ms |
+
+**Liquid** (`cargo run --release -p openwater --example water_preview -- <dir> <cells>`): a dam
+break, four pressure cycles per step; the surface is meshed on one CPU thread.
+
+| Particles | Grid | Per step | Surface mesh |
+|---|---|---|---|
+| 488,448 | 112 × 96 × 48 | 5.0 to 5.9 ms | 0.5 to 0.9 s |
+| 1,474,560 | 160 × 96 × 64 | 13 to 15 ms | 1.5 to 2.8 s |
+
+**Bakes through the engine** (`MODELCRAFT_FX_SHOWCASE=<dir> cargo test --release -p
+modelcraft-engine --lib fx_showcase -- --nocapture`, the same bake the Simulation panel runs,
+cache included): a fire on 96 × 144 × 96 cells, 60 frames of 3 steps, 3.9 s; smoke on the same
+grid, 72 frames, 3.3 s; 373,248 liquid particles, 48 frames of 10 steps, 3.5 s. The saved
+projects render with `modelcraft-cli render <dir>/smoke.modelcraft --frames 72-72 --device gpu`.
+
+Not measured: adapters other than this one, and the software rasteriser CI uses.
+
 ## Script memory (`cargo test -p modelcraft-script --test memory -- --nocapture`)
 
 How far the process's peak resident size (`VmHWM`) grows while a hostile script runs under the

@@ -634,6 +634,20 @@ fn prepare_liquid(doc: &Document, target: ObjectId, sim: &SimObject, settings: &
         .collect();
     let provider_scene = rest_scene(doc, timing.start_frame, |id| id == target)?;
     let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+    if s.engine == modelcraft_sim::liquid::LiquidEngine::Gpu {
+        // The same bake on the GPU solver: colliders are read once, where they are at the start
+        // frame, and force objects do not reach it yet.
+        let colliders = if s.collide && !ids.is_empty() {
+            Colliders { scene: provider_scene, ev: Evaluator::new(), ids, cache: HashMap::new() }.at(timing.start_frame)
+        } else {
+            Vec::new()
+        };
+        let setup = crate::sim_water::setup(&s, &positions, &triangles, &colliders).map_err(sim_error)?;
+        // Built here so a missing adapter or a grid that is too large is an error before the bake starts.
+        let mut solver = crate::sim_water::WaterBake::new(setup).map_err(sim_error)?;
+        let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], Vec::new())));
+        return Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: None });
+    }
     let desc = LiquidDesc { settings: s.clone(), positions, triangles, start_frame: timing.start_frame };
     let forces = force_set(&doc.scene, Takes::Particles, timing);
     let collide = s.collide;
@@ -720,6 +734,14 @@ fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &m
     let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
     let mut s = settings.clone();
     s.sanitize();
+    if s.engine == modelcraft_sim::smoke::GasEngine::Gpu {
+        // The same bake on the GPU solver; force objects do not reach it yet.
+        let mut solver = crate::sim_gas::GasBake::new(&s, &positions).map_err(sim_error)?;
+        let grid = solver.grid();
+        let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
+        let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], Vec::new())));
+        return Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: Some(grid) });
+    }
     // Built here so a grid that is too large is an error before the bake starts.
     let mut solver = modelcraft_sim::smoke::SmokeSolver::new(modelcraft_sim::smoke::SmokeDesc { settings: s, positions }).map_err(sim_error)?;
     let grid = solver.grid();

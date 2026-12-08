@@ -26,6 +26,12 @@ modelcraft-sculpt = { workspace = true }
 modelcraft-uv = { workspace = true }
 modelcraft-uvpack = { workspace = true }
 modelcraft-formats = { workspace = true }
+# the GPU gas solver behind the smoke and fire bake
+opensmoke = { workspace = true }
+openfire = { workspace = true }
+# and the GPU liquid solver behind the liquid bake
+openwater = { workspace = true }
+log = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
