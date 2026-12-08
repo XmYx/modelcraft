@@ -1,0 +1,15 @@
+[package]
+name = "openfx-preview"
+description = "Preview pictures for the effect engines' examples and quality checks: a PNG writer, a z-buffered triangle rasteriser and a volume ray marcher, with no GPU and no scene dependency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = { workspace = true }
+rayon = { workspace = true }

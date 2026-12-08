@@ -1,0 +1,1 @@
+| 2026-12-08 | Version 0.2.0: the workspace version, Cargo.lock's workspace entries and the README move to 0.2.0, and `packaging/release-notes/0.2.0.md` carries the release-note fragment added since v0.1.2 (the GPU effect engines and Add Plant) |

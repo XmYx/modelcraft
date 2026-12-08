@@ -364,7 +364,23 @@ fn prim_label(p: &str) -> String {
         "icosahedron" => tl!("Icosahedron"),
         "landscape" => tl!("Landscape"),
         "coil" => tl!("Coil"),
+        "plant" => tl!("Plant"),
         _ => p.to_string(),
+    }
+}
+
+/// The name of a plant species in the Properties panel.
+pub fn plant_label(s: modelcraft_engine::ops::plant::PlantSpecies) -> String {
+    use modelcraft_engine::ops::plant::PlantSpecies as P;
+    match s {
+        P::Broadleaf => tl!("Broadleaf tree"),
+        P::Conifer => tl!("Conifer"),
+        P::Birch => tl!("Birch"),
+        P::Willow => tl!("Weeping willow"),
+        P::Shrub => tl!("Shrub"),
+        P::Palm => tl!("Palm"),
+        P::Grass => tl!("Grass tuft"),
+        P::Fern => tl!("Fern"),
     }
 }
 

@@ -48,9 +48,26 @@ pub enum LiquidSource {
     Pour,
 }
 
+/// Which solver a liquid is baked with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiquidEngine {
+    /// The solver in this module, on the CPU. Projects from before the GPU solver load as this.
+    #[default]
+    Classic,
+    /// The GPU liquid solver (particles on a pressure grid: many more particles in the same
+    /// time; needs a graphics adapter). It fills a mesh; the liquid lives in a box around it
+    /// as far as the domain size reaches, colliders are read once at the start frame, and
+    /// liquid that reaches the side of the box is gone.
+    Gpu,
+}
+
 /// The settings of one liquid.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LiquidSettings {
+    /// The solver that bakes it.
+    #[serde(default)]
+    pub engine: LiquidEngine,
     pub source: LiquidSource,
     /// Distance between particles at rest, metres. Smaller is finer and slower.
     pub spacing: f32,
@@ -86,6 +103,7 @@ pub struct LiquidSettings {
 impl Default for LiquidSettings {
     fn default() -> Self {
         LiquidSettings {
+            engine: LiquidEngine::Classic,
             source: LiquidSource::Fill,
             spacing: 0.05,
             rate: 500.0,

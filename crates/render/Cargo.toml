@@ -18,6 +18,7 @@ hw-ray-query = ["craft-render-gpu/hw-ray-query"]
 rayon = { workspace = true }
 modelcraft-mesh = { workspace = true }
 modelcraft-scene = { workspace = true }
+modelcraft-sim = { workspace = true }
 modelcraft-hair = { workspace = true }
 modelcraft-matgraph = { workspace = true }
 modelcraft-ops = { workspace = true }
@@ -41,4 +42,3 @@ pollster = { workspace = true }
 [dev-dependencies]
 proptest = { workspace = true }
 craft-render-substances = { workspace = true }
-modelcraft-sim = { workspace = true }

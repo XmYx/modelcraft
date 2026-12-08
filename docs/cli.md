@@ -202,6 +202,12 @@ pool as instances of the first mesh inside it, or of a small sphere; the system 
 material colours them. The viewport and the path-traced render draw the instances; up to 10,000
 are drawn at once.
 
+Smoke, fire and liquids have an `engine` in their settings: `"classic"` (the default, on the CPU)
+or `"gpu"`. `set_kind` with `"engine": "gpu"` bakes a smoke or fire on the GPU gas solver and a
+liquid on the GPU liquid solver; the cache, its file and what plays it are the same. A bake with
+`"gpu"` on a machine without a graphics adapter is refused with a message that says so. The GPU
+liquid fills a mesh (`pour` is refused) and reads its colliders where they are at the start frame.
+
 `modelcraft-cli commands` lists the operations as `sim op=…`, and `modelcraft-cli sim-bench rigid`,
 `sim-bench cloth` and `sim-bench particles` measure a bake.
 

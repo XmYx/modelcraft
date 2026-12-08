@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "craft-abc"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-mesh",
  "proptest",
@@ -1202,7 +1202,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e
 
 [[package]]
 name = "craft-gltf-anim"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde_json",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-bvh"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
@@ -1495,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-core"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-render-bvh",
  "craft-render-denoise",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-denoise"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "rayon",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-farm"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-render-core",
  "log",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-gpu"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "craft-render-core",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-guide"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "proptest",
@@ -1548,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "craft-render-substances"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-render-core",
  "glam 0.34.3",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "craft-sbs-eval"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-material-graph",
  "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -3883,7 +3883,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-anim"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "proptest",
@@ -3895,7 +3895,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-bake"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-exr",
  "craft-image-codecs",
@@ -3910,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-cli"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-atomic",
  "craft-control",
@@ -3938,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-clone"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-anim",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-engine"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "craft-abc",
@@ -3959,6 +3959,7 @@ dependencies = [
  "craft-control",
  "craft-gltf-anim",
  "glam 0.34.3",
+ "log",
  "modelcraft-anim",
  "modelcraft-clone",
  "modelcraft-field",
@@ -3973,6 +3974,9 @@ dependencies = [
  "modelcraft-text",
  "modelcraft-uv",
  "modelcraft-uvpack",
+ "openfire",
+ "opensmoke",
+ "openwater",
  "proptest",
  "serde",
  "serde_json",
@@ -3981,7 +3985,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-field"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-anim",
@@ -3992,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-formats"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "craft-abc",
@@ -4017,7 +4021,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-hair"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -4032,7 +4036,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-matgraph"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "serde",
@@ -4042,7 +4046,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-mesh"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "proptest",
@@ -4053,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-nurbs"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -4064,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-ops"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-texture",
  "glam 0.34.3",
@@ -4072,6 +4076,7 @@ dependencies = [
  "modelcraft-field",
  "modelcraft-mesh",
  "modelcraft-spline",
+ "openflora",
  "proptest",
  "serde",
  "serde_json",
@@ -4080,7 +4085,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-render"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "craft-cms",
@@ -4111,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-scene"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-anim",
@@ -4137,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-script"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "craft-atomic",
  "glam 0.34.3",
@@ -4152,7 +4157,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-sculpt"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -4165,7 +4170,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-sim"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "proptest",
@@ -4178,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-spline"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "proptest",
@@ -4189,7 +4194,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-text"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -4202,7 +4207,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-uv"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -4215,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "modelcraft-uvpack"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "glam 0.34.3",
  "modelcraft-mesh",
@@ -5022,6 +5027,81 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "openfire"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.3",
+ "openfx-preview",
+ "opensmoke",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openflora"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.3",
+ "openfx-preview",
+ "proptest",
+ "rayon",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openfx-preview"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.3",
+ "rayon",
+]
+
+[[package]]
+name = "opengrid"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "log",
+ "pollster",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "opensmoke"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "log",
+ "openfx-preview",
+ "opengrid",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "openwater"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "log",
+ "openfx-preview",
+ "opengrid",
+ "pollster",
+ "proptest",
+ "rayon",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]
@@ -7766,7 +7846,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "craft-image-codecs",

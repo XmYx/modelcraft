@@ -1379,7 +1379,7 @@ The **Simulate** menu adds a simulation to the selected mesh, and the **Simulati
 | Add Soft Body | A closed mesh that keeps its volume and springs back to its shape (Keep volume, Keep shape, Inflate) |
 | Add Liquid | Liquid that fills a mesh or pours from its surface, shown as a surface mesh or as drops |
 | Add Rope | A spline that hangs and swings, pinned at the start or end |
-| Add Smoke, Add Fire | A gas on a grid around the mesh, with buoyancy and burning fuel |
+| Add Smoke, Add Fire | A gas on a grid around the mesh, with buoyancy and burning fuel; "GPU solver" bakes it on the graphics card |
 | Add Particles | A particle system (see below) |
 
 - **Joints** between rigid bodies (fixed, hinge, ball, slider, spring, to another body or the world)
@@ -1403,6 +1403,16 @@ Cloth tools:
   numbers. **Clear Cloth Grabs** removes them. The cloth is not solved live during the drag; it is
   baked again afterwards.
 - With "Pushes rigid bodies" on, a cloth's weight and knocks move the rigid bodies it touches.
+
+Smoke, fire and liquids each have a **GPU solver** check box in the Simulation panel. With it on
+the bake runs on the graphics card: smoke and fire get a much finer and livelier gas and fire a
+real burning model, and a liquid that fills a mesh can hold hundreds of thousands of particles.
+The other settings keep their meaning, and the cache, the viewport and the render are the same.
+It needs a graphics adapter; without one the bake says so and you switch the box off. A GPU
+liquid cannot pour from a surface yet, reads its colliders once at the start frame, and loses
+what reaches the edge of its box (the Domain size). **Add Plant** (Create ▸ Primitives) grows a
+tree, palm, grass tuft or fern from a seed; its species, age, seed, detail and autumn colour are
+in Properties.
 
 Smoke and fire render as volumes in the path tracer, on the CPU and the GPU. In the viewport they
 are drawn as small tinted cubes. Water and other liquids render with the Water, Sea water or Clear
