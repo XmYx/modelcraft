@@ -221,7 +221,8 @@ fn pipe_model_holds_at_every_fork() {
 #[test]
 fn allometry_of_presets() {
     let b = preset(Species::Broadleaf).stats;
-    assert!((12.0..=18.0).contains(&b.height), "broadleaf height {b:?}");
+    // An open-grown oak or maple of forty years stands 12 to 24 m tall.
+    assert!((12.0..=24.0).contains(&b.height), "broadleaf height {b:?}");
     assert!((3.0..=12.0).contains(&b.crown_radius), "broadleaf crown {b:?}");
 
     let conifer = preset(Species::Conifer);
