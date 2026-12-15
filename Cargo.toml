@@ -114,7 +114,7 @@ bytemuck = { version = "1", features = ["derive"] }
 rayon = "1.10"
 
 # gpu (the same wgpu major as egui-wgpu in the suite's egui fork)
-wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan", "metal", "dx12", "gles"] }
+wgpu = { version = "31", default-features = false, features = ["wgsl", "vulkan", "metal", "dx12", "gles"] }
 pollster = "1.0"
 
 # ui
