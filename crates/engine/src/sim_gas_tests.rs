@@ -72,14 +72,18 @@ fn a_setting_scales_its_effect_and_hostile_numbers_stay_in_range() {
 fn a_blowing_source_drives_a_jet_into_a_domain_set_ahead_of_it() {
     let still = setup(&SmokeSettings::fire(), LO, HI).unwrap();
     assert!(still.emitter.velocity.x == 0.0 && still.emitter.velocity.y > 0.0, "an ordinary fire drifts up");
-    let jet = SmokeSettings { emit_velocity: [12.0, 1.0, 0.0], domain_offset: [0.4, 0.0, 0.0], ..SmokeSettings::fire() };
+    let jet = SmokeSettings { emit_velocity: [12.0, 1.0, 0.0], domain_offset: [0.3, 0.0, 0.0], ..SmokeSettings::fire() };
     let blown = setup(&jet, LO, HI).unwrap();
     assert_eq!(blown.emitter.velocity, Vec3::new(12.0, 1.0, 0.0));
     assert!(blown.emitter.push > still.emitter.push * 5.0, "the gas takes the jet's speed quickly");
-    // The domain moved forward by 0.4 of its width; the source is still inside it.
+    // The domain moved forward by 0.3 of its width; the source is still inside it.
     let moved = blown.domain.origin.x - still.domain.origin.x;
-    assert!((moved - 0.4 * still.domain.size().x).abs() < 1e-4, "{moved}");
+    assert!((moved - 0.3 * still.domain.size().x).abs() < 1e-4, "{moved}");
     assert!(blown.domain.origin.x < LO.x && blown.domain.origin.x + blown.domain.size().x > HI.x + 0.5 * still.domain.size().x);
+    // A source that is a large share of its domain stops the domain short of leaving it behind.
+    let far = setup(&SmokeSettings { domain_offset: [0.45, 0.0, -0.45], ..jet.clone() }, LO, HI).unwrap();
+    let (o, e) = (far.domain.origin, far.domain.origin + far.domain.size());
+    assert!(o.x <= LO.x + 1e-5 && e.z >= HI.z - 1e-5 && o.x > still.domain.origin.x, "{o:?} {e:?}");
     // Wild numbers are kept to what the solver can take.
     let wild = setup(&SmokeSettings { emit_velocity: [f32::NAN, 1e9, 0.0], domain_offset: [9.0, f32::NAN, -9.0], ..SmokeSettings::fire() }, LO, HI).unwrap();
     assert_eq!(wild.emitter.velocity, Vec3::new(0.0, modelcraft_sim::smoke::MAX_EMIT_SPEED, 0.0));

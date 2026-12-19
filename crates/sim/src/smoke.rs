@@ -204,6 +204,12 @@ impl SmokeSettings {
         if shift.is_finite() { shift } else { Vec3::ZERO }
     }
 
+    /// Where a domain spanning `span` from `origin` must start so that the source's box `lo..hi`
+    /// stays inside it, however far its offset moved it.
+    pub fn keep_source_inside(origin: Vec3, span: Vec3, lo: Vec3, hi: Vec3) -> Vec3 {
+        origin.min(lo).max(hi - span)
+    }
+
     /// The source's velocity, if it blows.
     pub fn jet(&self) -> Option<Vec3> {
         let v = Vec3::from(self.emit_velocity);
@@ -315,7 +321,9 @@ impl SmokeSolver {
         }
         let (lo, hi) = desc.positions.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
         let shift = desc.settings.domain_shift(lo, hi);
-        let grid = Grid::around(lo + shift, hi + shift, desc.settings.domain_scale, desc.settings.resolution)?;
+        let mut grid = Grid::around(lo + shift, hi + shift, desc.settings.domain_scale, desc.settings.resolution)?;
+        let span = Vec3::new(grid.size[0] as f32, grid.size[1] as f32, grid.size[2] as f32) * grid.cell;
+        grid.origin = SmokeSettings::keep_source_inside(grid.origin, span, lo, hi);
         let n = grid.cells();
         let mut source = Vec::new();
         let pad = Vec3::splat(grid.cell * 0.5);

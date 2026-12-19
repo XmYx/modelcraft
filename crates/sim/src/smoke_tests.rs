@@ -109,6 +109,11 @@ fn a_blowing_source_makes_a_jet_into_a_domain_ahead_of_it() {
     let width = g0.size[0] as f32 * g0.cell;
     assert!((g1.origin.x - g0.origin.x - 0.35 * width).abs() < g0.cell, "{:?} {:?}", g0.origin, g1.origin);
     assert!(g1.origin.x < -0.25 && g1.size == g0.size);
+    // However far it is pushed, the domain keeps the source inside it.
+    let narrow = SmokeSettings { domain_scale: 1.5, domain_offset: [0.45, -0.45, 0.45], ..jet.clone() };
+    let g2 = SmokeSolver::new(SmokeDesc { settings: narrow, positions: source() }).unwrap().grid();
+    let end = g2.origin + Vec3::new(g2.size[0] as f32, g2.size[1] as f32, g2.size[2] as f32) * g2.cell;
+    assert!(g2.origin.cmple(Vec3::new(-0.25, 0.0, -0.25) + 1e-5).all() && end.cmpge(Vec3::new(0.25, 0.2, 0.25) - 1e-5).all(), "{g2:?}");
     // Calm smoke stays over the source; the jet carries it well ahead.
     let (c0, c1) = (smoke_centre(&calm, &g0, 17), smoke_centre(&blown, &g1, 17));
     assert!(c0.x.abs() < 0.1, "calm smoke drifts sideways: {c0:?}");

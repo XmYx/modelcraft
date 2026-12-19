@@ -78,7 +78,7 @@ pub(crate) fn setup(s: &SmokeSettings, lo: Vec3, hi: Vec3) -> Result<GasSetup, S
     gas.sanitize();
     let mut domain = Domain::around(lo, hi, s.domain_scale, s.resolution).map_err(|e| invalid(e.to_string()))?;
     // Off-centre by the same share of its size as the classic grid; the source stays inside.
-    domain.origin += domain.size() * Vec3::from(s.domain_offset);
+    domain.origin = SmokeSettings::keep_source_inside(domain.origin + domain.size() * Vec3::from(s.domain_offset), domain.size(), lo, hi);
     let cells = domain.interior().iter().map(|n| *n as usize).product::<usize>();
     if cells > MAX_CELLS {
         return Err(invalid(format!("the smoke grid would have {cells} cells; the most is {MAX_CELLS}: lower the resolution")));
