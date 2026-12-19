@@ -76,10 +76,14 @@ fn a_mesh_becomes_a_volume_whose_properties_work_by_keyboard() {
     press(&mut h, Role::SpinButton, "Scatter direction", Key::ArrowUp);
     assert!(selected_volume(&h).anisotropy > 0.0, "{}", selected_volume(&h).anisotropy);
     assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // Leave the field (as a person tabbing away would) before undoing, so it is not editing.
+    h.get_by_role_and_label(Role::RadioButton, "Fog, volume kind").focus();
+    h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();
     assert_eq!(selected_volume(&h).anisotropy, 0.0, "undo puts it back");
+    assert_eq!(h.state().doc.undo.len(), undo, "the undo took the one step back");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();
