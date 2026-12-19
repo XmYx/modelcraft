@@ -1044,6 +1044,24 @@ pub fn export_builder_report(
             log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
         }
     }
+    // The scene's air: one medium over everything the picture can see (the scene's objects and
+    // the cameras, with a margin), thinning with height as the atmosphere says.
+    if scene.render.atmosphere.is_on() {
+        let mut points: Vec<Vec3> = vec![camera.eye()];
+        if let Some((lo, hi)) = scene_bounds(scene, eval) {
+            points.extend([lo, hi]);
+        }
+        if let Some(cam) = scene.render_camera() {
+            points.push(scene.world_matrix(cam).transform_point3(Vec3::ZERO));
+        }
+        let (lo, hi) = points.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
+        let medium = crate::atmosphere_media::air_box(lo, hi).and_then(|(lo, hi)| crate::atmosphere_media::atmosphere_medium(&scene.render.atmosphere, lo, hi));
+        if let Some(m) = medium
+            && let Err(e) = b.add_medium(&m)
+        {
+            log::warn!("the scene's air cannot be rendered: {e}");
+        }
+    }
     // Clones and particles: the one source mesh stored once and placed by a render-time instance
     // per clone (each its own object, for motion and the like).
     for id in instanced(scene) {
@@ -1697,6 +1715,26 @@ mod tests {
         // Hidden, or not baked, it is gone.
         s.edit(id).unwrap().visible = false;
         assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty());
+    }
+
+    #[test]
+    fn the_scenes_air_is_one_medium_around_the_scene_and_the_camera() {
+        let mut s = cube_scene();
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { lighting: Lighting::Sky(Vec3::ONE), ground: false, ..ExportOptions::default() };
+        assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty(), "no air by default");
+        s.render.atmosphere = modelcraft_scene::stage::Atmosphere { density: 0.05, falloff: 3.0, anisotropy: 0.6, ..Default::default() };
+        let cam = Camera::default();
+        let t = export_scene(&s, &mut eval, &cam, &options).unwrap();
+        assert_eq!(t.media.len(), 1, "one medium for the air");
+        let b = t.media[0].bounds;
+        let (lo, hi) = scene_bounds(&s, &mut eval).unwrap();
+        for p in [lo, hi, cam.eye()] {
+            assert!(Vec3::from(b.min).cmple(p).all() && Vec3::from(b.max).cmpge(p).all(), "{p} is inside {b:?}");
+        }
+        // Thin air is left out.
+        s.render.atmosphere.density = 0.0;
+        assert!(export_scene(&s, &mut eval, &cam, &options).unwrap().media.is_empty());
     }
 
     #[test]
