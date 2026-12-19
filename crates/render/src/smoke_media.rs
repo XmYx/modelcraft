@@ -29,8 +29,8 @@ pub const REFERENCE_K: f32 = COLD_K + HOT_RISE_K;
 pub const WHITE_SMOKE_ABSORPTION: f32 = 0.15;
 
 fn smoke_color(settings: &SmokeSettings) -> Vec3 {
-    let c = Vec3::from(settings.smoke_color);
-    if c.is_finite() { c.clamp(Vec3::ZERO, Vec3::ONE) } else { Vec3::ONE }
+    // Channel by channel: a channel that is not a number scatters everything, as white smoke.
+    Vec3::from(settings.smoke_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 }))
 }
 
 /// Light scattered per metre at one unit of smoke: the render density, tinted by the smoke's
