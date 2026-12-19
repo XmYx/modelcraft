@@ -112,6 +112,18 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!((s.render_density, s.glow), (35.0, 9.0));
+    // A jet: the source blows sideways into room set ahead of it, out through open sides.
+    h.get_by_role_and_label(Role::SpinButton, "Jet X").set_value_accesskit(14.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Domain offset X").set_value_accesskit(0.4);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Scatter direction").set_value_accesskit(0.5);
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Open sides").click();
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!((s.emit_velocity, s.domain_offset[0], s.anisotropy, s.open_sides), ([14.0, 0.0, 0.0], 0.4, 0.5, true));
     // A mesh holds one simulation: on the same cube, Add Fire says so; on a new cube it adds fire.
     palette(&mut h, "Add Fire");
     assert_eq!(h.state().selection, vec![smoke], "{}", h.state().status);

@@ -1694,6 +1694,18 @@ mod tests {
         assert!((Vec3::from(b.max) - Vec3::new(1.0, 1.5, 0.5)).length() < 1e-5, "{b:?}");
         let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
         assert!(m.emission.x > 0.0 && m.temperature.is_some(), "the fire glows by its heat");
+        assert_eq!(m.anisotropy, modelcraft_sim::smoke::DEFAULT_SMOKE_ANISOTROPY, "smoke scatters a little forward by default");
+        // Sooty smoke that scatters on: the medium follows the settings.
+        let mut sooty = SmokeSettings::fire();
+        sooty.smoke_color = [0.2, 0.18, 0.15];
+        sooty.anisotropy = 0.6;
+        let ObjectKind::Sim { sim } = &s.get(id).unwrap().kind else { unreachable!() };
+        let mut sim = (**sim).clone();
+        sim.kind = SimKind::Smoke(sooty);
+        s.edit(id).unwrap().kind = ObjectKind::Sim { sim: Arc::new(sim) };
+        let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
+        assert_eq!(m.anisotropy, 0.6);
+        assert!(m.absorption.x > m.scattering.x && m.scattering.z < m.scattering.x, "{:?} {:?}", m.absorption, m.scattering);
         // Hidden, or not baked, it is gone.
         s.edit(id).unwrap().visible = false;
         assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty());
