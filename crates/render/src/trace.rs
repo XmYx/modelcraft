@@ -1699,7 +1699,7 @@ mod tests {
         let mut sooty = SmokeSettings::fire();
         sooty.smoke_color = [0.2, 0.18, 0.15];
         sooty.anisotropy = 0.6;
-        let ObjectKind::Sim { sim } = &s.get(id).unwrap().kind else { unreachable!() };
+        let ObjectKind::Sim { sim } = &s.get(id).unwrap().kind else { panic!("the fire is a simulation") };
         let mut sim = (**sim).clone();
         sim.kind = SimKind::Smoke(sooty);
         s.edit(id).unwrap().kind = ObjectKind::Sim { sim: Arc::new(sim) };
