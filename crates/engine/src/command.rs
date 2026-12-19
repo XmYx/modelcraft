@@ -90,6 +90,8 @@ pub enum ShapeOp {
     },
 }
 
+// `Stage` carries the whole render settings (see `StageCommand`).
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
