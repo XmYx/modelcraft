@@ -279,7 +279,8 @@ fn gradient_noise_is_smooth_bounded_and_zero_on_the_lattice() {
         let b = billow(6, 0.5, 4, |_| Vec3::new(n as f32 * 0.21, 1.3, -0.7));
         assert!((0.0..=1.0).contains(&b));
     }
-    assert_eq!(billow(4, 0.5, 0, |_| Vec3::ZERO), 0.0, "every octave sits on a lattice point there");
+    assert_eq!(billow(1, 0.5, 0, |_| Vec3::ZERO), 0.0, "the first octave is unshifted: a lattice point");
+    assert!(billow(4, 0.5, 0, |_| Vec3::ZERO) > 0.0, "later octaves are shifted off the lattice");
     assert!(billow(3, f32::NAN, 0, |_| Vec3::new(0.3, 0.4, 0.5)).is_finite());
 }
 
