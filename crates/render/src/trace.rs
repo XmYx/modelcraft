@@ -2245,7 +2245,7 @@ mod tests {
     #[test]
     fn objects_that_share_a_graph_share_its_maps() {
         let mut s = graph_sphere(true);
-        let ball = s.objects().next().map(|o| o.id).unwrap();
+        let ball = s.objects()[0].id;
         let material = s.get(ball).unwrap().material.clone();
         for n in 0..40 {
             let id = s
