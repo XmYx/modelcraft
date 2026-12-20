@@ -511,7 +511,10 @@ target, so `anim set_key` keys it (an IK/FK switch over time).
 
 An expression is one formula giving one number: `+ - * / % ^`, comparisons, `&&`, `||`, `!`,
 `cond ? a : b`, brackets, the constants `pi`, `tau`, `e`, and the functions `sin cos tan asin acos
-atan atan2 sqrt abs floor ceil round min max clamp lerp pow exp ln sign step smoothstep deg rad`.
+atan atan2 sqrt abs floor ceil round min max clamp lerp pow exp ln sign step smoothstep deg rad
+noise`. `noise(x, y, z)` is smooth gradient noise from -1 to 1 (0 on whole-number points), for
+random-looking wander that `sin` cannot give, e.g. a formula deformer `noise(z * 0.2, 0, 0) * 0.1`
+along x bends a rail unevenly.
 Names: `frame`, `time` (seconds), `fps`, `self.<path>` (an attribute of the target) and
 `@<object id>.<path>` or `@<object name>.<path>` (the first object with that name; a name with
 dots or spaces needs the id). For example `{"cmd":"rig","op":"set_expression","target":4,"path":"rotate.z","expr":"sin(time * 2) * 30 + @Lever.translate.x"}`.

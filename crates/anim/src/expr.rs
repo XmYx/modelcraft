@@ -82,6 +82,7 @@ enum Func {
     Smoothstep,
     Deg,
     Rad,
+    Noise,
 }
 
 /// Name, function and number of arguments.
@@ -110,6 +111,7 @@ const FUNCS: &[(&str, Func, usize)] = &[
     ("smoothstep", Func::Smoothstep, 3),
     ("deg", Func::Deg, 1),
     ("rad", Func::Rad, 1),
+    ("noise", Func::Noise, 3),
 ];
 
 /// The function names, for help texts.
@@ -486,9 +488,53 @@ fn eval(n: &Node, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<f64, ExprError
                 }
                 Func::Deg => a.to_degrees(),
                 Func::Rad => a.to_radians(),
+                Func::Noise => noise(a, b, c),
             }
         }
     })
+}
+
+/// Smooth gradient noise at a point: -1 to 1, 0 on every whole-number point, the same for the
+/// same point on every machine. Gives formulas random-looking wander (a warped rail, uneven
+/// ground) that `sin` cannot; 0 where a coordinate is not finite or too far out to be smooth.
+fn noise(x: f64, y: f64, z: f64) -> f64 {
+    const FAR: f64 = 1.0e9;
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) || x.abs().max(y.abs()).max(z.abs()) > FAR {
+        return 0.0;
+    }
+    let cell = [x.floor(), y.floor(), z.floor()];
+    let f = [x - cell[0], y - cell[1], z - cell[2]];
+    let fade = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let hash = |i: i64, j: i64, k: i64| -> u32 {
+        let mut h = (i as u32).wrapping_mul(0x8DA6_B343) ^ (j as u32).wrapping_mul(0xD816_3841) ^ (k as u32).wrapping_mul(0xCB1A_B31F);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        h = h.wrapping_mul(0x297A_2D39);
+        h ^ (h >> 15)
+    };
+    // The twelve edge directions of a cube.
+    let grad = |h: u32, dx: f64, dy: f64, dz: f64| match h % 12 {
+        0 => dx + dy,
+        1 => -dx + dy,
+        2 => dx - dy,
+        3 => -dx - dy,
+        4 => dx + dz,
+        5 => -dx + dz,
+        6 => dx - dz,
+        7 => -dx - dz,
+        8 => dy + dz,
+        9 => -dy + dz,
+        10 => dy - dz,
+        _ => -dy - dz,
+    };
+    let (i, j, k) = (cell[0] as i64, cell[1] as i64, cell[2] as i64);
+    let corner = |a: i64, b: i64, c: i64| grad(hash(i + a, j + b, k + c), f[0] - a as f64, f[1] - b as f64, f[2] - c as f64);
+    let (u, v, w) = (fade(f[0]), fade(f[1]), fade(f[2]));
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x0 = lerp(lerp(corner(0, 0, 0), corner(1, 0, 0), u), lerp(corner(0, 1, 0), corner(1, 1, 0), u), v);
+    let x1 = lerp(lerp(corner(0, 0, 1), corner(1, 0, 1), u), lerp(corner(0, 1, 1), corner(1, 1, 1), u), v);
+    lerp(x0, x1, w).clamp(-1.0, 1.0)
 }
 
 #[cfg(test)]
@@ -503,6 +549,16 @@ mod tests {
             "self.rotate.z" => Some(90.0),
             _ => None,
         })
+    }
+
+    #[test]
+    fn noise_is_zero_on_the_lattice_varies_between_and_repeats() {
+        assert_eq!(value("noise(3, -2, 7)").unwrap(), 0.0);
+        let samples: Vec<f64> = (0..40).map(|i| value(&format!("noise({} * 0.37 + 0.1, 0.5, 0.25)", i)).unwrap()).collect();
+        assert!(samples.iter().any(|v| *v > 0.1) && samples.iter().any(|v| *v < -0.1), "{samples:?}");
+        assert_eq!(value("noise(1.3, 2.7, -0.4)").unwrap(), value("noise(1.3, 2.7, -0.4)").unwrap());
+        assert_eq!(value("noise(1 / 0, 0.5, 0.5)").unwrap(), 0.0);
+        assert!(Expr::parse("noise(1, 2)").is_err());
     }
 
     #[test]
@@ -578,6 +634,14 @@ mod tests {
             {
                 prop_assert!(v.is_finite());
             }
+        }
+
+        #[test]
+        fn noise_stays_in_range_and_is_smooth(x in -1e4f64..1e4, y in -1e4f64..1e4, z in -1e4f64..1e4) {
+            let n = |x: f64| noise(x, y, z);
+            prop_assert!((-1.0..=1.0).contains(&n(x)));
+            // A small step moves it a little: no jumps across cell borders.
+            prop_assert!((n(x + 1e-4) - n(x)).abs() < 1e-3);
         }
 
         #[test]

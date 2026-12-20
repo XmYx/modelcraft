@@ -1167,7 +1167,7 @@ In every node editor (Material, Scene and Attribute Nodes):
 
 Type `=` into any keyable number field in Properties to drive it with a formula, for example
 `=@Lever.rotate.z * 2`. Formulas read the frame, the time and any attribute of any object, with
-arithmetic, comparisons and 24 functions. Errors and cycles show in the field.
+arithmetic, comparisons and 25 functions (smooth `noise` among them). Errors and cycles show in the field.
 
 **Driven keys** drive a value through a curve by another attribute. Properties ▸ Constraints shows
 the curve: change, remove or add keys there, including a key at the current pose.
