@@ -540,7 +540,7 @@ lists the operations.
 | `op` | Fields |
 |---|---|
 | `add_light` | `kind` (point, spot, area, sun, dome, sky: a physical sky whose sun shines along the object's -Z), `name`, `parent`, `transform` |
-| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`, `link`, `link_objects`, `group`) |
+| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`, `link`, `link_objects`, `link_sun_only`, `group`) |
 | `link_light` | `id`, `mode` (`all`, `include`, `exclude`), `objects` [ids]: light linking, the light reaches only (or every object but) the listed objects; one undo step |
 | `set_light_group` | `id`, `group`: the light group the light's light is counted in (letters, digits, `_` and `-`; empty: none); one undo step |
 | `add_camera` | `name`, `parent`, `transform` |
@@ -561,7 +561,10 @@ end.
 
 **Light linking and light groups.** A light reaches every object unless `link_light` lists
 objects for it: `include` lights only those, `exclude` every object but those. A listed group
-stands for everything inside it, however deep (link a "Foreground" group, not its hundred stones). An object the light
+stands for everything inside it, however deep (link a "Foreground" group, not its hundred stones).
+A physical sky with `link_sun_only` applies its link to its sun alone: excluded objects lose the
+sun's direct light and hard shadows but keep the sky's glow and reflections (an overcast-looking
+foreground under a sunlit cloud). An object the light
 does not reach gets no direct light from it (neither aimed at nor found by a bounce from that
 object), but light the light puts on other objects still bounces onto it, and it still casts
 shadows. Points, spots, suns, area lights, domes and physical skies link; glowing materials are

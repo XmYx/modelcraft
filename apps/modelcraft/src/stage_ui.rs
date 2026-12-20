@@ -571,6 +571,7 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
                         image: q.image.clone(),
                         link: q.link,
                         link_objects: q.link_objects.clone(),
+                        link_sun_only: q.link_sun_only,
                         group: q.group.clone(),
                         ..LightData::of(k)
                     };
@@ -646,6 +647,10 @@ pub fn light_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, light: 
         }
         LightKind::Sky => {
             ui.horizontal(|ui| drags.push(drag(ui, &mut q.haze, 0.05, 0.0..=modelcraft_engine::scene::stage::MAX_HAZE, tl!("Haze"))));
+            discrete |= ui
+                .checkbox(&mut q.link_sun_only, tl!("Link the sun only"))
+                .on_hover_text(tl!("Light linking keeps only the sun off (or on) the listed objects; the sky's glow reaches everything."))
+                .changed();
             ui.label(
                 RichText::new(tl!("The sun shines along the object's arrow: turn the object, or key its rotation, to move the sun.")).color(theme::text_dim()),
             );

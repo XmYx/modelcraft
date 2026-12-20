@@ -1362,7 +1362,10 @@ fn add_scene_lights(
                 let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
                 let tint = Vec3::from_array(light.color);
                 b.set_environment_map(scaled(&sky.bake(SKY_LIGHT_WIDTH), tint), 0.0);
-                b.set_environment_tag(tag);
+                // Linked for its sun only: the glow reaches everything (same group).
+                let glow =
+                    if light.link_sun_only { light_tag(b, scene, &object.name, &LightData { link: LinkMode::All, ..light.clone() }, objects) } else { tag };
+                b.set_environment_tag(glow);
                 if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
                     b.add_tagged_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius }, tag)?;
                 }
@@ -2100,6 +2103,45 @@ mod tests {
         }
         let (_, unlinked) = key_light(&s);
         assert!(unlinked > 0.0, "unlinked, the key lights the clones the camera sees");
+    }
+
+    /// A physical sky linked for its sun only keeps the sun off the listed objects while its
+    /// glow still reaches them; linked as a whole it keeps both off.
+    #[test]
+    fn a_sky_linked_for_its_sun_only_still_lights_with_its_glow() {
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut s = Scene::new();
+        let floor = s
+            .add(
+                "Floor",
+                ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Plane { width: 4.0, depth: 4.0, segments: 1 } }, steps: vec![] },
+                None,
+            )
+            .unwrap();
+        let sky = s
+            .add(
+                "Sky",
+                ObjectKind::Light {
+                    light: LightData { link: LinkMode::Exclude, link_objects: vec![floor], link_sun_only: true, ..LightData::of(LightKind::Sky) },
+                },
+                None,
+            )
+            .unwrap();
+        // The sun above the horizon, so the sky has one.
+        s.edit(sky).unwrap().transform.rotation = glam::Quat::from_rotation_x(-0.8);
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let reached = |s: &Scene| {
+            let t = export_scene(s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert!(t.lights.has_environment());
+            assert_eq!(t.lights.analytic_tags.len(), 1, "the sky's sun");
+            let o = Some(t.tri_object[0]);
+            (t.reaches(t.lights.env_tag, o), t.reaches(t.lights.analytic_tags[0], o))
+        };
+        assert_eq!(reached(&s), (true, false), "the glow reaches the floor, the sun does not");
+        if let ObjectKind::Light { light } = &mut s.edit(sky).unwrap().kind {
+            light.link_sun_only = false;
+        }
+        assert_eq!(reached(&s), (false, false), "linked as a whole, neither does");
     }
 
     /// A light linked to a group reaches (or, excluding, skips) everything inside it, groups
