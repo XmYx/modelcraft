@@ -1237,6 +1237,10 @@ The **Rig** menu:
   the controls instead of the joints.
 - **Character sets** (Rig menu, Character Sets window) key the attributes of several objects in one
   step.
+- **A crowd from one character**: put the skeleton, its goals, poles and controls and the bound
+  meshes in one group and duplicate it (Ctrl+D). Each copy gets its own rig: its meshes stay bound
+  to its own joints and its IK limbs follow its own goals, so every copy can be posed on its own.
+  Goals or other objects left outside the group stay shared by all copies.
 
 ### Blend shapes, lattices and clusters
 

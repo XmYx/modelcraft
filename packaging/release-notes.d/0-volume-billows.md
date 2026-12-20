@@ -4,3 +4,4 @@
 - Many objects painted with the same material graph now share its textures, so large scenes (a railway's sleepers, a field of planks) render on the GPU instead of running out of texture memory.
 - Formulas have a smooth `noise(x, y, z)` function, so a formula deformer can bend a rail or a fence unevenly instead of in regular waves.
 - Light linking reaches everything inside a linked group, and a physical sky can link its sun alone (**Link the sun only**), keeping its soft glow on objects that should not get hard sun shadows.
+- Duplicating a rigged character (its group) now gives the copy its own working rig: its skin follows the copied skeleton and its IK limbs follow the copied goals, so a crowd can be posed one copy at a time.
