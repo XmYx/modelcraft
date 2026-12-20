@@ -107,7 +107,7 @@ fn a_duplicated_character_gets_its_own_skeleton_skin_and_ik() {
     let iks: Vec<_> = d.scene.constraints.list().iter().filter(|c| matches!(c.kind, ConstraintKind::Ik { .. })).cloned().collect();
     assert_eq!(iks.len(), iks_before * 2, "each IK limb is copied");
     for c in iks.iter().filter(|c| copied.contains(&c.target)) {
-        let ConstraintKind::Ik { goal, pole, .. } = c.kind else { unreachable!() };
+        let ConstraintKind::Ik { goal, pole, .. } = c.kind else { panic!("filtered to IK constraints") };
         assert!(copied.contains(&goal) && pole.is_none_or(|p| copied.contains(&p)), "the copy's IK uses the copy's goal and pole");
     }
     // The copy's skin names only copied joints.
