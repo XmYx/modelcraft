@@ -1,0 +1,1 @@
+| 2026-12-20 | Volume Billows: a signed-distance volume grows into a billowing cloud of fog (gradient-noise billows read at the nearest surface point, billow on billow over octaves, soft edge); `volume billow`, Create ▸ Volumes, palette and the volume's Properties; for smoke plumes and explosion clouds |

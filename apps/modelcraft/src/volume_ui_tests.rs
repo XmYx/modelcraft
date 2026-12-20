@@ -118,3 +118,24 @@ fn volume_commands_are_in_the_palette_and_the_create_menu_and_explain_what_they_
         assert_eq!(all.iter().filter(|b| b.label() == a.label()).count(), 1, "{}", a.label());
     }
 }
+
+#[test]
+fn volume_billows_make_a_cloud_from_the_palette_in_one_undo_step() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Sphere");
+    palette(&mut h, "Mesh to Volume");
+    assert_eq!(selected_volume(&h).class(), GridClass::Sdf);
+    let undo = h.state().doc.undo.len();
+    palette(&mut h, "Volume Billows");
+    assert_eq!(selected_volume(&h).class(), GridClass::Fog, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // On fog the Properties section offers no billows; the palette says why when it fails.
+    assert!(h.query_by_label("Volume Billows").is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(selected_volume(&h).class(), GridClass::Sdf, "undo brings the signed distance back");
+    h.run();
+    h.get_by_label("Volume Billows");
+}

@@ -213,6 +213,7 @@ fn volume_commands_read_and_write_as_json() {
         VolumeCommand::Smooth { id: ObjectId(1), filter: Filter::Mean, iterations: 2 },
         VolumeCommand::Offset { id: ObjectId(1), distance: -0.1 },
         VolumeCommand::Noise { id: ObjectId(1), amplitude: 0.1, frequency: 2.0, octaves: 3, seed: 9 },
+        VolumeCommand::Billow { id: ObjectId(1), amplitude: 0.2, frequency: 2.0, octaves: 4, roughness: 0.6, edge: 0.05, seed: 9 },
         VolumeCommand::ToMesh { id: ObjectId(1), iso: Some(0.0), adaptivity: Some(0.5) },
     ];
     for v in all {
@@ -222,4 +223,32 @@ fn volume_commands_read_and_write_as_json() {
         assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), c, "{j}");
         assert!(!c.label().is_empty());
     }
+}
+
+#[test]
+fn billows_make_a_signed_distance_into_a_cloud_in_one_undo_step() {
+    let mut d = Document::new();
+    let b = ball(&mut d, Vec3::ZERO);
+    let v = d.execute(Command::Volume(VolumeCommand::FromMesh { id: b, voxel: 0.05, mode: GridClass::Sdf, band: 10.0, fill: true })).unwrap().created[0];
+    let before = d.scene.volume(v).unwrap().clone();
+    let undo = d.undo.len();
+    let cmd: VolumeCommand = serde_json::from_str(&format!(r#"{{"op":"billow","id":{},"amplitude":0.25,"frequency":2.0,"edge":0.1,"seed":2}}"#, v.0)).unwrap();
+    assert_eq!(Command::Volume(cmd.clone()).label(), "Volume billows");
+    d.execute(Command::Volume(cmd)).unwrap();
+    let after = d.scene.volume(v).unwrap().clone();
+    assert_eq!(after.grid.class(), GridClass::Fog);
+    assert_eq!(after.iso, modelcraft_scene::volume::default_iso(GridClass::Fog));
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(after.grid.sample(Vec3::ZERO) > 0.99);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(*d.scene.volume(v).unwrap(), before, "undo brings the distance back");
+    // Refused, nothing changes: too tall for the band, on fog.
+    assert!(
+        d.execute(Command::Volume(VolumeCommand::Billow { id: v, amplitude: 5.0, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
+    );
+    let fog = to_volume(&mut d, ball(&mut d, Vec3::new(4.0, 0.0, 0.0)), GridClass::Fog);
+    assert!(
+        d.execute(Command::Volume(VolumeCommand::Billow { id: fog, amplitude: 0.1, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
+    );
+    assert_eq!(*d.scene.volume(v).unwrap(), before);
 }

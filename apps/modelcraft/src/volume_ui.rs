@@ -1,5 +1,5 @@
 //! Volume modeling in the app: Mesh to Volume, Volume Boolean (Union, Subtract, Intersect), Smooth
-//! Volume, Dilate Volume, Erode Volume, Volume Noise and Volume to Mesh. Each runs one `volume`
+//! Volume, Dilate Volume, Erode Volume, Volume Noise, Volume Billows and Volume to Mesh. Each runs one `volume`
 //! command ([`modelcraft_engine::VolumeCommand`]), so it is one undo step; they are in the Create
 //! menu's Volumes submenu and the command palette. The Properties section of a volume object
 //! edits its kind, voxel size, iso value, fog density, colour and scatter direction, and adaptivity; every control
@@ -36,11 +36,13 @@ pub enum Op {
     /// Shrink the surface by one voxel.
     Erode,
     Noise,
+    /// Grow a signed distance into billows of smoke (it becomes fog).
+    Billow,
     /// The active volume's surface as a new mesh.
     ToMesh,
 }
 
-pub const ALL: [Op; 9] = [
+pub const ALL: [Op; 10] = [
     Op::FromMesh,
     Op::Boolean(Blend::Union),
     Op::Boolean(Blend::Subtract),
@@ -49,6 +51,7 @@ pub const ALL: [Op; 9] = [
     Op::Dilate,
     Op::Erode,
     Op::Noise,
+    Op::Billow,
     Op::ToMesh,
 ];
 
@@ -76,6 +79,7 @@ impl Op {
             Op::Dilate => tl!("Dilate Volume"),
             Op::Erode => tl!("Erode Volume"),
             Op::Noise => tl!("Volume Noise"),
+            Op::Billow => tl!("Volume Billows"),
             Op::ToMesh => tl!("Volume to Mesh"),
         }
     }
@@ -89,6 +93,7 @@ impl Op {
             Op::Dilate => "volume.dilate",
             Op::Erode => "volume.erode",
             Op::Noise => "volume.noise",
+            Op::Billow => "volume.billow",
             Op::ToMesh => "volume.to_mesh",
         }
     }
@@ -166,6 +171,14 @@ pub fn run(app: &mut ModelApp, op: Op) {
         Op::Noise => on_volume(app, |id, v| {
             let voxel = v.grid.voxel();
             VolumeCommand::Noise { id, amplitude: voxel, frequency: 1.0 / (8.0 * voxel), octaves: 3, seed: 1 }
+        }),
+        // Billows a little smaller than the band allows, a soft edge of two voxels, the largest
+        // billows about a fifth of the band's reach across.
+        Op::Billow => on_volume(app, |id, v| {
+            let voxel = v.grid.voxel();
+            let edge = 2.0 * voxel;
+            let amplitude = (v.grid.background() - 0.5 * voxel - edge).max(0.0) * 0.9;
+            VolumeCommand::Billow { id, amplitude, frequency: 1.0 / (4.0 * amplitude.max(voxel)), octaves: 5, roughness: 0.5, edge, seed: 1 }
         }),
         Op::ToMesh => on_volume(app, |id, _| VolumeCommand::ToMesh { id, iso: None, adaptivity: None }),
     }
@@ -257,7 +270,9 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
         ui.label(RichText::new(crate::tlf!("Cannot show the surface: {error}", error = e)).small());
     }
     ui.horizontal_wrapped(|ui| {
-        for op in [Op::Smooth, Op::Dilate, Op::Erode, Op::Noise, Op::ToMesh] {
+        // Billows grow from a signed distance only.
+        let billow = (class == GridClass::Sdf).then_some(Op::Billow);
+        for op in [Some(Op::Smooth), Some(Op::Dilate), Some(Op::Erode), Some(Op::Noise), billow, Some(Op::ToMesh)].into_iter().flatten() {
             if ui.button(op.label()).clicked() {
                 run(app, op);
             }

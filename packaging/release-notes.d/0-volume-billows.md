@@ -1,0 +1,1 @@
+- Volume Billows: grow a signed-distance volume (spheres joined smoothly, say) into a billowing smoke cloud: `volume billow` with amplitude, frequency, octaves, roughness and a soft edge, or Create ▸ Volumes ▸ Volume Billows.

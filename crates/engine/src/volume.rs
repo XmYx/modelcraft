@@ -29,6 +29,12 @@ fn one() -> u32 {
 fn unit() -> f32 {
     1.0
 }
+fn five() -> u32 {
+    5
+}
+fn half() -> f32 {
+    0.5
+}
 fn three() -> u32 {
     3
 }
@@ -82,6 +88,24 @@ pub enum VolumeCommand {
         #[serde(default)]
         seed: u32,
     },
+    /// Grow signed-distance volume `id` into billows and make it fog: a smoke cloud. `amplitude`
+    /// is the tallest billow (object units, within the band), `frequency` the cycles of the
+    /// largest per unit, `octaves` the sizes of billow on billow, `roughness` (0..1) how strong
+    /// each smaller size is, `edge` the soft edge's width (object units, at least a voxel).
+    Billow {
+        id: ObjectId,
+        amplitude: f32,
+        #[serde(default = "unit")]
+        frequency: f32,
+        #[serde(default = "five")]
+        octaves: u32,
+        #[serde(default = "half")]
+        roughness: f32,
+        #[serde(default)]
+        edge: f32,
+        #[serde(default)]
+        seed: u32,
+    },
     /// A new mesh object of volume `id`'s surface at `iso` (its own iso value without), reduced
     /// where flat by `adaptivity` (0..1). The volume is hidden.
     ToMesh {
@@ -122,6 +146,7 @@ impl VolumeCommand {
             VolumeCommand::Offset { distance, .. } if *distance < 0.0 => "Erode volume".into(),
             VolumeCommand::Offset { .. } => "Dilate volume".into(),
             VolumeCommand::Noise { .. } => "Volume noise".into(),
+            VolumeCommand::Billow { .. } => "Volume billows".into(),
             VolumeCommand::ToMesh { .. } => "Volume to mesh".into(),
             VolumeCommand::Set { .. } => "Volume settings".into(),
         }
@@ -138,6 +163,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("smooth", "id, filter? (gaussian, mean), iterations? (1..32)"),
     ("offset", "id (a signed distance), distance (out; negative erodes; within the band)"),
     ("noise", "id, amplitude, frequency?, octaves?, seed?: fractal noise added to a distance or scaling fog"),
+    (
+        "billow",
+        "id (a signed distance), amplitude (tallest billow, within the band), frequency?, octaves? (1..12, default 5), roughness? (0..1, default 0.5), edge? (soft edge width), seed?: grows billows and makes the volume fog",
+    ),
     ("to_mesh", "id, iso?, adaptivity? (0..1): a new mesh of the surface; the volume is hidden"),
     ("set", "id, iso?, density?, color?, adaptivity?, anisotropy? (-0.95..0.95), voxel? (resamples), mode? (sdf, fog: converts)"),
 ];
@@ -146,7 +175,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
 /// only hide their inputs).
 pub fn check_unlocked(doc: &Document, cmd: &VolumeCommand) -> Result<(), EngineError> {
     let id = match cmd {
-        VolumeCommand::Smooth { id, .. } | VolumeCommand::Offset { id, .. } | VolumeCommand::Noise { id, .. } | VolumeCommand::Set { id, .. } => *id,
+        VolumeCommand::Smooth { id, .. }
+        | VolumeCommand::Offset { id, .. }
+        | VolumeCommand::Noise { id, .. }
+        | VolumeCommand::Billow { id, .. }
+        | VolumeCommand::Set { id, .. } => *id,
         _ => return Ok(()),
     };
     if doc.scene.is_locked(id) {
@@ -244,6 +277,19 @@ pub fn apply(doc: &mut Document, cmd: &VolumeCommand, out: &mut Outcome) -> Resu
             let v = volume_of(doc, *id)?;
             let grid = sparse_volume::noise(&v.grid, *amplitude, *frequency, *octaves, *seed).map_err(op_err)?;
             set_grid(doc, *id, grid)?;
+        }
+        VolumeCommand::Billow { id, amplitude, frequency, octaves, roughness, edge, seed } => {
+            let v = volume_of(doc, *id)?;
+            let settings =
+                sparse_volume::Billow { amplitude: *amplitude, frequency: *frequency, octaves: *octaves, roughness: *roughness, edge: *edge, seed: *seed };
+            let grid = sparse_volume::billow(&v.grid, &settings).map_err(op_err)?;
+            if grid.is_empty() {
+                return invalid("the billows left nothing: the volume has no inside");
+            }
+            let next = VolumeObject { grid: Arc::new(grid), iso: default_iso(GridClass::Fog), ..(*v).clone() }.sanitized();
+            if let ObjectKind::Volume { volume } = &mut doc.scene.edit(*id)?.kind {
+                *volume = Arc::new(next);
+            }
         }
         VolumeCommand::ToMesh { id, iso, adaptivity } => {
             let v = volume_of(doc, *id)?;

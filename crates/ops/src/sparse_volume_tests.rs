@@ -254,3 +254,68 @@ fn oversize_and_hostile_requests_are_refused() {
     assert!(fog.is_empty(), "negative fog is empty");
     assert_eq!(fog.background(), 0.0);
 }
+
+#[test]
+fn gradient_noise_is_smooth_bounded_and_zero_on_the_lattice() {
+    use crate::gradient_noise::{billow, noise};
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    for n in 0..4000 {
+        let p = Vec3::new(n as f32 * 0.137, (n % 97) as f32 * 0.311, (n % 13) as f32 * 0.71);
+        let v = noise(p, 3);
+        lo = lo.min(v);
+        hi = hi.max(v);
+        // Continuous: a tiny step moves it a tiny amount.
+        assert!((noise(p + Vec3::splat(1e-3), 3) - v).abs() < 0.01, "{p}");
+        assert_eq!(noise(p, 3), v, "deterministic");
+    }
+    assert!(lo < -0.4 && hi > 0.4 && lo >= -1.0 && hi <= 1.0, "{lo} {hi}");
+    assert_eq!(noise(Vec3::new(3.0, -7.0, 11.0), 9), 0.0, "zero at every lattice point");
+    assert!((0..50).any(|n| noise(Vec3::splat(0.5 + n as f32), 1) != noise(Vec3::splat(0.5 + n as f32), 2)), "the seed matters");
+    assert_eq!(noise(Vec3::NAN, 0), 0.0);
+    assert_eq!(noise(Vec3::splat(1e9), 0), 0.0);
+    // Billow noise: 0..1, sharp creases where the noise crosses zero.
+    for n in 0..500 {
+        let b = billow(6, 0.5, 4, |_| Vec3::new(n as f32 * 0.21, 1.3, -0.7));
+        assert!((0.0..=1.0).contains(&b));
+    }
+    assert_eq!(billow(4, 0.5, 0, |_| Vec3::ZERO), 0.0, "every octave sits on a lattice point there");
+    assert!(billow(3, f32::NAN, 0, |_| Vec3::new(0.3, 0.4, 0.5)).is_finite());
+}
+
+#[test]
+fn billows_grow_a_ball_into_a_lumpy_cloud_of_fog() {
+    let ball = sdf(&sphere(1.0), 0.05);
+    let wide = from_mesh(&sphere(1.0), GridClass::Sdf, 0.05, 12.0, true).unwrap();
+    let b = Billow { amplitude: 0.3, frequency: 2.0, octaves: 5, roughness: 0.5, edge: 0.1, seed: 3 };
+    let cloud = billow(&wide, &b).unwrap();
+    assert_eq!(cloud.class(), GridClass::Fog);
+    assert!((cloud.sample(Vec3::ZERO) - 1.0).abs() < 1e-6, "dense inside");
+    assert_eq!(cloud.sample(Vec3::new(1.5, 0.0, 0.0)), 0.0, "nothing past the tallest billow");
+    // Along many directions the edge (density 0.5) lies between the ball and the tallest billow,
+    // and at different heights: the surface is lumpy.
+    let mut radii = Vec::new();
+    for n in 0..200 {
+        let t = n as f32 * 2.399_963; // golden angle
+        let z = 1.0 - 2.0 * (n as f32 + 0.5) / 200.0;
+        let dir = Vec3::new((1.0 - z * z).sqrt() * t.cos(), z, (1.0 - z * z).sqrt() * t.sin());
+        let r = (0..400).map(|k| k as f32 * 0.004).find(|r| cloud.sample(dir * *r) < 0.5).unwrap_or(1.6);
+        assert!(r > 0.9 && r < 1.0 + 0.3 + 0.1, "{dir} {r}");
+        radii.push(r);
+    }
+    let mean = radii.iter().sum::<f32>() / radii.len() as f32;
+    let spread = (radii.iter().map(|r| (r - mean) * (r - mean)).sum::<f32>() / radii.len() as f32).sqrt();
+    assert!(mean > 1.03, "the billows grow it: {mean}");
+    assert!(spread > 0.02, "the surface is lumpy: {spread}");
+    // Deterministic; the seed and the amplitude change it.
+    assert_eq!(billow(&wide, &b).unwrap(), cloud);
+    assert_ne!(billow(&wide, &Billow { seed: 4, ..b }).unwrap(), cloud);
+    let flat = billow(&wide, &Billow { amplitude: 0.0, ..b }).unwrap();
+    assert!((flat.sample(Vec3::new(0.0, 0.0, 1.0)) - 0.5).abs() < 0.15, "no billows: the edge sits on the surface");
+    // Refused: fog, billows wider than the band, numbers that are not.
+    assert!(billow(&cloud, &b).is_err());
+    assert!(billow(&ball, &b).is_err(), "a 3-voxel band has no room for 0.3 of billows");
+    assert!(billow(&wide, &Billow { frequency: f32::NAN, ..b }).is_err());
+    let e = billow(&ball, &b).unwrap_err().to_string();
+    assert!(e.contains("wider band"), "{e}");
+}
