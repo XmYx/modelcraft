@@ -489,7 +489,14 @@ pub fn combine(a: &SparseGrid, b: &SparseGrid, b_to_a: Mat4, op: Blend, smooth: 
                     let v = match a.class {
                         GridClass::Sdf => {
                             let vb = vb * scale;
+                            // At the band's edge a distance is only known to be "far": the smooth
+                            // join of two such values must stay far, or empty space fills with
+                            // leaves just under the band and each join grows the volume.
+                            let (out_a, out_b) = (va >= a.background, vb >= b.background * scale);
                             match op {
+                                Blend::Union if out_a && out_b => a.background,
+                                Blend::Subtract if out_a => a.background,
+                                Blend::Intersect if out_a || out_b => a.background,
                                 Blend::Union => smooth_min(va, vb, k),
                                 Blend::Subtract => -smooth_min(-va, vb, k),
                                 Blend::Intersect => -smooth_min(-va, -vb, k),

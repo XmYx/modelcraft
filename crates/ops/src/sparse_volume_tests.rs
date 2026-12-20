@@ -319,3 +319,22 @@ fn billows_grow_a_ball_into_a_lumpy_cloud_of_fog() {
     let e = billow(&ball, &b).unwrap_err().to_string();
     assert!(e.contains("wider band"), "{e}");
 }
+
+#[test]
+fn smooth_joins_leave_empty_space_empty_however_many_are_chained() {
+    // A row of balls joined one by one: smoothly the volume holds hardly more leaves than sharply.
+    let ball = sdf(&sphere(0.5), 0.05);
+    let chain = |k: f32| {
+        let mut g = ball.clone();
+        for n in 1..8 {
+            g = combine(&g, &ball, Mat4::from_translation(Vec3::new(0.6 * n as f32, 0.0, 0.0)), Blend::Union, k).unwrap();
+        }
+        g
+    };
+    let (sharp, smooth) = (chain(0.0), chain(0.2));
+    assert!(smooth.leaf_count() as f32 <= sharp.leaf_count() as f32 * 1.25, "{} vs {}", smooth.leaf_count(), sharp.leaf_count());
+    // Far from every ball the join is the band, as for one ball.
+    assert_eq!(smooth.get(0, 400, 0), smooth.background());
+    // The join still adds material between neighbours.
+    assert!(smooth.sample(Vec3::new(0.3, 0.45, 0.0)) < sharp.sample(Vec3::new(0.3, 0.45, 0.0)));
+}
