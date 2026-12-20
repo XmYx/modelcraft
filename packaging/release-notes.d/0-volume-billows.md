@@ -1,3 +1,4 @@
 - Volume Billows: grow a signed-distance volume (spheres joined smoothly, say) into a billowing smoke cloud: `volume billow` with amplitude, frequency, octaves, roughness and a soft edge, or Create ▸ Volumes ▸ Volume Billows.
 - Smooth volume unions no longer grow the volume with each join: long chains of smoothly joined balls stay within the voxel limit.
 - The physical sky light is baked finer, so skies seen through a wide lens are smooth instead of stepped.
+- Many objects painted with the same material graph now share its textures, so large scenes (a railway's sleepers, a field of planks) render on the GPU instead of running out of texture memory.
