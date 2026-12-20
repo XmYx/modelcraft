@@ -246,7 +246,8 @@ fn billows_make_a_signed_distance_into_a_cloud_in_one_undo_step() {
     assert!(
         d.execute(Command::Volume(VolumeCommand::Billow { id: v, amplitude: 5.0, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
     );
-    let fog = to_volume(&mut d, ball(&mut d, Vec3::new(4.0, 0.0, 0.0)), GridClass::Fog);
+    let other = ball(&mut d, Vec3::new(4.0, 0.0, 0.0));
+    let fog = to_volume(&mut d, other, GridClass::Fog);
     assert!(
         d.execute(Command::Volume(VolumeCommand::Billow { id: fog, amplitude: 0.1, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
     );
