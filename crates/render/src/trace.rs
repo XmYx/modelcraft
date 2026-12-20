@@ -538,19 +538,25 @@ fn apply_graph(graph: &modelcraft_matgraph::Graph, read_files: bool, builder: &m
     material.base_metalness = compiled.flat_metallic;
     material.specular_roughness = compiled.flat_roughness;
     let mut emission = Vec3::from_array(compiled.flat_emission);
-    if let Some(id) = compiled.base_color.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    // Objects that share a graph share its maps: one texture per map, not one per object.
+    let key = graph_key(graph, GRAPH_MAP_SIZE, read_files);
+    let mut map = |slot: u64, m: &Option<modelcraft_matgraph::Map>| {
+        let m = m.as_ref()?;
+        builder.add_texture_keyed(key ^ slot.wrapping_mul(0x9E37_79B9_7F4A_7C15), || graph_image(m))
+    };
+    if let Some(id) = map(1, &compiled.base_color) {
         material.base_color_texture = Some(id);
         material.base_color = Vec3::ONE;
     }
-    if let Some(id) = compiled.metallic.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(2, &compiled.metallic) {
         material.metalness_texture = Some(id);
         material.base_metalness = 1.0;
     }
-    if let Some(id) = compiled.roughness.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(3, &compiled.roughness) {
         material.roughness_texture = Some(id);
         material.specular_roughness = 1.0;
     }
-    if let Some(id) = compiled.normal.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(4, &compiled.normal) {
         material.normal_texture = Some(id);
     }
     if let Some(map) = &compiled.emission {
@@ -2232,6 +2238,41 @@ mod tests {
         }
         s.edit(id).unwrap().material = Material { graph: Some(Arc::new(graph)), ..Material::default() };
         s
+    }
+
+    /// Hundreds of sleepers painted with one graph upload its maps once: a texture per map, not
+    /// per object, so the scene stays within the GPU's texture memory.
+    #[test]
+    fn objects_that_share_a_graph_share_its_maps() {
+        let mut s = graph_sphere(true);
+        let ball = s.objects().next().map(|o| o.id).unwrap();
+        let material = s.get(ball).unwrap().material.clone();
+        for n in 0..40 {
+            let id = s
+                .add(
+                    &format!("Ball {n}"),
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Sphere { radius: 0.5, segments: 8, rings: 4 } }, steps: vec![] },
+                    None,
+                )
+                .unwrap();
+            s.edit(id).unwrap().material = material.clone();
+        }
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.textures.len(), 1, "41 objects, one roughness map");
+        let ids: std::collections::BTreeSet<_> = t.materials.iter().map(|m| m.roughness_texture).collect();
+        assert_eq!(ids, [Some(0)].into(), "every ball reads the shared map");
+        // A different graph still gets maps of its own.
+        let mut other = (*material.graph.clone().unwrap()).clone();
+        other.nodes.iter_mut().for_each(|n| {
+            if let modelcraft_matgraph::NodeKind::Noise { seed, .. } = &mut n.kind {
+                *seed = 9;
+            }
+        });
+        s.edit(ball).unwrap().material = Material { graph: Some(Arc::new(other)), ..material };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.textures.len(), 2);
     }
 
     #[test]
