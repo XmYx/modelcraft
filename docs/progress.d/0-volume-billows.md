@@ -1,1 +1,3 @@
 | 2026-12-20 | Volume Billows: a signed-distance volume grows into a billowing cloud of fog (gradient-noise billows read at the nearest surface point, billow on billow over octaves, soft edge); `volume billow`, Create ▸ Volumes, palette and the volume's Properties; for smoke plumes and explosion clouds |
+| 2026-12-20 | Volume booleans: a smooth join of two signed distances leaves space outside both bands empty (before, each chained smooth union filled the gap with leaves just under the band, so a plume of 14 joined balls ran past the voxel limit) |
+| 2026-12-20 | Physical sky light: baked at 1024 pixels wide (was 256), so a wide lens aimed at the sky shows no steps; the default sky stays at 256 |
