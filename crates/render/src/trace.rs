@@ -96,6 +96,11 @@ fn to_previous(options: &ExportOptions, id: ObjectId, now: Mat4) -> Option<Mat4>
 /// Moments of the shutter at which object placements are read; each object keeps the fewest of
 /// them (2, 3 or all 5) that follow its path closely enough.
 const SHUTTER_SAMPLES: usize = 5;
+
+/// Width of the picture a physical sky light is baked into (half as tall). The picture is read
+/// pixel by pixel, the same on the CPU and the GPU and matching how it is sampled; at this width a
+/// pixel spans 0.35°, so a wide lens aimed at the sky shows no steps.
+pub const SKY_LIGHT_WIDTH: u32 = 1024;
 /// The key subsets tried, fewest first.
 const KEY_SETS: [&[usize]; 3] = [&[0, 4], &[0, 2, 4], &[0, 1, 2, 3, 4]];
 
@@ -1325,7 +1330,7 @@ fn add_scene_lights(
                 // The sun comes from where the object's arrow points away from.
                 let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
                 let tint = Vec3::from_array(light.color);
-                b.set_environment_map(scaled(&sky.bake(256), tint), 0.0);
+                b.set_environment_map(scaled(&sky.bake(SKY_LIGHT_WIDTH), tint), 0.0);
                 b.set_environment_tag(tag);
                 if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
                     b.add_tagged_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius }, tag)?;
@@ -2169,6 +2174,8 @@ mod tests {
         s.set_frame(0.0);
         let noon = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         assert!(noon.lights.env_map.is_some(), "the sky lights the scene");
+        // Fine enough that a wide lens looking at the sky sees no steps between its pixels.
+        assert_eq!(noon.lights.env_map.as_ref().map(|m| m.image.width()), Some(SKY_LIGHT_WIDTH));
         let [craft_render_core::Light::Sun { direction, irradiance, .. }] = noon.lights.analytic.as_slice() else {
             panic!("one sun: {:?}", noon.lights.analytic)
         };
