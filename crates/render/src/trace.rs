@@ -2250,7 +2250,7 @@ mod tests {
         for n in 0..40 {
             let id = s
                 .add(
-                    &format!("Ball {n}"),
+                    format!("Ball {n}"),
                     ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Sphere { radius: 0.5, segments: 8, rings: 4 } }, steps: vec![] },
                     None,
                 )
