@@ -83,3 +83,52 @@ fn a_quadruped_template_and_bad_input() {
     }
     assert_eq!(d.scene.len(), before);
 }
+
+/// Duplicating a group that holds a whole rigged character gives the copy its own rig: the
+/// copy's skin is bound to the copied joints and its IK follows the copied goals, so posing the
+/// copy leaves the original as it was (the army of one soldier, posed man by man).
+#[test]
+fn a_duplicated_character_gets_its_own_skeleton_skin_and_ik() {
+    use crate::rig::BindMethod;
+    let mut d = Document::new();
+    d.execute(Command::Rig(R::AddRigTemplate { kind: "biped".into(), height: 1.8, name: Some("Man".into()) })).unwrap();
+    let body = d.execute(Command::AddPrimitive { kind: "cube".into(), name: Some("Body".into()), parent: None }).unwrap().created[0];
+    let bones: Vec<ObjectId> = d.scene.objects().iter().filter(|o| matches!(o.kind, ObjectKind::Joint { .. })).map(|o| o.id).collect();
+    d.execute(Command::Rig(R::BindSkin { mesh: body, joints: bones.clone(), method: BindMethod::Distance, influences: 2, dual_quaternion: false })).unwrap();
+    // Everything in one group.
+    let group = d.execute(Command::AddGroup { name: Some("Man".into()) }).unwrap().created[0];
+    let roots: Vec<ObjectId> = d.scene.objects().iter().filter(|o| o.parent.is_none() && o.id != group).map(|o| o.id).collect();
+    for r in roots {
+        d.execute(Command::Reparent { id: r, parent: Some(group) }).unwrap();
+    }
+    let iks_before = d.scene.constraints.list().iter().filter(|c| matches!(c.kind, ConstraintKind::Ik { .. })).count();
+    let copy = d.execute(Command::Duplicate { id: group }).unwrap().created[0];
+    let copied: Vec<ObjectId> = d.scene.subtree(copy);
+    let iks: Vec<_> = d.scene.constraints.list().iter().filter(|c| matches!(c.kind, ConstraintKind::Ik { .. })).cloned().collect();
+    assert_eq!(iks.len(), iks_before * 2, "each IK limb is copied");
+    for c in iks.iter().filter(|c| copied.contains(&c.target)) {
+        let ConstraintKind::Ik { goal, pole, .. } = c.kind else { unreachable!() };
+        assert!(copied.contains(&goal) && pole.is_none_or(|p| copied.contains(&p)), "the copy's IK uses the copy's goal and pole");
+    }
+    // The copy's skin names only copied joints.
+    let skins: Vec<_> = copied
+        .iter()
+        .filter_map(|id| match &d.scene.get(*id).unwrap().kind {
+            ObjectKind::Skin { skin } => Some(skin.joints.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(skins.len(), 1);
+    assert!(skins[0].iter().all(|j| copied.contains(j)), "bound to the copied skeleton");
+    // Moving the copy's hand goal moves the copy's hand, not the original's.
+    let in_copy = |name: &str| copied.iter().copied().find(|id| d.scene.get(*id).unwrap().name == name).unwrap();
+    let hand = by_name(&d, "Hand_L");
+    let (copy_goal, copy_hand) = (in_copy("Hand_L goal"), in_copy("Hand_L"));
+    assert_ne!(hand, copy_hand);
+    let before = pos(&d, hand);
+    let mut t = d.scene.get(copy_goal).unwrap().transform;
+    t.translation = Vec3::new(0.3, 1.9, 0.2);
+    d.execute(Command::SetTransform { id: copy_goal, transform: t }).unwrap();
+    assert!((pos(&d, copy_hand) - Vec3::new(0.3, 1.9, 0.2)).length() < 0.02, "the copy reaches its own goal: {}", pos(&d, copy_hand));
+    assert!((pos(&d, hand) - before).length() < 1e-5, "the original does not move");
+}

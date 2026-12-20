@@ -68,7 +68,7 @@ Object ids are numbers (`info` prints them).
 | `add_deformer` | `kind` (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, formula), `target` |
 | `trace_clones` | `cloner`, `mode`: `paths` (`start`, `end`, `step?`: one spline per clone through its places over those frames, in a new group; the frame is put back) or `connect` (`closed?`: one spline through the clones now). World space; at most 256 clones, 2,000 frames and 400,000 points |
 | `delete` | `ids` |
-| `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed) |
+| `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed. `duplicate` copies the object and everything inside it; references among the copies point to the copies: a duplicated group holding a rigged character gets its own joints, skins bound to them and copies of its IK, constraints and driven keys, while goals or sources outside the group stay shared) |
 | `rename` | `id`, `name` |
 | `reparent` | `id`, `parent` (null for top level) |
 | `place_in_tree` | `id`, `parent` (null for top level), `index` among the parent's children without the object (past the end: last) |
