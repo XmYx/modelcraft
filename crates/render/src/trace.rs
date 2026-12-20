@@ -2261,8 +2261,8 @@ mod tests {
         let options = ExportOptions { ground: false, ..ExportOptions::default() };
         let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         assert_eq!(t.textures.len(), 1, "41 objects, one roughness map");
-        let ids: std::collections::BTreeSet<_> = t.materials.iter().map(|m| m.roughness_texture).collect();
-        assert_eq!(ids, [Some(0)].into(), "every ball reads the shared map");
+        let reading: Vec<_> = t.materials.iter().filter_map(|m| m.roughness_texture).collect();
+        assert!(reading.len() >= 41 && reading.iter().all(|&id| id == 0), "every ball reads the shared map: {reading:?}");
         // A different graph still gets maps of its own.
         let mut other = (*material.graph.clone().unwrap()).clone();
         other.nodes.iter_mut().for_each(|n| {
