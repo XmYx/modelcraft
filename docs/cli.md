@@ -560,7 +560,8 @@ is an attribute that can be keyed (`light.intensity`, `light.color.0`, `force.st
 end.
 
 **Light linking and light groups.** A light reaches every object unless `link_light` lists
-objects for it: `include` lights only those, `exclude` every object but those. An object the light
+objects for it: `include` lights only those, `exclude` every object but those. A listed group
+stands for everything inside it, however deep (link a "Foreground" group, not its hundred stones). An object the light
 does not reach gets no direct light from it (neither aimed at nor found by a bounce from that
 object), but light the light puts on other objects still bounces onto it, and it still casts
 shadows. Points, spots, suns, area lights, domes and physical skies link; glowing materials are

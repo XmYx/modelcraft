@@ -1258,10 +1258,35 @@ fn scaled(image: &Image, power: Vec3) -> Image {
 const AREA_SEGMENTS: u32 = 64;
 
 /// A light object's link and group for the renderer: its listed scene objects become the render
-/// objects they were exported as (objects that render nothing drop out). Over the engine's caps
-/// the link or group is dropped with a warning.
-fn light_tag(b: &mut SceneBuilder, name: &str, light: &LightData, objects: &std::collections::HashMap<ObjectId, Vec<u32>>) -> craft_render_core::LightTag {
-    let listed = || light.link_objects.iter().filter_map(|o| objects.get(o)).flatten().copied().collect::<Vec<u32>>();
+/// objects they were exported as (objects that render nothing drop out); a listed group stands
+/// for everything inside it, however deep. Over the engine's caps the link or group is dropped
+/// with a warning.
+fn light_tag(
+    b: &mut SceneBuilder,
+    scene: &Scene,
+    name: &str,
+    light: &LightData,
+    objects: &std::collections::HashMap<ObjectId, Vec<u32>>,
+) -> craft_render_core::LightTag {
+    let listed = || {
+        let wanted: std::collections::HashSet<ObjectId> = light.link_objects.iter().copied().collect();
+        // An object is listed when it or one of its parents is (the walk up stops at a cycle's
+        // length, which a scene never has, so a broken parent chain cannot hang the export).
+        let in_list = |id: ObjectId| {
+            let mut at = Some(id);
+            for _ in 0..=objects.len().max(64) {
+                let Some(here) = at else { return false };
+                if wanted.contains(&here) {
+                    return true;
+                }
+                at = scene.get(here).and_then(|o| o.parent);
+            }
+            false
+        };
+        let mut out: Vec<u32> = objects.iter().filter(|(id, _)| in_list(**id)).flat_map(|(_, r)| r.iter().copied()).collect();
+        out.sort_unstable();
+        out
+    };
     let link = match light.link {
         LinkMode::All => LightLink::All,
         LinkMode::Include => LightLink::Include(listed()),
@@ -1295,7 +1320,7 @@ fn add_scene_lights(
         let Some(object) = scene.get(*id) else { continue };
         let ObjectKind::Light { light } = &object.kind else { continue };
         let light = light.sanitized();
-        let tag = light_tag(b, &object.name, &light, objects);
+        let tag = light_tag(b, scene, &object.name, &light, objects);
         let power = light.power();
         let world = scene.world_matrix(*id);
         let place = Placement::of(world);
@@ -2075,6 +2100,52 @@ mod tests {
         }
         let (_, unlinked) = key_light(&s);
         assert!(unlinked > 0.0, "unlinked, the key lights the clones the camera sees");
+    }
+
+    /// A light linked to a group reaches (or, excluding, skips) everything inside it, groups
+    /// inside groups too, and nothing outside it.
+    #[test]
+    fn a_light_linked_to_a_group_reaches_everything_inside_it() {
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut s = Scene::new();
+        let cube = |s: &mut Scene, name: &str, x: f32, parent: Option<ObjectId>| {
+            let id = s
+                .add(
+                    name,
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] },
+                    parent,
+                )
+                .unwrap();
+            s.edit(id).unwrap().transform.translation = Vec3::new(x, 0.0, 0.0);
+            id
+        };
+        let ground = s.add("Ground", ObjectKind::Group, None).unwrap();
+        let rubble = s.add("Rubble", ObjectKind::Group, Some(ground)).unwrap();
+        cube(&mut s, "Bed", 0.0, Some(ground));
+        cube(&mut s, "Stone", 1.0, Some(rubble));
+        cube(&mut s, "Cloud", 3.0, None);
+        let lamp = s
+            .add(
+                "Lamp",
+                ObjectKind::Light { light: LightData { link: LinkMode::Include, link_objects: vec![ground], ..LightData::of(LightKind::Point) } },
+                None,
+            )
+            .unwrap();
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let kept_from = |s: &Scene| {
+            let t = export_scene(s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert_eq!(t.links.object_mask.len(), 3, "a mask for each cube");
+            t.links.object_mask.iter().filter(|m| **m & 1 == 1).count()
+        };
+        assert_eq!(kept_from(&s), 1, "including the group lights its two cubes, the nested one too, and not the third");
+        if let ObjectKind::Light { light } = &mut s.edit(lamp).unwrap().kind {
+            light.link = LinkMode::Exclude;
+        }
+        assert_eq!(kept_from(&s), 2, "excluding the group keeps the light from both its cubes");
+        if let ObjectKind::Light { light } = &mut s.edit(lamp).unwrap().kind {
+            light.link_objects = vec![rubble];
+        }
+        assert_eq!(kept_from(&s), 1, "excluding the inner group keeps it only from the stone");
     }
 
     #[test]
