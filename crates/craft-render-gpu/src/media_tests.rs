@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use craft_render_core::integrator::IntegratorSettings;
+use craft_render_core::medium_detail::Detail;
 use craft_render_core::shapes::quad;
 use craft_render_core::{Camera, Field, Grid, Light, Material, Medium, SceneBuilder};
 use craft_render_core::{Film, RenderSettings, Scene, mean_rgb, relative_mse, render_image, scenes};
@@ -174,6 +175,53 @@ fn gpu_shadow_rays_follow_beer_lambert() {
             assert!((m[k] - expected).abs() < tolerance * expected, "{what}: channel {k}: {} against {expected}", m[k]);
         }
     }
+}
+
+/// A soft ball of fog with detail carved into it, and patchy even fog in front of it, look the same
+/// on both devices, and unlike the fog without detail.
+#[test]
+fn gpu_carves_detail_into_media_like_the_cpu() {
+    let fog = |detail: bool| {
+        let n = 24;
+        let ball = Grid::from_fn([n, n, n], |i, j, k| {
+            let p = (Vec3::new(i as f32, j as f32, k as f32) + 0.5) / n as f32 - 0.5;
+            ((0.5 - p.length()) * 5.0).clamp(0.0, 1.0)
+        })
+        .unwrap();
+        let carve = |cells: f32| {
+            detail.then_some(Detail {
+                amount: 0.9,
+                cells: Vec3::new(cells, cells * 0.5, cells),
+                offset: Vec3::new(3.2, -7.9, 0.4),
+                swirl: 0.7,
+                seed: 77,
+                ..Detail::default()
+            })
+        };
+        let mut b = SceneBuilder::new();
+        b.set_environment(Vec3::splat(0.4));
+        b.add_light(Light::Directional { direction: Vec3::new(1.0, 1.0, 0.3).normalize(), irradiance: Vec3::splat(3.0) }).unwrap();
+        b.add_medium(&Medium {
+            density: Field::Grid(Arc::new(ball)),
+            absorption: Vec3::splat(1.0),
+            scattering: Vec3::splat(9.0),
+            detail: carve(6.0),
+            ..Medium::in_box(Vec3::splat(-1.0), Vec3::splat(1.0))
+        })
+        .unwrap();
+        b.add_medium(&Medium { scattering: Vec3::splat(0.3), detail: carve(3.0), ..Medium::in_box(Vec3::new(-1.0, -1.0, 1.1), Vec3::new(1.0, 0.0, 1.5)) })
+            .unwrap();
+        b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 5.0), target: Vec3::ZERO, fov_y: 28f32.to_radians(), ..Camera::default() });
+        b.build()
+    };
+    let settings = RenderSettings { width: 48, height: 48, seed: 5, ..RenderSettings::default() };
+    let Some((g, c, other)) = both(&fog(true), settings, 64) else { return };
+    let (_, noise) = agree("carved fog", &g, &c, &other);
+    passes_agree("carved fog", &g, &c);
+    let plain = render_image(Arc::new(fog(false)), settings, 64).unwrap();
+    let change = relative_mse(&plain.mean(), &c.mean());
+    // Two renders of one scene with other random numbers differ by `noise` itself.
+    assert!(change > 2.0 * noise, "the detail shows: {change} against noise {noise}");
 }
 
 /// Times the campfire on both devices (run with `--ignored --nocapture`).

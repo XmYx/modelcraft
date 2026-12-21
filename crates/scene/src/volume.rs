@@ -27,6 +27,58 @@ fn white() -> [f32; 3] {
     [1.0; 3]
 }
 
+/// Largest and smallest hump of a volume's render detail, object units.
+const DETAIL_SIZE: (f32, f32) = (1e-4, 1e6);
+
+/// Folds finer than the voxels, carved into a fog volume's soft edges while it renders. The
+/// voxels keep the large shape; billow noise in the object's own space cuts creases into it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VolumeDetail {
+    /// How deep the creases cut, 0 (no detail) to 1.
+    pub amount: f32,
+    /// Size of the largest humps, object units.
+    pub size: f32,
+    /// Sizes of hump on hump, each half the one before (1 to 10).
+    pub octaves: u32,
+    /// How strong each finer size is against the one before (0..1).
+    pub roughness: f32,
+    /// How crisp the carved edge is: 1 soft, 8 hard.
+    pub sharpness: f32,
+    /// How far slow noise drags the detail, as a share of `size`: folds that curl.
+    pub swirl: f32,
+    /// Humps drawn out along the object's Y axis: 1 round, 3 three times as tall as wide.
+    pub stretch: f32,
+    pub seed: u32,
+}
+
+impl Default for VolumeDetail {
+    fn default() -> VolumeDetail {
+        VolumeDetail { amount: 0.0, size: 1.0, octaves: 5, roughness: 0.55, sharpness: 4.0, swirl: 0.5, stretch: 1.0, seed: 0 }
+    }
+}
+
+impl VolumeDetail {
+    pub fn sanitized(self) -> VolumeDetail {
+        let d = VolumeDetail::default();
+        let fit = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        VolumeDetail {
+            amount: fit(self.amount, 0.0, 1.0, d.amount),
+            size: fit(self.size, DETAIL_SIZE.0, DETAIL_SIZE.1, d.size),
+            octaves: self.octaves.clamp(1, 10),
+            roughness: fit(self.roughness, 0.0, 1.0, d.roughness),
+            sharpness: fit(self.sharpness, 1.0, 64.0, d.sharpness),
+            swirl: fit(self.swirl, 0.0, 4.0, d.swirl),
+            stretch: fit(self.stretch, 0.05, 20.0, d.stretch),
+            seed: self.seed,
+        }
+    }
+
+    fn is_off(&self) -> bool {
+        *self == VolumeDetail::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeObject {
     /// The value at the surface the viewport shows and Volume to Mesh makes: a distance (object
@@ -46,6 +98,9 @@ pub struct VolumeObject {
     /// it); 0 sends light every way alike. Haze and smoke lit from behind glow at 0.6 to 0.9.
     #[serde(default)]
     pub anisotropy: f32,
+    /// Fog: folds finer than its voxels, carved in as it renders (the viewport does not show them).
+    #[serde(default, skip_serializing_if = "VolumeDetail::is_off")]
+    pub detail: VolumeDetail,
     /// The voxels, saved as a blob beside the project ([`SparseGrid`]).
     #[serde(skip)]
     pub grid: Arc<SparseGrid>,
@@ -62,7 +117,7 @@ impl VolumeObject {
     /// density for fog.
     pub fn new(grid: SparseGrid) -> VolumeObject {
         let iso = default_iso(grid.class());
-        VolumeObject { iso, density: 1.0, color: [1.0; 3], adaptivity: 0.0, anisotropy: 0.0, grid: Arc::new(grid) }
+        VolumeObject { iso, density: 1.0, color: [1.0; 3], adaptivity: 0.0, anisotropy: 0.0, detail: VolumeDetail::default(), grid: Arc::new(grid) }
     }
 
     pub fn class(&self) -> GridClass {
@@ -78,6 +133,7 @@ impl VolumeObject {
         v.density = if v.density.is_finite() { v.density.clamp(0.0, MAX_DENSITY_SCALE) } else { 1.0 };
         v.color = v.color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
         v.adaptivity = if v.adaptivity.is_finite() { v.adaptivity.clamp(0.0, 1.0) } else { 0.0 };
+        v.detail = v.detail.sanitized();
         v.anisotropy = if v.anisotropy.is_finite() { v.anisotropy.clamp(-MAX_ANISOTROPY, MAX_ANISOTROPY) } else { 0.0 };
         v
     }
@@ -148,9 +204,17 @@ mod tests {
         assert!(s.volume(id).is_some());
         let mut eval = crate::Evaluator::new();
         assert_eq!(eval.evaluate(&s, id).mesh.face_count(), e.mesh.face_count());
-        let bad = VolumeObject { iso: f32::NAN, density: -3.0, color: [f32::NAN, 2.0, 0.5], adaptivity: 9.0, anisotropy: f32::NAN, ..v };
+        let bad = VolumeObject { iso: f32::NAN, density: -3.0, color: [f32::NAN, 2.0, 0.5], adaptivity: 9.0, anisotropy: f32::NAN, ..v.clone() };
         let fixed = bad.sanitized();
         assert_eq!((fixed.iso, fixed.density, fixed.color, fixed.adaptivity), (0.5, 0.0, [1.0, 1.0, 0.5], 1.0));
+        // So do the detail's settings, and a project from before it has none.
+        let detail = VolumeDetail { amount: 7.0, size: 0.0, octaves: 0, roughness: f32::NAN, sharpness: -1.0, swirl: f32::INFINITY, stretch: 0.0, seed: 3 };
+        let fixed = VolumeObject { detail, ..v.clone() }.sanitized().detail;
+        assert_eq!((fixed.amount, fixed.octaves, fixed.roughness, fixed.sharpness, fixed.swirl), (1.0, 1, 0.55, 1.0, 0.5));
+        assert!(fixed.size > 0.0 && fixed.stretch > 0.0);
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(!json.contains("detail"), "{json}");
+        assert_eq!(serde_json::from_str::<VolumeObject>(&json).unwrap().detail, VolumeDetail::default());
         // An empty volume says so instead of showing nothing silently.
         let empty = VolumeObject::default().surface();
         assert!(empty.errors.iter().any(|e| e.message.contains("empty")));

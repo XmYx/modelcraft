@@ -389,8 +389,6 @@ fn apply_linked_v2(bytes: &[u8], builder: &mut SceneBuilder, material: &mut Trac
 
 /// Largest picture file a graph's image node reads.
 const MAX_GRAPH_IMAGE_BYTES: u64 = 256 << 20;
-/// Side of the maps a material graph is evaluated into for a render.
-pub const GRAPH_MAP_SIZE: u32 = 512;
 
 /// Reads the pictures a material graph's image nodes name, once each, as linear colour.
 #[derive(Default)]
@@ -533,13 +531,13 @@ pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
 /// map in the engine, so a linked emission is its mean colour. A graph that cannot be compiled is
 /// reported and the flat material renders.
 fn apply_graph(graph: &modelcraft_matgraph::Graph, read_files: bool, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
-    let compiled = compile_graph(graph, GRAPH_MAP_SIZE, read_files).map_err(|e| e.to_string())?;
+    let compiled = compile_graph(graph, graph.map_side(), read_files).map_err(|e| e.to_string())?;
     material.base_color = Vec3::from_array(compiled.flat_base_color);
     material.base_metalness = compiled.flat_metallic;
     material.specular_roughness = compiled.flat_roughness;
     let mut emission = Vec3::from_array(compiled.flat_emission);
     // Objects that share a graph share its maps: one texture per map, not one per object.
-    let key = graph_key(graph, GRAPH_MAP_SIZE, read_files);
+    let key = graph_key(graph, graph.map_side(), read_files);
     let mut map = |slot: u64, m: &Option<modelcraft_matgraph::Map>| {
         let m = m.as_ref()?;
         builder.add_texture_keyed(key ^ slot.wrapping_mul(0x9E37_79B9_7F4A_7C15), || graph_image(m))
@@ -2450,9 +2448,9 @@ mod tests {
                 g
             })
             .collect();
-        let first: Vec<_> = graphs.iter().map(|g| compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()).collect();
+        let first: Vec<_> = graphs.iter().map(|g| compile_graph(g, g.map_side(), false).unwrap()).collect();
         for (g, f) in graphs.iter().zip(&first) {
-            assert!(Arc::ptr_eq(f, &compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()), "the second frame reuses every graph");
+            assert!(Arc::ptr_eq(f, &compile_graph(g, g.map_side(), false).unwrap()), "the second frame reuses every graph");
         }
     }
 

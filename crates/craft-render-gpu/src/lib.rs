@@ -507,6 +507,8 @@ fn storage<T: Pod>(ctx: &GpuContext, label: &'static str, data: &[T], fallback: 
 
 /// Words per medium in the media table (see media.wgsl).
 const MEDIUM_WORDS: usize = 12;
+/// Words of a medium's detail settings (see media.wgsl).
+const DETAIL_WORDS: usize = 12;
 
 /// A field as two words: its kind (0: the same everywhere, 1: a grid, 2: none) and its value's
 /// bits or where its grid starts in `words`.
@@ -539,7 +541,8 @@ type Fits<'a> = dyn Fn(&'static str, usize, usize, u64) -> Result<(), GpuError> 
 /// Smoke, fog and fire: per medium six rows in `blob` (the world-to-box transform as three rows,
 /// then absorption and anisotropy, scattering and black-body reference, emission and whether it
 /// glows) and [`MEDIUM_WORDS`] words in a table in `words` (where its rows are, its majorant grid's
-/// size and where its rates are, and its density, flame and temperature fields), each grid once,
+/// size and where its rates are, its density, flame and temperature fields, and where its detail
+/// settings are), each grid once,
 /// and the black-body table. Returns where the table starts, where the black-body table starts in
 /// `blob` and its rows.
 fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fits: &Fits<'_>) -> Result<(u32, u32, u32), GpuError> {
@@ -567,8 +570,19 @@ fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fit
         let density = field_words(Some(v.density), words, &mut grids, fits)?;
         let flame = field_words(Some(v.flame), words, &mut grids, fits)?;
         let temperature = field_words(v.temperature, words, &mut grids, fits)?;
+        // The detail carved into the density: its settings, and where they start (0: none; the
+        // table itself is never at 0 while there are media with rates before them).
+        let mut detail_at = 0;
+        if let Some(detail) = v.detail {
+            fits("media detail", words.len(), DETAIL_WORDS, 4)?;
+            detail_at = words.len() as u32;
+            words.extend([detail.octaves, detail.seed]);
+            words.extend(detail.cells.to_array().map(f32::to_bits));
+            words.extend(detail.offset.to_array().map(f32::to_bits));
+            words.extend([detail.amount, detail.roughness, detail.sharpness, detail.swirl].map(f32::to_bits));
+        }
         let d = v.majorant_dims;
-        let entry = [rows_at, d[0], d[1], d[2], rates_at, density[0], density[1], flame[0], flame[1], temperature[0], temperature[1], 0];
+        let entry = [rows_at, d[0], d[1], d[2], rates_at, density[0], density[1], flame[0], flame[1], temperature[0], temperature[1], detail_at];
         if let Some(row) = words.get_mut(table as usize + k * MEDIUM_WORDS..table as usize + (k + 1) * MEDIUM_WORDS) {
             row.copy_from_slice(&entry);
         }

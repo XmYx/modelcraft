@@ -5,12 +5,13 @@
 //! edits its kind, voxel size, iso value, fog density, colour and scatter direction, and adaptivity; every control
 //! has a name that starts with its visible label and works from the keyboard.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use egui::RichText;
 use modelcraft_engine::ops::implicit::Blend;
 use modelcraft_engine::ops::sparse_volume::{Filter, GridClass, MAX_VOXEL, MIN_VOXEL};
-use modelcraft_engine::scene::volume::VolumeObject;
+use modelcraft_engine::scene::volume::{VolumeDetail, VolumeObject};
 use modelcraft_engine::scene::{Object, ObjectId, ObjectKind};
 use modelcraft_engine::{Command, VolumeCommand};
 
@@ -134,13 +135,24 @@ struct Change {
     voxel: Option<f32>,
     mode: Option<GridClass>,
     anisotropy: Option<f32>,
+    detail: Option<VolumeDetail>,
 }
 
 /// `Set` on `id` changing only what `f` fills in.
 fn change(id: ObjectId, f: impl FnOnce(&mut Change)) -> VolumeCommand {
     let mut c = Change::default();
     f(&mut c);
-    VolumeCommand::Set { id, iso: c.iso, density: c.density, color: c.color, adaptivity: c.adaptivity, voxel: c.voxel, mode: c.mode, anisotropy: c.anisotropy }
+    VolumeCommand::Set {
+        id,
+        iso: c.iso,
+        density: c.density,
+        color: c.color,
+        adaptivity: c.adaptivity,
+        voxel: c.voxel,
+        mode: c.mode,
+        anisotropy: c.anisotropy,
+        detail: c.detail,
+    }
 }
 
 /// Run one operation.
@@ -195,6 +207,25 @@ fn note(ui: &mut egui::Ui, text: String) {
     ui.label(RichText::new(text).color(theme::text_dim()).small());
 }
 
+/// The render detail of fog volume `id`: its depth, and the other settings once it has any.
+fn detail_fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, now: VolumeDetail) {
+    let row = |app: &mut ModelApp, ui: &mut egui::Ui, step: f32, range: RangeInclusive<f32>, name: String, field: fn(&mut VolumeDetail) -> &mut f32| {
+        let mut next = now;
+        ui.horizontal(|ui| {
+            let r = drag(ui, field(&mut next), step, range, name);
+            commit_edit(app, &r, |o| preview(o, |v| v.detail = next), || Command::Volume(change(id, |ch| ch.detail = Some(next))), id);
+        });
+    };
+    row(app, ui, 0.01, 0.0..=1.0, tl!("Render detail"), |d| &mut d.amount);
+    if now.amount > 0.0 {
+        row(app, ui, (now.size * 0.02).max(1e-3), 1e-4..=1e6, tl!("Detail size"), |d| &mut d.size);
+        row(app, ui, 0.01, 0.0..=1.0, tl!("Detail roughness"), |d| &mut d.roughness);
+        row(app, ui, 0.05, 1.0..=64.0, tl!("Detail sharpness"), |d| &mut d.sharpness);
+        row(app, ui, 0.01, 0.0..=4.0, tl!("Detail swirl"), |d| &mut d.swirl);
+        row(app, ui, 0.01, 0.05..=20.0, tl!("Detail stretch"), |d| &mut d.stretch);
+    }
+}
+
 /// The Properties section of volume `id`.
 pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObject) {
     let grid = v.grid.clone();
@@ -244,6 +275,7 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
             let r = drag(ui, &mut anisotropy, 0.01, -max..=max, tl!("Scatter direction"));
             commit_edit(app, &r, |o| preview(o, |v| v.anisotropy = anisotropy), || Command::Volume(change(id, |ch| ch.anisotropy = Some(anisotropy))), id);
         });
+        detail_fields(app, ui, id, v.detail);
     }
     let mut adaptivity = v.adaptivity;
     ui.horizontal(|ui| {

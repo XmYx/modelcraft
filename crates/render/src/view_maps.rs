@@ -182,7 +182,7 @@ pub fn material(object: &modelcraft_scene::Object, read_files: bool) -> ViewMate
     }
     let mut emission = (tm.emission_color * tm.emission_luminance).to_array();
     if let Some(graph) = &object.material.graph
-        && let Ok(c) = crate::trace::compile_graph(graph, crate::trace::GRAPH_MAP_SIZE, read_files)
+        && let Ok(c) = crate::trace::compile_graph(graph, graph.map_side(), read_files)
         && let Some(map) = c.emission.as_ref().and_then(crate::trace::graph_image).and_then(|i| pack(&i, Slot::Emission, MAX_VIEW_SIDE))
     {
         maps.set(Slot::Emission, Some(map));

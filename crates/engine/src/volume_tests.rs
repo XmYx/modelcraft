@@ -5,6 +5,7 @@ use glam::{Quat, Vec3};
 use modelcraft_ops::implicit::Blend;
 use modelcraft_ops::primitives::Primitive;
 use modelcraft_ops::sparse_volume::{Filter, GridClass};
+use modelcraft_scene::volume::VolumeDetail;
 use modelcraft_scene::{ObjectId, ObjectKind, PolyMesh, Transform};
 
 use crate::{Command, Document, VolumeCommand};
@@ -141,6 +142,7 @@ fn settings_resample_convert_and_refuse_bad_values() {
             voxel: f.voxel,
             mode: f.mode,
             anisotropy: None,
+            detail: None,
         })
     };
     d.execute(set(v, Fields { voxel: Some(0.2), ..Fields::default() })).unwrap();
@@ -168,7 +170,17 @@ fn fog_scatters_forward_by_its_anisotropy_and_refuses_nonsense() {
     let v = to_volume(&mut d, s, GridClass::Fog);
     assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.0, "new fog scatters every way alike");
     let set = |g: f32| {
-        Command::Volume(VolumeCommand::Set { id: v, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None, anisotropy: Some(g) })
+        Command::Volume(VolumeCommand::Set {
+            id: v,
+            iso: None,
+            density: None,
+            color: None,
+            adaptivity: None,
+            voxel: None,
+            mode: None,
+            anisotropy: Some(g),
+            detail: None,
+        })
     };
     d.execute(set(0.8)).unwrap();
     assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.8);
@@ -252,4 +264,23 @@ fn billows_make_a_signed_distance_into_a_cloud_in_one_undo_step() {
         d.execute(Command::Volume(VolumeCommand::Billow { id: fog, amplitude: 0.1, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
     );
     assert_eq!(*d.scene.volume(v).unwrap(), before);
+}
+
+#[test]
+fn fog_takes_render_detail_as_one_undo_step_and_refuses_nonsense() {
+    let mut d = Document::new();
+    let s = ball(&mut d, Vec3::ZERO);
+    let v = to_volume(&mut d, s, GridClass::Fog);
+    let set = |json: &str| serde_json::from_str::<Command>(&json.replace("ID", &v.0.to_string())).unwrap();
+    let undo = d.undo.len();
+    // The settings left out are the defaults, and are held in range.
+    d.execute(set(r#"{"cmd":"volume","op":"set","id":ID,"detail":{"amount":0.7,"size":0.4,"octaves":99}}"#)).unwrap();
+    let now = d.scene.volume(v).unwrap().detail;
+    assert_eq!((now.amount, now.size, now.octaves, now.stretch), (0.7, 0.4, 10, 1.0));
+    assert_eq!(d.undo.len(), undo + 1);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().detail.amount, 0.0);
+    let bad = VolumeDetail { amount: f32::NAN, ..VolumeDetail::default() };
+    let c = VolumeCommand::Set { id: v, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None, anisotropy: None, detail: Some(bad) };
+    assert!(d.execute(Command::Volume(c)).is_err());
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use modelcraft_ops::implicit::Blend;
 use modelcraft_ops::sparse_volume::{self, DEFAULT_BAND, Filter, GridClass, SparseGrid};
-use modelcraft_scene::volume::{VolumeObject, default_iso};
+use modelcraft_scene::volume::{VolumeDetail, VolumeObject, default_iso};
 use modelcraft_scene::{ObjectId, ObjectKind, SceneError, Source};
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +134,10 @@ pub enum VolumeCommand {
         /// Fog: forward (toward 0.95) or backward (toward -0.95) scattering.
         #[serde(default)]
         anisotropy: Option<f32>,
+        /// Fog: folds finer than the voxels, carved in as it renders (all its settings at once;
+        /// one left out is its default, and an `amount` of 0 turns it off).
+        #[serde(default)]
+        detail: Option<VolumeDetail>,
     },
 }
 
@@ -168,7 +172,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "id (a signed distance), amplitude (tallest billow, within the band), frequency?, octaves? (1..12, default 5), roughness? (0..1, default 0.5), edge? (soft edge width), seed?: grows billows and makes the volume fog",
     ),
     ("to_mesh", "id, iso?, adaptivity? (0..1): a new mesh of the surface; the volume is hidden"),
-    ("set", "id, iso?, density?, color?, adaptivity?, anisotropy? (-0.95..0.95), voxel? (resamples), mode? (sdf, fog: converts)"),
+    (
+        "set",
+        "id, iso?, density?, color?, adaptivity?, anisotropy? (-0.95..0.95), detail? {amount (0..1, 0 off), size (largest hump), octaves (1..10), roughness, sharpness (1..64), swirl, stretch (along Y), seed}: fog folds finer than the voxels, carved in as it renders; voxel? (resamples), mode? (sdf, fog: converts)",
+    ),
 ];
 
 /// The objects a command edits in place, for the lock check (the others make new objects and
@@ -299,7 +306,7 @@ pub fn apply(doc: &mut Document, cmd: &VolumeCommand, out: &mut Outcome) -> Resu
             doc.scene.edit(*id)?.visible = false;
             out.created.push(made);
         }
-        VolumeCommand::Set { id, iso, density, color, adaptivity, voxel, mode, anisotropy } => {
+        VolumeCommand::Set { id, iso, density, color, adaptivity, voxel, mode, anisotropy, detail } => {
             let v = volume_of(doc, *id)?;
             let mut next = (*v).clone();
             if let Some(x) = iso {
@@ -325,6 +332,12 @@ pub fn apply(doc: &mut Document, cmd: &VolumeCommand, out: &mut Outcome) -> Resu
                     return invalid("the anisotropy must be a number from -0.95 to 0.95");
                 }
                 next.anisotropy = *g;
+            }
+            if let Some(d) = detail {
+                if ![d.amount, d.size, d.roughness, d.sharpness, d.swirl, d.stretch].iter().all(|v| v.is_finite()) {
+                    return invalid("the detail settings must be numbers");
+                }
+                next.detail = *d;
             }
             if let Some(m) = mode
                 && *m != next.grid.class()

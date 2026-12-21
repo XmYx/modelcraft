@@ -384,6 +384,13 @@ lies), **Density**, **Colour** and **Adaptivity** (how far the mesh is reduced).
 render like smoke, on the CPU and the GPU, with the colour as their albedo; signed-distance volumes
 render as their surface.
 
+**Render detail** carves folds finer than the voxels into a fog volume while it renders, so a cloud
+keeps crisp billows at a large voxel size. **Detail size** is the largest hump, **Detail sharpness**
+how crisp its edge is, **Detail swirl** how much the folds curl, and **Detail stretch** draws them
+out along the object's Y axis (hanging or rising strands). It works on soft edges: give the fog an
+edge about as wide as the humps are deep (`volume billow` and its `edge`). The viewport shows the
+voxels only.
+
 Limits: a volume holds at most 16.7 million voxels; above that, the command asks for a larger
 voxel size. OpenVDB files cannot be read or written yet.
 
@@ -1143,6 +1150,9 @@ material (subsurface, transmission and the rest) shows in the Render View.
   a thumbnail and a list for each input that chooses what feeds it. The **Channels** view lists
   the material's channels (colour, reflectance, coat, sheen, transmission, emission, nodes) beside
   a rendered preview ball.
+- **Material actions ▸ Render maps** sets how finely a render works the graph out: 256 to 2048
+  texels across the object's UV square (512 unless you change it). Raise it for ground and walls
+  seen up close; the 2048 maps take sixteen times the memory of the 512 ones.
 - Every edit is one undo step. Graphs with loops or too many nodes are refused.
 
 In every node editor (Material, Scene and Attribute Nodes):

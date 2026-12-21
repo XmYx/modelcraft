@@ -58,6 +58,7 @@ pub fn smoke_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
             flame: if glows { Field::Grid(flame) } else { Field::Uniform(0.0) },
             temperature: glows.then_some(Field::Grid(kelvin)),
             blackbody_reference: if glows { REFERENCE_K } else { 0.0 },
+            detail: None,
         };
         out.push((o.id, medium));
     }
