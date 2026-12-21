@@ -1524,7 +1524,7 @@ its rotation, to move the sun through the day. Haze and strength can be keyed to
 
 **Light linking**: a light can light only some objects, or all but some. Set it in the light's
 Properties, or select the objects, then the light, and choose **Rendering ▸ Light Only the Selected
-Objects** or **Keep the Light Off the Selected Objects**. A group in the list stands for everything inside it. A physical sky's **Link the sun only** applies
+Objects** or **Keep the Light Off the Selected Objects**. Fog volumes and smoke link like meshes. A group in the list stands for everything inside it. A physical sky's **Link the sun only** applies
 its link to the sun alone, so linked-off objects keep the sky's soft glow without hard sun shadows.
 
 **Light groups**: give lights a **Light group** name in Properties. With Render Settings ▸ Passes ▸

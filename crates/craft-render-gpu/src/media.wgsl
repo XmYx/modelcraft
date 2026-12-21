@@ -11,14 +11,15 @@
 //   5-6: its density, 7-8: its flame, 9-10: its temperature, each a kind (0: the same everywhere,
 //        the value's bits next; 1: a grid, where its header is in `words` next; 2: none);
 //   11: where its detail settings are in `words` (0: none): octaves, seed, then as f32 bits the
-//        cells across the box, the offset, amount, roughness, sharpness and swirl.
+//        cells across the box, the offset, amount, roughness, sharpness and swirl;
+//   12: the object it stands for, for light linking (NO_HIT: none).
 // A grid's header is eight words: its size, its size in blocks of 8³ voxels, where its block
 // table and its values (f32 bits) start in `words` (craft-render-core's `GridParts`).
 // The black-body table starts at `params.media.z` in `blob`: a row with the coolest and hottest
 // temperatures and the rows per factor of two, then per temperature the colour at unit luminance
 // and the logarithm of the luminance.
 
-const MEDIUM_WORDS: u32 = 12u;
+const MEDIUM_WORDS: u32 = 13u;
 const MAX_MEDIA: u32 = 16u;
 // Most tentative collisions one ray examines (`MAX_TRACK_STEPS`).
 const MAX_TRACK_STEPS: u32 = 65536u;
@@ -416,6 +417,7 @@ struct Tracked {
     t: f32,
     anisotropy: f32,
     albedo: vec3<f32>,
+    object: u32, // the object the medium stands for (light linking), or NO_HIT
 }
 
 // Follow the ray from `o` along `d` through the media up to `limit` (`medium::track`): `beta` is
@@ -440,7 +442,7 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
         }
     }
     if !found {
-        return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0));
+        return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
     }
     // Media may overlap: their collisions are independent, so the nearest pending one comes next.
     for (var n = 0u; n < MAX_TRACK_STEPS; n++) {
@@ -453,7 +455,7 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
             }
         }
         if !(t < INF) {
-            return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0));
+            return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
         }
         let m = nearest;
         let local = m_streams[m].origin + m_streams[m].dir * t;
@@ -472,20 +474,20 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
         let sum = ws + wn;
         if !(sum > 0.0) {
             *beta = vec3<f32>(0.0);
-            return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0));
+            return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
         }
         if rng_next() * sum < ws {
             *beta *= scatter * (sum / (ws * rate));
             let total = absorb + scatter;
             let albedo = select(vec3<f32>(0.0), scatter / max(total, vec3<f32>(1e-30)), total > vec3<f32>(0.0));
-            return Tracked(TRACK_SCATTER, t, medium_row(m, 3u).w, albedo);
+            return Tracked(TRACK_SCATTER, t, medium_row(m, 3u).w, albedo, medium_word(m, 12u));
         }
         *beta *= unseen * (sum / (wn * rate));
         let later = advance(m);
         pending[m] = select(INF, later, later >= 0.0);
     }
     *beta = vec3<f32>(0.0);
-    return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0));
+    return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
 }
 
 // The share of light, by channel, that the media let through from `o` along `d` over `distance`
@@ -589,14 +591,14 @@ struct MediumStep {
     pdf: f32,
 }
 
-fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32) -> MediumStep {
+fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32, object: u32) -> MediumStep {
     var direct = vec3<f32>(0.0);
     var info = NO_INFO;
     if params.strategy != 2u && params.light_count > 0u {
         let pick = next1();
         let u = next2();
         let ls = sample_light(p, pick, u);
-        if ls.pdf > 0.0 {
+        if ls.pdf > 0.0 && reaches(light_info(ls.entry), object) {
             let f = phase_hg(dot(dir, ls.wi), g);
             if f > 0.0 && !occluded_from_point(p, ls.wi, ls.distance) {
                 var weight = 1.0;

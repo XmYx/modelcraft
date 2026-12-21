@@ -357,6 +357,8 @@ pub struct Volume {
     temperature: Option<Field>,
     blackbody_reference: f32,
     detail: Option<Detail>,
+    /// The object it stands for, for light linking (`None`: every light reaches it).
+    pub(crate) object: Option<u32>,
     emissive: bool,
     majorant_dims: [u32; 3],
     /// Rate of tentative collisions per unit of length in each coarse cell: at least the largest
@@ -378,6 +380,8 @@ pub struct VolumeParts<'a> {
     pub temperature: Option<&'a Field>,
     pub blackbody_reference: f32,
     pub detail: Option<Detail>,
+    /// The object it stands for, for light linking.
+    pub object: Option<u32>,
     /// Whether the medium glows anywhere.
     pub emissive: bool,
     pub majorant_dims: [u32; 3],
@@ -399,6 +403,7 @@ impl Volume {
             temperature: self.temperature.as_ref(),
             blackbody_reference: self.blackbody_reference,
             detail: self.detail,
+            object: self.object,
             emissive: self.emissive,
             majorant_dims: self.majorant_dims,
             rates: &self.rates,
@@ -479,6 +484,7 @@ impl Volume {
             temperature,
             blackbody_reference,
             detail: medium.detail.as_ref().and_then(Detail::sanitized),
+            object: None,
             emissive,
             majorant_dims,
             rates,
@@ -651,8 +657,9 @@ pub enum Tracked {
     /// It was absorbed.
     Absorbed,
     /// It was scattered at `p`, at distance `t`, by a medium with this `anisotropy`; `albedo` is
-    /// the share of the light met there that is scattered on.
-    Scatter { p: Vec3A, t: f32, anisotropy: f32, albedo: Rgb },
+    /// the share of the light met there that is scattered on, and `object` the object the medium
+    /// stands for (light linking).
+    Scatter { p: Vec3A, t: f32, anisotropy: f32, albedo: Rgb, object: Option<u32> },
 }
 
 /// Follow `ray` through the scene's media up to `limit` (the distance of the nearest surface).
@@ -709,7 +716,7 @@ pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: 
             *beta *= scatter * (sum / (ws * rate));
             let total = absorb + scatter;
             let albedo = Vec3A::select(total.cmpgt(Vec3A::ZERO), scatter / total, Vec3A::ZERO);
-            return Tracked::Scatter { p: ray.origin + ray.dir * t, t, anisotropy: volume.anisotropy, albedo };
+            return Tracked::Scatter { p: ray.origin + ray.dir * t, t, anisotropy: volume.anisotropy, albedo, object: volume.object };
         }
         *beta *= null * (sum / (wn * rate));
         if let Some(p) = pending.get_mut(nearest) {

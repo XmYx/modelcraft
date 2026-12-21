@@ -259,7 +259,7 @@ struct PendingMotion {
 
 impl Scene {
     /// Whether a light with `tag` reaches a surface of object `receiver` (`None`: a point that
-    /// belongs to no object, such as a fibre, a point in a medium or the camera, which every
+    /// belongs to no object, such as a fibre, a point in the scene's air or the camera, which every
     /// light reaches).
     #[inline]
     pub fn reaches(&self, tag: LightTag, receiver: Option<u32>) -> bool {
@@ -1111,6 +1111,18 @@ impl SceneBuilder {
         }
         self.scene.media.push(Volume::new(medium)?);
         Ok(self.scene.media.len() as u32 - 1)
+    }
+
+    /// [`SceneBuilder::add_medium`] as an object of its own, which light links can name. Returns
+    /// the object.
+    pub fn add_medium_object(&mut self, medium: &Medium) -> Result<u32, SceneError> {
+        self.add_medium(medium)?;
+        let object = self.objects;
+        if let Some(v) = self.scene.media.last_mut() {
+            v.object = Some(object);
+        }
+        self.objects += 1;
+        Ok(object)
     }
 
     /// The tag for a light in group `group` (empty: none) that reaches the objects of `link`. Over

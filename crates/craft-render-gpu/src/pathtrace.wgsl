@@ -2043,6 +2043,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var cone = camera_cone();
     // The object of the surface the path last left (light linking); NO_HIT from the camera or a
     // fibre, which every light reaches.
+    // (A medium that is an object counts like a surface; the scene's air is no object.)
     var came_from = NO_HIT;
     loop {
         if depth > params.max_depth {
@@ -2086,12 +2087,12 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 if depth == 0u {
                     route = 1u;
                 }
-                let ms = medium_step(p, d, tr.anisotropy);
+                let ms = medium_step(p, d, tr.anisotropy, tr.object);
                 let added = min(sanitize(throughput * ms.direct), vec3<f32>(clamp_to));
                 total += added;
                 deposit(added, route, vec3<f32>(1.0));
                 deposit_group(added, ms.info);
-                came_from = NO_HIT;
+                came_from = tr.object;
                 prev_pdf = ms.pdf;
                 if depth >= params.roulette_start {
                     let q = min(max3(throughput), 0.95);

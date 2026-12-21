@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use craft_render_core::integrator::IntegratorSettings;
 use craft_render_core::medium_detail::Detail;
+use craft_render_core::scene::LightLink;
 use craft_render_core::shapes::quad;
 use craft_render_core::{Camera, Field, Grid, Light, Material, Medium, SceneBuilder};
 use craft_render_core::{Film, RenderSettings, Scene, mean_rgb, relative_mse, render_image, scenes};
@@ -222,6 +223,28 @@ fn gpu_carves_detail_into_media_like_the_cpu() {
     let change = relative_mse(&plain.mean(), &c.mean());
     // Two renders of one scene with other random numbers differ by `noise` itself.
     assert!(change > 2.0 * noise, "the detail shows: {change} against noise {noise}");
+}
+
+/// Two balls of fog side by side and a sun linked to the left one: the right one stays dark on both
+/// devices, and the pictures agree.
+#[test]
+fn gpu_light_links_reach_media_like_the_cpu() {
+    let mut b = SceneBuilder::new();
+    let ball = |x: f32| Medium { scattering: Vec3::splat(3.0), ..Medium::in_box(Vec3::new(x - 0.8, -0.8, -0.8), Vec3::new(x + 0.8, 0.8, 0.8)) };
+    let left = b.add_medium_object(&ball(-1.0)).unwrap();
+    b.add_medium_object(&ball(1.0)).unwrap();
+    let (tag, _) = b.light_tag("", &LightLink::Include(vec![left]));
+    b.add_tagged_light(Light::Sun { direction: Vec3::new(0.2, 1.0, 1.0).normalize(), irradiance: Vec3::splat(4.0), angular_radius: 0.3 }, tag).unwrap();
+    b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 7.0), target: Vec3::ZERO, fov_y: 30f32.to_radians(), ..Camera::default() });
+    // One bounce: light the left ball scatters on may light the right one after more.
+    let integrator = IntegratorSettings { max_depth: 1, ..IntegratorSettings::default() };
+    let settings = RenderSettings { width: 32, height: 32, seed: 3, integrator, ..RenderSettings::default() };
+    let Some((g, c, other)) = both(&b.build(), settings, 64) else { return };
+    agree("linked fog", &g, &c, &other);
+    for (what, film) in [("gpu", &g), ("cpu", &c)] {
+        let right: f32 = film.sum.iter().enumerate().filter(|(i, _)| i % 32 >= 16).map(|(_, p)| p[1]).sum();
+        assert_eq!(right, 0.0, "{what}: the light does not reach the right ball");
+    }
 }
 
 /// Times the campfire on both devices (run with `--ignored --nocapture`).

@@ -1040,8 +1040,9 @@ pub fn export_builder_report(
     // draws as small cubes.
     let mut as_media = std::collections::HashSet::new();
     for (id, medium) in crate::smoke_media::smoke_media(scene) {
-        match b.add_medium(&medium) {
-            Ok(_) => {
+        match b.add_medium_object(&medium) {
+            Ok(object) => {
+                objects.entry(id).or_default().push(object);
                 as_media.insert(id);
             }
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
@@ -1049,8 +1050,9 @@ pub fn export_builder_report(
     }
     // Fog volume objects: their voxels as media, the same sparse blocks the smoke uses.
     for (id, medium) in crate::volume_media::volume_media(scene) {
-        if let Err(e) = b.add_medium(&medium) {
-            log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
+        match b.add_medium_object(&medium) {
+            Ok(object) => objects.entry(id).or_default().push(object),
+            Err(e) => log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
         }
     }
     // The scene's air: one medium over everything the picture can see (the scene's objects and

@@ -7,3 +7,4 @@
 - Duplicating a rigged character (its group) now gives the copy its own working rig: its skin follows the copied skeleton and its IK limbs follow the copied goals, so a crowd can be posed one copy at a time.
 - Fog volumes have **Render detail**: fine billows, curls and strands carved in while the picture renders, on the CPU and the GPU, without more voxels.
 - A material graph can render at up to 2048 texels (**Material actions ▸ Render maps**), for sharp ground and walls seen up close.
+- Light links now work on fog volumes and smoke. A light set to light **only** some objects no longer lights smoke that is not in its list; add the smoke to the list to keep it lit.

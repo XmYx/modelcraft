@@ -568,7 +568,8 @@ foreground under a sunlit cloud). An object the light
 does not reach gets no direct light from it (neither aimed at nor found by a bounce from that
 object), but light the light puts on other objects still bounces onto it, and it still casts
 shadows. Points, spots, suns, area lights, domes and physical skies link; glowing materials are
-not light objects and reach everything; hair and smoke receive every light. A render takes at most
+not light objects and reach everything; smoke and fog volumes link like
+any object; hair and the scene's air receive every light. A render takes at most
 32 linked lights and 8 light groups; further ones light every object or are in no group, with a
 warning. With the `light_groups` pass each group is an EXR layer `light_<group>`:
 
