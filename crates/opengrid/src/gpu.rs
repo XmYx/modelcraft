@@ -6,7 +6,7 @@
 //! comes back as a [`GpuError`]; nothing here panics on a bad shader. Errors that escape a scope
 //! are logged, not raised.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytemuck::Pod;
 use wgpu::util::DeviceExt;
@@ -47,10 +47,23 @@ pub struct Gpu {
     pub max_storage_buffers: u32,
 }
 
+/// The one connection to the graphics drivers every [`Gpu`] of this process is opened from, lent to
+/// one thread at a time.
+///
+/// Neither connecting to the drivers nor listing their adapters is safe to do from two threads at
+/// once: it was seen crashing inside the Vulkan loader and failing inside EGL.
+fn drivers() -> MutexGuard<'static, Option<wgpu::Instance>> {
+    static ONE: Mutex<Option<wgpu::Instance>> = Mutex::new(None);
+    // A thread that failed while it held them left nothing half done here.
+    ONE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 impl Gpu {
     /// Open the most capable adapter without a window. `None` when there is none.
     pub fn new() -> Option<Gpu> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        // Held until the end, so that the adapters passed over are let go before the next thread's turn.
+        let mut drivers = drivers();
+        let instance = drivers.get_or_insert_with(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env()));
         // Hardware before software, and Vulkan, Metal or DX12 before GL. The first adapter that
         // opens a device wins: one that is listed but cannot open a device is passed over.
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
