@@ -29,9 +29,9 @@ use std::fmt;
 /// Largest image (in pixels) either filter accepts.
 pub const MAX_PIXELS: usize = 1 << 26;
 
-/// The least luminance of the albedo a pixel is divided by. Emitters and very dark materials are
-/// not modulated by their base colour, and a smaller divisor would turn their radiance into a huge
-/// value that a filter then spreads over its neighbours.
+/// Luminance of the albedo below which a pixel is not divided by it by default. Emitters and
+/// very dark materials are not modulated by their base colour, and a small divisor would turn
+/// their radiance into a huge value that a filter then spreads over its neighbours.
 pub const DEFAULT_ALBEDO_FLOOR: f32 = 0.1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,15 +105,14 @@ pub(crate) fn clean(v: f32) -> f32 {
     if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
-/// The albedo to divide a pixel by: `a`, raised evenly where its luminance is below `floor`, so that
-/// black surfaces and misses are divided by the floor. It has no step at the floor: noise in the
-/// albedo of a surface near it must not switch the pixel between two scales.
+/// The albedo a pixel is divided by: itself (each channel at least 0.02), or 1 where its luminance
+/// is below `floor` or it is not a number.
+#[inline]
 pub(crate) fn albedo_floor(a: [f32; 3], floor: f32) -> [f32; 3] {
-    if !a.iter().all(|v| v.is_finite()) {
+    if !a.iter().all(|v| v.is_finite()) || luminance(a) < floor {
         return [1.0; 3];
     }
-    let raise = (floor - luminance(a)).max(0.0);
-    a.map(|v| (v + raise).clamp(0.02, 1.0e3))
+    a.map(|v| v.clamp(0.02, 1.0e3))
 }
 
 /// The unit normal of a pixel, or zero where there is none.
