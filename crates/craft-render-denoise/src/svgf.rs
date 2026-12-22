@@ -27,8 +27,7 @@ pub struct SvgfSettings {
     pub alpha: f32,
     /// Longest history, in frames.
     pub max_history: f32,
-    /// The frame is not divided by the albedo where its luminance is below this (0 divides
-    /// everywhere, above 1 nowhere).
+    /// The least luminance of the albedo the frame is divided by; a darker one is raised to it.
     pub albedo_floor: f32,
     /// A history sample is valid when its depth differs by less than this fraction.
     pub reuse_depth: f32,
