@@ -1,0 +1,1 @@
+| 2026-12-20 | Duplicate: references among the copies point to the copies, so duplicating a group that holds a rigged character gives it its own skeleton, skins bound to the copied joints, and copies of its IK limbs, constraints and driven keys (goals or sources outside the group stay shared); a column of 20 soldiers is posed man by man from one rigged soldier |

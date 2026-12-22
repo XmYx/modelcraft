@@ -1,0 +1,1 @@
+| 2026-12-22 | GPU path tracer: each dispatch is sized by the time the last one took, so heavy scenes stay within the driver's time limit, and a GPU that stops answering is an error instead of an endless wait |

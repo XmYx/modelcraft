@@ -1,0 +1,1 @@
+| 2026-12-21 | Volume render detail: billow noise carved into a fog volume's soft edge at every point a ray examines (CPU and GPU twins), so folds are far finer than the voxels; amount, size, octaves, roughness, sharpness, swirl, stretch, seed; `volume set detail`, Properties ▸ Render detail |

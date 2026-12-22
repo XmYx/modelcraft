@@ -1,0 +1,1 @@
+| 2026-12-22 | Final-frame denoiser: a dark surface seen through thin fog no longer keeps white specks (the chance fog hits are taken out of the albedo the image is divided by, and its floor no longer has a step at 0.1; the interactive filter is unchanged) |
