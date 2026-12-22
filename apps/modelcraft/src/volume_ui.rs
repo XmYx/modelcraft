@@ -2,7 +2,7 @@
 //! Volume, Dilate Volume, Erode Volume, Volume Noise and Volume to Mesh. Each runs one `volume`
 //! command ([`modelcraft_engine::VolumeCommand`]), so it is one undo step; they are in the Create
 //! menu's Volumes submenu and the command palette. The Properties section of a volume object
-//! edits its kind, voxel size, iso value, fog density and colour and adaptivity; every control
+//! edits its kind, voxel size, iso value, fog density, colour and scatter direction, and adaptivity; every control
 //! has a name that starts with its visible label and works from the keyboard.
 
 use std::sync::Arc;
@@ -128,13 +128,14 @@ struct Change {
     adaptivity: Option<f32>,
     voxel: Option<f32>,
     mode: Option<GridClass>,
+    anisotropy: Option<f32>,
 }
 
 /// `Set` on `id` changing only what `f` fills in.
 fn change(id: ObjectId, f: impl FnOnce(&mut Change)) -> VolumeCommand {
     let mut c = Change::default();
     f(&mut c);
-    VolumeCommand::Set { id, iso: c.iso, density: c.density, color: c.color, adaptivity: c.adaptivity, voxel: c.voxel, mode: c.mode }
+    VolumeCommand::Set { id, iso: c.iso, density: c.density, color: c.color, adaptivity: c.adaptivity, voxel: c.voxel, mode: c.mode, anisotropy: c.anisotropy }
 }
 
 /// Run one operation.
@@ -223,6 +224,12 @@ pub fn fields(app: &mut ModelApp, ui: &mut egui::Ui, id: ObjectId, v: &VolumeObj
             let r = ui.color_edit_button_rgb(&mut color);
             set_name(ui, &r, tl!("Colour"));
             commit_edit(app, &r, |o| preview(o, |v| v.color = color), || Command::Volume(change(id, |ch| ch.color = Some(color))), id);
+        });
+        let mut anisotropy = v.anisotropy;
+        ui.horizontal(|ui| {
+            let max = modelcraft_engine::scene::volume::MAX_ANISOTROPY;
+            let r = drag(ui, &mut anisotropy, 0.01, -max..=max, tl!("Scatter direction"));
+            commit_edit(app, &r, |o| preview(o, |v| v.anisotropy = anisotropy), || Command::Volume(change(id, |ch| ch.anisotropy = Some(anisotropy))), id);
         });
     }
     let mut adaptivity = v.adaptivity;

@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::command::Outcome;
 use crate::document::{Document, EngineError};
 
+// The render settings are the largest variant by far; a command is made once per edit and moved
+// into the undo history, so boxing them would only add noise to every caller.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum StageCommand {

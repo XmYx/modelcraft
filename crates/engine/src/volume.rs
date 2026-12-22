@@ -107,6 +107,9 @@ pub enum VolumeCommand {
         voxel: Option<f32>,
         #[serde(default)]
         mode: Option<GridClass>,
+        /// Fog: forward (toward 0.95) or backward (toward -0.95) scattering.
+        #[serde(default)]
+        anisotropy: Option<f32>,
     },
 }
 
@@ -136,7 +139,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("offset", "id (a signed distance), distance (out; negative erodes; within the band)"),
     ("noise", "id, amplitude, frequency?, octaves?, seed?: fractal noise added to a distance or scaling fog"),
     ("to_mesh", "id, iso?, adaptivity? (0..1): a new mesh of the surface; the volume is hidden"),
-    ("set", "id, iso?, density?, color?, adaptivity?, voxel? (resamples), mode? (sdf, fog: converts)"),
+    ("set", "id, iso?, density?, color?, adaptivity?, anisotropy? (-0.95..0.95), voxel? (resamples), mode? (sdf, fog: converts)"),
 ];
 
 /// The objects a command edits in place, for the lock check (the others make new objects and
@@ -250,7 +253,7 @@ pub fn apply(doc: &mut Document, cmd: &VolumeCommand, out: &mut Outcome) -> Resu
             doc.scene.edit(*id)?.visible = false;
             out.created.push(made);
         }
-        VolumeCommand::Set { id, iso, density, color, adaptivity, voxel, mode } => {
+        VolumeCommand::Set { id, iso, density, color, adaptivity, voxel, mode, anisotropy } => {
             let v = volume_of(doc, *id)?;
             let mut next = (*v).clone();
             if let Some(x) = iso {
@@ -270,6 +273,12 @@ pub fn apply(doc: &mut Document, cmd: &VolumeCommand, out: &mut Outcome) -> Resu
             }
             if let Some(x) = adaptivity {
                 next.adaptivity = *x;
+            }
+            if let Some(g) = anisotropy {
+                if !g.is_finite() {
+                    return invalid("the anisotropy must be a number from -0.95 to 0.95");
+                }
+                next.anisotropy = *g;
             }
             if let Some(m) = mode
                 && *m != next.grid.class()
