@@ -9,6 +9,10 @@
 //! old field there, trilinearly). Fire burns fuel: where the gas is hot enough, fuel turns into
 //! heat and smoke at a rate, and the flame is where it burns. Smoke and heat fade with time.
 //!
+//! A source may blow (its cells' gas is set moving at the emit velocity each step, as a nozzle
+//! would), the domain may sit off-centre around it, and its four sides may be open, so that a
+//! sideways jet has room ahead of it and leaves the box instead of turning at a wall.
+//!
 //! The cache holds, for every cell, `(smoke, heat, flame)` as one point; the scene shows cells
 //! above a threshold. The grid is capped at [`MAX_CELLS`] before anything is allocated, and every
 //! pass is a fixed loop over the cells, so a bake repeats bit for bit.
@@ -81,6 +85,25 @@ pub struct SmokeSettings {
     /// How bright the flame renders: light given off per metre at one unit of flame.
     #[serde(default = "default_glow")]
     pub glow: f32,
+    /// Velocity the source gives the gas, m/s in the world (zero: the gas leaves it only by its
+    /// own lift). A nozzle pointing sideways with a fast speed makes a jet, like a flamethrower's.
+    #[serde(default)]
+    pub emit_velocity: [f32; 3],
+    /// Where the domain sits around the source, as a share of its size along each axis (zero:
+    /// centred across and resting on the source). A jet wants its room ahead of the nozzle.
+    #[serde(default)]
+    pub domain_offset: [f32; 3],
+    /// Let gas leave through the domain's four sides instead of turning at closed walls.
+    #[serde(default)]
+    pub open_sides: bool,
+    /// The share of light the smoke scatters, by channel (white: pale grey smoke; dark: sooty
+    /// smoke that swallows light; tinted: coloured smoke). It renders as dense either way.
+    #[serde(default = "default_smoke_color")]
+    pub smoke_color: [f32; 3],
+    /// Which way the smoke scatters light, -1 (back) to 1 (on, as fine smoke does with sunlight
+    /// behind it); 0 is every way alike.
+    #[serde(default = "default_smoke_anisotropy")]
+    pub anisotropy: f32,
 }
 
 fn default_render_density() -> f32 {
@@ -90,6 +113,21 @@ fn default_render_density() -> f32 {
 fn default_glow() -> f32 {
     1.0
 }
+
+fn default_smoke_color() -> [f32; 3] {
+    [1.0; 3]
+}
+
+fn default_smoke_anisotropy() -> f32 {
+    DEFAULT_SMOKE_ANISOTROPY
+}
+
+/// How much smoke scatters on by default (it was fixed at this before it could be set).
+pub const DEFAULT_SMOKE_ANISOTROPY: f32 = 0.2;
+/// The furthest the domain moves from its source, as a share of its size: the source stays inside.
+pub const MAX_DOMAIN_OFFSET: f32 = 0.45;
+/// The fastest a source blows, m/s.
+pub const MAX_EMIT_SPEED: f32 = 100.0;
 
 impl Default for SmokeSettings {
     fn default() -> Self {
@@ -110,6 +148,11 @@ impl Default for SmokeSettings {
             iterations: 24,
             render_density: default_render_density(),
             glow: default_glow(),
+            emit_velocity: [0.0; 3],
+            domain_offset: [0.0; 3],
+            open_sides: false,
+            smoke_color: default_smoke_color(),
+            anisotropy: DEFAULT_SMOKE_ANISOTROPY,
         }
     }
 }
@@ -141,6 +184,36 @@ impl SmokeSettings {
         self.iterations = self.iterations.clamp(1, 200);
         self.render_density = fin(self.render_density, 0.0, 10_000.0, d.render_density);
         self.glow = fin(self.glow, 0.0, 10_000.0, d.glow);
+        for v in &mut self.emit_velocity {
+            *v = fin(*v, -MAX_EMIT_SPEED, MAX_EMIT_SPEED, 0.0);
+        }
+        for v in &mut self.domain_offset {
+            *v = fin(*v, -MAX_DOMAIN_OFFSET, MAX_DOMAIN_OFFSET, 0.0);
+        }
+        for v in &mut self.smoke_color {
+            *v = fin(*v, 0.0, 1.0, 1.0);
+        }
+        self.anisotropy = fin(self.anisotropy, -0.95, 0.95, DEFAULT_SMOKE_ANISOTROPY);
+    }
+
+    /// How far the domain moves from where [`Grid::around`] puts it, for a source within
+    /// `lo..hi`: the domain offset times the domain's size.
+    pub fn domain_shift(&self, lo: Vec3, hi: Vec3) -> Vec3 {
+        let extent = (hi - lo).max(Vec3::splat(1e-3)) * self.domain_scale;
+        let shift = extent * Vec3::from(self.domain_offset);
+        if shift.is_finite() { shift } else { Vec3::ZERO }
+    }
+
+    /// Where a domain spanning `span` from `origin` must start so that the source's box `lo..hi`
+    /// stays inside it, however far its offset moved it.
+    pub fn keep_source_inside(origin: Vec3, span: Vec3, lo: Vec3, hi: Vec3) -> Vec3 {
+        origin.min(lo).max(hi - span)
+    }
+
+    /// The source's velocity, if it blows.
+    pub fn jet(&self) -> Option<Vec3> {
+        let v = Vec3::from(self.emit_velocity);
+        (v.is_finite() && v != Vec3::ZERO).then_some(v)
     }
 }
 
@@ -247,7 +320,10 @@ impl SmokeSolver {
             return Err(SimError::Invalid("smoke needs a source with points".into()));
         }
         let (lo, hi) = desc.positions.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
-        let grid = Grid::around(lo, hi, desc.settings.domain_scale, desc.settings.resolution)?;
+        let shift = desc.settings.domain_shift(lo, hi);
+        let mut grid = Grid::around(lo + shift, hi + shift, desc.settings.domain_scale, desc.settings.resolution)?;
+        let span = Vec3::new(grid.size[0] as f32, grid.size[1] as f32, grid.size[2] as f32) * grid.cell;
+        grid.origin = SmokeSettings::keep_source_inside(grid.origin, span, lo, hi);
         let n = grid.cells();
         let mut source = Vec::new();
         let pad = Vec3::splat(grid.cell * 0.5);
@@ -337,19 +413,22 @@ impl SmokeSolver {
         self.scratch = out;
     }
 
-    /// Make the velocity divergence-free (Jacobi on the pressure Poisson equation), with closed
-    /// sides and floor and an open top.
+    /// Make the velocity divergence-free (Jacobi on the pressure Poisson equation), with a closed
+    /// floor, an open top and the four sides closed or, with open sides, open like the top.
     fn project(&mut self) {
         let g = self.grid;
         let (nx, ny, nz) = (g.size[0], g.size[1], g.size[2]);
         let h = g.cell;
+        let open = self.settings.open_sides;
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
                     let v = |c: usize, i: usize, j: usize, k: usize| self.vel[c][g.index(i, j, k)];
-                    let dx = if i + 1 < nx { v(0, i + 1, j, k) } else { 0.0 } - if i > 0 { v(0, i - 1, j, k) } else { 0.0 };
+                    // Past a closed wall nothing moves; past an open side the gas keeps its speed.
+                    let wall = |c: usize| if open { v(c, i, j, k) } else { 0.0 };
+                    let dx = if i + 1 < nx { v(0, i + 1, j, k) } else { wall(0) } - if i > 0 { v(0, i - 1, j, k) } else { wall(0) };
                     let dy = if j + 1 < ny { v(1, i, j + 1, k) } else { v(1, i, j, k) } - if j > 0 { v(1, i, j - 1, k) } else { 0.0 };
-                    let dz = if k + 1 < nz { v(2, i, j, k + 1) } else { 0.0 } - if k > 0 { v(2, i, j, k - 1) } else { 0.0 };
+                    let dz = if k + 1 < nz { v(2, i, j, k + 1) } else { wall(2) } - if k > 0 { v(2, i, j, k - 1) } else { wall(2) };
                     self.divergence[g.index(i, j, k)] = (dx + dy + dz) / (2.0 * h);
                 }
             }
@@ -362,13 +441,15 @@ impl SmokeSolver {
                     for i in 0..nx {
                         let p = |a: usize, b: usize, c: usize| self.pressure[g.index(a, b, c)];
                         let here = p(i, j, k);
-                        // Closed sides mirror the pressure; the open top holds it at zero.
-                        let sum = if i > 0 { p(i - 1, j, k) } else { here }
-                            + if i + 1 < nx { p(i + 1, j, k) } else { here }
+                        // Closed sides mirror the pressure; the open top (and open sides) hold it
+                        // at zero.
+                        let side = if open { 0.0 } else { here };
+                        let sum = if i > 0 { p(i - 1, j, k) } else { side }
+                            + if i + 1 < nx { p(i + 1, j, k) } else { side }
                             + if j > 0 { p(i, j - 1, k) } else { here }
                             + if j + 1 < ny { p(i, j + 1, k) } else { 0.0 }
-                            + if k > 0 { p(i, j, k - 1) } else { here }
-                            + if k + 1 < nz { p(i, j, k + 1) } else { here };
+                            + if k > 0 { p(i, j, k - 1) } else { side }
+                            + if k + 1 < nz { p(i, j, k + 1) } else { side };
                         next[g.index(i, j, k)] = (sum - self.divergence[g.index(i, j, k)] * h * h) / 6.0;
                     }
                 }
@@ -381,25 +462,37 @@ impl SmokeSolver {
                 for i in 0..nx {
                     let p = |a: usize, b: usize, c: usize| self.pressure[g.index(a, b, c)];
                     let here = p(i, j, k);
-                    let gx = (if i + 1 < nx { p(i + 1, j, k) } else { here }) - (if i > 0 { p(i - 1, j, k) } else { here });
+                    let side = if open { 0.0 } else { here };
+                    let gx = (if i + 1 < nx { p(i + 1, j, k) } else { side }) - (if i > 0 { p(i - 1, j, k) } else { side });
                     let gy = (if j + 1 < ny { p(i, j + 1, k) } else { 0.0 }) - (if j > 0 { p(i, j - 1, k) } else { here });
-                    let gz = (if k + 1 < nz { p(i, j, k + 1) } else { here }) - (if k > 0 { p(i, j, k - 1) } else { here });
+                    let gz = (if k + 1 < nz { p(i, j, k + 1) } else { side }) - (if k > 0 { p(i, j, k - 1) } else { side });
                     let idx = g.index(i, j, k);
                     self.vel[0][idx] -= gx / (2.0 * h);
                     self.vel[1][idx] -= gy / (2.0 * h);
                     self.vel[2][idx] -= gz / (2.0 * h);
                     // Closed walls: nothing flows through the sides or the floor.
-                    if i == 0 || i + 1 == nx {
+                    if !open && (i == 0 || i + 1 == nx) {
                         self.vel[0][idx] = 0.0;
                     }
                     if j == 0 {
                         self.vel[1][idx] = self.vel[1][idx].max(0.0);
                     }
-                    if k == 0 || k + 1 == nz {
+                    if !open && (k == 0 || k + 1 == nz) {
                         self.vel[2][idx] = 0.0;
                     }
                 }
             }
+        }
+    }
+
+    /// A blowing source sets its cells' gas moving at its speed.
+    fn blow(&mut self) {
+        let Some(jet) = self.settings.jet() else { return };
+        for c in &self.source {
+            let c = *c as usize;
+            self.vel[0][c] = jet.x;
+            self.vel[1][c] = jet.y;
+            self.vel[2][c] = jet.z;
         }
     }
 
@@ -482,6 +575,7 @@ impl Solver for SmokeSolver {
             self.heat[c] = (self.heat[c] + s.heat_rate * dt).min(10.0);
             self.fuel[c] = (self.fuel[c] + s.fuel_rate * dt).min(10.0);
         }
+        self.blow();
         // Burning: hot fuel turns into heat and smoke; the flame is what burns this step.
         for c in 0..self.fuel.len() {
             let burn = if self.heat[c] > s.ignition { (s.burn_rate * dt).min(self.fuel[c]) } else { 0.0 };
@@ -510,6 +604,8 @@ impl Solver for SmokeSolver {
         }
         self.confine(dt);
         self.project();
+        // Again after the pressure solve, so the gas leaves the nozzle at full speed.
+        self.blow();
         for which in 0..6 {
             self.advect(which, dt);
         }

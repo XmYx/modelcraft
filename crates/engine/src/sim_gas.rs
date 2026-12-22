@@ -48,6 +48,9 @@ pub(crate) struct GasSetup {
     pub hot_k: f32,
 }
 
+/// How fast a blowing source's gas takes its speed, 1/s.
+pub(crate) const JET_PUSH: f32 = 40.0;
+
 fn invalid(m: impl Into<String>) -> SimError {
     SimError::Invalid(m.into())
 }
@@ -73,7 +76,9 @@ pub(crate) fn setup(s: &SmokeSettings, lo: Vec3, hi: Vec3) -> Result<GasSetup, S
         ..base
     };
     gas.sanitize();
-    let domain = Domain::around(lo, hi, s.domain_scale, s.resolution).map_err(|e| invalid(e.to_string()))?;
+    let mut domain = Domain::around(lo, hi, s.domain_scale, s.resolution).map_err(|e| invalid(e.to_string()))?;
+    // Off-centre by the same share of its size as the classic grid; the source stays inside.
+    domain.origin = SmokeSettings::keep_source_inside(domain.origin + domain.size() * Vec3::from(s.domain_offset), domain.size(), lo, hi);
     let cells = domain.interior().iter().map(|n| *n as usize).product::<usize>();
     if cells > MAX_CELLS {
         return Err(invalid(format!("the smoke grid would have {cells} cells; the most is {MAX_CELLS}: lower the resolution")));
@@ -84,8 +89,16 @@ pub(crate) fn setup(s: &SmokeSettings, lo: Vec3, hi: Vec3) -> Result<GasSetup, S
         fuel: s.fuel_rate * 2.3,
         // A fire's source is its pilot light; smoke leaves its source as warm as its heat rate says.
         temperature: if burns { 1250.0 } else { gas.ambient + 55.0 * s.heat_rate },
-        velocity: Vec3::Y * if burns { 0.4 } else { 0.3 },
-        push: if burns { 3.0 } else { 2.0 },
+        // A blowing source drives the gas to its speed within a few hundredths of a second, so
+        // that it leaves as a jet; otherwise the gas drifts up out of it.
+        velocity: s.jet().unwrap_or(Vec3::Y * if burns { 0.4 } else { 0.3 }),
+        push: if s.jet().is_some() {
+            JET_PUSH
+        } else if burns {
+            3.0
+        } else {
+            2.0
+        },
         flicker: 0.6,
     };
     let hot_k = fire.as_ref().map(|f| f.hottest * 0.8).unwrap_or(1680.0).max(COLD_K + 100.0);
