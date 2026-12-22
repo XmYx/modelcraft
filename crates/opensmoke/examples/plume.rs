@@ -67,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         temperature: change("pilot").unwrap_or(520.0),
         velocity: Vec3::Y * change("push").unwrap_or(0.5),
         push: 4.0,
+        expansion: 0.0,
         flicker: 0.5,
         ..Emitter::default()
     };

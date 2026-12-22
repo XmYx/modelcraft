@@ -1148,6 +1148,16 @@ impl Document {
                     map.insert(old, nid);
                     out.created.push(nid);
                 }
+                // The copies refer to each other, not to the originals: a duplicated character
+                // gets its own skeleton, skins and IK (references to objects outside what was
+                // duplicated stay shared).
+                let copy_of = |id: ObjectId| map.get(&id).copied();
+                for nid in map.values() {
+                    if let Ok(o) = self.scene.edit(*nid) {
+                        o.kind.remap_ids(&copy_of);
+                    }
+                }
+                self.scene.constraints.duplicate_for(&map);
             }
             Command::Rename { id, name } => {
                 let name = name.trim();

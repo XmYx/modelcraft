@@ -172,6 +172,7 @@ impl Preset {
                     temperature: 1300.0,
                     velocity: Vec3::Y * 0.15,
                     push: 6.0,
+                    expansion: 0.0,
                     flicker: 0.05,
                 };
                 Setup { fire, gas, emitters: vec![wick], origin: Vec3::new(-0.06, 0.0, -0.06), size: Vec3::new(0.12, 0.2, 0.12) }
@@ -187,6 +188,7 @@ impl Preset {
                     temperature: 1250.0,
                     velocity: Vec3::Y * 0.4,
                     push: 3.0,
+                    expansion: 0.0,
                     flicker: 0.8,
                 };
                 Setup {
@@ -207,6 +209,7 @@ impl Preset {
                     temperature: 1400.0,
                     velocity: Vec3::Y * 6.0,
                     push: 30.0,
+                    expansion: 0.0,
                     flicker: 0.3,
                 };
                 Setup { fire, gas, emitters: vec![nozzle], origin: Vec3::new(-0.4, 0.0, -0.4), size: Vec3::new(0.8, 1.8, 0.8) }
@@ -221,6 +224,7 @@ impl Preset {
                     temperature: 1300.0,
                     velocity: Vec3::Y * 0.6,
                     push: 2.0,
+                    expansion: 0.0,
                     flicker: 1.0,
                 };
                 Setup { fire, gas, emitters: vec![pool], origin: Vec3::new(-3.5, 0.0, -3.5), size: Vec3::new(7.0, 11.0, 7.0) }

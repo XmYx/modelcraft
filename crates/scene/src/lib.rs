@@ -1392,6 +1392,31 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
+    /// Point the objects this kind refers to (a skin's joints, a deformer's, clone generator's or
+    /// clone modifier's target, an instance's source, a light's link list) at their copies:
+    /// `copy_of` gives an object's copy, `None` for one that was not copied (kept as it is).
+    /// Duplicating a whole rigged character with it gives the copy its own rig.
+    pub fn remap_ids(&mut self, copy_of: &impl Fn(ObjectId) -> Option<ObjectId>) {
+        let swap = |id: &mut ObjectId| {
+            if let Some(n) = copy_of(*id) {
+                *id = n;
+            }
+        };
+        match self {
+            ObjectKind::Skin { skin } => {
+                if skin.joints.iter().any(|j| copy_of(*j).is_some()) {
+                    Arc::make_mut(skin).joints.iter_mut().for_each(swap);
+                }
+            }
+            ObjectKind::Deformer { target, .. } | ObjectKind::CloneModifier { target, .. } | ObjectKind::Cloner { target, .. } => {
+                target.iter_mut().for_each(swap);
+            }
+            ObjectKind::Instance { of, .. } => swap(of),
+            ObjectKind::Light { light } => light.link_objects.iter_mut().for_each(swap),
+            _ => {}
+        }
+    }
+
     /// Whether the object makes a mesh a generator can take as an input: a mesh, a smooth cage,
     /// an array, a symmetry or another procedural generator.
     pub fn makes_geometry(&self) -> bool {

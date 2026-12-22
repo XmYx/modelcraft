@@ -4,7 +4,7 @@
 use glam::Vec3;
 use modelcraft_scene::{ObjectKind, Transform};
 use modelcraft_sim::SimKind;
-use modelcraft_sim::smoke::{GasEngine, MAX_CELLS, SmokeSettings};
+use modelcraft_sim::smoke::{GasEngine, MAX_CELLS, Plume, SmokeSettings};
 
 use crate::sim::SimCommand as S;
 use crate::sim_gas::setup;
@@ -200,4 +200,79 @@ fn fx_showcase_projects_are_written_when_asked_for() {
         d.set_frame(frames);
         d.save_as(&dir.join(format!("{name}.modelcraft"))).unwrap();
     }
+}
+
+fn plume() -> Plume {
+    Plume { low: [-4.0, 0.0, -4.0], high: [4.0, 12.0, 4.0], turbulence_size: 2.0, emit_seconds: 0.25, expansion: 0.5, ..Plume::default() }
+}
+
+#[test]
+fn a_plume_is_set_up_in_the_units_it_is_given_in() {
+    let s = SmokeSettings { engine: GasEngine::Gpu, resolution: 48, plume: Some(Box::new(plume())), ..SmokeSettings::default() };
+    let p = setup(&s, LO, HI).unwrap();
+    assert_eq!(p.domain.origin, Vec3::new(-4.0, 0.0, -4.0));
+    assert_eq!(p.domain.cell, 0.25, "12 m over 48 cells");
+    assert_eq!(p.domain.interior(), [32, 48, 32]);
+    assert_eq!((p.gas.turbulence_size, p.emitter.expansion, p.emitter.temperature), (2.0, 0.5, 700.0));
+    // More cells along a side than the classic solver takes, but not without end.
+    let fine = SmokeSettings { resolution: 400, ..s.clone() };
+    assert!(setup(&fine, LO, HI).unwrap().domain.interior().iter().any(|n| *n > 256));
+    let cube = SmokeSettings { resolution: 512, plume: Some(Box::new(Plume { low: [0.0; 3], high: [10.0; 3], ..plume() })), ..s.clone() };
+    assert!(setup(&cube, LO, HI).is_err_and(|e| e.to_string().contains("lower the resolution")));
+    // Numbers that are not numbers, and a box inside out, are put right.
+    let hostile = Plume { low: [f32::NAN; 3], high: [-50.0, f32::INFINITY, 0.0], wind: [f32::NAN; 3], turbulence_size: 0.0, ..plume() };
+    let h = setup(&SmokeSettings { resolution: 16, plume: Some(Box::new(hostile)), ..s }, LO, HI).unwrap();
+    assert!(h.domain.size().min_element() > 0.0 && h.gas.turbulence_size > 0.0);
+}
+
+#[test]
+fn a_plume_keeps_its_last_frame_and_stops_giving_off_smoke() {
+    let bake = |emit_seconds: f32, keep_from: Option<f64>| {
+        let mut d = Document::new();
+        let pit = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Pit".into()), parent: None }).unwrap().created[0];
+        d.execute(Command::SetTransform { id: pit, transform: Transform { translation: Vec3::Y, ..Default::default() } }).unwrap();
+        let id = d.execute(Command::Sim(S::Add { mesh: pit, kind: "smoke".into() })).unwrap().created[0];
+        let s = SmokeSettings {
+            engine: GasEngine::Gpu,
+            resolution: 48,
+            keep_from,
+            plume: Some(Box::new(Plume { emit_seconds, ..plume() })),
+            ..SmokeSettings::default()
+        };
+        d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
+        d.execute(Command::Sim(S::Set {
+            id,
+            start_frame: Some(1.0),
+            end_frame: Some(25.0),
+            fps: Some(24.0),
+            substeps: Some(1),
+            seed: None,
+            max_cache_mib: None,
+        }))
+        .unwrap();
+        d.bake_sim(id).unwrap();
+        let ObjectKind::Sim { sim } = &d.scene.get(id).unwrap().kind else { panic!() };
+        sim.cache.clone().unwrap()
+    };
+    if opensmoke::opengrid::gpu::Gpu::new().is_none() {
+        eprintln!("skipped: no GPU adapter on this machine");
+        return;
+    }
+    let all = bake(0.25, None);
+    let last = bake(0.25, Some(25.0));
+    assert_eq!((all.frames(), last.frames(), last.start), (25, 1, 25.0));
+    assert_eq!(all.frame(24), last.frame(0), "the frames not kept were simulated all the same");
+    let total = |f: &[Vec3]| f.iter().map(|c| c.x).sum::<f32>();
+    let (burst, steady) = (total(last.frame(0).unwrap()), total(bake(0.0, Some(25.0)).frame(0).unwrap()));
+    assert!(burst > 0.0 && steady > burst * 2.0, "a source that ran a quarter of the time gave off less: {burst} of {steady}");
+}
+
+#[test]
+fn a_plume_needs_the_gpu_solver() {
+    let mut d = Document::new();
+    let pit = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
+    let id = d.execute(Command::Sim(S::Add { mesh: pit, kind: "smoke".into() })).unwrap().created[0];
+    let s = SmokeSettings { plume: Some(Box::new(plume())), ..SmokeSettings::default() };
+    d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
+    assert!(d.bake_sim(id).is_err_and(|e| e.to_string().contains("GPU solver")));
 }

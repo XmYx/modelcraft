@@ -186,6 +186,10 @@ pub struct LightData {
     pub link: LinkMode,
     /// The objects of the include or exclude list.
     pub link_objects: Vec<ObjectId>,
+    /// Physical sky: the link applies to its sun alone; the sky's glow (and what it shows in
+    /// reflections) still reaches every object. Ground lit by the sky without hard sun shadows,
+    /// while a cloud above still takes the sun.
+    pub link_sun_only: bool,
     /// The light group its light is counted in (a picture of its own in an EXR); empty: none.
     pub group: String,
 }
@@ -220,6 +224,7 @@ impl LightData {
             haze: 1.0,
             link: LinkMode::All,
             link_objects: Vec::new(),
+            link_sun_only: false,
             group: String::new(),
         }
     }
@@ -244,6 +249,7 @@ impl LightData {
                 let mut seen = std::collections::HashSet::new();
                 self.link_objects.iter().copied().filter(|o| seen.insert(*o)).take(MAX_LINK_OBJECTS).collect()
             },
+            link_sun_only: self.link_sun_only,
             group: group_name(&self.group),
         }
     }
@@ -1145,6 +1151,7 @@ mod tests {
             haze: f32::NAN,
             link: LinkMode::Include,
             link_objects: vec![ObjectId(3), ObjectId(3), ObjectId(9)],
+            link_sun_only: true,
             group: "  key light.R/../é ".into(),
         };
         let s = l.sanitized();

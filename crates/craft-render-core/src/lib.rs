@@ -29,6 +29,7 @@ pub mod light;
 pub mod material;
 pub mod math;
 pub mod medium;
+pub mod medium_detail;
 pub mod render;
 pub mod restir;
 pub mod sampler;

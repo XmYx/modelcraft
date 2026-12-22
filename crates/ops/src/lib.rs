@@ -25,6 +25,7 @@ pub mod edit;
 pub mod extrude;
 pub mod extrude_path;
 pub mod fracture;
+pub mod gradient_noise;
 pub mod holes;
 pub mod implicit;
 pub mod loopcut;

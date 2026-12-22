@@ -2043,6 +2043,7 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var cone = camera_cone();
     // The object of the surface the path last left (light linking); NO_HIT from the camera or a
     // fibre, which every light reaches.
+    // (A medium that is an object counts like a surface; the scene's air is no object.)
     var came_from = NO_HIT;
     loop {
         if depth > params.max_depth {
@@ -2086,12 +2087,12 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
                 if depth == 0u {
                     route = 1u;
                 }
-                let ms = medium_step(p, d, tr.anisotropy);
+                let ms = medium_step(p, d, tr.anisotropy, tr.object);
                 let added = min(sanitize(throughput * ms.direct), vec3<f32>(clamp_to));
                 total += added;
                 deposit(added, route, vec3<f32>(1.0));
                 deposit_group(added, ms.info);
-                came_from = NO_HIT;
+                came_from = tr.object;
                 prev_pdf = ms.pdf;
                 if depth >= params.roulette_start {
                     let q = min(max3(throughput), 0.95);
@@ -2571,26 +2572,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let adaptive = threshold > 0.0;
     let seed = hash_combine(hash_combine(params.seed, px), py);
     g_pixel = pixel;
-    var acc = vec3<f32>(0.0);
-    var albedo = vec3<f32>(0.0);
-    var normal = vec3<f32>(0.0);
-    var depth = 0.0;
-    var luminance_sq = 0.0;
-    var motion = vec2<f32>(0.0);
-    var odd = vec3<f32>(0.0);
-    var alpha = 0.0;
+    // The sums go on from what the pixel holds, sample by sample, so how many samples one dispatch
+    // takes does not change the film.
+    var acc = held.radiance.rgb;
+    var albedo = held.albedo.rgb;
+    var normal = held.normal.rgb;
+    var depth = held.albedo.w;
+    var luminance_sq = held.normal.w;
+    var motion = held.motion.xy;
+    var odd = held.odd.rgb;
+    var alpha = held.motion.z;
     var has_id = false;
     var id = 0u;
-    var p_diffuse = vec3<f32>(0.0);
-    var p_specular = vec3<f32>(0.0);
-    var p_emission = vec3<f32>(0.0);
+    var p_diffuse = held.diffuse.rgb;
+    var p_specular = held.specular.rgb;
+    var p_emission = held.emission.rgb;
     var done = 0u;
     var odd_done = 0u;
     for (var s = 0u; s < params.samples; s++) {
         if adaptive {
             let n = held.radiance.w + f32(done);
             if n >= f32(params.sampling.y)
-                && relative_error(n, held.odd.w + f32(odd_done), held.radiance.rgb + acc, held.odd.rgb + odd, held.normal.w + luminance_sq) < threshold {
+                && relative_error(n, held.odd.w + f32(odd_done), acc, odd, luminance_sq) < threshold {
                 break;
             }
         }
@@ -2648,14 +2651,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if done == 0u {
         return;
     }
-    accum[pixel].radiance += vec4<f32>(acc, f32(done));
-    accum[pixel].albedo += vec4<f32>(albedo, depth);
-    accum[pixel].normal += vec4<f32>(normal, luminance_sq);
-    accum[pixel].motion = add_motion(accum[pixel].motion, motion, alpha, has_id, id);
-    accum[pixel].odd += vec4<f32>(odd, f32(odd_done));
-    accum[pixel].diffuse += vec4<f32>(p_diffuse, 0.0);
-    accum[pixel].specular += vec4<f32>(p_specular, 0.0);
-    accum[pixel].emission += vec4<f32>(p_emission, 0.0);
+    accum[pixel].radiance = vec4<f32>(acc, held.radiance.w + f32(done));
+    accum[pixel].albedo = vec4<f32>(albedo, depth);
+    accum[pixel].normal = vec4<f32>(normal, luminance_sq);
+    accum[pixel].motion = add_motion(vec4<f32>(0.0, 0.0, 0.0, held.motion.w), motion, alpha, has_id, id);
+    accum[pixel].odd = vec4<f32>(odd, held.odd.w + f32(odd_done));
+    accum[pixel].diffuse = vec4<f32>(p_diffuse, held.diffuse.w);
+    accum[pixel].specular = vec4<f32>(p_specular, held.specular.w);
+    accum[pixel].emission = vec4<f32>(p_emission, held.emission.w);
 }
 
 // A pixel's motion row after one pass: xy the motion sum, z the alpha sum, w the bits of the

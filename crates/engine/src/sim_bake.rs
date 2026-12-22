@@ -734,9 +734,14 @@ fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &m
     let positions: Vec<Vec3> = mesh.positions().iter().map(|p| m0.transform_point3(*p)).collect();
     let mut s = settings.clone();
     s.sanitize();
+    if s.plume.is_some() && s.engine != modelcraft_sim::smoke::GasEngine::Gpu {
+        return invalid("a plume's physical settings need the GPU solver: set the smoke's engine to gpu");
+    }
     if s.engine == modelcraft_sim::smoke::GasEngine::Gpu {
+        let mut placed = (*mesh).clone();
+        placed.set_positions(&positions).map_err(|e| EngineError::Invalid(e.to_string()))?;
         // The same bake on the GPU solver; force objects do not reach it yet.
-        let mut solver = crate::sim_gas::GasBake::new(&s, &positions).map_err(sim_error)?;
+        let mut solver = crate::sim_gas::GasBake::new(&s, &positions, &placed).map_err(sim_error)?;
         let grid = solver.grid();
         let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
         let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], Vec::new())));

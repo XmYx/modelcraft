@@ -1,0 +1,1 @@
+| 2026-12-20 | Expressions: `noise(x, y, z)`, smooth gradient noise (-1 to 1, 0 on whole-number points), so formula deformers and drivers can wander randomly instead of in sine waves (a warped rail); property-tested for range and smoothness |

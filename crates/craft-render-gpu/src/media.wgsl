@@ -9,14 +9,17 @@
 //      and whether it glows (1.0);
 //   1-3: the size of its majorant grid; 4: where its rates are in `words` (f32 bits, x fastest);
 //   5-6: its density, 7-8: its flame, 9-10: its temperature, each a kind (0: the same everywhere,
-//        the value's bits next; 1: a grid, where its header is in `words` next; 2: none).
+//        the value's bits next; 1: a grid, where its header is in `words` next; 2: none);
+//   11: where its detail settings are in `words` (0: none): octaves, seed, then as f32 bits the
+//        cells across the box, the offset, amount, roughness, sharpness and swirl;
+//   12: the object it stands for, for light linking (NO_HIT: none).
 // A grid's header is eight words: its size, its size in blocks of 8³ voxels, where its block
 // table and its values (f32 bits) start in `words` (craft-render-core's `GridParts`).
 // The black-body table starts at `params.media.z` in `blob`: a row with the coolest and hottest
 // temperatures and the rows per factor of two, then per temperature the colour at unit luminance
 // and the logarithm of the luminance.
 
-const MEDIUM_WORDS: u32 = 12u;
+const MEDIUM_WORDS: u32 = 13u;
 const MAX_MEDIA: u32 = 16u;
 // Most tentative collisions one ray examines (`MAX_TRACK_STEPS`).
 const MAX_TRACK_STEPS: u32 = 65536u;
@@ -115,6 +118,101 @@ fn field_at(m: u32, k: u32, p: vec3<f32>) -> f32 {
         return grid_sample(v, p);
     }
     return 0.0;
+}
+
+// ---- detail (craft-render-core::medium_detail) ------------------------------------------------
+
+fn detail_hash(p: vec3<i32>, seed: u32) -> u32 {
+    let u = bitcast<vec3<u32>>(p);
+    var h = (seed * 0x9E3779B9u) ^ (u.x * 0x85EBCA6Bu);
+    h ^= u.y * 0xC2B2AE35u;
+    h = ((h << 13u) | (h >> 19u)) ^ (u.z * 0x27D4EB2Fu);
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    return h ^ (h >> 16u);
+}
+
+// The dot product with one of the twelve directions to the edges of a cube (`along_edge`).
+fn detail_corner(cell: vec3<i32>, corner: vec3<i32>, t: vec3<f32>, seed: u32) -> f32 {
+    let d = t - vec3<f32>(corner);
+    let k = detail_hash(cell + corner, seed) % 12u;
+    let a = select(-1.0, 1.0, (k & 1u) == 0u);
+    let b = select(-1.0, 1.0, (k & 2u) == 0u);
+    let kind = k >> 2u;
+    if kind == 0u {
+        return a * d.x + b * d.y;
+    }
+    if kind == 1u {
+        return a * d.x + b * d.z;
+    }
+    return a * d.y + b * d.z;
+}
+
+fn detail_noise(p: vec3<f32>, seed: u32) -> f32 {
+    if !finite3(p) || max(abs(p.x), max(abs(p.y), abs(p.z))) > 1e7 {
+        return 0.0;
+    }
+    let f = floor(p);
+    let t = p - f;
+    let c = vec3<i32>(f);
+    let w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let x00 = mix(detail_corner(c, vec3<i32>(0, 0, 0), t, seed), detail_corner(c, vec3<i32>(1, 0, 0), t, seed), w.x);
+    let x10 = mix(detail_corner(c, vec3<i32>(0, 1, 0), t, seed), detail_corner(c, vec3<i32>(1, 1, 0), t, seed), w.x);
+    let x01 = mix(detail_corner(c, vec3<i32>(0, 0, 1), t, seed), detail_corner(c, vec3<i32>(1, 0, 1), t, seed), w.x);
+    let x11 = mix(detail_corner(c, vec3<i32>(0, 1, 1), t, seed), detail_corner(c, vec3<i32>(1, 1, 1), t, seed), w.x);
+    return clamp(mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z), -1.0, 1.0);
+}
+
+// What the detail at `h` in `words` leaves of `density` at `local` (`Detail::carve`).
+fn detail_carve(h: u32, density: f32, local: vec3<f32>) -> f32 {
+    if !(density > 0.0) {
+        return 0.0;
+    }
+    let amount = bitcast<f32>(words[h + 8u]);
+    let sharpness = bitcast<f32>(words[h + 10u]);
+    let x = min(density, 1.0);
+    if (x - amount) * sharpness >= 1.0 {
+        return density;
+    }
+    let octaves = min(words[h], 10u);
+    let seed = words[h + 1u];
+    let cells = vec3<f32>(bitcast<f32>(words[h + 2u]), bitcast<f32>(words[h + 3u]), bitcast<f32>(words[h + 4u]));
+    let offset = vec3<f32>(bitcast<f32>(words[h + 5u]), bitcast<f32>(words[h + 6u]), bitcast<f32>(words[h + 7u]));
+    let roughness = bitcast<f32>(words[h + 9u]);
+    let swirl = bitcast<f32>(words[h + 11u]);
+    var p = local * cells + offset;
+    if swirl > 0.0 {
+        let q = p * 0.5;
+        p += vec3<f32>(
+            detail_noise(q + vec3<f32>(5.2, 1.3, 8.1), seed ^ 0x51AB17C3u),
+            detail_noise(q + vec3<f32>(9.7, 4.4, 2.6), seed ^ 0x2F6E9D05u),
+            detail_noise(q + vec3<f32>(3.1, 7.8, 6.9), seed ^ 0x7C04E8B1u),
+        ) * swirl;
+    }
+    var sum = 0.0;
+    var strength = 1.0;
+    var total = 0.0;
+    for (var o = 0u; o < octaves; o++) {
+        let shift = vec3<f32>(17.3, 41.9, 7.7) * f32(o);
+        sum += abs(detail_noise(p + shift, seed + o * 0x68E31DA4u)) * strength;
+        total += strength;
+        strength *= roughness;
+        p *= 2.0;
+    }
+    let humps = clamp(2.0 * sum / max(total, 1e-6), 0.0, 1.0);
+    return density * clamp((x - amount * (1.0 - humps)) * sharpness, 0.0, 1.0);
+}
+
+// The density of medium `m` at `local`, its detail carved in (`Volume::coefficients`).
+fn medium_density(m: u32, local: vec3<f32>) -> f32 {
+    let density = field_at(m, 5u, local);
+    let detail = medium_word(m, 11u);
+    if detail == 0u {
+        return density;
+    }
+    return detail_carve(detail, density, local);
 }
 
 // ---- black bodies (craft-render-core::spectrum) ----------------------------------------------
@@ -319,6 +417,7 @@ struct Tracked {
     t: f32,
     anisotropy: f32,
     albedo: vec3<f32>,
+    object: u32, // the object the medium stands for (light linking), or NO_HIT
 }
 
 // Follow the ray from `o` along `d` through the media up to `limit` (`medium::track`): `beta` is
@@ -343,7 +442,7 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
         }
     }
     if !found {
-        return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0));
+        return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
     }
     // Media may overlap: their collisions are independent, so the nearest pending one comes next.
     for (var n = 0u; n < MAX_TRACK_STEPS; n++) {
@@ -356,11 +455,11 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
             }
         }
         if !(t < INF) {
-            return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0));
+            return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
         }
         let m = nearest;
         let local = m_streams[m].origin + m_streams[m].dir * t;
-        let density = field_at(m, 5u, local);
+        let density = medium_density(m, local);
         let absorb = medium_row(m, 3u).xyz * density;
         let scatter = medium_row(m, 4u).xyz * density;
         let rate = m_streams[m].rate;
@@ -375,20 +474,20 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
         let sum = ws + wn;
         if !(sum > 0.0) {
             *beta = vec3<f32>(0.0);
-            return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0));
+            return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
         }
         if rng_next() * sum < ws {
             *beta *= scatter * (sum / (ws * rate));
             let total = absorb + scatter;
             let albedo = select(vec3<f32>(0.0), scatter / max(total, vec3<f32>(1e-30)), total > vec3<f32>(0.0));
-            return Tracked(TRACK_SCATTER, t, medium_row(m, 3u).w, albedo);
+            return Tracked(TRACK_SCATTER, t, medium_row(m, 3u).w, albedo, medium_word(m, 12u));
         }
         *beta *= unseen * (sum / (wn * rate));
         let later = advance(m);
         pending[m] = select(INF, later, later >= 0.0);
     }
     *beta = vec3<f32>(0.0);
-    return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0));
+    return Tracked(TRACK_ABSORBED, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
 }
 
 // The share of light, by channel, that the media let through from `o` along `d` over `distance`
@@ -402,7 +501,7 @@ fn transmittance(o: vec3<f32>, d: vec3<f32>, distance: f32) -> vec3<f32> {
         if !s.live {
             continue;
         }
-        if medium_word(m, 5u) == 0u {
+        if medium_word(m, 5u) == 0u && medium_word(m, 11u) == 0u {
             // Beer–Lambert law.
             let density = bitcast<f32>(medium_word(m, 6u));
             let depth = (medium_row(m, 3u).xyz + medium_row(m, 4u).xyz) * (density * (s.end - s.t));
@@ -423,7 +522,7 @@ fn transmittance(o: vec3<f32>, d: vec3<f32>, distance: f32) -> vec3<f32> {
                 return vec3<f32>(0.0);
             }
             let local = m_streams[m].origin + m_streams[m].dir * t;
-            let density = field_at(m, 5u, local);
+            let density = medium_density(m, local);
             let extinction = (medium_row(m, 3u).xyz + medium_row(m, 4u).xyz) * density;
             through *= max(vec3<f32>(1.0) - extinction / m_streams[m].rate, vec3<f32>(0.0));
             let most = max3(through);
@@ -492,14 +591,14 @@ struct MediumStep {
     pdf: f32,
 }
 
-fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32) -> MediumStep {
+fn medium_step(p: vec3<f32>, dir: vec3<f32>, g: f32, object: u32) -> MediumStep {
     var direct = vec3<f32>(0.0);
     var info = NO_INFO;
     if params.strategy != 2u && params.light_count > 0u {
         let pick = next1();
         let u = next2();
         let ls = sample_light(p, pick, u);
-        if ls.pdf > 0.0 {
+        if ls.pdf > 0.0 && reaches(light_info(ls.entry), object) {
             let f = phase_hg(dot(dir, ls.wi), g);
             if f > 0.0 && !occluded_from_point(p, ls.wi, ls.distance) {
                 var weight = 1.0;

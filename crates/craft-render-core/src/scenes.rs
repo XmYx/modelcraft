@@ -359,6 +359,7 @@ pub fn campfire(resolution: u32) -> Result<Scene, SceneError> {
         flame,
         temperature: Some(temperature),
         blackbody_reference: 1700.0,
+        detail: None,
     })?;
     // The smoke: dark, and scattering a little more blue than red as fine soot does.
     b.add_medium(&Medium {

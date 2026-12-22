@@ -25,9 +25,6 @@ pub use modelcraft_sim::smoke::{COLD_K, HOT_RISE_K};
 /// brightness falls far faster than temperature).
 pub const REFERENCE_K: f32 = COLD_K + HOT_RISE_K;
 
-/// How much of white smoke's extinction is absorption (the rest scatters).
-pub const WHITE_SMOKE_ABSORPTION: f32 = 0.15;
-
 fn smoke_color(settings: &SmokeSettings) -> Vec3 {
     // Channel by channel: a channel that is not a number scatters everything, as white smoke.
     Vec3::from(settings.smoke_color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 }))
@@ -42,7 +39,7 @@ pub fn scattering(settings: &SmokeSettings) -> Vec3 {
 /// Light absorbed per metre at one unit of smoke: whatever the colour does not scatter of the
 /// same total, so a smoke's colour changes how dark it is, not how thick.
 pub fn absorption(settings: &SmokeSettings) -> Vec3 {
-    let total = settings.render_density * (1.0 + WHITE_SMOKE_ABSORPTION);
+    let total = settings.render_density * (1.0 + settings.smoke_absorption.max(0.0));
     (Vec3::splat(total) - scattering(settings)).max(Vec3::ZERO)
 }
 
@@ -65,12 +62,14 @@ pub fn smoke_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
             let values: Vec<f32> = cells.iter().map(|c| pick(*c)).map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }).collect();
             Grid::from_dense(dims, &values).ok().map(Arc::new)
         };
-        let (Some(smoke), Some(flame), Some(kelvin)) = (channel(&|c| c.x), channel(&|c| c.z), channel(&|c| COLD_K + HOT_RISE_K * c.y.clamp(0.0, 1.0))) else {
+        let (Some(smoke), Some(flame)) = (channel(&|c| c.x), channel(&|c| c.z)) else {
             log::warn!("{}: its smoke grid is too large to render", o.name);
             continue;
         };
         let size = Vec3::new(dims[0] as f32, dims[1] as f32, dims[2] as f32) * grid.cell;
         let glows = flame.max() > 0.0;
+        // Only a glow has a use for the temperature, which no empty block of the grid lacks.
+        let kelvin = if glows { channel(&|c| COLD_K + HOT_RISE_K * c.y.clamp(0.0, 1.0)) } else { None };
         let medium = Medium {
             placement: Mat4::from_translation(grid.origin) * Mat4::from_scale(size),
             density: Field::Grid(smoke),
@@ -79,8 +78,9 @@ pub fn smoke_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
             anisotropy: settings.anisotropy.clamp(-0.95, 0.95),
             emission: if glows { Vec3::splat(settings.glow) } else { Vec3::ZERO },
             flame: if glows { Field::Grid(flame) } else { Field::Uniform(0.0) },
-            temperature: glows.then_some(Field::Grid(kelvin)),
+            temperature: kelvin.map(Field::Grid),
             blackbody_reference: if glows { REFERENCE_K } else { 0.0 },
+            detail: settings.detail.and_then(|d| crate::volume_media::detail_medium(d, grid.origin, size)),
         };
         out.push((o.id, medium));
     }
@@ -102,6 +102,9 @@ mod tests {
         assert!(s.x < 20.0 * 0.31 && s.z < s.x, "{s:?}");
         assert!(a.cmpgt(absorption(&white)).all(), "{a:?}");
         assert!(((s + a) - Vec3::splat(23.0)).abs().max_element() < 1e-4);
+        // Smoke that absorbs nothing beyond its colour, as thick cloud seen in daylight.
+        let cloud = SmokeSettings { render_density: 10.0, smoke_color: [0.9, 0.8, 0.5], smoke_absorption: 0.0, ..SmokeSettings::default() };
+        assert!((absorption(&cloud) - Vec3::new(1.0, 2.0, 5.0)).length() < 1e-4, "{:?}", absorption(&cloud));
         // Out-of-range colours are kept to what light can do.
         let wild = SmokeSettings { smoke_color: [f32::NAN, 7.0, -1.0], ..SmokeSettings::default() };
         assert_eq!(scattering(&wild) / wild.render_density, Vec3::new(1.0, 1.0, 0.0));

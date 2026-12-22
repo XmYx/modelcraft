@@ -505,3 +505,29 @@ fn the_fire_and_mist_scenes_build_and_light_up() {
     assert!(under[0] > 1.5 * beside[0], "{under:?} {beside:?}");
     assert!(crate::scenes::by_name("campfire").unwrap().is_ok());
 }
+
+/// Light links name a medium like any object: a light that leaves it out gives it nothing, whether
+/// the path aims at the light or finds it, and one that names it lights it as an unlinked one does.
+#[test]
+fn light_links_reach_a_medium_that_is_an_object() {
+    use crate::scene::{Light, LightLink};
+    let ball = Medium { scattering: Vec3::splat(4.0), ..Medium::in_box(Vec3::splat(-1.0), Vec3::splat(1.0)) };
+    let picture = |link: fn(u32) -> LightLink, strategy: Strategy| {
+        let mut b = SceneBuilder::new();
+        let object = b.add_medium_object(&ball).unwrap();
+        let (tag, capped) = b.light_tag("", &link(object));
+        assert!(capped.is_empty());
+        b.add_tagged_light(Light::Sun { direction: Vec3::new(1.0, 1.0, 1.0).normalize(), irradiance: Vec3::splat(3.0), angular_radius: 0.5 }, tag).unwrap();
+        b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 6.0), target: Vec3::ZERO, fov_y: 20f32.to_radians(), ..Camera::default() });
+        let integrator = IntegratorSettings { strategy, ..IntegratorSettings::default() };
+        let settings = RenderSettings { width: 16, height: 16, integrator, ..RenderSettings::default() };
+        mean_rgb(&render_image(Arc::new(b.build()), settings, 32).unwrap().mean())[1]
+    };
+    for strategy in [Strategy::Mis, Strategy::BsdfOnly] {
+        let all = picture(|_| LightLink::All, strategy);
+        assert!(all > 0.01, "{all}");
+        assert_eq!(picture(|o| LightLink::Include(vec![o]), strategy), all, "named: the same light");
+        assert_eq!(picture(|o| LightLink::Exclude(vec![o]), strategy), 0.0, "left out: none");
+        assert_eq!(picture(|_| LightLink::Include(vec![]), strategy), 0.0, "not named: none");
+    }
+}

@@ -96,6 +96,11 @@ fn to_previous(options: &ExportOptions, id: ObjectId, now: Mat4) -> Option<Mat4>
 /// Moments of the shutter at which object placements are read; each object keeps the fewest of
 /// them (2, 3 or all 5) that follow its path closely enough.
 const SHUTTER_SAMPLES: usize = 5;
+
+/// Width of the picture a physical sky light is baked into (half as tall). The picture is read
+/// pixel by pixel, the same on the CPU and the GPU and matching how it is sampled; at this width a
+/// pixel spans 0.35°, so a wide lens aimed at the sky shows no steps.
+pub const SKY_LIGHT_WIDTH: u32 = 1024;
 /// The key subsets tried, fewest first.
 const KEY_SETS: [&[usize]; 3] = [&[0, 4], &[0, 2, 4], &[0, 1, 2, 3, 4]];
 
@@ -384,8 +389,6 @@ fn apply_linked_v2(bytes: &[u8], builder: &mut SceneBuilder, material: &mut Trac
 
 /// Largest picture file a graph's image node reads.
 const MAX_GRAPH_IMAGE_BYTES: u64 = 256 << 20;
-/// Side of the maps a material graph is evaluated into for a render.
-pub const GRAPH_MAP_SIZE: u32 = 512;
 
 /// Reads the pictures a material graph's image nodes name, once each, as linear colour.
 #[derive(Default)]
@@ -528,24 +531,30 @@ pub(crate) fn graph_image(map: &modelcraft_matgraph::Map) -> Option<Image> {
 /// map in the engine, so a linked emission is its mean colour. A graph that cannot be compiled is
 /// reported and the flat material renders.
 fn apply_graph(graph: &modelcraft_matgraph::Graph, read_files: bool, builder: &mut SceneBuilder, material: &mut TraceMaterial) -> Result<(), String> {
-    let compiled = compile_graph(graph, GRAPH_MAP_SIZE, read_files).map_err(|e| e.to_string())?;
+    let compiled = compile_graph(graph, graph.map_side(), read_files).map_err(|e| e.to_string())?;
     material.base_color = Vec3::from_array(compiled.flat_base_color);
     material.base_metalness = compiled.flat_metallic;
     material.specular_roughness = compiled.flat_roughness;
     let mut emission = Vec3::from_array(compiled.flat_emission);
-    if let Some(id) = compiled.base_color.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    // Objects that share a graph share its maps: one texture per map, not one per object.
+    let key = graph_key(graph, graph.map_side(), read_files);
+    let mut map = |slot: u64, m: &Option<modelcraft_matgraph::Map>| {
+        let m = m.as_ref()?;
+        builder.add_texture_keyed(key ^ slot.wrapping_mul(0x9E37_79B9_7F4A_7C15), || graph_image(m))
+    };
+    if let Some(id) = map(1, &compiled.base_color) {
         material.base_color_texture = Some(id);
         material.base_color = Vec3::ONE;
     }
-    if let Some(id) = compiled.metallic.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(2, &compiled.metallic) {
         material.metalness_texture = Some(id);
         material.base_metalness = 1.0;
     }
-    if let Some(id) = compiled.roughness.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(3, &compiled.roughness) {
         material.roughness_texture = Some(id);
         material.specular_roughness = 1.0;
     }
-    if let Some(id) = compiled.normal.as_ref().and_then(graph_image).and_then(|i| builder.add_texture(i).ok()) {
+    if let Some(id) = map(4, &compiled.normal) {
         material.normal_texture = Some(id);
     }
     if let Some(map) = &compiled.emission {
@@ -1031,8 +1040,9 @@ pub fn export_builder_report(
     // draws as small cubes.
     let mut as_media = std::collections::HashSet::new();
     for (id, medium) in crate::smoke_media::smoke_media(scene) {
-        match b.add_medium(&medium) {
-            Ok(_) => {
+        match b.add_medium_object(&medium) {
+            Ok(object) => {
+                objects.entry(id).or_default().push(object);
                 as_media.insert(id);
             }
             Err(e) => log::warn!("{}: its smoke cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
@@ -1040,8 +1050,9 @@ pub fn export_builder_report(
     }
     // Fog volume objects: their voxels as media, the same sparse blocks the smoke uses.
     for (id, medium) in crate::volume_media::volume_media(scene) {
-        if let Err(e) = b.add_medium(&medium) {
-            log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str()));
+        match b.add_medium_object(&medium) {
+            Ok(object) => objects.entry(id).or_default().push(object),
+            Err(e) => log::warn!("{}: its fog cannot be rendered as a volume: {e}", scene.get(id).map_or("?", |o| o.name.as_str())),
         }
     }
     // The scene's air: one medium over everything the picture can see (the scene's objects and
@@ -1247,10 +1258,35 @@ fn scaled(image: &Image, power: Vec3) -> Image {
 const AREA_SEGMENTS: u32 = 64;
 
 /// A light object's link and group for the renderer: its listed scene objects become the render
-/// objects they were exported as (objects that render nothing drop out). Over the engine's caps
-/// the link or group is dropped with a warning.
-fn light_tag(b: &mut SceneBuilder, name: &str, light: &LightData, objects: &std::collections::HashMap<ObjectId, Vec<u32>>) -> craft_render_core::LightTag {
-    let listed = || light.link_objects.iter().filter_map(|o| objects.get(o)).flatten().copied().collect::<Vec<u32>>();
+/// objects they were exported as (objects that render nothing drop out); a listed group stands
+/// for everything inside it, however deep. Over the engine's caps the link or group is dropped
+/// with a warning.
+fn light_tag(
+    b: &mut SceneBuilder,
+    scene: &Scene,
+    name: &str,
+    light: &LightData,
+    objects: &std::collections::HashMap<ObjectId, Vec<u32>>,
+) -> craft_render_core::LightTag {
+    let listed = || {
+        let wanted: std::collections::HashSet<ObjectId> = light.link_objects.iter().copied().collect();
+        // An object is listed when it or one of its parents is (the walk up stops at a cycle's
+        // length, which a scene never has, so a broken parent chain cannot hang the export).
+        let in_list = |id: ObjectId| {
+            let mut at = Some(id);
+            for _ in 0..=objects.len().max(64) {
+                let Some(here) = at else { return false };
+                if wanted.contains(&here) {
+                    return true;
+                }
+                at = scene.get(here).and_then(|o| o.parent);
+            }
+            false
+        };
+        let mut out: Vec<u32> = objects.iter().filter(|(id, _)| in_list(**id)).flat_map(|(_, r)| r.iter().copied()).collect();
+        out.sort_unstable();
+        out
+    };
     let link = match light.link {
         LinkMode::All => LightLink::All,
         LinkMode::Include => LightLink::Include(listed()),
@@ -1284,7 +1320,7 @@ fn add_scene_lights(
         let Some(object) = scene.get(*id) else { continue };
         let ObjectKind::Light { light } = &object.kind else { continue };
         let light = light.sanitized();
-        let tag = light_tag(b, &object.name, &light, objects);
+        let tag = light_tag(b, scene, &object.name, &light, objects);
         let power = light.power();
         let world = scene.world_matrix(*id);
         let place = Placement::of(world);
@@ -1325,8 +1361,11 @@ fn add_scene_lights(
                 // The sun comes from where the object's arrow points away from.
                 let sky = Sky { sun_direction: -place.forward, haze: light.haze, intensity: light.intensity };
                 let tint = Vec3::from_array(light.color);
-                b.set_environment_map(scaled(&sky.bake(256), tint), 0.0);
-                b.set_environment_tag(tag);
+                b.set_environment_map(scaled(&sky.bake(SKY_LIGHT_WIDTH), tint), 0.0);
+                // Linked for its sun only: the glow reaches everything (same group).
+                let glow =
+                    if light.link_sun_only { light_tag(b, scene, &object.name, &LightData { link: LinkMode::All, ..light.clone() }, objects) } else { tag };
+                b.set_environment_tag(glow);
                 if let Some(craft_render_core::Light::Sun { direction, irradiance, angular_radius }) = sky.sun_light() {
                     b.add_tagged_light(TraceLight::Sun { direction, irradiance: irradiance * tint, angular_radius }, tag)?;
                 }
@@ -1712,11 +1751,13 @@ mod tests {
         assert!((Vec3::from(b.max) - Vec3::new(1.0, 1.5, 0.5)).length() < 1e-5, "{b:?}");
         let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
         assert!(m.emission.x > 0.0 && m.temperature.is_some(), "the fire glows by its heat");
+        assert!(m.detail.is_none());
         assert_eq!(m.anisotropy, modelcraft_sim::smoke::DEFAULT_SMOKE_ANISOTROPY, "smoke scatters a little forward by default");
         // Sooty smoke that scatters on: the medium follows the settings.
         let mut sooty = SmokeSettings::fire();
         sooty.smoke_color = [0.2, 0.18, 0.15];
         sooty.anisotropy = 0.6;
+        sooty.detail = Some(modelcraft_sim::VolumeDetail { amount: 0.5, size: 0.25, ..Default::default() });
         let ObjectKind::Sim { sim } = &s.get(id).unwrap().kind else { panic!("the fire is a simulation") };
         let mut sim = (**sim).clone();
         sim.kind = SimKind::Smoke(sooty);
@@ -1724,6 +1765,8 @@ mod tests {
         let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
         assert_eq!(m.anisotropy, 0.6);
         assert!(m.absorption.x > m.scattering.x && m.scattering.z < m.scattering.x, "{:?} {:?}", m.absorption, m.scattering);
+        // Render detail is laid out in metres across its box.
+        assert!((m.detail.unwrap().cells - Vec3::new(8.0, 6.0, 4.0)).length() < 1e-4, "{:?}", m.detail);
         // Hidden, or not baked, it is gone.
         s.edit(id).unwrap().visible = false;
         assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty());
@@ -2078,6 +2121,91 @@ mod tests {
         assert!(unlinked > 0.0, "unlinked, the key lights the clones the camera sees");
     }
 
+    /// A physical sky linked for its sun only keeps the sun off the listed objects while its
+    /// glow still reaches them; linked as a whole it keeps both off.
+    #[test]
+    fn a_sky_linked_for_its_sun_only_still_lights_with_its_glow() {
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut s = Scene::new();
+        let floor = s
+            .add(
+                "Floor",
+                ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Plane { width: 4.0, depth: 4.0, segments: 1 } }, steps: vec![] },
+                None,
+            )
+            .unwrap();
+        let sky = s
+            .add(
+                "Sky",
+                ObjectKind::Light {
+                    light: LightData { link: LinkMode::Exclude, link_objects: vec![floor], link_sun_only: true, ..LightData::of(LightKind::Sky) },
+                },
+                None,
+            )
+            .unwrap();
+        // The sun above the horizon, so the sky has one.
+        s.edit(sky).unwrap().transform.rotation = glam::Quat::from_rotation_x(-0.8);
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let reached = |s: &Scene| {
+            let t = export_scene(s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert!(t.lights.has_environment());
+            assert_eq!(t.lights.analytic_tags.len(), 1, "the sky's sun");
+            let o = Some(t.tri_object[0]);
+            (t.reaches(t.lights.env_tag, o), t.reaches(t.lights.analytic_tags[0], o))
+        };
+        assert_eq!(reached(&s), (true, false), "the glow reaches the floor, the sun does not");
+        if let ObjectKind::Light { light } = &mut s.edit(sky).unwrap().kind {
+            light.link_sun_only = false;
+        }
+        assert_eq!(reached(&s), (false, false), "linked as a whole, neither does");
+    }
+
+    /// A light linked to a group reaches (or, excluding, skips) everything inside it, groups
+    /// inside groups too, and nothing outside it.
+    #[test]
+    fn a_light_linked_to_a_group_reaches_everything_inside_it() {
+        use modelcraft_scene::stage::{LightData, LightKind, LinkMode};
+        let mut s = Scene::new();
+        let cube = |s: &mut Scene, name: &str, x: f32, parent: Option<ObjectId>| {
+            let id = s
+                .add(
+                    name,
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Cube { size: Vec3::splat(0.5), segments: 1 } }, steps: vec![] },
+                    parent,
+                )
+                .unwrap();
+            s.edit(id).unwrap().transform.translation = Vec3::new(x, 0.0, 0.0);
+            id
+        };
+        let ground = s.add("Ground", ObjectKind::Group, None).unwrap();
+        let rubble = s.add("Rubble", ObjectKind::Group, Some(ground)).unwrap();
+        cube(&mut s, "Bed", 0.0, Some(ground));
+        cube(&mut s, "Stone", 1.0, Some(rubble));
+        cube(&mut s, "Cloud", 3.0, None);
+        let lamp = s
+            .add(
+                "Lamp",
+                ObjectKind::Light { light: LightData { link: LinkMode::Include, link_objects: vec![ground], ..LightData::of(LightKind::Point) } },
+                None,
+            )
+            .unwrap();
+        let options = ExportOptions { ground: false, aspect: 1.0, ..ExportOptions::default() };
+        let kept_from = |s: &Scene| {
+            let t = export_scene(s, &mut Evaluator::new(), &Camera::default(), &options).unwrap();
+            assert_eq!(t.links.object_mask.len(), 3, "a mask for each cube");
+            t.links.object_mask.iter().filter(|m| **m & 1 == 1).count()
+        };
+        assert_eq!(kept_from(&s), 1, "including the group lights its two cubes, the nested one too, and not the third");
+        if let ObjectKind::Light { light } = &mut s.edit(lamp).unwrap().kind {
+            light.link = LinkMode::Exclude;
+        }
+        assert_eq!(kept_from(&s), 2, "excluding the group keeps the light from both its cubes");
+        if let ObjectKind::Light { light } = &mut s.edit(lamp).unwrap().kind {
+            light.link_objects = vec![rubble];
+        }
+        assert_eq!(kept_from(&s), 1, "excluding the inner group keeps it only from the stone");
+    }
+
     #[test]
     fn disk_and_sphere_area_lights_match_their_closed_forms() {
         use modelcraft_scene::Transform;
@@ -2181,6 +2309,8 @@ mod tests {
         s.set_frame(0.0);
         let noon = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
         assert!(noon.lights.env_map.is_some(), "the sky lights the scene");
+        // Fine enough that a wide lens looking at the sky sees no steps between its pixels.
+        assert_eq!(noon.lights.env_map.as_ref().map(|m| m.image.width()), Some(SKY_LIGHT_WIDTH));
         let [craft_render_core::Light::Sun { direction, irradiance, .. }] = noon.lights.analytic.as_slice() else {
             panic!("one sun: {:?}", noon.lights.analytic)
         };
@@ -2237,6 +2367,41 @@ mod tests {
         }
         s.edit(id).unwrap().material = Material { graph: Some(Arc::new(graph)), ..Material::default() };
         s
+    }
+
+    /// Hundreds of sleepers painted with one graph upload its maps once: a texture per map, not
+    /// per object, so the scene stays within the GPU's texture memory.
+    #[test]
+    fn objects_that_share_a_graph_share_its_maps() {
+        let mut s = graph_sphere(true);
+        let ball = s.objects()[0].id;
+        let material = s.get(ball).unwrap().material.clone();
+        for n in 0..40 {
+            let id = s
+                .add(
+                    format!("Ball {n}"),
+                    ObjectKind::Mesh { source: Source::Primitive { primitive: Primitive::Sphere { radius: 0.5, segments: 8, rings: 4 } }, steps: vec![] },
+                    None,
+                )
+                .unwrap();
+            s.edit(id).unwrap().material = material.clone();
+        }
+        let mut eval = Evaluator::new();
+        let options = ExportOptions { ground: false, ..ExportOptions::default() };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.textures.len(), 1, "41 objects, one roughness map");
+        let reading: Vec<_> = t.materials.iter().filter_map(|m| m.roughness_texture).collect();
+        assert!(reading.len() >= 41 && reading.iter().all(|&id| id == 0), "every ball reads the shared map: {reading:?}");
+        // A different graph still gets maps of its own.
+        let mut other = (*material.graph.clone().unwrap()).clone();
+        other.nodes.iter_mut().for_each(|n| {
+            if let modelcraft_matgraph::NodeKind::Noise { seed, .. } = &mut n.kind {
+                *seed = 9;
+            }
+        });
+        s.edit(ball).unwrap().material = Material { graph: Some(Arc::new(other)), ..material };
+        let t = export_scene(&s, &mut eval, &Camera::default(), &options).unwrap();
+        assert_eq!(t.textures.len(), 2);
     }
 
     #[test]
@@ -2301,9 +2466,9 @@ mod tests {
                 g
             })
             .collect();
-        let first: Vec<_> = graphs.iter().map(|g| compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()).collect();
+        let first: Vec<_> = graphs.iter().map(|g| compile_graph(g, g.map_side(), false).unwrap()).collect();
         for (g, f) in graphs.iter().zip(&first) {
-            assert!(Arc::ptr_eq(f, &compile_graph(g, GRAPH_MAP_SIZE, false).unwrap()), "the second frame reuses every graph");
+            assert!(Arc::ptr_eq(f, &compile_graph(g, g.map_side(), false).unwrap()), "the second frame reuses every graph");
         }
     }
 

@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use egui::{Key, RichText};
 use modelcraft_engine::Command;
-use modelcraft_engine::scene::matgraph::{Blend, Graph, GraphError, MAX_NODES, MathOp, NodeId, NodeKind};
+use modelcraft_engine::scene::matgraph::{Blend, Graph, GraphError, MAP_SIZES, MAX_NODES, MathOp, NodeId, NodeKind};
 use modelcraft_engine::scene::{Material, MaterialPreset, ObjectId, ObjectKind};
 use modelcraft_render::trace::FileImages;
 
@@ -558,6 +558,19 @@ fn actions_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     let r = ui.menu_button(tl!("Material actions"), |ui| {
         for a in [MatAction::CopyToSelection, MatAction::RemoveGraph] {
             crate::panels::action_button(app, ui, crate::actions::Action::Material(a));
+        }
+        let current = app.active().and_then(|id| app.doc.scene.get(id).and_then(|o| o.material.graph.clone()).map(|g| (id, g)));
+        if let Some((id, graph)) = current {
+            ui.separator();
+            // Large surfaces seen up close show the texels of a small map.
+            for side in MAP_SIZES {
+                let r = ui.radio(graph.map_side() == side, crate::tlf!("Render maps: {side} texels", side = side));
+                if r.clicked() && graph.map_side() != side {
+                    let mut next = (*graph).clone();
+                    next.map_size = side;
+                    set_graph(app, id, Some(next));
+                }
+            }
         }
     });
     set_name(ui, &r.response, tl!("Material actions"));

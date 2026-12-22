@@ -20,6 +20,7 @@
 //! - [`smooth`]: a Gaussian (`1 2 1` / 4) or mean (`1 1 1` / 3) filter along each axis in turn.
 //! - [`offset`]: dilate or erode a signed distance by a distance (within its band).
 //! - [`noise`]: fractal value noise added to a signed distance or multiplied into fog.
+//! - [`billow`]: a signed distance grown into billows of gradient noise and turned into fog.
 //! - [`to_mesh`]: the iso-surface, meshed by marching tetrahedra ([`crate::implicit::surface_nets`]),
 //!   optionally reduced where it is flat ([`crate::decimate`]).
 //! - [`resample`] and [`convert`]: another voxel size, the other kind.
@@ -488,7 +489,14 @@ pub fn combine(a: &SparseGrid, b: &SparseGrid, b_to_a: Mat4, op: Blend, smooth: 
                     let v = match a.class {
                         GridClass::Sdf => {
                             let vb = vb * scale;
+                            // At the band's edge a distance is only known to be "far": the smooth
+                            // join of two such values must stay far, or empty space fills with
+                            // leaves just under the band and each join grows the volume.
+                            let (out_a, out_b) = (va >= a.background, vb >= b.background * scale);
                             match op {
+                                Blend::Union if out_a && out_b => a.background,
+                                Blend::Subtract if out_a => a.background,
+                                Blend::Intersect if out_a || out_b => a.background,
                                 Blend::Union => smooth_min(va, vb, k),
                                 Blend::Subtract => -smooth_min(-va, vb, k),
                                 Blend::Intersect => -smooth_min(-va, -vb, k),
@@ -573,6 +581,87 @@ pub fn noise(g: &SparseGrid, amplitude: f32, frequency: f32, octaves: u32, seed:
             GridClass::Fog => v * (1.0 + amplitude * n).max(0.0),
         }
     })
+}
+
+/// How [`billow`] grows a surface into a billowing cloud.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Billow {
+    /// Tallest billow, in object units (less than the band less the edge).
+    pub amplitude: f32,
+    /// Cycles of the largest billows per object unit.
+    pub frequency: f32,
+    /// Sizes of billow on billow (1..[`crate::gradient_noise::MAX_OCTAVES`]).
+    pub octaves: u32,
+    /// How strong each smaller size is against the one above it (0..1).
+    pub roughness: f32,
+    /// Width of the soft edge where the density falls from 1 to 0, in object units (at least a
+    /// voxel).
+    pub edge: f32,
+    pub seed: u32,
+}
+
+impl Default for Billow {
+    fn default() -> Self {
+        Billow { amplitude: 1.0, frequency: 1.0, octaves: 5, roughness: 0.5, edge: 0.0, seed: 0 }
+    }
+}
+
+/// A signed distance grown outwards into billows and turned into fog: a cloud, as smoke from a
+/// fire or an explosion piles up. Each voxel's distance `d` is lowered by `amplitude × b`, where
+/// `b` (0..1) is billow noise ([`crate::gradient_noise::billow`]) read where the voxel's nearest
+/// point of the surface is (`p − n d`, with `n` the distance's gradient), so a billow rises
+/// straight out of the surface and never folds over itself; the finer octaves are read
+/// progressively nearer the voxel itself, so small billows sit on the big ones in every direction.
+/// The density is 1 inside the grown surface and falls to 0 over `edge` across it. The result
+/// covers the stored band of the distance, which must be wider than `amplitude + edge`.
+pub fn billow(g: &SparseGrid, b: &Billow) -> Result<SparseGrid, OpError> {
+    if g.class != GridClass::Sdf {
+        return Err(OpError::Invalid("billows grow from a signed-distance volume; make one from a mesh with mode sdf".into()));
+    }
+    if ![b.amplitude, b.frequency, b.roughness, b.edge].iter().all(|v| v.is_finite()) {
+        return Err(OpError::Invalid("the billow settings must be numbers".into()));
+    }
+    let amplitude = b.amplitude.max(0.0);
+    let edge = b.edge.max(g.voxel);
+    let frequency = if b.frequency > 0.0 { b.frequency.min(1e6) } else { 1.0 };
+    let room = g.background - 0.5 * g.voxel;
+    if amplitude + edge > room {
+        return Err(OpError::Invalid(format!(
+            "the billows ({amplitude:.4}) and their edge ({edge:.4}) must fit in the band less half a voxel ({room:.4}); make the volume with a wider band or use smaller billows"
+        )));
+    }
+    let octaves = b.octaves.clamp(1, crate::gradient_noise::MAX_OCTAVES);
+    let last = (octaves.max(2) - 1) as f32;
+    let out = SparseGrid::new(GridClass::Fog, g.voxel, g.origin, 0.0)?;
+    let mut leaves: BTreeMap<[i32; 3], Leaf> = BTreeMap::new();
+    for key in g.leaves.keys() {
+        let mut leaf: Leaf = Box::new([0.0; LEAF_VOXELS]);
+        for z in 0..LEAF {
+            for y in 0..LEAF {
+                for x in 0..LEAF {
+                    let idx = [key[0] * LEAF + x, key[1] * LEAF + y, key[2] * LEAF + z];
+                    let d = g.get(idx[0], idx[1], idx[2]);
+                    let density = if d < -edge {
+                        1.0
+                    } else if d >= g.background {
+                        0.0
+                    } else {
+                        let at = |dx: i32, dy: i32, dz: i32| g.get(idx[0] + dx, idx[1] + dy, idx[2] + dz);
+                        let grad = Vec3::new(at(1, 0, 0) - at(-1, 0, 0), at(0, 1, 0) - at(0, -1, 0), at(0, 0, 1) - at(0, 0, -1));
+                        let p = g.local(idx);
+                        let surface = grad.try_normalize().map_or(p, |n| p - n * d);
+                        let n = crate::gradient_noise::billow(octaves, b.roughness, b.seed, |o| surface.lerp(p, o as f32 / last) * frequency);
+                        (0.5 - (d - amplitude * n) / edge).clamp(0.0, 1.0)
+                    };
+                    leaf[slot(x as usize, y as usize, z as usize)] = density;
+                }
+            }
+        }
+        if !is_background(GridClass::Fog, 0.0, &leaf) {
+            leaves.insert(*key, leaf);
+        }
+    }
+    Ok(out.with_leaves(leaves))
 }
 
 /// The volume on voxels of another size (trilinear resampling; a signed distance keeps the width

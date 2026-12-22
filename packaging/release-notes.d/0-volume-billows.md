@@ -1,0 +1,10 @@
+- Volume Billows: grow a signed-distance volume (spheres joined smoothly, say) into a billowing smoke cloud: `volume billow` with amplitude, frequency, octaves, roughness and a soft edge, or Create ▸ Volumes ▸ Volume Billows.
+- Smooth volume unions no longer grow the volume with each join: long chains of smoothly joined balls stay within the voxel limit.
+- The physical sky light is baked finer, so skies seen through a wide lens are smooth instead of stepped.
+- Many objects painted with the same material graph now share its textures, so large scenes (a railway's sleepers, a field of planks) render on the GPU instead of running out of texture memory.
+- Formulas have a smooth `noise(x, y, z)` function, so a formula deformer can bend a rail or a fence unevenly instead of in regular waves.
+- Light linking reaches everything inside a linked group, and a physical sky can link its sun alone (**Link the sun only**), keeping its soft glow on objects that should not get hard sun shadows.
+- Duplicating a rigged character (its group) now gives the copy its own working rig: its skin follows the copied skeleton and its IK limbs follow the copied goals, so a crowd can be posed one copy at a time.
+- Fog volumes have **Render detail**: fine billows, curls and strands carved in while the picture renders, on the CPU and the GPU, without more voxels.
+- A material graph can render at up to 2048 texels (**Material actions ▸ Render maps**), for sharp ground and walls seen up close.
+- Light links now work on fog volumes and smoke. A light set to light **only** some objects no longer lights smoke that is not in its list; add the smoke to the list to keep it lit.

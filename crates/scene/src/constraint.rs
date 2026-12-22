@@ -512,6 +512,45 @@ impl Constraints {
         Ok(id)
     }
 
+    /// Copy the constraints that drive a copied object, for a duplicate: `copies` maps each
+    /// copied object to its copy. Each copy drives the target's copy, and every goal, pole,
+    /// source, spline, up object or driver that was copied too is swapped for its copy (one that
+    /// was not is shared, like an IK goal outside the duplicated group). The authored transforms
+    /// come along. Returns the new constraints' ids; stops at the scene's cap.
+    pub fn duplicate_for(&mut self, copies: &HashMap<ObjectId, ObjectId>) -> Vec<u32> {
+        let swap = |id: ObjectId| copies.get(&id).copied().unwrap_or(id);
+        let originals: Vec<Constraint> = self.list.iter().filter(|c| copies.contains_key(&c.target)).cloned().collect();
+        let mut made = Vec::new();
+        for c in originals {
+            let mut kind = c.kind.clone();
+            if let Some(sources) = kind.sources_mut() {
+                sources.iter_mut().for_each(|s| s.object = swap(s.object));
+            }
+            match &mut kind {
+                ConstraintKind::Aim { up_object, .. } => *up_object = up_object.map(swap),
+                ConstraintKind::Ik { goal, pole, .. } => {
+                    *goal = swap(*goal);
+                    *pole = pole.map(swap);
+                }
+                ConstraintKind::SplineIk { spline, .. } | ConstraintKind::Path { spline, .. } => *spline = swap(*spline),
+                ConstraintKind::Driven { driver, .. } => *driver = swap(*driver),
+                _ => {}
+            }
+            let Ok(id) = self.add(&c.name, swap(c.target), kind) else { break };
+            if let Some(n) = self.get_mut(id) {
+                n.enabled = c.enabled;
+                n.weight = c.weight;
+            }
+            made.push(id);
+        }
+        for (old, new) in copies {
+            if let Some(t) = self.authored.get(old).copied() {
+                self.authored.insert(*new, t);
+            }
+        }
+        made
+    }
+
     pub fn remove(&mut self, id: u32) -> Option<Constraint> {
         let i = self.list.iter().position(|c| c.id == id)?;
         self.cache.key = None;

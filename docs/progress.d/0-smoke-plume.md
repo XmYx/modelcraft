@@ -1,0 +1,1 @@
+| 2026-12-22 | Simulated clouds: smoke on the GPU solver takes a `plume` in metres, seconds and kelvin (up to 512 cells a side, 32 million in all) with gas made at the source, octaves of turbulence, the source mesh's own shape, `smoke_absorption`, sub-cell render detail, and `keep_from` to keep only the last frames; the viewport draws grids too big for it in coarser blocks |

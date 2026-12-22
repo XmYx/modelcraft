@@ -206,6 +206,7 @@ fn burning_gas_expands_and_pushes_the_air_outward() {
         temperature: 1300.0,
         velocity: Vec3::ZERO,
         push: 0.0,
+        expansion: 0.0,
         flicker: 0.0,
     };
     let mut speeds = Vec::new();
