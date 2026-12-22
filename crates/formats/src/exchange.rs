@@ -571,6 +571,26 @@ mod tests {
     use super::*;
     use modelcraft_ops::primitives::Primitive;
 
+    /// The angle (radians) of the rotation taking `a` to `b`, accurate down to f32 rounding.
+    /// `Quat::angle_between` is `2 acos |a·b|`, whose f32 floor is about 7e-4 rad: one ulp under
+    /// 1.0 in the dot product already reads as 6.9e-4, so it cannot check a 1e-4 tolerance.
+    /// The half-angle form `4 atan2(|a - b|, |a + b|)` has no such floor.
+    fn rotation_gap(a: Quat, b: Quat) -> f32 {
+        let b = if a.dot(b) < 0.0 { -b } else { b };
+        4.0 * (a - b).length().atan2((a + b).length())
+    }
+
+    #[test]
+    fn rotation_gap_resolves_angles_below_the_acos_floor() {
+        let a = Quat::from_euler(glam::EulerRot::XYZ, 0.3, -0.7, 1.1);
+        assert_eq!(rotation_gap(a, a), 0.0);
+        assert!(rotation_gap(a, -a) < 1e-6, "q and -q are the same rotation");
+        for tiny in [2e-5_f32, 5e-5, 2e-4, 1e-3] {
+            let b = a * Quat::from_rotation_y(tiny);
+            assert!((rotation_gap(a, b) - tiny).abs() < 1e-5, "{tiny}: {}", rotation_gap(a, b));
+        }
+    }
+
     fn items() -> Vec<Item> {
         let cube = Arc::new(Primitive::Cube { size: Vec3::ONE, segments: 2 }.build().unwrap());
         let t = Transform { translation: Vec3::new(0.0, 1.0, 0.0), ..Default::default() };
@@ -634,7 +654,8 @@ mod tests {
                 assert!((m.uv(a) - src.uv(b)).length() < 1e-5, "uv of face {f}");
             }
         }
-        assert!(back[1].transform.rotation.angle_between(its[1].transform.rotation) < 1e-4, "{:?}", back[1].transform.rotation);
+        let (got, want) = (back[1].transform.rotation, its[1].transform.rotation);
+        assert!(rotation_gap(got, want) < 1e-4, "{got:?} vs {want:?}");
         assert!((back[1].transform.scale - its[1].transform.scale).length() < 1e-4);
         assert_eq!(back[1].material.base_color, [1.0, 0.0, 0.0, 1.0]);
     }
