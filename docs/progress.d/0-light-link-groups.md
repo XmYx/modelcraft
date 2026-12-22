@@ -1,0 +1,1 @@
+| 2026-12-20 | Light linking: a linked group reaches everything inside it, however deep (link a Foreground group, not its hundreds of stones); a physical sky's `link_sun_only` applies its link to the sun alone, so linked-off ground keeps the sky's glow without hard sun shadows (Properties ▸ Link the sun only) |
