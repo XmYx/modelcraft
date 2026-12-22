@@ -744,7 +744,10 @@ fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &m
         let mut solver = crate::sim_gas::GasBake::new(&s, &positions, &placed).map_err(sim_error)?;
         let grid = solver.grid();
         let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
-        let work: Work = Box::new(move |observer| Ok((vec![bake(&mut solver, &cfg, observer)?], Vec::new())));
+        let work: Work = Box::new(move |observer| {
+            let (gas, motion) = modelcraft_sim::bake_with_attributes(&mut solver, &cfg, observer)?;
+            Ok((vec![gas], vec![motion]))
+        });
         return Ok(BakeJob { target, timing, seed: sim.seed, sims: vec![target], work, world: None, grid: Some(grid) });
     }
     // Built here so a grid that is too large is an error before the bake starts.

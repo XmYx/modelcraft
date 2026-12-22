@@ -22,6 +22,8 @@ use crate::document::{Document, EngineError, MAX_IMPORT_BYTES};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
+// Settings are carried whole, as in `Command`; a command is made once per edit.
+#[allow(clippy::large_enum_variant)]
 pub enum SimCommand {
     /// Play the points of a `.mcpc` file on a mesh. The file must hold one position per vertex of
     /// the mesh. `start_frame` is the scene frame of the file's first sample (the file's own

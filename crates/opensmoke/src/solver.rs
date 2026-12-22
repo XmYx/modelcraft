@@ -381,7 +381,7 @@ impl GasSolver {
             wind: [s.wind[0], s.wind[1], s.wind[2], s.wind_drag],
             carry,
             limits: [s.fastest, 100.0, if s.sharp_advection { 1.0 } else { 0.0 }, s.still_air],
-            detail: [s.turbulence_octaves as f32, s.turbulence_gain, 0.0, 0.0],
+            detail: [s.turbulence_octaves as f32, s.turbulence_gain, s.source_heating, 0.0],
         }
     }
 

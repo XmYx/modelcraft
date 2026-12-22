@@ -47,11 +47,13 @@ pub struct FireSettings {
     pub soot: f32,
     /// How much hot soot glows above the burning zone (0: only burning gas glows).
     pub ember: f32,
+    /// How much the burning gas itself glows (0: only hot soot does).
+    pub burn_glow: f32,
 }
 
 impl Default for FireSettings {
     fn default() -> Self {
-        FireSettings { ignition: 700.0, burn_rate: 3.2, heat: 1750.0, hottest: 2100.0, expansion: 1.6, soot: 0.5, ember: 0.35 }
+        FireSettings { ignition: 700.0, burn_rate: 3.2, heat: 1750.0, hottest: 2100.0, expansion: 1.6, soot: 0.5, ember: 0.35, burn_glow: 1.0 }
     }
 }
 
@@ -70,6 +72,7 @@ impl FireSettings {
         self.expansion = fin(self.expansion, 0.0, 50.0, d.expansion);
         self.soot = fin(self.soot, 0.0, 50.0, d.soot);
         self.ember = fin(self.ember, 0.0, 10.0, d.ember);
+        self.burn_glow = fin(self.burn_glow, 0.0, 1.0, d.burn_glow);
     }
 
     /// Gas settings that suit a flame of these settings: strong lift, fast radiative cooling,
@@ -102,8 +105,8 @@ pub fn stage(settings: &FireSettings) -> Stage {
     let mut s = settings.clone();
     s.sanitize();
     let mut params = [0.0f32; 16];
-    // The order of `Fire` in fire.wgsl: burn, then products.
-    for (slot, value) in params.iter_mut().zip([s.ignition, s.burn_rate, s.heat, s.expansion, s.soot, s.hottest, 120.0, s.ember]) {
+    // The order of `Fire` in fire.wgsl: burn, products, then how much burning gas glows.
+    for (slot, value) in params.iter_mut().zip([s.ignition, s.burn_rate, s.heat, s.expansion, s.soot, s.hottest, 120.0, s.ember, s.burn_glow]) {
         *slot = value;
     }
     Stage { label: "fire".into(), source: compose_stage(include_str!("fire.wgsl")), entry: "fire_react".into(), params }

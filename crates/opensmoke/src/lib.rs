@@ -152,6 +152,9 @@ pub struct GasSettings {
     pub radiative_cooling: f32,
     /// The hottest the gas gets, kelvin.
     pub hottest: f32,
+    /// How fast the gas in a source warms toward the temperature the source holds, 1/s. A fast
+    /// jet leaves its nozzle within milliseconds and needs a high rate to leave it hot.
+    pub source_heating: f32,
     /// Wind (m/s) and how fast the gas takes it up (1/s; 0 for no wind).
     pub wind: [f32; 3],
     pub wind_drag: f32,
@@ -188,6 +191,7 @@ impl Default for GasSettings {
             cooling: 0.35,
             radiative_cooling: 3000.0,
             hottest: 2200.0,
+            source_heating: 20.0,
             wind: [0.0; 3],
             wind_drag: 0.0,
             still_air: 1.5,
@@ -222,6 +226,7 @@ impl GasSettings {
         self.cooling = fin(self.cooling, 0.0, 100.0, d.cooling);
         self.radiative_cooling = fin(self.radiative_cooling, 0.0, 1e6, d.radiative_cooling);
         self.hottest = fin(self.hottest, self.ambient + 1.0, 10_000.0, d.hottest.max(self.ambient + 1.0));
+        self.source_heating = fin(self.source_heating, 0.0, 1000.0, d.source_heating);
         for (w, dw) in self.wind.iter_mut().zip(d.wind) {
             *w = fin(*w, -200.0, 200.0, dw);
         }

@@ -610,7 +610,7 @@ fn pack_media(scene: &Scene, blob: &mut Vec<[f32; 4]>, words: &mut Vec<u32>, fit
         blob.push([m.x_axis.z, m.y_axis.z, m.z_axis.z, t.z]);
         blob.push([v.absorption.x, v.absorption.y, v.absorption.z, v.anisotropy]);
         blob.push([v.scattering.x, v.scattering.y, v.scattering.z, v.blackbody_reference]);
-        blob.push([v.emission.x, v.emission.y, v.emission.z, f32::from(u8::from(v.emissive))]);
+        blob.push([v.emission.x, v.emission.y, v.emission.z, f32::from(u8::from(v.emissive) * (1 + u8::from(v.sampled)))]);
         fits("media majorants", words.len(), v.rates.len(), 4)?;
         let rates_at = words.len() as u32;
         words.extend(v.rates.iter().map(|r| r.to_bits()));

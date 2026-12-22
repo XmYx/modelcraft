@@ -211,7 +211,7 @@ fn smoke_of_any_shape_dims_light_by_its_optical_depth() {
             // The same quantity from free-path sampling: the light that neither scatters nor is absorbed.
             let (mut beta, mut glow) = (Vec3A::ONE, Vec3A::ZERO);
             let ray = Ray { origin, dir, tmin: 0.0, tmax: f32::INFINITY };
-            if medium::track(&scene, &ray, f32::INFINITY, &mut Sampler::new(22, i), &mut beta, &mut glow) == Tracked::Through {
+            if medium::track(&scene, &ray, f32::INFINITY, &mut Sampler::new(22, i), &mut beta, &mut glow, true) == Tracked::Through {
                 delta += beta;
             }
             assert_eq!(glow, Vec3A::ZERO);
@@ -226,9 +226,9 @@ fn smoke_of_any_shape_dims_light_by_its_optical_depth() {
     // A limit in front of the medium, or a ray that misses it, sees nothing of it.
     let (mut beta, mut glow) = (Vec3A::ONE, Vec3A::ZERO);
     let miss = Ray { origin: Vec3A::new(0.0, 5.0, 3.0), dir: -Vec3A::Z, tmin: 0.0, tmax: f32::INFINITY };
-    assert_eq!(medium::track(&scene, &miss, f32::INFINITY, &mut Sampler::new(1, 0), &mut beta, &mut glow), Tracked::Through);
+    assert_eq!(medium::track(&scene, &miss, f32::INFINITY, &mut Sampler::new(1, 0), &mut beta, &mut glow, true), Tracked::Through);
     let short = Ray { origin: Vec3A::new(0.0, 0.0, 3.0), dir: -Vec3A::Z, tmin: 0.0, tmax: f32::INFINITY };
-    assert_eq!(medium::track(&scene, &short, 1.5, &mut Sampler::new(1, 0), &mut beta, &mut glow), Tracked::Through);
+    assert_eq!(medium::track(&scene, &short, 1.5, &mut Sampler::new(1, 0), &mut beta, &mut glow, true), Tracked::Through);
     assert_eq!(beta, Vec3A::ONE);
 }
 
@@ -309,6 +309,7 @@ fn fire_takes_the_colour_and_brightness_of_its_temperature() {
             flame: Field::Uniform(1.0),
             temperature: Some(Field::Uniform(kelvin)),
             blackbody_reference: reference,
+            sampled: false,
             scattering: Vec3::ZERO,
             ..slab()
         })
@@ -449,6 +450,7 @@ fn hostile_media_render_without_panicking() {
         flame: Field::Uniform(f32::INFINITY),
         temperature: Some(Field::Uniform(f32::NAN)),
         blackbody_reference: f32::NAN,
+        sampled: false,
         ..base.clone()
     })
     .unwrap();
@@ -459,6 +461,7 @@ fn hostile_media_render_without_panicking() {
         flame: Field::Grid(spike),
         temperature: Some(Field::Uniform(1e30)),
         blackbody_reference: 1.0,
+        sampled: false,
         placement: Mat4::from_scale(Vec3::new(1e-12, 1e12, 1.0)),
         ..base.clone()
     })

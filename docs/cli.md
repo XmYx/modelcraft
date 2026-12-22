@@ -221,6 +221,14 @@ by default) is the light white smoke still absorbs, as a share of what it scatte
 finer than the cells as it renders, with the same fields as a fog volume's; they stay in place while
 the smoke moves through them, so use it for stills and slow smoke.
 
+A plume burns when it has a `fire` (`fuel` per second, `ignition` and `hottest` in kelvin,
+`burn_rate`, `heat`, `radiation` in kelvin per second, `expansion`, `soot`, `soot_glow`,
+`burn_glow`). `thrown_from: [x, y, z]` throws the gas straight away from that point instead of all
+along `velocity`, so a source of several pieces is a fan of jets (one solid piece does not fan).
+`keep_motion` caches the gas's velocity for
+`--motion-blur`, at twice the cache size. `lights` on the smoke settings samples a flame's glow as
+light on the scene around it (on for new fires; off in files saved before it existed).
+
 `modelcraft-cli commands` lists the operations as `sim op=…`, and `modelcraft-cli sim-bench rigid`,
 `sim-bench cloth` and `sim-bench particles` measure a bake.
 

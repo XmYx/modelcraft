@@ -92,6 +92,75 @@ pub struct Plume {
     pub wind_drag: f32,
     /// How fast clean air comes to rest (1/s).
     pub still_air: f32,
+    /// The point the gas is thrown from: it leaves the source straight away from here, as fast as
+    /// `velocity` says, so a source of several pieces is a fan of jets (inside one solid piece the
+    /// gas, which is incompressible, does not spread). `None` throws it all along `velocity`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thrown_from: Option<[f32; 3]>,
+    /// Fuel and how it burns; `None` for smoke without fire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fire: Option<PlumeFire>,
+    /// Cache the gas's velocity beside it, which a render with an open shutter needs to blur the
+    /// gas along its motion (the cache takes twice the room).
+    pub keep_motion: bool,
+}
+
+/// How the fuel of a [`Plume`] burns, in kelvin and seconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlumeFire {
+    /// Fuel added per second inside the source; a cell holds at most one unit.
+    pub fuel: f32,
+    /// The temperature fuel starts to burn at, kelvin (the source's temperature is its pilot).
+    pub ignition: f32,
+    /// Fuel burnt per second where it burns: lower carries the flame further from its source.
+    pub burn_rate: f32,
+    /// The temperature rise from burning one unit of fuel, and the hottest the flame gets, kelvin.
+    pub heat: f32,
+    pub hottest: f32,
+    /// Heat lost as radiation, kelvin per second at the hottest.
+    pub radiation: f32,
+    /// Volumes of gas made per unit of fuel burnt: the outward push of the flame.
+    pub expansion: f32,
+    /// Smoke left per unit of fuel burnt.
+    pub soot: f32,
+    /// How much hot soot glows, and how much gas glows where it burns. Soot is carried by the gas,
+    /// so its glow has the gas's fine folds; the burning gas alone glows more evenly.
+    pub soot_glow: f32,
+    pub burn_glow: f32,
+}
+
+impl Default for PlumeFire {
+    fn default() -> Self {
+        PlumeFire {
+            fuel: 20.0,
+            ignition: 700.0,
+            burn_rate: 3.0,
+            heat: 1750.0,
+            hottest: 2100.0,
+            radiation: 5200.0,
+            expansion: 1.6,
+            soot: 0.8,
+            soot_glow: 0.8,
+            burn_glow: 0.2,
+        }
+    }
+}
+
+impl PlumeFire {
+    pub fn sanitize(&mut self) {
+        let d = PlumeFire::default();
+        self.fuel = fin(self.fuel, 0.0, 1000.0, d.fuel);
+        self.ignition = fin(self.ignition, 300.0, 3000.0, d.ignition);
+        self.burn_rate = fin(self.burn_rate, 0.0, 200.0, d.burn_rate);
+        self.heat = fin(self.heat, 0.0, 10_000.0, d.heat);
+        self.hottest = fin(self.hottest, 400.0, 6000.0, d.hottest);
+        self.radiation = fin(self.radiation, 0.0, 1e6, d.radiation);
+        self.expansion = fin(self.expansion, 0.0, 50.0, d.expansion);
+        self.soot = fin(self.soot, 0.0, 50.0, d.soot);
+        self.soot_glow = fin(self.soot_glow, 0.0, 10.0, d.soot_glow);
+        self.burn_glow = fin(self.burn_glow, 0.0, 1.0, d.burn_glow);
+    }
 }
 
 impl Default for Plume {
@@ -119,6 +188,9 @@ impl Default for Plume {
             wind: [0.0; 3],
             wind_drag: 0.0,
             still_air: 0.1,
+            thrown_from: None,
+            fire: None,
+            keep_motion: false,
         }
     }
 }
@@ -152,6 +224,12 @@ impl Plume {
         self.wind = fin3(self.wind, 200.0, d.wind);
         self.wind_drag = fin(self.wind_drag, 0.0, 100.0, d.wind_drag);
         self.still_air = fin(self.still_air, 0.0, 100.0, d.still_air);
+        if self.thrown_from.is_some_and(|p| p.iter().any(|v| !v.is_finite())) {
+            self.thrown_from = None;
+        }
+        if let Some(f) = &mut self.fire {
+            f.sanitize();
+        }
     }
 }
 
@@ -193,6 +271,10 @@ pub struct SmokeSettings {
     /// How bright the flame renders: light given off per metre at one unit of flame.
     #[serde(default = "default_glow")]
     pub glow: f32,
+    /// The flame lights the scene around it: its glow is sampled as a light, not only met by
+    /// chance. Off in files from before it existed, whose renders stay as they were.
+    #[serde(default)]
+    pub lights: bool,
     /// Velocity the source gives the gas, m/s in the world (zero: the gas leaves it only by its
     /// own lift). A nozzle pointing sideways with a fast speed makes a jet, like a flamethrower's.
     #[serde(default)]
@@ -278,6 +360,7 @@ impl Default for SmokeSettings {
             iterations: 24,
             render_density: default_render_density(),
             glow: default_glow(),
+            lights: true,
             emit_velocity: [0.0; 3],
             domain_offset: [0.0; 3],
             open_sides: false,

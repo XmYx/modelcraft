@@ -18,11 +18,11 @@ use std::sync::Arc;
 use glam::Vec3;
 use modelcraft_mesh::PolyMesh;
 use modelcraft_ops::sparse_volume::{GridClass, from_mesh};
-use modelcraft_sim::smoke::{COLD_K, Grid, MAX_CELLS, MAX_PLUME_CELLS, Plume, SmokeSettings};
+use modelcraft_sim::smoke::{COLD_K, Grid, HOT_RISE_K, MAX_CELLS, MAX_PLUME_CELLS, Plume, SmokeSettings};
 use modelcraft_sim::{MAX_FRAME_POINTS, SimError, Solver, StepContext};
 use openfire::FireSettings;
 use opensmoke::opengrid::gpu::Gpu;
-use opensmoke::{Domain, Emitter, GasSettings, GasSolver, ROOM_K, Shape, Sources, rasterize};
+use opensmoke::{Domain, Emitter, Field, GasSettings, GasSolver, ROOM_K, Shape, Sources, rasterize};
 
 /// What a classic setting is when nobody has touched it: the ratio of a stored setting to this
 /// scales the GPU solver's own default.
@@ -46,6 +46,8 @@ pub(crate) struct GasSetup {
     /// How the fuel burns; `None` for smoke without fire.
     pub fire: Option<FireSettings>,
     pub emitter: Emitter,
+    /// Where the emitter's gas is thrown from (see [`Plume::thrown_from`]).
+    pub thrown_from: Option<Vec3>,
     /// The temperature written as full heat, kelvin.
     pub hot_k: f32,
 }
@@ -108,7 +110,7 @@ pub(crate) fn setup(s: &SmokeSettings, lo: Vec3, hi: Vec3) -> Result<GasSetup, S
         flicker: 0.6,
     };
     let hot_k = fire.as_ref().map(|f| f.hottest * 0.8).unwrap_or(1680.0).max(COLD_K + 100.0);
-    Ok(GasSetup { domain, gas, fire, emitter, hot_k })
+    Ok(GasSetup { domain, gas, fire, emitter, thrown_from: None, hot_k })
 }
 
 /// The gas solver's input for smoke at the size of the world, in the units it is given in. The
@@ -140,29 +142,70 @@ fn plume_setup(s: &SmokeSettings, p: &Plume) -> Result<GasSetup, SimError> {
         cycles: (s.iterations * 2).div_ceil(classic::ITERATIONS),
         ..GasSettings::default()
     };
+    let fire = p.fire.as_ref().map(|f| FireSettings {
+        ignition: f.ignition,
+        burn_rate: f.burn_rate,
+        heat: f.heat,
+        hottest: f.hottest,
+        expansion: f.expansion,
+        soot: f.soot,
+        ember: f.soot_glow,
+        burn_glow: f.burn_glow,
+    });
+    if let Some(f) = &p.fire {
+        gas.hottest = f.hottest;
+        gas.radiative_cooling = f.radiation;
+        // What leaves a nozzle is as hot as the nozzle however fast it leaves: the gas takes the
+        // source's temperature at least as fast as its speed.
+        gas.source_heating = gas.source_heating.max(p.push);
+    }
     gas.sanitize();
     let emitter = Emitter {
         shape: Shape::Mask { coverage: Vec::new() },
         smoke: p.smoke,
-        fuel: 0.0,
+        fuel: p.fire.as_ref().map_or(0.0, |f| f.fuel),
         temperature: p.temperature,
         velocity: Vec3::from_array(p.velocity),
         push: p.push,
         expansion: p.expansion,
         flicker: p.flicker,
     };
-    Ok(GasSetup { domain, gas, fire: None, emitter, hot_k: 1680.0 })
+    // A fire's heat is written on the renderer's own scale, so what glows is at its real kelvin.
+    let hot_k = if fire.is_some() { COLD_K + HOT_RISE_K } else { 1680.0 };
+    Ok(GasSetup { domain, gas, fire, emitter, thrown_from: p.thrown_from.map(Vec3::from_array), hot_k })
+}
+
+/// Turn the velocity the sources give the gas so that it leads straight away from `from`, as fast
+/// as before.
+pub(crate) fn throw_from(domain: &Domain, sources: &mut Sources, from: Vec3) {
+    let [nx, ny, nz] = domain.interior();
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let Some(v) = sources.velocity.get_mut(domain.dims.index(i + 1, j + 1, k + 1)) else { continue };
+                let speed = Vec3::new(v[0], v[1], v[2]).length();
+                let away = (domain.centre(i, j, k) - from).normalize_or_zero();
+                if v[3] > 0.0 && away != Vec3::ZERO {
+                    [v[0], v[1], v[2]] = (away * speed).to_array();
+                }
+            }
+        }
+    }
 }
 
 /// How much of each interior cell of `domain` the closed `mesh` (world space) fills, x fastest.
-fn mesh_mask(domain: &Domain, mesh: &PolyMesh) -> Result<Vec<f32>, SimError> {
-    let fill = from_mesh(mesh, GridClass::Fog, domain.cell, 1.0, true).map_err(|e| invalid(format!("the smoke's source: {e}")))?;
+pub(crate) fn mesh_mask(domain: &Domain, mesh: &PolyMesh) -> Result<Vec<f32>, SimError> {
+    // A source only a few cells across is measured finer than the cells, or its rim would eat it.
+    let (lo, hi) = mesh.bounds();
+    let voxel = domain.cell.min((hi - lo).min_element().max(domain.cell * 0.5) / 8.0);
+    let band = (domain.cell / voxel).ceil() + 1.0;
+    let distance = from_mesh(mesh, GridClass::Sdf, voxel, band, true).map_err(|e| invalid(format!("the smoke's source: {e}")))?;
     let [nx, ny, nz] = domain.interior();
     let mut out = Vec::with_capacity(nx as usize * ny as usize * nz as usize);
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
-                out.push(fill.sample(domain.centre(i, j, k)));
+                out.push((0.5 - distance.sample(domain.centre(i, j, k)) / domain.cell).clamp(0.0, 1.0));
             }
         }
     }
@@ -183,6 +226,8 @@ pub(crate) struct GasBake {
     emit_seconds: f32,
     running: bool,
     keep_from: Option<f64>,
+    /// The gas's velocity is cached too.
+    keep_motion: bool,
     /// The first error the GPU reported during the run, if any.
     failed: Option<String>,
 }
@@ -208,12 +253,16 @@ impl GasBake {
             None => GasSolver::new(gpu, setup.domain, setup.gas.clone(), None),
         };
         let mut solver = made.map_err(|e| invalid(e.to_string()))?;
-        let sources = rasterize(&setup.domain, std::slice::from_ref(&setup.emitter));
+        let mut sources = rasterize(&setup.domain, std::slice::from_ref(&setup.emitter));
+        if let Some(from) = setup.thrown_from {
+            throw_from(&setup.domain, &mut sources, from);
+        }
         solver.set_sources(&sources).map_err(|e| invalid(e.to_string()))?;
         let n = setup.domain.interior();
         let grid = Grid { origin: setup.domain.origin, cell: setup.domain.cell, size: [n[0] as usize, n[1] as usize, n[2] as usize] };
         let emit_seconds = s.plume.as_ref().map_or(0.0, |p| p.emit_seconds);
-        Ok(GasBake { solver, grid, hot_k: setup.hot_k, sources, emit_seconds, running: true, keep_from: s.keep_from, failed: None })
+        let keep_motion = s.plume.as_ref().is_some_and(|p| p.keep_motion);
+        Ok(GasBake { solver, grid, hot_k: setup.hot_k, sources, emit_seconds, running: true, keep_from: s.keep_from, keep_motion, failed: None })
     }
 
     /// The grid the cache's points are the cells of.
@@ -263,6 +312,36 @@ impl Solver for GasBake {
             log::error!("the GPU gas solver stopped: {e}");
             self.failed = Some(e.to_string());
         }
+    }
+
+    fn write_attributes(&self, out: &mut Vec<Vec3>) -> bool {
+        if !self.keep_motion {
+            return false;
+        }
+        out.clear();
+        let field = |f: Field| self.solver.read_field(f);
+        let faces = match (&self.failed, field(Field::VelocityX), field(Field::VelocityY), field(Field::VelocityZ)) {
+            (None, Ok(u), Ok(v), Ok(w)) => [u, v, w],
+            _ => {
+                // The points of the frame say what went wrong; still air blurs nothing.
+                out.resize(self.grid.cells(), Vec3::ZERO);
+                return true;
+            }
+        };
+        // Each component lives on the low face of its cell: a cell's velocity is the mean of two.
+        let dims = self.solver.domain().dims;
+        let [nx, ny, nz] = dims.interior();
+        let at = |c: &[f32], i: u32, j: u32, k: u32| c.get(dims.index(i, j, k)).copied().unwrap_or(0.0);
+        let [u, v, w] = &faces;
+        out.reserve(self.grid.cells());
+        for k in 1..=nz {
+            for j in 1..=ny {
+                for i in 1..=nx {
+                    out.push(0.5 * Vec3::new(at(u, i, j, k) + at(u, i + 1, j, k), at(v, i, j, k) + at(v, i, j + 1, k), at(w, i, j, k) + at(w, i, j, k + 1)));
+                }
+            }
+        }
+        true
     }
 
     fn write_points(&self, out: &mut Vec<Vec3>) {

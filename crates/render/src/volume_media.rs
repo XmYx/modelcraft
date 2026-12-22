@@ -88,6 +88,7 @@ pub fn fog_medium(v: &VolumeObject, world: Mat4) -> Option<Medium> {
         flame: Field::Uniform(0.0),
         temperature: None,
         blackbody_reference: 0.0,
+        sampled: false,
         detail: detail_medium(v.detail, min, size),
     })
 }

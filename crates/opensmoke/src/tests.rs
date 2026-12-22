@@ -203,6 +203,23 @@ fn smoke_is_carried_by_the_wind_at_the_winds_speed_and_stays_sharp() {
 }
 
 #[test]
+fn air_drawn_in_from_outside_comes_in_at_rest_so_a_draught_dies_down() {
+    let Some((gpu, _turn)) = gpu() else { return };
+    let domain = small_domain();
+    let settings = GasSettings { open: [true; 6], ..calm() };
+    let mut gas = GasSolver::new(gpu, domain, settings, None).unwrap();
+    // The whole box streams down at 8 m/s, with nothing in it that would drive the flow.
+    gas.write_field(Field::VelocityY, &vec![-8.0; domain.dims.cells()]).unwrap();
+    let middle = domain.dims.index(16, 24, 16);
+    gas.advance(0.1, 8).unwrap();
+    let early = -gas.read_field(Field::VelocityY).unwrap()[middle];
+    gas.advance(1.5, 60).unwrap();
+    let late = -gas.read_field(Field::VelocityY).unwrap()[middle];
+    eprintln!("draught through the middle: {early} m/s, then {late} m/s");
+    assert!(late.abs() < 2.0, "it dies down instead of feeding itself: {early} then {late}");
+}
+
+#[test]
 fn smoke_goes_around_an_obstacle_and_never_into_it() {
     let Some((gpu, _turn)) = gpu() else { return };
     let domain = small_domain();

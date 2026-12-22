@@ -409,6 +409,10 @@ pub struct Lights {
     pub environment: Vec3,
     /// An image of the surroundings; replaces `environment` when present.
     pub env_map: Option<EnvMap>,
+    /// The least share (0 to 1) of the light samples that go to lights with a position, whatever
+    /// their power. By power alone the sky over a wide scene leaves almost none for a fire that
+    /// lights only what is near it, and its light arrives as rare bright dots.
+    pub near_share: f32,
     /// Triangle index → index into `emissive` (`u32::MAX` for the rest).
     tri_slot: Vec<u32>,
     /// Running sum of selection probabilities by power: emissive triangles, analytic lights,
@@ -481,7 +485,16 @@ impl Lights {
         if env > 0.0 {
             power.push(env * 4.0 * PI * PI * r2);
         }
-        let total: f64 = power.iter().map(|p| f64::from(p.max(0.0))).sum();
+        let sum = |p: &[f32]| p.iter().map(|p| f64::from(p.max(0.0))).sum::<f64>();
+        let (near, far) = power.split_at_mut(self.positional);
+        let (n, f) = (sum(near), sum(far));
+        let share = if self.near_share.is_finite() { f64::from(self.near_share.clamp(0.0, 0.95)) } else { 0.0 };
+        if n > 0.0 && f > 0.0 && n < share * (n + f) {
+            // Fewer samples for the lights without a position, at the same total.
+            let down = (n / f * (1.0 - share) / share) as f32;
+            far.iter_mut().for_each(|p| *p *= down);
+        }
+        let total = sum(&power);
         self.cdf.clear();
         if total <= 0.0 || !total.is_finite() {
             // Lights that carry no measurable power are chosen uniformly.
