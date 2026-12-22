@@ -1,2 +1,1 @@
 | 2026-12-22 | Burning plumes: a GPU `plume` takes a `fire` (fuel, ignition, burn rate, radiation, expansion, soot) in kelvin and seconds, `thrown_from` (gas leaves a point in a fan) and `keep_motion` (velocity cached for motion blur); sources narrower than a cell still feed the gas; a flame's glow is sampled as light on the scene, on CPU and GPU |
-| 2026-12-22 | GPU gas solver: air drawn in through an open side comes in at rest or at the wind's speed, so an inflow no longer feeds itself and blows the box empty |
