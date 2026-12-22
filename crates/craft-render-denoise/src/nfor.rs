@@ -16,7 +16,7 @@
 
 use rayon::prelude::*;
 
-use crate::{DenoiseError, Frame, albedo_floor, clean, dot, unit};
+use crate::{DenoiseError, Frame, clean, dot, luminance, unit};
 
 /// Number of regressors besides the constant: the difference in normal (3), in relative depth
 /// and in screen position (2).
@@ -40,7 +40,7 @@ pub struct NforSettings {
     pub normal_power: f32,
     /// Depth differences are measured against this fraction of the pixel's depth.
     pub depth_tolerance: f32,
-    /// The smallest albedo the image is divided by.
+    /// The least luminance of the albedo the image is divided by; a darker one is raised to it.
     pub albedo_floor: f32,
     /// Fireflies: a pixel of one half brighter than this many times the brightest of the other
     /// half's 3×3 neighbourhood is turned down to that bound before filtering (0 turns it off).
@@ -82,7 +82,7 @@ pub fn nfor(frame: &Frame<'_>, halves: &Halves<'_>, settings: &NforSettings) -> 
     }
     let s = NforSettings { radius: settings.radius.clamp(1, MAX_RADIUS), patch: settings.patch.min(4), ..*settings };
     let geometry = Geometry { normal: frame.normal.iter().map(|v| unit(*v)).collect(), depth: frame.depth.iter().map(|d| clean(*d)).collect() };
-    let albedo: Vec<[f32; 3]> = settled_albedo(frame, &geometry, &s).iter().map(|a| albedo_floor(*a, s.albedo_floor)).collect();
+    let albedo: Vec<[f32; 3]> = settled_albedo(frame, &geometry, &s).iter().map(|a| raised(*a, s.albedo_floor)).collect();
     let demod =
         |img: &[[f32; 3]]| -> Vec<[f32; 3]> { img.iter().zip(&albedo).map(|(c, a)| [clean(c[0]) / a[0], clean(c[1]) / a[1], clean(c[2]) / a[2]]).collect() };
     let (mut a, mut b) = (demod(halves.a), demod(halves.b));
@@ -135,6 +135,18 @@ const FIREFLY_FLOOR: f32 = 0.05;
 struct Geometry {
     normal: Vec<[f32; 3]>,
     depth: Vec<f32>,
+}
+
+/// The albedo `a`, raised evenly where its luminance is below `floor`. Unlike the interactive
+/// filter's rule (which stops dividing below the floor) it has no step there: noise in the albedo of
+/// a surface near the floor must not switch its pixels between two scales. That filter keeps the
+/// step because a light's radiance, divided by the floor, would stay in its history.
+fn raised(a: [f32; 3], floor: f32) -> [f32; 3] {
+    if !a.iter().all(|v| v.is_finite()) {
+        return [1.0; 3];
+    }
+    let raise = (floor - luminance(a)).max(0.0);
+    a.map(|v| (v + raise).clamp(0.02, 1.0e3))
 }
 
 /// The albedo to divide the image by. Where thin fog hangs in front of a surface, a few of the
@@ -446,7 +458,7 @@ mod tests {
     fn the_albedo_floor_has_no_step() {
         for i in 0..200u32 {
             let (a, b) = (i as f32 * 1e-3, (i + 1) as f32 * 1e-3);
-            let (fa, fb) = (albedo_floor([a, a * 0.5, a], 0.1), albedo_floor([b, b * 0.5, b], 0.1));
+            let (fa, fb) = (raised([a, a * 0.5, a], 0.1), raised([b, b * 0.5, b], 0.1));
             for k in 0..3 {
                 assert!((fa[k] - fb[k]).abs() < 2e-3, "albedo {a}: {fa:?} then {fb:?}");
             }
