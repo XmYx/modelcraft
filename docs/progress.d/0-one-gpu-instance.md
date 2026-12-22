@@ -1,0 +1,1 @@
+| 2026-12-22 | GPU simulations open their graphics device one at a time, from one connection to the drivers: two that opened a device at the same moment could crash the program (and did crash the engine test run) |
