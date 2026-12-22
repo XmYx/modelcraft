@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Evaluated, ObjectId, ObjectKind, Scene, StepError};
 
+/// Strongest forward or backward scattering of a fog volume.
+pub const MAX_ANISOTROPY: f32 = 0.95;
+
 /// Largest density scale of a fog volume.
 pub const MAX_DENSITY_SCALE: f32 = 1e4;
 
@@ -39,6 +42,10 @@ pub struct VolumeObject {
     /// How much the surface is reduced where it is flat (0..1).
     #[serde(default)]
     pub adaptivity: f32,
+    /// Fog: which way it scatters light, -0.95 (back toward the light) to 0.95 (on, away from
+    /// it); 0 sends light every way alike. Haze and smoke lit from behind glow at 0.6 to 0.9.
+    #[serde(default)]
+    pub anisotropy: f32,
     /// The voxels, saved as a blob beside the project ([`SparseGrid`]).
     #[serde(skip)]
     pub grid: Arc<SparseGrid>,
@@ -55,7 +62,7 @@ impl VolumeObject {
     /// density for fog.
     pub fn new(grid: SparseGrid) -> VolumeObject {
         let iso = default_iso(grid.class());
-        VolumeObject { iso, density: 1.0, color: [1.0; 3], adaptivity: 0.0, grid: Arc::new(grid) }
+        VolumeObject { iso, density: 1.0, color: [1.0; 3], adaptivity: 0.0, anisotropy: 0.0, grid: Arc::new(grid) }
     }
 
     pub fn class(&self) -> GridClass {
@@ -71,6 +78,7 @@ impl VolumeObject {
         v.density = if v.density.is_finite() { v.density.clamp(0.0, MAX_DENSITY_SCALE) } else { 1.0 };
         v.color = v.color.map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 });
         v.adaptivity = if v.adaptivity.is_finite() { v.adaptivity.clamp(0.0, 1.0) } else { 0.0 };
+        v.anisotropy = if v.anisotropy.is_finite() { v.anisotropy.clamp(-MAX_ANISOTROPY, MAX_ANISOTROPY) } else { 0.0 };
         v
     }
 
@@ -140,7 +148,7 @@ mod tests {
         assert!(s.volume(id).is_some());
         let mut eval = crate::Evaluator::new();
         assert_eq!(eval.evaluate(&s, id).mesh.face_count(), e.mesh.face_count());
-        let bad = VolumeObject { iso: f32::NAN, density: -3.0, color: [f32::NAN, 2.0, 0.5], adaptivity: 9.0, ..v };
+        let bad = VolumeObject { iso: f32::NAN, density: -3.0, color: [f32::NAN, 2.0, 0.5], adaptivity: 9.0, anisotropy: f32::NAN, ..v };
         let fixed = bad.sanitized();
         assert_eq!((fixed.iso, fixed.density, fixed.color, fixed.adaptivity), (0.5, 0.0, [1.0, 1.0, 0.5], 1.0));
         // An empty volume says so instead of showing nothing silently.

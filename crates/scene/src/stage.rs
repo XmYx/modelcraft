@@ -618,6 +618,138 @@ impl ToonConfig {
     }
 }
 
+/// The grade of final renders: the slope, offset and power of the ASC Color Decision List per
+/// channel, then saturation around the Rec. 709 luminance, applied in linear light before the
+/// view transform.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Grade {
+    /// Multiplies each channel (0 to 16).
+    pub slope: [f32; 3],
+    /// Added to each channel after the slope (-1 to 1).
+    pub offset: [f32; 3],
+    /// The power each channel is raised to (0.1 to 10).
+    pub power: [f32; 3],
+    /// 0 is grey, 1 unchanged, up to 4.
+    pub saturation: f32,
+}
+
+impl Default for Grade {
+    /// No change.
+    fn default() -> Self {
+        Grade { slope: [1.0; 3], offset: [0.0; 3], power: [1.0; 3], saturation: 1.0 }
+    }
+}
+
+impl Grade {
+    pub fn sanitized(&self) -> Grade {
+        Grade {
+            slope: self.slope.map(|v| clamp_or(v, 0.0, 16.0, 1.0)),
+            offset: self.offset.map(|v| clamp_or(v, -1.0, 1.0, 0.0)),
+            power: self.power.map(|v| clamp_or(v, 0.1, 10.0, 1.0)),
+            saturation: clamp_or(self.saturation, 0.0, 4.0, 1.0),
+        }
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Grade::default()
+    }
+}
+
+/// What the lens and film add to final renders after the light is traced (all off by default):
+/// glare, vignetting, lateral chromatic aberration, grain, and the grade.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PostConfig {
+    /// Share of the light the lens scatters into a soft halo (0 to 0.5).
+    pub bloom: f32,
+    /// Width of the widest part of the halo, as a share of the picture's diagonal (0.005 to 1).
+    pub bloom_radius: f32,
+    /// Fall-off toward the corners: the tangent of the angle a corner is seen at (0 to 2).
+    pub vignette: f32,
+    /// Red imaged larger and blue smaller by this share at the corners (0 to 0.05).
+    pub aberration: f32,
+    /// Film grain: how much a mid-grey pixel varies (0 to 0.5).
+    pub grain: f32,
+    /// The grain's pattern.
+    pub grain_seed: u32,
+    pub grade: Grade,
+}
+
+impl Default for PostConfig {
+    fn default() -> Self {
+        PostConfig { bloom: 0.0, bloom_radius: 0.15, vignette: 0.0, aberration: 0.0, grain: 0.0, grain_seed: 0, grade: Grade::default() }
+    }
+}
+
+impl PostConfig {
+    pub fn sanitized(&self) -> PostConfig {
+        let d = PostConfig::default();
+        PostConfig {
+            bloom: clamp_or(self.bloom, 0.0, 0.5, 0.0),
+            bloom_radius: clamp_or(self.bloom_radius, 0.005, 1.0, d.bloom_radius),
+            vignette: clamp_or(self.vignette, 0.0, 2.0, 0.0),
+            aberration: clamp_or(self.aberration, 0.0, 0.05, 0.0),
+            grain: clamp_or(self.grain, 0.0, 0.5, 0.0),
+            grain_seed: self.grain_seed,
+            grade: self.grade.sanitized(),
+        }
+    }
+
+    /// Whether it leaves a picture as it is.
+    pub fn is_identity(&self) -> bool {
+        let s = self.sanitized();
+        s.bloom == 0.0 && s.vignette == 0.0 && s.aberration == 0.0 && s.grain == 0.0 && s.grade.is_identity()
+    }
+}
+
+/// Air that fills the whole scene: haze, smoke or mist that thins with height, for depth fog and
+/// aerial perspective without a volume object. Its density falls by a factor of e for every
+/// `falloff` metres above `base` (0: the same everywhere) and stays at its `base` value below.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Atmosphere {
+    /// Light scattered or absorbed per metre at `base` (0: no air; at most 10).
+    pub density: f32,
+    /// Height (metres) where the density is `density`.
+    pub base: f32,
+    /// Metres over which the density falls by e (0: uniform; up to 10 000).
+    pub falloff: f32,
+    /// Share of the light met that is scattered rather than absorbed, per channel (its colour).
+    pub color: [f32; 3],
+    /// Forward (toward 1) or backward (toward -1) scattering: 0.6 to 0.9 makes the glow around
+    /// lights seen through haze.
+    pub anisotropy: f32,
+    /// Light the air gives off itself, per metre at `base` (e.g. a fire's glow lighting smoke).
+    pub emission: [f32; 3],
+}
+
+impl Default for Atmosphere {
+    fn default() -> Self {
+        Atmosphere { density: 0.0, base: 0.0, falloff: 0.0, color: [1.0; 3], anisotropy: 0.0, emission: [0.0; 3] }
+    }
+}
+
+/// Densest air an atmosphere may have.
+pub const MAX_ATMOSPHERE_DENSITY: f32 = 10.0;
+
+impl Atmosphere {
+    pub fn sanitized(&self) -> Atmosphere {
+        Atmosphere {
+            density: clamp_or(self.density, 0.0, MAX_ATMOSPHERE_DENSITY, 0.0),
+            base: clamp_or(self.base, -1.0e5, 1.0e5, 0.0),
+            falloff: clamp_or(self.falloff, 0.0, 1.0e4, 0.0),
+            color: self.color.map(|c| clamp_or(c, 0.0, 1.0, 1.0)),
+            anisotropy: clamp_or(self.anisotropy, -0.95, 0.95, 0.0),
+            emission: self.emission.map(|c| clamp_or(c, 0.0, 1.0e3, 0.0)),
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.sanitized().density > 0.0
+    }
+}
+
 /// Contour lines drawn over final renders where depth or surface direction jumps between pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -767,6 +899,10 @@ pub struct RenderConfig {
     pub shutter: f32,
     /// When the shutter is open around the frame.
     pub shutter_offset: ShutterOffset,
+    /// Glare, vignetting, aberration, grain and the grade of a saved picture.
+    pub post: PostConfig,
+    /// Air filling the scene (depth fog, haze).
+    pub atmosphere: Atmosphere,
 }
 
 impl RenderConfig {
@@ -822,6 +958,8 @@ impl Default for RenderConfig {
             shutter_offset: ShutterOffset::Centred,
             toon: ToonConfig::default(),
             contours: ContourConfig::default(),
+            post: PostConfig::default(),
+            atmosphere: Atmosphere::default(),
         }
     }
 }
@@ -888,6 +1026,8 @@ impl RenderConfig {
             shutter_offset: self.shutter_offset,
             toon: self.toon.sanitized(),
             contours: self.contours.sanitized(),
+            post: self.post.sanitized(),
+            atmosphere: self.atmosphere.sanitized(),
         }
     }
 

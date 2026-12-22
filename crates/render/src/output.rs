@@ -75,6 +75,18 @@ pub fn film_curve(x: f32) -> f32 {
     ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
 }
 
+/// The picture (the filtered one when given, else the film's mean) with the lens effects and the
+/// grade of `post`, or `None` when `post` changes nothing.
+pub fn finish(film: &Film, filtered: Option<&[[f32; 3]]>, post: &modelcraft_scene::stage::PostConfig) -> Option<Vec<[f32; 3]>> {
+    if post.is_identity() {
+        return None;
+    }
+    match filtered {
+        Some(image) => crate::lens::apply(image, film.width, film.height, post),
+        None => crate::lens::apply(&film.mean(), film.width, film.height, post),
+    }
+}
+
 /// Save a PNG: the picture (or the filtered one) cut to `region`.
 pub fn write_png(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>, exposure: f32, view: ViewTransform, region: Option<[f32; 4]>) -> Result<(), String> {
     write_png_in(path, film, filtered, exposure, &Colour::builtin(view), region)
@@ -316,7 +328,8 @@ pub fn write_picture_in(path: &Path, film: &Film, filtered: Option<&[[f32; 3]]>,
     match c.format {
         OutputFormat::Png => {
             let drawn = lines.map(|l| crate::style::draw(film, filtered, &l, &c.contours));
-            write_png_in(path, film, drawn.as_deref().or(filtered), c.exposure, colour, c.region)
+            let finished = finish(film, drawn.as_deref().or(filtered), &c.post);
+            write_png_in(path, film, finished.as_deref().or(drawn.as_deref()).or(filtered), c.exposure, colour, c.region)
         }
         OutputFormat::Exr => {
             let options = ExrOptions {

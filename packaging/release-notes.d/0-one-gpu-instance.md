@@ -1,0 +1,1 @@
+- Two GPU simulations (smoke, fire, water) that start at the same moment no longer risk a crash in the graphics driver.

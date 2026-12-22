@@ -132,7 +132,16 @@ fn settings_resample_convert_and_refuse_bad_values() {
         mode: Option<GridClass>,
     }
     let set = |id, f: Fields| {
-        Command::Volume(VolumeCommand::Set { id, iso: f.iso, density: f.density, color: f.color, adaptivity: None, voxel: f.voxel, mode: f.mode })
+        Command::Volume(VolumeCommand::Set {
+            id,
+            iso: f.iso,
+            density: f.density,
+            color: f.color,
+            adaptivity: None,
+            voxel: f.voxel,
+            mode: f.mode,
+            anisotropy: None,
+        })
     };
     d.execute(set(v, Fields { voxel: Some(0.2), ..Fields::default() })).unwrap();
     assert!((d.scene.volume(v).unwrap().grid.voxel() - 0.2).abs() < 1e-6);
@@ -150,6 +159,28 @@ fn settings_resample_convert_and_refuse_bad_values() {
     // A locked volume is not edited.
     d.execute(Command::SetLocked { ids: vec![v], locked: true }).unwrap();
     assert!(d.execute(Command::Volume(VolumeCommand::Smooth { id: v, filter: Filter::Mean, iterations: 1 })).is_err());
+}
+
+#[test]
+fn fog_scatters_forward_by_its_anisotropy_and_refuses_nonsense() {
+    let mut d = Document::new();
+    let s = ball(&mut d, Vec3::ZERO);
+    let v = to_volume(&mut d, s, GridClass::Fog);
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.0, "new fog scatters every way alike");
+    let set = |g: f32| {
+        Command::Volume(VolumeCommand::Set { id: v, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None, anisotropy: Some(g) })
+    };
+    d.execute(set(0.8)).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.8);
+    // Out of range is held at the strongest; not a number is refused and changes nothing.
+    d.execute(set(3.0)).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, modelcraft_scene::volume::MAX_ANISOTROPY);
+    let undo = d.undo.len();
+    assert!(d.execute(set(f32::NAN)).is_err());
+    assert_eq!(d.undo.len(), undo);
+    let c: Command = serde_json::from_str(&format!(r#"{{"cmd":"volume","op":"set","id":{},"anisotropy":0.5}}"#, v.0)).unwrap();
+    d.execute(c).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.5);
 }
 
 #[test]

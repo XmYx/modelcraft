@@ -6,7 +6,8 @@
 //! [`Grid`] the smoke simulations render through (blocks of zeros take no memory there either),
 //! the box placed by the object's world matrix. The density is the voxels times the object's
 //! density scale, and the object's colour is the medium's albedo: per channel, that share of the
-//! light it meets is scattered and the rest absorbed (white fog only scatters). A signed-distance
+//! light it meets is scattered and the rest absorbed (white fog only scatters), and its
+//! anisotropy says which way the scattered light goes (Henyey-Greenstein). A signed-distance
 //! volume renders as its surface instead (see `trace::renderable`).
 
 use std::sync::Arc;
@@ -64,7 +65,7 @@ pub fn fog_medium(v: &VolumeObject, world: Mat4) -> Option<Medium> {
         density: Field::Grid(Arc::new(grid)),
         absorption: (Vec3::ONE - color) * density,
         scattering: color * density,
-        anisotropy: 0.0,
+        anisotropy: if v.anisotropy.is_finite() { v.anisotropy.clamp(-0.95, 0.95) } else { 0.0 },
         emission: Vec3::ZERO,
         flame: Field::Uniform(0.0),
         temperature: None,
