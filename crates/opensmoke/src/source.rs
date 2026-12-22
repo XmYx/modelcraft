@@ -43,6 +43,9 @@ pub struct Emitter {
     /// The velocity it gives the gas, m/s, and how fast the gas takes it (1/s; 0 for no push).
     pub velocity: Vec3,
     pub push: f32,
+    /// Gas made per second per volume: the source swells and pushes the air away (0 for none).
+    /// A reaction stage makes gas of its own and replaces this.
+    pub expansion: f32,
     /// How much the rates flicker in space and time, 0 (steady) to 1.
     pub flicker: f32,
 }
@@ -56,6 +59,7 @@ impl Default for Emitter {
             temperature: 420.0,
             velocity: Vec3::ZERO,
             push: 0.0,
+            expansion: 0.0,
             flicker: 0.35,
         }
     }
@@ -72,6 +76,8 @@ pub struct Sources {
     pub rates: Vec<[f32; 4]>,
     /// Per cell: velocity (m/s) and how fast the gas takes it (1/s).
     pub velocity: Vec<[f32; 4]>,
+    /// Per cell: gas made per second per volume.
+    pub made: Vec<f32>,
     /// Whether any emitter pushes the gas.
     pub pushes: bool,
 }
@@ -100,7 +106,7 @@ fn coverage(shape: &Shape, p: Vec3, h: f32) -> f32 {
 pub fn rasterize(domain: &Domain, emitters: &[Emitter]) -> Sources {
     let dims = domain.dims;
     let n = dims.cells();
-    let mut out = Sources { rates: vec![[0.0; 4]; n], velocity: vec![[0.0; 4]; n], pushes: false };
+    let mut out = Sources { rates: vec![[0.0; 4]; n], velocity: vec![[0.0; 4]; n], made: vec![0.0; n], pushes: false };
     let [ix, iy, iz] = domain.interior();
     let h = domain.cell;
     for emitter in emitters.iter().take(MAX_EMITTERS) {
@@ -109,6 +115,7 @@ pub fn rasterize(domain: &Domain, emitters: &[Emitter]) -> Sources {
         let temperature = finite(emitter.temperature, 0.0, 1e4);
         let flicker = finite(emitter.flicker, 0.0, 1.0);
         let push = finite(emitter.push, 0.0, 1e3);
+        let expansion = finite(emitter.expansion, 0.0, 1e3);
         let velocity = if emitter.velocity.is_finite() { emitter.velocity.clamp(Vec3::splat(-500.0), Vec3::splat(500.0)) } else { Vec3::ZERO };
         let mut add = |i: u32, j: u32, k: u32, cover: f32| {
             if cover <= 0.0 {
@@ -123,6 +130,9 @@ pub fn rasterize(domain: &Domain, emitters: &[Emitter]) -> Sources {
                     r[2] = r[2].max(temperature);
                 }
                 r[3] = r[3].max(flicker);
+            }
+            if let Some(m) = out.made.get_mut(at) {
+                *m += expansion * cover;
             }
             if push > 0.0
                 && let Some(v) = out.velocity.get_mut(at)

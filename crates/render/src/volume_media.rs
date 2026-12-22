@@ -16,7 +16,7 @@ use craft_render_core::medium::{Field, Grid, Medium};
 use craft_render_core::medium_detail::Detail;
 use glam::{Mat4, Vec3};
 use modelcraft_ops::sparse_volume::{GridClass, MAX_VOXELS};
-use modelcraft_scene::volume::VolumeObject;
+use modelcraft_scene::volume::{VolumeDetail, VolumeObject};
 use modelcraft_scene::{ObjectId, ObjectKind, Scene};
 
 /// Most voxels a fog volume's box may hold to render (its stored leaves may be far apart).
@@ -41,8 +41,8 @@ pub fn volume_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
 
 /// The volume's render detail in the medium's own terms: humps of `size` object units become noise
 /// cells across the box from `min`, fixed to the object so they stay put when the box changes.
-fn detail_medium(v: &VolumeObject, min: Vec3, size: Vec3) -> Option<Detail> {
-    let d = v.detail.sanitized();
+pub(crate) fn detail_medium(d: VolumeDetail, min: Vec3, size: Vec3) -> Option<Detail> {
+    let d = d.sanitized();
     let hump = Vec3::new(d.size, d.size * d.stretch, d.size);
     (d.amount > 0.0).then(|| Detail {
         amount: d.amount,
@@ -88,6 +88,6 @@ pub fn fog_medium(v: &VolumeObject, world: Mat4) -> Option<Medium> {
         flame: Field::Uniform(0.0),
         temperature: None,
         blackbody_reference: 0.0,
-        detail: detail_medium(v, min, size),
+        detail: detail_medium(v.detail, min, size),
     })
 }

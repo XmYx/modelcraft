@@ -22,8 +22,8 @@ use modelcraft_engine::simulation::liquid::{LiquidEngine, LiquidSettings, Liquid
 use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
 use modelcraft_engine::simulation::rope::RopeSettings;
-use modelcraft_engine::simulation::smoke::{GasEngine, SmokeSettings};
-use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject};
+use modelcraft_engine::simulation::smoke::{GasEngine, MAX_PLUME_SIDE, MAX_SIDE, Plume, SmokeSettings};
+use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject, VolumeDetail};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
 
 use crate::app::{ModelApp, SelectMode};
@@ -853,7 +853,7 @@ fn liquid_fields(ui: &mut egui::Ui, l: &mut LiquidSettings, id: ObjectId, drags:
 
 fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::Response>) -> bool {
     ui.horizontal(|ui| {
-        drags.push(count(ui, &mut s.resolution, 4..=modelcraft_engine::simulation::smoke::MAX_SIDE, tl!("Grid resolution")));
+        drags.push(count(ui, &mut s.resolution, 4..=if s.plume.is_some() { MAX_PLUME_SIDE } else { MAX_SIDE }, tl!("Grid resolution")));
         drags.push(drag(ui, &mut s.domain_scale, 0.05, 1.0..=100.0, tl!("Domain size")));
     });
     ui.horizontal(|ui| {
@@ -879,11 +879,77 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         drags.push(drag(ui, &mut s.render_density, 0.5, 0.0..=10000.0, tl!("Render density")));
         drags.push(drag(ui, &mut s.glow, 0.1, 0.0..=10000.0, tl!("Glow")));
     });
+    // Finer folds than the grid's cells, carved in by the render.
+    let mut detail = s.detail.unwrap_or(VolumeDetail { size: 4.0, ..VolumeDetail::default() });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut detail.amount, 0.01, 0.0..=1.0, tl!("Render detail")));
+        if detail.amount > 0.0 {
+            let step = (detail.size * 0.02).max(1e-3);
+            drags.push(drag(ui, &mut detail.size, step, 1e-4..=1e6, tl!("Detail size")));
+            drags.push(drag(ui, &mut detail.roughness, 0.01, 0.0..=1.0, tl!("Detail roughness")));
+            drags.push(drag(ui, &mut detail.sharpness, 0.05, 1.0..=64.0, tl!("Detail sharpness")));
+        }
+    });
+    if s.detail.is_some() || detail.amount > 0.0 {
+        s.detail = Some(detail);
+    }
     // The GPU solver bakes the same settings with finer detail; it needs a graphics adapter.
     let mut gpu = s.engine == GasEngine::Gpu;
     let switched = check(ui, &mut gpu, tl!("GPU solver"));
     s.engine = if gpu { GasEngine::Gpu } else { GasEngine::Classic };
-    switched
+    if !gpu {
+        // Only the GPU solver runs a plume.
+        s.plume = None;
+        return switched;
+    }
+    let mut plume = s.plume.is_some();
+    let sized = check(ui, &mut plume, tl!("World-size plume (metres and kelvin)"));
+    if sized {
+        s.plume = plume.then(Plume::default);
+    }
+    if let Some(p) = &mut s.plume {
+        plume_fields(ui, p, drags);
+    }
+    switched || sized
+}
+
+/// The physical settings of smoke at the size of the world.
+fn plume_fields(ui: &mut egui::Ui, p: &mut Plume, drags: &mut Vec<egui::Response>) {
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.low[0], 0.5, -1e5..=1e5, tl!("Box low X")));
+        drags.push(drag(ui, &mut p.low[1], 0.5, -1e5..=1e5, tl!("Box low Y")));
+        drags.push(drag(ui, &mut p.low[2], 0.5, -1e5..=1e5, tl!("Box low Z")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.high[0], 0.5, -1e5..=1e5, tl!("Box high X")));
+        drags.push(drag(ui, &mut p.high[1], 0.5, -1e5..=1e5, tl!("Box high Y")));
+        drags.push(drag(ui, &mut p.high[2], 0.5, -1e5..=1e5, tl!("Box high Z")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.smoke, 0.05, 0.0..=1000.0, tl!("Smoke per second")));
+        drags.push(drag(ui, &mut p.temperature, 5.0, 0.0..=5000.0, tl!("Source temperature (K)")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.velocity[1], 0.1, -200.0..=200.0, tl!("Upward speed (m/s)")));
+        drags.push(drag(ui, &mut p.expansion, 0.05, 0.0..=100.0, tl!("Expansion")));
+        drags.push(drag(ui, &mut p.emit_seconds, 0.1, 0.0..=1e6, tl!("Runs for (s, 0 always)")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.buoyancy, 0.05, -100.0..=100.0, tl!("Lift")));
+        drags.push(drag(ui, &mut p.vorticity, 0.01, 0.0..=20.0, tl!("Curl kept")));
+        drags.push(drag(ui, &mut p.flicker, 0.01, 0.0..=1.0, tl!("Flicker")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.turbulence, 0.1, 0.0..=1000.0, tl!("Turbulence")));
+        drags.push(drag(ui, &mut p.turbulence_size, 0.1, 0.001..=1000.0, tl!("Eddy size (m)")));
+        drags.push(count(ui, &mut p.turbulence_octaves, 0..=8, tl!("Eddy sizes")));
+        drags.push(drag(ui, &mut p.turbulence_gain, 0.01, 0.0..=2.0, tl!("Small eddies")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.wind[0], 0.1, -200.0..=200.0, tl!("Wind X")));
+        drags.push(drag(ui, &mut p.wind[2], 0.1, -200.0..=200.0, tl!("Wind Z")));
+        drags.push(drag(ui, &mut p.wind_drag, 0.01, 0.0..=100.0, tl!("Wind pull")));
+    });
 }
 
 fn rope_fields(ui: &mut egui::Ui, r: &mut RopeSettings, drags: &mut Vec<egui::Response>) -> bool {

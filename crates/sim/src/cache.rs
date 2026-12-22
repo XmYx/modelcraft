@@ -13,8 +13,10 @@ use crate::SimError;
 pub const MAX_CACHE_BYTES: usize = 1 << 31;
 /// Most frames one cache holds.
 pub const MAX_FRAMES: usize = 100_000;
-/// Most points one frame holds.
+/// Most points one frame of a simulation of bodies, cloth or particles holds.
 pub const MAX_POINTS: usize = 4_000_000;
+/// Most points one frame of a cache holds: the cells of a large gas grid.
+pub const MAX_FRAME_POINTS: usize = 32_000_000;
 
 /// A point that exists at the frame (not the NaN a particle that is not alive is stored as).
 pub fn is_live(p: Vec3) -> bool {
@@ -42,14 +44,14 @@ impl FrameCache {
         let fps = if fps.is_finite() && fps > 0.0 { fps } else { 24.0 };
         let step = if step.is_finite() && step > 0.0 { step } else { 1.0 };
         let start = if start.is_finite() { start } else { 0.0 };
-        FrameCache { fps, start, step, points: points.min(MAX_POINTS), data: Vec::new() }
+        FrameCache { fps, start, step, points: points.min(MAX_FRAME_POINTS), data: Vec::new() }
     }
 
     /// Build a cache from `frames × points` positions already in hand (a file read).
     pub fn from_positions(fps: f64, start: f64, step: f64, points: usize, data: Vec<Vec3>) -> Result<FrameCache, SimError> {
         let mut c = FrameCache::new(fps, start, step, points);
         if c.points != points {
-            return Err(SimError::Invalid(format!("{points} points per frame is more than the {MAX_POINTS} a cache holds")));
+            return Err(SimError::Invalid(format!("{points} points per frame is more than the {MAX_FRAME_POINTS} a cache holds")));
         }
         let frames = data.len().checked_div(points).unwrap_or(0);
         if data.len() != frames * points {
@@ -213,7 +215,7 @@ mod tests {
     #[test]
     fn building_from_positions_refuses_ragged_data() {
         assert!(FrameCache::from_positions(24.0, 0.0, 1.0, 2, vec![Vec3::ZERO; 3]).is_err());
-        assert!(FrameCache::from_positions(24.0, 0.0, 1.0, MAX_POINTS + 1, vec![]).is_err());
+        assert!(FrameCache::from_positions(24.0, 0.0, 1.0, MAX_FRAME_POINTS + 1, vec![]).is_err());
         let c = FrameCache::from_positions(f64::NAN, f64::NAN, -1.0, 2, vec![Vec3::ONE; 4]).unwrap();
         assert_eq!((c.fps, c.start, c.step, c.frames()), (24.0, 0.0, 1.0, 2));
         let mut c = c;

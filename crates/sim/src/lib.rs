@@ -32,6 +32,7 @@
 mod cache;
 pub mod cloth;
 pub mod coupled;
+mod detail;
 pub mod field;
 pub mod forces;
 pub mod hash;
@@ -50,7 +51,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-pub use cache::{DEAD, FrameCache, MAX_CACHE_BYTES, MAX_FRAMES, MAX_POINTS, is_live};
+pub use cache::{DEAD, FrameCache, MAX_CACHE_BYTES, MAX_FRAME_POINTS, MAX_FRAMES, MAX_POINTS, is_live};
+pub use detail::VolumeDetail;
 pub use object::{SimKind, SimObject};
 pub use rng::Rng;
 
@@ -184,6 +186,15 @@ impl StepContext {
 pub trait Solver {
     /// Points written each frame; fixed for the whole run.
     fn point_count(&self) -> usize;
+    /// Most points this kind of simulation may write a frame.
+    fn max_points(&self) -> usize {
+        MAX_POINTS
+    }
+    /// The first scene frame worth caching: earlier ones are simulated and not kept, so a long run
+    /// of a large grid can end in one frame. `None` keeps them all.
+    fn keep_from(&self) -> Option<f64> {
+        None
+    }
     /// Go back to the rest state at the start frame. All randomness restarts from `seed`.
     fn reset(&mut self, seed: u64);
     /// Called once per frame before its substeps (not for the start frame): move colliders and
@@ -293,19 +304,24 @@ pub fn bake_with_attributes<S: Solver + ?Sized>(
     timing.validate()?;
     solver.reset(config.seed);
     let points = solver.point_count();
-    if points > MAX_POINTS {
-        return Err(SimError::Invalid(format!("{points} points is more than the {MAX_POINTS} a simulation may have")));
+    let most = solver.max_points().min(MAX_FRAME_POINTS);
+    if points > most {
+        return Err(SimError::Invalid(format!("{points} points is more than the {most} a simulation may have")));
     }
     let frames = timing.frame_count();
+    // The last frame is always kept.
+    let first_kept = solver.keep_from().map_or(0, |f| (0..frames).position(|i| timing.frame_of(i) >= f).unwrap_or(frames.saturating_sub(1)));
+    let kept = frames - first_kept;
     let limit = config.max_cache_bytes.min(MAX_CACHE_BYTES);
     let mut attr_buf: Vec<Vec3> = Vec::new();
     let has_attributes = solver.write_attributes(&mut attr_buf);
     let per_point = if has_attributes { 24 } else { 12 };
-    if frames.saturating_mul(points).saturating_mul(per_point) > limit {
+    if kept.saturating_mul(points).saturating_mul(per_point) > limit {
         return Err(SimError::CacheFull { limit });
     }
-    let mut cache = FrameCache::new(timing.fps, timing.start_frame, 1.0, points);
-    let mut attributes = has_attributes.then(|| FrameCache::new(timing.fps, timing.start_frame, 1.0, points));
+    let cache_start = timing.frame_of(first_kept);
+    let mut cache = FrameCache::new(timing.fps, cache_start, 1.0, points);
+    let mut attributes = has_attributes.then(|| FrameCache::new(timing.fps, cache_start, 1.0, points));
     let dt = timing.dt();
     let mut buf: Vec<Vec3> = Vec::with_capacity(points);
     let mut steps = 0u64;
@@ -320,6 +336,10 @@ pub fn bake_with_attributes<S: Solver + ?Sized>(
                 solver.step(&StepContext { dt, substep: s, substeps: timing.substeps, frame });
                 steps += 1;
             }
+        }
+        if i < first_kept {
+            observer.progress(Progress { done: i + 1, total: frames, steps });
+            continue;
         }
         solver.write_points(&mut buf);
         if buf.len() != points {

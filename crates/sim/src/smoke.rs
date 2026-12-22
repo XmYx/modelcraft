@@ -17,12 +17,15 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::forces::ForceSet;
-use crate::{SimError, Solver, StepContext};
+use crate::{SimError, Solver, StepContext, VolumeDetail};
 
 /// Most cells one gas grid holds.
 pub const MAX_CELLS: usize = 2_000_000;
 /// Most cells along one side.
 pub const MAX_SIDE: u32 = 256;
+/// Most cells a [`Plume`] holds, and along one side: only the GPU solver runs one.
+pub const MAX_PLUME_CELLS: usize = 32_000_000;
+pub const MAX_PLUME_SIDE: u32 = 512;
 
 /// How a cache's heat is read as a temperature when it renders: a cell with no heat is at
 /// `COLD_K` kelvin and one with full heat is `HOT_RISE_K` above that. Solvers that work in
@@ -41,6 +44,111 @@ pub enum GasEngine {
     /// The settings below keep their meaning: each scales the GPU solver's physical default by
     /// its ratio to the classic default.
     Gpu,
+}
+
+/// Smoke at the size of the world, for the GPU solver: a burning depot or an eruption rather than
+/// a candle. Everything is in physical units and replaces the unitless settings of the same name;
+/// the source gives off gas where its (closed) mesh is, not from the box around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plume {
+    /// The box the gas lives in: its low and high corners in the world, metres.
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    /// Smoke added per second inside the source.
+    pub smoke: f32,
+    /// The temperature the source holds its gas at, kelvin.
+    pub temperature: f32,
+    /// The velocity the source gives the gas (m/s) and how fast the gas takes it (1/s).
+    pub velocity: [f32; 3],
+    pub push: f32,
+    /// Gas made inside the source, in volumes per second: how hard a blast swells.
+    pub expansion: f32,
+    /// How much the source flickers in space and time, 0 to 1.
+    pub flicker: f32,
+    /// Seconds the source runs (0: all the time).
+    pub emit_seconds: f32,
+    /// Share of the physical lift of hot gas, and how hard smoke weighs it down (m/s² per unit).
+    pub buoyancy: f32,
+    pub weight: f32,
+    /// Swirl put back each step (vorticity confinement).
+    pub vorticity: f32,
+    /// Turbulence in the smoke: acceleration (m/s²), largest eddies (m), rate of change (1/s).
+    pub turbulence: f32,
+    pub turbulence_size: f32,
+    pub turbulence_rate: f32,
+    /// Sizes of eddy, each half the last, and the strength of each against the one before it.
+    pub turbulence_octaves: u32,
+    pub turbulence_gain: f32,
+    /// Shares of the smoke and of the heat lost per second.
+    pub smoke_fade: f32,
+    pub cooling: f32,
+    /// Wind (m/s) and how fast the gas takes it up (1/s).
+    pub wind: [f32; 3],
+    pub wind_drag: f32,
+    /// How fast clean air comes to rest (1/s).
+    pub still_air: f32,
+}
+
+impl Default for Plume {
+    fn default() -> Self {
+        Plume {
+            low: [-20.0, 0.0, -20.0],
+            high: [20.0, 60.0, 20.0],
+            smoke: 4.0,
+            temperature: 700.0,
+            velocity: [0.0, 8.0, 0.0],
+            push: 2.0,
+            expansion: 0.0,
+            flicker: 0.5,
+            emit_seconds: 0.0,
+            buoyancy: 1.0,
+            weight: 0.4,
+            vorticity: 0.3,
+            turbulence: 3.0,
+            turbulence_size: 5.0,
+            turbulence_rate: 0.5,
+            turbulence_octaves: 4,
+            turbulence_gain: 0.8,
+            smoke_fade: 0.0,
+            cooling: 0.1,
+            wind: [0.0; 3],
+            wind_drag: 0.0,
+            still_air: 0.1,
+        }
+    }
+}
+
+impl Plume {
+    pub fn sanitize(&mut self) {
+        let d = Plume::default();
+        let fin3 = |v: [f32; 3], most: f32, d: [f32; 3]| if v.iter().all(|x| x.is_finite()) { v.map(|x| x.clamp(-most, most)) } else { d };
+        let (low, high) = (fin3(self.low, 1e5, d.low), fin3(self.high, 1e5, d.high));
+        for a in 0..3 {
+            self.low[a] = low[a].min(high[a]);
+            self.high[a] = low[a].max(high[a]).max(self.low[a] + 1e-2);
+        }
+        self.smoke = fin(self.smoke, 0.0, 1000.0, d.smoke);
+        self.temperature = fin(self.temperature, 0.0, 5000.0, d.temperature);
+        self.velocity = fin3(self.velocity, 200.0, d.velocity);
+        self.push = fin(self.push, 0.0, 100.0, d.push);
+        self.expansion = fin(self.expansion, 0.0, 100.0, d.expansion);
+        self.flicker = fin(self.flicker, 0.0, 1.0, d.flicker);
+        self.emit_seconds = fin(self.emit_seconds, 0.0, 1e6, d.emit_seconds);
+        self.buoyancy = fin(self.buoyancy, -100.0, 100.0, d.buoyancy);
+        self.weight = fin(self.weight, -1000.0, 1000.0, d.weight);
+        self.vorticity = fin(self.vorticity, 0.0, 20.0, d.vorticity);
+        self.turbulence = fin(self.turbulence, 0.0, 1000.0, d.turbulence);
+        self.turbulence_size = fin(self.turbulence_size, 1e-3, 1000.0, d.turbulence_size);
+        self.turbulence_rate = fin(self.turbulence_rate, 0.0, 100.0, d.turbulence_rate);
+        self.turbulence_octaves = self.turbulence_octaves.min(8);
+        self.turbulence_gain = fin(self.turbulence_gain, 0.0, 2.0, d.turbulence_gain);
+        self.smoke_fade = fin(self.smoke_fade, 0.0, 100.0, d.smoke_fade);
+        self.cooling = fin(self.cooling, 0.0, 100.0, d.cooling);
+        self.wind = fin3(self.wind, 200.0, d.wind);
+        self.wind_drag = fin(self.wind_drag, 0.0, 100.0, d.wind_drag);
+        self.still_air = fin(self.still_air, 0.0, 100.0, d.still_air);
+    }
 }
 
 /// The settings of one smoke or fire.
@@ -81,6 +189,23 @@ pub struct SmokeSettings {
     /// How bright the flame renders: light given off per metre at one unit of flame.
     #[serde(default = "default_glow")]
     pub glow: f32,
+    /// The smoke's own colour: the share of the light it meets that it scatters, per channel, the
+    /// rest absorbed. `None` is the grey of the render density alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[f32; 3]>,
+    /// Which way it scatters light, -0.95 (back) to 0.95 (on); `None` is slightly on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anisotropy: Option<f32>,
+    /// Folds finer than the grid's cells, carved in while it renders. They stay in place in the
+    /// grid while the smoke moves through them, so they suit a still, or slow smoke.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VolumeDetail>,
+    /// Physical settings for smoke at the size of the world (GPU solver only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plume: Option<Plume>,
+    /// Keep the frames from this one on: earlier ones are simulated and not cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_from: Option<f64>,
 }
 
 fn default_render_density() -> f32 {
@@ -110,6 +235,11 @@ impl Default for SmokeSettings {
             iterations: 24,
             render_density: default_render_density(),
             glow: default_glow(),
+            color: None,
+            anisotropy: None,
+            detail: None,
+            plume: None,
+            keep_from: None,
         }
     }
 }
@@ -126,7 +256,7 @@ impl SmokeSettings {
 
     pub fn sanitize(&mut self) {
         let d = SmokeSettings::default();
-        self.resolution = self.resolution.clamp(4, MAX_SIDE);
+        self.resolution = self.resolution.clamp(4, if self.plume.is_some() { MAX_PLUME_SIDE } else { MAX_SIDE });
         self.domain_scale = fin(self.domain_scale, 1.0, 100.0, d.domain_scale);
         self.smoke_rate = fin(self.smoke_rate, 0.0, 100.0, d.smoke_rate);
         self.heat_rate = fin(self.heat_rate, 0.0, 100.0, d.heat_rate);
@@ -141,6 +271,13 @@ impl SmokeSettings {
         self.iterations = self.iterations.clamp(1, 200);
         self.render_density = fin(self.render_density, 0.0, 10_000.0, d.render_density);
         self.glow = fin(self.glow, 0.0, 10_000.0, d.glow);
+        self.color = self.color.map(|c| c.map(|v| fin(v, 0.0, 1.0, 1.0)));
+        self.detail = self.detail.map(VolumeDetail::sanitized);
+        self.anisotropy = self.anisotropy.map(|g| fin(g, -0.95, 0.95, 0.0));
+        if let Some(p) = &mut self.plume {
+            p.sanitize();
+        }
+        self.keep_from = self.keep_from.filter(|f| f.is_finite());
     }
 }
 
@@ -451,6 +588,10 @@ impl SmokeSolver {
 }
 
 impl Solver for SmokeSolver {
+    fn keep_from(&self) -> Option<f64> {
+        self.settings.keep_from
+    }
+
     fn point_count(&self) -> usize {
         self.grid.cells()
     }

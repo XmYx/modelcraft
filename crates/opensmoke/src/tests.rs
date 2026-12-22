@@ -115,8 +115,16 @@ fn settings_that_are_not_numbers_become_defaults_and_a_sealed_box_keeps_its_top_
 fn emitters_become_rates_inside_the_border_only() {
     let domain = small_domain();
     let centre = domain.origin + domain.size() * 0.5;
-    let hot =
-        Emitter { shape: Shape::Sphere { centre, radius: 0.2 }, smoke: 3.0, fuel: 1.0, temperature: 900.0, velocity: Vec3::Y * 2.0, push: 5.0, flicker: 0.5 };
+    let hot = Emitter {
+        shape: Shape::Sphere { centre, radius: 0.2 },
+        smoke: 3.0,
+        fuel: 1.0,
+        temperature: 900.0,
+        velocity: Vec3::Y * 2.0,
+        push: 5.0,
+        expansion: 0.0,
+        flicker: 0.5,
+    };
     let cold =
         Emitter { shape: Shape::Box { lo: centre - Vec3::splat(0.1), hi: centre + Vec3::splat(0.1) }, smoke: 1.0, temperature: 400.0, ..Emitter::default() };
     let s = rasterize(&domain, &[hot.clone(), cold]);

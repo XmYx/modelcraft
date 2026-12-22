@@ -342,6 +342,40 @@ pub fn smoke_cube() -> Arc<PolyMesh> {
     CUBE.get_or_init(|| Arc::new(crate::Primitive::Cube { size: Vec3::ONE, segments: 1 }.build().unwrap_or_default())).clone()
 }
 
+/// The blocks of `side`³ cells with something to show, with their mean smoke and flame, or `None`
+/// when there are more than [`MAX_SMOKE_CELLS`].
+fn smoke_blocks(grid: &modelcraft_sim::smoke::Grid, cells: &[Vec3], side: usize) -> Option<Vec<([usize; 3], f32, f32)>> {
+    let [nx, ny, nz] = grid.size;
+    let mut out = Vec::new();
+    for bk in 0..nz.div_ceil(side) {
+        for bj in 0..ny.div_ceil(side) {
+            for bi in 0..nx.div_ceil(side) {
+                let (mut smoke, mut flame) = (0.0f32, 0.0f32);
+                for k in bk * side..((bk + 1) * side).min(nz) {
+                    for j in bj * side..((bj + 1) * side).min(ny) {
+                        for i in bi * side..((bi + 1) * side).min(nx) {
+                            let v = cells.get(grid.index(i, j, k)).copied().unwrap_or(Vec3::ZERO);
+                            smoke += v.x;
+                            flame += v.z;
+                        }
+                    }
+                }
+                let share = 1.0 / (side * side * side) as f32;
+                let (smoke, flame) = (smoke * share, flame * share);
+                let shown = smoke.max(flame);
+                if shown.is_nan() || shown <= SMOKE_SHOWN {
+                    continue;
+                }
+                if out.len() >= MAX_SMOKE_CELLS {
+                    return None;
+                }
+                out.push(([bi, bj, bk], smoke, flame));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// A smoke at the scene's current frame as tinted cubes in its object's space: smoke grey and
 /// growing with its density, fire from orange to yellow with its flame.
 pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke::Grid, cache: &modelcraft_sim::FrameCache) -> Instances {
@@ -351,35 +385,31 @@ pub fn smoke_instances(scene: &Scene, id: ObjectId, grid: &modelcraft_sim::smoke
     if cache.points() == nx * ny * nz && cache.sample(scene.anim.frame, &mut cells) {
         let to_local = scene.world_matrix(id).inverse();
         let to_local = if to_local.is_finite() { to_local } else { glam::Mat4::IDENTITY };
-        'outer: for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let v = cells[grid.index(i, j, k)];
-                    let (smoke, flame) = (v.x, v.z);
-                    let shown = smoke.max(flame);
-                    if shown.is_nan() || shown <= SMOKE_SHOWN {
-                        continue;
-                    }
-                    if set.instances.len() >= MAX_SMOKE_CELLS {
-                        set.truncated = true;
-                        break 'outer;
-                    }
-                    let fill = smoke.max(flame).clamp(0.0, 1.0).cbrt();
-                    let color = if flame > SMOKE_SHOWN {
-                        let f = flame.clamp(0.0, 1.0);
-                        [1.0, 0.35 + 0.6 * f, 0.08 + 0.3 * f, 1.0]
-                    } else {
-                        let g = (0.85 - 0.35 * smoke.clamp(0.0, 1.0)).clamp(0.2, 1.0);
-                        [g, g, g, 1.0]
-                    };
-                    let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(grid.cell * fill), glam::Quat::IDENTITY, grid.centre(i, j, k));
-                    set.instances.push(CloneInstance {
-                        matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY },
-                        color,
-                        index: grid.index(i, j, k) as u32,
-                    });
-                }
-            }
+        // A grid with more smoke than can be drawn cell by cell is drawn in blocks of cells.
+        let mut side = 1;
+        let mut blocks = smoke_blocks(grid, &cells, side);
+        while blocks.is_none() && side < nx.max(ny).max(nz) {
+            side *= 2;
+            blocks = smoke_blocks(grid, &cells, side);
+        }
+        for (at, smoke, flame) in blocks.unwrap_or_default() {
+            let fill = smoke.max(flame).clamp(0.0, 1.0).cbrt();
+            let color = if flame > SMOKE_SHOWN {
+                let f = flame.clamp(0.0, 1.0);
+                [1.0, 0.35 + 0.6 * f, 0.08 + 0.3 * f, 1.0]
+            } else {
+                let g = (0.85 - 0.35 * smoke.clamp(0.0, 1.0)).clamp(0.2, 1.0);
+                [g, g, g, 1.0]
+            };
+            let width = grid.cell * side as f32;
+            let corner = Vec3::from_array(at.map(|n| n as f32));
+            let centre = grid.origin + (corner + 0.5) * width;
+            let m = to_local * glam::Mat4::from_scale_rotation_translation(Vec3::splat(width * fill), glam::Quat::IDENTITY, centre);
+            set.instances.push(CloneInstance {
+                matrix: if m.is_finite() { m } else { glam::Mat4::IDENTITY },
+                color,
+                index: grid.index(at[0] * side, at[1] * side, at[2] * side) as u32,
+            });
         }
     }
     Instances { source: smoke_cube(), source_object: None, clones: set }

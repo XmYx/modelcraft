@@ -140,6 +140,9 @@ pub struct GasSettings {
     pub turbulence: f32,
     pub turbulence_size: f32,
     pub turbulence_rate: f32,
+    /// Sizes of eddy, each half the last, and the strength of each against the one before it.
+    pub turbulence_octaves: u32,
+    pub turbulence_gain: f32,
     /// Share of the smoke lost per second.
     pub smoke_fade: f32,
     /// Share of the heat above ambient lost to the air per second.
@@ -179,6 +182,8 @@ impl Default for GasSettings {
             turbulence: 0.6,
             turbulence_size: 0.25,
             turbulence_rate: 0.6,
+            turbulence_octaves: 2,
+            turbulence_gain: 0.5,
             smoke_fade: 0.05,
             cooling: 0.35,
             radiative_cooling: 3000.0,
@@ -211,6 +216,8 @@ impl GasSettings {
         self.turbulence = fin(self.turbulence, 0.0, 1000.0, d.turbulence);
         self.turbulence_size = fin(self.turbulence_size, 1e-3, 1000.0, d.turbulence_size);
         self.turbulence_rate = fin(self.turbulence_rate, 0.0, 100.0, d.turbulence_rate);
+        self.turbulence_octaves = self.turbulence_octaves.min(8);
+        self.turbulence_gain = fin(self.turbulence_gain, 0.0, 2.0, d.turbulence_gain);
         self.smoke_fade = fin(self.smoke_fade, 0.0, 100.0, d.smoke_fade);
         self.cooling = fin(self.cooling, 0.0, 100.0, d.cooling);
         self.radiative_cooling = fin(self.radiative_cooling, 0.0, 1e6, d.radiative_cooling);

@@ -208,6 +208,19 @@ liquid on the GPU liquid solver; the cache, its file and what plays it are the s
 `"gpu"` on a machine without a graphics adapter is refused with a message that says so. The GPU
 liquid fills a mesh (`pour` is refused) and reads its colliders where they are at the start frame.
 
+Smoke with `"engine": "gpu"` can take a `plume`, for large clouds described in metres, seconds and
+kelvin instead of the relative settings above: the box (`low`, `high`), what the source gives off
+(`smoke`, `temperature` above the air, `velocity`, `push` outwards, `expansion` per second,
+`flicker`, for `emit_seconds`), and how the gas moves (`buoyancy`, `weight`, `vorticity`,
+`turbulence` with its `turbulence_size`, `turbulence_rate`, `turbulence_octaves` and
+`turbulence_gain`, `smoke_fade`, `cooling`, `wind`, `wind_drag`, `still_air`). The smoke starts in
+the source mesh's own shape, and `resolution` may go up to 512 cells along the longest side and 32
+million in all. Two more settings work for any smoke: `keep_from` keeps only the frames from that
+one on, so a still of a big cloud needs no cache of the whole way there, and `color` (the share of
+light scattered, per channel) with `anisotropy` sets how the render lights it. `detail` carves folds
+finer than the cells as it renders, with the same fields as a fog volume's; they stay in place while
+the smoke moves through them, so use it for stills and slow smoke.
+
 `modelcraft-cli commands` lists the operations as `sim op=…`, and `modelcraft-cli sim-bench rigid`,
 `sim-bench cloth` and `sim-bench particles` measure a bake.
 

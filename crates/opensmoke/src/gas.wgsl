@@ -32,6 +32,8 @@ struct Params {
     // fastest speed (m/s), most smoke, 1 if advection is corrected and limited, how fast clean
     // air away from the gas comes to rest (1/s).
     limits: vec4<f32>,
+    // octaves of turbulence, and the strength of each against the one twice its size.
+    detail: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -168,9 +170,9 @@ fn gas_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let dt = params.grid.y;
-    // Flicker: a noise with patches about a hand wide (whatever the cell size) that changes a
-    // few times a second scales the rates.
-    let where_ = (vec3<f32>(g) + vec3<f32>(0.5)) * params.grid.x * 6.0 + params.grid.z * vec3<f32>(0.9, 2.3, 1.7);
+    // Flicker: a noise with patches about a hand wide (whatever the cell size, or four cells when
+    // those are larger) that changes a few times a second scales the rates.
+    let where_ = (vec3<f32>(g) + vec3<f32>(0.5)) * params.grid.x * min(6.0, 0.25 / params.grid.x) + params.grid.z * vec3<f32>(0.9, 2.3, 1.7);
     let flicker = max(1.0 + s.w * noise_grad(where_, u32(params.grid.w) + 7u).w * 1.3, 0.0);
     smoke[i] = min(smoke[i] + s.x * flicker * dt, params.limits.y);
     fuel[i] = min(fuel[i] + s.y * flicker * dt, 1.0);
@@ -285,7 +287,8 @@ fn gas_cell_force(@builtin(global_invocation_id) gid: vec3<u32>) {
                 a += params.lift.w * h * cross(toward / len, curl[i].xyz);
             }
         }
-        // Turbulence where there is smoke or heat: two octaves of curl noise drifting in time.
+        // Turbulence where there is smoke or heat: octaves of curl noise drifting in time, each
+        // about half the size of the one before it.
         if (params.swirl.x > 0.0) {
             let hot = max(heat[i] - params.lift.z, 0.0) / max(params.fade.w - params.lift.z, 1.0);
             let amount = clamp(smoke[i] / max(params.swirl.w, 1.0e-6) + hot * 4.0, 0.0, 1.0);
@@ -293,7 +296,16 @@ fn gas_cell_force(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let p = (vec3<f32>(g) + vec3<f32>(0.5)) * h * params.swirl.y;
                 let drift = params.grid.z * params.swirl.z * vec3<f32>(0.13, 0.71, 0.29);
                 let salt = u32(params.grid.w);
-                let field = curl_noise(p + drift, salt) + 0.5 * curl_noise(p * 2.03 - drift * 1.7, salt + 5u);
+                var field = vec3<f32>(0.0);
+                var share = 1.0;
+                var at = p;
+                var moved = drift;
+                for (var o = 0u; o < u32(params.detail.x); o++) {
+                    field += share * curl_noise(at + moved, salt + 5u * o);
+                    share *= params.detail.y;
+                    at *= 2.03;
+                    moved *= -1.7;
+                }
                 a += params.swirl.x * amount * field;
             }
         }

@@ -42,23 +42,30 @@ pub fn smoke_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
             let values: Vec<f32> = cells.iter().map(|c| pick(*c)).map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }).collect();
             Grid::from_dense(dims, &values).ok().map(Arc::new)
         };
-        let (Some(smoke), Some(flame), Some(kelvin)) = (channel(&|c| c.x), channel(&|c| c.z), channel(&|c| COLD_K + HOT_RISE_K * c.y.clamp(0.0, 1.0))) else {
+        let (Some(smoke), Some(flame)) = (channel(&|c| c.x), channel(&|c| c.z)) else {
             log::warn!("{}: its smoke grid is too large to render", o.name);
             continue;
         };
         let size = Vec3::new(dims[0] as f32, dims[1] as f32, dims[2] as f32) * grid.cell;
         let glows = flame.max() > 0.0;
+        // Only a glow has a use for the temperature, which no empty block of the grid lacks.
+        let kelvin = if glows { channel(&|c| COLD_K + HOT_RISE_K * c.y.clamp(0.0, 1.0)) } else { None };
+        let density = settings.render_density;
+        let (absorption, scattering) = match settings.color.map(Vec3::from_array) {
+            Some(c) => ((Vec3::ONE - c) * density, c * density),
+            None => (Vec3::splat(density * 0.15), Vec3::splat(density)),
+        };
         let medium = Medium {
             placement: Mat4::from_translation(grid.origin) * Mat4::from_scale(size),
             density: Field::Grid(smoke),
-            absorption: Vec3::splat(settings.render_density * 0.15),
-            scattering: Vec3::splat(settings.render_density),
-            anisotropy: 0.2,
+            absorption,
+            scattering,
+            anisotropy: settings.anisotropy.unwrap_or(0.2),
             emission: if glows { Vec3::splat(settings.glow) } else { Vec3::ZERO },
             flame: if glows { Field::Grid(flame) } else { Field::Uniform(0.0) },
-            temperature: glows.then_some(Field::Grid(kelvin)),
+            temperature: kelvin.map(Field::Grid),
             blackbody_reference: if glows { REFERENCE_K } else { 0.0 },
-            detail: None,
+            detail: settings.detail.and_then(|d| crate::volume_media::detail_medium(d, grid.origin, size)),
         };
         out.push((o.id, medium));
     }

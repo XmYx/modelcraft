@@ -1422,7 +1422,11 @@ Smoke, fire and liquids each have a **GPU solver** check box in the Simulation p
 the bake runs on the graphics card: smoke and fire get a much finer and livelier gas and fire a
 real burning model, and a liquid that fills a mesh can hold hundreds of thousands of particles.
 The other settings keep their meaning, and the cache, the viewport and the render are the same.
-It needs a graphics adapter; without one the bake says so and you switch the box off. A GPU
+It needs a graphics adapter; without one the bake says so and you switch the box off. For smoke,
+**World-size plume (metres and kelvin)** then describes a large cloud in real units: its box, how
+hot and thick the smoke leaves the source, for how long, and the size and strength of the eddies.
+More **Eddy sizes** and stronger **Small eddies** give finer folds, and **Render detail** carves in
+folds smaller than the grid's cells while the picture renders (for stills and slow smoke). A GPU
 liquid cannot pour from a surface yet, reads its colliders once at the start frame, and loses
 what reaches the edge of its box (the Domain size). **Add Plant** (Create ▸ Primitives) grows a
 tree, palm, grass tuft or fern from a seed; its species, age, seed, detail and autumn colour are

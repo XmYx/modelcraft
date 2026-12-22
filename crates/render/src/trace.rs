@@ -1751,6 +1751,19 @@ mod tests {
         assert!((Vec3::from(b.max) - Vec3::new(1.0, 1.5, 0.5)).length() < 1e-5, "{b:?}");
         let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
         assert!(m.emission.x > 0.0 && m.temperature.is_some(), "the fire glows by its heat");
+        assert!(m.detail.is_none());
+        // Its own colour splits what it stops into scattered and absorbed light, and render detail
+        // is laid out in metres across its box.
+        let ObjectKind::Sim { sim } = &mut s.edit(id).unwrap().kind else { panic!() };
+        let SimKind::Smoke(smoke) = &mut Arc::make_mut(sim).kind else { panic!() };
+        smoke.render_density = 10.0;
+        smoke.color = Some([0.9, 0.8, 0.5]);
+        smoke.anisotropy = Some(0.6);
+        smoke.detail = Some(modelcraft_sim::VolumeDetail { amount: 0.5, size: 0.25, ..Default::default() });
+        let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
+        assert!((m.scattering - Vec3::new(9.0, 8.0, 5.0)).length() < 1e-4 && (m.absorption - Vec3::new(1.0, 2.0, 5.0)).length() < 1e-4);
+        assert_eq!(m.anisotropy, 0.6);
+        assert!((m.detail.unwrap().cells - Vec3::new(8.0, 6.0, 4.0)).length() < 1e-4, "{:?}", m.detail);
         // Hidden, or not baked, it is gone.
         s.edit(id).unwrap().visible = false;
         assert!(export_scene(&s, &mut eval, &Camera::default(), &options).unwrap().media.is_empty());

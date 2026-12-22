@@ -112,6 +112,18 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!((s.render_density, s.glow), (35.0, 9.0));
+    // The physical settings of a world-size plume come with the GPU solver and go with it.
+    assert!(h.query_by_role_and_label(Role::CheckBox, "World-size plume (metres and kelvin)").is_none());
+    toggle(&mut h, "GPU solver");
+    toggle(&mut h, "World-size plume (metres and kelvin)");
+    h.get_by_role_and_label(Role::SpinButton, "Eddy size (m)").set_value_accesskit(9.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!(s.plume.expect("a plume").turbulence_size, 9.0);
+    toggle(&mut h, "GPU solver");
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert!(s.plume.is_none(), "the classic solver has no plume");
     // A mesh holds one simulation: on the same cube, Add Fire says so; on a new cube it adds fire.
     palette(&mut h, "Add Fire");
     assert_eq!(h.state().selection, vec![smoke], "{}", h.state().status);
