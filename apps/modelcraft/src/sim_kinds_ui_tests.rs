@@ -133,6 +133,16 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!(s.plume.expect("a plume").turbulence_size, 9.0);
+    // Fuel makes it a fire in kelvin, whose motion can be kept and whose light can be turned off.
+    toggle(&mut h, "Burning fuel");
+    toggle(&mut h, "Keep motion for blur");
+    toggle(&mut h, "Flame lights the scene");
+    h.get_by_role_and_label(Role::SpinButton, "Hottest (K)").set_value_accesskit(1800.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    let p = s.plume.expect("a plume");
+    assert!(p.keep_motion && !s.lights && p.fire.is_some_and(|f| f.hottest == 1800.0));
     toggle(&mut h, "GPU solver");
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert!(s.plume.is_none(), "the classic solver has no plume");

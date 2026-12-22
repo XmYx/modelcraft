@@ -1192,6 +1192,12 @@ impl SceneBuilder {
         self.scene.lights.env_tag = tag;
     }
 
+    /// Send at least this share (0 to 1) of the light samples to lights with a position (see
+    /// `Lights::near_share`).
+    pub fn set_near_share(&mut self, share: f32) {
+        self.scene.lights.near_share = share;
+    }
+
     pub fn add_light(&mut self, light: Light) -> Result<(), SceneError> {
         if self.scene.lights.analytic.len() >= MAX_LIGHTS {
             return Err(SceneError::TooManyLights);

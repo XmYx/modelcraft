@@ -1432,6 +1432,12 @@ what reaches the edge of its box (the Domain size). **Add Plant** (Create ▸ Pr
 tree, palm, grass tuft or fern from a seed; its species, age, seed, detail and autumn colour are
 in Properties.
 
+For flame jets, turn on **Burning fuel** in the plume: the source then gives off fuel that ignites,
+burns and leaves soot. **Thrown from a point** makes the pieces of a source (drops, say)
+throw their gas away from that point, as a spray from a nozzle does.
+**Keep motion for blur** caches the gas's velocity so that a render with an open shutter blurs the
+flame along its motion. **Flame lights the scene** makes the fire light what stands around it.
+
 Smoke and fire render as volumes in the path tracer, on the CPU and the GPU. In the viewport they
 are drawn as small tinted cubes. Water and other liquids render with the Water, Sea water or Clear
 glass material presets (see [Materials](#materials)).

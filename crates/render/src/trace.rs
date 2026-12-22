@@ -1039,9 +1039,16 @@ pub fn export_builder_report(
     // Smoke and fire: participating media at the scene's frame, in place of the cells the viewport
     // draws as small cubes.
     let mut as_media = std::collections::HashSet::new();
-    for (id, medium) in crate::smoke_media::smoke_media(scene) {
+    for crate::smoke_media::Gas { id, medium, lights } in crate::smoke_media::smoke_media(scene, options.shutter) {
         match b.add_medium_object(&medium) {
             Ok(object) => {
+                if !lights.is_empty() {
+                    // Under a wide sky the flame would get next to no samples by power alone.
+                    b.set_near_share(0.5);
+                }
+                for light in lights {
+                    b.add_light(light)?;
+                }
                 objects.entry(id).or_default().push(object);
                 as_media.insert(id);
             }
@@ -1749,7 +1756,7 @@ mod tests {
         let b = t.media[0].bounds;
         assert!((Vec3::from(b.min) - Vec3::new(-1.0, 0.0, -0.5)).length() < 1e-5, "{b:?}");
         assert!((Vec3::from(b.max) - Vec3::new(1.0, 1.5, 0.5)).length() < 1e-5, "{b:?}");
-        let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
+        let m = &crate::smoke_media::smoke_media(&s, None)[0].medium;
         assert!(m.emission.x > 0.0 && m.temperature.is_some(), "the fire glows by its heat");
         assert!(m.detail.is_none());
         assert_eq!(m.anisotropy, modelcraft_sim::smoke::DEFAULT_SMOKE_ANISOTROPY, "smoke scatters a little forward by default");
@@ -1762,7 +1769,7 @@ mod tests {
         let mut sim = (**sim).clone();
         sim.kind = SimKind::Smoke(sooty);
         s.edit(id).unwrap().kind = ObjectKind::Sim { sim: Arc::new(sim) };
-        let (_, m) = &crate::smoke_media::smoke_media(&s)[0];
+        let m = &crate::smoke_media::smoke_media(&s, None)[0].medium;
         assert_eq!(m.anisotropy, 0.6);
         assert!(m.absorption.x > m.scattering.x && m.scattering.z < m.scattering.x, "{:?} {:?}", m.absorption, m.scattering);
         // Render detail is laid out in metres across its box.

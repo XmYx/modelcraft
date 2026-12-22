@@ -317,6 +317,10 @@ pub struct Medium {
     /// states, hotter parts being brighter and cooler ones darker as Planck's law says. Zero
     /// uses the black-body colour alone, at the same brightness everywhere.
     pub blackbody_reference: f32,
+    /// The glow is also among the scene's lights (point lights that add up to it), so a path
+    /// gathers it only where sampling the lights could not have found it: straight from the
+    /// camera and by way of mirrors and clear glass.
+    pub sampled: bool,
     /// Finer detail than the density's voxels hold, carved into it as it is traced.
     pub detail: Option<Detail>,
 }
@@ -334,6 +338,7 @@ impl Medium {
             flame: Field::Uniform(0.0),
             temperature: None,
             blackbody_reference: 0.0,
+            sampled: false,
             detail: None,
         }
     }
@@ -356,6 +361,7 @@ pub struct Volume {
     flame: Field,
     temperature: Option<Field>,
     blackbody_reference: f32,
+    sampled: bool,
     detail: Option<Detail>,
     /// The object it stands for, for light linking (`None`: every light reaches it).
     pub(crate) object: Option<u32>,
@@ -379,6 +385,8 @@ pub struct VolumeParts<'a> {
     pub flame: &'a Field,
     pub temperature: Option<&'a Field>,
     pub blackbody_reference: f32,
+    /// Whether the glow is also among the scene's lights.
+    pub sampled: bool,
     pub detail: Option<Detail>,
     /// The object it stands for, for light linking.
     pub object: Option<u32>,
@@ -402,6 +410,7 @@ impl Volume {
             flame: &self.flame,
             temperature: self.temperature.as_ref(),
             blackbody_reference: self.blackbody_reference,
+            sampled: self.sampled,
             detail: self.detail,
             object: self.object,
             emissive: self.emissive,
@@ -483,6 +492,7 @@ impl Volume {
             flame,
             temperature,
             blackbody_reference,
+            sampled: medium.sampled,
             detail: medium.detail.as_ref().and_then(Detail::sanitized),
             object: None,
             emissive,
@@ -664,8 +674,10 @@ pub enum Tracked {
 
 /// Follow `ray` through the scene's media up to `limit` (the distance of the nearest surface).
 /// `beta`, the path's throughput, is multiplied by what the media do to it on the way, and the
-/// glow met on the way, already weighted by the throughput, is added to `glow`.
-pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: &mut Rgb, glow: &mut Rgb) -> Tracked {
+/// glow met on the way, already weighted by the throughput, is added to `glow`. `by_chance` says
+/// that light sampling could not have found that glow; without it, media whose glow is among the
+/// scene's lights ([`Medium::sampled`]) add none.
+pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: &mut Rgb, glow: &mut Rgb, by_chance: bool) -> Tracked {
     let mut rng = Rng::new(sampler);
     let mut streams: [Option<Stream<'_>>; MAX_MEDIA] = [const { None }; MAX_MEDIA];
     let mut pending = [f32::INFINITY; MAX_MEDIA];
@@ -700,7 +712,7 @@ pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: 
         let local = stream.local(t);
         let (absorb, scatter) = volume.coefficients(local);
         let rate = stream.rate;
-        if volume.emissive {
+        if volume.emissive && (by_chance || !volume.sampled) {
             *glow += *beta * volume.glow(local) / rate;
         }
         let null = (Vec3A::splat(rate) - absorb - scatter).max(Vec3A::ZERO);

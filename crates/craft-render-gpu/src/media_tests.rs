@@ -225,6 +225,42 @@ fn gpu_carves_detail_into_media_like_the_cpu() {
     assert!(change > 2.0 * noise, "the detail shows: {change} against noise {noise}");
 }
 
+/// A flame whose glow also stands among the lights: the floor under it takes its light from the
+/// lights alone (never twice), the camera still sees the flame, and the two devices agree.
+#[test]
+fn gpu_counts_a_flame_among_the_lights_once_like_the_cpu() {
+    let scene = |lights: bool| {
+        let mut b = SceneBuilder::new();
+        let grey = b.add_material(Material::diffuse(Vec3::splat(0.6))).unwrap();
+        b.add_mesh(&quad(Vec3::new(-2.0, -1.0, -2.0), Vec3::Z * 4.0, Vec3::X * 4.0), Mat4::IDENTITY, grey).unwrap();
+        b.add_medium(&Medium {
+            absorption: Vec3::splat(0.5),
+            scattering: Vec3::splat(0.2),
+            emission: Vec3::new(4.0, 2.0, 0.8),
+            flame: Field::Uniform(1.0),
+            sampled: true,
+            ..Medium::in_box(Vec3::new(-0.4, 0.0, -0.4), Vec3::new(0.4, 0.8, 0.4))
+        })
+        .unwrap();
+        if lights {
+            b.add_light(Light::Point { position: Vec3::new(0.0, 0.4, 0.0), intensity: Vec3::new(2.0, 1.0, 0.4) }).unwrap();
+        }
+        b.set_camera(Camera { eye: Vec3::new(0.0, 1.5, 6.0), target: Vec3::new(0.0, -0.2, 0.0), fov_y: 30f32.to_radians(), ..Camera::default() });
+        b.build()
+    };
+    let settings = RenderSettings { width: 48, height: 48, seed: 5, ..RenderSettings::default() };
+    let Some((g, c, other)) = both(&scene(true), settings, 64) else { return };
+    agree("flame among the lights", &g, &c, &other);
+    passes_agree("flame among the lights", &g, &c);
+    let Some(g) = gpu_film(&scene(false), settings, 32) else { return };
+    let c = render_image(Arc::new(scene(false)), settings, 32).unwrap();
+    for (what, film) in [("gpu", &g), ("cpu", &c)] {
+        let rows = |from: usize, to: usize| film.sum[from * 48..to * 48].iter().map(|p| p[0]).sum::<f32>();
+        assert!(rows(0, 24) > 0.0, "{what}: the flame itself is seen");
+        assert_eq!(rows(40, 48), 0.0, "{what}: without its lights the flame does not light the floor");
+    }
+}
+
 /// Two balls of fog side by side and a sun linked to the left one: the right one stays dark on both
 /// devices, and the pictures agree.
 #[test]

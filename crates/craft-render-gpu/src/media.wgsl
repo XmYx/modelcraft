@@ -6,7 +6,7 @@
 // Every medium has MEDIUM_WORDS words in `words` at `params.media.y + MEDIUM_WORDS * m`:
 //   0: where its six rows are in `blob`: the world-to-box transform as three rows (xyz and
 //      offset), then absorption and anisotropy, scattering and black-body reference, emission
-//      and whether it glows (1.0);
+//      and whether it glows (1.0, or 2.0 when its glow is also among the scene's lights);
 //   1-3: the size of its majorant grid; 4: where its rates are in `words` (f32 bits, x fastest);
 //   5-6: its density, 7-8: its flame, 9-10: its temperature, each a kind (0: the same everywhere,
 //        the value's bits next; 1: a grid, where its header is in `words` next; 2: none);
@@ -422,8 +422,9 @@ struct Tracked {
 
 // Follow the ray from `o` along `d` through the media up to `limit` (`medium::track`): `beta` is
 // multiplied by what the media do to it, and the glow met on the way, weighted by the
-// throughput, is added to `glow`.
-fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>, glow: ptr<function, vec3<f32>>) -> Tracked {
+// throughput, is added to `glow`. `by_chance`: light sampling could not have found that glow;
+// without it, media whose glow is among the lights add none.
+fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>, glow: ptr<function, vec3<f32>>, by_chance: bool) -> Tracked {
     rng_seed();
     let count = min(params.media.x, MAX_MEDIA);
     var pending: array<f32, MAX_MEDIA>;
@@ -463,7 +464,8 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
         let absorb = medium_row(m, 3u).xyz * density;
         let scatter = medium_row(m, 4u).xyz * density;
         let rate = m_streams[m].rate;
-        if medium_row(m, 5u).w > 0.0 {
+        let glows = medium_row(m, 5u).w;
+        if glows > 0.0 && (by_chance || glows < 1.5) {
             *glow += *beta * medium_glow(m, local) / rate;
         }
         let unseen = max(vec3<f32>(rate) - absorb - scatter, vec3<f32>(0.0));

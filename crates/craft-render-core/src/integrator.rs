@@ -283,7 +283,9 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             // Smoke, fog and fire between here and the nearest surface.
             let limit = fibre.as_ref().map(|(_, fh)| fh.t).or(tri.map(|h| h.t)).unwrap_or(f32::INFINITY);
             let mut glow = Vec3A::ZERO;
-            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow);
+            // A flame among the lights is gathered here only when no light was sampled on the way.
+            let by_chance = depth == 0 || prev_pdf.is_infinite() || cfg.strategy == Strategy::BsdfOnly;
+            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow, by_chance);
             add(glow, depth, via(depth, route), NO_GROUP);
             match tracked {
                 Tracked::Through => {}

@@ -32,7 +32,8 @@ struct Params {
     // fastest speed (m/s), most smoke, 1 if advection is corrected and limited, how fast clean
     // air away from the gas comes to rest (1/s).
     limits: vec4<f32>,
-    // octaves of turbulence, and the strength of each against the one twice its size.
+    // octaves of turbulence, the strength of each against the one twice its size, and how fast
+    // the gas in a source warms toward the source's temperature (1/s).
     detail: vec4<f32>,
 }
 
@@ -126,6 +127,25 @@ fn trace(g: vec3<f32>, cells_per_speed: f32) -> vec3<f32> {
     return g + cells_per_speed * velocity_at(mid);
 }
 
+//# lib outside_air
+
+// Whether a place (in cells) lies out of the box, past the ghost border: gas traced back to there
+// came in through an open side.
+fn from_outside(at: vec3<f32>) -> bool {
+    let n = vec3<f32>(params.dims.xyz);
+    return any(at < vec3<f32>(1.0)) || any(at > n - vec3<f32>(1.0));
+}
+
+// The velocity the air outside has along the carried axis: at rest, or the wind's. If air that is
+// drawn in kept the speed of the side it came through, an inflow would feed itself and grow until
+// it blew the whole box empty.
+fn outside_velocity() -> f32 {
+    if (params.wind.w > 0.0) {
+        return params.wind.xyz[i32(params.carry.w)];
+    }
+    return 0.0;
+}
+
 //# lib carried_state
 
 // What happens to the carried field's sample of cell g: 0 it moves with the gas, 1 it keeps its
@@ -177,9 +197,9 @@ fn gas_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
     smoke[i] = min(smoke[i] + s.x * flicker * dt, params.limits.y);
     fuel[i] = min(fuel[i] + s.y * flicker * dt, 1.0);
     if (s.z > 0.0) {
-        // The source holds its temperature: the gas in it warms toward it within a few steps.
+        // The source holds its temperature: the gas in it warms toward it.
         let target_k = s.z * mix(1.0, flicker, 0.25);
-        heat[i] = max(heat[i], mix(heat[i], target_k, clamp(dt * 20.0, 0.0, 1.0)));
+        heat[i] = max(heat[i], mix(heat[i], target_k, clamp(dt * params.detail.z, 0.0, 1.0)));
     }
 }
 
@@ -476,6 +496,7 @@ fn gas_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(5) var<storage, read> carried: array<f32>;
 @group(0) @binding(6) var<storage, read_write> carried_out: array<f32>;
 //# use velocity
+//# use outside_air
 //# use carried_state
 //# sampler sample_carried carried
 
@@ -499,6 +520,10 @@ fn gas_advect_forward(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let at = vec3<f32>(g) + params.carry.xyz;
     let back = trace(at, -params.grid.y / params.grid.x);
+    if (params.carry.w >= 0.0 && from_outside(back)) {
+        carried_out[i] = outside_velocity();
+        return;
+    }
     carried_out[i] = sample_carried(back - params.carry.xyz);
 }
 
@@ -512,6 +537,7 @@ fn gas_advect_forward(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(6) var<storage, read> forward: array<f32>;
 @group(0) @binding(7) var<storage, read_write> carried_out: array<f32>;
 //# use velocity
+//# use outside_air
 //# use carried_state
 //# sampler sample_forward forward
 //# ranged range_carried carried
@@ -542,8 +568,13 @@ fn gas_advect_correct(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let at = vec3<f32>(g) + params.carry.xyz;
     let cells_per_speed = params.grid.y / params.grid.x;
+    let back = trace(at, -cells_per_speed);
+    if (params.carry.w >= 0.0 && from_outside(back)) {
+        carried_out[i] = first;
+        return;
+    }
     let again = sample_forward(trace(at, cells_per_speed) - params.carry.xyz);
-    let came_from = range_carried(trace(at, -cells_per_speed) - params.carry.xyz);
+    let came_from = range_carried(back - params.carry.xyz);
     let corrected = first + 0.5 * (carried[i] - again);
     var out = clamp(corrected, came_from.y, came_from.z);
     if (!is_number(out)) {

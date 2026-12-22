@@ -2057,7 +2057,8 @@ fn radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         if FEATURE_MEDIA && params.media.x > 0u {
             // Smoke, fog and fire between here and the nearest surface or fibre (media.wgsl).
             var glow = vec3<f32>(0.0);
-            let tr = track(o, d, ch.t, &throughput, &glow);
+            let by_chance = depth == 0u || prev_pdf >= INF || params.strategy == 2u;
+            let tr = track(o, d, ch.t, &throughput, &glow, by_chance);
             var gc = sanitize(glow);
             if depth > 0u {
                 gc = min(gc, vec3<f32>(clamp_to));

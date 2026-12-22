@@ -72,6 +72,7 @@ pub fn atmosphere_medium(atm: &Atmosphere, lo: Vec3, hi: Vec3) -> Option<Medium>
         flame: if glows { density } else { Field::Uniform(0.0) },
         temperature: None,
         blackbody_reference: 0.0,
+        sampled: false,
         detail: None,
     })
 }

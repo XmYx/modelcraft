@@ -4,7 +4,7 @@
 use glam::Vec3;
 use modelcraft_scene::{ObjectKind, Transform};
 use modelcraft_sim::SimKind;
-use modelcraft_sim::smoke::{GasEngine, MAX_CELLS, Plume, SmokeSettings};
+use modelcraft_sim::smoke::{COLD_K, GasEngine, HOT_RISE_K, MAX_CELLS, Plume, PlumeFire, SmokeSettings};
 
 use crate::sim::SimCommand as S;
 use crate::sim_gas::setup;
@@ -275,4 +275,139 @@ fn a_plume_needs_the_gpu_solver() {
     let s = SmokeSettings { plume: Some(Box::new(plume())), ..SmokeSettings::default() };
     d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
     assert!(d.bake_sim(id).is_err_and(|e| e.to_string().contains("GPU solver")));
+}
+
+#[test]
+fn a_plumes_fire_is_set_up_in_kelvin() {
+    let fire = PlumeFire { fuel: 30.0, ignition: 650.0, hottest: 1900.0, soot_glow: 0.7, burn_glow: 0.1, ..PlumeFire::default() };
+    let s = SmokeSettings {
+        engine: GasEngine::Gpu,
+        resolution: 48,
+        plume: Some(Box::new(Plume { fire: Some(fire), thrown_from: Some([1.0, 2.0, 3.0]), ..plume() })),
+        ..SmokeSettings::default()
+    };
+    let p = setup(&s, LO, HI).unwrap();
+    let f = p.fire.unwrap();
+    assert_eq!((f.ignition, f.hottest, f.ember, f.burn_glow), (650.0, 1900.0, 0.7, 0.1));
+    assert_eq!((p.emitter.fuel, p.gas.hottest, p.thrown_from), (30.0, 1900.0, Some(Vec3::new(1.0, 2.0, 3.0))));
+    assert_eq!(p.hot_k, COLD_K + HOT_RISE_K, "heat is cached so that the renderer reads back the real kelvin");
+    let hostile = PlumeFire { ignition: f32::NAN, hottest: f32::INFINITY, fuel: -1.0, soot: f32::NAN, ..PlumeFire::default() };
+    let h = setup(&SmokeSettings { plume: Some(Box::new(Plume { fire: Some(hostile), ..plume() })), ..s }, LO, HI).unwrap();
+    assert!(h.emitter.fuel == 0.0 && h.gas.hottest.is_finite() && h.fire.is_some_and(|f| f.soot.is_finite() && f.ignition.is_finite()));
+}
+
+#[test]
+fn a_burning_jet_fans_out_and_keeps_its_motion() {
+    if opensmoke::opengrid::gpu::Gpu::new().is_none() {
+        eprintln!("skipped: no GPU adapter on this machine");
+        return;
+    }
+    let bake = |thrown_from: Option<[f32; 3]>| {
+        let mut d = Document::new();
+        // Two drops of burning fuel, one over the other: each throws its own jet. (One solid source
+        // would not fan: the gas is incompressible, so it cannot spread inside the source.)
+        let (mut positions, mut faces) = (Vec::new(), Vec::new());
+        for y in [0.8, 1.2] {
+            let n = positions.len() as u32;
+            positions.extend([Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z].map(|v| (Vec3::new(0.5, y, 1.0) + v * 0.12).to_array()));
+            faces.extend([[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]].map(|f| f.map(|i| i + n).to_vec()));
+        }
+        let nozzle = d.execute(Command::AddMesh { name: Some("Drops".into()), parent: None, positions, faces }).unwrap().created[0];
+        let id = d.execute(Command::Sim(S::Add { mesh: nozzle, kind: "fire".into() })).unwrap().created[0];
+        let jet = Plume {
+            low: [0.0; 3],
+            high: [4.0, 2.0, 2.0],
+            smoke: 0.0,
+            temperature: 1300.0,
+            velocity: [12.0, 0.0, 0.0],
+            push: 60.0,
+            flicker: 0.0,
+            turbulence: 0.0,
+            thrown_from,
+            fire: Some(PlumeFire::default()),
+            keep_motion: true,
+            ..Plume::default()
+        };
+        let s = SmokeSettings { engine: GasEngine::Gpu, resolution: 64, keep_from: Some(6.0), plume: Some(Box::new(jet)), ..SmokeSettings::fire() };
+        d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
+        d.execute(Command::Sim(S::Set {
+            id,
+            start_frame: Some(1.0),
+            end_frame: Some(6.0),
+            fps: Some(24.0),
+            substeps: Some(8),
+            seed: None,
+            max_cache_mib: None,
+        }))
+        .unwrap();
+        d.bake_sim(id).unwrap();
+        let ObjectKind::Sim { sim } = &d.scene.get(id).unwrap().kind else { panic!() };
+        (sim.grid.unwrap(), sim.cache.clone().unwrap(), sim.attributes.clone().unwrap())
+    };
+    // How far from the jet's line its flame lies, on average, and the fastest gas.
+    let shape = |thrown_from: Option<[f32; 3]>| {
+        let (grid, cache, motion) = bake(thrown_from);
+        let (cells, speed) = (cache.frame(0).unwrap(), motion.frame(0).unwrap());
+        assert_eq!((cells.len(), speed.len()), (grid.cells(), grid.cells()));
+        let (mut wide, mut total) = (0.0f32, 0.0f32);
+        for k in 0..grid.size[2] {
+            for j in 0..grid.size[1] {
+                for i in 0..grid.size[0] {
+                    let flame = cells[grid.index(i, j, k)].z;
+                    let p = grid.centre(i, j, k);
+                    wide += flame * Vec3::new(0.0, p.y - 1.0, p.z - 1.0).length();
+                    total += flame;
+                }
+            }
+        }
+        (total, wide / total.max(1e-6), speed.iter().map(|v| v.x).fold(0.0f32, f32::max))
+    };
+    let (straight, fanned) = (shape(None), shape(Some([0.1, 1.0, 1.0])));
+    eprintln!("flame, mean width and fastest gas: straight {straight:?}, fanned {fanned:?}");
+    assert!(straight.0 > 10.0 && straight.2 > 5.0, "it burns and it is fast");
+    assert!(fanned.1 > straight.1 * 1.1, "jets thrown from a point spread apart");
+}
+
+/// A box of cells and what a small ball of fuel at its middle gives them.
+fn small_source(radius: f32) -> (opensmoke::Domain, Vec<f32>, f32) {
+    let domain = opensmoke::Domain::new(Vec3::ZERO, 0.1, [16, 16, 16]).unwrap();
+    let c = Vec3::splat(0.8);
+    let corners = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z].iter().map(|d| c + *d * radius).collect();
+    let faces = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]].map(|f| f.to_vec());
+    let mesh = modelcraft_mesh::PolyMesh::from_faces(corners, &faces).unwrap();
+    let mask = crate::sim_gas::mesh_mask(&domain, &mesh).unwrap();
+    let filled = mask.iter().sum::<f32>();
+    (domain, mask, filled)
+}
+
+#[test]
+fn a_source_smaller_than_a_cell_still_feeds_the_gas() {
+    // An eight-sided ball narrower than a cell on each side of the middle, then one twice as wide.
+    let (domain, mask, filled) = small_source(0.09);
+    assert_eq!(mask.len(), domain.interior().iter().product::<u32>() as usize);
+    assert!(mask.iter().all(|c| (0.0..=1.0).contains(c)));
+    assert!(filled > 0.1, "the cells it touches are partly filled, not empty: {filled}");
+    assert!(small_source(0.18).2 > filled * 2.0, "a larger one fills more");
+}
+
+#[test]
+fn gas_thrown_from_a_point_leads_away_from_it_as_fast_as_before() {
+    let (domain, ..) = small_source(0.18);
+    let mut sources = opensmoke::Sources {
+        rates: vec![[0.0; 4]; domain.dims.cells()],
+        velocity: vec![[12.0, 0.0, 0.0, 60.0]; domain.dims.cells()],
+        made: vec![0.0; domain.dims.cells()],
+        pushes: true,
+    };
+    let still = domain.dims.index(3, 3, 3);
+    sources.velocity[still] = [12.0, 0.0, 0.0, 0.0];
+    let from = Vec3::new(-0.4, 0.8, 0.8);
+    crate::sim_gas::throw_from(&domain, &mut sources, from);
+    for (i, j, k) in [(0, 0, 0), (15, 15, 8), (8, 2, 13)] {
+        let v = sources.velocity[domain.dims.index(i + 1, j + 1, k + 1)];
+        let away = (domain.centre(i, j, k) - from).normalize();
+        assert!((Vec3::new(v[0], v[1], v[2]) - away * 12.0).length() < 1e-3, "{v:?} leads along {away}");
+        assert_eq!(v[3], 60.0, "and is taken as fast as before");
+    }
+    assert_eq!(sources.velocity[still], [12.0, 0.0, 0.0, 0.0], "cells no source pushes are left alone");
 }

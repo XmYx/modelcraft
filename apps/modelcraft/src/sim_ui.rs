@@ -22,7 +22,7 @@ use modelcraft_engine::simulation::liquid::{LiquidEngine, LiquidSettings, Liquid
 use modelcraft_engine::simulation::particles::{ColorBy, Direction, EmitterKind, ParticleSettings};
 use modelcraft_engine::simulation::rigid::{BodyRole, RigidSettings, ShapeKind};
 use modelcraft_engine::simulation::rope::RopeSettings;
-use modelcraft_engine::simulation::smoke::{GasEngine, MAX_PLUME_SIDE, MAX_SIDE, Plume, SmokeSettings};
+use modelcraft_engine::simulation::smoke::{GasEngine, MAX_PLUME_SIDE, MAX_SIDE, Plume, PlumeFire, SmokeSettings};
 use modelcraft_engine::simulation::{CancelFlag, Observer, Progress, SimError, SimKind, SimObject, VolumeDetail};
 use modelcraft_engine::{BakeJob, BakeResult, Command, SimCommand};
 
@@ -921,6 +921,7 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         }
     });
     discrete |= check(ui, &mut s.open_sides, tl!("Open sides"));
+    discrete |= check(ui, &mut s.lights, tl!("Flame lights the scene"));
     // The GPU solver bakes the same settings with finer detail; it needs a graphics adapter.
     let mut gpu = s.engine == GasEngine::Gpu;
     discrete |= check(ui, &mut gpu, tl!("GPU solver"));
@@ -936,6 +937,19 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
         s.plume = plume.then(Box::default);
     }
     if let Some(p) = &mut s.plume {
+        let mut burns = p.fire.is_some();
+        if check(ui, &mut burns, tl!("Burning fuel")) {
+            p.fire = burns.then(PlumeFire::default);
+            discrete = true;
+        }
+        discrete |= check(ui, &mut p.keep_motion, tl!("Keep motion for blur"));
+        let mut thrown = p.thrown_from.is_some();
+        if check(ui, &mut thrown, tl!("Thrown from a point")) {
+            // Start at the middle of the box: a point the user can see and move.
+            let middle = [0, 1, 2].map(|i| (p.low[i] + p.high[i]) * 0.5);
+            p.thrown_from = thrown.then_some(middle);
+            discrete = true;
+        }
         plume_fields(ui, p, drags);
     }
     discrete
@@ -977,6 +991,41 @@ fn plume_fields(ui: &mut egui::Ui, p: &mut Plume, drags: &mut Vec<egui::Response
         drags.push(drag(ui, &mut p.wind[0], 0.1, -200.0..=200.0, tl!("Wind X")));
         drags.push(drag(ui, &mut p.wind[2], 0.1, -200.0..=200.0, tl!("Wind Z")));
         drags.push(drag(ui, &mut p.wind_drag, 0.01, 0.0..=100.0, tl!("Wind pull")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut p.velocity[0], 0.1, -200.0..=200.0, tl!("Jet X (m/s)")));
+        drags.push(drag(ui, &mut p.velocity[2], 0.1, -200.0..=200.0, tl!("Jet Z (m/s)")));
+        drags.push(drag(ui, &mut p.push, 0.5, 0.0..=100.0, tl!("Jet push")));
+    });
+    if let Some(from) = &mut p.thrown_from {
+        ui.horizontal(|ui| {
+            drags.push(drag(ui, &mut from[0], 0.05, -1e5..=1e5, tl!("Thrown from X")));
+            drags.push(drag(ui, &mut from[1], 0.05, -1e5..=1e5, tl!("Thrown from Y")));
+            drags.push(drag(ui, &mut from[2], 0.05, -1e5..=1e5, tl!("Thrown from Z")));
+        });
+    }
+    if let Some(f) = &mut p.fire {
+        plume_fire_fields(ui, f, drags);
+    }
+}
+
+/// How the fuel of a world-size plume burns.
+fn plume_fire_fields(ui: &mut egui::Ui, f: &mut PlumeFire, drags: &mut Vec<egui::Response>) {
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut f.fuel, 0.5, 0.0..=1000.0, tl!("Fuel per second")));
+        drags.push(drag(ui, &mut f.burn_rate, 0.05, 0.0..=200.0, tl!("Burnt per second")));
+        drags.push(drag(ui, &mut f.expansion, 0.05, 0.0..=50.0, tl!("Flame swell")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut f.ignition, 5.0, 300.0..=3000.0, tl!("Ignites at (K)")));
+        drags.push(drag(ui, &mut f.heat, 10.0, 0.0..=10_000.0, tl!("Fuel heat (K)")));
+        drags.push(drag(ui, &mut f.hottest, 10.0, 400.0..=6000.0, tl!("Hottest (K)")));
+        drags.push(drag(ui, &mut f.radiation, 50.0, 0.0..=1e6, tl!("Radiated (K/s)")));
+    });
+    ui.horizontal(|ui| {
+        drags.push(drag(ui, &mut f.soot, 0.02, 0.0..=50.0, tl!("Soot")));
+        drags.push(drag(ui, &mut f.soot_glow, 0.02, 0.0..=10.0, tl!("Soot glow")));
+        drags.push(drag(ui, &mut f.burn_glow, 0.01, 0.0..=1.0, tl!("Burning gas glow")));
     });
 }
 

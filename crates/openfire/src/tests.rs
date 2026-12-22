@@ -230,3 +230,21 @@ fn burning_gas_expands_and_pushes_the_air_outward() {
     assert!(speeds[0].abs() < 1e-3, "without expansion and without gravity the air stays still: {}", speeds[0]);
     assert!(speeds[1] > 1.0, "with expansion it flows outward: {}", speeds[1]);
 }
+
+#[test]
+fn burning_gas_glows_only_as_much_as_it_is_told_to() {
+    let Some((gpu, _turn)) = gpu() else { return };
+    let setup = Preset::Campfire.setup();
+    let domain = setup.domain(48).unwrap();
+    let flame = |burn_glow: f32| {
+        // No soot: what glows is the burning gas alone.
+        let fire = FireSettings { soot: 0.0, burn_glow, ..setup.fire.clone() };
+        let emitters: Vec<Emitter> = setup.emitters.iter().map(|e| Emitter { smoke: 0.0, ..e.clone() }).collect();
+        let mut solver = solver(gpu.clone(), domain, setup.gas.clone(), &fire).unwrap();
+        solver.set_sources(&rasterize(&domain, &emitters)).unwrap();
+        solver.advance(0.25, 6).unwrap();
+        solver.read_frame().unwrap().flame.iter().sum::<f32>()
+    };
+    let (full, half, none) = (flame(1.0), flame(0.5), flame(0.0));
+    assert!(full > 1.0 && (half - 0.5 * full).abs() < 0.02 * full && none == 0.0, "{full}, {half}, {none}");
+}
