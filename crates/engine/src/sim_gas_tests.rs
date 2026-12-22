@@ -69,6 +69,29 @@ fn a_setting_scales_its_effect_and_hostile_numbers_stay_in_range() {
 }
 
 #[test]
+fn a_blowing_source_drives_a_jet_into_a_domain_set_ahead_of_it() {
+    let still = setup(&SmokeSettings::fire(), LO, HI).unwrap();
+    assert!(still.emitter.velocity.x == 0.0 && still.emitter.velocity.y > 0.0, "an ordinary fire drifts up");
+    let jet = SmokeSettings { emit_velocity: [12.0, 1.0, 0.0], domain_offset: [0.3, 0.0, 0.0], ..SmokeSettings::fire() };
+    let blown = setup(&jet, LO, HI).unwrap();
+    assert_eq!(blown.emitter.velocity, Vec3::new(12.0, 1.0, 0.0));
+    assert!(blown.emitter.push > still.emitter.push * 5.0, "the gas takes the jet's speed quickly");
+    // The domain moved forward by 0.3 of its width; the source is still inside it.
+    let moved = blown.domain.origin.x - still.domain.origin.x;
+    assert!((moved - 0.3 * still.domain.size().x).abs() < 1e-4, "{moved}");
+    assert!(blown.domain.origin.x < LO.x && blown.domain.origin.x + blown.domain.size().x > HI.x + 0.5 * still.domain.size().x);
+    // A source that is a large share of its domain stops the domain short of leaving it behind.
+    let far = setup(&SmokeSettings { domain_offset: [0.45, 0.0, -0.45], ..jet.clone() }, LO, HI).unwrap();
+    let (o, e) = (far.domain.origin, far.domain.origin + far.domain.size());
+    assert!(o.x <= LO.x + 1e-5 && e.z >= HI.z - 1e-5 && o.x > still.domain.origin.x, "{o:?} {e:?}");
+    // Wild numbers are kept to what the solver can take.
+    let wild = setup(&SmokeSettings { emit_velocity: [f32::NAN, 1e9, 0.0], domain_offset: [9.0, f32::NAN, -9.0], ..SmokeSettings::fire() }, LO, HI).unwrap();
+    assert_eq!(wild.emitter.velocity, Vec3::new(0.0, modelcraft_sim::smoke::MAX_EMIT_SPEED, 0.0));
+    let shift = wild.domain.origin - still.domain.origin;
+    assert!(shift.x > 0.0 && shift.y == 0.0 && shift.z < 0.0 && shift.x < 0.5 * still.domain.size().x, "{shift:?}");
+}
+
+#[test]
 fn a_fire_bakes_on_the_gpu_into_the_same_cache_and_grid() {
     if opensmoke::opengrid::gpu::Gpu::new().is_none() {
         eprintln!("skipped: no GPU adapter on this machine; the classic solver's bake is tested in sim_smoke_tests");
@@ -185,7 +208,7 @@ fn plume() -> Plume {
 
 #[test]
 fn a_plume_is_set_up_in_the_units_it_is_given_in() {
-    let s = SmokeSettings { engine: GasEngine::Gpu, resolution: 48, plume: Some(plume()), ..SmokeSettings::default() };
+    let s = SmokeSettings { engine: GasEngine::Gpu, resolution: 48, plume: Some(Box::new(plume())), ..SmokeSettings::default() };
     let p = setup(&s, LO, HI).unwrap();
     assert_eq!(p.domain.origin, Vec3::new(-4.0, 0.0, -4.0));
     assert_eq!(p.domain.cell, 0.25, "12 m over 48 cells");
@@ -194,11 +217,11 @@ fn a_plume_is_set_up_in_the_units_it_is_given_in() {
     // More cells along a side than the classic solver takes, but not without end.
     let fine = SmokeSettings { resolution: 400, ..s.clone() };
     assert!(setup(&fine, LO, HI).unwrap().domain.interior().iter().any(|n| *n > 256));
-    let cube = SmokeSettings { resolution: 512, plume: Some(Plume { low: [0.0; 3], high: [10.0; 3], ..plume() }), ..s.clone() };
+    let cube = SmokeSettings { resolution: 512, plume: Some(Box::new(Plume { low: [0.0; 3], high: [10.0; 3], ..plume() })), ..s.clone() };
     assert!(setup(&cube, LO, HI).is_err_and(|e| e.to_string().contains("lower the resolution")));
     // Numbers that are not numbers, and a box inside out, are put right.
     let hostile = Plume { low: [f32::NAN; 3], high: [-50.0, f32::INFINITY, 0.0], wind: [f32::NAN; 3], turbulence_size: 0.0, ..plume() };
-    let h = setup(&SmokeSettings { resolution: 16, plume: Some(hostile), ..s }, LO, HI).unwrap();
+    let h = setup(&SmokeSettings { resolution: 16, plume: Some(Box::new(hostile)), ..s }, LO, HI).unwrap();
     assert!(h.domain.size().min_element() > 0.0 && h.gas.turbulence_size > 0.0);
 }
 
@@ -209,7 +232,13 @@ fn a_plume_keeps_its_last_frame_and_stops_giving_off_smoke() {
         let pit = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: Some("Pit".into()), parent: None }).unwrap().created[0];
         d.execute(Command::SetTransform { id: pit, transform: Transform { translation: Vec3::Y, ..Default::default() } }).unwrap();
         let id = d.execute(Command::Sim(S::Add { mesh: pit, kind: "smoke".into() })).unwrap().created[0];
-        let s = SmokeSettings { engine: GasEngine::Gpu, resolution: 48, keep_from, plume: Some(Plume { emit_seconds, ..plume() }), ..SmokeSettings::default() };
+        let s = SmokeSettings {
+            engine: GasEngine::Gpu,
+            resolution: 48,
+            keep_from,
+            plume: Some(Box::new(Plume { emit_seconds, ..plume() })),
+            ..SmokeSettings::default()
+        };
         d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
         d.execute(Command::Sim(S::Set {
             id,
@@ -243,7 +272,7 @@ fn a_plume_needs_the_gpu_solver() {
     let mut d = Document::new();
     let pit = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
     let id = d.execute(Command::Sim(S::Add { mesh: pit, kind: "smoke".into() })).unwrap().created[0];
-    let s = SmokeSettings { plume: Some(plume()), ..SmokeSettings::default() };
+    let s = SmokeSettings { plume: Some(Box::new(plume())), ..SmokeSettings::default() };
     d.execute(Command::Sim(S::SetKind { id, kind: SimKind::Smoke(s) })).unwrap();
     assert!(d.bake_sim(id).is_err_and(|e| e.to_string().contains("GPU solver")));
 }

@@ -878,6 +878,7 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
     ui.horizontal(|ui| {
         drags.push(drag(ui, &mut s.render_density, 0.5, 0.0..=10000.0, tl!("Render density")));
         drags.push(drag(ui, &mut s.glow, 0.1, 0.0..=10000.0, tl!("Glow")));
+        drags.push(drag(ui, &mut s.anisotropy, 0.01, -0.95..=0.95, tl!("Scatter direction")));
     });
     // Finer folds than the grid's cells, carved in by the render.
     let mut detail = s.detail.unwrap_or(VolumeDetail { size: 4.0, ..VolumeDetail::default() });
@@ -893,24 +894,51 @@ fn smoke_fields(ui: &mut egui::Ui, s: &mut SmokeSettings, drags: &mut Vec<egui::
     if s.detail.is_some() || detail.amount > 0.0 {
         s.detail = Some(detail);
     }
+    let mut discrete = false;
+    ui.horizontal(|ui| {
+        let name = tl!("Smoke colour");
+        ui.label(name.clone());
+        let mut rgb = s.smoke_color;
+        let r = egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
+        set_name(ui, &r, name);
+        if r.changed() {
+            s.smoke_color = rgb;
+            discrete = true;
+        }
+        drags.push(drag(ui, &mut s.smoke_absorption, 0.005, 0.0..=10.0, tl!("Smoke absorption")));
+    });
+    // A blowing source (a nozzle) and the room ahead of it.
+    let speed = modelcraft_engine::simulation::smoke::MAX_EMIT_SPEED;
+    ui.horizontal(|ui| {
+        for (v, name) in s.emit_velocity.iter_mut().zip([tl!("Jet X"), tl!("Jet Y"), tl!("Jet Z")]) {
+            drags.push(drag(ui, v, 0.05, -speed..=speed, name));
+        }
+    });
+    let offset = modelcraft_engine::simulation::smoke::MAX_DOMAIN_OFFSET;
+    ui.horizontal(|ui| {
+        for (v, name) in s.domain_offset.iter_mut().zip([tl!("Domain offset X"), tl!("Domain offset Y"), tl!("Domain offset Z")]) {
+            drags.push(drag(ui, v, 0.01, -offset..=offset, name));
+        }
+    });
+    discrete |= check(ui, &mut s.open_sides, tl!("Open sides"));
     // The GPU solver bakes the same settings with finer detail; it needs a graphics adapter.
     let mut gpu = s.engine == GasEngine::Gpu;
-    let switched = check(ui, &mut gpu, tl!("GPU solver"));
+    discrete |= check(ui, &mut gpu, tl!("GPU solver"));
     s.engine = if gpu { GasEngine::Gpu } else { GasEngine::Classic };
     if !gpu {
         // Only the GPU solver runs a plume.
         s.plume = None;
-        return switched;
+        return discrete;
     }
     let mut plume = s.plume.is_some();
-    let sized = check(ui, &mut plume, tl!("World-size plume (metres and kelvin)"));
-    if sized {
-        s.plume = plume.then(Plume::default);
+    if check(ui, &mut plume, tl!("World-size plume (metres and kelvin)")) {
+        discrete = true;
+        s.plume = plume.then(Box::default);
     }
     if let Some(p) = &mut s.plume {
         plume_fields(ui, p, drags);
     }
-    switched || sized
+    discrete
 }
 
 /// The physical settings of smoke at the size of the world.

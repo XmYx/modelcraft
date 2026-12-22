@@ -81,3 +81,73 @@ fn the_pressure_solve_stays_finite_with_few_or_many_iterations() {
         assert!(c.positions().iter().all(|p| p.is_finite()));
     }
 }
+
+/// The smoke-weighted mean of frame `f`'s cell centres.
+fn smoke_centre(c: &FrameCache, g: &Grid, f: usize) -> Vec3 {
+    let cells = c.frame(f).unwrap();
+    let (mut total, mut sum) = (0.0f32, Vec3::ZERO);
+    for k in 0..g.size[2] {
+        for j in 0..g.size[1] {
+            for i in 0..g.size[0] {
+                let s = cells[g.index(i, j, k)].x;
+                total += s;
+                sum += s * g.centre(i, j, k);
+            }
+        }
+    }
+    sum / total.max(1e-9)
+}
+
+#[test]
+fn a_blowing_source_makes_a_jet_into_a_domain_ahead_of_it() {
+    let still = SmokeSettings { resolution: 24, domain_scale: 6.0, ..SmokeSettings::default() };
+    let (calm, s0) = run(still.clone(), 18);
+    let jet = SmokeSettings { emit_velocity: [6.0, 0.0, 0.0], domain_offset: [0.35, 0.0, 0.0], open_sides: true, ..still.clone() };
+    let (blown, s1) = run(jet.clone(), 18);
+    let (g0, g1) = (s0.grid(), s1.grid());
+    // The domain moved forward by its share; the source still emits inside it.
+    let width = g0.size[0] as f32 * g0.cell;
+    assert!((g1.origin.x - g0.origin.x - 0.35 * width).abs() < g0.cell, "{:?} {:?}", g0.origin, g1.origin);
+    assert!(g1.origin.x < -0.25 && g1.size == g0.size);
+    // However far it is pushed, the domain keeps the source inside it.
+    let narrow = SmokeSettings { domain_scale: 1.5, domain_offset: [0.45, -0.45, 0.45], ..jet.clone() };
+    let g2 = SmokeSolver::new(SmokeDesc { settings: narrow, positions: source() }).unwrap().grid();
+    let end = g2.origin + Vec3::new(g2.size[0] as f32, g2.size[1] as f32, g2.size[2] as f32) * g2.cell;
+    assert!(g2.origin.cmple(Vec3::new(-0.25, 0.0, -0.25) + 1e-5).all() && end.cmpge(Vec3::new(0.25, 0.2, 0.25) - 1e-5).all(), "{g2:?}");
+    // Calm smoke stays over the source; the jet carries it well ahead.
+    let (c0, c1) = (smoke_centre(&calm, &g0, 17), smoke_centre(&blown, &g1, 17));
+    assert!(c0.x.abs() < 0.1, "calm smoke drifts sideways: {c0:?}");
+    assert!(c1.x > 0.6, "the jet's smoke is not carried forward: {c1:?}");
+    // Closed walls keep the gas in; open sides let the jet leave, so less smoke stays.
+    let (closed, _) = run(SmokeSettings { open_sides: false, ..jet.clone() }, 30);
+    let (open, _) = run(jet.clone(), 30);
+    let total = |c: &FrameCache| c.frame(29).unwrap().iter().map(|p| p.x).sum::<f32>();
+    assert!(total(&open) < total(&closed), "open {} closed {}", total(&open), total(&closed));
+    // Bakes repeat bit for bit with the new settings too.
+    let (again, _) = run(jet, 18);
+    assert_eq!(again.frame(17).unwrap(), blown.frame(17).unwrap());
+}
+
+#[test]
+fn the_new_gas_settings_load_from_old_projects_and_stay_in_range() {
+    // A project from before these settings: they take their old behaviour.
+    let mut json = serde_json::to_value(SmokeSettings::default()).unwrap();
+    for k in ["emit_velocity", "domain_offset", "open_sides", "smoke_color", "anisotropy"] {
+        json.as_object_mut().unwrap().remove(k);
+    }
+    let old: SmokeSettings = serde_json::from_value(json).unwrap();
+    assert_eq!(old, SmokeSettings::default());
+    assert_eq!((old.smoke_color, old.anisotropy, old.jet()), ([1.0; 3], DEFAULT_SMOKE_ANISOTROPY, None));
+    let mut s = SmokeSettings {
+        emit_velocity: [f32::INFINITY, -1e6, f32::NAN],
+        domain_offset: [3.0, -3.0, f32::NAN],
+        smoke_color: [-1.0, 2.0, f32::NAN],
+        anisotropy: 5.0,
+        ..SmokeSettings::default()
+    };
+    s.sanitize();
+    assert_eq!(s.emit_velocity, [0.0, -MAX_EMIT_SPEED, 0.0]);
+    assert_eq!(s.domain_offset, [MAX_DOMAIN_OFFSET, -MAX_DOMAIN_OFFSET, 0.0]);
+    assert_eq!(s.smoke_color, [0.0, 1.0, 1.0]);
+    assert_eq!(s.anisotropy, 0.95);
+}

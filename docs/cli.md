@@ -216,8 +216,8 @@ kelvin instead of the relative settings above: the box (`low`, `high`), what the
 `turbulence_gain`, `smoke_fade`, `cooling`, `wind`, `wind_drag`, `still_air`). The smoke starts in
 the source mesh's own shape, and `resolution` may go up to 512 cells along the longest side and 32
 million in all. Two more settings work for any smoke: `keep_from` keeps only the frames from that
-one on, so a still of a big cloud needs no cache of the whole way there, and `color` (the share of
-light scattered, per channel) with `anisotropy` sets how the render lights it. `detail` carves folds
+one on, so a still of a big cloud needs no cache of the whole way there, and `smoke_absorption` (0.15
+by default) is the light white smoke still absorbs, as a share of what it scatters. `detail` carves folds
 finer than the cells as it renders, with the same fields as a fog volume's; they stay in place while
 the smoke moves through them, so use it for stills and slow smoke.
 

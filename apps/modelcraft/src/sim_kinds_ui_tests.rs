@@ -112,6 +112,18 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!((s.render_density, s.glow), (35.0, 9.0));
+    // A jet: the source blows sideways into room set ahead of it, out through open sides.
+    h.get_by_role_and_label(Role::SpinButton, "Jet X").set_value_accesskit(14.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Domain offset X").set_value_accesskit(0.4);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Scatter direction").set_value_accesskit(0.5);
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Open sides").click();
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!((s.emit_velocity, s.domain_offset[0], s.anisotropy, s.open_sides), ([14.0, 0.0, 0.0], 0.4, 0.5, true));
     // The physical settings of a world-size plume come with the GPU solver and go with it.
     assert!(h.query_by_role_and_label(Role::CheckBox, "World-size plume (metres and kelvin)").is_none());
     toggle(&mut h, "GPU solver");
