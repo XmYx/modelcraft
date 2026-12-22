@@ -25,7 +25,11 @@ pub const MAX_NODES: usize = 256;
 /// Longest chain of links from the surface node.
 pub const MAX_DEPTH: usize = 64;
 /// Largest side of a compiled map (five maps of it stay under [`MAX_LIVE_TEXELS`]).
-pub const MAX_SIZE: u32 = 1024;
+pub const MAX_SIZE: u32 = 2048;
+/// Side of the maps a graph is worked out into unless it asks for another.
+pub const DEFAULT_MAP_SIZE: u32 = 512;
+/// The map sides an editor offers.
+pub const MAP_SIZES: [u32; 4] = [256, DEFAULT_MAP_SIZE, 1024, MAX_SIZE];
 /// Most colour stops in a ramp.
 pub const MAX_STOPS: usize = 32;
 
@@ -192,6 +196,14 @@ pub struct Graph {
     /// Points the wires pass through on the canvas, per linked input (layout only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reroutes: Vec<layout::Reroute>,
+    /// Side of the maps the graph is worked out into for a render, in texels (0: the usual
+    /// [`DEFAULT_MAP_SIZE`]; see [`Graph::map_side`]). Large surfaces seen up close need more.
+    #[serde(default, skip_serializing_if = "size_is_default")]
+    pub map_size: u32,
+}
+
+fn size_is_default(size: &u32) -> bool {
+    *size == 0 || *size == DEFAULT_MAP_SIZE
 }
 
 /// A named group of nodes in the node editor, shown as a frame or collapsed to one box.
@@ -319,6 +331,11 @@ impl Graph {
         self.nodes.iter().position(|n| n.id == id)
     }
 
+    /// Side of the maps a render works the graph out into: a power of two from 64 to [`MAX_SIZE`].
+    pub fn map_side(&self) -> u32 {
+        if self.map_size == 0 { DEFAULT_MAP_SIZE } else { self.map_size.clamp(64, MAX_SIZE).next_power_of_two() }
+    }
+
     /// The surface node, if there is one.
     pub fn surface(&self) -> Option<&Node> {
         self.nodes.iter().find(|n| matches!(n.kind, NodeKind::Surface { .. }))
@@ -418,12 +435,14 @@ impl Graph {
     /// the nodes sit on the canvas and whatever they are called.
     pub fn same_output(&self, other: &Graph) -> bool {
         self.nodes.len() == other.nodes.len()
+            && self.map_side() == other.map_side()
             && self.nodes.iter().zip(&other.nodes).all(|(a, b)| a.id == b.id && a.kind == b.kind && a.inputs == b.inputs && a.muted == b.muted)
     }
 
     /// Feed what decides the graph's output (not the layout or the names) to `h`.
     pub fn hash_output<H: std::hash::Hasher>(&self, h: &mut H) {
         use std::hash::Hash;
+        self.map_side().hash(h);
         for n in &self.nodes {
             format!("{}:{:?}:{:?}:{}", n.id, n.kind, n.inputs, n.muted).hash(h);
         }
@@ -574,6 +593,9 @@ impl Graph {
 
     /// Every node's numbers put in their ranges (what loading a graph does).
     pub fn sanitize(&mut self) {
+        if self.map_size != 0 {
+            self.map_size = self.map_side();
+        }
         for n in &mut self.nodes {
             sanitize(&mut n.kind);
             if n.name.chars().count() > 64 {
@@ -899,7 +921,7 @@ impl Graph {
 }
 
 /// Most texels of working buffers alive at once while a graph is worked out (about 200 MB).
-pub const MAX_LIVE_TEXELS: usize = 16 << 20;
+pub const MAX_LIVE_TEXELS: usize = 32 << 20;
 
 /// How much work an evaluation took.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1078,11 +1100,13 @@ struct StoredGraph {
     notes: Vec<layout::Note>,
     #[serde(default)]
     reroutes: Vec<layout::Reroute>,
+    #[serde(default)]
+    map_size: u32,
 }
 
 impl From<StoredGraph> for Graph {
     fn from(s: StoredGraph) -> Graph {
-        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups, notes: s.notes, reroutes: s.reroutes };
+        let mut g = Graph { nodes: s.nodes, next_id: s.next_id, groups: s.groups, notes: s.notes, reroutes: s.reroutes, map_size: s.map_size };
         g.sanitize();
         g
     }
@@ -1100,6 +1124,24 @@ mod tests {
         let noise = g.add(NodeKind::Noise { scale: 6.0, detail: 3, roughness: 0.5, seed: 7 }).unwrap();
         g.link(surface, 2, Some(noise)).unwrap();
         g
+    }
+
+    #[test]
+    fn a_graph_keeps_the_map_size_it_asks_for() {
+        let mut g = noisy_roughness();
+        assert_eq!(g.map_side(), DEFAULT_MAP_SIZE);
+        let before = serde_json::to_string(&g).unwrap();
+        assert!(!before.contains("map_size"), "a project from before reads and writes the same: {before}");
+        let usual = g.clone();
+        g.map_size = 2048;
+        assert!(!g.same_output(&usual), "another size is another picture");
+        let back: Graph = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(back.map_side(), 2048);
+        for (asked, side) in [(1, 64), (700, 1024), (u32::MAX, MAX_SIZE), (0, DEFAULT_MAP_SIZE)] {
+            g.map_size = asked;
+            g.sanitize();
+            assert_eq!(g.map_side(), side, "{asked}");
+        }
     }
 
     #[test]
@@ -1261,7 +1303,7 @@ mod tests {
     #[test]
     fn working_memory_is_capped_before_it_is_taken() {
         // A right-leaning tree of mixes keeps one noise map per level alive until the deepest
-        // mix is worked out: 20 maps of 1024 a side is 20M texels, over the 16M cap, so a buffer
+        // mix is worked out: 20 maps of 2048 a side is 80M texels, over the 32M cap, so a buffer
         // is refused before it is made.
         let deep_tree = |levels: u32| {
             let mut g = Graph::with_surface();

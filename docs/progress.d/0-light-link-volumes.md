@@ -1,0 +1,1 @@
+| 2026-12-21 | Light linking reaches fog volumes and smoke objects on the CPU and the GPU (before, every light lit them whatever its link said), so a light can be kept for the smoke or for the ground under it; the scene-wide fog still takes every light |

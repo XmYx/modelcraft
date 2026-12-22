@@ -112,6 +112,40 @@ fn smoke_and_fire_are_added_from_the_palette_and_their_settings_are_named() {
     h.run();
     let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
     assert_eq!((s.render_density, s.glow), (35.0, 9.0));
+    // A jet: the source blows sideways into room set ahead of it, out through open sides.
+    h.get_by_role_and_label(Role::SpinButton, "Jet X").set_value_accesskit(14.0);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Domain offset X").set_value_accesskit(0.4);
+    h.run();
+    h.get_by_role_and_label(Role::SpinButton, "Scatter direction").set_value_accesskit(0.5);
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Open sides").click();
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!((s.emit_velocity, s.domain_offset[0], s.anisotropy, s.open_sides), ([14.0, 0.0, 0.0], 0.4, 0.5, true));
+    // The physical settings of a world-size plume come with the GPU solver and go with it.
+    assert!(h.query_by_role_and_label(Role::CheckBox, "World-size plume (metres and kelvin)").is_none());
+    toggle(&mut h, "GPU solver");
+    toggle(&mut h, "World-size plume (metres and kelvin)");
+    h.get_by_role_and_label(Role::SpinButton, "Eddy size (m)").set_value_accesskit(9.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert_eq!(s.plume.expect("a plume").turbulence_size, 9.0);
+    // Fuel makes it a fire in kelvin, whose motion can be kept and whose light can be turned off.
+    toggle(&mut h, "Burning fuel");
+    toggle(&mut h, "Keep motion for blur");
+    toggle(&mut h, "Flame lights the scene");
+    h.get_by_role_and_label(Role::SpinButton, "Hottest (K)").set_value_accesskit(1800.0);
+    h.run();
+    h.run();
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    let p = s.plume.expect("a plume");
+    assert!(p.keep_motion && !s.lights && p.fire.is_some_and(|f| f.hottest == 1800.0));
+    toggle(&mut h, "GPU solver");
+    let SimKind::Smoke(s) = kind(&h, smoke) else { panic!("not smoke") };
+    assert!(s.plume.is_none(), "the classic solver has no plume");
     // A mesh holds one simulation: on the same cube, Add Fire says so; on a new cube it adds fire.
     palette(&mut h, "Add Fire");
     assert_eq!(h.state().selection, vec![smoke], "{}", h.state().status);

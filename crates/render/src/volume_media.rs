@@ -6,15 +6,17 @@
 //! [`Grid`] the smoke simulations render through (blocks of zeros take no memory there either),
 //! the box placed by the object's world matrix. The density is the voxels times the object's
 //! density scale, and the object's colour is the medium's albedo: per channel, that share of the
-//! light it meets is scattered and the rest absorbed (white fog only scatters). A signed-distance
+//! light it meets is scattered and the rest absorbed (white fog only scatters), and its
+//! anisotropy says which way the scattered light goes (Henyey-Greenstein). A signed-distance
 //! volume renders as its surface instead (see `trace::renderable`).
 
 use std::sync::Arc;
 
 use craft_render_core::medium::{Field, Grid, Medium};
+use craft_render_core::medium_detail::Detail;
 use glam::{Mat4, Vec3};
 use modelcraft_ops::sparse_volume::{GridClass, MAX_VOXELS};
-use modelcraft_scene::volume::VolumeObject;
+use modelcraft_scene::volume::{VolumeDetail, VolumeObject};
 use modelcraft_scene::{ObjectId, ObjectKind, Scene};
 
 /// Most voxels a fog volume's box may hold to render (its stored leaves may be far apart).
@@ -35,6 +37,23 @@ pub fn volume_media(scene: &Scene) -> Vec<(ObjectId, Medium)> {
         }
     }
     out
+}
+
+/// The volume's render detail in the medium's own terms: humps of `size` object units become noise
+/// cells across the box from `min`, fixed to the object so they stay put when the box changes.
+pub(crate) fn detail_medium(d: VolumeDetail, min: Vec3, size: Vec3) -> Option<Detail> {
+    let d = d.sanitized();
+    let hump = Vec3::new(d.size, d.size * d.stretch, d.size);
+    (d.amount > 0.0).then(|| Detail {
+        amount: d.amount,
+        cells: size / hump,
+        offset: min / hump,
+        octaves: d.octaves,
+        roughness: d.roughness,
+        sharpness: d.sharpness,
+        swirl: d.swirl,
+        seed: d.seed,
+    })
 }
 
 /// The medium of a fog volume placed by `world`, or `None` when it is empty or its box is too
@@ -64,10 +83,12 @@ pub fn fog_medium(v: &VolumeObject, world: Mat4) -> Option<Medium> {
         density: Field::Grid(Arc::new(grid)),
         absorption: (Vec3::ONE - color) * density,
         scattering: color * density,
-        anisotropy: 0.0,
+        anisotropy: if v.anisotropy.is_finite() { v.anisotropy.clamp(-0.95, 0.95) } else { 0.0 },
         emission: Vec3::ZERO,
         flame: Field::Uniform(0.0),
         temperature: None,
         blackbody_reference: 0.0,
+        sampled: false,
+        detail: detail_medium(v.detail, min, size),
     })
 }

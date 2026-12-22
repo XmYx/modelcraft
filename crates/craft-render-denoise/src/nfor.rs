@@ -16,7 +16,7 @@
 
 use rayon::prelude::*;
 
-use crate::{DenoiseError, Frame, albedo_floor, clean, dot, unit};
+use crate::{DenoiseError, Frame, clean, dot, luminance, unit};
 
 /// Number of regressors besides the constant: the difference in normal (3), in relative depth
 /// and in screen position (2).
@@ -40,7 +40,7 @@ pub struct NforSettings {
     pub normal_power: f32,
     /// Depth differences are measured against this fraction of the pixel's depth.
     pub depth_tolerance: f32,
-    /// The smallest albedo the image is divided by.
+    /// The least luminance of the albedo the image is divided by; a darker one is raised to it.
     pub albedo_floor: f32,
     /// Fireflies: a pixel of one half brighter than this many times the brightest of the other
     /// half's 3×3 neighbourhood is turned down to that bound before filtering (0 turns it off).
@@ -81,7 +81,8 @@ pub fn nfor(frame: &Frame<'_>, halves: &Halves<'_>, settings: &NforSettings) -> 
         return Err(DenoiseError::Mismatch("half"));
     }
     let s = NforSettings { radius: settings.radius.clamp(1, MAX_RADIUS), patch: settings.patch.min(4), ..*settings };
-    let albedo: Vec<[f32; 3]> = frame.albedo.iter().map(|a| albedo_floor(*a, s.albedo_floor)).collect();
+    let geometry = Geometry { normal: frame.normal.iter().map(|v| unit(*v)).collect(), depth: frame.depth.iter().map(|d| clean(*d)).collect() };
+    let albedo: Vec<[f32; 3]> = settled_albedo(frame, &geometry, &s).iter().map(|a| raised(*a, s.albedo_floor)).collect();
     let demod =
         |img: &[[f32; 3]]| -> Vec<[f32; 3]> { img.iter().zip(&albedo).map(|(c, a)| [clean(c[0]) / a[0], clean(c[1]) / a[1], clean(c[2]) / a[2]]).collect() };
     let (mut a, mut b) = (demod(halves.a), demod(halves.b));
@@ -93,7 +94,6 @@ pub fn nfor(frame: &Frame<'_>, halves: &Halves<'_>, settings: &NforSettings) -> 
     // The variance of one half's pixel: half the squared difference, averaged over 5×5.
     let raw: Vec<[f32; 3]> = a.iter().zip(&b).map(|(p, q)| [0, 1, 2].map(|k| 0.5 * (p[k] - q[k]) * (p[k] - q[k]))).collect();
     let variance = box_blur(w, h, &raw, 2);
-    let geometry = Geometry { normal: frame.normal.iter().map(|v| unit(*v)).collect(), depth: frame.depth.iter().map(|d| clean(*d)).collect() };
     let out_a = regress(w, h, &a, &b, &variance, &geometry, &s);
     let out_b = regress(w, h, &b, &a, &variance, &geometry, &s);
     Ok(out_a
@@ -137,6 +137,86 @@ struct Geometry {
     depth: Vec<f32>,
 }
 
+/// The albedo `a`, raised evenly where its luminance is below `floor`. Unlike the interactive
+/// filter's rule (which stops dividing below the floor) it has no step there: noise in the albedo of
+/// a surface near the floor must not switch its pixels between two scales. That filter keeps the
+/// step because a light's radiance, divided by the floor, would stay in its history.
+fn raised(a: [f32; 3], floor: f32) -> [f32; 3] {
+    if !a.iter().all(|v| v.is_finite()) {
+        return [1.0; 3];
+    }
+    let raise = (floor - luminance(a)).max(0.0);
+    a.map(|v| (v + raise).clamp(0.02, 1.0e3))
+}
+
+/// The albedo to divide the image by. Where thin fog hangs in front of a surface, a few of the
+/// pixel's samples stop in the fog and count its pale albedo with no normal. How many is chance, so
+/// on a dark surface the mean albedo jumps from pixel to pixel, and multiplying it back in would put
+/// that noise into the filtered image. Each such sample also shortens the pixel's mean normal, so
+/// the part of the albedo that follows the normal's length over the neighbours on the same surface
+/// is that noise, and is taken out; the surface's own texture does not follow it and stays.
+fn settled_albedo(frame: &Frame<'_>, g: &Geometry, s: &NforSettings) -> Vec<[f32; 3]> {
+    let (w, h) = (frame.width, frame.height);
+    let length: Vec<f32> = frame.normal.iter().map(|n| clean(dot(*n, *n).sqrt())).collect();
+    let mut out = frame.albedo.to_vec();
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let p = y * w + x;
+            if length[p] <= 0.0 {
+                continue;
+            }
+            // Weighted sums over the window, relative to this pixel: length, its square, and per
+            // channel the albedo, its square and its product with the length.
+            let (mut total, mut l, mut ll) = (0.0f32, 0.0f32, 0.0f32);
+            let (mut a, mut aa, mut al) = ([0.0f32; 3], [0.0f32; 3], [0.0f32; 3]);
+            for yy in y.saturating_sub(3)..=(y + 3).min(h - 1) {
+                for xx in x.saturating_sub(3)..=(x + 3).min(w - 1) {
+                    let q = yy * w + xx;
+                    let weight = same_surface(g, p, q, s);
+                    let dl = length[q] - length[p];
+                    total += weight;
+                    l += weight * dl;
+                    ll += weight * dl * dl;
+                    for k in 0..3 {
+                        let da = clean(frame.albedo[q][k]) - clean(frame.albedo[p][k]);
+                        a[k] += weight * da;
+                        aa[k] += weight * da * da;
+                        al[k] += weight * da * dl;
+                    }
+                }
+            }
+            let mean_l = l / total;
+            let var_l = ll / total - mean_l * mean_l;
+            if var_l <= LEAST_VARIANCE {
+                continue;
+            }
+            for k in 0..3 {
+                let var_a = aa[k] / total - (a[k] / total).powi(2);
+                if var_a <= LEAST_VARIANCE {
+                    continue;
+                }
+                let cov = al[k] / total - mean_l * a[k] / total;
+                // Weighted by how much of the albedo's variation the length explains, so a chance
+                // likeness between the two moves nothing.
+                let explained = (cov * cov / (var_l * var_a)).min(1.0);
+                o[k] = (clean(o[k]) + explained * cov / var_l * mean_l).max(0.0);
+            }
+        }
+    });
+    out
+}
+
+/// Variation below this is rounding, not fog.
+const LEAST_VARIANCE: f32 = 1e-8;
+
+/// How far pixels `p` and `q` lie on one surface (0..1), by their normals and depths.
+fn same_surface(g: &Geometry, p: usize, q: usize, s: &NforSettings) -> f32 {
+    let (np, nq, zp, zq) = (g.normal[p], g.normal[q], g.depth[p], g.depth[q]);
+    let cos = if np == [0.0; 3] && nq == [0.0; 3] { 1.0 } else { dot(np, nq).max(0.0) };
+    let dz = (zq - zp) / (s.depth_tolerance * zp.max(zq) + 1e-3);
+    cos.powf(s.normal_power) * (-dz * dz).exp()
+}
+
 fn box_blur(w: usize, h: usize, src: &[[f32; 3]], r: i64) -> Vec<[f32; 3]> {
     let mut out = vec![[0.0f32; 3]; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -173,7 +253,6 @@ fn regress(w: usize, h: usize, target: &[[f32; 3]], guide: &[[f32; 3]], variance
         for (x, o) in row.iter_mut().enumerate() {
             let p = y * w + x;
             let (np, zp) = (g.normal[p], g.depth[p]);
-            let sky_p = np == [0.0; 3];
             let mut m = [[0.0f64; DIM]; DIM];
             let mut rhs = [[0.0f64; DIM]; 3];
             for dy in -r..=r {
@@ -190,11 +269,7 @@ fn regress(w: usize, h: usize, target: &[[f32; 3]], guide: &[[f32; 3]], variance
                     let weight = if q == p {
                         1.0
                     } else {
-                        let (nq, zq) = (g.normal[q], g.depth[q]);
-                        let cos = if sky_p && nq == [0.0; 3] { 1.0 } else { dot(np, nq).max(0.0) };
-                        let wn = cos.powf(s.normal_power);
-                        let dz = (zq - zp) / (s.depth_tolerance * zp.max(zq) + 1e-3);
-                        let wg = wn * (-dz * dz).exp();
+                        let wg = same_surface(g, p, q, s);
                         if wg < 1e-3 {
                             continue;
                         }
@@ -330,6 +405,63 @@ mod tests {
         for x in [44usize, 46, 49, 51] {
             let (o, c) = (out[row + x], scene.clean[row + x]);
             assert!((o[0] - c[0]).abs() < 0.2 * c[0].max(0.2), "x {x}: {o:?} against {c:?}");
+        }
+    }
+
+    /// The spread of the image of an even surface of albedo `base`, one in `rarity` of whose
+    /// samples stops in thin fog (pale albedo, no normal, nearer): before and after filtering, and
+    /// the change of its mean.
+    fn through_fog(base: f32, spp: u32, rarity: u32) -> (f32, f32, f32) {
+        let (w, h) = (48usize, 40usize);
+        let mut draws = 0x2545_F491u32;
+        let mut hit = || {
+            draws ^= draws << 13;
+            draws ^= draws >> 17;
+            draws ^= draws << 5;
+            draws.is_multiple_of(rarity)
+        };
+        let (mut a, mut b) = (vec![[0.0f32; 3]; w * h], vec![[0.0f32; 3]; w * h]);
+        let (mut albedo, mut normal, mut depth) = (a.clone(), a.clone(), vec![0.0f32; w * h]);
+        for p in 0..w * h {
+            for i in 0..spp {
+                let (light, pale, facing, far) = if hit() { (0.3, 0.95, 0.0, 14.0) } else { (0.5 * base, base, 1.0, 20.0) };
+                let half = if i % 2 == 0 { &mut a[p] } else { &mut b[p] };
+                *half = half.map(|v| v + light / (spp / 2) as f32);
+                albedo[p] = albedo[p].map(|v| v + pale / spp as f32);
+                normal[p][2] += facing / spp as f32;
+                depth[p] += far / spp as f32;
+            }
+        }
+        let color: Vec<[f32; 3]> = a.iter().zip(&b).map(|(p, q)| [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))).collect();
+        let frame = Frame { width: w, height: h, color: &color, albedo: &albedo, normal: &normal, depth: &depth, variance: None };
+        let out = nfor(&frame, &Halves { a: &a, b: &b }, &NforSettings::default()).unwrap();
+        let stats = |img: &[[f32; 3]]| {
+            let mean = img.iter().map(|c| c[0]).sum::<f32>() / img.len() as f32;
+            (mean, (img.iter().map(|c| (c[0] - mean).powi(2)).sum::<f32>() / img.len() as f32).sqrt() / mean)
+        };
+        let ((before, noise), (after, left)) = (stats(&color), stats(&out));
+        (noise, left, after / before)
+    }
+
+    #[test]
+    fn a_dark_surface_seen_through_thin_fog_comes_out_even() {
+        // Dark, just under and over the albedo floor, and fog so thin that most pixels miss it.
+        for (base, spp, rarity) in [(0.03, 32, 20), (0.09, 96, 150), (0.095, 96, 40), (0.12, 96, 60), (0.4, 32, 20)] {
+            let (noise, left, brightness) = through_fog(base, spp, rarity);
+            eprintln!("fog over albedo {base}, {spp} samples, 1 in {rarity}: spread {noise:.3} -> {left:.3}, brightness x{brightness:.3}");
+            assert!(left < 0.05 && left < noise * 0.5, "specks stay at albedo {base}: {noise} -> {left}");
+            assert!((brightness - 1.0).abs() < 0.05, "the brightness changed at albedo {base}: x{brightness}");
+        }
+    }
+
+    #[test]
+    fn the_albedo_floor_has_no_step() {
+        for i in 0..200u32 {
+            let (a, b) = (i as f32 * 1e-3, (i + 1) as f32 * 1e-3);
+            let (fa, fb) = (raised([a, a * 0.5, a], 0.1), raised([b, b * 0.5, b], 0.1));
+            for k in 0..3 {
+                assert!((fa[k] - fb[k]).abs() < 2e-3, "albedo {a}: {fa:?} then {fb:?}");
+            }
         }
     }
 

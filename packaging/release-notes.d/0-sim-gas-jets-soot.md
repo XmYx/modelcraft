@@ -1,0 +1,1 @@
+- Smoke and fire jets: a source can now blow (`emit_velocity`, Jet X/Y/Z in the Simulation panel), so a fire becomes a flamethrower's jet; Domain offset gives the jet room ahead of the nozzle and Open sides lets it leave the box. Smoke gets a colour (dark, sooty smoke) and a scatter direction.

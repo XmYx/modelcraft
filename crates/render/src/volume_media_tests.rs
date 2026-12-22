@@ -96,3 +96,22 @@ fn a_signed_distance_volume_renders_as_its_surface() {
     assert!(t.media.is_empty());
     assert!(t.triangle_count() > 100, "{}", t.triangle_count());
 }
+
+/// Detail thins the fog's edge and changes the picture on the CPU and the GPU's shared media; the
+/// voxels, and the viewport's surface with them, stay as they are.
+#[test]
+fn render_detail_carves_a_fog_volumes_edge() {
+    use modelcraft_scene::volume::VolumeDetail;
+    let medium = |detail: VolumeDetail| {
+        let s = fog_scene([1.0; 3], 5.0);
+        let v = VolumeObject { detail, ..(**s.volume(s.objects()[0].id).unwrap()).clone() };
+        crate::volume_media::fog_medium(&v, glam::Mat4::IDENTITY).unwrap()
+    };
+    let plain = medium(VolumeDetail::default());
+    assert!(plain.detail.is_none(), "no detail by default");
+    let carved = medium(VolumeDetail { amount: 0.8, size: 0.5, stretch: 2.0, ..VolumeDetail::default() });
+    let d = carved.detail.unwrap();
+    // The box is a little over 2 units: over 4 cells across, half as many up.
+    assert!(d.cells.x > 4.0 && (d.cells.x / d.cells.y - 2.0).abs() < 1e-3, "{:?}", d.cells);
+    assert_eq!(plain.density, carved.density, "the voxels are the same");
+}

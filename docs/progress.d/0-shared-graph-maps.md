@@ -1,0 +1,1 @@
+| 2026-12-20 | Render: objects that share a material graph share its maps (one texture per map, not per object), so hundreds of sleepers or planks painted with one graph fit the GPU's texture memory (before: about 130 such objects passed 2 GB and the GPU render was refused) |

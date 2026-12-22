@@ -71,6 +71,32 @@ fn a_mesh_becomes_a_volume_whose_properties_work_by_keyboard() {
     assert_eq!(selected_volume(&h).iso, 0.5, "fog shows where it is half dense");
     h.get_by_role_and_label(Role::SpinButton, "Density");
     assert!(h.get_all_by_label("Colour").next().is_some());
+    // Fog scatters forward with the arrow key on Scatter direction: one undo step.
+    let undo = h.state().doc.undo.len();
+    press(&mut h, Role::SpinButton, "Scatter direction", Key::ArrowUp);
+    assert!(selected_volume(&h).anisotropy > 0.0, "{}", selected_volume(&h).anisotropy);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // Render detail: its depth first, the other settings once it has some.
+    assert!(h.query_by_role_and_label(Role::SpinButton, "Detail size").is_none());
+    press(&mut h, Role::SpinButton, "Render detail", Key::ArrowUp);
+    assert!(selected_volume(&h).detail.amount > 0.0);
+    for control in ["Detail size", "Detail roughness", "Detail sharpness", "Detail swirl", "Detail stretch"] {
+        h.get_by_role_and_label(Role::SpinButton, control);
+    }
+    h.get_by_role_and_label(Role::RadioButton, "Fog, volume kind").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(selected_volume(&h).detail.amount, 0.0, "undo turns it off again");
+    // Leave the field (as a person tabbing away would) before undoing, so it is not editing.
+    h.get_by_role_and_label(Role::RadioButton, "Fog, volume kind").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(selected_volume(&h).anisotropy, 0.0, "undo puts it back");
+    assert_eq!(h.state().doc.undo.len(), undo, "the undo took the one step back");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
     h.run();
@@ -104,4 +130,25 @@ fn volume_commands_are_in_the_palette_and_the_create_menu_and_explain_what_they_
         assert_eq!(a.menu(), "Create");
         assert_eq!(all.iter().filter(|b| b.label() == a.label()).count(), 1, "{}", a.label());
     }
+}
+
+#[test]
+fn volume_billows_make_a_cloud_from_the_palette_in_one_undo_step() {
+    let mut h = harness();
+    h.run();
+    palette(&mut h, "Add Sphere");
+    palette(&mut h, "Mesh to Volume");
+    assert_eq!(selected_volume(&h).class(), GridClass::Sdf);
+    let undo = h.state().doc.undo.len();
+    palette(&mut h, "Volume Billows");
+    assert_eq!(selected_volume(&h).class(), GridClass::Fog, "{}", h.state().status);
+    assert_eq!(h.state().doc.undo.len(), undo + 1);
+    // On fog the Properties section offers no billows; the palette says why when it fails.
+    assert!(h.query_by_label("Volume Billows").is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.run();
+    assert_eq!(selected_volume(&h).class(), GridClass::Sdf, "undo brings the signed distance back");
+    h.run();
+    h.get_by_label("Volume Billows");
 }

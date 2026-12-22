@@ -1,0 +1,1 @@
+| 2026-12-20 | Volume booleans: a smooth join of two signed distances leaves space outside both bands empty (before, each chained smooth union filled the gap with leaves just under the band, so a plume of 14 joined balls ran past the voxel limit) |

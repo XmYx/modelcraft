@@ -11,7 +11,8 @@ struct Fire {
     // above the ignition temperature over which burning sets in (K), and how much hot soot
     // glows (flame reported per unit of smoke that is still hot).
     products: vec4<f32>,
-    spare_a: vec4<f32>,
+    // How much the burning gas itself glows.
+    glow: vec4<f32>,
     spare_b: vec4<f32>,
 }
 
@@ -62,6 +63,6 @@ fn fire_react(@builtin(global_invocation_id) gid: vec3<u32>) {
     heat[i] = kelvin;
     fuel[i] = left;
     smoke[i] = soot;
-    flame[i] = clamp(max(rate, ember), 0.0, 1.0);
+    flame[i] = clamp(max(rate * fire.glow.x, ember), 0.0, 1.0);
     made[i] = fire.burn.w * burnt / dt;
 }

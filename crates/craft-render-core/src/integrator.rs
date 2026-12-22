@@ -273,8 +273,8 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
     let mut cone = cfg.primary_cone;
     // The moment of the shutter the whole path is traced at (motion blur).
     let time = sampler.time();
-    // The object of the surface the path last left (light linking): `None` from the camera, a
-    // fibre or a point in a medium, which every light reaches.
+    // The object of the surface or medium the path last left (light linking): `None` from the
+    // camera, a fibre or a medium that is no object (the scene's air), which every light reaches.
     let mut from: Option<u32> = None;
     while depth <= max_depth {
         let tri = scene.intersect(&ray, time);
@@ -283,12 +283,14 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
             // Smoke, fog and fire between here and the nearest surface.
             let limit = fibre.as_ref().map(|(_, fh)| fh.t).or(tri.map(|h| h.t)).unwrap_or(f32::INFINITY);
             let mut glow = Vec3A::ZERO;
-            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow);
+            // A flame among the lights is gathered here only when no light was sampled on the way.
+            let by_chance = depth == 0 || prev_pdf.is_infinite() || cfg.strategy == Strategy::BsdfOnly;
+            let tracked = medium::track(scene, &ray, limit, sampler, &mut throughput, &mut glow, by_chance);
             add(glow, depth, via(depth, route), NO_GROUP);
             match tracked {
                 Tracked::Through => {}
                 Tracked::Absorbed => break,
-                Tracked::Scatter { p, t, anisotropy, albedo } => {
+                Tracked::Scatter { p, t, anisotropy, albedo, object } => {
                     if let Some(sigma) = medium {
                         throughput *= Vec3A::new((-sigma.x * t).exp(), (-sigma.y * t).exp(), (-sigma.z * t).exp());
                     }
@@ -302,9 +304,9 @@ pub fn radiance_with(scene: &Scene, mut ray: Ray, sampler: &mut Sampler, cfg: &I
                     if depth == 0 {
                         route = Route::Diffuse;
                     }
-                    let (direct, group, wi, pdf) = medium_step(scene, p, ray.dir, anisotropy, sampler, cfg);
+                    let (direct, group, wi, pdf) = medium_step(scene, p, ray.dir, (anisotropy, object), sampler, cfg);
                     add(throughput * direct, depth + 1, route, group);
-                    from = None;
+                    from = object;
                     prev_pdf = pdf;
                     if depth >= cfg.roulette_start {
                         let q = throughput.max_element().min(0.95);
@@ -575,9 +577,16 @@ fn shadow_media(scene: &Scene, p: Vec3A, wi: Vec3A, distance: f32, sampler: &mut
 /// One path vertex inside a medium, where light travelling along `dir` is scattered at `p`:
 /// direct light from one chosen light (already weighted), then the direction the path goes on
 /// in and its density. The phase function is sampled exactly, so the path's throughput is
-/// unchanged by the choice. The light's group comes second. A point in a medium belongs to no
-/// object, so every light reaches it.
-fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &mut Sampler, cfg: &IntegratorSettings) -> (Rgb, u8, Vec3A, f32) {
+/// unchanged by the choice. The light's group comes second. The medium is told by its anisotropy
+/// and the object it stands for, which light links apply to.
+fn medium_step(
+    scene: &Scene,
+    p: Vec3A,
+    dir: Vec3A,
+    (anisotropy, object): (f32, Option<u32>),
+    sampler: &mut Sampler,
+    cfg: &IntegratorSettings,
+) -> (Rgb, u8, Vec3A, f32) {
     let mut direct = Vec3A::ZERO;
     let mut group = NO_GROUP;
     if cfg.strategy != Strategy::BsdfOnly && !scene.lights.is_empty() {
@@ -585,6 +594,7 @@ fn medium_step(scene: &Scene, p: Vec3A, dir: Vec3A, anisotropy: f32, sampler: &m
         let u = sampler.next2();
         if let Some(ls) = scene.lights.sample(&scene.positions, p, pick, u, cfg.light_sampling)
             && ls.pdf > 0.0
+            && scene.reaches(scene.lights.tag(ls.entry), object)
         {
             let f = medium::phase(dir.dot(ls.wi), anisotropy);
             if f > 0.0 && !scene.occluded_from_point_at(p, ls.wi, ls.distance, sampler.time()) {

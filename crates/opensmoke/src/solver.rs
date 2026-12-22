@@ -23,6 +23,7 @@ struct Params {
     wind: [f32; 4],
     carry: [f32; 4],
     limits: [f32; 4],
+    detail: [f32; 4],
 }
 
 /// A reaction that runs in every step after the sources, such as burning: a WGSL kernel of its
@@ -333,11 +334,17 @@ impl GasSolver {
     /// Replace the sources (see [`crate::rasterize`]).
     pub fn set_sources(&mut self, sources: &Sources) -> Result<(), GasError> {
         let n = self.domain.dims.cells();
-        if sources.rates.len() != n || sources.velocity.len() != n {
-            return Err(GasError::Grid(opengrid::GridError::WrongLength { cells: n, given: sources.rates.len().min(sources.velocity.len()) }));
+        if sources.rates.len() != n || sources.velocity.len() != n || sources.made.len() != n {
+            return Err(GasError::Grid(opengrid::GridError::WrongLength {
+                cells: n,
+                given: sources.rates.len().min(sources.velocity.len()).min(sources.made.len()),
+            }));
         }
         self.gpu.write(&self.fields.source, &sources.rates);
         self.gpu.write(&self.fields.source_velocity, &sources.velocity);
+        if self.runs.stage.is_none() {
+            self.gpu.write(&self.fields.made, &sources.made);
+        }
         self.pushes = sources.pushes;
         Ok(())
     }
@@ -347,10 +354,12 @@ impl GasSolver {
     pub fn reset(&mut self, seed: u64) {
         let f = &self.fields;
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("opensmoke reset") });
-        for buffer in
-            f.vel.iter().chain(&f.vel_out).chain(&f.vel_before).chain([&f.smoke, &f.fuel, &f.flame, &f.made, &f.forward, &f.carried, &f.curl, &f.force])
-        {
+        for buffer in f.vel.iter().chain(&f.vel_out).chain(&f.vel_before).chain([&f.smoke, &f.fuel, &f.flame, &f.forward, &f.carried, &f.curl, &f.force]) {
             enc.clear_buffer(buffer, 0, None);
+        }
+        // Without a stage the gas made is the sources' own and stays, like them.
+        if self.runs.stage.is_some() {
+            enc.clear_buffer(&f.made, 0, None);
         }
         self.gpu.queue.submit([enc.finish()]);
         self.gpu.write(&f.heat, &vec![self.settings.ambient; self.domain.dims.cells()]);
@@ -372,6 +381,7 @@ impl GasSolver {
             wind: [s.wind[0], s.wind[1], s.wind[2], s.wind_drag],
             carry,
             limits: [s.fastest, 100.0, if s.sharp_advection { 1.0 } else { 0.0 }, s.still_air],
+            detail: [s.turbulence_octaves as f32, s.turbulence_gain, s.source_heating, 0.0],
         }
     }
 
@@ -492,6 +502,11 @@ impl GasSolver {
         self.time += dt;
         self.steps = self.steps.wrapping_add(1);
         Ok(())
+    }
+
+    /// Wait until every step asked for so far has run.
+    pub fn finish(&self) -> Result<(), GasError> {
+        Ok(self.gpu.finish()?)
     }
 
     /// Advance by `seconds` in `substeps` equal steps (1 to 64).

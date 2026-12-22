@@ -10,6 +10,7 @@ mod fonts;
 mod hair_cmd;
 #[cfg(test)]
 mod history_tests;
+mod look_args;
 mod macro_cmd;
 mod render_cmd;
 mod script_cmd;
@@ -83,10 +84,11 @@ line) makes them skip the replay too and save without a history.
 
 fn usage() -> String {
     format!(
-        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
+        "{USAGE}\nScripts (docs/scripting.md):\n{}\n{}\n\nRendering:\n{}\n{}\n{}\n{}\n{}\n\nBaking:\n{}\n\nHair:\n{}\n\nSimulation:\n{}\n",
         script_cmd::USAGE,
         macro_cmd::USAGE,
         render_cmd::USAGE,
+        look_args::USAGE,
         farm_cmd::USAGE,
         viewport_cmd::USAGE,
         bench_cmd::USAGE,

@@ -781,3 +781,24 @@ fn object_motion_fills_the_motion_image_under_a_still_camera() {
     let still = render_image(build(false), settings, 4).unwrap();
     assert!(still.motion.iter().all(|m| m[0] == 0.0 && m[1] == 0.0));
 }
+
+#[test]
+fn a_near_light_under_a_wide_sky_gets_its_share_of_samples() {
+    // A candle over a field 100 m across under a bright sky: a sliver of the scene's light.
+    let field = |share: f32| {
+        lit_plane(|b| {
+            b.set_environment(Vec3::splat(1.0));
+            b.add_light(Light::Point { position: Vec3::new(0.0, 0.5, 0.0), intensity: Vec3::splat(2.0) }).unwrap();
+            b.set_near_share(share);
+        })
+    };
+    let (by_power, shared) = (field(0.0), field(0.5));
+    assert!(by_power.lights.positional_mass() < 0.01, "{}", by_power.lights.positional_mass());
+    assert!((shared.lights.positional_mass() - 0.5).abs() < 1e-3, "{}", shared.lights.positional_mass());
+    assert!((shared.lights.selection_cdf().last().unwrap() - 1.0).abs() < 1e-6);
+    // The same picture (the sky's albedo × L and the candle's E = I/d²), with far less noise.
+    let want = 0.5 + 0.5 / std::f64::consts::PI * 2.0 / 0.25;
+    let f = render(shared, 16, 16, 512, IntegratorSettings::default());
+    let m = centre_mean(&f, 4.0);
+    assert!((m[0] - want).abs() < want * 0.02, "{m:?} for {want}");
+}

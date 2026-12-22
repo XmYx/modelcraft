@@ -30,6 +30,7 @@ use craft_render_bvh::{Aabb, Ray};
 use glam::{Affine3A, Mat4, Vec2, Vec3, Vec3A};
 
 use crate::math::{Frame, Rgb};
+use crate::medium_detail::Detail;
 use crate::sampler::{Sampler, hash_combine, hash32};
 use crate::scene::Scene;
 use crate::spectrum::{blackbody_color, blackbody_relative};
@@ -316,6 +317,12 @@ pub struct Medium {
     /// states, hotter parts being brighter and cooler ones darker as Planck's law says. Zero
     /// uses the black-body colour alone, at the same brightness everywhere.
     pub blackbody_reference: f32,
+    /// The glow is also among the scene's lights (point lights that add up to it), so a path
+    /// gathers it only where sampling the lights could not have found it: straight from the
+    /// camera and by way of mirrors and clear glass.
+    pub sampled: bool,
+    /// Finer detail than the density's voxels hold, carved into it as it is traced.
+    pub detail: Option<Detail>,
 }
 
 impl Medium {
@@ -331,6 +338,8 @@ impl Medium {
             flame: Field::Uniform(0.0),
             temperature: None,
             blackbody_reference: 0.0,
+            sampled: false,
+            detail: None,
         }
     }
 }
@@ -352,6 +361,10 @@ pub struct Volume {
     flame: Field,
     temperature: Option<Field>,
     blackbody_reference: f32,
+    sampled: bool,
+    detail: Option<Detail>,
+    /// The object it stands for, for light linking (`None`: every light reaches it).
+    pub(crate) object: Option<u32>,
     emissive: bool,
     majorant_dims: [u32; 3],
     /// Rate of tentative collisions per unit of length in each coarse cell: at least the largest
@@ -372,6 +385,11 @@ pub struct VolumeParts<'a> {
     pub flame: &'a Field,
     pub temperature: Option<&'a Field>,
     pub blackbody_reference: f32,
+    /// Whether the glow is also among the scene's lights.
+    pub sampled: bool,
+    pub detail: Option<Detail>,
+    /// The object it stands for, for light linking.
+    pub object: Option<u32>,
     /// Whether the medium glows anywhere.
     pub emissive: bool,
     pub majorant_dims: [u32; 3],
@@ -392,6 +410,9 @@ impl Volume {
             flame: &self.flame,
             temperature: self.temperature.as_ref(),
             blackbody_reference: self.blackbody_reference,
+            sampled: self.sampled,
+            detail: self.detail,
+            object: self.object,
             emissive: self.emissive,
             majorant_dims: self.majorant_dims,
             rates: &self.rates,
@@ -471,6 +492,9 @@ impl Volume {
             flame,
             temperature,
             blackbody_reference,
+            sampled: medium.sampled,
+            detail: medium.detail.as_ref().and_then(Detail::sanitized),
+            object: None,
             emissive,
             majorant_dims,
             rates,
@@ -479,13 +503,16 @@ impl Volume {
 
     /// Whether the density is the same everywhere (so attenuation has a closed form).
     pub fn is_uniform(&self) -> bool {
-        matches!(self.density, Field::Uniform(_))
+        matches!(self.density, Field::Uniform(_)) && self.detail.is_none()
     }
 
     /// Absorption and scattering coefficients at `local` (a point of the unit cube).
     #[inline]
     fn coefficients(&self, local: Vec3A) -> (Rgb, Rgb) {
-        let d = self.density.at(local);
+        let mut d = self.density.at(local);
+        if let Some(detail) = &self.detail {
+            d = detail.carve(d, local);
+        }
         (self.absorption * d, self.scattering * d)
     }
 
@@ -640,14 +667,17 @@ pub enum Tracked {
     /// It was absorbed.
     Absorbed,
     /// It was scattered at `p`, at distance `t`, by a medium with this `anisotropy`; `albedo` is
-    /// the share of the light met there that is scattered on.
-    Scatter { p: Vec3A, t: f32, anisotropy: f32, albedo: Rgb },
+    /// the share of the light met there that is scattered on, and `object` the object the medium
+    /// stands for (light linking).
+    Scatter { p: Vec3A, t: f32, anisotropy: f32, albedo: Rgb, object: Option<u32> },
 }
 
 /// Follow `ray` through the scene's media up to `limit` (the distance of the nearest surface).
 /// `beta`, the path's throughput, is multiplied by what the media do to it on the way, and the
-/// glow met on the way, already weighted by the throughput, is added to `glow`.
-pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: &mut Rgb, glow: &mut Rgb) -> Tracked {
+/// glow met on the way, already weighted by the throughput, is added to `glow`. `by_chance` says
+/// that light sampling could not have found that glow; without it, media whose glow is among the
+/// scene's lights ([`Medium::sampled`]) add none.
+pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: &mut Rgb, glow: &mut Rgb, by_chance: bool) -> Tracked {
     let mut rng = Rng::new(sampler);
     let mut streams: [Option<Stream<'_>>; MAX_MEDIA] = [const { None }; MAX_MEDIA];
     let mut pending = [f32::INFINITY; MAX_MEDIA];
@@ -682,7 +712,7 @@ pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: 
         let local = stream.local(t);
         let (absorb, scatter) = volume.coefficients(local);
         let rate = stream.rate;
-        if volume.emissive {
+        if volume.emissive && (by_chance || !volume.sampled) {
             *glow += *beta * volume.glow(local) / rate;
         }
         let null = (Vec3A::splat(rate) - absorb - scatter).max(Vec3A::ZERO);
@@ -698,7 +728,7 @@ pub fn track(scene: &Scene, ray: &Ray, limit: f32, sampler: &mut Sampler, beta: 
             *beta *= scatter * (sum / (ws * rate));
             let total = absorb + scatter;
             let albedo = Vec3A::select(total.cmpgt(Vec3A::ZERO), scatter / total, Vec3A::ZERO);
-            return Tracked::Scatter { p: ray.origin + ray.dir * t, t, anisotropy: volume.anisotropy, albedo };
+            return Tracked::Scatter { p: ray.origin + ray.dir * t, t, anisotropy: volume.anisotropy, albedo, object: volume.object };
         }
         *beta *= null * (sum / (wn * rate));
         if let Some(p) = pending.get_mut(nearest) {

@@ -115,8 +115,16 @@ fn settings_that_are_not_numbers_become_defaults_and_a_sealed_box_keeps_its_top_
 fn emitters_become_rates_inside_the_border_only() {
     let domain = small_domain();
     let centre = domain.origin + domain.size() * 0.5;
-    let hot =
-        Emitter { shape: Shape::Sphere { centre, radius: 0.2 }, smoke: 3.0, fuel: 1.0, temperature: 900.0, velocity: Vec3::Y * 2.0, push: 5.0, flicker: 0.5 };
+    let hot = Emitter {
+        shape: Shape::Sphere { centre, radius: 0.2 },
+        smoke: 3.0,
+        fuel: 1.0,
+        temperature: 900.0,
+        velocity: Vec3::Y * 2.0,
+        push: 5.0,
+        expansion: 0.0,
+        flicker: 0.5,
+    };
     let cold =
         Emitter { shape: Shape::Box { lo: centre - Vec3::splat(0.1), hi: centre + Vec3::splat(0.1) }, smoke: 1.0, temperature: 400.0, ..Emitter::default() };
     let s = rasterize(&domain, &[hot.clone(), cold]);
@@ -192,6 +200,23 @@ fn smoke_is_carried_by_the_wind_at_the_winds_speed_and_stays_sharp() {
         results.push(peak);
     }
     assert!(results[1] > results[0] + 0.01, "the corrected advection keeps the peak higher: {results:?}");
+}
+
+#[test]
+fn air_drawn_in_from_outside_comes_in_at_rest_so_a_draught_dies_down() {
+    let Some((gpu, _turn)) = gpu() else { return };
+    let domain = small_domain();
+    let settings = GasSettings { open: [true; 6], ..calm() };
+    let mut gas = GasSolver::new(gpu, domain, settings, None).unwrap();
+    // The whole box streams down at 8 m/s, with nothing in it that would drive the flow.
+    gas.write_field(Field::VelocityY, &vec![-8.0; domain.dims.cells()]).unwrap();
+    let middle = domain.dims.index(16, 24, 16);
+    gas.advance(0.1, 8).unwrap();
+    let early = -gas.read_field(Field::VelocityY).unwrap()[middle];
+    gas.advance(1.5, 60).unwrap();
+    let late = -gas.read_field(Field::VelocityY).unwrap()[middle];
+    eprintln!("draught through the middle: {early} m/s, then {late} m/s");
+    assert!(late.abs() < 2.0, "it dies down instead of feeding itself: {early} then {late}");
 }
 
 #[test]

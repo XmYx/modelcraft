@@ -5,6 +5,7 @@ use glam::{Quat, Vec3};
 use modelcraft_ops::implicit::Blend;
 use modelcraft_ops::primitives::Primitive;
 use modelcraft_ops::sparse_volume::{Filter, GridClass};
+use modelcraft_scene::volume::VolumeDetail;
 use modelcraft_scene::{ObjectId, ObjectKind, PolyMesh, Transform};
 
 use crate::{Command, Document, VolumeCommand};
@@ -132,7 +133,17 @@ fn settings_resample_convert_and_refuse_bad_values() {
         mode: Option<GridClass>,
     }
     let set = |id, f: Fields| {
-        Command::Volume(VolumeCommand::Set { id, iso: f.iso, density: f.density, color: f.color, adaptivity: None, voxel: f.voxel, mode: f.mode })
+        Command::Volume(VolumeCommand::Set {
+            id,
+            iso: f.iso,
+            density: f.density,
+            color: f.color,
+            adaptivity: None,
+            voxel: f.voxel,
+            mode: f.mode,
+            anisotropy: None,
+            detail: None,
+        })
     };
     d.execute(set(v, Fields { voxel: Some(0.2), ..Fields::default() })).unwrap();
     assert!((d.scene.volume(v).unwrap().grid.voxel() - 0.2).abs() < 1e-6);
@@ -150,6 +161,38 @@ fn settings_resample_convert_and_refuse_bad_values() {
     // A locked volume is not edited.
     d.execute(Command::SetLocked { ids: vec![v], locked: true }).unwrap();
     assert!(d.execute(Command::Volume(VolumeCommand::Smooth { id: v, filter: Filter::Mean, iterations: 1 })).is_err());
+}
+
+#[test]
+fn fog_scatters_forward_by_its_anisotropy_and_refuses_nonsense() {
+    let mut d = Document::new();
+    let s = ball(&mut d, Vec3::ZERO);
+    let v = to_volume(&mut d, s, GridClass::Fog);
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.0, "new fog scatters every way alike");
+    let set = |g: f32| {
+        Command::Volume(VolumeCommand::Set {
+            id: v,
+            iso: None,
+            density: None,
+            color: None,
+            adaptivity: None,
+            voxel: None,
+            mode: None,
+            anisotropy: Some(g),
+            detail: None,
+        })
+    };
+    d.execute(set(0.8)).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.8);
+    // Out of range is held at the strongest; not a number is refused and changes nothing.
+    d.execute(set(3.0)).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, modelcraft_scene::volume::MAX_ANISOTROPY);
+    let undo = d.undo.len();
+    assert!(d.execute(set(f32::NAN)).is_err());
+    assert_eq!(d.undo.len(), undo);
+    let c: Command = serde_json::from_str(&format!(r#"{{"cmd":"volume","op":"set","id":{},"anisotropy":0.5}}"#, v.0)).unwrap();
+    d.execute(c).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().anisotropy, 0.5);
 }
 
 #[test]
@@ -182,6 +225,7 @@ fn volume_commands_read_and_write_as_json() {
         VolumeCommand::Smooth { id: ObjectId(1), filter: Filter::Mean, iterations: 2 },
         VolumeCommand::Offset { id: ObjectId(1), distance: -0.1 },
         VolumeCommand::Noise { id: ObjectId(1), amplitude: 0.1, frequency: 2.0, octaves: 3, seed: 9 },
+        VolumeCommand::Billow { id: ObjectId(1), amplitude: 0.2, frequency: 2.0, octaves: 4, roughness: 0.6, edge: 0.05, seed: 9 },
         VolumeCommand::ToMesh { id: ObjectId(1), iso: Some(0.0), adaptivity: Some(0.5) },
     ];
     for v in all {
@@ -191,4 +235,52 @@ fn volume_commands_read_and_write_as_json() {
         assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), c, "{j}");
         assert!(!c.label().is_empty());
     }
+}
+
+#[test]
+fn billows_make_a_signed_distance_into_a_cloud_in_one_undo_step() {
+    let mut d = Document::new();
+    let b = ball(&mut d, Vec3::ZERO);
+    let v = d.execute(Command::Volume(VolumeCommand::FromMesh { id: b, voxel: 0.05, mode: GridClass::Sdf, band: 10.0, fill: true })).unwrap().created[0];
+    let before = d.scene.volume(v).unwrap().clone();
+    let undo = d.undo.len();
+    let cmd: VolumeCommand = serde_json::from_str(&format!(r#"{{"op":"billow","id":{},"amplitude":0.25,"frequency":2.0,"edge":0.1,"seed":2}}"#, v.0)).unwrap();
+    assert_eq!(Command::Volume(cmd.clone()).label(), "Volume billows");
+    d.execute(Command::Volume(cmd)).unwrap();
+    let after = d.scene.volume(v).unwrap().clone();
+    assert_eq!(after.grid.class(), GridClass::Fog);
+    assert_eq!(after.iso, modelcraft_scene::volume::default_iso(GridClass::Fog));
+    assert_eq!(d.undo.len(), undo + 1);
+    assert!(after.grid.sample(Vec3::ZERO) > 0.99);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(*d.scene.volume(v).unwrap(), before, "undo brings the distance back");
+    // Refused, nothing changes: too tall for the band, on fog.
+    assert!(
+        d.execute(Command::Volume(VolumeCommand::Billow { id: v, amplitude: 5.0, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
+    );
+    let other = ball(&mut d, Vec3::new(4.0, 0.0, 0.0));
+    let fog = to_volume(&mut d, other, GridClass::Fog);
+    assert!(
+        d.execute(Command::Volume(VolumeCommand::Billow { id: fog, amplitude: 0.1, frequency: 1.0, octaves: 3, roughness: 0.5, edge: 0.0, seed: 0 })).is_err()
+    );
+    assert_eq!(*d.scene.volume(v).unwrap(), before);
+}
+
+#[test]
+fn fog_takes_render_detail_as_one_undo_step_and_refuses_nonsense() {
+    let mut d = Document::new();
+    let s = ball(&mut d, Vec3::ZERO);
+    let v = to_volume(&mut d, s, GridClass::Fog);
+    let set = |json: &str| serde_json::from_str::<Command>(&json.replace("ID", &v.0.to_string())).unwrap();
+    let undo = d.undo.len();
+    // The settings left out are the defaults, and are held in range.
+    d.execute(set(r#"{"cmd":"volume","op":"set","id":ID,"detail":{"amount":0.7,"size":0.4,"octaves":99}}"#)).unwrap();
+    let now = d.scene.volume(v).unwrap().detail;
+    assert_eq!((now.amount, now.size, now.octaves, now.stretch), (0.7, 0.4, 10, 1.0));
+    assert_eq!(d.undo.len(), undo + 1);
+    d.execute(Command::Undo).unwrap();
+    assert_eq!(d.scene.volume(v).unwrap().detail.amount, 0.0);
+    let bad = VolumeDetail { amount: f32::NAN, ..VolumeDetail::default() };
+    let c = VolumeCommand::Set { id: v, iso: None, density: None, color: None, adaptivity: None, voxel: None, mode: None, anisotropy: None, detail: Some(bad) };
+    assert!(d.execute(Command::Volume(c)).is_err());
 }

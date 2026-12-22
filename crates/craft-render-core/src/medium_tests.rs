@@ -211,7 +211,7 @@ fn smoke_of_any_shape_dims_light_by_its_optical_depth() {
             // The same quantity from free-path sampling: the light that neither scatters nor is absorbed.
             let (mut beta, mut glow) = (Vec3A::ONE, Vec3A::ZERO);
             let ray = Ray { origin, dir, tmin: 0.0, tmax: f32::INFINITY };
-            if medium::track(&scene, &ray, f32::INFINITY, &mut Sampler::new(22, i), &mut beta, &mut glow) == Tracked::Through {
+            if medium::track(&scene, &ray, f32::INFINITY, &mut Sampler::new(22, i), &mut beta, &mut glow, true) == Tracked::Through {
                 delta += beta;
             }
             assert_eq!(glow, Vec3A::ZERO);
@@ -226,9 +226,9 @@ fn smoke_of_any_shape_dims_light_by_its_optical_depth() {
     // A limit in front of the medium, or a ray that misses it, sees nothing of it.
     let (mut beta, mut glow) = (Vec3A::ONE, Vec3A::ZERO);
     let miss = Ray { origin: Vec3A::new(0.0, 5.0, 3.0), dir: -Vec3A::Z, tmin: 0.0, tmax: f32::INFINITY };
-    assert_eq!(medium::track(&scene, &miss, f32::INFINITY, &mut Sampler::new(1, 0), &mut beta, &mut glow), Tracked::Through);
+    assert_eq!(medium::track(&scene, &miss, f32::INFINITY, &mut Sampler::new(1, 0), &mut beta, &mut glow, true), Tracked::Through);
     let short = Ray { origin: Vec3A::new(0.0, 0.0, 3.0), dir: -Vec3A::Z, tmin: 0.0, tmax: f32::INFINITY };
-    assert_eq!(medium::track(&scene, &short, 1.5, &mut Sampler::new(1, 0), &mut beta, &mut glow), Tracked::Through);
+    assert_eq!(medium::track(&scene, &short, 1.5, &mut Sampler::new(1, 0), &mut beta, &mut glow, true), Tracked::Through);
     assert_eq!(beta, Vec3A::ONE);
 }
 
@@ -309,6 +309,7 @@ fn fire_takes_the_colour_and_brightness_of_its_temperature() {
             flame: Field::Uniform(1.0),
             temperature: Some(Field::Uniform(kelvin)),
             blackbody_reference: reference,
+            sampled: false,
             scattering: Vec3::ZERO,
             ..slab()
         })
@@ -449,6 +450,7 @@ fn hostile_media_render_without_panicking() {
         flame: Field::Uniform(f32::INFINITY),
         temperature: Some(Field::Uniform(f32::NAN)),
         blackbody_reference: f32::NAN,
+        sampled: false,
         ..base.clone()
     })
     .unwrap();
@@ -459,6 +461,7 @@ fn hostile_media_render_without_panicking() {
         flame: Field::Grid(spike),
         temperature: Some(Field::Uniform(1e30)),
         blackbody_reference: 1.0,
+        sampled: false,
         placement: Mat4::from_scale(Vec3::new(1e-12, 1e12, 1.0)),
         ..base.clone()
     })
@@ -504,4 +507,30 @@ fn the_fire_and_mist_scenes_build_and_light_up() {
     let (under, beside) = (patch(&img, 32, (14, 18), (8, 12)), patch(&img, 32, (3, 7), (8, 12)));
     assert!(under[0] > 1.5 * beside[0], "{under:?} {beside:?}");
     assert!(crate::scenes::by_name("campfire").unwrap().is_ok());
+}
+
+/// Light links name a medium like any object: a light that leaves it out gives it nothing, whether
+/// the path aims at the light or finds it, and one that names it lights it as an unlinked one does.
+#[test]
+fn light_links_reach_a_medium_that_is_an_object() {
+    use crate::scene::{Light, LightLink};
+    let ball = Medium { scattering: Vec3::splat(4.0), ..Medium::in_box(Vec3::splat(-1.0), Vec3::splat(1.0)) };
+    let picture = |link: fn(u32) -> LightLink, strategy: Strategy| {
+        let mut b = SceneBuilder::new();
+        let object = b.add_medium_object(&ball).unwrap();
+        let (tag, capped) = b.light_tag("", &link(object));
+        assert!(capped.is_empty());
+        b.add_tagged_light(Light::Sun { direction: Vec3::new(1.0, 1.0, 1.0).normalize(), irradiance: Vec3::splat(3.0), angular_radius: 0.5 }, tag).unwrap();
+        b.set_camera(Camera { eye: Vec3::new(0.0, 0.0, 6.0), target: Vec3::ZERO, fov_y: 20f32.to_radians(), ..Camera::default() });
+        let integrator = IntegratorSettings { strategy, ..IntegratorSettings::default() };
+        let settings = RenderSettings { width: 16, height: 16, integrator, ..RenderSettings::default() };
+        mean_rgb(&render_image(Arc::new(b.build()), settings, 32).unwrap().mean())[1]
+    };
+    for strategy in [Strategy::Mis, Strategy::BsdfOnly] {
+        let all = picture(|_| LightLink::All, strategy);
+        assert!(all > 0.01, "{all}");
+        assert_eq!(picture(|o| LightLink::Include(vec![o]), strategy), all, "named: the same light");
+        assert_eq!(picture(|o| LightLink::Exclude(vec![o]), strategy), 0.0, "left out: none");
+        assert_eq!(picture(|_| LightLink::Include(vec![]), strategy), 0.0, "not named: none");
+    }
 }

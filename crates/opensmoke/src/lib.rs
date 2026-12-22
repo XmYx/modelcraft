@@ -140,6 +140,9 @@ pub struct GasSettings {
     pub turbulence: f32,
     pub turbulence_size: f32,
     pub turbulence_rate: f32,
+    /// Sizes of eddy, each half the last, and the strength of each against the one before it.
+    pub turbulence_octaves: u32,
+    pub turbulence_gain: f32,
     /// Share of the smoke lost per second.
     pub smoke_fade: f32,
     /// Share of the heat above ambient lost to the air per second.
@@ -149,6 +152,9 @@ pub struct GasSettings {
     pub radiative_cooling: f32,
     /// The hottest the gas gets, kelvin.
     pub hottest: f32,
+    /// How fast the gas in a source warms toward the temperature the source holds, 1/s. A fast
+    /// jet leaves its nozzle within milliseconds and needs a high rate to leave it hot.
+    pub source_heating: f32,
     /// Wind (m/s) and how fast the gas takes it up (1/s; 0 for no wind).
     pub wind: [f32; 3],
     pub wind_drag: f32,
@@ -179,10 +185,13 @@ impl Default for GasSettings {
             turbulence: 0.6,
             turbulence_size: 0.25,
             turbulence_rate: 0.6,
+            turbulence_octaves: 2,
+            turbulence_gain: 0.5,
             smoke_fade: 0.05,
             cooling: 0.35,
             radiative_cooling: 3000.0,
             hottest: 2200.0,
+            source_heating: 20.0,
             wind: [0.0; 3],
             wind_drag: 0.0,
             still_air: 1.5,
@@ -211,10 +220,13 @@ impl GasSettings {
         self.turbulence = fin(self.turbulence, 0.0, 1000.0, d.turbulence);
         self.turbulence_size = fin(self.turbulence_size, 1e-3, 1000.0, d.turbulence_size);
         self.turbulence_rate = fin(self.turbulence_rate, 0.0, 100.0, d.turbulence_rate);
+        self.turbulence_octaves = self.turbulence_octaves.min(8);
+        self.turbulence_gain = fin(self.turbulence_gain, 0.0, 2.0, d.turbulence_gain);
         self.smoke_fade = fin(self.smoke_fade, 0.0, 100.0, d.smoke_fade);
         self.cooling = fin(self.cooling, 0.0, 100.0, d.cooling);
         self.radiative_cooling = fin(self.radiative_cooling, 0.0, 1e6, d.radiative_cooling);
         self.hottest = fin(self.hottest, self.ambient + 1.0, 10_000.0, d.hottest.max(self.ambient + 1.0));
+        self.source_heating = fin(self.source_heating, 0.0, 1000.0, d.source_heating);
         for (w, dw) in self.wind.iter_mut().zip(d.wind) {
             *w = fin(*w, -200.0, 200.0, dw);
         }

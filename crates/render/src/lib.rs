@@ -12,6 +12,8 @@
 //!   normal and emission), from the same linked materials, graphs and paint as the path tracer,
 //!   turned the viewport's way up.
 //! - [`hair_gpu`]: hair strands as line strips with a percentage display by index prefix.
+//! - [`lens`]: what the lens and film add after tracing (glare, vignetting, aberration, grain) and
+//!   the colour grade, in linear light before the view.
 //! - [`output`]: saving renders (PNG, EXR with passes, a region), numbered frame files and the
 //!   picture history behind the picture viewer.
 //! - [`colour`]: working spaces, views (display and tone curves), `.cube` looks and the colour
@@ -22,11 +24,13 @@
 //!   CPU or a GPU, shared by the queue, the Render View and the command line.
 //! - [`displace`]: render-time displacement, the surface split per edge by its size in the
 //!   picture and moved by the material's height map.
+//! - [`atmosphere_media`]: the scene's air (depth fog, haze thinning with height) as one medium.
 //! - [`trace`]: the scene graph exported to the Craft render engine (the path tracer in the
 //!   `craft-render-*` crates, re-exported here as [`pathtrace`] and [`pathtrace_gpu`]).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod atmosphere_media;
 pub mod batch;
 pub mod buffers;
 pub mod camera;
@@ -36,6 +40,7 @@ pub mod drive;
 pub mod gpu;
 pub mod hair_gpu;
 pub mod hair_trace;
+pub mod lens;
 pub mod output;
 pub mod paint_maps;
 pub mod preview;

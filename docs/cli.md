@@ -68,7 +68,7 @@ Object ids are numbers (`info` prints them).
 | `add_deformer` | `kind` (bend, twist, taper, ripple, round, shear, bulge, squash, smooth, delta_smooth, relax, displace, shrink_wrap, collide, wrap, formula), `target` |
 | `trace_clones` | `cloner`, `mode`: `paths` (`start`, `end`, `step?`: one spline per clone through its places over those frames, in a new group; the frame is put back) or `connect` (`closed?`: one spline through the clones now). World space; at most 256 clones, 2,000 frames and 400,000 points |
 | `delete` | `ids` |
-| `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed) |
+| `duplicate`, `collapse`, `bake_to_mesh`, `begin_sculpt` | `id` (`bake_to_mesh`: a generator, spline generator, array, symmetry, smooth cage or clone generator becomes a mesh of what it shows; its inputs are removed. `duplicate` copies the object and everything inside it; references among the copies point to the copies: a duplicated group holding a rigged character gets its own joints, skins bound to them and copies of its IK, constraints and driven keys, while goals or sources outside the group stay shared) |
 | `rename` | `id`, `name` |
 | `reparent` | `id`, `parent` (null for top level) |
 | `place_in_tree` | `id`, `parent` (null for top level), `index` among the parent's children without the object (past the end: last) |
@@ -97,7 +97,7 @@ Object ids are numbers (`info` prints them).
 | `link` | File references, `op`: `add` (`path`, a mesh file or a `.modelcraft` project; `parent?`, `up?`, `scale?`), `reload` (`ids?`, every reference without; `force?`), `proxy` (`id`, `proxy`: full, boxes, unloaded), `repath` (`id`, `path`), `make_local` (`id`) |
 | `end_sculpt` | — |
 | `live_bool` | Boolean parts, `op`: `set_role` (`ids`, `role`: union, subtract, intersect or null: what each object does inside a boolean; a boolean folds its parts in order from the first one that adds) · `group` (`ids`: 2 to 16 closed objects of one group go inside a new boolean that shows the result live; a part with no role adds) · `ungroup` (`id`: the boolean or a part; the parts come out where they are and the boolean goes) · `make_real` (`id`: a new mesh of the result; the boolean and its parts are kept, hidden). A sculpt session on a part writes back into the scene when each stroke ends, so the boolean re-runs then; one undo step each |
-| `volume` | Volume modeling, `op`: `from_mesh` (`id`: a closed object; `voxel`: size in object units; `mode?`: sdf (signed distance, default) or fog; `band?`: voxels each side of the surface, 1 to 32, default 3; `fill?`: fog filled (default) or a shell; a new volume object in the object's place, the object hidden) · `boolean` (`a`, `b`: volumes of one kind; `blend`: union, subtract, intersect; `smooth?`: join radius for signed distances; a new volume on `a`'s voxels, both hidden) · `smooth` (`id`, `filter?`: gaussian or mean, `iterations?`: 1 to 32) · `offset` (`id`: a signed distance; `distance`: out, negative erodes, less than the band less half a voxel; the band narrows by it) · `noise` (`id`, `amplitude`, `frequency?`, `octaves?`, `seed?`: fractal noise added to a distance or scaling fog) · `to_mesh` (`id`, `iso?`, `adaptivity?` 0 to 1: a new mesh of the surface, the volume hidden) · `set` (`id`, `iso?`, `density?`, `color?`, `adaptivity?`, `voxel?`: resamples, `mode?`: converts). A volume covers at most 16.7 million voxels (in blocks of 8 × 8 × 8); a larger request is refused with a reason. One undo step each |
+| `volume` | Volume modeling, `op`: `from_mesh` (`id`: a closed object; `voxel`: size in object units; `mode?`: sdf (signed distance, default) or fog; `band?`: voxels each side of the surface, 1 to 32, default 3; `fill?`: fog filled (default) or a shell; a new volume object in the object's place, the object hidden) · `boolean` (`a`, `b`: volumes of one kind; `blend`: union, subtract, intersect; `smooth?`: join radius for signed distances; a new volume on `a`'s voxels, both hidden) · `smooth` (`id`, `filter?`: gaussian or mean, `iterations?`: 1 to 32) · `offset` (`id`: a signed distance; `distance`: out, negative erodes, less than the band less half a voxel; the band narrows by it) · `noise` (`id`, `amplitude`, `frequency?`, `octaves?`, `seed?`: fractal noise added to a distance or scaling fog) · `to_mesh` (`id`, `iso?`, `adaptivity?` 0 to 1: a new mesh of the surface, the volume hidden) · `set` (`id`, `iso?`, `density?`, `color?`, `adaptivity?`, `anisotropy?`, `detail?`: `{amount, size, octaves, roughness, sharpness, swirl, stretch, seed}`, folds finer than the voxels carved into fog as it renders, `voxel?`: resamples, `mode?`: converts). A volume covers at most 16.7 million voxels (in blocks of 8 × 8 × 8); a larger request is refused with a reason. One undo step each |
 | `sculpt_stroke` | `id`, `stroke` {brush {kind, radius, strength, falloff, stamp, invert, symmetry {x,y,z}, hardness? (0..1), stroke? ({mode: spaced, dots, spray {scatter}, trail {leash}, drag}), spacing? (brush radii), live_detail? (edge length: split the triangles under the brush down to it), live_collapse? (true: with live_detail, also collapse edges shorter than 0.4 of it and flip edges towards even valences; strokes without it never collapse)}, dabs [{center, view_dir, pressure, grab_delta, scale?}]}. Kinds: draw, clay, smooth, inflate, grab, pinch, flatten, crease, mask, pull, plateau, trim, fill, polish, buildup, surface_grab, gouge, slide, bulge, rotate, elastic_move, scrape. `symmetry` also takes radial (copies around an axis, 2 to 64) and radial_axis (0 X, 1 Y, 2 Z). Stamps: {kind: none, noise {scale}, rings {count}, square, image {alpha: dots, scales, cracks, weave, pores, star, stripes, hex; turn}} |
 | `sculpt_mask` | `id`, `op`: clear, fill, invert, blur, sharpen, grow, shrink, hollows, ridges, occlusion, {patch: {triangle}} |
 | `sculpt_groups` | `id`, `op`: {by_normal: {angle}} (degrees) · by_uv_island · by_part · from_mask. Makes patches on the mesh being sculpted |
@@ -207,6 +207,27 @@ or `"gpu"`. `set_kind` with `"engine": "gpu"` bakes a smoke or fire on the GPU g
 liquid on the GPU liquid solver; the cache, its file and what plays it are the same. A bake with
 `"gpu"` on a machine without a graphics adapter is refused with a message that says so. The GPU
 liquid fills a mesh (`pour` is refused) and reads its colliders where they are at the start frame.
+
+Smoke with `"engine": "gpu"` can take a `plume`, for large clouds described in metres, seconds and
+kelvin instead of the relative settings above: the box (`low`, `high`), what the source gives off
+(`smoke`, `temperature` above the air, `velocity`, `push` outwards, `expansion` per second,
+`flicker`, for `emit_seconds`), and how the gas moves (`buoyancy`, `weight`, `vorticity`,
+`turbulence` with its `turbulence_size`, `turbulence_rate`, `turbulence_octaves` and
+`turbulence_gain`, `smoke_fade`, `cooling`, `wind`, `wind_drag`, `still_air`). The smoke starts in
+the source mesh's own shape, and `resolution` may go up to 512 cells along the longest side and 32
+million in all. Two more settings work for any smoke: `keep_from` keeps only the frames from that
+one on, so a still of a big cloud needs no cache of the whole way there, and `smoke_absorption` (0.15
+by default) is the light white smoke still absorbs, as a share of what it scatters. `detail` carves folds
+finer than the cells as it renders, with the same fields as a fog volume's; they stay in place while
+the smoke moves through them, so use it for stills and slow smoke.
+
+A plume burns when it has a `fire` (`fuel` per second, `ignition` and `hottest` in kelvin,
+`burn_rate`, `heat`, `radiation` in kelvin per second, `expansion`, `soot`, `soot_glow`,
+`burn_glow`). `thrown_from: [x, y, z]` throws the gas straight away from that point instead of all
+along `velocity`, so a source of several pieces is a fan of jets (one solid piece does not fan).
+`keep_motion` caches the gas's velocity for
+`--motion-blur`, at twice the cache size. `lights` on the smoke settings samples a flame's glow as
+light on the scene around it (on for new fires; off in files saved before it existed).
 
 `modelcraft-cli commands` lists the operations as `sim op=…`, and `modelcraft-cli sim-bench rigid`,
 `sim-bench cloth` and `sim-bench particles` measure a bake.
@@ -511,7 +532,10 @@ target, so `anim set_key` keys it (an IK/FK switch over time).
 
 An expression is one formula giving one number: `+ - * / % ^`, comparisons, `&&`, `||`, `!`,
 `cond ? a : b`, brackets, the constants `pi`, `tau`, `e`, and the functions `sin cos tan asin acos
-atan atan2 sqrt abs floor ceil round min max clamp lerp pow exp ln sign step smoothstep deg rad`.
+atan atan2 sqrt abs floor ceil round min max clamp lerp pow exp ln sign step smoothstep deg rad
+noise`. `noise(x, y, z)` is smooth gradient noise from -1 to 1 (0 on whole-number points), for
+random-looking wander that `sin` cannot give, e.g. a formula deformer `noise(z * 0.2, 0, 0) * 0.1`
+along x bends a rail unevenly.
 Names: `frame`, `time` (seconds), `fps`, `self.<path>` (an attribute of the target) and
 `@<object id>.<path>` or `@<object name>.<path>` (the first object with that name; a name with
 dots or spaces needs the id). For example `{"cmd":"rig","op":"set_expression","target":4,"path":"rotate.z","expr":"sin(time * 2) * 30 + @Lever.translate.x"}`.
@@ -537,7 +561,7 @@ lists the operations.
 | `op` | Fields |
 |---|---|
 | `add_light` | `kind` (point, spot, area, sun, dome, sky: a physical sky whose sun shines along the object's -Z), `name`, `parent`, `transform` |
-| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`, `link`, `link_objects`, `group`) |
+| `set_light` | `id`, `light` (`kind`, `color` [r,g,b], `intensity`, `size`, `height`, `spread`, `softness`, `image`, `link`, `link_objects`, `link_sun_only`, `group`) |
 | `link_light` | `id`, `mode` (`all`, `include`, `exclude`), `objects` [ids]: light linking, the light reaches only (or every object but) the listed objects; one undo step |
 | `set_light_group` | `id`, `group`: the light group the light's light is counted in (letters, digits, `_` and `-`; empty: none); one undo step |
 | `add_camera` | `name`, `parent`, `transform` |
@@ -557,11 +581,16 @@ is an attribute that can be keyed (`light.intensity`, `light.color.0`, `force.st
 end.
 
 **Light linking and light groups.** A light reaches every object unless `link_light` lists
-objects for it: `include` lights only those, `exclude` every object but those. An object the light
+objects for it: `include` lights only those, `exclude` every object but those. A listed group
+stands for everything inside it, however deep (link a "Foreground" group, not its hundred stones).
+A physical sky with `link_sun_only` applies its link to its sun alone: excluded objects lose the
+sun's direct light and hard shadows but keep the sky's glow and reflections (an overcast-looking
+foreground under a sunlit cloud). An object the light
 does not reach gets no direct light from it (neither aimed at nor found by a bounce from that
 object), but light the light puts on other objects still bounces onto it, and it still casts
 shadows. Points, spots, suns, area lights, domes and physical skies link; glowing materials are
-not light objects and reach everything; hair and smoke receive every light. A render takes at most
+not light objects and reach everything; smoke and fog volumes link like
+any object; hair and the scene's air receive every light. A render takes at most
 32 linked lights and 8 light groups; further ones light every object or are in no group, with a
 warning. With the `light_groups` pass each group is an EXR layer `light_<group>`:
 

@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use crate::look_args::{AtmosphereArgs, PostArgs};
 use modelcraft_engine::Document;
 use modelcraft_engine::scene::stage::{BucketOrder, ContourConfig, MAX_SHUTTER, OutputFormat, Pass, RenderConfig, ToonConfig, ViewTransform};
 use modelcraft_render::batch;
@@ -178,6 +179,10 @@ pub struct RenderArgs {
     pub toon: ToonArgs,
     /// Changes to the contour lines.
     pub contours: ContourArgs,
+    /// Lens effects and the grade (`--bloom`, `--grade-slope`, …).
+    pub post: PostArgs,
+    /// Air filling the scene (`--fog`, …).
+    pub atmosphere: AtmosphereArgs,
 }
 
 /// The cel-shading options given on the command line; `None` keeps what the project says.
@@ -244,6 +249,8 @@ impl RenderArgs {
         RenderArgs {
             toon: ToonArgs::exactly(self.toon.over(project.toon)),
             contours: ContourArgs::exactly(self.contours.over(project.contours)),
+            post: PostArgs::exactly(self.post.over(project.post)),
+            atmosphere: AtmosphereArgs::exactly(self.atmosphere.over(project.atmosphere)),
             ..self.clone()
         }
     }
@@ -298,6 +305,8 @@ impl Default for RenderArgs {
             motion_blur: None,
             toon: ToonArgs::default(),
             contours: ContourArgs::default(),
+            post: PostArgs::default(),
+            atmosphere: AtmosphereArgs::default(),
         }
     }
 }
@@ -427,6 +436,8 @@ pub fn parse(a: &[String]) -> Result<RenderArgs, String> {
         },
         toon: parse_toon(a)?,
         contours: parse_contours(a)?,
+        post: PostArgs::parse(a)?,
+        atmosphere: AtmosphereArgs::parse(a)?,
     })
 }
 
@@ -648,6 +659,8 @@ pub fn document_scene(d: &mut Document, args: &RenderArgs) -> Result<Scene, Stri
 /// [`document_scene`] and what render-time displacement did, for the run's description.
 pub fn document_scene_report(d: &mut Document, args: &RenderArgs) -> Result<(Scene, DisplacementReport), String> {
     let (cam, lighting) = view_and_light(d, args)?;
+    // The air the command line asks for, over the project's.
+    d.scene.render.atmosphere = args.atmosphere.over(d.scene.render.atmosphere);
     // Motion blur: `--motion-blur` or the project's shutter, around the document's frame.
     let mut config = d.scene.render.clone();
     if let Some(s) = args.motion_blur {
@@ -719,8 +732,11 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         shutter: args.motion_blur.unwrap_or(d.scene.render.shutter),
         toon: args.toon.over(d.scene.render.toon),
         contours: args.contours.over(d.scene.render.contours),
+        post: args.post.over(d.scene.render.post),
+        atmosphere: args.atmosphere.over(d.scene.render.atmosphere),
         ..d.scene.render.clone()
     };
+    d.scene.render.atmosphere = config.atmosphere;
     let device = match args.device {
         Device::Auto => batch::Device::Auto,
         Device::Cpu => batch::Device::Cpu,
@@ -846,7 +862,17 @@ pub fn write_output(out: &str, args: &RenderArgs, film: &Film, filtered: Option<
         modelcraft_render::output::write_exr(Path::new(out), film, filtered, args.passes.as_deref().unwrap_or(&Pass::ALL), args.region, &options)
     } else {
         let drawn = lines.map(|l| modelcraft_render::style::draw(film, filtered, &l, &contours));
-        modelcraft_render::output::write_png_in(Path::new(out), film, drawn.as_deref().or(filtered), args.exposure, &colour, args.region)
+        // Lens effects and the grade, in linear light before the view.
+        let post = args.post.over(modelcraft_engine::scene::stage::PostConfig::default());
+        let finished = modelcraft_render::output::finish(film, drawn.as_deref().or(filtered), &post);
+        modelcraft_render::output::write_png_in(
+            Path::new(out),
+            film,
+            finished.as_deref().or(drawn.as_deref()).or(filtered),
+            args.exposure,
+            &colour,
+            args.region,
+        )
     }
 }
 
@@ -1074,6 +1100,25 @@ mod tests {
         let png = dir.join("c.png");
         run("builtin:cornell", png.to_str().unwrap(), &small, |_| Err("no files".into())).unwrap();
         assert!(std::fs::metadata(&png).unwrap().len() > 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn lens_options_change_the_saved_picture() {
+        let dir = std::env::temp_dir().join(format!("modelcraft-lens-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = RenderArgs { width: 32, height: 24, samples: 2, device: Device::Cpu, ..RenderArgs::default() };
+        let lens =
+            parse(&args(&["--width", "32", "--height", "24", "--samples", "2", "--device", "cpu", "--bloom", "0.3", "--vignette", "1", "--saturation", "0"]))
+                .unwrap();
+        assert_eq!(lens.post.bloom, Some(0.3));
+        let read = |name: &str, a: &RenderArgs| {
+            let out = dir.join(name);
+            run("builtin:cornell", out.to_str().unwrap(), a, |_| Err("no files".into())).unwrap();
+            std::fs::read(&out).unwrap()
+        };
+        assert_ne!(read("plain.png", &plain), read("lens.png", &lens), "the lens changes the picture");
+        assert_eq!(read("plain.png", &plain), read("again.png", &plain), "and only the lens: the same render twice is the same");
         std::fs::remove_dir_all(&dir).ok();
     }
 

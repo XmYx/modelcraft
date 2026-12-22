@@ -259,7 +259,7 @@ struct PendingMotion {
 
 impl Scene {
     /// Whether a light with `tag` reaches a surface of object `receiver` (`None`: a point that
-    /// belongs to no object, such as a fibre, a point in a medium or the camera, which every
+    /// belongs to no object, such as a fibre, a point in the scene's air or the camera, which every
     /// light reaches).
     #[inline]
     pub fn reaches(&self, tag: LightTag, receiver: Option<u32>) -> bool {
@@ -788,6 +788,9 @@ pub struct SceneBuilder {
     /// Per link bit: whether the list is the objects reached (else the objects not reached), and
     /// the list.
     links: Vec<(bool, Vec<u32>)>,
+    /// Textures added under a key ([`SceneBuilder::add_texture_keyed`]): one upload for every
+    /// material that asks for the same picture.
+    keyed_textures: std::collections::HashMap<u64, u32>,
 }
 
 /// How [`SceneBuilder`] places a mesh's triangles in the world.
@@ -845,6 +848,18 @@ impl SceneBuilder {
         }
         self.scene.textures.push(image);
         Ok(self.scene.textures.len() as u32 - 1)
+    }
+
+    /// The texture stored under `key`, or `make`'s picture added under it: materials that ask
+    /// for the same picture (the same key) share one texture instead of each uploading a copy.
+    /// `None` when `make` gives none or the scene holds too many textures.
+    pub fn add_texture_keyed(&mut self, key: u64, make: impl FnOnce() -> Option<Image>) -> Option<u32> {
+        if let Some(&id) = self.keyed_textures.get(&key) {
+            return Some(id);
+        }
+        let id = self.add_texture(make()?).ok()?;
+        self.keyed_textures.insert(key, id);
+        Some(id)
     }
 
     /// The image [`SceneBuilder::add_texture`] gave `id` (`None` for an unknown id).
@@ -1098,6 +1113,18 @@ impl SceneBuilder {
         Ok(self.scene.media.len() as u32 - 1)
     }
 
+    /// [`SceneBuilder::add_medium`] as an object of its own, which light links can name. Returns
+    /// the object.
+    pub fn add_medium_object(&mut self, medium: &Medium) -> Result<u32, SceneError> {
+        self.add_medium(medium)?;
+        let object = self.objects;
+        if let Some(v) = self.scene.media.last_mut() {
+            v.object = Some(object);
+        }
+        self.objects += 1;
+        Ok(object)
+    }
+
     /// The tag for a light in group `group` (empty: none) that reaches the objects of `link`. Over
     /// a cap the group or the link is dropped (the light is in no group, or reaches every
     /// object), and the caps that were hit are returned for the caller to report.
@@ -1163,6 +1190,12 @@ impl SceneBuilder {
     /// Give the environment (constant or image) a light's group and link.
     pub fn set_environment_tag(&mut self, tag: LightTag) {
         self.scene.lights.env_tag = tag;
+    }
+
+    /// Send at least this share (0 to 1) of the light samples to lights with a position (see
+    /// `Lights::near_share`).
+    pub fn set_near_share(&mut self, share: f32) {
+        self.scene.lights.near_share = share;
     }
 
     pub fn add_light(&mut self, light: Light) -> Result<(), SceneError> {

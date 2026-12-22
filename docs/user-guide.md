@@ -384,6 +384,13 @@ lies), **Density**, **Colour** and **Adaptivity** (how far the mesh is reduced).
 render like smoke, on the CPU and the GPU, with the colour as their albedo; signed-distance volumes
 render as their surface.
 
+**Render detail** carves folds finer than the voxels into a fog volume while it renders, so a cloud
+keeps crisp billows at a large voxel size. **Detail size** is the largest hump, **Detail sharpness**
+how crisp its edge is, **Detail swirl** how much the folds curl, and **Detail stretch** draws them
+out along the object's Y axis (hanging or rising strands). It works on soft edges: give the fog an
+edge about as wide as the humps are deep (`volume billow` and its `edge`). The viewport shows the
+voxels only.
+
 Limits: a volume holds at most 16.7 million voxels; above that, the command asks for a larger
 voxel size. OpenVDB files cannot be read or written yet.
 
@@ -1143,6 +1150,9 @@ material (subsurface, transmission and the rest) shows in the Render View.
   a thumbnail and a list for each input that chooses what feeds it. The **Channels** view lists
   the material's channels (colour, reflectance, coat, sheen, transmission, emission, nodes) beside
   a rendered preview ball.
+- **Material actions ▸ Render maps** sets how finely a render works the graph out: 256 to 2048
+  texels across the object's UV square (512 unless you change it). Raise it for ground and walls
+  seen up close; the 2048 maps take sixteen times the memory of the 512 ones.
 - Every edit is one undo step. Graphs with loops or too many nodes are refused.
 
 In every node editor (Material, Scene and Attribute Nodes):
@@ -1167,7 +1177,7 @@ In every node editor (Material, Scene and Attribute Nodes):
 
 Type `=` into any keyable number field in Properties to drive it with a formula, for example
 `=@Lever.rotate.z * 2`. Formulas read the frame, the time and any attribute of any object, with
-arithmetic, comparisons and 24 functions. Errors and cycles show in the field.
+arithmetic, comparisons and 25 functions (smooth `noise` among them). Errors and cycles show in the field.
 
 **Driven keys** drive a value through a curve by another attribute. Properties ▸ Constraints shows
 the curve: change, remove or add keys there, including a key at the current pose.
@@ -1237,6 +1247,10 @@ The **Rig** menu:
   the controls instead of the joints.
 - **Character sets** (Rig menu, Character Sets window) key the attributes of several objects in one
   step.
+- **A crowd from one character**: put the skeleton, its goals, poles and controls and the bound
+  meshes in one group and duplicate it (Ctrl+D). Each copy gets its own rig: its meshes stay bound
+  to its own joints and its IK limbs follow its own goals, so every copy can be posed on its own.
+  Goals or other objects left outside the group stay shared by all copies.
 
 ### Blend shapes, lattices and clusters
 
@@ -1408,11 +1422,21 @@ Smoke, fire and liquids each have a **GPU solver** check box in the Simulation p
 the bake runs on the graphics card: smoke and fire get a much finer and livelier gas and fire a
 real burning model, and a liquid that fills a mesh can hold hundreds of thousands of particles.
 The other settings keep their meaning, and the cache, the viewport and the render are the same.
-It needs a graphics adapter; without one the bake says so and you switch the box off. A GPU
+It needs a graphics adapter; without one the bake says so and you switch the box off. For smoke,
+**World-size plume (metres and kelvin)** then describes a large cloud in real units: its box, how
+hot and thick the smoke leaves the source, for how long, and the size and strength of the eddies.
+More **Eddy sizes** and stronger **Small eddies** give finer folds, and **Render detail** carves in
+folds smaller than the grid's cells while the picture renders (for stills and slow smoke). A GPU
 liquid cannot pour from a surface yet, reads its colliders once at the start frame, and loses
 what reaches the edge of its box (the Domain size). **Add Plant** (Create ▸ Primitives) grows a
 tree, palm, grass tuft or fern from a seed; its species, age, seed, detail and autumn colour are
 in Properties.
+
+For flame jets, turn on **Burning fuel** in the plume: the source then gives off fuel that ignites,
+burns and leaves soot. **Thrown from a point** makes the pieces of a source (drops, say)
+throw their gas away from that point, as a spray from a nozzle does.
+**Keep motion for blur** caches the gas's velocity so that a render with an open shutter blurs the
+flame along its motion. **Flame lights the scene** makes the fire light what stands around it.
 
 Smoke and fire render as volumes in the path tracer, on the CPU and the GPU. In the viewport they
 are drawn as small tinted cubes. Water and other liquids render with the Water, Sea water or Clear
@@ -1510,7 +1534,8 @@ its rotation, to move the sun through the day. Haze and strength can be keyed to
 
 **Light linking**: a light can light only some objects, or all but some. Set it in the light's
 Properties, or select the objects, then the light, and choose **Rendering ▸ Light Only the Selected
-Objects** or **Keep the Light Off the Selected Objects**.
+Objects** or **Keep the Light Off the Selected Objects**. Fog volumes and smoke link like meshes. A group in the list stands for everything inside it. A physical sky's **Link the sun only** applies
+its link to the sun alone, so linked-off objects keep the sky's soft glow without hard sun shadows.
 
 **Light groups**: give lights a **Light group** name in Properties. With Render Settings ▸ Passes ▸
 Light groups on, an EXR render keeps each group's light as a layer of its own (`light_<group>`), so
