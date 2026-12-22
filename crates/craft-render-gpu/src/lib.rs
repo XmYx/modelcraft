@@ -459,6 +459,50 @@ const KIND_SUN: u32 = 6;
 /// Samples per pixel times pixels one dispatch may cover, so a single submission stays short
 /// enough for the driver's watchdog and for the interface to stay responsive.
 const WORK_PER_DISPATCH: u64 = 1 << 26;
+/// How long one dispatch should take. Drivers stop a dispatch that runs for seconds and lose the
+/// device with it, and thick smoke or a dense scene takes hundreds of times longer per sample than
+/// an empty one, so a render starts small and sizes each dispatch by the time the last one took.
+const DISPATCH_SECONDS: f32 = 0.3;
+/// Workgroups (8 by 8 pixels) a dispatch covers at least, and in a render's first one. A dispatch
+/// lasts as long as its longest path however few pixels it has, so smaller ones only waste the GPU.
+const LEAST_GROUPS: u32 = 128;
+/// How long to wait for one submission before the GPU counts as lost.
+const LOST_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Workgroups for the next dispatch, after one of `done` workgroups took `seconds`. It grows slowly
+/// (the next part of the picture may be far heavier) and shrinks at once.
+fn next_groups(groups: u32, done: u32, seconds: f32) -> u32 {
+    if seconds > DISPATCH_SECONDS {
+        ((done as f32 * DISPATCH_SECONDS / seconds) as u32).clamp(LEAST_GROUPS.min(groups), groups)
+    } else if seconds < DISPATCH_SECONDS * 0.5 && done >= groups / 2 {
+        groups.saturating_mul(2).min(1 << 20)
+    } else {
+        groups
+    }
+}
+
+/// Samples per dispatch for the next batch, after one of `batch` samples whose slowest dispatch
+/// took `slowest` seconds. It only grows once a dispatch covers the whole picture (`whole`).
+fn next_batch(batch: u32, slowest: f32, whole: bool) -> u32 {
+    if slowest > DISPATCH_SECONDS {
+        ((batch as f32 * DISPATCH_SECONDS / slowest) as u32).clamp(1, batch)
+    } else if whole && slowest < DISPATCH_SECONDS * 0.4 {
+        batch.saturating_mul(2).min(64)
+    } else {
+        batch
+    }
+}
+
+/// Wait for everything submitted so far. A GPU that stopped answering is an error, not a wait
+/// without end.
+pub(crate) fn wait_for(ctx: &GpuContext) -> Result<(), GpuError> {
+    ctx.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(LOST_AFTER) }).map(|_| ()).map_err(|e| match e {
+        wgpu::PollError::Timeout => {
+            GpuError::Device(format!("the GPU did not answer for {} seconds; the driver may have stopped the render", LOST_AFTER.as_secs()))
+        }
+        e => GpuError::Device(e.to_string()),
+    })
+}
 
 /// The kernels of resampled direct lighting, which run one sample at a time.
 struct RestirKernels {
@@ -486,6 +530,9 @@ pub struct GpuRenderer {
     sample_offset: u32,
     /// Adaptive sampling as this render applies it.
     adaptive: AdaptiveSampling,
+    /// Workgroups the next dispatch covers (see [`LEAST_GROUPS`]), and samples of each pixel in it.
+    groups: u32,
+    batch: u32,
     hardware: bool,
     /// The scene's light groups, whose images follow the pixels in `accum`.
     group_names: Vec<String>,
@@ -1275,6 +1322,9 @@ impl GpuRenderer {
                     samples: 0,
                     sample_offset: 0,
                     adaptive,
+                    // Careful at first: nothing is known yet about how long a sample takes.
+                    groups: LEAST_GROUPS,
+                    batch: 1,
                     hardware: is_hardware,
                     group_names,
                     _accel: keep_alive(hardware),
@@ -1333,6 +1383,9 @@ impl GpuRenderer {
                 samples: 0,
                 sample_offset: 0,
                 adaptive,
+                // Careful at first: nothing is known yet about how long a sample takes.
+                groups: LEAST_GROUPS,
+                batch: 1,
                 hardware: is_hardware,
                 group_names,
                 _accel: keep_alive(hardware),
@@ -1398,7 +1451,7 @@ impl GpuRenderer {
                         ctx.queue.submit([enc.finish()]);
                         self.samples += 1;
                     }
-                    ctx.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| GpuError::Device(e.to_string()))
+                    wait_for(ctx)
                 })??;
                 left -= batch;
             }
@@ -1434,32 +1487,54 @@ impl GpuRenderer {
     }
 
     /// Run the main kernel over `tile` until each of its pixels has `samples` more samples (or
-    /// adaptive sampling stopped it). The work is split into dispatches by the whole image's size,
-    /// so a bucket's pixels get their samples in the same groups as a whole-image render.
+    /// adaptive sampling stopped it). How the work is split into dispatches does not change the
+    /// film: a pixel's sums go on sample by sample from what it holds.
     fn dispatch(&mut self, ctx: &GpuContext, tile: Tile, samples: u32) -> Result<(), GpuError> {
         let Kernels::Plain(pipeline) = &self.kernels else { return Ok(()) };
         let pixels = u64::from(self.params.size[0]) * u64::from(self.params.size[1]);
         let per_dispatch = (WORK_PER_DISPATCH / pixels.max(1)).clamp(1, 64) as u32;
-        let (gx, gy) = (tile.width.div_ceil(8), tile.height.div_ceil(8));
-        self.params.tile = [tile.x, tile.y, tile.width, tile.height];
+        let gx = tile.width.div_ceil(8);
         self.params.sampling[0] = self.sample_offset;
         let mut left = samples;
         while left > 0 {
-            let n = left.min(per_dispatch);
+            let n = left.min(per_dispatch).min(self.batch);
+            let mut slowest = 0.0f32;
             self.params.first_sample = self.sample_offset + self.samples;
             self.params.samples = n;
-            scoped(ctx, || {
-                ctx.queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
-                let mut enc = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft path tracer") });
-                {
-                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("craft path tracer"), timestamp_writes: None });
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, &self.bind_group, &[]);
-                    pass.dispatch_workgroups(gx, gy, 1);
+            // The batch goes in pieces: the same pixels get the same samples, in dispatches short
+            // enough for the driver. A piece is part of one row of workgroups, or whole rows.
+            let (mut x, mut y) = (0, 0);
+            while y < tile.height {
+                let (width, height) = if x == 0 && self.groups >= gx {
+                    (tile.width, (self.groups / gx).saturating_mul(8).min(tile.height - y))
+                } else {
+                    (self.groups.saturating_mul(8).min(tile.width - x), 8.min(tile.height - y))
+                };
+                self.params.tile = [tile.x + x, tile.y + y, width, height];
+                let started = std::time::Instant::now();
+                scoped(ctx, || {
+                    ctx.queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+                    let mut enc = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft path tracer") });
+                    {
+                        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("craft path tracer"), timestamp_writes: None });
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &self.bind_group, &[]);
+                        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+                    }
+                    ctx.queue.submit([enc.finish()]);
+                    wait_for(ctx)
+                })??;
+                let seconds = started.elapsed().as_secs_f32();
+                slowest = slowest.max(seconds);
+                self.groups = next_groups(self.groups, width.div_ceil(8) * height.div_ceil(8), seconds);
+                x += width;
+                if x >= tile.width {
+                    (x, y) = (0, y + height);
                 }
-                ctx.queue.submit([enc.finish()]);
-                ctx.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| GpuError::Device(e.to_string()))
-            })??;
+            }
+            if n == self.batch || slowest > DISPATCH_SECONDS {
+                self.batch = next_batch(n, slowest, self.groups >= gx * tile.height.div_ceil(8));
+            }
             left -= n;
         }
         Ok(())
@@ -1539,7 +1614,7 @@ impl GpuRenderer {
             ctx.queue.submit([enc.finish()]);
             let slice = staging.slice(..);
             slice.map_async(wgpu::MapMode::Read, |_| {});
-            ctx.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| GpuError::Device(e.to_string()))?;
+            wait_for(ctx)?;
             let view = slice.get_mapped_range().map_err(|e| GpuError::Device(e.to_string()))?;
             Ok(view.to_vec())
         })??;

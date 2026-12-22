@@ -94,6 +94,39 @@ fn gpu_buckets_render_the_film_one_call_renders() {
 }
 
 #[test]
+fn the_pieces_a_batch_is_cut_into_do_not_change_the_film() {
+    let Some(ctx) = gpu() else { return };
+    let scene = scenes::cornell_box().unwrap();
+    for adaptive in [AdaptiveSampling::OFF, AdaptiveSampling::new(0.1, 8)] {
+        let film = |groups: u32, batch: u32| {
+            let mut r = GpuRenderer::new(&ctx, &scene, settings(adaptive)).unwrap();
+            (r.groups, r.batch) = (groups, batch);
+            r.render(&ctx, 48).unwrap();
+            r.film(&ctx).unwrap()
+        };
+        let whole = film(1 << 20, 64);
+        for (groups, batch) in [(1, 1), (3, 64), (9, 5), (1 << 20, 1)] {
+            assert_eq!(film(groups, batch), whole, "{groups} groups, {batch} samples, adaptive {}", adaptive.active());
+        }
+    }
+}
+
+#[test]
+fn a_dispatch_is_sized_by_the_time_the_last_one_took() {
+    use crate::{next_batch, next_groups};
+    assert_eq!(next_groups(256, 256, 0.001), 512, "quick: twice as much");
+    assert_eq!(next_groups(256, 2, 0.001), 256, "a leftover says little");
+    assert_eq!(next_groups(256, 256, 0.2), 256, "about right");
+    assert_eq!(next_groups(1024, 1024, 0.6), 512, "slow: cut to size at once");
+    assert_eq!(next_groups(1024, 1024, 60.0), 128, "but not to a few pixels, which take as long");
+    assert_eq!(next_batch(8, 0.01, true), 16);
+    assert_eq!(next_batch(8, 0.01, false), 8, "more pixels first");
+    assert_eq!(next_batch(64, 0.01, true), 64);
+    assert_eq!(next_batch(8, 0.6, false), 4);
+    assert_eq!(next_batch(8, 60.0, true), 1);
+}
+
+#[test]
 fn a_gpu_region_render_runs_only_the_regions_pixels() {
     let Some(ctx) = gpu() else { return };
     let scene = scenes::cornell_box().unwrap();

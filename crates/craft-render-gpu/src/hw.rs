@@ -145,7 +145,7 @@ pub(crate) fn build(ctx: &GpuContext, scene: &Scene) -> Result<Accel, GpuError> 
             [&tlas],
         );
         ctx.queue.submit([enc.finish()]);
-        ctx.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| GpuError::Device(e.to_string()))?;
+        crate::wait_for(ctx)?;
         Ok(Accel { tlas, _blas: blas, _vertices: buffer })
     })?
 }
