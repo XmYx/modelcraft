@@ -20,7 +20,8 @@
 // and the logarithm of the luminance.
 
 const MEDIUM_WORDS: u32 = 13u;
-const MAX_MEDIA: u32 = 16u;
+// `MEDIA_SLOTS`, the media the scene has, is written in front of the shader (`KernelFeatures`): a ray
+// keeps a stream per medium, and slots no medium uses cost every ray registers.
 // Most tentative collisions one ray examines (`MAX_TRACK_STEPS`).
 const MAX_TRACK_STEPS: u32 = 65536u;
 // Most majorant cells one step may cross: the grid has at most 64 cells a side, so a ray crosses
@@ -191,13 +192,29 @@ fn detail_carve(h: u32, density: f32, local: vec3<f32>) -> f32 {
             detail_noise(q + vec3<f32>(3.1, 7.8, 6.9), seed ^ 0x7C04E8B1u),
         ) * swirl;
     }
-    var sum = 0.0;
     var strength = 1.0;
     var total = 0.0;
     for (var o = 0u; o < octaves; o++) {
+        total += strength;
+        strength *= roughness;
+    }
+    var sum = 0.0;
+    var rest = total;
+    strength = 1.0;
+    for (var o = 0u; o < octaves; o++) {
         let shift = vec3<f32>(17.3, 41.9, 7.7) * f32(o);
         sum += abs(detail_noise(p + shift, seed + o * 0x68E31DA4u)) * strength;
-        total += strength;
+        rest -= strength;
+        // The octaves left can add at most `rest`: once they cannot bring the answer back into the
+        // range between nothing and everything, it is known (`Detail::carve`).
+        let low = min(2.0 * sum / max(total, 1e-6), 1.0);
+        if (x - amount * (1.0 - low)) * sharpness >= 1.01 {
+            return density;
+        }
+        let high = min(2.0 * (sum + rest) / max(total, 1e-6), 1.0);
+        if (x - amount * (1.0 - high)) * sharpness <= -0.01 {
+            return 0.0;
+        }
         strength *= roughness;
         p *= 2.0;
     }
@@ -294,9 +311,6 @@ struct Stream {
     live: bool, // false: the ray misses the medium
 }
 
-// One stream per medium, for the ray being tracked.
-var<private> m_streams: array<Stream, MAX_MEDIA>;
-
 fn medium_rate(m: u32, cell: vec3<i32>) -> f32 {
     let d = majorant_dims(m);
     let i = u32(cell.x + d.x * (cell.y + d.y * cell.z));
@@ -363,47 +377,46 @@ fn stream_new(m: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> Stream {
     return s;
 }
 
-// The next tentative collision of stream `m`, or -1 when the ray has left the medium
-// (`Stream::advance`).
-fn advance(m: u32) -> f32 {
+// The next tentative collision of the stream `s` of medium `m`, or -1 when the ray has left the
+// medium (`Stream::advance`).
+fn advance(m: u32, s: ptr<function, Stream>) -> f32 {
     for (var guard = 0u; guard < MAX_CELL_STEPS; guard++) {
-        if m_streams[m].t >= m_streams[m].end {
+        if (*s).t >= (*s).end {
             return -1.0;
         }
-        let rate = m_streams[m].rate;
+        let rate = (*s).rate;
         if rate > 0.0 {
             // Distances between collisions are exponential; a step that crosses into the next
             // cell is drawn again there, which is exact because the process has no memory.
             let dt = -log(1.0 - rng_next()) / rate;
-            if m_streams[m].t + dt < m_streams[m].cell_end {
-                m_streams[m].t += dt;
-                return m_streams[m].t;
+            if (*s).t + dt < (*s).cell_end {
+                (*s).t += dt;
+                return (*s).t;
             }
         }
-        m_streams[m].t = max(m_streams[m].t, m_streams[m].cell_end);
-        if m_streams[m].t >= m_streams[m].end {
+        (*s).t = max((*s).t, (*s).cell_end);
+        if (*s).t >= (*s).end {
             return -1.0;
         }
-        let nx = m_streams[m].next;
-        var a = 2u;
-        if nx.x <= nx.y && nx.x <= nx.z {
-            a = 0u;
-        } else if nx.y <= nx.z {
-            a = 1u;
-        }
-        let step = m_streams[m].step[a];
-        let cell = m_streams[m].cell[a] + step;
-        m_streams[m].cell[a] = cell;
-        if step == 0 || cell < 0 || cell >= majorant_dims(m)[a] {
-            m_streams[m].t = m_streams[m].end;
+        // The axis whose wall comes first, as a mask: indexing a vector by a variable would put the
+        // stream in memory.
+        let nx = (*s).next;
+        let x = nx.x <= nx.y && nx.x <= nx.z;
+        let y = !x && nx.y <= nx.z;
+        let axis = vec3<bool>(x, y, !x && !y);
+        let step = select(vec3<i32>(0), (*s).step, axis);
+        let cell = (*s).cell + step;
+        (*s).cell = cell;
+        if all(step == vec3<i32>(0)) || any(cell < vec3<i32>(0)) || any(cell >= majorant_dims(m)) {
+            (*s).t = (*s).end;
             return -1.0;
         }
-        m_streams[m].next[a] += m_streams[m].delta[a];
-        let n = m_streams[m].next;
-        m_streams[m].cell_end = min(min(n.x, n.y), min(n.z, m_streams[m].end));
-        m_streams[m].rate = medium_rate(m, m_streams[m].cell);
+        let n = select(nx, nx + (*s).delta, axis);
+        (*s).next = n;
+        (*s).cell_end = min(min(n.x, n.y), min(n.z, (*s).end));
+        (*s).rate = medium_rate(m, cell);
     }
-    m_streams[m].t = m_streams[m].end;
+    (*s).t = (*s).end;
     return -1.0;
 }
 
@@ -426,16 +439,18 @@ struct Tracked {
 // without it, media whose glow is among the lights add none.
 fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>, glow: ptr<function, vec3<f32>>, by_chance: bool) -> Tracked {
     rng_seed();
-    let count = min(params.media.x, MAX_MEDIA);
-    var pending: array<f32, MAX_MEDIA>;
+    let count = min(params.media.x, MEDIA_SLOTS);
+    var streams: array<Stream, MEDIA_SLOTS>;
+    var pending: array<f32, MEDIA_SLOTS>;
     var found = false;
-    for (var i = 0u; i < MAX_MEDIA; i++) {
+    for (var i = 0u; i < MEDIA_SLOTS; i++) {
         pending[i] = INF;
     }
     for (var i = 0u; i < count; i++) {
-        m_streams[i] = stream_new(i, o, d, limit);
-        if m_streams[i].live {
-            let first = advance(i);
+        var s = stream_new(i, o, d, limit);
+        if s.live {
+            let first = advance(i, &s);
+            streams[i] = s;
             if first >= 0.0 {
                 pending[i] = first;
                 found = true;
@@ -459,11 +474,12 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
             return Tracked(TRACK_THROUGH, 0.0, 0.0, vec3<f32>(0.0), NO_HIT);
         }
         let m = nearest;
-        let local = m_streams[m].origin + m_streams[m].dir * t;
+        var s = streams[m];
+        let local = s.origin + s.dir * t;
         let density = medium_density(m, local);
         let absorb = medium_row(m, 3u).xyz * density;
         let scatter = medium_row(m, 4u).xyz * density;
-        let rate = m_streams[m].rate;
+        let rate = s.rate;
         let glows = medium_row(m, 5u).w;
         if glows > 0.0 && (by_chance || glows < 1.5) {
             *glow += *beta * medium_glow(m, local) / rate;
@@ -485,7 +501,8 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
             return Tracked(TRACK_SCATTER, t, medium_row(m, 3u).w, albedo, medium_word(m, 12u));
         }
         *beta *= unseen * (sum / (wn * rate));
-        let later = advance(m);
+        let later = advance(m, &s);
+        streams[m] = s;
         pending[m] = select(INF, later, later >= 0.0);
     }
     *beta = vec3<f32>(0.0);
@@ -497,9 +514,9 @@ fn track(o: vec3<f32>, d: vec3<f32>, limit: f32, beta: ptr<function, vec3<f32>>,
 fn transmittance(o: vec3<f32>, d: vec3<f32>, distance: f32) -> vec3<f32> {
     var through = vec3<f32>(1.0);
     var seeded = false;
-    let count = min(params.media.x, MAX_MEDIA);
+    let count = min(params.media.x, MEDIA_SLOTS);
     for (var m = 0u; m < count; m++) {
-        let s = stream_new(m, o, d, distance);
+        var s = stream_new(m, o, d, distance);
         if !s.live {
             continue;
         }
@@ -514,19 +531,18 @@ fn transmittance(o: vec3<f32>, d: vec3<f32>, distance: f32) -> vec3<f32> {
             rng_seed();
             seeded = true;
         }
-        m_streams[m] = s;
         for (var steps = 0u; steps <= MAX_TRACK_STEPS; steps++) {
-            let t = advance(m);
+            let t = advance(m, &s);
             if t < 0.0 {
                 break;
             }
             if steps == MAX_TRACK_STEPS {
                 return vec3<f32>(0.0);
             }
-            let local = m_streams[m].origin + m_streams[m].dir * t;
+            let local = s.origin + s.dir * t;
             let density = medium_density(m, local);
             let extinction = (medium_row(m, 3u).xyz + medium_row(m, 4u).xyz) * density;
-            through *= max(vec3<f32>(1.0) - extinction / m_streams[m].rate, vec3<f32>(0.0));
+            through *= max(vec3<f32>(1.0) - extinction / s.rate, vec3<f32>(0.0));
             let most = max3(through);
             if !(most > 0.0) {
                 return vec3<f32>(0.0);

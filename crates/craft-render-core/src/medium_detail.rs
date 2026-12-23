@@ -85,12 +85,24 @@ impl Detail {
         if (x - self.amount) * self.sharpness >= 1.0 {
             return density;
         }
-        let kept = ((x - self.amount * (1.0 - self.humps(local))) * self.sharpness).clamp(0.0, 1.0);
-        density * kept
+        let kept = |humps: f32| (x - self.amount * (1.0 - humps)) * self.sharpness;
+        // The octaves are summed largest first; once the ones left cannot bring the answer back
+        // into the range between nothing and everything, it is known.
+        let humps = self.humps(local, |low, high| kept(low) >= 1.01 || kept(high) <= -0.01);
+        density * kept(humps).clamp(0.0, 1.0)
     }
 
-    /// The billows at `local`: 0 in the creases, 1 on the tallest humps.
-    fn humps(&self, local: Vec3A) -> f32 {
+    /// The most [`Detail::carve`] can leave anywhere of densities up to `density`: thin gas keeps
+    /// only part of itself even on the tallest humps. Never less than what is left, so it bounds
+    /// the free paths, and closer than `density`, so fewer of them end in nothing.
+    pub fn most_left(&self, density: f32) -> f32 {
+        // (A hair more, for rounding.)
+        density * (density.min(1.0) * self.sharpness * 1.0001).clamp(0.0, 1.0)
+    }
+
+    /// The billows at `local`: 0 in the creases, 1 on the tallest humps. After each octave
+    /// `settled` sees the least and the most the sum can still come to, and may end it there.
+    fn humps(&self, local: Vec3A, settled: impl Fn(f32, f32) -> bool) -> f32 {
         let mut p = Vec3::from(local) * self.cells + self.offset;
         if self.swirl > 0.0 {
             let q = p * 0.5;
@@ -100,11 +112,20 @@ impl Detail {
                 noise(q + Vec3::new(3.1, 7.8, 6.9), self.seed ^ 0x7C04_E8B1),
             ) * self.swirl;
         }
-        let (mut sum, mut strength, mut total) = (0.0f32, 1.0f32, 0.0f32);
+        let (mut strength, mut total) = (1.0f32, 0.0f32);
+        for _ in 0..self.octaves {
+            total += strength;
+            strength *= self.roughness;
+        }
+        let (mut sum, mut rest) = (0.0f32, total);
+        strength = 1.0;
         for o in 0..self.octaves {
             let shift = Vec3::new(17.3, 41.9, 7.7) * o as f32;
             sum += noise(p + shift, self.seed.wrapping_add(o.wrapping_mul(0x68E3_1DA4))).abs() * strength;
-            total += strength;
+            rest -= strength;
+            if settled((2.0 * sum / total).min(1.0), (2.0 * (sum + rest) / total).min(1.0)) {
+                break;
+            }
             strength *= self.roughness;
             p *= 2.0;
         }
@@ -178,6 +199,23 @@ mod tests {
             kept += u32::from(density > 0.0 && c > density * 0.5);
         }
         assert!(cut > 400 && kept > 400, "it carves some and leaves some: {cut}, {kept}");
+    }
+
+    #[test]
+    fn stopping_early_changes_nothing_and_the_bound_holds() {
+        for d in
+            [detail(), Detail { amount: 0.75, sharpness: 2.0, octaves: 7, roughness: 0.55, ..detail() }, Detail { amount: 1.0, sharpness: 64.0, ..detail() }]
+        {
+            for n in 0..4000u32 {
+                let p = Vec3A::new((n * 37 % 997) as f32 / 997.0, (n * 91 % 991) as f32 / 991.0, (n * 53 % 983) as f32 / 983.0);
+                let density = (n % 29) as f32 / 20.0;
+                let all = d.humps(p, |_, _| false);
+                let whole = density * ((density.min(1.0) - d.amount * (1.0 - all)) * d.sharpness).clamp(0.0, 1.0);
+                let c = d.carve(density, p);
+                assert_eq!(c, whole, "{density} at {p}");
+                assert!(c <= d.most_left(density) && d.most_left(density) <= density);
+            }
+        }
     }
 
     #[test]

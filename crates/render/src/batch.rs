@@ -60,6 +60,8 @@ pub struct Job {
     /// The view renders use when the project has no render camera.
     pub viewport: Camera,
     pub lighting: Lighting,
+    /// Stand the scene on a plain studio floor.
+    pub ground: bool,
     pub config: RenderConfig,
     pub device: Device,
     /// Write files (the render queue) or only keep the pictures.
@@ -95,6 +97,8 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
     // The colour config and look files are read once, before the first frame.
     let colour = crate::colour::Colour::of(&config)?;
     let mut written = Vec::new();
+    // Kept from frame to frame, so only what changes over time is evaluated again.
+    let mut eval = Evaluator::new();
     for frame in frames {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -109,6 +113,7 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
         before.set_frame(f64::from(frame) - 1.0);
         let options = ExportOptions {
             lighting: job.lighting.clone(),
+            ground: job.ground,
             aspect: config.width as f32 / config.height as f32,
             picture_height: config.height,
             previous_world: Some(std::sync::Arc::new(crate::trace::world_matrices(&before))),
@@ -116,11 +121,13 @@ pub fn run(job: &Job, cancel: &AtomicBool, progress: &Progress, on_frame: &mut d
             shutter: config.shutter_interval(f64::from(frame)),
             ..ExportOptions::default()
         };
-        let mut eval = Evaluator::new();
         let built = export_builder(&scene, &mut eval, &job.viewport, &options).map_err(|e| format!("frame {frame}: {e}"))?.build();
         let previous_camera = Some(export_camera(&before, &job.viewport, &options));
         let mut settings =
             RenderSettings { width: config.width, height: config.height, previous_camera, adaptive: adaptive_of(&config), ..RenderSettings::default() };
+        // Each frame draws its own random numbers: with one seed the noise would stand still on the
+        // screen while the picture moves under it.
+        settings.seed = settings.seed.wrapping_add_signed(frame);
         settings.integrator = IntegratorSettings {
             max_depth: config.bounces,
             max_bounces_by_lobe: config.lobe_bounces,
@@ -215,7 +222,7 @@ mod tests {
     }
 
     fn job(config: RenderConfig, write: bool) -> Job {
-        Job { scene: cube_scene(), viewport: Camera::default(), lighting: Lighting::Studio, config, device: Device::Cpu, write }
+        Job { scene: cube_scene(), viewport: Camera::default(), lighting: Lighting::Studio, ground: true, config, device: Device::Cpu, write }
     }
 
     fn small(frames: (i32, i32), output: &str) -> RenderConfig {
@@ -252,6 +259,29 @@ mod tests {
         assert!(files.iter().all(|f| std::fs::metadata(f).unwrap().len() > 0));
         assert_eq!((progress.done.load(Ordering::Relaxed), progress.total.load(Ordering::Relaxed)), (3, 3));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn noise_changes_from_frame_to_frame_and_a_frame_is_the_same_in_any_range() {
+        let picture = |first, last| {
+            let mut out = Vec::new();
+            run(&job(small((first, last), ""), false), &AtomicBool::new(false), &Progress::default(), &mut |f| out.push(f.picture.pixels)).unwrap();
+            out
+        };
+        let both = picture(3, 4);
+        assert_ne!(both[0], both[1], "nothing moves, so only the noise differs");
+        assert_eq!(both[1], picture(4, 4)[0], "frame 4 does not depend on the frames before it");
+    }
+
+    #[test]
+    fn a_queue_leaves_out_the_studio_floor_when_asked() {
+        let picture = |ground| {
+            let mut out = Vec::new();
+            let j = Job { ground, ..job(small((0, 0), ""), false) };
+            run(&j, &AtomicBool::new(false), &Progress::default(), &mut |f| out.push(f.picture.pixels)).unwrap();
+            out.pop().unwrap()
+        };
+        assert_ne!(picture(true), picture(false));
     }
 
     #[test]

@@ -1,0 +1,1 @@
+| 2026-12-23 | Animated renders: noise that changes from frame to frame, `--no-ground` with `--frames`, one evaluator for the whole range, fewer motion keys in heavy scenes; smoke and fire render about 1.8 times faster on the GPU; long gas simulations bake a stretch at a time (`MODELCRAFT_SIM_STATE_DIR`) |

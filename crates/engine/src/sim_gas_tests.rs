@@ -411,3 +411,66 @@ fn gas_thrown_from_a_point_leads_away_from_it_as_fast_as_before() {
     }
     assert_eq!(sources.velocity[still], [12.0, 0.0, 0.0, 0.0], "cells no source pushes are left alone");
 }
+
+#[test]
+fn a_run_baked_in_stretches_goes_on_from_the_last_one_and_ends_the_same() {
+    if opensmoke::opengrid::gpu::Gpu::new().is_none() {
+        eprintln!("skipped: no GPU adapter on this machine");
+        return;
+    }
+    let mut d = Document::new();
+    let pit = d.execute(Command::AddPrimitive { kind: "sphere".into(), name: None, parent: None }).unwrap().created[0];
+    let mut mesh = (*modelcraft_scene::Evaluator::new().evaluate(&d.scene, pit).mesh).clone();
+    let positions: Vec<Vec3> = mesh.positions().iter().map(|p| *p + Vec3::Y).collect();
+    mesh.set_positions(&positions).unwrap();
+    let dir = std::env::temp_dir().join(format!("modelcraft-gas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A smoke whose source stops part of the way, and a fire with its reaction's own fields.
+    let smoke =
+        SmokeSettings { engine: GasEngine::Gpu, resolution: 40, plume: Some(Box::new(Plume { emit_seconds: 0.2, ..plume() })), ..SmokeSettings::default() };
+    let fire = SmokeSettings { plume: Some(Box::new(Plume { fire: Some(PlumeFire::default()), keep_motion: true, ..plume() })), ..smoke.clone() };
+    for (name, s) in [("smoke", smoke), ("fire", fire)] {
+        // Frames `from..=to` of a run, how many steps it took, and what was put by where.
+        let run = |from: f64, to: f64, seed: u64, resume: bool| {
+            struct Count(u64);
+            impl modelcraft_sim::Observer for Count {
+                fn progress(&mut self, p: modelcraft_sim::Progress) {
+                    self.0 = p.steps;
+                }
+            }
+            let s = SmokeSettings { keep_from: Some(from), ..s.clone() };
+            let timing = modelcraft_sim::SimTiming { start_frame: 1.0, end_frame: to, fps: 24.0, substeps: 2 };
+            let mut gas = crate::sim_gas::GasBake::new(&s, &positions, &mesh).unwrap();
+            if resume {
+                gas.resume_in(&dir, &s, &timing, seed);
+            }
+            let cfg = modelcraft_sim::BakeConfig { timing, seed, max_cache_bytes: 1 << 30 };
+            let mut count = Count(0);
+            let (points, motion) = modelcraft_sim::bake_with_attributes(&mut gas, &cfg, &mut count).unwrap();
+            (points, motion, count.0)
+        };
+        let (whole, whole_motion, _) = run(5.0, 12.0, 3, false);
+        let (a, _, steps_a) = run(5.0, 8.0, 3, true);
+        let (b, b_motion, steps_b) = run(9.0, 12.0, 3, true);
+        assert_eq!((steps_a, steps_b), (14, 8), "{name}: the second stretch simulates only its own frames");
+        for i in 0..4 {
+            assert!(a.frame(i) == whole.frame(i), "{name}: frame {i} of the first stretch");
+            assert!(b.frame(i) == whole.frame(4 + i), "{name}: frame {i} of the second stretch");
+            if let (Some(x), Some(y)) = (&b_motion, &whole_motion) {
+                assert!(x.frame(i) == y.frame(4 + i), "{name}: the motion of frame {i}");
+            }
+        }
+        // What was put by stands past these frames, or belongs to another run: start over.
+        assert_eq!(run(5.0, 8.0, 3, true).2, 14, "{name}");
+        assert_eq!(run(9.0, 12.0, 4, true).2, 22, "{name}");
+        // A damaged file is passed over.
+        for f in std::fs::read_dir(&dir).unwrap() {
+            std::fs::write(f.unwrap().path(), b"MCGAS001 and no more").unwrap();
+        }
+        assert_eq!(run(9.0, 12.0, 3, true).2, 22, "{name}");
+        for f in std::fs::read_dir(&dir).unwrap() {
+            std::fs::remove_file(f.unwrap().path()).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

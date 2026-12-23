@@ -389,6 +389,7 @@ fn start_queue(app: &mut ModelApp, ctx: &egui::Context) {
         scene: app.doc.scene.clone(),
         viewport: app.views[app.active_view.min(3)].camera,
         lighting: lighting_of(app),
+        ground: true,
         config,
         device: device_of(app),
         write: true,

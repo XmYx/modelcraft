@@ -49,7 +49,7 @@ impl Instances {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct StepCache {
     rev: u64,
     /// The source and steps the outputs were computed from.
@@ -102,6 +102,13 @@ impl Evaluator {
 
     pub fn is_render(&self) -> bool {
         self.render
+    }
+
+    /// Another evaluator of the same kind that starts with this one's results, for evaluating the
+    /// document at another moment (a shutter's ends) without losing them here. The meshes are
+    /// shared, so only what differs at that moment is computed.
+    pub fn branch(&self) -> Self {
+        Evaluator { steps: self.steps.clone(), finals: self.finals.clone(), render: self.render, ..Self::default() }
     }
 
     /// Switch cached playback on with a memory budget in bytes, or off (`None`, which frees it).

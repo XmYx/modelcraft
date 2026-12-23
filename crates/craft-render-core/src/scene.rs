@@ -728,12 +728,23 @@ fn same_triangles(a: &MeshData, b: &MeshData) -> bool {
     a.indices == b.indices && a.positions.len() == b.positions.len()
 }
 
+/// The keys each of `moving` triangles gets when the object that needs most asks for `most`.
+pub(crate) fn keys_for(most: usize, moving: usize) -> usize {
+    most.min(COMFORTABLE_KEYED_TRIANGLES / moving.max(1)).clamp(2, MAX_KEYS)
+}
+
+/// Triangles times keys past which every object gets fewer keys. A keyed triangle takes 96 bytes
+/// on the GPU, in the same buffer as the textures and the volumes, so this keeps motion to about
+/// a third of the 2 GiB one buffer may hold. One small object on a bent path would otherwise give
+/// every moving triangle as many keys as it needs itself.
+const COMFORTABLE_KEYED_TRIANGLES: usize = MAX_KEYED_TRIANGLES / 2;
+
 /// The moving objects as one tree, every object resampled to the largest key count among them
-/// (fewer when the budget of keyed triangles asks for it).
+/// (fewer when there are more than [`COMFORTABLE_KEYED_TRIANGLES`]).
 fn motion_geometry(pending: &[PendingMotion], triangles: usize) -> MotionGeometry {
     let moving: usize = pending.iter().map(|p| p.corners.len() / p.keys.max(1)).sum();
     let most = pending.iter().map(|p| p.keys).max().unwrap_or(2);
-    let keys = most.min(MAX_KEYED_TRIANGLES / moving.max(1)).clamp(2, MAX_KEYS);
+    let keys = keys_for(most, moving);
     let mut corners = Vec::with_capacity(moving * keys);
     let mut normals = Vec::with_capacity(moving * keys);
     let mut tris = Vec::with_capacity(moving);

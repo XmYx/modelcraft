@@ -742,7 +742,7 @@ fn run_frames(source: &str, out: &str, args: &RenderArgs, (first, last, step): (
         Device::Cpu => batch::Device::Cpu,
         Device::Gpu => batch::Device::Gpu,
     };
-    let job = batch::Job { scene: d.scene.clone(), viewport, lighting, config, device, write: true };
+    let job = batch::Job { scene: d.scene.clone(), viewport, lighting, ground: args.ground, config, device, write: true };
     let t = Instant::now();
     let files = batch::run(&job, &AtomicBool::new(false), &batch::Progress::default(), &mut |f| eprintln!("frame {} done", f.frame))?;
     Ok(serde_json::json!({

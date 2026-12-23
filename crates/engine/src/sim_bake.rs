@@ -742,6 +742,10 @@ fn prepare_smoke(doc: &Document, target: ObjectId, sim: &SimObject, settings: &m
         placed.set_positions(&positions).map_err(|e| EngineError::Invalid(e.to_string()))?;
         // The same bake on the GPU solver; force objects do not reach it yet.
         let mut solver = crate::sim_gas::GasBake::new(&s, &positions, &placed).map_err(sim_error)?;
+        // Long runs baked a stretch at a time (`keep_from`) can go on from the stretch before.
+        if let Some(dir) = std::env::var_os("MODELCRAFT_SIM_STATE_DIR") {
+            solver.resume_in(std::path::Path::new(&dir), &s, &timing, sim.seed);
+        }
         let grid = solver.grid();
         let cfg = BakeConfig { timing, seed: sim.seed, max_cache_bytes: sim.cache_limit() };
         let work: Work = Box::new(move |observer| {
