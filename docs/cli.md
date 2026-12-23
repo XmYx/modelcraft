@@ -229,6 +229,12 @@ along `velocity`, so a source of several pieces is a fan of jets (one solid piec
 `--motion-blur`, at twice the cache size. `lights` on the smoke settings samples a flame's glow as
 light on the scene around it (on for new fires; off in files saved before it existed).
 
+A long run on the GPU solver can be baked a stretch at a time, so its cache never has to hold every
+frame. Set the environment variable `MODELCRAFT_SIM_STATE_DIR` to a folder: each bake leaves the gas
+it ended with there, and a bake of the same simulation whose `keep_from` lies past that frame goes on
+from it instead of starting over. The frames are the same as from one long run. The files are the
+size of the grid (up to about a gigabyte) and are not removed; delete them when the run is done.
+
 `modelcraft-cli commands` lists the operations as `sim op=…`, and `modelcraft-cli sim-bench rigid`,
 `sim-bench cloth` and `sim-bench particles` measure a bake.
 

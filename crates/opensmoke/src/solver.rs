@@ -155,6 +155,16 @@ struct Runs {
     settle: Run,
 }
 
+/// All a gas needs to carry on from where it stands ([`GasSolver::state`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GasState {
+    pub time: f32,
+    pub steps: u32,
+    /// The velocity's components, smoke, temperature, fuel, flame and the gas made, each over the
+    /// whole grid with its ghost border.
+    pub fields: Vec<Vec<f32>>,
+}
+
 /// A gas on the GPU.
 pub struct GasSolver {
     gpu: Arc<Gpu>,
@@ -534,6 +544,41 @@ impl GasSolver {
     /// One field over the whole grid, ghost border included. Blocks until the GPU is done.
     pub fn read_field(&self, field: Field) -> Result<Vec<f32>, GasError> {
         Ok(self.gpu.read(self.buffer(field), self.domain.dims.cells())?)
+    }
+
+    /// The buffers one step hands to the next; the others are worked out anew in every step.
+    fn lasting(&self) -> [&wgpu::Buffer; 8] {
+        let f = &self.fields;
+        [&f.vel[0], &f.vel[1], &f.vel[2], &f.smoke, &f.heat, &f.fuel, &f.flame, &f.made]
+    }
+
+    /// The gas as it stands, to go on from later. Blocks until the GPU is done.
+    pub fn state(&self) -> Result<GasState, GasError> {
+        let n = self.domain.dims.cells();
+        let fields = self.lasting().iter().map(|b| Ok(self.gpu.read(b, n)?)).collect::<Result<_, GasError>>()?;
+        Ok(GasState { time: self.time, steps: self.steps, fields })
+    }
+
+    /// Stand where `state` was taken: a solver with the same domain, settings, sources and seed
+    /// goes on exactly as that one did.
+    pub fn restore(&mut self, state: &GasState) -> Result<(), GasError> {
+        let n = self.domain.dims.cells();
+        let buffers = self.lasting();
+        if state.fields.len() != buffers.len() {
+            return Err(GasError::Invalid(format!("a gas has {} fields, the state holds {}", buffers.len(), state.fields.len())));
+        }
+        if let Some(f) = state.fields.iter().find(|f| f.len() != n) {
+            return Err(GasError::Grid(opengrid::GridError::WrongLength { cells: n, given: f.len() }));
+        }
+        if !state.time.is_finite() || state.fields.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(GasError::Invalid("the state holds values that are not numbers".into()));
+        }
+        for (buffer, values) in buffers.iter().zip(&state.fields) {
+            self.gpu.write(buffer, values);
+        }
+        self.time = state.time;
+        self.steps = state.steps;
+        Ok(())
     }
 
     /// Replace one field over the whole grid, ghost border included. Values that are not

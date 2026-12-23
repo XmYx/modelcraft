@@ -224,3 +224,12 @@ fn bench_motion_blur_cost() {
     let (a, b, c) = (best(&still), best(&moving), best(&showcase));
     eprintln!("sphere still {:.3} s, sphere moving {:.3} s ({:.2}×), showcase {:.3} s", a, b, b / a, c);
 }
+
+#[test]
+fn a_heavy_moving_scene_gets_fewer_keys_and_a_light_one_keeps_them() {
+    use crate::scene::keys_for;
+    assert_eq!(keys_for(5, 100_000), 5);
+    assert_eq!(keys_for(5, 2_500_000), 3);
+    assert_eq!(keys_for(5, 6_000_000), 2, "never below the shutter's two ends");
+    assert_eq!(keys_for(0, 0), 2);
+}

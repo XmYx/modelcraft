@@ -118,7 +118,7 @@ struct ShutterKeys {
 type Key = (Mat4, Option<MeshData>);
 
 impl ShutterKeys {
-    fn new(scene: &Scene, render: bool, open: f64, close: f64) -> Option<ShutterKeys> {
+    fn new(scene: &Scene, eval: &Evaluator, open: f64, close: f64) -> Option<ShutterKeys> {
         if !(open.is_finite() && close.is_finite() && close > open) {
             return None;
         }
@@ -132,7 +132,7 @@ impl ShutterKeys {
         let worlds = scenes.iter().map(world_matrices).collect();
         let close = scenes.pop()?;
         let open = scenes.into_iter().next()?;
-        Some(ShutterKeys { worlds, open, close, eval: if render { Evaluator::for_render() } else { Evaluator::new() } })
+        Some(ShutterKeys { worlds, open, close, eval: eval.branch() })
     }
 
     /// Object `id`'s matrix at every sample, or `None` when one is missing.
@@ -951,7 +951,7 @@ pub fn export_builder_report(
     let mut shared: std::collections::HashMap<usize, (craft_render_core::MeshHandle, u32)> = std::collections::HashMap::new();
     let mut report = crate::displace::DisplacementReport::default();
     let view = crate::displace::View::new(&export_camera(scene, camera, options), options.picture_height);
-    let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval.is_render(), open, close));
+    let mut shutter = options.shutter.and_then(|(open, close)| ShutterKeys::new(scene, eval, open, close));
     // The render objects each scene object became, for light linking.
     let mut objects: std::collections::HashMap<ObjectId, Vec<u32>> = std::collections::HashMap::new();
     for (id, mesh) in meshes {

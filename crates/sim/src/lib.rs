@@ -197,6 +197,15 @@ pub trait Solver {
     }
     /// Go back to the rest state at the start frame. All randomness restarts from `seed`.
     fn reset(&mut self, seed: u64);
+    /// Called after [`Solver::reset`]: take up an earlier run of the same simulation, if one was
+    /// put by, and return the frame it stands at, counted from the start frame. Only a frame
+    /// before `first_kept` helps, for the kept ones have to be written.
+    fn resume(&mut self, _first_kept: usize) -> Option<usize> {
+        None
+    }
+    /// Called when the run is over, standing at frame `last` counted from the start frame: put by
+    /// what [`Solver::resume`] needs.
+    fn finished(&mut self, _last: usize) {}
     /// Called once per frame before its substeps (not for the start frame): move colliders and
     /// fields to where the scene has them at `frame`.
     fn begin_frame(&mut self, _frame: f64) {}
@@ -325,7 +334,8 @@ pub fn bake_with_attributes<S: Solver + ?Sized>(
     let dt = timing.dt();
     let mut buf: Vec<Vec3> = Vec::with_capacity(points);
     let mut steps = 0u64;
-    for i in 0..frames {
+    let begin = solver.resume(first_kept).filter(|at| *at < first_kept).map_or(0, |at| at + 1);
+    for i in begin..frames {
         if observer.cancelled() {
             return Err(SimError::Cancelled { done: i });
         }
@@ -361,6 +371,7 @@ pub fn bake_with_attributes<S: Solver + ?Sized>(
         }
         observer.progress(Progress { done: i + 1, total: frames, steps });
     }
+    solver.finished(frames.saturating_sub(1));
     Ok((cache, attributes))
 }
 

@@ -22,6 +22,10 @@ fn history_is_cached_and_reevaluated_from_the_change() {
     let runs = ev.runs;
     let _ = ev.evaluate(&s, id);
     assert_eq!(ev.runs, runs, "a second evaluation must hit the cache");
+    // A branch starts with the same results, and what it evaluates stays its own.
+    let mut other = ev.branch();
+    assert!(std::sync::Arc::ptr_eq(&other.evaluate(&s, id).mesh, &a.mesh));
+    assert_eq!(other.runs, 0, "nothing is evaluated again in a branch");
     // Editing the last step re-runs only that step.
     if let ObjectKind::Mesh { steps, .. } = &mut s.edit(id).unwrap().kind {
         steps[1].op = StepOp::Subdivide { levels: 2 };

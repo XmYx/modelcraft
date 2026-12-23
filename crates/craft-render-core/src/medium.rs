@@ -465,6 +465,7 @@ impl Volume {
         }
         let glow_rate = if emissive && glow_rate.is_finite() { glow_rate.min(MAX_COEFFICIENT) } else { 0.0 };
         let extinction = (absorption + scattering).max_element();
+        let detail = medium.detail.as_ref().and_then(Detail::sanitized);
         let cells = majorant_dims.iter().map(|d| *d as usize).product::<usize>();
         let mut rates = Vec::with_capacity(cells);
         let size = Vec3A::new(majorant_dims[0] as f32, majorant_dims[1] as f32, majorant_dims[2] as f32);
@@ -473,7 +474,8 @@ impl Volume {
                 for x in 0..majorant_dims[0] {
                     let lo = Vec3A::new(x as f32, y as f32, z as f32) / size;
                     let hi = Vec3A::new(x as f32 + 1.0, y as f32 + 1.0, z as f32 + 1.0) / size;
-                    let mut rate = density.max_in(lo, hi) * extinction;
+                    let most = density.max_in(lo, hi);
+                    let mut rate = detail.as_ref().map_or(most, |d| d.most_left(most)) * extinction;
                     if glow_rate > 0.0 && flame.max_in(lo, hi) > 0.0 {
                         rate = rate.max(glow_rate);
                     }
@@ -493,7 +495,7 @@ impl Volume {
             temperature,
             blackbody_reference,
             sampled: medium.sampled,
-            detail: medium.detail.as_ref().and_then(Detail::sanitized),
+            detail,
             object: None,
             emissive,
             majorant_dims,

@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 pub use opengrid;
 pub use shader::compose_stage;
-pub use solver::{Field, GasSolver, Stage};
+pub use solver::{Field, GasSolver, GasState, Stage};
 pub use source::{Emitter, Shape, Sources, rasterize};
 
 /// Most interior cells one gas grid holds (the GPU's largest buffer may allow fewer).

@@ -782,6 +782,8 @@ struct KernelFeatures {
     subsurface: bool,
     /// Render tags: holdouts, objects hidden from the camera or from reflections, no shadows.
     visibility: bool,
+    /// The media a ray keeps track of at once: as many as the scene has.
+    media_slots: u32,
 }
 
 impl KernelFeatures {
@@ -795,17 +797,26 @@ impl KernelFeatures {
             toon: params.toon[0] > 0.0,
             subsurface: materials.iter().any(|m| m.subsurface >= 0),
             visibility: params.visibility[1] != 0,
+            media_slots: params.media[0],
         }
     }
 
     /// Every feature on: one kernel for any scene (what tests compare against).
     #[cfg(test)]
-    const ALL: KernelFeatures = KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true, visibility: true };
+    const ALL: KernelFeatures =
+        KernelFeatures { hair: true, media: true, instances: true, motion: true, toon: true, subsurface: true, visibility: true, media_slots: 16 };
 
     fn constants(self) -> String {
         format!(
-            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\nconst FEATURE_VISIBILITY: bool = {};\n",
-            self.hair, self.media, self.instances, self.motion, self.toon, self.subsurface, self.visibility
+            "const FEATURE_HAIR: bool = {};\nconst FEATURE_MEDIA: bool = {};\nconst FEATURE_INSTANCES: bool = {};\nconst FEATURE_MOTION: bool = {};\nconst FEATURE_TOON: bool = {};\nconst FEATURE_SUBSURFACE: bool = {};\nconst FEATURE_VISIBILITY: bool = {};\nconst MEDIA_SLOTS: u32 = {}u;\n",
+            self.hair,
+            self.media,
+            self.instances,
+            self.motion,
+            self.toon,
+            self.subsurface,
+            self.visibility,
+            self.media_slots.clamp(1, 16)
         )
     }
 }
@@ -2159,6 +2170,7 @@ mod kernel_feature_tests {
             toon: bits & 16 != 0,
             subsurface: bits & 32 != 0,
             visibility: bits & 64 != 0,
+            media_slots: 3,
         }
     }
 
@@ -2170,7 +2182,7 @@ mod kernel_feature_tests {
         assert_eq!(KernelFeatures::of(&plain, &[still]), KernelFeatures::default(), "a plain scene compiles every feature out");
         let mut busy = Params::zeroed();
         busy.hair[0] = 2;
-        busy.media[0] = 1;
+        busy.media[0] = 16;
         busy.instancing[1] = 5;
         busy.shutter_info[1] = 1;
         busy.toon[0] = 3.0;
@@ -2188,6 +2200,9 @@ mod kernel_feature_tests {
             let decl = format!("const FEATURE_{name}: bool = true;");
             assert!(source.starts_with("const FEATURE_") && source.contains(&decl), "{decl}");
         }
+        // Room for the scene's own media and no more (a scene without any still needs valid code).
+        assert!(source.contains("const MEDIA_SLOTS: u32 = 16u;"));
+        assert!(shader_source(Traversal::Binary, KernelFeatures::default()).contains("const MEDIA_SLOTS: u32 = 1u;"));
         assert!(shader_source(Traversal::RayQuery, KernelFeatures::default()).starts_with("enable wgpu_ray_query;\nconst FEATURE_HAIR: bool = false;"));
     }
 
