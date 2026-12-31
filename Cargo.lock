@@ -198,7 +198,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -825,7 +825,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1036,7 +1036,7 @@ version = "0.2.0"
 dependencies = [
  "craft-mesh",
  "proptest",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1067,7 +1067,7 @@ dependencies = [
  "craft-media",
  "craft-xml",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1177,7 +1177,7 @@ dependencies = [
  "half",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1189,7 +1189,7 @@ dependencies = [
  "harfrust 0.13.3",
  "kurbo",
  "skrifa 0.47.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "unicode-bidi",
  "unicode-segmentation",
  "windows-registry",
@@ -1206,7 +1206,7 @@ version = "0.2.0"
 dependencies = [
  "proptest",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1214,7 +1214,7 @@ name = "craft-hdr"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1280,7 +1280,7 @@ dependencies = [
  "png",
  "rayon",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -1292,7 +1292,7 @@ name = "craft-jpeg"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1325,7 +1325,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
  "craft-xml",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1336,7 +1336,7 @@ dependencies = [
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22)",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1347,7 +1347,7 @@ dependencies = [
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1363,7 +1363,7 @@ name = "craft-media"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1426,7 +1426,7 @@ dependencies = [
  "craft-xml",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1488,7 +1488,7 @@ name = "craft-render-bvh"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "rayon",
 ]
@@ -1501,10 +1501,10 @@ dependencies = [
  "craft-render-denoise",
  "craft-render-guide",
  "craft-texture",
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1521,7 +1521,7 @@ version = "0.2.0"
 dependencies = [
  "craft-render-core",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1530,18 +1530,18 @@ version = "0.2.0"
 dependencies = [
  "bytemuck",
  "craft-render-core",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "pollster",
- "thiserror 2.0.21",
- "wgpu",
+ "thiserror 2.0.28",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
 name = "craft-render-guide"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "rayon",
 ]
@@ -1551,7 +1551,7 @@ name = "craft-render-substances"
 version = "0.2.0"
 dependencies = [
  "craft-render-core",
- "glam 0.34.3",
+ "glam 0.34.4",
 ]
 
 [[package]]
@@ -1564,7 +1564,7 @@ dependencies = [
  "craft-xml",
  "flate2",
  "roxmltree",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1575,7 +1575,7 @@ dependencies = [
  "craft-mcmat 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
  "craft-sbs",
  "roxmltree",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1610,7 +1610,7 @@ dependencies = [
  "quick-xml",
  "resvg",
  "roxmltree",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "usvg",
  "vectorcraft-geom",
  "vectorcraft-pathops",
@@ -1621,7 +1621,7 @@ name = "craft-texture"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1660,7 +1660,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tiff",
 ]
 
@@ -1670,7 +1670,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1853,7 +1853,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e
 dependencies = [
  "half",
  "lz4_flex",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1862,7 +1862,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
  "craft-media",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1904,7 +1904,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e
 dependencies = [
  "quick-xml",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -1913,7 +1913,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=0649a07aa11834fa5bd7052c8b97a861db532a22#0649a07aa11834fa5bd7052c8b97a861db532a22"
 dependencies = [
  "flate2",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zip",
 ]
 
@@ -1923,7 +1923,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a#092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a"
 dependencies = [
  "flate2",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zip",
 ]
 
@@ -2194,7 +2194,7 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "web-time",
- "wgpu",
+ "wgpu 30.0.2",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -2230,10 +2230,10 @@ dependencies = [
  "epaint",
  "log",
  "profiling",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "type-map",
  "web-time",
- "wgpu",
+ "wgpu 30.0.2",
  "winit",
 ]
 
@@ -2266,7 +2266,7 @@ source = "git+https://github.com/storytold/egui.git?rev=861d60a65c50850e995bbb3d
 dependencies = [
  "bytemuck",
  "egui",
- "glow",
+ "glow 0.17.0",
  "log",
  "profiling",
  "winit",
@@ -2821,9 +2821,9 @@ dependencies = [
 
 [[package]]
 name = "glam"
-version = "0.34.3"
+version = "0.34.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 dependencies = [
  "serde_core",
 ]
@@ -2868,6 +2868,18 @@ name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29038e1c483364cc6bb3cf78feee1816002e127c331a1eec55a4d202b9e1adb5"
+dependencies = [
+ "js-sys",
+ "slotmap",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "glow"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "263218b0ba2b0715c3370fb04674f5f8aa331594b521c94ff0a8e4a8472d1386"
 dependencies = [
  "js-sys",
  "slotmap",
@@ -2951,7 +2963,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "windows",
 ]
 
@@ -3466,7 +3478,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "walkdir",
  "windows-link",
 ]
@@ -3675,7 +3687,7 @@ dependencies = [
  "khronos-egl",
  "memmap2",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
  "wayland-backend",
  "wayland-client",
@@ -3761,6 +3773,22 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "macro_rules_attribute"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3ae8f6d608c795738406608304d30a2dfbdc8e58e44f7ba43236da5208ded3c"
+dependencies = [
+ "macro_rules_attribute-proc_macro",
+ "pastey",
+]
+
+[[package]]
+name = "macro_rules_attribute-proc_macro"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "matrixmultiply"
@@ -3860,7 +3888,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui_kittest",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "modelcraft-bake",
  "modelcraft-engine",
@@ -3877,7 +3905,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wat",
- "wgpu",
+ "wgpu 31.0.1",
  "winresource",
 ]
 
@@ -3885,12 +3913,12 @@ dependencies = [
 name = "modelcraft-anim"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "rayon",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -3899,13 +3927,13 @@ version = "0.2.0"
 dependencies = [
  "craft-exr",
  "craft-image-codecs",
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-render",
  "modelcraft-scene",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -3920,7 +3948,7 @@ dependencies = [
  "craft-mcp-server",
  "craft-render-farm",
  "epaint_default_fonts",
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-bake",
  "modelcraft-engine",
  "modelcraft-formats",
@@ -3933,20 +3961,20 @@ dependencies = [
  "modelcraft-sculpt",
  "modelcraft-sim",
  "serde_json",
- "wgpu",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
 name = "modelcraft-clone"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-anim",
  "modelcraft-mesh",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -3958,7 +3986,7 @@ dependencies = [
  "craft-atomic",
  "craft-control",
  "craft-gltf-anim",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "modelcraft-anim",
  "modelcraft-clone",
@@ -3980,14 +4008,14 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-field"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-anim",
  "proptest",
  "serde",
@@ -4007,7 +4035,7 @@ dependencies = [
  "craft-mesh",
  "craft-usd",
  "craft-zip 0.1.0 (git+https://github.com/storytold/craft-libs?rev=092a2c6be3e16c3fd9f34e5c8e1ab475d87bf16a)",
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-anim",
  "modelcraft-mesh",
  "modelcraft-ops",
@@ -4016,14 +4044,14 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-hair"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-sim",
@@ -4031,39 +4059,39 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-matgraph"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-mesh"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-nurbs"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -4071,7 +4099,7 @@ name = "modelcraft-ops"
 version = "0.2.0"
 dependencies = [
  "craft-texture",
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-anim",
  "modelcraft-field",
  "modelcraft-mesh",
@@ -4080,7 +4108,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -4098,7 +4126,7 @@ dependencies = [
  "craft-render-gpu",
  "craft-render-substances",
  "craft-sbs-eval",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "modelcraft-hair",
  "modelcraft-matgraph",
@@ -4111,14 +4139,14 @@ dependencies = [
  "rayon",
  "serde",
  "toml",
- "wgpu",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
 name = "modelcraft-scene"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-anim",
  "modelcraft-clone",
  "modelcraft-field",
@@ -4137,7 +4165,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -4145,7 +4173,7 @@ name = "modelcraft-script"
 version = "0.2.0"
 dependencies = [
  "craft-atomic",
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-engine",
  "proptest",
  "rhai",
@@ -4159,76 +4187,76 @@ dependencies = [
 name = "modelcraft-sculpt"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-sim"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "rapier3d",
  "rayon",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-spline"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-text"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "modelcraft-spline",
  "proptest",
  "skrifa 0.50.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-uv"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "modelcraft-uvpack"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "modelcraft-mesh",
  "modelcraft-ops",
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -4255,7 +4283,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "png",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "windows-sys 0.61.2",
 ]
 
@@ -4304,12 +4332,38 @@ dependencies = [
  "indexmap",
  "libm",
  "log",
- "naga-types",
+ "naga-types 30.0.2",
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
+ "unicode-ident",
+]
+
+[[package]]
+name = "naga"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17ba9a16a6cd50901d4f029de1ad351bd014bcc23d883c66f1911b0f27b7f508"
+dependencies = [
+ "arrayvec",
+ "bit-set 0.11.1",
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "codespan-reporting",
+ "half",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "libm",
+ "log",
+ "naga-types 31.0.1",
+ "num-traits",
+ "once_cell",
+ "rustc-hash 1.1.0",
+ "spirv",
+ "thiserror 2.0.28",
  "unicode-ident",
 ]
 
@@ -4322,7 +4376,19 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
+]
+
+[[package]]
+name = "naga-types"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2428c828d90a9e4a88a0ad1a1e963136a5ae7e852c3bd9c120d6e0cdafa80cc3"
+dependencies = [
+ "bytemuck",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "rustc-hash 1.1.0",
 ]
 
 [[package]]
@@ -5033,7 +5099,7 @@ dependencies = [
 name = "openfire"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "openfx-preview",
  "opensmoke",
  "serde",
@@ -5044,19 +5110,19 @@ dependencies = [
 name = "openflora"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "openfx-preview",
  "proptest",
  "rayon",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "openfx-preview"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "rayon",
 ]
 
@@ -5068,8 +5134,8 @@ dependencies = [
  "log",
  "pollster",
  "serde",
- "thiserror 2.0.21",
- "wgpu",
+ "thiserror 2.0.28",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
@@ -5077,14 +5143,14 @@ name = "opensmoke"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "openfx-preview",
  "opengrid",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
- "wgpu",
+ "thiserror 2.0.28",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
@@ -5092,7 +5158,7 @@ name = "openwater"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "log",
  "openfx-preview",
  "opengrid",
@@ -5100,8 +5166,8 @@ dependencies = [
  "proptest",
  "rayon",
  "serde",
- "thiserror 2.0.21",
- "wgpu",
+ "thiserror 2.0.28",
+ "wgpu 31.0.1",
 ]
 
 [[package]]
@@ -5210,8 +5276,14 @@ dependencies = [
  "smallvec",
  "spade",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "peniko"
@@ -5616,7 +5688,7 @@ dependencies = [
  "serde",
  "simba",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wide",
 ]
 
@@ -5745,7 +5817,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -5863,9 +5935,9 @@ dependencies = [
 
 [[package]]
 name = "rhai"
-version = "1.27.0"
+version = "1.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3925b784c0bee6542637e425ed7511a63257bf11b7ecf51ffd845e2d24d9163"
+checksum = "3aa4688994398e7e4728b71be5b0f419b0e98c44fcf62316968268047cc8156d"
 dependencies = [
  "ahash",
  "bitflags 2.13.2",
@@ -6419,7 +6491,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -6451,11 +6523,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "4dc5c747d4823c24c0773989248e657999da4f3e6eba09d54d797c5f3f74dced"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.28",
 ]
 
 [[package]]
@@ -6471,13 +6543,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "285a655135c72c8fd80c76908cedb9aeff76faef0b3dc113efee16578a50aa0d"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -6824,7 +6897,7 @@ source = "git+https://github.com/storytold/vectorcraft.git?rev=6b3a6b8788ebcb420
 dependencies = [
  "kurbo",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -6834,7 +6907,7 @@ source = "git+https://github.com/storytold/vectorcraft.git?rev=6b3a6b8788ebcb420
 dependencies = [
  "kurbo",
  "linesweeper",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "vectorcraft-geom",
 ]
 
@@ -6850,7 +6923,7 @@ dependencies = [
  "log",
  "peniko",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -7223,7 +7296,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "js-sys",
  "log",
- "naga",
+ "naga 30.0.2",
  "parking_lot",
  "portable-atomic",
  "profiling",
@@ -7233,9 +7306,34 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "wgpu-core",
- "wgpu-hal",
- "wgpu-types",
+ "wgpu-core 30.0.2",
+ "wgpu-hal 30.0.2",
+ "wgpu-types 30.0.2",
+]
+
+[[package]]
+name = "wgpu"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "317ad7329421c30fe5a69a906f730dc07af8a20df6341d9289fcff9af7a9b4cf"
+dependencies = [
+ "arrayvec",
+ "bitflags 2.13.2",
+ "bytemuck",
+ "cfg-if",
+ "cfg_aliases",
+ "concurrent-queue",
+ "document-features",
+ "hashbrown 0.17.1",
+ "log",
+ "profiling",
+ "raw-window-handle",
+ "smallvec",
+ "static_assertions",
+ "wgpu-core 31.0.1",
+ "wgpu-hal 31.0.1",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
 ]
 
 [[package]]
@@ -7254,8 +7352,8 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "log",
- "naga",
- "naga-types",
+ "naga 30.0.2",
+ "naga-types 30.0.2",
  "once_cell",
  "parking_lot",
  "portable-atomic",
@@ -7263,14 +7361,49 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
- "wgpu-core-deps-apple",
- "wgpu-core-deps-emscripten",
+ "thiserror 2.0.28",
+ "wgpu-core-deps-apple 30.0.2",
+ "wgpu-core-deps-emscripten 30.0.2",
  "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows-linux-android",
- "wgpu-hal",
- "wgpu-naga-bridge",
- "wgpu-types",
+ "wgpu-hal 30.0.2",
+ "wgpu-naga-bridge 30.0.2",
+ "wgpu-types 30.0.2",
+]
+
+[[package]]
+name = "wgpu-core"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6db6d9be1e22e62742c9471baaa551f6a24accc60ae49deb1c57e43555072827"
+dependencies = [
+ "arrayvec",
+ "bit-set 0.11.1",
+ "bit-vec 0.10.2",
+ "bitflags 2.13.2",
+ "bytemuck",
+ "cfg_aliases",
+ "document-features",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "log",
+ "naga 31.0.1",
+ "naga-types 31.0.1",
+ "num-traits",
+ "profiling",
+ "raw-window-handle",
+ "rustc-hash 1.1.0",
+ "scopeguard",
+ "smallvec",
+ "thiserror 2.0.28",
+ "wgpu-core-deps-apple 31.0.1",
+ "wgpu-core-deps-emscripten 31.0.1",
+ "wgpu-core-deps-linux-android-bsd",
+ "wgpu-core-deps-windows",
+ "wgpu-hal 31.0.1",
+ "wgpu-naga-bridge 31.0.1",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
 ]
 
 [[package]]
@@ -7279,7 +7412,16 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d3f2f24aee039ffe9ef527300daf6b7428c58edeefdaa1700f4fa0fd754df16"
 dependencies = [
- "wgpu-hal",
+ "wgpu-hal 30.0.2",
+]
+
+[[package]]
+name = "wgpu-core-deps-apple"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7e39e024e1959e515a4f8d25a9b5210e0dc241d9fba1db8d1dd627dfa3f5b58"
+dependencies = [
+ "wgpu-hal 31.0.1",
 ]
 
 [[package]]
@@ -7288,7 +7430,25 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55ccf093bd215ae9dc4f96df293e675513ac1f2569f8293a2911cc34ca3505d1"
 dependencies = [
- "wgpu-hal",
+ "wgpu-hal 30.0.2",
+]
+
+[[package]]
+name = "wgpu-core-deps-emscripten"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbc2a9ba7de68873a70ed524f73df471bd8feab47c60993cd265a397972f8dee"
+dependencies = [
+ "wgpu-hal 31.0.1",
+]
+
+[[package]]
+name = "wgpu-core-deps-linux-android-bsd"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6678f1b473c26671bcf09fe0e751e56e99a474292e5db391d4fbd459840c520b"
+dependencies = [
+ "wgpu-hal 31.0.1",
 ]
 
 [[package]]
@@ -7297,7 +7457,16 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b20f43aeb9962d05e61e3ccb717e2e27ba1b04e979d4ca7e361384f8ee03db56"
 dependencies = [
- "wgpu-hal",
+ "wgpu-hal 30.0.2",
+]
+
+[[package]]
+name = "wgpu-core-deps-windows"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e74fbf1552b6da5fde02f849a941b88f3758e739f1a4d28eef9a5bce03b7a0c9"
+dependencies = [
+ "wgpu-hal 31.0.1",
 ]
 
 [[package]]
@@ -7306,7 +7475,7 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1331b08fa2362c5d454eccc4448e6e4f01eccfea569a00e310adbfc4415f2bdc"
 dependencies = [
- "wgpu-hal",
+ "wgpu-hal 30.0.2",
 ]
 
 [[package]]
@@ -7324,7 +7493,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
- "glow",
+ "glow 0.17.0",
  "glutin_wgl_sys",
  "gpu-allocator",
  "hashbrown 0.17.1",
@@ -7333,8 +7502,8 @@ dependencies = [
  "libc",
  "libloading",
  "log",
- "naga",
- "naga-types",
+ "naga 30.0.2",
+ "naga-types 30.0.2",
  "ndk-sys",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -7354,12 +7523,66 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
- "wgpu-naga-bridge",
- "wgpu-types",
+ "wgpu-naga-bridge 30.0.2",
+ "wgpu-types 30.0.2",
+ "windows",
+ "windows-core",
+ "windows-result",
+]
+
+[[package]]
+name = "wgpu-hal"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97ba5a341557bbb85a670e1f710ea500d069013d4add5b23eea7548a3755e2db"
+dependencies = [
+ "android_system_properties",
+ "arrayvec",
+ "ash",
+ "bit-set 0.11.1",
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "bytemuck",
+ "cfg-if",
+ "cfg_aliases",
+ "glow 0.18.0",
+ "glutin_wgl_sys",
+ "gpu-allocator",
+ "hashbrown 0.17.1",
+ "js-sys",
+ "khronos-egl",
+ "libc",
+ "libloading",
+ "log",
+ "naga 31.0.1",
+ "naga-types 31.0.1",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "ordered-float",
+ "profiling",
+ "range-alloc",
+ "raw-window-handle",
+ "raw-window-metal",
+ "renderdoc-sys",
+ "scopeguard",
+ "smallvec",
+ "static_assertions",
+ "thiserror 2.0.28",
+ "wasm-bindgen",
+ "wayland-sys",
+ "web-sys",
+ "wgpu-naga-bridge 31.0.1",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
  "windows",
  "windows-core",
  "windows-result",
@@ -7371,8 +7594,32 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "44a62ead68aad7cd40ac9e2cd2b8ec64f32dfbad2765f429b9fb74b8b735869f"
 dependencies = [
- "naga",
- "wgpu-types",
+ "naga 30.0.2",
+ "wgpu-types 30.0.2",
+]
+
+[[package]]
+name = "wgpu-naga-bridge"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4f06350741a4f03d1e075819766f5424b5fd5dafa7b3d150db2d1bda3901229"
+dependencies = [
+ "naga 31.0.1",
+ "wgpu-types 31.0.1",
+]
+
+[[package]]
+name = "wgpu-sync"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d69b34b28350a5c6690d7023ebf72be32c9d1abed381045a0b6bdc067f20ba8"
+dependencies = [
+ "cfg-if",
+ "lock_api",
+ "once_cell",
+ "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
 ]
 
 [[package]]
@@ -7385,7 +7632,24 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "log",
- "naga-types",
+ "naga-types 30.0.2",
+ "raw-window-handle",
+ "static_assertions",
+ "web-sys",
+]
+
+[[package]]
+name = "wgpu-types"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0862eb6089dfbf04cf0a669346e700bd80299dba6c523c648b0d3fa57b155878"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "js-sys",
+ "log",
+ "macro_rules_attribute",
+ "naga-types 31.0.1",
  "raw-window-handle",
  "static_assertions",
  "web-sys",
@@ -7710,7 +7974,7 @@ dependencies = [
  "log",
  "os_pipe",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tree_magic_mini",
  "wayland-backend",
  "wayland-client",
@@ -7788,7 +8052,7 @@ dependencies = [
  "rand",
  "scopeguard",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "url",
  "widestring",
  "windows",
